@@ -1,0 +1,14 @@
+// Copy this file to Google.xcconfig if you ever reset it, then paste values
+// from Google Cloud Console → APIs & Services → Credentials → your iOS OAuth client.
+// Do not create a Web client for this. JavaScript origins and authorized
+// redirect URIs are only for web apps; the iOS client uses the reversed ID scheme.
+//
+// Client ID looks like:
+//   1234567890-abcdefg.apps.googleusercontent.com
+// iOS URL scheme / reversed client ID looks like:
+//   com.googleusercontent.apps.1234567890-abcdefg
+//
+// Rebuild after changing these (xcodegen + xcodebuild, or Cmd+B in Xcode).
+
+GOOGLE_CLIENT_ID = YOUR_CLIENT_ID.apps.googleusercontent.com
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.YOUR_CLIENT_ID

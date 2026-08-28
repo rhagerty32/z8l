@@ -1,0 +1,87 @@
+import SwiftUI
+
+struct ThreadInspector: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        Group {
+            if let conversation = appState.selectedConversation, !appState.isComposing {
+                inspector(for: conversation)
+            } else {
+                ContentUnavailableView(
+                    "No conversation",
+                    systemImage: "sidebar.trailing",
+                    description: Text("People and files for the open thread show up here.")
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func inspector(for conversation: Conversation) -> some View {
+        let people = conversation.participantEmails.map { appState.store.person(for: $0) }
+        let files = appState.store.messages(in: conversation.id)
+            .flatMap(\.visibleAttachments)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("People")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                ForEach(people) { person in
+                    InspectorPersonRow(
+                        person: person,
+                        isSelf: appState.store.isSelf(person.email)
+                    )
+                }
+                if !files.isEmpty {
+                    Text("Files")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 4)
+                    ForEach(files) { attachment in
+                        AttachmentView(attachment: attachment)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollContentBackground(.hidden)
+    }
+}
+
+private struct InspectorPersonRow: View {
+    let person: Person
+    var isSelf: Bool
+    @State private var showingProfile = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            PersonAvatar(person: person, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(isSelf ? "You" : person.name)
+                        .font(.subheadline.weight(.medium))
+                }
+                Text(person.email)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                if !person.title.isEmpty || !person.company.isEmpty {
+                    Text([person.title, person.company].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture { showingProfile = true }
+        .popover(isPresented: $showingProfile, arrowEdge: .leading) {
+            PersonProfilePopover(person: person, isSelf: isSelf)
+        }
+    }
+}

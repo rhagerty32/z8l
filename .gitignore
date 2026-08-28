@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+.idea/
+GoogleService-Info.plist
+Config/Google.xcconfig
+z8l.xcodeproj/

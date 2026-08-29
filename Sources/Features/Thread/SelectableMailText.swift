@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+enum ComposerPasteRequest {
+    case formatted
+    case matchStyle
+}
+
 enum MailTextContent: Equatable {
     case plain(String)
     case html(String, dark: Bool)
@@ -236,6 +241,12 @@ struct GrowingComposerText: NSViewRepresentable {
     var onSlashMove: (Int) -> Void
     var onSlashApplied: (SlashPayload, String) -> Void
     var onFormatState: (ComposerFormatState) -> Void
+    var markdownPasteOpen: Bool = false
+    var markdownParseGeneration: Int = 0
+    var markdownPlainGeneration: Int = 0
+    var onMarkdownPastePrompt: (Bool) -> Void
+    var onMarkdownPasteParse: () -> Void
+    var onMarkdownPastePlain: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -263,6 +274,9 @@ struct GrowingComposerText: NSViewRepresentable {
         view.onComposerKey = { event in
             context.coordinator.handleKey(event, view: view)
         }
+        view.onComposerPaste = { kind in
+            context.coordinator.handlePaste(kind, view: view)
+        }
         scroll.documentView = view
         context.coordinator.applyContent(text, to: view)
         context.coordinator.scroll = scroll
@@ -283,6 +297,12 @@ struct GrowingComposerText: NSViewRepresentable {
             if let pendingPlainInsert, !pendingPlainInsert.isEmpty {
                 context.coordinator.insertPlain(pendingPlainInsert, in: view)
             }
+        } else if markdownParseGeneration != context.coordinator.appliedMarkdownParseGeneration {
+            context.coordinator.appliedMarkdownParseGeneration = markdownParseGeneration
+            context.coordinator.commitMarkdown(parse: true, in: view)
+        } else if markdownPlainGeneration != context.coordinator.appliedMarkdownPlainGeneration {
+            context.coordinator.appliedMarkdownPlainGeneration = markdownPlainGeneration
+            context.coordinator.commitMarkdown(parse: false, in: view)
         } else if formatGeneration != context.coordinator.appliedFormatGeneration {
             context.coordinator.appliedFormatGeneration = formatGeneration
             if let pendingFormat {
@@ -315,8 +335,11 @@ struct GrowingComposerText: NSViewRepresentable {
         var appliedSlashGeneration = 0
         var appliedFormatGeneration = 0
         var appliedPlainInsertGeneration = 0
+        var appliedMarkdownParseGeneration = 0
+        var appliedMarkdownPlainGeneration = 0
         var lastMentionRange: NSRange?
         var lastSlashRange: NSRange?
+        var pendingMarkdown: String?
         var publishedHTML = ""
         var didApplyFocus = false
         private var expandingMention = false
@@ -396,6 +419,16 @@ struct GrowingComposerText: NSViewRepresentable {
             if chord.key == "return", event.modifierFlags.contains(.shift) {
                 adjusted.modifiers.insert(.shift)
             }
+            if parent.markdownPasteOpen {
+                if chord.key == "return" || chord.key == "tab" {
+                    parent.onMarkdownPasteParse()
+                    return true
+                }
+                if chord.key == "escape" {
+                    parent.onMarkdownPastePlain()
+                    return true
+                }
+            }
             if parent.mentionOpen {
                 if chord.key == "upArrow", !chord.modifiers.contains(.option) {
                     parent.onMentionMove(-1)
@@ -435,6 +468,11 @@ struct GrowingComposerText: NSViewRepresentable {
             if chord.key == "escape" {
                 ComposerMarkdown.clearFormatting(in: view)
                 parent.onFormatState(ComposerMarkdown.formatState(of: view))
+                return true
+            }
+            let commandFlags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if chord.key == "v", commandFlags == [.command, .shift] {
+                _ = handlePaste(.matchStyle, view: view)
                 return true
             }
             if parent.hotkeys.matches(.insertNewline, adjusted) {
@@ -503,17 +541,73 @@ struct GrowingComposerText: NSViewRepresentable {
         }
 
         func insertPlain(_ text: String, in view: MailNSTextView) {
-            let range = view.selectedRange()
+            insertMatchingStyle(ComposerPasteMarkdown.normalize(text), in: view)
+        }
+
+        func handlePaste(_ kind: ComposerPasteRequest, view: MailNSTextView) -> Bool {
+            let board = NSPasteboard.general
+            let plain = ComposerPasteMarkdown.normalize(board.string(forType: .string) ?? "")
+            if kind == .matchStyle {
+                insertMatchingStyle(plain, in: view)
+                closeMarkdownPrompt()
+                return true
+            }
+            if Self.clipboardHasRichText(board) {
+                return false
+            }
+            guard !plain.isEmpty else { return true }
+            if ComposerPasteMarkdown.looksLike(plain) {
+                pendingMarkdown = plain
+                DispatchQueue.main.async {
+                    self.parent.onMarkdownPastePrompt(true)
+                }
+                return true
+            }
+            return false
+        }
+
+        func commitMarkdown(parse: Bool, in view: MailNSTextView) {
+            guard let pending = pendingMarkdown else { return }
+            pendingMarkdown = nil
+            if parse {
+                insertAttributed(ComposerPasteMarkdown.attributedString(from: pending), in: view)
+            } else {
+                insertMatchingStyle(pending, in: view)
+            }
+        }
+
+        private func closeMarkdownPrompt() {
+            guard pendingMarkdown != nil || parent.markdownPasteOpen else { return }
+            pendingMarkdown = nil
+            DispatchQueue.main.async {
+                self.parent.onMarkdownPastePrompt(false)
+            }
+        }
+
+        private func insertMatchingStyle(_ text: String, in view: MailNSTextView) {
+            guard !text.isEmpty else { return }
             let attrs = view.typingAttributes.isEmpty ? MailComposeStyle.bodyAttributes : view.typingAttributes
-            let insertion = NSAttributedString(string: text, attributes: attrs)
-            if view.shouldChangeText(in: range, replacementString: text) {
-                view.textStorage?.replaceCharacters(in: range, with: insertion)
+            insertAttributed(NSAttributedString(string: text, attributes: attrs), in: view)
+        }
+
+        private func insertAttributed(_ attributed: NSAttributedString, in view: MailNSTextView) {
+            guard attributed.length > 0 else { return }
+            let range = view.selectedRange()
+            if view.shouldChangeText(in: range, replacementString: attributed.string) {
+                view.textStorage?.replaceCharacters(in: range, with: attributed)
                 view.didChangeText()
             }
-            let cursor = range.location + (text as NSString).length
+            let cursor = range.location + attributed.length
             let length = view.textStorage?.length ?? 0
             view.setSelectedRange(NSRange(location: min(cursor, length), length: 0))
             publish(from: view)
+        }
+
+        private static func clipboardHasRichText(_ board: NSPasteboard) -> Bool {
+            let types = board.types ?? []
+            return types.contains(.rtf)
+                || types.contains(.rtfd)
+                || types.contains(.html)
         }
 
         func applySlash(_ payload: SlashPayload, insert: String?, in view: MailNSTextView) {
@@ -621,6 +715,7 @@ final class MailNSTextView: NSTextView {
     var onBeginSelection: (() -> Void)?
     var onCommitSelection: ((NSEvent) -> Void)?
     var onComposerKey: ((NSEvent) -> Bool)?
+    var onComposerPaste: ((ComposerPasteRequest) -> Bool)?
     var isMouseSelecting = false
 
     static func make(editable: Bool) -> MailNSTextView {
@@ -687,6 +782,20 @@ final class MailNSTextView: NSTextView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        if isEditable, let onComposerPaste, onComposerPaste(.formatted) {
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func pasteAsPlainText(_ sender: Any?) {
+        if isEditable, let onComposerPaste, onComposerPaste(.matchStyle) {
+            return
+        }
+        super.pasteAsPlainText(sender)
     }
 
     override func performFindPanelAction(_ sender: Any?) {}

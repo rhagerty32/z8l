@@ -53,6 +53,9 @@ struct ComposerView: View {
     @State private var pendingFormat: ComposerFormatCommand?
     @State private var formatGeneration = 0
     @State private var formatState = ComposerFormatState()
+    @State private var markdownPasteOpen = false
+    @State private var markdownParseGeneration = 0
+    @State private var markdownPlainGeneration = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -183,7 +186,19 @@ struct ComposerView: View {
                             slashQuery = nil
                             applySlashEffect(payload)
                         },
-                        onFormatState: { formatState = $0 }
+                        onFormatState: { formatState = $0 },
+                        markdownPasteOpen: markdownPasteOpen,
+                        markdownParseGeneration: markdownParseGeneration,
+                        markdownPlainGeneration: markdownPlainGeneration,
+                        onMarkdownPastePrompt: { markdownPasteOpen = $0 },
+                        onMarkdownPasteParse: {
+                            markdownPasteOpen = false
+                            markdownParseGeneration += 1
+                        },
+                        onMarkdownPastePlain: {
+                            markdownPasteOpen = false
+                            markdownPlainGeneration += 1
+                        }
                     )
                     .frame(height: min(editorHeight, maxEditorHeight))
                     .disabled(isSending)
@@ -213,6 +228,25 @@ struct ComposerView: View {
                                 items: slashMatches,
                                 highlight: slashHighlight,
                                 onPick: { insertSlash($0) }
+                            )
+                        )
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        ComposerPopupAnchor(
+                            isOpen: markdownPasteOpen,
+                            contentID: markdownPasteOpen ? "markdown-paste" : "",
+                            minWidth: 280,
+                            content: MarkdownPastePromptContent(
+                                onParse: {
+                                    markdownPasteOpen = false
+                                    markdownParseGeneration += 1
+                                },
+                                onPlain: {
+                                    markdownPasteOpen = false
+                                    markdownPlainGeneration += 1
+                                }
                             )
                         )
                         .frame(width: 1, height: 1)
@@ -522,5 +556,40 @@ private struct MentionPickerContent: View {
         )
         .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct MarkdownPastePromptContent: View {
+    var onParse: () -> Void
+    var onPlain: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Parse markdown?")
+                .font(.callout.weight(.semibold))
+            Text("The pasted text looks like markdown.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("Parse", action: onParse)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                Button("Paste as text", action: onPlain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            Text("↩ Parse   Esc Paste as text")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08))
+        }
+        .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
     }
 }

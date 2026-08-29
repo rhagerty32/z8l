@@ -199,6 +199,9 @@ final class AppPreferences {
     var hotkeys: HotkeyBindings {
         didSet { persistHotkeys() }
     }
+    var labelHotkeys: [String: HotkeyChord] {
+        didSet { persistLabelHotkeys() }
+    }
     var messagePreviewLength: MessagePreviewLength {
         didSet { persist(Keys.messagePreviewLength, messagePreviewLength.rawValue) }
     }
@@ -256,6 +259,13 @@ final class AppPreferences {
         } else {
             hotkeys = HotkeyBindings()
         }
+        if let data = defaults.data(forKey: Keys.labelHotkeys),
+           let decoded = try? JSONDecoder().decode([String: HotkeyChord].self, from: data)
+        {
+            labelHotkeys = decoded
+        } else {
+            labelHotkeys = [:]
+        }
         messagePreviewLength = MessagePreviewLength(
             rawValue: defaults.string(forKey: Keys.messagePreviewLength) ?? ""
         ) ?? .medium
@@ -294,7 +304,51 @@ final class AppPreferences {
         var next = hotkeys
         let displaced = next.assign(chord, to: action)
         hotkeys = next
+        pruneLabelHotkeys(matching: chord)
         return displaced
+    }
+
+    func labelHotkey(for id: String) -> HotkeyChord? {
+        labelHotkeys[id]
+    }
+
+    func displayLabelHotkey(for id: String) -> String {
+        labelHotkeys[id]?.display ?? "None"
+    }
+
+    func labelID(matching chord: HotkeyChord) -> String? {
+        labelHotkeys.first { $0.value == chord }?.key
+    }
+
+    @discardableResult
+    func assignLabelHotkey(_ chord: HotkeyChord, to labelID: String) -> HotkeyAction? {
+        var displacedAction: HotkeyAction?
+        if let action = hotkeys.action(matching: chord) {
+            var next = hotkeys
+            next.overrides[action.rawValue] = .unbound
+            hotkeys = next
+            displacedAction = action
+        }
+        var next = labelHotkeys
+        for (otherID, otherChord) in next where otherID != labelID && otherChord == chord {
+            next[otherID] = nil
+        }
+        next[labelID] = chord
+        labelHotkeys = next
+        return displacedAction
+    }
+
+    func clearLabelHotkey(_ labelID: String) {
+        var next = labelHotkeys
+        next[labelID] = nil
+        labelHotkeys = next
+    }
+
+    private func pruneLabelHotkeys(matching chord: HotkeyChord) {
+        let next = labelHotkeys.filter { $0.value != chord }
+        if next.count != labelHotkeys.count {
+            labelHotkeys = next
+        }
     }
 
     func resetHotkey(_ action: HotkeyAction) {
@@ -307,6 +361,7 @@ final class AppPreferences {
         var next = hotkeys
         next.resetAll()
         hotkeys = next
+        labelHotkeys = [:]
     }
 
     func apply() {
@@ -413,6 +468,12 @@ final class AppPreferences {
         }
     }
 
+    private func persistLabelHotkeys() {
+        if let data = try? JSONEncoder().encode(labelHotkeys) {
+            UserDefaults.standard.set(data, forKey: Keys.labelHotkeys)
+        }
+    }
+
     private func persistSnippets() {
         if let data = try? JSONEncoder().encode(slashSnippets) {
             UserDefaults.standard.set(data, forKey: Keys.slashSnippets)
@@ -438,6 +499,7 @@ final class AppPreferences {
         static let inspectorOpen = "z8l.inspectorOpen"
         static let appIcon = "z8l.appIcon"
         static let hotkeys = "z8l.hotkeys"
+        static let labelHotkeys = "z8l.labelHotkeys"
         static let messagePreviewLength = "z8l.messagePreviewLength"
         static let unreadShowDot = "z8l.unreadShowDot"
         static let unreadShowBackground = "z8l.unreadShowBackground"

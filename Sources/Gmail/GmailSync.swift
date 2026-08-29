@@ -458,7 +458,8 @@ enum GmailSync {
             participantEmails: Array(participants),
             lastMessageAt: last.sentAt,
             unread: unread,
-            gmailThreadID: thread.id
+            gmailThreadID: thread.id,
+            userLabelIDs: GmailLabel.userLabelIDs(in: allLabels)
         )
         return (conversation, mapped)
     }

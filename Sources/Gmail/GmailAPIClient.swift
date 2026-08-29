@@ -145,13 +145,70 @@ struct GmailSentMessage: Decodable {
     var threadId: String?
 }
 
+struct GmailLabelColor: Codable, Hashable, Sendable {
+    var textColor: String
+    var backgroundColor: String
+
+    /// Gmail only accepts this fixed palette.
+    static let palette: [GmailLabelColor] = [
+        .pair("#000000", "#ffffff"),
+        .pair("#434343", "#ffffff"),
+        .pair("#666666", "#ffffff"),
+        .pair("#999999", "#ffffff"),
+        .pair("#cccccc", "#000000"),
+        .pair("#efefef", "#000000"),
+        .pair("#fb4c2f", "#ffffff"),
+        .pair("#ffad47", "#000000"),
+        .pair("#fad165", "#000000"),
+        .pair("#16a766", "#ffffff"),
+        .pair("#43d692", "#000000"),
+        .pair("#4a86e8", "#ffffff"),
+        .pair("#a479e2", "#ffffff"),
+        .pair("#f691b2", "#000000"),
+        .pair("#cc3a21", "#ffffff"),
+        .pair("#eaa041", "#000000"),
+        .pair("#f2c960", "#000000"),
+        .pair("#149e5e", "#ffffff"),
+        .pair("#3c78d8", "#ffffff"),
+        .pair("#8e63ce", "#ffffff"),
+        .pair("#e07798", "#ffffff"),
+        .pair("#ac2b16", "#ffffff"),
+        .pair("#0b804b", "#ffffff"),
+        .pair("#285bac", "#ffffff"),
+        .pair("#653e9b", "#ffffff"),
+        .pair("#b65775", "#ffffff"),
+        .pair("#822111", "#ffffff"),
+        .pair("#076239", "#ffffff"),
+        .pair("#1c4587", "#ffffff"),
+        .pair("#41236d", "#ffffff"),
+        .pair("#83334c", "#ffffff"),
+        .pair("#464646", "#ffffff"),
+    ]
+
+    private static func pair(_ background: String, _ text: String) -> GmailLabelColor {
+        GmailLabelColor(textColor: text, backgroundColor: background)
+    }
+}
+
 struct GmailLabel: Decodable, Hashable, Sendable, Identifiable {
     var id: String
     var name: String
     var type: String?
+    var color: GmailLabelColor?
 
     var isUserLabel: Bool {
         (type ?? "user") == "user"
+    }
+
+    init(id: String, name: String, type: String? = "user", color: GmailLabelColor? = nil) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.color = color
+    }
+
+    static func userLabelIDs(in labels: Set<String>) -> [String] {
+        labels.filter { $0.hasPrefix("Label_") || $0.hasPrefix("local-") }.sorted()
     }
 }
 
@@ -199,20 +256,25 @@ struct GmailAPIClient: Sendable {
         return page.labels ?? []
     }
 
-    func createLabel(name: String) async throws -> GmailLabel {
+    func createLabel(name: String, color: GmailLabelColor? = nil) async throws -> GmailLabel {
         struct Body: Encodable {
             var name: String
             var labelListVisibility = "labelShow"
             var messageListVisibility = "show"
+            var color: GmailLabelColor?
         }
-        return try await post(path: "users/me/labels", body: Body(name: name))
+        return try await post(path: "users/me/labels", body: Body(name: name, color: color))
     }
 
-    func updateLabel(id: String, name: String) async throws -> GmailLabel {
+    func updateLabel(id: String, name: String, color: GmailLabelColor?) async throws -> GmailLabel {
         struct Body: Encodable {
             var name: String
+            var color: GmailLabelColor?
         }
-        return try await patch(path: "users/me/labels/\(pathEscape(id))", body: Body(name: name))
+        return try await patch(
+            path: "users/me/labels/\(pathEscape(id))",
+            body: Body(name: name, color: color)
+        )
     }
 
     func deleteLabel(id: String) async throws {

@@ -81,6 +81,32 @@ struct MailCommands: Commands {
             .mailHotkey(.markUnread, bindings: preferences.hotkeys)
             .disabled(appState.selectedConversation == nil)
 
+            if !appState.gmailLabels.isEmpty {
+                Menu("Label") {
+                    ForEach(appState.gmailLabels) { label in
+                        let applied = appState.selectedConversation?.userLabelIDs.contains(label.id) == true
+                        if let chord = preferences.labelHotkey(for: label.id),
+                           chord.isMenuEligible,
+                           let equivalent = chord.keyEquivalent
+                        {
+                            Button {
+                                appState.toggleUserLabel(label.id, on: appState.selectedConversationID)
+                            } label: {
+                                Text(applied ? "✓ \(label.name)" : label.name)
+                            }
+                            .keyboardShortcut(equivalent, modifiers: chord.eventModifiers)
+                        } else {
+                            Button {
+                                appState.toggleUserLabel(label.id, on: appState.selectedConversationID)
+                            } label: {
+                                Text(applied ? "✓ \(label.name)" : label.name)
+                            }
+                        }
+                    }
+                }
+                .disabled(appState.selectedConversation == nil)
+            }
+
             Button(appState.selectedConversation?.isPinned == true ? "Unpin" : "Pin") {
                 if let conversation = appState.selectedConversation {
                     appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)

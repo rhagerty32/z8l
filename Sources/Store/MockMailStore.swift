@@ -342,6 +342,11 @@ final class MockMailStore: MailStore {
         }
     }
 
+    func setUserLabelIDs(_ id: Conversation.ID, labelIDs: [String]) {
+        guard let index = allConversations.firstIndex(where: { $0.id == id }) else { return }
+        allConversations[index].userLabelIDs = labelIDs
+    }
+
     func pinnedConversations(accountID: Account.ID?) -> [Conversation] {
         let signedIn = Set(accounts.map(\.email))
         var result = allConversations.filter { $0.isPinned && signedIn.contains($0.accountID) }

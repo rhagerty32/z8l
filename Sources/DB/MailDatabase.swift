@@ -100,6 +100,12 @@ actor MailDatabase {
         try await client.query("UPDATE conversations SET pinned_at = \(value) WHERE id = \(id)")
     }
 
+    func updateUserLabelIDs(id: UUID, labelIDs: [String]) async throws {
+        let client = try requireClient()
+        let value = try encodeJSON(labelIDs)
+        try await client.query("UPDATE conversations SET user_label_ids = \(value) WHERE id = \(id)")
+    }
+
     func updatePerson(_ person: Person) async throws {
         let client = try requireClient()
         try await client.query(
@@ -268,17 +274,18 @@ actor MailDatabase {
             let threadID = conversation.gmailThreadID ?? ""
             let localTitle = conversation.localTitle ?? ""
             let pinnedAt = conversation.pinnedAt?.timeIntervalSince1970 ?? 0
+            let userLabelIDs = try encodeJSON(conversation.userLabelIDs)
             try await client.query(
                 """
                 INSERT INTO conversations (
                   id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
-                  participant_emails, last_message_at, unread, local_title, pinned_at
+                  participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids
                 )
                 VALUES (
                   \(conversation.id), \(threadID), \(conversation.accountID), \(conversation.mailbox.rawValue),
                   \(conversation.inboxTab?.rawValue ?? ""), \(conversation.subject), \(participants),
                   \(conversation.lastMessageAt.timeIntervalSince1970), \(conversation.unread), \(localTitle),
-                  \(pinnedAt)
+                  \(pinnedAt), \(userLabelIDs)
                 )
                 ON CONFLICT (id) DO UPDATE SET
                   mailbox = EXCLUDED.mailbox,
@@ -286,7 +293,8 @@ actor MailDatabase {
                   subject = EXCLUDED.subject,
                   participant_emails = EXCLUDED.participant_emails,
                   last_message_at = EXCLUDED.last_message_at,
-                  unread = EXCLUDED.unread
+                  unread = EXCLUDED.unread,
+                  user_label_ids = EXCLUDED.user_label_ids
                 """
             )
             let threadMessages = messages[conversation.id] ?? []
@@ -384,16 +392,17 @@ actor MailDatabase {
         let conversationRows = try await client.query(
             """
             SELECT id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
-                   participant_emails, last_message_at, unread, local_title, pinned_at
+                   participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids
             FROM conversations
             ORDER BY last_message_at DESC
             """
         )
         for try await (
-            id, threadID, account, mailbox, inboxTab, subject, participantsJSON, lastAt, unread, localTitle, pinnedAt
+            id, threadID, account, mailbox, inboxTab, subject, participantsJSON, lastAt, unread, localTitle, pinnedAt,
+            userLabelJSON
         )
             in conversationRows.decode(
-                (UUID, String, String, String, String, String, String, Double, Bool, String, Double).self
+                (UUID, String, String, String, String, String, String, Double, Bool, String, Double, String).self
             )
         {
             let box = Mailbox(rawValue: mailbox) ?? .inbox
@@ -414,7 +423,8 @@ actor MailDatabase {
                     unread: unread,
                     gmailThreadID: threadID.isEmpty ? nil : threadID,
                     localTitle: local.isEmpty ? nil : local,
-                    pinnedAt: pinnedAt > 0 ? Date(timeIntervalSince1970: pinnedAt) : nil
+                    pinnedAt: pinnedAt > 0 ? Date(timeIntervalSince1970: pinnedAt) : nil,
+                    userLabelIDs: decodeJSON(userLabelJSON, as: [String].self) ?? []
                 )
             )
         }
@@ -582,6 +592,9 @@ actor MailDatabase {
         )
         try await client.query(
             "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pinned_at DOUBLE PRECISION NOT NULL DEFAULT 0"
+        )
+        try await client.query(
+            "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_label_ids TEXT NOT NULL DEFAULT '[]'"
         )
         try await client.query(
             """

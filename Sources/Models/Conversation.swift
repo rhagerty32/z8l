@@ -12,6 +12,7 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var gmailThreadID: String? = nil
     var localTitle: String? = nil
     var pinnedAt: Date? = nil
+    var userLabelIDs: [String] = []
 
     var isPinned: Bool { pinnedAt != nil }
 

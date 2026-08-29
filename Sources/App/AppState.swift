@@ -1385,7 +1385,11 @@ final class AppState {
         }
         let email = try requireAccountEmail()
         let token = try await googleAuth.validAccessToken(for: email)
-        let updated = try await GmailAPIClient(accessToken: token).updateLabel(id: id, name: trimmed)
+        let updated = try await GmailAPIClient(accessToken: token).updateLabel(
+            id: id,
+            name: trimmed,
+            color: gmailLabels.first { $0.id == id }?.color
+        )
         if let index = gmailLabels.firstIndex(where: { $0.id == id }) {
             gmailLabels[index] = updated
         } else {
@@ -1397,12 +1401,59 @@ final class AppState {
     func deleteUserLabel(id: String) async throws {
         if !isLiveGoogleSession {
             gmailLabels.removeAll { $0.id == id }
+            AppPreferences.shared.clearLabelHotkey(id)
             return
         }
         let email = try requireAccountEmail()
         let token = try await googleAuth.validAccessToken(for: email)
         try await GmailAPIClient(accessToken: token).deleteLabel(id: id)
         gmailLabels.removeAll { $0.id == id }
+        AppPreferences.shared.clearLabelHotkey(id)
+    }
+
+    func setUserLabelColor(id: String, color: GmailLabelColor?) async throws {
+        guard let current = gmailLabels.first(where: { $0.id == id }) else { return }
+        if !isLiveGoogleSession {
+            guard let index = gmailLabels.firstIndex(where: { $0.id == id }) else { return }
+            gmailLabels[index].color = color
+            return
+        }
+        let email = try requireAccountEmail()
+        let token = try await googleAuth.validAccessToken(for: email)
+        let updated = try await GmailAPIClient(accessToken: token).updateLabel(
+            id: id,
+            name: current.name,
+            color: color
+        )
+        insertUserLabel(updated)
+    }
+
+    func toggleUserLabel(_ labelID: String, on conversationID: Conversation.ID?) {
+        guard let conversationID, let conversation = store.conversation(id: conversationID) else { return }
+        var ids = conversation.userLabelIDs
+        let adding: Bool
+        if let index = ids.firstIndex(of: labelID) {
+            ids.remove(at: index)
+            adding = false
+        } else {
+            ids.append(labelID)
+            adding = true
+        }
+        store.setUserLabelIDs(conversationID, labelIDs: ids)
+        Task { try? await db.updateUserLabelIDs(id: conversationID, labelIDs: ids) }
+        Task {
+            if adding {
+                await modifyGmailThread(conversation, add: [labelID], remove: [])
+            } else {
+                await modifyGmailThread(conversation, add: [], remove: [labelID])
+            }
+        }
+    }
+
+    func userLabels(on conversation: Conversation) -> [GmailLabel] {
+        conversation.userLabelIDs.map { id in
+            gmailLabels.first { $0.id == id } ?? GmailLabel(id: id, name: id, type: "user")
+        }
     }
 
     private func insertUserLabel(_ label: GmailLabel) {

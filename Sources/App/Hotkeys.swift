@@ -638,24 +638,32 @@ final class HotkeyMonitor: @unchecked Sendable {
         if snapshot.isRepeat { return false }
         guard let chord = snapshot.chord else { return false }
         guard let appState, let preferences else { return false }
-        guard let action = preferences.hotkeys.action(matching: chord) else { return false }
-        if action.isComposerScoped { return false }
-        switch action {
-        case .searchMail, .findInThread, .findNext, .findPrevious:
+        if let action = preferences.hotkeys.action(matching: chord) {
+            if action.isComposerScoped { return false }
+            switch action {
+            case .searchMail, .findInThread, .findNext, .findPrevious:
+                HotkeyRouter.perform(action, appState: appState, preferences: preferences)
+                return true
+            default:
+                break
+            }
+            if chord.isMenuEligible { return false }
+            if action == .cancelCompose {
+                guard appState.isComposing else { return false }
+                HotkeyRouter.perform(action, appState: appState, preferences: preferences)
+                return true
+            }
+            if isEditingText { return false }
             HotkeyRouter.perform(action, appState: appState, preferences: preferences)
             return true
-        default:
-            break
         }
-        if chord.isMenuEligible { return false }
-        if action == .cancelCompose {
-            guard appState.isComposing else { return false }
-            HotkeyRouter.perform(action, appState: appState, preferences: preferences)
+        if let labelID = preferences.labelID(matching: chord) {
+            if chord.isMenuEligible { return false }
+            if isEditingText { return false }
+            appState.toggleUserLabel(labelID, on: appState.selectedConversationID)
             return true
         }
-        if isEditingText { return false }
-        HotkeyRouter.perform(action, appState: appState, preferences: preferences)
-        return true
+        return false
     }
 
     @MainActor
@@ -689,5 +697,76 @@ extension View {
         } else {
             self
         }
+    }
+
+    @ViewBuilder
+    func mailLabelHotkey(_ label: GmailLabel, preferences: AppPreferences) -> some View {
+        if let chord = preferences.labelHotkey(for: label.id),
+           chord.isMenuEligible,
+           let equivalent = chord.keyEquivalent {
+            keyboardShortcut(equivalent, modifiers: chord.eventModifiers)
+        } else {
+            self
+        }
+    }
+}
+
+final class HotkeyCaptureSession: @unchecked Sendable {
+    var onChord: (@MainActor (HotkeyChord) -> Void)?
+    var onCancel: (@MainActor () -> Void)?
+    var onReset: (@MainActor () -> Void)?
+    private var monitor: Any?
+
+    func start() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.interpret(HotkeyEventSnapshot(event))
+            return nil
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+    }
+
+    private func interpret(_ snapshot: HotkeyEventSnapshot) {
+        MainActor.assumeIsolated {
+            if snapshot.isRepeat { return }
+            if snapshot.keyCode == kVK_Escape, snapshot.modifiersEmpty {
+                onCancel?()
+                return
+            }
+            if snapshot.keyCode == kVK_Delete || snapshot.keyCode == kVK_ForwardDelete, snapshot.modifiersEmpty {
+                onReset?()
+                return
+            }
+            if let chord = snapshot.chord {
+                onChord?(chord)
+            }
+        }
+    }
+}
+
+struct HotkeyCaptureMonitor: View {
+    var onChord: @MainActor (HotkeyChord) -> Void
+    var onCancel: @MainActor () -> Void
+    var onReset: @MainActor () -> Void
+    @State private var session = HotkeyCaptureSession()
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                session.onChord = onChord
+                session.onCancel = onCancel
+                session.onReset = onReset
+                session.start()
+            }
+            .onDisappear {
+                session.stop()
+            }
     }
 }

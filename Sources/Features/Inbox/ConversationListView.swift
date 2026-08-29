@@ -387,6 +387,7 @@ struct PinnedThreadCell: View {
             }
             .frame(maxWidth: .infinity)
             .frame(minHeight: 28, alignment: .top)
+            ConversationLabelMarks(labels: appState.userLabels(on: conversation), size: 9)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 2)
@@ -521,6 +522,7 @@ struct ConversationRow: View {
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                ConversationLabelMarks(labels: appState.userLabels(on: conversation))
                 Text(Formatters.relativeListTime(conversation.lastMessageAt))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -605,6 +607,23 @@ struct ConversationActionsMenu: View {
         .mailHotkey(.markUnread, bindings: preferences.hotkeys)
         Button("Rename") {
             appState.beginRenaming(conversation.id)
+        }
+        if !appState.gmailLabels.isEmpty {
+            Menu("Label") {
+                ForEach(appState.gmailLabels) { label in
+                    Button {
+                        appState.toggleUserLabel(label.id, on: conversation.id)
+                    } label: {
+                        HStack {
+                            LabelTagIcon(label: label)
+                            Text(label.name)
+                            if conversation.userLabelIDs.contains(label.id) {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
         }
         if conversation.localTitle?.isEmpty == false {
             Button("Reset to Subject") {

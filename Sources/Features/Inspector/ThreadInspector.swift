@@ -41,6 +41,29 @@ struct ThreadInspector: View {
                     )
                 }
                 .buttonStyle(.borderless)
+                if !appState.gmailLabels.isEmpty {
+                    Text("Labels")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 4)
+                    ForEach(appState.gmailLabels) { label in
+                        Button {
+                            appState.toggleUserLabel(label.id, on: conversation.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                LabelTagIcon(label: label)
+                                Text(label.name)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                if conversation.userLabelIDs.contains(label.id) {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                 if !files.isEmpty {
                     Text("Files")
                         .font(.caption)

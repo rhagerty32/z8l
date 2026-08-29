@@ -88,7 +88,7 @@ struct ComposerView: View {
                 HStack(spacing: 6) {
                         ForEach(pendingLabels, id: \.name) { label in
                         HStack(spacing: 4) {
-                            Image(systemName: "tag")
+                            LabelTagIcon(label: label, size: 9)
                             Text(label.name)
                             Button {
                                 pendingLabels.removeAll { $0.name.lowercased() == label.name.lowercased() }

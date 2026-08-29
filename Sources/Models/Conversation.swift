@@ -13,8 +13,11 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var localTitle: String? = nil
     var pinnedAt: Date? = nil
     var userLabelIDs: [String] = []
+    var forkParentID: Conversation.ID? = nil
+    var forkMessageIDs: [Message.ID] = []
 
     var isPinned: Bool { pinnedAt != nil }
+    var isFork: Bool { forkParentID != nil }
 
     func title(people: [String: Person], selfEmails: Set<String>) -> String {
         if let local = localTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !local.isEmpty {

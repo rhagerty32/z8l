@@ -23,11 +23,26 @@ struct BranchEntry: Hashable, Sendable {
     var grouped: Bool
 }
 
+enum BranchContent: Hashable, Sendable, Identifiable {
+    case message(BranchEntry)
+    case event(ParticipantEvent)
+
+    var id: String {
+        switch self {
+        case .message(let entry):
+            return entry.message.id.uuidString
+        case .event(let event):
+            return event.id
+        }
+    }
+}
+
 struct BranchRun: Identifiable, Hashable, Sendable {
     var id: String
     var key: AudienceKey
     var label: String
     var entries: [BranchEntry]
+    var contents: [BranchContent]
 
     var messageIDs: [Message.ID] {
         entries.map(\.message.id)
@@ -82,10 +97,25 @@ enum Timeline {
                 lastDay = day
             }
 
+            if consumed.contains(message.id) {
+                continue
+            }
+
             if index == 0 {
                 seen.formUnion(involved)
                 items.append(.message(message, grouped: false))
                 lastFrom = message.from
+                continue
+            }
+
+            if let run = runsByStart[message.id] {
+                let decorated = decorateRun(run, seenBefore: seen)
+                items.append(.branchCluster(BranchCluster(id: decorated.id, runs: [decorated])))
+                for entry in run.entries {
+                    seen.formUnion(Set([entry.message.from] + entry.message.recipientEmails))
+                }
+                consumed.formUnion(run.messageIDs)
+                lastFrom = run.entries.last?.message.from
                 continue
             }
 
@@ -108,25 +138,20 @@ enum Timeline {
 
             seen.formUnion(involved)
 
-            if consumed.contains(message.id) {
-                emitAddedRecipients(addedAsRecipient, message: message, into: &items, lastFrom: &lastFrom)
-                continue
-            }
-
-            if let run = runsByStart[message.id] {
-                items.append(.branchCluster(BranchCluster(id: run.id, runs: [run])))
-                consumed.formUnion(run.messageIDs)
-                lastFrom = run.entries.last?.message.from
-            } else {
-                let grouped = lastFrom == message.from
-                items.append(.message(message, grouped: grouped))
-                lastFrom = message.from
-            }
+            let grouped = lastFrom == message.from
+            items.append(.message(message, grouped: grouped))
+            lastFrom = message.from
 
             emitAddedRecipients(addedAsRecipient, message: message, into: &items, lastFrom: &lastFrom)
         }
 
         return coalesceBranches(items)
+    }
+
+    static func messageFitsFork(_ message: Message, audience: Set<String>) -> Bool {
+        let involved = Set(([message.from] + message.recipientEmails).map { $0.lowercased() })
+        guard !involved.isEmpty else { return false }
+        return involved.isSubset(of: audience)
     }
 
     static func run(containing messageID: Message.ID, in items: [TimelineItem]) -> BranchRun? {
@@ -164,6 +189,48 @@ enum Timeline {
         }
         flush()
         return result
+    }
+
+    private static func decorateRun(_ run: BranchRun, seenBefore: Set<String>) -> BranchRun {
+        var seen = seenBefore
+        var contents: [BranchContent] = []
+        for (offset, entry) in run.entries.enumerated() {
+            let message = entry.message
+            let involved = Set([message.from] + message.recipientEmails)
+            let newcomers = involved.subtracting(seen)
+            let announceJoins = offset > 0
+            if announceJoins {
+                for email in newcomers.filter({ $0 == message.from }).sorted() {
+                    contents.append(
+                        .event(
+                            ParticipantEvent(
+                                id: "\(message.id.uuidString)-add-before-\(email)",
+                                personEmail: email,
+                                kind: .added
+                            )
+                        )
+                    )
+                }
+            }
+            contents.append(.message(entry))
+            seen.formUnion(involved)
+            if announceJoins {
+                for email in newcomers.filter({ $0 != message.from }).sorted() {
+                    contents.append(
+                        .event(
+                            ParticipantEvent(
+                                id: "\(message.id.uuidString)-add-after-\(email)",
+                                personEmail: email,
+                                kind: .added
+                            )
+                        )
+                    )
+                }
+            }
+        }
+        var decorated = run
+        decorated.contents = contents
+        return decorated
     }
 
     private static func emitAddedRecipients(
@@ -215,13 +282,16 @@ enum Timeline {
                 index += 1
                 continue
             }
+            var audience = key.emails
             let start = index
             let startDay = calendar.startOfDay(for: messages[start].sentAt)
             var end = start + 1
             while end < messages.count,
-                  keys[end] == key,
-                  calendar.startOfDay(for: messages[end].sentAt) == startDay
+                  let nextKey = keys[end],
+                  calendar.startOfDay(for: messages[end].sentAt) == startDay,
+                  continuesAudience(audience, next: nextKey.emails)
             {
+                audience.formUnion(nextKey.emails)
                 end += 1
             }
             var entries: [BranchEntry] = []
@@ -230,15 +300,22 @@ enum Timeline {
                 entries.append(BranchEntry(message: messages[cursor], grouped: grouped))
             }
             let first = messages[start]
+            let runKey = AudienceKey(audience)
             runs[first.id] = BranchRun(
                 id: first.id.uuidString,
-                key: key,
-                label: branchLabel(key: key, store: store),
-                entries: entries
+                key: runKey,
+                label: branchLabel(key: runKey, store: store),
+                entries: entries,
+                contents: entries.map { .message($0) }
             )
             index = end
         }
         return runs
+    }
+
+    /// Same side conversation when people are CC'd in (or dropped) without jumping to a disjoint subset.
+    private static func continuesAudience(_ current: Set<String>, next: Set<String>) -> Bool {
+        next.isSubset(of: current) || current.isSubset(of: next)
     }
 
     private static func branchKey(message: Message, room: Set<String>) -> AudienceKey? {

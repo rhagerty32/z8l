@@ -77,6 +77,53 @@ actor MailDatabase {
         try await client.query("UPDATE conversations SET unread = TRUE WHERE id = \(id)")
     }
 
+    func upsertLocalConversation(_ conversation: Conversation) async throws {
+        let client = try requireClient()
+        let participants = try encodeJSON(conversation.participantEmails)
+        let threadID = conversation.gmailThreadID ?? ""
+        let localTitle = conversation.localTitle ?? ""
+        let pinnedAt = conversation.pinnedAt?.timeIntervalSince1970 ?? 0
+        let userLabelIDs = try encodeJSON(conversation.userLabelIDs)
+        let forkParent = conversation.forkParentID?.uuidString ?? ""
+        let forkMessageIDs = try encodeJSON(conversation.forkMessageIDs.map(\.uuidString))
+        try await client.query(
+            """
+            INSERT INTO conversations (
+              id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
+              participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids,
+              fork_parent_id, fork_message_ids
+            )
+            VALUES (
+              \(conversation.id), \(threadID), \(conversation.accountID), \(conversation.mailbox.rawValue),
+              \(conversation.inboxTab?.rawValue ?? ""), \(conversation.subject), \(participants),
+              \(conversation.lastMessageAt.timeIntervalSince1970), \(conversation.unread), \(localTitle),
+              \(pinnedAt), \(userLabelIDs), \(forkParent), \(forkMessageIDs)
+            )
+            ON CONFLICT (id) DO UPDATE SET
+              mailbox = EXCLUDED.mailbox,
+              inbox_tab = EXCLUDED.inbox_tab,
+              subject = EXCLUDED.subject,
+              participant_emails = EXCLUDED.participant_emails,
+              last_message_at = EXCLUDED.last_message_at,
+              unread = EXCLUDED.unread,
+              local_title = EXCLUDED.local_title,
+              pinned_at = EXCLUDED.pinned_at,
+              user_label_ids = EXCLUDED.user_label_ids,
+              fork_parent_id = EXCLUDED.fork_parent_id,
+              fork_message_ids = EXCLUDED.fork_message_ids
+            """
+        )
+    }
+
+    func setMessagesConversation(ids: [UUID], conversationID: UUID) async throws {
+        let client = try requireClient()
+        for id in ids {
+            try await client.query(
+                "UPDATE messages SET conversation_id = \(conversationID) WHERE id = \(id)"
+            )
+        }
+    }
+
     func updateMailbox(id: UUID, mailbox: Mailbox, inboxTab: InboxTab?) async throws {
         let client = try requireClient()
         try await client.query(
@@ -110,11 +157,11 @@ actor MailDatabase {
         let client = try requireClient()
         try await client.query(
             """
-            INSERT INTO people (email, name, color, title, company, phone, website, address, signature_text)
+            INSERT INTO people (email, name, color, title, company, phone, website, address, signature_text, name_locked)
             VALUES (
               \(person.email), \(person.name), \(person.color.rawValue),
               \(person.title), \(person.company), \(person.phone), \(person.website), \(person.address),
-              \(person.signatureText)
+              \(person.signatureText), \(person.nameLocked)
             )
             ON CONFLICT (email) DO UPDATE SET
               name = EXCLUDED.name,
@@ -124,7 +171,8 @@ actor MailDatabase {
               phone = EXCLUDED.phone,
               website = EXCLUDED.website,
               address = EXCLUDED.address,
-              signature_text = EXCLUDED.signature_text
+              signature_text = EXCLUDED.signature_text,
+              name_locked = EXCLUDED.name_locked
             """
         )
     }
@@ -251,21 +299,22 @@ actor MailDatabase {
         for person in people {
             try await client.query(
                 """
-                INSERT INTO people (email, name, color, title, company, phone, website, address, signature_text)
+                INSERT INTO people (email, name, color, title, company, phone, website, address, signature_text, name_locked)
                 VALUES (
                   \(person.email), \(person.name), \(person.color.rawValue),
                   \(person.title), \(person.company), \(person.phone), \(person.website), \(person.address),
-                  \(person.signatureText)
+                  \(person.signatureText), \(person.nameLocked)
                 )
                 ON CONFLICT (email) DO UPDATE SET
-                  name = EXCLUDED.name,
+                  name = CASE WHEN people.name_locked THEN people.name ELSE EXCLUDED.name END,
                   color = EXCLUDED.color,
                   title = CASE WHEN EXCLUDED.title = '' THEN people.title ELSE EXCLUDED.title END,
                   company = CASE WHEN EXCLUDED.company = '' THEN people.company ELSE EXCLUDED.company END,
                   phone = CASE WHEN EXCLUDED.phone = '' THEN people.phone ELSE EXCLUDED.phone END,
                   website = CASE WHEN EXCLUDED.website = '' THEN people.website ELSE EXCLUDED.website END,
                   address = CASE WHEN EXCLUDED.address = '' THEN people.address ELSE EXCLUDED.address END,
-                  signature_text = CASE WHEN EXCLUDED.signature_text = '' THEN people.signature_text ELSE EXCLUDED.signature_text END
+                  signature_text = CASE WHEN EXCLUDED.signature_text = '' THEN people.signature_text ELSE EXCLUDED.signature_text END,
+                  name_locked = people.name_locked OR EXCLUDED.name_locked
                 """
             )
         }
@@ -275,17 +324,20 @@ actor MailDatabase {
             let localTitle = conversation.localTitle ?? ""
             let pinnedAt = conversation.pinnedAt?.timeIntervalSince1970 ?? 0
             let userLabelIDs = try encodeJSON(conversation.userLabelIDs)
+            let forkParent = conversation.forkParentID?.uuidString ?? ""
+            let forkMessageIDs = try encodeJSON(conversation.forkMessageIDs.map(\.uuidString))
             try await client.query(
                 """
                 INSERT INTO conversations (
                   id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
-                  participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids
+                  participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids,
+                  fork_parent_id, fork_message_ids
                 )
                 VALUES (
                   \(conversation.id), \(threadID), \(conversation.accountID), \(conversation.mailbox.rawValue),
                   \(conversation.inboxTab?.rawValue ?? ""), \(conversation.subject), \(participants),
                   \(conversation.lastMessageAt.timeIntervalSince1970), \(conversation.unread), \(localTitle),
-                  \(pinnedAt), \(userLabelIDs)
+                  \(pinnedAt), \(userLabelIDs), \(forkParent), \(forkMessageIDs)
                 )
                 ON CONFLICT (id) DO UPDATE SET
                   mailbox = EXCLUDED.mailbox,
@@ -367,10 +419,10 @@ actor MailDatabase {
 
         var people: [Person] = []
         let peopleRows = try await client.query(
-            "SELECT email, name, color, title, company, phone, website, address, signature_text FROM people"
+            "SELECT email, name, color, title, company, phone, website, address, signature_text, name_locked FROM people"
         )
-        for try await (email, name, color, title, company, phone, website, address, signatureText)
-            in peopleRows.decode((String, String, String, String, String, String, String, String, String).self)
+        for try await (email, name, color, title, company, phone, website, address, signatureText, nameLocked)
+            in peopleRows.decode((String, String, String, String, String, String, String, String, String, Bool).self)
         {
             people.append(
                 Person(
@@ -383,7 +435,8 @@ actor MailDatabase {
                     phone: phone,
                     website: website,
                     address: address,
-                    signatureText: signatureText
+                    signatureText: signatureText,
+                    nameLocked: nameLocked
                 )
             )
         }
@@ -392,17 +445,18 @@ actor MailDatabase {
         let conversationRows = try await client.query(
             """
             SELECT id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
-                   participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids
+                   participant_emails, last_message_at, unread, local_title, pinned_at, user_label_ids,
+                   fork_parent_id, fork_message_ids
             FROM conversations
             ORDER BY last_message_at DESC
             """
         )
         for try await (
             id, threadID, account, mailbox, inboxTab, subject, participantsJSON, lastAt, unread, localTitle, pinnedAt,
-            userLabelJSON
+            userLabelJSON, forkParentRaw, forkMessageJSON
         )
             in conversationRows.decode(
-                (UUID, String, String, String, String, String, String, Double, Bool, String, Double, String).self
+                (UUID, String, String, String, String, String, String, Double, Bool, String, Double, String, String, String).self
             )
         {
             let box = Mailbox(rawValue: mailbox) ?? .inbox
@@ -411,6 +465,8 @@ actor MailDatabase {
                 tab = .primary
             }
             let local = localTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let forkParent = UUID(uuidString: forkParentRaw)
+            let forkIDs = (decodeJSON(forkMessageJSON, as: [String].self) ?? []).compactMap(UUID.init(uuidString:))
             conversations.append(
                 Conversation(
                     id: id,
@@ -424,7 +480,9 @@ actor MailDatabase {
                     gmailThreadID: threadID.isEmpty ? nil : threadID,
                     localTitle: local.isEmpty ? nil : local,
                     pinnedAt: pinnedAt > 0 ? Date(timeIntervalSince1970: pinnedAt) : nil,
-                    userLabelIDs: decodeJSON(userLabelJSON, as: [String].self) ?? []
+                    userLabelIDs: decodeJSON(userLabelJSON, as: [String].self) ?? [],
+                    forkParentID: forkParent,
+                    forkMessageIDs: forkIDs
                 )
             )
         }
@@ -588,6 +646,9 @@ actor MailDatabase {
             "ALTER TABLE people ADD COLUMN IF NOT EXISTS signature_text TEXT NOT NULL DEFAULT ''"
         )
         try await client.query(
+            "ALTER TABLE people ADD COLUMN IF NOT EXISTS name_locked BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        try await client.query(
             "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS local_title TEXT NOT NULL DEFAULT ''"
         )
         try await client.query(
@@ -595,6 +656,12 @@ actor MailDatabase {
         )
         try await client.query(
             "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_label_ids TEXT NOT NULL DEFAULT '[]'"
+        )
+        try await client.query(
+            "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS fork_parent_id TEXT NOT NULL DEFAULT ''"
+        )
+        try await client.query(
+            "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS fork_message_ids TEXT NOT NULL DEFAULT '[]'"
         )
         try await client.query(
             """

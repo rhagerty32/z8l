@@ -12,6 +12,11 @@ struct RestoredDraft: Equatable {
     var isNewMessage: Bool
 }
 
+struct PendingComposerDrop: Equatable {
+    var id: UUID
+    var attachments: [Attachment]
+}
+
 private struct QueuedSend {
     var messageID: Message.ID
     var conversationID: Conversation.ID
@@ -55,6 +60,7 @@ final class AppState {
     var commandID = 0
     var lastCommand: MailHotkeyCommand?
     var restoredDraft: RestoredDraft?
+    var pendingComposerDrop: PendingComposerDrop?
     var pendingQuote: String?
     var gmailLabels: [GmailLabel] = []
     var renamingConversationID: Conversation.ID?
@@ -325,6 +331,7 @@ final class AppState {
                 people: [],
                 reclip: true
             )
+            persistForks()
             if let selected = selectedConversationID {
                 store.materializeDisplay(in: selected)
             }
@@ -438,6 +445,10 @@ final class AppState {
 
     func deleteConversation(_ id: Conversation.ID) {
         guard let conversation = store.conversation(id: id) else { return }
+        if conversation.isFork {
+            unforkConversation(id)
+            return
+        }
         if selectedConversationID == id {
             markReadTask?.cancel()
         }
@@ -635,6 +646,63 @@ final class AppState {
         pendingQuote = nil
     }
 
+    func clearPendingComposerDrop() {
+        pendingComposerDrop = nil
+    }
+
+    func localFileURL(for attachment: Attachment) async -> URL? {
+        if let url = attachment.resolvedFileURL {
+            return url
+        }
+        guard let data = await loadAttachmentData(attachment), !data.isEmpty else {
+            return nil
+        }
+        return attachment.resolvedFileURL ?? AttachmentFileStore.write(data, for: attachment)
+    }
+
+    func copyAttachmentForComposer(_ attachment: Attachment) async -> Attachment? {
+        guard let data = await loadAttachmentData(attachment), !data.isEmpty else {
+            return nil
+        }
+        return ComposeFileStore.importData(data, filename: attachment.filename)
+    }
+
+    func attachToOpenComposer(_ attachment: Attachment) async {
+        guard let copy = await copyAttachmentForComposer(attachment) else { return }
+        pendingComposerDrop = PendingComposerDrop(id: UUID(), attachments: [copy])
+    }
+
+    func saveAttachmentToDisk(_ attachment: Attachment) async {
+        guard let source = await localFileURL(for: attachment) else { return }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = attachment.filename
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: source, to: dest)
+        } catch {
+            print("[z8l] attachment save failed: \(error)")
+        }
+    }
+
+    func forwardAttachmentInNewThread(_ attachment: Attachment, from conversation: Conversation) async {
+        guard let copy = await copyAttachmentForComposer(attachment) else { return }
+        restoredDraft = RestoredDraft(
+            conversationID: nil,
+            body: "",
+            attachments: [copy],
+            recipients: [],
+            cc: [],
+            bcc: [],
+            subject: GmailOutgoing.forwardSubject(conversation.subject),
+            isNewMessage: true
+        )
+        beginCompose()
+    }
+
     func beginRenaming(_ id: Conversation.ID) {
         selectedConversationID = id
         let selfEmails = Set(store.accounts.map(\.email))
@@ -672,6 +740,52 @@ final class AppState {
         Task { try? await db.updatePinnedAt(id: id, pinnedAt: pinnedAt) }
     }
 
+    func forkBranch(_ run: BranchRun, from conversation: Conversation) {
+        guard !conversation.isFork else { return }
+        guard let fork = store.forkBranch(run, from: conversation) else { return }
+        persistForks()
+        selectConversation(fork.id, revealInList: true)
+    }
+
+    func unforkConversation(_ id: Conversation.ID) {
+        guard let fork = store.conversation(id: id), fork.isFork else { return }
+        let parentID = store.unfork(id)
+        let parentMessageIDs = parentID.map { store.messages(in: $0).map(\.id) } ?? []
+        Task {
+            try? await db.deleteConversations(ids: [id])
+            if let parentID {
+                try? await db.setMessagesConversation(ids: parentMessageIDs, conversationID: parentID)
+            }
+        }
+        if selectedConversationID == id {
+            selectConversation(parentID, revealInList: true)
+        }
+    }
+
+    private func persistForks() {
+        let forks = store.forkedConversations()
+        guard !forks.isEmpty else { return }
+        let parentIDs = Set(forks.compactMap(\.forkParentID))
+        Task {
+            for fork in forks {
+                try? await db.upsertLocalConversation(fork)
+                try? await db.setMessagesConversation(
+                    ids: store.messages(in: fork.id).map(\.id),
+                    conversationID: fork.id
+                )
+            }
+            for parentID in parentIDs {
+                if let parent = store.conversation(id: parentID) {
+                    try? await db.upsertLocalConversation(parent)
+                    try? await db.setMessagesConversation(
+                        ids: store.messages(in: parentID).map(\.id),
+                        conversationID: parentID
+                    )
+                }
+            }
+        }
+    }
+
     func teachSignature(email: String, text: String) {
         let signature = SignatureExtractor.normalizedTaught(text)
         guard signature.count >= 12 else { return }
@@ -685,6 +799,20 @@ final class AppState {
         person.email = key
         store.updatePerson(person)
         store.reclipSender(key)
+        Task { try? await db.updatePerson(person) }
+    }
+
+    func renamePerson(email: String, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let key = email.lowercased()
+        guard !store.isSelf(key) else { return }
+        var person = store.person(for: key)
+        person.email = key
+        person.name = trimmed
+        person.initials = Person.initials(from: trimmed)
+        person.nameLocked = true
+        store.updatePerson(person)
         Task { try? await db.updatePerson(person) }
     }
 
@@ -743,7 +871,9 @@ final class AppState {
         }
         Task {
             try? await db.updateMailbox(id: id, mailbox: .archive, inboxTab: nil)
-            await modifyGmailThread(conversation, add: [], remove: ["INBOX"])
+            if !conversation.isFork {
+                await modifyGmailThread(conversation, add: [], remove: ["INBOX"])
+            }
         }
     }
 
@@ -769,10 +899,14 @@ final class AppState {
         Task {
             if spam {
                 try? await db.updateMailbox(id: id, mailbox: .spam, inboxTab: nil)
-                await modifyGmailThread(conversation, add: ["SPAM"], remove: ["INBOX"])
+                if !conversation.isFork {
+                    await modifyGmailThread(conversation, add: ["SPAM"], remove: ["INBOX"])
+                }
             } else {
                 try? await db.updateMailbox(id: id, mailbox: .inbox, inboxTab: .primary)
-                await modifyGmailThread(conversation, add: ["INBOX"], remove: ["SPAM"])
+                if !conversation.isFork {
+                    await modifyGmailThread(conversation, add: ["INBOX"], remove: ["SPAM"])
+                }
             }
         }
     }
@@ -808,10 +942,11 @@ final class AppState {
             to = [conversation.accountID]
         }
         let inReplyTo = store.messages(in: conversation.id).last
+        let signed = AppPreferences.shared.signature.appended(to: body, isReply: true)
         let message = store.send(
             conversationID: conversation.id,
             from: conversation.accountID,
-            body: body,
+            body: signed,
             recipients: to,
             attachments: attachments,
             cc: copied,
@@ -848,11 +983,12 @@ final class AppState {
         let copied = GmailOutgoing.uniquedEmails(cc)
         let hidden = GmailOutgoing.uniquedEmails(bcc)
         guard !recipients.isEmpty else { return }
+        let signed = AppPreferences.shared.signature.appended(to: body, isReply: false)
         let conversation = store.createConversation(
             accountID: account.email,
             to: recipients,
             subject: subject,
-            body: body,
+            body: signed,
             attachments: attachments,
             cc: copied,
             bcc: hidden
@@ -999,14 +1135,15 @@ final class AppState {
             let payloads = try await outgoingAttachments(attachments)
             let html: String
             let plain: String
-            if MailHTML.looksLikeHTML(body) {
-                html = body
-                let stripped = QuoteClipper.htmlToText(body)
+            let signed = AppPreferences.shared.signature.appended(to: body, isReply: inReplyTo != nil)
+            if MailHTML.looksLikeHTML(signed) {
+                html = signed
+                let stripped = QuoteClipper.htmlToText(signed)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 plain = stripped.isEmpty ? " " : stripped
             } else {
-                plain = body
-                html = MailComposeHTML.wrapPlain(body)
+                plain = signed
+                html = MailComposeHTML.wrapPlain(signed)
             }
             let rfc822 = GmailOutgoing.rfc822(
                 fromName: account.displayName,
@@ -1085,6 +1222,7 @@ final class AppState {
             messages: mail.messages,
             people: mail.people
         )
+        persistForks()
         return mail.conversations.first?.id
     }
 
@@ -1271,6 +1409,7 @@ final class AppState {
     private func removeGmailUnread(_ id: Conversation.ID) async {
         guard
             let conversation = store.conversation(id: id),
+            !conversation.isFork,
             let threadID = conversation.gmailThreadID
         else { return }
         do {
@@ -1287,6 +1426,7 @@ final class AppState {
     private func addGmailUnread(_ id: Conversation.ID) async {
         guard
             let conversation = store.conversation(id: id),
+            !conversation.isFork,
             let threadID = conversation.gmailThreadID
         else { return }
         do {
@@ -1801,6 +1941,7 @@ final class AppState {
             messages: mail.messages,
             people: mail.people
         )
+        persistForks()
         if persistHistory, let historyID = mail.historyID, !historyID.isEmpty {
             historyIDs[email] = historyID
             MailWatchState.publish(historyByEmail: historyIDs)
@@ -1831,6 +1972,11 @@ final class AppState {
         guard let conversation = store.conversation(id: id),
               let threadID = conversation.gmailThreadID
         else { return }
+        if let parentID = conversation.forkParentID {
+            await hydrateFullThread(parentID, selectionGeneration: selectionGeneration)
+            store.materializeDisplay(in: id)
+            return
+        }
         let existing = store.messages(in: id)
         if !existing.isEmpty, existing.allSatisfy({ !$0.isPartial }) { return }
         guard inflightHydrates.insert(id).inserted else { return }
@@ -1872,6 +2018,7 @@ final class AppState {
                 messages: mail.messages,
                 people: mail.people
             )
+            persistForks()
         } catch is CancellationError {
             return
         } catch {
@@ -1916,6 +2063,7 @@ final class AppState {
                 messages: delta.messages,
                 people: delta.people
             )
+            persistForks()
             if didFinishInitialSync {
                 MailNotifications.shared.notifyNewMail(
                     incoming: delta.messages,
@@ -1963,6 +2111,7 @@ final class AppState {
             messages: mail.messages,
             people: mail.people
         )
+        persistForks()
         if didFinishInitialSync {
             MailNotifications.shared.notifyNewMail(
                 incoming: mail.messages,
@@ -2137,6 +2286,7 @@ final class AppState {
                         messages: mail.messages,
                         people: mail.people
                     )
+                    persistForks()
                     added = mail.conversations.count
                     print("[z8l] loaded \(added) older threads for \(email)")
                     break

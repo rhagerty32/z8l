@@ -75,8 +75,28 @@ struct Person: Identifiable, Hashable, Sendable {
     var photoURL: URL? = nil
     var photoFetchedAt: Date? = nil
     var signatureText: String = ""
+    /// User set this name in z8l; Gmail/signature sync must not replace it.
+    var nameLocked: Bool = false
 
     var id: String { email }
+
+    /// First name for greetings — ignores titles and credentials after a comma.
+    var givenName: String { Person.givenName(from: name) }
+
+    static func givenName(from name: String) -> String {
+        let junk = Set(["regards", "thanks", "thank", "best", "cheers", "sent", "from", "hello", "hi"])
+        let parts = name.split(separator: ",").map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for part in parts {
+            let token = part.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? part
+            if token.contains("@") { continue }
+            let folded = token.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters)
+            if junk.contains(folded) { continue }
+            if token.count >= 2 { return token }
+        }
+        return name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+    }
 
     var hasSignatureDetails: Bool {
         !title.isEmpty || !company.isEmpty || !phone.isEmpty || !website.isEmpty || !address.isEmpty
@@ -84,7 +104,7 @@ struct Person: Identifiable, Hashable, Sendable {
 
     func applying(_ profile: PersonProfile) -> Person {
         var copy = self
-        if !profile.inferredName.isEmpty {
+        if !nameLocked, !profile.inferredName.isEmpty {
             copy.name = Person.richerName(copy.name, profile.inferredName, email: email)
             copy.initials = Person.initials(from: copy.name)
         }
@@ -98,8 +118,16 @@ struct Person: Identifiable, Hashable, Sendable {
 
     func merging(_ other: Person) -> Person {
         var copy = self
-        copy.name = Person.richerName(name, other.name, email: email)
-        copy.initials = Person.initials(from: copy.name)
+        if nameLocked {
+            copy.nameLocked = true
+        } else if other.nameLocked {
+            copy.name = other.name
+            copy.nameLocked = true
+            copy.initials = Person.initials(from: copy.name)
+        } else {
+            copy.name = Person.richerName(name, other.name, email: email)
+            copy.initials = Person.initials(from: copy.name)
+        }
         if !other.title.isEmpty { copy.title = other.title }
         if !other.company.isEmpty { copy.company = other.company }
         if !other.phone.isEmpty { copy.phone = other.phone }
@@ -117,7 +145,7 @@ struct Person: Identifiable, Hashable, Sendable {
 
     func correcting(from profile: PersonProfile, signature: String) -> Person {
         var copy = self
-        if !profile.inferredName.isEmpty {
+        if !nameLocked, !profile.inferredName.isEmpty {
             copy.name = Person.richerName(copy.name, profile.inferredName, email: email)
             copy.initials = Person.initials(from: copy.name)
         }
@@ -139,6 +167,8 @@ struct Person: Identifiable, Hashable, Sendable {
             if trimmed.localizedCaseInsensitiveCompare(local) != .orderedSame { value += 4 }
             if trimmed.contains(" ") { value += 8 }
             if trimmed.contains("@") { value -= 12 }
+            if trimmed.contains(",") { value -= 18 }
+            if trimmed.count > 36 { value -= 10 }
             return value
         }
         return score(second) > score(first) ? second : first

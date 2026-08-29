@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import SwiftUI
 
 struct AttachmentView: View {
@@ -72,6 +73,7 @@ struct ImageAttachment: View {
 
 struct FileChip: View {
     let attachment: Attachment
+    var fillsAvailableWidth: Bool = true
 
     var body: some View {
         HStack(spacing: 8) {
@@ -95,6 +97,107 @@ struct FileChip: View {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(Color.primary.opacity(0.08))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fillsAvailableWidth ? .infinity : nil, alignment: .leading)
+    }
+}
+
+struct InspectorAttachmentRow: View {
+    @Environment(AppState.self) private var appState
+    let attachment: Attachment
+    let conversation: Conversation
+    @State private var hovering = false
+    @State private var busyAction: HoverAction?
+
+    private enum HoverAction: Hashable {
+        case preview
+        case download
+        case attach
+        case forward
+    }
+
+    var body: some View {
+        FileChip(attachment: attachment)
+            .overlay(alignment: .trailing) {
+                if hovering || busyAction != nil {
+                    hoverBar
+                        .padding(.trailing, 4)
+                }
+            }
+            .onHover { hovering = $0 }
+    }
+
+    private var hoverBar: some View {
+        HStack(spacing: 2) {
+            hoverButton("eye", help: "Quick Look", action: .preview) {
+                guard let url = await appState.localFileURL(for: attachment) else { return }
+                AttachmentQuickLook.shared.preview(url)
+            }
+            hoverButton("arrow.down", help: "Download", action: .download) {
+                await appState.saveAttachmentToDisk(attachment)
+            }
+            hoverButton("paperclip", help: "Attach to message", action: .attach) {
+                await appState.attachToOpenComposer(attachment)
+            }
+            hoverButton("arrowshape.turn.up.right", help: "Forward in a new thread", action: .forward) {
+                await appState.forwardAttachmentInNewThread(attachment, from: conversation)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Color.primary.opacity(0.08))
+        }
+    }
+
+    private func hoverButton(
+        _ symbol: String,
+        help: String,
+        action: HoverAction,
+        run: @escaping () async -> Void
+    ) -> some View {
+        Button {
+            Task {
+                busyAction = action
+                await run()
+                busyAction = nil
+            }
+        } label: {
+            Group {
+                if busyAction == action {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: symbol)
+                }
+            }
+            .font(.system(size: 11, weight: .semibold))
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .disabled(busyAction != nil)
+    }
+}
+
+private final class AttachmentQuickLook: NSObject, QLPreviewPanelDataSource, @unchecked Sendable {
+    static let shared = AttachmentQuickLook()
+    private var url: URL?
+
+    func preview(_ url: URL) {
+        self.url = url
+        guard let panel = QLPreviewPanel.shared() else { return }
+        panel.dataSource = self
+        panel.reloadData()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        url == nil ? 0 : 1
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        url as NSURL?
     }
 }

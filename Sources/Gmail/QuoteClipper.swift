@@ -94,6 +94,7 @@ enum QuoteClipper {
 
     private static func peelHTMLSignature(_ html: inout String) -> String {
         let markers = [
+            "z8l-signature",
             "gmail_signature",
             "moz-signature",
             "apple-mail-signature",
@@ -112,7 +113,8 @@ enum QuoteClipper {
         guard let start = earliest else { return "" }
         let signature = String(html[start...])
         let visible = String(html[..<start])
-        if visible.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 {
+        let ours = signature.range(of: "z8l-signature", options: .caseInsensitive) != nil
+        if !ours, visible.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 {
             return ""
         }
         html = visible

@@ -24,6 +24,8 @@ struct MailSearchField: NSViewRepresentable {
         field.focusRingType = .none
         field.maximumRecents = 0
         field.stringValue = text
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         if let cell = field.cell as? NSSearchFieldCell {
             cell.controlSize = .small
             cell.font = .systemFont(ofSize: 13)
@@ -54,7 +56,7 @@ struct MailSearchField: NSViewRepresentable {
 
     final class InnerSearchField: NSSearchField {
         override var intrinsicContentSize: NSSize {
-            NSSize(width: NSView.noIntrinsicMetric, height: 20)
+            NSSize(width: NSView.noIntrinsicMetric, height: 22)
         }
     }
 

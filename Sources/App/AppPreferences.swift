@@ -245,6 +245,9 @@ final class AppPreferences {
     var mutedSenders: [String] {
         didSet { persistMutedSenders() }
     }
+    var signature: MailSignature {
+        didSet { persistSignature() }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -296,6 +299,13 @@ final class AppPreferences {
             mutedSenders = decoded
         } else {
             mutedSenders = []
+        }
+        if let data = defaults.data(forKey: Keys.signature),
+           let decoded = try? JSONDecoder().decode(MailSignature.self, from: data)
+        {
+            signature = decoded
+        } else {
+            signature = .default
         }
     }
 
@@ -492,6 +502,12 @@ final class AppPreferences {
         }
     }
 
+    private func persistSignature() {
+        if let data = try? JSONEncoder().encode(signature) {
+            UserDefaults.standard.set(data, forKey: Keys.signature)
+        }
+    }
+
     private enum Keys {
         static let appearance = "z8l.appearance"
         static let sidebarOpen = "z8l.sidebarOpen"
@@ -511,6 +527,7 @@ final class AppPreferences {
         static let dockUnreadBadge = "z8l.dockUnreadBadge"
         static let mutedThreadIDs = "z8l.mutedThreadIDs"
         static let mutedSenders = "z8l.mutedSenders"
+        static let signature = "z8l.signature"
     }
 }
 

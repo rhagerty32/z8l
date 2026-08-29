@@ -16,7 +16,7 @@ struct ThreadInspector: View {
                 )
             }
         }
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func inspector(for conversation: Conversation) -> some View {
@@ -24,7 +24,7 @@ struct ThreadInspector: View {
         let files = appState.store.messages(in: conversation.id)
             .flatMap(\.visibleAttachments)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text("People")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
@@ -70,30 +70,52 @@ struct ThreadInspector: View {
                         .foregroundStyle(.tertiary)
                         .padding(.top, 4)
                     ForEach(files) { attachment in
-                        AttachmentView(attachment: attachment)
+                        InspectorAttachmentRow(attachment: attachment, conversation: conversation)
                     }
                 }
             }
             .padding(12)
+            .padding(.top, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
+        .contentMargins(.top, 0, for: .scrollContent)
     }
 }
 
 private struct InspectorPersonRow: View {
+    @Environment(AppState.self) private var appState
     @Environment(AppPreferences.self) private var preferences
     let person: Person
     var isSelf: Bool
     @State private var showingProfile = false
+    @State private var renaming = false
+    @State private var nameDraft = ""
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             PersonAvatar(person: person, size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(isSelf ? "You" : person.name)
-                        .font(.subheadline.weight(.medium))
+                    if renaming, !isSelf {
+                        InlineRenameField(
+                            text: $nameDraft,
+                            style: .body(semibold: true),
+                            onSubmit: commitRename,
+                            onCancel: { renaming = false }
+                        )
+                    } else {
+                        Text(isSelf ? "You" : person.name)
+                            .font(.subheadline.weight(.medium))
+                            .help(isSelf ? "You" : "Double-click to edit name")
+                            .highPriorityGesture(
+                                TapGesture(count: 2).onEnded {
+                                    guard !isSelf else { return }
+                                    nameDraft = person.name
+                                    renaming = true
+                                }
+                            )
+                    }
                 }
                 Text(person.email)
                     .font(.caption)
@@ -126,9 +148,17 @@ private struct InspectorPersonRow: View {
         }
         .contentShape(Rectangle())
         .pointerStyle(.link)
-        .onTapGesture { showingProfile = true }
+        .onTapGesture {
+            guard !renaming else { return }
+            showingProfile = true
+        }
         .popover(isPresented: $showingProfile, arrowEdge: .leading) {
             PersonProfilePopover(person: person, isSelf: isSelf)
         }
+    }
+
+    private func commitRename() {
+        appState.renamePerson(email: person.email, name: nameDraft)
+        renaming = false
     }
 }

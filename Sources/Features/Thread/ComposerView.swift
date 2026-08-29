@@ -35,6 +35,7 @@ struct ComposerView: View {
     var showsMergeTagBar: Bool = false
     var onAttach: () -> Void
     var onSend: () -> Void
+    var onDraftReply: (() async throws -> String)? = nil
     @Binding var pendingLabels: [GmailLabel]
     @Environment(AppPreferences.self) private var preferences
 
@@ -56,6 +57,9 @@ struct ComposerView: View {
     @State private var markdownPasteOpen = false
     @State private var markdownParseGeneration = 0
     @State private var markdownPlainGeneration = 0
+    @State private var isDraftingReply = false
+    @State private var draftReplyError: String?
+    @State private var fileDropTargeted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -66,18 +70,21 @@ struct ComposerView: View {
             }
             if !attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
                         ForEach(attachments) { attachment in
-                            FileChip(attachment: attachment)
+                            FileChip(attachment: attachment, fillsAvailableWidth: false)
+                                .padding(.top, 8)
+                                .padding(.trailing, 8)
                                 .overlay(alignment: .topTrailing) {
                                     Button {
                                         attachments.removeAll { $0.id == attachment.id }
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
-                                            .symbolRenderingMode(.hierarchical)
+                                            .font(.system(size: 14))
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.secondary, Color(nsColor: .windowBackgroundColor))
                                     }
                                     .buttonStyle(.plain)
-                                    .offset(x: 4, y: -4)
                                     .disabled(isSending)
                                 }
                         }
@@ -106,20 +113,25 @@ struct ComposerView: View {
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                if showsAttach {
-                    Button(action: onAttach) {
-                        Image(systemName: "paperclip")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Attach (\(preferences.hotkeys.display(for: .attachFile)))")
-                    .disabled(isSending)
-                }
                 VStack(alignment: .leading, spacing: 6) {
                     ComposerFormatBar(
                         state: formatState,
-                        onCommand: issueFormat
+                        onCommand: issueFormat,
+                        showsAttach: showsAttach,
+                        attachHelp: "Attach (\(preferences.hotkeys.display(for: .attachFile)))",
+                        onAttach: onAttach,
+                        showsDraftReply: onDraftReply != nil,
+                        isDraftingReply: isDraftingReply,
+                        draftReplyEnabled: ReplyDraftGenerator.isAvailable,
+                        draftReplyHelp: ReplyDraftGenerator.availabilityHelp,
+                        onDraftReply: { Task { await runDraftReply() } }
                     )
                     .disabled(isSending)
+                    if let draftReplyError {
+                        Text(draftReplyError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                     if showsMergeTagBar {
                         mergeTagBar
                     }
@@ -128,6 +140,9 @@ struct ComposerView: View {
                         focused: composerFocused,
                         maxHeight: maxEditorHeight,
                         hotkeys: preferences.hotkeys,
+                        fileDropEnabled: canDropFiles,
+                        onFileDropTargeted: { fileDropTargeted = $0 },
+                        onFilesDropped: { attachDroppedFiles($0) },
                         mentionOpen: mentionQuery != nil && !mentionMatches.isEmpty,
                         pendingMention: pendingMention,
                         mentionGeneration: mentionGeneration,
@@ -261,7 +276,7 @@ struct ComposerView: View {
                 } else if showsSend {
                     Button("Send", action: onSend)
                         .buttonStyle(.borderedProminent)
-                        .disabled(MailComposeHTML.isBlank(draft) && attachments.isEmpty)
+                        .disabled((MailComposeHTML.isBlank(draft) && attachments.isEmpty) || isDraftingReply)
                 }
             }
         }
@@ -269,6 +284,32 @@ struct ComposerView: View {
         .padding(.vertical, 10)
         .frame(minWidth: 0)
         .background { OpaqueWindowFill() }
+        .overlay {
+            if fileDropTargeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [7, 4]))
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard canDropFiles else { return false }
+            return attachDroppedFiles(urls)
+        } isTargeted: { hovering in
+            fileDropTargeted = hovering && canDropFiles
+        }
+    }
+
+    private var canDropFiles: Bool {
+        showsAttach && !isSending
+    }
+
+    @discardableResult
+    private func attachDroppedFiles(_ urls: [URL]) -> Bool {
+        let imported = ComposeFileStore.importFileURLs(urls)
+        guard !imported.isEmpty else { return false }
+        attachments.append(contentsOf: imported)
+        return true
     }
 
     private var mentionMatches: [Person] {
@@ -283,7 +324,8 @@ struct ComposerView: View {
             people: quotePeople.isEmpty ? mentionPeople : quotePeople,
             labels: gmailLabels,
             snippets: preferences.slashSnippets,
-            quoteAvailable: quotedBody != nil
+            quoteAvailable: quotedBody != nil,
+            draftReplyAvailable: onDraftReply != nil && ReplyDraftGenerator.isAvailable
         )
     }
 
@@ -336,8 +378,23 @@ struct ComposerView: View {
             if !pendingLabels.contains(where: { $0.name.lowercased() == name.lowercased() }) {
                 pendingLabels.append(label)
             }
+        case .draftReply:
+            Task { await runDraftReply() }
         default:
             break
+        }
+    }
+
+    private func runDraftReply() async {
+        guard let onDraftReply, !isDraftingReply else { return }
+        isDraftingReply = true
+        draftReplyError = nil
+        defer { isDraftingReply = false }
+        do {
+            draft = try await onDraftReply()
+            composerFocused.wrappedValue = true
+        } catch {
+            draftReplyError = error.localizedDescription
         }
     }
 
@@ -369,6 +426,14 @@ struct ComposerView: View {
 private struct ComposerFormatBar: View {
     var state: ComposerFormatState
     var onCommand: (ComposerFormatCommand) -> Void
+    var showsAttach: Bool = false
+    var attachHelp: String = "Attach"
+    var onAttach: (() -> Void)? = nil
+    var showsDraftReply: Bool = false
+    var isDraftingReply: Bool = false
+    var draftReplyEnabled: Bool = true
+    var draftReplyHelp: String = ""
+    var onDraftReply: (() -> Void)? = nil
     @State private var showingSize = false
     @State private var showingTextColor = false
     @State private var showingHighlight = false
@@ -401,6 +466,33 @@ private struct ComposerFormatBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
+            if showsAttach {
+                formatButton("paperclip", active: false, help: attachHelp) {
+                    onAttach?()
+                }
+            }
+            if showsDraftReply {
+                Button {
+                    onDraftReply?()
+                } label: {
+                    if isDraftingReply {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 22, height: 22)
+                    } else {
+                        Image(systemName: "apple.intelligence")
+                            .font(.system(size: 12, weight: .regular))
+                            .frame(width: 22, height: 22)
+                            .foregroundStyle(Color.secondary)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .help(draftReplyHelp)
+                .disabled(isDraftingReply || !draftReplyEnabled)
+            }
+            if showsAttach || showsDraftReply {
+                Divider().frame(height: 14)
+            }
             formatButton("bold", active: state.bold, help: "Bold (⌘B)") {
                 onCommand(.toggleBold)
             }

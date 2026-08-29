@@ -20,15 +20,7 @@ struct ConversationListView: View {
             appState.store.conversation(id: id).map { !$0.isPinned }
         } == true
         VStack(spacing: 0) {
-            MailSearchField(
-                text: $appState.searchText,
-                focusNonce: appState.searchFocusNonce,
-                prompt: "Subject or sender",
-                onSubmit: { appState.submitSearch() }
-            )
-            .frame(height: 20)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            listChrome
             if appState.authError != nil {
                 GoogleAuthIssueBanner()
             }
@@ -50,9 +42,10 @@ struct ConversationListView: View {
                     if !pinned.isEmpty {
                         PinnedThreadsGrid(conversations: pinned)
                             .padding(.horizontal, 8)
-                            .padding(.top, 10)
-                            .padding(.bottom, 8)
+                            .padding(.top, 8)
+                            .padding(.bottom, 6)
                             .frame(maxWidth: .infinity)
+                            .fixedSize(horizontal: false, vertical: true)
                             .background {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(pinDropTargeted ? Color.accentColor.opacity(0.12) : Color.clear)
@@ -120,8 +113,6 @@ struct ConversationListView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { HideSplitTitlebarSeparator() }
-        .navigationTitle(appState.listTitle)
-        .toolbarTitleDisplayMode(.inline)
         .onChange(of: appState.searchText) {
             appState.searchQueryDidChange()
         }
@@ -139,6 +130,39 @@ struct ConversationListView: View {
         .onDisappear {
             ConversationDragSession.shared.end(appState: appState)
         }
+    }
+
+    private var listChrome: some View {
+        @Bindable var appState = appState
+        return HStack(spacing: 8) {
+            Button {
+                appState.beginCompose()
+            } label: {
+                Image(systemName: "square.and.pencil")
+            }
+            .buttonStyle(.borderless)
+            .help("New Message (\(preferences.hotkeys.display(for: .newMessage)))")
+            .accessibilityLabel("New Message")
+            Button {
+                preferences.inspectorOpen.toggle()
+            } label: {
+                Image(systemName: "sidebar.trailing")
+            }
+            .buttonStyle(.borderless)
+            .help("Toggle Inspector (\(preferences.hotkeys.display(for: .toggleInspector)))")
+            .accessibilityLabel(preferences.inspectorOpen ? "Hide Inspector" : "Show Inspector")
+            MailSearchField(
+                text: $appState.searchText,
+                focusNonce: appState.searchFocusNonce,
+                prompt: "Subject or sender",
+                onSubmit: { appState.submitSearch() }
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 22)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
     }
 
     private var pinDropDelegate: ConversationPinDropDelegate {
@@ -358,6 +382,14 @@ struct PinnedThreadCell: View {
         VStack(spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
                 PinnedAvatarCluster(people: pinPeople, diameter: 56)
+                if conversation.isFork {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .padding(3)
+                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+                        .offset(x: -2, y: -2)
+                }
                 if unread && preferences.unreadShowDot {
                     Circle()
                         .fill(preferences.unreadAccent.color)
@@ -507,6 +539,13 @@ struct ConversationRow: View {
                         .fill(preferences.unreadAccent.color)
                         .frame(width: 6, height: 6)
                 }
+                if conversation.isFork {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .help("Split from another thread")
+                        .accessibilityLabel("Split thread")
+                }
                 Group {
                     if renaming {
                         InlineRenameField(
@@ -595,6 +634,11 @@ struct ConversationActionsMenu: View {
     var body: some View {
         Button(conversation.isPinned ? "Unpin" : "Pin") {
             appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)
+        }
+        if conversation.isFork {
+            Button("Merge back into original thread") {
+                appState.unforkConversation(conversation.id)
+            }
         }
         Button(preferences.isThreadMuted(conversation.id) ? "Unmute notifications" : "Mute notifications") {
             preferences.setThreadMuted(conversation.id, muted: !preferences.isThreadMuted(conversation.id))

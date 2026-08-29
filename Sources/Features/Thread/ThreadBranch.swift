@@ -9,6 +9,7 @@ struct ThreadBranchClusterView: View {
     var onToggle: (BranchRun) -> Void
     var onReply: (Message) -> Void
     var onReplyAll: (Message) -> Void
+    var onFork: ((BranchRun) -> Void)? = nil
 
     @Environment(AppState.self) private var appState
 
@@ -35,23 +36,37 @@ struct ThreadBranchClusterView: View {
     private func runColumn(_ run: BranchRun) -> some View {
         let collapsed = run.entries.count >= 3 && !expandedBranchIDs.contains(run.id)
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                onToggle(run)
-            } label: {
-                HStack(spacing: 6) {
-                    Text(title(for: run, collapsed: collapsed))
-                        .font(.caption.weight(.medium))
-                    if run.entries.count >= 3 {
-                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                            .font(.caption2.weight(.semibold))
+            HStack(spacing: 6) {
+                Button {
+                    onToggle(run)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(title(for: run, collapsed: collapsed))
+                            .font(.caption.weight(.medium))
+                        if run.entries.count >= 3 {
+                            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
                     }
+                    .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .disabled(run.entries.count < 3)
+                .accessibilityLabel(title(for: run, collapsed: collapsed))
+                .accessibilityHint(run.entries.count >= 3 ? "Shows or hides earlier side-thread messages" : "")
+                if let onFork {
+                    Button {
+                        onFork(run)
+                    } label: {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Split into its own thread")
+                    .accessibilityLabel("Split into its own thread")
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(run.entries.count < 3)
-            .accessibilityLabel(title(for: run, collapsed: collapsed))
-            .accessibilityHint(run.entries.count >= 3 ? "Shows or hides earlier side-thread messages" : "")
             .overlay(alignment: .leading) {
                 Capsule()
                     .fill(Color.secondary.opacity(0.4))
@@ -59,25 +74,31 @@ struct ThreadBranchClusterView: View {
                     .offset(x: -16)
             }
 
-            ForEach(visibleEntries(in: run, collapsed: collapsed), id: \.message.id) { entry in
-                MessageBubble(
-                    message: entry.message,
-                    grouped: entry.grouped,
-                    outgoing: appState.isOutgoing(sender: entry.message.from, in: conversation),
-                    findQuery: findQuery,
-                    findHit: findHit,
-                    compact: true,
-                    onReply: { onReply(entry.message) },
-                    onReplyAll: { onReplyAll(entry.message) }
-                )
-                .id(entry.message.id.uuidString)
+            ForEach(visibleContents(in: run, collapsed: collapsed)) { content in
+                switch content {
+                case .message(let entry):
+                    MessageBubble(
+                        message: entry.message,
+                        grouped: entry.grouped,
+                        outgoing: appState.isOutgoing(sender: entry.message.from, in: conversation),
+                        findQuery: findQuery,
+                        findHit: findHit,
+                        compact: true,
+                        onReply: { onReply(entry.message) },
+                        onReplyAll: { onReplyAll(entry.message) }
+                    )
+                    .id(entry.message.id.uuidString)
+                case .event(let event):
+                    SystemEventRow(event: event, compact: true)
+                }
             }
         }
     }
 
-    private func visibleEntries(in run: BranchRun, collapsed: Bool) -> [BranchEntry] {
-        guard collapsed, let last = run.entries.last else { return run.entries }
-        return [BranchEntry(message: last.message, grouped: false)]
+    private func visibleContents(in run: BranchRun, collapsed: Bool) -> [BranchContent] {
+        let contents = run.contents.isEmpty ? run.entries.map { BranchContent.message($0) } : run.contents
+        guard collapsed, let last = run.entries.last else { return contents }
+        return [.message(BranchEntry(message: last.message, grouped: false))]
     }
 
     private func title(for run: BranchRun, collapsed: Bool) -> String {

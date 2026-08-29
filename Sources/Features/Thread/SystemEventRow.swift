@@ -3,13 +3,14 @@ import SwiftUI
 struct SystemEventRow: View {
     @Environment(AppState.self) private var appState
     let event: ParticipantEvent
+    var compact = false
 
     var body: some View {
         Text(label)
             .font(.caption)
             .foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: compact ? .leading : .center)
+            .padding(.vertical, compact ? 2 : 4)
     }
 
     private var label: String {

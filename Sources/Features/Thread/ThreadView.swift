@@ -24,6 +24,9 @@ struct ThreadView: View {
     @State private var suppressAddressingReset = false
     @State private var revealMessages = false
     @State private var pendingLabels: [GmailLabel] = []
+    @State private var suggestedReplyHTML: String?
+    @State private var isSuggestingReply = false
+    @State private var suggestionDismissed = false
 
     var body: some View {
         Group {
@@ -146,15 +149,20 @@ struct ThreadView: View {
                     onReplyAllSlash: applySlashAll,
                     onAttach: { showingImporter = true },
                     onSend: { send(in: conversation) },
+                    onDraftReply: {
+                        try await ReplyDraftGenerator.replyHTML(
+                            subject: conversation.subject,
+                            messages: messages,
+                            people: appState.store.people,
+                            selfEmails: Set(appState.store.accounts.map(\.email)),
+                            notes: draft
+                        )
+                    },
                     pendingLabels: $pendingLabels
                 )
             }
             .background { OpaqueWindowFill() }
         }
-        .navigationTitle(conversation.title(
-            people: appState.store.people,
-            selfEmails: Set(appState.store.accounts.map(\.email))
-        ))
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: [.item],
@@ -171,6 +179,9 @@ struct ThreadView: View {
         .onChange(of: appState.pendingQuote) { _, quote in
             applyQuote(quote)
         }
+        .onChange(of: appState.pendingComposerDrop) { _, drop in
+            applyComposerDrop(drop)
+        }
         .onChange(of: replyMode) { _, _ in
             if suppressAddressingReset {
                 suppressAddressingReset = false
@@ -178,8 +189,14 @@ struct ThreadView: View {
             }
             applyAddressing(for: conversation)
         }
+        .task(id: suggestionFingerprint) {
+            await loadSuggestedReply()
+        }
         .onChange(of: conversationID) { _, _ in
             expandedBranchIDs = []
+            suggestedReplyHTML = nil
+            isSuggestingReply = false
+            suggestionDismissed = false
             resetComposer(for: conversation)
         }
         .onExitCommand {
@@ -214,6 +231,15 @@ struct ThreadView: View {
                         timelineRow(item, conversation: conversation)
                             .id(item.id)
                     }
+                    if showsSuggestedReply {
+                        SuggestedReplyBubble(
+                            html: suggestedReplyHTML,
+                            isLoading: isSuggestingReply,
+                            onAccept: acceptSuggestedReply,
+                            onDismiss: { suggestionDismissed = true }
+                        )
+                        .id(Self.suggestedReplyAnchor)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -227,6 +253,12 @@ struct ThreadView: View {
                 }
             }
             .onChange(of: items.last?.id) { _, _ in
+                scrollToEnd(items: items, proxy: proxy)
+            }
+            .onChange(of: suggestedReplyHTML) { _, _ in
+                scrollToEnd(items: items, proxy: proxy)
+            }
+            .onChange(of: isSuggestingReply) { _, _ in
                 scrollToEnd(items: items, proxy: proxy)
             }
             .onChange(of: findQuery) { _, _ in
@@ -262,7 +294,8 @@ struct ThreadView: View {
                 findHit: findPresented ? currentFindHit : nil,
                 onToggle: { toggleBranch($0) },
                 onReply: { reply(to: $0, mode: .reply, in: conversation) },
-                onReplyAll: { reply(to: $0, mode: .replyAll, in: conversation) }
+                onReplyAll: { reply(to: $0, mode: .replyAll, in: conversation) },
+                onFork: conversation.isFork ? nil : { forkBranch($0, in: conversation) }
             )
         }
     }
@@ -299,10 +332,15 @@ struct ThreadView: View {
         expandedBranchIDs.insert(run.id)
     }
 
+    private static let suggestedReplyAnchor = "suggested-reply"
+
     private func scrollToEnd(items: [TimelineItem], proxy: ScrollViewProxy) {
-        guard let last = items.last else { return }
         Task { @MainActor in
-            proxy.scrollTo(last.id, anchor: .bottom)
+            if showsSuggestedReply {
+                proxy.scrollTo(Self.suggestedReplyAnchor, anchor: .bottom)
+            } else if let last = items.last {
+                proxy.scrollTo(last.id, anchor: .bottom)
+            }
         }
     }
 
@@ -331,6 +369,62 @@ struct ThreadView: View {
         )
     }
 
+    private var suggestionFingerprint: String {
+        let last = messages.last?.id.uuidString ?? "none"
+        let lastName = messages.last.map { appState.store.person(for: $0.from).name } ?? ""
+        let partial = messages.contains(where: \.isPartial) ? "partial" : "full"
+        return "\(conversationID.uuidString)-\(last)-\(messages.count)-\(partial)-\(lastName)"
+    }
+
+    private var lastMessageIsInbound: Bool {
+        guard let last = messages.last else { return false }
+        return !appState.store.isSelf(last.from)
+    }
+
+    private var showsSuggestedReply: Bool {
+        ReplyDraftGenerator.isAvailable
+            && !suggestionDismissed
+            && MailComposeHTML.isBlank(draft)
+            && lastMessageIsInbound
+            && (isSuggestingReply || suggestedReplyHTML != nil)
+    }
+
+    private func acceptSuggestedReply() {
+        guard let suggestedReplyHTML, !suggestedReplyHTML.isEmpty else { return }
+        draft = suggestedReplyHTML
+        suggestionDismissed = true
+        composerFocused = true
+    }
+
+    private func loadSuggestedReply() async {
+        guard ReplyDraftGenerator.isAvailable else { return }
+        guard let conversation else { return }
+        let snapshot = messages
+        guard !snapshot.isEmpty, snapshot.allSatisfy({ !$0.isPartial }) else { return }
+        guard let last = snapshot.last, !appState.store.isSelf(last.from) else {
+            suggestedReplyHTML = nil
+            isSuggestingReply = false
+            return
+        }
+        isSuggestingReply = true
+        suggestedReplyHTML = nil
+        defer { isSuggestingReply = false }
+        do {
+            let html = try await ReplyDraftGenerator.replyHTML(
+                subject: conversation.subject,
+                messages: snapshot,
+                people: appState.store.people,
+                selfEmails: Set(appState.store.accounts.map(\.email)),
+                notes: ""
+            )
+            guard !Task.isCancelled else { return }
+            suggestedReplyHTML = html
+        } catch {
+            guard !Task.isCancelled else { return }
+            suggestedReplyHTML = nil
+        }
+    }
+
     private func resetComposer(for conversation: Conversation?) {
         draft = ""
         pendingAttachments = []
@@ -349,12 +443,28 @@ struct ThreadView: View {
         closeFind()
     }
 
+    private func forkBranch(_ run: BranchRun, in conversation: Conversation) {
+        appState.forkBranch(run, from: conversation)
+    }
+
     private func applyAddressing(for conversation: Conversation, around message: Message? = nil) {
         let store = appState.store
         let messagePeople = message.map {
             GmailOutgoing.uniquedEmails([$0.from] + $0.recipientEmails)
         } ?? []
-        let room = GmailOutgoing.uniquedEmails(conversation.participantEmails + messagePeople)
+        let branchRoom: [String]
+        if let message {
+            let items = Timeline.items(messages: messages, store: store)
+            if let run = Timeline.run(containing: message.id, in: items) {
+                branchRoom = Array(run.key.emails)
+            } else {
+                branchRoom = []
+            }
+        } else {
+            branchRoom = []
+        }
+        let roomSource = branchRoom.isEmpty ? conversation.participantEmails + messagePeople : branchRoom
+        let room = GmailOutgoing.uniquedEmails(roomSource)
             .filter { !store.isSelf($0) }
         let messageOthers = messagePeople.filter { !store.isSelf($0) }
         let primary: String?
@@ -469,6 +579,13 @@ struct ThreadView: View {
         draft = MailComposeHTML.appendQuote(quote, toHTML: draft)
         composerFocused = true
         appState.clearPendingQuote()
+    }
+
+    private func applyComposerDrop(_ drop: PendingComposerDrop?) {
+        guard let drop else { return }
+        pendingAttachments.append(contentsOf: drop.attachments)
+        composerFocused = true
+        appState.clearPendingComposerDrop()
     }
 
     private func addImportedFiles(_ result: Result<[URL], Error>) {
@@ -599,11 +716,6 @@ struct ThreadHeader: View {
     @State private var editing = false
     @State private var titleDraft = ""
 
-    init(conversation: Conversation, replyMode: Binding<ReplyMode>) {
-        self.conversation = conversation
-        self._replyMode = replyMode
-    }
-
     var body: some View {
         let selfEmails = Set(appState.store.accounts.map(\.email))
         let others = conversation.participantEmails
@@ -611,38 +723,43 @@ struct ThreadHeader: View {
             .map { appState.store.person(for: $0) }
         let title = conversation.title(people: appState.store.people, selfEmails: selfEmails)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Group {
-                        if editing {
-                            InlineRenameField(
-                                text: $titleDraft,
-                                style: .headline,
-                                onSubmit: saveTitle,
-                                onCancel: { editing = false }
-                            )
-                        } else {
+            HStack(alignment: .center, spacing: 10) {
+                if conversation.isFork {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .help("Split from another thread")
+                }
+                AvatarStack(people: others, size: 22)
+                Group {
+                    if editing {
+                        InlineRenameField(
+                            text: $titleDraft,
+                            style: .headline,
+                            onSubmit: saveTitle,
+                            onCancel: { editing = false }
+                        )
+                    } else {
+                        HStack(spacing: 6) {
                             Text(title)
-                                .font(.headline)
+                                .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
+                            if !others.isEmpty {
+                                Text(others.map(\.name).joined(separator: ", "))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .overlay {
-                        DoubleClickCatcher(enabled: !editing) {
-                            startEditing(title)
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        AvatarStack(people: others, size: 22)
-                        Text(others.map(\.name).joined(separator: ", "))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .overlay {
+                    DoubleClickCatcher(enabled: !editing) {
+                        startEditing(title)
+                    }
+                }
                 Button {
                     appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)
                 } label: {
@@ -651,16 +768,25 @@ struct ThreadHeader: View {
                 }
                 .buttonStyle(.plain)
                 .help(conversation.isPinned ? "Unpin" : "Pin")
-                Picker("Reply", selection: $replyMode) {
-                    Text("Reply All").tag(ReplyMode.replyAll)
-                    Text("Reply").tag(ReplyMode.reply)
+                Menu {
+                    Picker("Reply", selection: $replyMode) {
+                        Text("Reply All").tag(ReplyMode.replyAll)
+                        Text("Reply").tag(ReplyMode.reply)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(replyMode == .replyAll ? "Reply All" : "Reply")
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.subheadline)
                 }
-                .pickerStyle(.menu)
+                .menuIndicator(.hidden)
                 .fixedSize()
-                .controlSize(.small)
+                .help("Choose Reply or Reply All")
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.vertical, 6)
             Divider()
         }
     }

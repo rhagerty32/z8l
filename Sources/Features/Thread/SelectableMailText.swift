@@ -279,6 +279,7 @@ struct GrowingComposerText: NSViewRepresentable {
         }
         scroll.documentView = view
         context.coordinator.applyContent(text, to: view)
+        context.coordinator.seenSwiftUIText = text
         context.coordinator.scroll = scroll
         return scroll
     }
@@ -310,12 +311,15 @@ struct GrowingComposerText: NSViewRepresentable {
                 context.coordinator.parent.onFormatState(ComposerMarkdown.formatState(of: view))
                 context.coordinator.publish(from: view)
             }
-        } else if pendingMention == nil, text != context.coordinator.publishedHTML {
+        } else if pendingMention == nil, text != context.coordinator.publishedHTML,
+                  text != context.coordinator.seenSwiftUIText
+        {
             let cursor = view.selectedRange()
             context.coordinator.applyContent(text, to: view)
             let length = view.textStorage?.length ?? 0
             view.setSelectedRange(NSRange(location: min(cursor.location, length), length: 0))
         }
+        context.coordinator.seenSwiftUIText = text
         if focused.wrappedValue {
             if !context.coordinator.didApplyFocus, view.window?.firstResponder !== view {
                 view.window?.makeFirstResponder(view)
@@ -341,6 +345,7 @@ struct GrowingComposerText: NSViewRepresentable {
         var lastSlashRange: NSRange?
         var pendingMarkdown: String?
         var publishedHTML = ""
+        var seenSwiftUIText = ""
         var didApplyFocus = false
         private var expandingMention = false
         private var lastLayoutWidth: CGFloat = 0

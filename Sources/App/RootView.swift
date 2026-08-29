@@ -107,15 +107,18 @@ struct MainSplitView: View {
             ThreadView(conversationID: conversation.id)
                 .id(conversation.id)
                 .transaction { $0.disablesAnimations = true }
-        } else if appState.isRestoringMail {
+        } else if appState.isRestoringMail || appState.isSyncing {
             ProgressView("Loading inbox…")
                 .controlSize(.regular)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if appState.navigableConversations.isEmpty {
             ContentUnavailableView(
-                "No conversations",
-                systemImage: appState.listSymbol,
-                description: Text("Nothing in \(appState.listTitle.lowercased()) yet.")
+                appState.authError == nil ? "No conversations" : "Couldn't load mail",
+                systemImage: appState.authError == nil ? appState.listSymbol : "exclamationmark.triangle",
+                description: Text(
+                    appState.authError
+                        ?? "Nothing in \(appState.listTitle.lowercased()) yet."
+                )
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

@@ -90,6 +90,11 @@ enum GmailAPIError: LocalizedError {
         if case .http(404, _) = self { return true }
         return false
     }
+
+    var isUnauthorized: Bool {
+        if case .http(401, _) = self { return true }
+        return false
+    }
 }
 
 struct GmailHistoryList: Decodable {

@@ -311,7 +311,10 @@ final class AppState {
             if selectedConversationID == nil {
                 selectedConversationID = visibleConversations.first?.id
             }
-            isRestoringMail = false
+            let localEmpty = catalog.conversations.isEmpty
+            if !localEmpty {
+                isRestoringMail = false
+            }
             let accountByConversation = Dictionary(
                 uniqueKeysWithValues: catalog.conversations.map { ($0.id, $0.accountID) }
             )
@@ -325,16 +328,17 @@ final class AppState {
             if let selected = selectedConversationID {
                 store.materializeDisplay(in: selected)
             }
+            if let session = googleAuth.restoreSession() {
+                let visible = historyIDs[session.email] == nil || localEmpty
+                await syncAccount(session.email, kind: .automatic, userVisible: visible)
+            }
         } catch {
             isRestoringMail = false
             authError = error.localizedDescription
             print("[z8l] database: \(error)")
             return
         }
-        if let session = googleAuth.restoreSession() {
-            let visible = historyIDs[session.email] == nil
-            await syncAccount(session.email, kind: .automatic, userVisible: visible)
-        }
+        isRestoringMail = false
         didFinishInitialSync = true
         MailNotifications.shared.refreshDockBadge()
         if visibleConversations.count < 25 {
@@ -537,6 +541,16 @@ final class AppState {
     func resyncAccount(_ id: Account.ID) async {
         authError = nil
         await syncAccount(id, kind: .full, userVisible: true)
+    }
+
+    func retryMailSync() async {
+        authError = nil
+        guard let email = currentAccount?.email else { return }
+        await syncAccount(email, kind: .automatic, userVisible: true)
+    }
+
+    func reauthenticateGoogle() async {
+        await addGoogleAccount()
     }
 
     func removeAccount(_ id: Account.ID) {
@@ -1563,39 +1577,74 @@ final class AppState {
             }
         }
         do {
-            let token = try await googleAuth.validAccessToken(for: email)
-            switch kind {
-            case .full:
-                try await runFullSync(email: email, token: token, userVisible: userVisible)
-            case .automatic:
-                var didFull = false
-                if let historyID = historyIDs[email], !historyID.isEmpty {
-                    do {
-                        try await runIncrementalSync(email: email, token: token, historyID: historyID)
-                    } catch GmailSyncError.historyExpired {
-                        print("[z8l] history expired for \(email), full sync")
-                        try await runFullSync(email: email, token: token, userVisible: userVisible)
-                        didFull = true
-                    }
-                } else {
-                    try await runFullSync(email: email, token: token, userVisible: userVisible)
-                    didFull = true
-                }
-                if !didFull {
-                    try await runPeekNew(email: email, token: token)
-                }
-            }
-            try? await loadGmailLabels(token: token)
+            try await runSync(email: email, kind: kind, userVisible: userVisible, forceRefresh: false)
+            authError = nil
             return true
         } catch is CancellationError {
             return false
-        } catch {
-            if userVisible {
-                authError = error.localizedDescription
+        } catch let error as GmailAPIError where error.isUnauthorized {
+            do {
+                print("[z8l] Gmail 401 for \(email), forcing token refresh")
+                try await runSync(email: email, kind: kind, userVisible: userVisible, forceRefresh: true)
+                authError = nil
+                return true
+            } catch is CancellationError {
+                return false
+            } catch {
+                recordSyncFailure(error, userVisible: userVisible)
+                return false
             }
-            print("[z8l] sync failed: \(error)")
+        } catch {
+            recordSyncFailure(error, userVisible: userVisible)
             return false
         }
+    }
+
+    private func runSync(
+        email: String,
+        kind: SyncKind,
+        userVisible: Bool,
+        forceRefresh: Bool
+    ) async throws {
+        let token = try await googleAuth.validAccessToken(for: email, forceRefresh: forceRefresh)
+        switch kind {
+        case .full:
+            try await runFullSync(email: email, token: token, userVisible: userVisible)
+        case .automatic:
+            var didFull = false
+            if let historyID = historyIDs[email], !historyID.isEmpty {
+                do {
+                    try await runIncrementalSync(email: email, token: token, historyID: historyID)
+                } catch GmailSyncError.historyExpired {
+                    print("[z8l] history expired for \(email), full sync")
+                    try await runFullSync(email: email, token: token, userVisible: userVisible)
+                    didFull = true
+                }
+            } else {
+                try await runFullSync(email: email, token: token, userVisible: userVisible)
+                didFull = true
+            }
+            if !didFull {
+                try await runPeekNew(email: email, token: token)
+            }
+        }
+        try? await loadGmailLabels(token: token)
+    }
+
+    private func recordSyncFailure(_ error: Error, userVisible: Bool) {
+        let authFailure = Self.isGoogleAuthFailure(error)
+        if userVisible || authFailure {
+            authError = error.localizedDescription
+        }
+        print("[z8l] sync failed: \(error)")
+    }
+
+    private static func isGoogleAuthFailure(_ error: Error) -> Bool {
+        if error is GoogleAuthError { return true }
+        guard let api = error as? GmailAPIError else { return false }
+        if api.isUnauthorized { return true }
+        if case .http(403, _) = api { return true }
+        return false
     }
 
     private func runFullSync(email: String, token: String, userVisible: Bool) async throws {

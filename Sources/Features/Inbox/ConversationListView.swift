@@ -29,6 +29,9 @@ struct ConversationListView: View {
             .frame(height: 20)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
+            if appState.authError != nil {
+                GoogleAuthIssueBanner()
+            }
             if listed.isEmpty && pinned.isEmpty {
                 if appState.isSearchingRemote {
                     ProgressView("Searching Gmail…")
@@ -160,14 +163,17 @@ struct ConversationListView: View {
             ContentUnavailableView.search(text: appState.searchText)
         } else {
             ContentUnavailableView(
-                "No conversations",
-                systemImage: appState.listSymbol,
+                appState.authError == nil ? "No conversations" : "Couldn't load mail",
+                systemImage: appState.authError == nil ? appState.listSymbol : "exclamationmark.triangle",
                 description: Text(emptyDescription)
             )
         }
     }
 
     private var emptyDescription: String {
+        if let authError = appState.authError {
+            return authError
+        }
         if appState.isSyncing {
             return "Syncing mail…"
         }
@@ -181,6 +187,34 @@ struct ConversationListView: View {
             return "This mailbox is empty."
         }
         return "Nothing in \(appState.mailbox.title.lowercased())."
+    }
+}
+
+struct GoogleAuthIssueBanner: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(appState.authError ?? "Couldn't refresh Google sign-in.")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Button("Try again") {
+                    Task { await appState.retryMailSync() }
+                }
+                .disabled(appState.isSyncing || appState.isSigningIn)
+                Button("Sign in again") {
+                    Task { await appState.reauthenticateGoogle() }
+                }
+                .disabled(appState.isSigningIn)
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.08))
     }
 }
 

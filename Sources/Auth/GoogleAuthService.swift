@@ -111,8 +111,8 @@ final class GoogleAuthService {
         TokenStore.delete(email: email)
     }
 
-    func validAccessToken(for email: String) async throws -> String {
-        try await GoogleTokenRefresh.validAccessToken(for: email)
+    func validAccessToken(for email: String, forceRefresh: Bool = false) async throws -> String {
+        try await GoogleTokenRefresh.validAccessToken(for: email, forceRefresh: forceRefresh)
     }
 
     private static func authorizationURL(

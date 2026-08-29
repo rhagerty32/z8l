@@ -5,34 +5,76 @@ struct MessageBubble: View {
     @Environment(AppPreferences.self) private var preferences
     let message: Message
     var grouped: Bool
-    var subsetCaption: String?
     var outgoing: Bool
+    var findQuery: String = ""
+    var findHit: ThreadFindHit? = nil
+    var compact: Bool = false
+    var onReply: (() -> Void)? = nil
+    var onReplyAll: (() -> Void)? = nil
     @State private var showingQuote = false
     @State private var showingProfile = false
     @State private var showingFullMessage = false
+    @State private var showingRaw = false
+    @State private var showingHTML = false
+    @State private var rawSection: RawMessageSection = .headers
     @State private var htmlClipped = false
     @State private var quoteHTMLClipped = false
+    @State private var selection: SelectionReport?
 
     var body: some View {
         let person = appState.store.person(for: message.from)
         let isSelf = appState.store.isSelf(message.from)
         HStack(alignment: .top, spacing: 8) {
             if outgoing {
-                Spacer(minLength: 48)
+                Spacer(minLength: 12)
                 bubbleColumn()
                 avatarSlot(person: person)
             } else {
                 avatarSlot(person: person)
                 bubbleColumn()
-                Spacer(minLength: 48)
+                Spacer(minLength: 12)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity)
         .popover(isPresented: $showingProfile, arrowEdge: outgoing ? .trailing : .leading) {
             PersonProfilePopover(person: person, isSelf: isSelf)
         }
         .sheet(isPresented: $showingFullMessage) {
             FullMessageDialog(message: message, outgoing: outgoing)
+        }
+        .sheet(isPresented: $showingRaw) {
+            RawMessageSheet(message: message, initial: rawSection)
+        }
+        .sheet(isPresented: $showingHTML) {
+            RenderedHTMLSheet(message: message)
+        }
+        .onAppear(perform: revealFindHit)
+        .onChange(of: findHit) { _, _ in
+            revealFindHit()
+        }
+    }
+
+    private var isCurrentFindMessage: Bool {
+        findHit?.messageID == message.id
+    }
+
+    private var bodyFindRange: NSRange? {
+        guard isCurrentFindMessage, findHit?.field == .body else { return nil }
+        return findHit?.range
+    }
+
+    private var quotedFindRange: NSRange? {
+        guard isCurrentFindMessage, findHit?.field == .quoted else { return nil }
+        return findHit?.range
+    }
+
+    private var findPreviewHeight: CGFloat? {
+        isCurrentFindMessage ? nil : preferences.messagePreviewLength.maxHeight
+    }
+
+    private func revealFindHit() {
+        if findHit?.messageID == message.id, findHit?.field == .quoted {
+            showingQuote = true
         }
     }
 
@@ -56,30 +98,54 @@ struct MessageBubble: View {
                 HStack(spacing: 8) {
                     Text(appState.store.displayName(for: message.from))
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                         .pointerStyle(.link)
                         .onTapGesture { showingProfile = true }
                     Text(Formatters.messageTime(message.sentAt))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
+                .frame(maxWidth: .infinity, alignment: outgoing ? .trailing : .leading)
             }
-            if message.hasHTMLBody, let html = message.htmlBody {
-                clippedPreview(isClipped: htmlClipped, fill: bubbleFill) {
+            if message.isBareForward {
+                forwardPlaceholder
+            } else if message.hasHTMLBody, let html = message.htmlBody {
+                clippedPreview(isClipped: htmlClipped && !isCurrentFindMessage, fill: bubbleFill) {
                     MailHTMLBody(
                         html: html,
-                        maxHeight: preferences.messagePreviewLength.maxHeight,
-                        isClipped: $htmlClipped
+                        maxHeight: findPreviewHeight,
+                        isClipped: $htmlClipped,
+                        highlightQuery: findQuery,
+                        activeRange: bodyFindRange,
+                        onSelectionChange: { report in
+                            selection = report
+                        }
                     )
                 }
+                .overlay(alignment: .topLeading) {
+                    selectionToolbar(padding: CGSize(width: 10, height: 8))
+                }
             } else if !message.body.isEmpty {
-                clippedPreview(isClipped: preferences.messagePreviewLength.truncatesText(message.body), fill: bubbleFill) {
-                    Text(message.body)
-                        .textSelection(.enabled)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(preferences.messagePreviewLength.lineLimit)
+                clippedPreview(isClipped: preferences.messagePreviewLength.truncatesText(message.body) && !isCurrentFindMessage, fill: bubbleFill) {
+                    SelectableMailText(
+                        content: .plain(message.body),
+                        maxHeight: findPreviewHeight,
+                        highlightQuery: findQuery,
+                        activeRange: bodyFindRange,
+                        onSelectionChange: { report in
+                            selection = report
+                        }
+                    )
+                    .frame(maxHeight: findPreviewHeight, alignment: .top)
+                    .clipped()
+                }
+                .overlay(alignment: .topLeading) {
+                    selectionToolbar(padding: CGSize(width: 10, height: 8))
                 }
             }
-            if message.hasHiddenQuote {
+            if hasRevealableQuote {
                 Button {
                     showingQuote.toggle()
                 } label: {
@@ -92,22 +158,28 @@ struct MessageBubble: View {
                 }
                 .buttonStyle(.plain)
                 if showingQuote {
-                    if let html = message.htmlQuoted, !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        clippedPreview(isClipped: quoteHTMLClipped, fill: quoteFill) {
+                    if let html = revealedQuoteHTML {
+                        clippedPreview(isClipped: quoteHTMLClipped && !isCurrentFindMessage, fill: quoteFill) {
                             MailHTMLBody(
                                 html: html,
-                                maxHeight: preferences.messagePreviewLength.maxHeight,
-                                isClipped: $quoteHTMLClipped
+                                maxHeight: findPreviewHeight,
+                                isClipped: $quoteHTMLClipped,
+                                highlightQuery: findQuery,
+                                activeRange: quotedFindRange
                             )
                         }
-                    } else if let quoted = message.quotedBody {
-                        clippedPreview(isClipped: preferences.messagePreviewLength.truncatesText(quoted), fill: quoteFill) {
-                            Text(quoted)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(preferences.messagePreviewLength.lineLimit)
+                    } else if let quoted = revealedQuotePlain {
+                        clippedPreview(isClipped: preferences.messagePreviewLength.truncatesText(quoted) && !isCurrentFindMessage, fill: quoteFill) {
+                            SelectableMailText(
+                                content: .plain(quoted),
+                                maxHeight: findPreviewHeight,
+                                highlightQuery: findQuery,
+                                activeRange: quotedFindRange
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxHeight: findPreviewHeight, alignment: .top)
+                            .clipped()
                         }
                     }
                 }
@@ -123,17 +195,111 @@ struct MessageBubble: View {
                 .font(.caption)
                 .foregroundStyle(.blue)
             }
-            if let subsetCaption {
-                Text(subsetCaption)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
         }
-        .frame(maxWidth: bubbleMaxWidth, alignment: outgoing ? .trailing : .leading)
+        .frame(minWidth: 0, maxWidth: bubbleMaxWidth, alignment: outgoing ? .trailing : .leading)
+        .contextMenu { messageMenu }
+    }
+
+    @ViewBuilder
+    private func selectionToolbar(padding: CGSize) -> some View {
+        if !showingFullMessage {
+            MessageSelectionChrome(
+                message: message,
+                selection: selection,
+                padding: padding,
+                onClear: { selection = nil }
+            )
+        }
     }
 
     private var bubbleMaxWidth: CGFloat {
-        message.hasHTMLBody ? 720 : 560
+        let wide: CGFloat = message.hasHTMLBody && !message.isBareForward ? 720 : 560
+        return compact ? min(wide, 480) : wide
+    }
+
+    private var hasRevealableQuote: Bool {
+        message.hasHiddenQuote || revealableForwardBody != nil
+    }
+
+    private var revealedQuoteHTML: String? {
+        guard let html = message.htmlQuoted?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty else {
+            return nil
+        }
+        return message.htmlQuoted
+    }
+
+    private var revealedQuotePlain: String? {
+        if let quoted = message.quotedBody, !quoted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return quoted
+        }
+        return revealableForwardBody
+    }
+
+    private var revealableForwardBody: String? {
+        guard message.isBareForward, !message.hasHiddenQuote else { return nil }
+        let text = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : message.body
+    }
+
+    private var forwardPlaceholder: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrowshape.turn.up.right")
+            Text("Forwarded the message")
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(bubbleFill))
+    }
+
+    @ViewBuilder
+    private var messageMenu: some View {
+        Button("Reply") {
+            if let onReply {
+                onReply()
+            } else {
+                appState.issue(.reply)
+            }
+        }
+        .mailHotkey(.reply, bindings: preferences.hotkeys)
+        Button("Reply All") {
+            if let onReplyAll {
+                onReplyAll()
+            } else {
+                appState.issue(.replyAll)
+            }
+        }
+        .mailHotkey(.replyAll, bindings: preferences.hotkeys)
+        Button("Forward") {
+            appState.forwardMessage(message)
+        }
+        Divider()
+        Button("Copy Message") {
+            appState.copyMessage(message)
+        }
+        Button("Copy as Quote") {
+            appState.copyQuoted(message)
+        }
+        Divider()
+        Menu("View Raw") {
+            Button("Headers") { openRaw(.headers) }
+            Button("Plain body") { openRaw(.plain) }
+            Button("Full MIME") { openRaw(.mime) }
+            Button("Rendered HTML") { showingHTML = true }
+                .disabled(message.fullHTMLBody == nil)
+        }
+        if message.gmailMessageID != nil {
+            Divider()
+            Button("Delete Message", role: .destructive) {
+                appState.deleteMessage(message)
+            }
+        }
+    }
+
+    private func openRaw(_ section: RawMessageSection) {
+        rawSection = section
+        showingRaw = true
     }
 
     private var bubbleFill: Color {
@@ -149,25 +315,26 @@ struct MessageBubble: View {
         fill: Color,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        HugContent(maxWidth: bubbleMaxWidth) {
-            content()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .padding(.bottom, isClipped ? 18 : 0)
-                .background(RoundedRectangle(cornerRadius: 8).fill(fill))
-                .overlay(alignment: .bottom) {
-                    if isClipped {
-                        clipFade(fill: fill)
+        content()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .padding(.bottom, isClipped ? 18 : 0)
+            .background(RoundedRectangle(cornerRadius: 8).fill(fill))
+            .overlay(alignment: .bottom) {
+                if isClipped {
+                    clipFade(fill: fill)
+                    Button {
+                        showingFullMessage = true
+                    } label: {
+                        Text("Show full message")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 6)
                     }
+                    .buttonStyle(.plain)
                 }
-                .overlay {
-                    if isClipped {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { showingFullMessage = true }
-                    }
-                }
-        }
+            }
+            .frame(maxWidth: bubbleMaxWidth, alignment: outgoing ? .trailing : .leading)
         .pointerStyle(isClipped ? .link : .default)
         .help(isClipped ? "Click to read the full message" : "")
     }
@@ -187,37 +354,8 @@ struct MessageBubble: View {
                     style: .continuous
                 )
             )
-            Text("Show full message")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 6)
         }
         .allowsHitTesting(false)
-    }
-}
-
-/// Wraps at `maxWidth`, but sizes to the text when it's shorter.
-private struct HugContent: Layout {
-    var maxWidth: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let cap = min(maxWidth, proposal.width ?? maxWidth)
-        let singleLine = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
-        if singleLine.width <= cap {
-            return singleLine
-        }
-        return child.sizeThatFits(ProposedViewSize(width: cap, height: proposal.height))
-    }
-
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout Void
-    ) {
-        guard let child = subviews.first else { return }
-        child.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -226,6 +364,7 @@ struct FullMessageDialog: View {
     @Environment(\.dismiss) private var dismiss
     let message: Message
     var outgoing: Bool
+    @State private var selection: SelectionReport?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -233,15 +372,40 @@ struct FullMessageDialog: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if message.hasHTMLBody, let html = message.htmlBody {
-                        MailHTMLBody(html: html)
+                    if message.isBareForward {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrowshape.turn.up.right")
+                            Text("Forwarded the message")
+                        }
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    } else if message.hasHTMLBody, let html = message.htmlBody {
+                        MailHTMLBody(
+                            html: html,
+                            onSelectionChange: { selection = $0 }
+                        )
+                        .overlay(alignment: .topLeading) {
+                            MessageSelectionChrome(
+                                message: message,
+                                selection: selection,
+                                onClear: { selection = nil }
+                            )
+                        }
                     } else if !message.body.isEmpty {
-                        Text(message.body)
-                            .textSelection(.enabled)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        SelectableMailText(
+                            content: .plain(message.body),
+                            onSelectionChange: { selection = $0 }
+                        )
+                        .overlay(alignment: .topLeading) {
+                            MessageSelectionChrome(
+                                message: message,
+                                selection: selection,
+                                padding: .zero,
+                                onClear: { selection = nil }
+                            )
+                        }
                     }
-                    if message.hasHiddenQuote {
+                    if message.hasHiddenQuote || (message.isBareForward && !message.body.isEmpty) {
                         Text("Quoted replies")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -255,6 +419,17 @@ struct FullMessageDialog: View {
                                 )
                         } else if let quoted = message.quotedBody, !quoted.isEmpty {
                             Text(quoted)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(Color.primary.opacity(0.04))
+                                )
+                        } else if message.isBareForward, !message.body.isEmpty {
+                            Text(message.body)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)

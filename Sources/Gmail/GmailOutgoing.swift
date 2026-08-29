@@ -12,8 +12,11 @@ enum GmailOutgoing {
         fromName: String,
         fromEmail: String,
         to: [String],
+        cc: [String] = [],
+        bcc: [String] = [],
         subject: String,
         body: String,
+        htmlBody: String? = nil,
         attachments: [OutgoingAttachment],
         inReplyTo: String?,
         references: String?
@@ -21,11 +24,19 @@ enum GmailOutgoing {
         var headers: [(String, String)] = [
             ("From", mailbox(name: fromName, email: fromEmail)),
             ("To", to.map { mailbox(name: "", email: $0) }.joined(separator: ", ")),
+        ]
+        if !cc.isEmpty {
+            headers.append(("Cc", cc.map { mailbox(name: "", email: $0) }.joined(separator: ", ")))
+        }
+        if !bcc.isEmpty {
+            headers.append(("Bcc", bcc.map { mailbox(name: "", email: $0) }.joined(separator: ", ")))
+        }
+        headers.append(contentsOf: [
             ("Subject", encodedWord(subject)),
             ("Date", rfc2822Date(Date())),
             ("Message-ID", "<\(UUID().uuidString.lowercased())@z8l.app>"),
             ("MIME-Version", "1.0"),
-        ]
+        ])
         if let inReplyTo, !inReplyTo.isEmpty {
             headers.append(("In-Reply-To", angled(inReplyTo)))
         }
@@ -33,21 +44,35 @@ enum GmailOutgoing {
             headers.append(("References", references))
         }
 
-        let text = Data(body.utf8)
+        let html = htmlBody?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let altBoundary = "z8l_alt_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let alternative = html.map { alternativeParts(plain: body, html: $0, boundary: altBoundary) }
+
         if attachments.isEmpty {
+            if let alternative {
+                headers.append(("Content-Type", "multipart/alternative; boundary=\"\(altBoundary)\""))
+                return message(headers: headers, body: alternative + "--\(altBoundary)--\r\n")
+            }
             headers.append(("Content-Type", "text/plain; charset=\"UTF-8\""))
             headers.append(("Content-Transfer-Encoding", "base64"))
-            return message(headers: headers, body: wrappedBase64(text))
+            return message(headers: headers, body: wrappedBase64(Data(body.utf8)))
         }
 
         let boundary = "z8l_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         headers.append(("Content-Type", "multipart/mixed; boundary=\"\(boundary)\""))
         var parts = ""
-        parts += "--\(boundary)\r\n"
-        parts += "Content-Type: text/plain; charset=\"UTF-8\"\r\n"
-        parts += "Content-Transfer-Encoding: base64\r\n\r\n"
-        parts += wrappedBase64(text)
-        parts += "\r\n"
+        if let alternative {
+            parts += "--\(boundary)\r\n"
+            parts += "Content-Type: multipart/alternative; boundary=\"\(altBoundary)\"\r\n\r\n"
+            parts += alternative
+            parts += "--\(altBoundary)--\r\n"
+        } else {
+            parts += "--\(boundary)\r\n"
+            parts += "Content-Type: text/plain; charset=\"UTF-8\"\r\n"
+            parts += "Content-Transfer-Encoding: base64\r\n\r\n"
+            parts += wrappedBase64(Data(body.utf8))
+            parts += "\r\n"
+        }
         for attachment in attachments {
             parts += "--\(boundary)\r\n"
             parts += "Content-Type: \(attachment.mimeType); name=\"\(asciiFilename(attachment.filename))\"\r\n"
@@ -65,6 +90,14 @@ enum GmailOutgoing {
         if trimmed.isEmpty { return "" }
         if trimmed.lowercased().hasPrefix("re:") { return trimmed }
         return "Re: \(trimmed)"
+    }
+
+    static func forwardSubject(_ subject: String) -> String {
+        let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        let folded = trimmed.lowercased()
+        if folded.hasPrefix("fwd:") || folded.hasPrefix("fw:") { return trimmed }
+        return "Fwd: \(trimmed)"
     }
 
     static func references(existing: String?, messageID: String?) -> String? {
@@ -94,6 +127,21 @@ enum GmailOutgoing {
             result.append(key)
         }
         return result
+    }
+
+    private static func alternativeParts(plain: String, html: String, boundary: String) -> String {
+        var parts = ""
+        parts += "--\(boundary)\r\n"
+        parts += "Content-Type: text/plain; charset=\"UTF-8\"\r\n"
+        parts += "Content-Transfer-Encoding: base64\r\n\r\n"
+        parts += wrappedBase64(Data(plain.utf8))
+        parts += "\r\n"
+        parts += "--\(boundary)\r\n"
+        parts += "Content-Type: text/html; charset=\"UTF-8\"\r\n"
+        parts += "Content-Transfer-Encoding: base64\r\n\r\n"
+        parts += wrappedBase64(Data(html.utf8))
+        parts += "\r\n"
+        return parts
     }
 
     private static func message(headers: [(String, String)], body: String) -> Data {

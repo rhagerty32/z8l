@@ -10,8 +10,15 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var lastMessageAt: Date
     var unread: Bool
     var gmailThreadID: String? = nil
+    var localTitle: String? = nil
+    var pinnedAt: Date? = nil
+
+    var isPinned: Bool { pinnedAt != nil }
 
     func title(people: [String: Person], selfEmails: Set<String>) -> String {
+        if let local = localTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !local.isEmpty {
+            return local
+        }
         let trimmed = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             return trimmed

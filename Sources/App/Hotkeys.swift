@@ -7,6 +7,9 @@ enum MailHotkeyCommand: Equatable, Sendable {
     case attachFile
     case reply
     case replyAll
+    case findInThread
+    case findNext
+    case findPrevious
 }
 
 enum HotkeyRecording {
@@ -50,6 +53,9 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
     case previousConversation
     case markUnread
     case searchMail
+    case findInThread
+    case findNext
+    case findPrevious
     case goInbox
     case goSent
     case goDrafts
@@ -75,6 +81,9 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .previousConversation: "Previous conversation"
         case .markUnread: "Mark as unread"
         case .searchMail: "Search mail"
+        case .findInThread: "Find in thread"
+        case .findNext: "Find next"
+        case .findPrevious: "Find previous"
         case .goInbox: "Inbox"
         case .goSent: "Sent"
         case .goDrafts: "Drafts"
@@ -99,7 +108,10 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .nextConversation: "Open the next thread in the list."
         case .previousConversation: "Open the previous thread in the list."
         case .markUnread: "Keep the current thread unread."
-        case .searchMail: "Jump to search."
+        case .searchMail: "Focus the conversation list search."
+        case .findInThread: "Search within the selected thread."
+        case .findNext: "Jump to the next match in the thread."
+        case .findPrevious: "Jump to the previous match in the thread."
         case .goInbox: "Show Inbox."
         case .goSent: "Show Sent."
         case .goDrafts: "Show Drafts."
@@ -117,7 +129,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
             .composer
         case .reply, .replyAll:
             .message
-        case .nextConversation, .previousConversation, .markUnread, .searchMail:
+        case .nextConversation, .previousConversation, .markUnread, .searchMail, .findInThread, .findNext, .findPrevious:
             .conversation
         case .goInbox, .goSent, .goDrafts, .goTrash:
             .go
@@ -146,7 +158,10 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .nextConversation: .special("downArrow", .command)
         case .previousConversation: .special("upArrow", .command)
         case .markUnread: .character("u", [.command, .shift])
-        case .searchMail: .character("f", .command)
+        case .searchMail: .character("k", .command)
+        case .findInThread: .character("f", .command)
+        case .findNext: .character("g", .command)
+        case .findPrevious: .character("g", [.command, .shift])
         case .goInbox: .character("1", .command)
         case .goSent: .character("2", .command)
         case .goDrafts: .character("3", .command)
@@ -537,11 +552,25 @@ enum HotkeyRouter {
             appState.markSelectedUnread()
         case .searchMail:
             preferences.conversationListOpen = true
-            appState.searchPresented = true
+            appState.focusSearch()
+        case .findInThread:
+            if appState.selectedConversation != nil, !appState.isComposing {
+                appState.issue(.findInThread)
+            }
+        case .findNext:
+            if appState.selectedConversation != nil, !appState.isComposing {
+                appState.issue(.findNext)
+            }
+        case .findPrevious:
+            if appState.selectedConversation != nil, !appState.isComposing {
+                appState.issue(.findPrevious)
+            }
         case .goInbox:
-            appState.selectMailbox(.inbox)
+            appState.selectInboxTab(.primary)
         case .goSent:
-            appState.selectMailbox(.sent)
+            if preferences.legacySentMailbox {
+                appState.selectMailbox(.sent)
+            }
         case .goDrafts:
             appState.selectMailbox(.drafts)
         case .goTrash:
@@ -611,6 +640,13 @@ final class HotkeyMonitor: @unchecked Sendable {
         guard let appState, let preferences else { return false }
         guard let action = preferences.hotkeys.action(matching: chord) else { return false }
         if action.isComposerScoped { return false }
+        switch action {
+        case .searchMail, .findInThread, .findNext, .findPrevious:
+            HotkeyRouter.perform(action, appState: appState, preferences: preferences)
+            return true
+        default:
+            break
+        }
         if chord.isMenuEligible { return false }
         if action == .cancelCompose {
             guard appState.isComposing else { return false }

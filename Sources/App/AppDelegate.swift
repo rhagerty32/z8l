@@ -4,11 +4,13 @@ import Carbon
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
+        MailNotifications.shared.install()
         applyDockIcon()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyDockIcon()
+        MailNotifications.shared.refreshDockBadge()
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURLEvent(_:replyEvent:)),

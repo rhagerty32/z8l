@@ -6,10 +6,15 @@ enum Mailbox: String, CaseIterable, Identifiable, Hashable, Sendable {
     case drafts
     case trash
     case spam
+    case archive
 
     var id: String { rawValue }
 
-    static var folders: [Mailbox] { [.inbox, .sent, .drafts, .trash] }
+    static var otherFolders: [Mailbox] { [.sent, .drafts, .spam, .trash] }
+
+    static func sidebarFolders(includeSent: Bool) -> [Mailbox] {
+        includeSent ? otherFolders : otherFolders.filter { $0 != .sent }
+    }
 
     var title: String {
         switch self {
@@ -18,6 +23,7 @@ enum Mailbox: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .drafts: "Drafts"
         case .trash: "Trash"
         case .spam: "Spam"
+        case .archive: "Archive"
         }
     }
 
@@ -28,6 +34,7 @@ enum Mailbox: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .drafts: "doc"
         case .trash: "trash"
         case .spam: "xmark.bin"
+        case .archive: "archivebox"
         }
     }
 }

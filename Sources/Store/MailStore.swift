@@ -10,20 +10,23 @@ protocol MailStore: AnyObject {
     func messages(in conversationID: Conversation.ID) -> [Message]
     func addAccount(_ account: Account)
     func removeAccount(_ id: Account.ID)
-    func availableAccountsToAdd() -> [Account]
     func send(
         conversationID: Conversation.ID,
         from accountEmail: String,
         body: String,
         recipients: [String],
-        attachments: [Attachment]
+        attachments: [Attachment],
+        cc: [String],
+        bcc: [String]
     ) -> Message
     func createConversation(
         accountID: String,
         to: [String],
         subject: String,
         body: String,
-        attachments: [Attachment]
+        attachments: [Attachment],
+        cc: [String],
+        bcc: [String]
     ) -> Conversation
     func markRead(_ id: Conversation.ID)
     func markUnread(_ id: Conversation.ID)
@@ -47,11 +50,5 @@ protocol MailStore: AnyObject {
 extension MailStore {
     func unreadCount(in mailbox: Mailbox) -> Int {
         unreadCount(in: mailbox, accountID: nil, tab: nil)
-    }
-
-    func unreadCount(forAccount accountID: Account.ID) -> Int {
-        InboxTab.allCases.reduce(0) { partial, tab in
-            partial + unreadCount(in: tab.mailbox, accountID: accountID, tab: tab)
-        }
     }
 }

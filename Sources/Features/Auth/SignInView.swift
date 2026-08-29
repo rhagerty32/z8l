@@ -38,9 +38,10 @@ struct SignInView: View {
                 .buttonStyle(.borderless)
             }
             Button("Use sample data") {
-                appState.showingAccountPicker = true
+                appState.useSampleData()
             }
             .buttonStyle(.borderless)
+            .disabled(appState.isSigningIn)
             if let authError = appState.authError {
                 Text(authError)
                     .font(.caption)
@@ -56,56 +57,5 @@ struct SignInView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-struct AccountPickerSheet: View {
-    @Environment(AppState.self) private var appState
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Sample mailboxes")
-                .font(.title2.weight(.semibold))
-            Text("Fixture accounts for UI work. They are not Google logins.")
-                .foregroundStyle(.secondary)
-            if appState.store.availableAccountsToAdd().isEmpty {
-                ContentUnavailableView(
-                    "All sample accounts added",
-                    systemImage: "person.crop.circle.badge.checkmark"
-                )
-                .frame(minHeight: 160)
-            } else {
-                VStack(spacing: 4) {
-                    ForEach(appState.store.availableAccountsToAdd()) { account in
-                        Button {
-                            appState.addAccount(account)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                PersonAvatar(person: account.asPerson, size: 32)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(account.displayName)
-                                    Text(account.email)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                            .padding(8)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 420, height: 360)
     }
 }

@@ -140,11 +140,67 @@ struct GmailSentMessage: Decodable {
     var threadId: String?
 }
 
+struct GmailLabel: Decodable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var type: String?
+
+    var isUserLabel: Bool {
+        (type ?? "user") == "user"
+    }
+}
+
+enum GmailLabelError: LocalizedError {
+    case notSignedIn
+    case emptyName
+    case duplicate(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notSignedIn:
+            "Sign in with Gmail to manage labels."
+        case .emptyName:
+            "Give the label a name."
+        case .duplicate(let name):
+            "“\(name)” already exists."
+        }
+    }
+}
+
+struct GmailLabelList: Decodable {
+    var labels: [GmailLabel]?
+}
+
 struct GmailAPIClient: Sendable {
     var accessToken: String
 
     func profile() async throws -> GmailProfile {
         try await get(path: "users/me/profile")
+    }
+
+    func listLabels() async throws -> [GmailLabel] {
+        let page: GmailLabelList = try await get(path: "users/me/labels")
+        return page.labels ?? []
+    }
+
+    func createLabel(name: String) async throws -> GmailLabel {
+        struct Body: Encodable {
+            var name: String
+            var labelListVisibility = "labelShow"
+            var messageListVisibility = "show"
+        }
+        return try await post(path: "users/me/labels", body: Body(name: name))
+    }
+
+    func updateLabel(id: String, name: String) async throws -> GmailLabel {
+        struct Body: Encodable {
+            var name: String
+        }
+        return try await patch(path: "users/me/labels/\(pathEscape(id))", body: Body(name: name))
+    }
+
+    func deleteLabel(id: String) async throws {
+        try await delete(path: "users/me/labels/\(pathEscape(id))")
     }
 
     func threadIDs(label: String, maxResults: Int) async throws -> [String] {
@@ -271,6 +327,11 @@ struct GmailAPIClient: Sendable {
         try await post(path: "users/me/threads/\(pathEscape(id))/trash", body: Empty())
     }
 
+    func trashMessage(id: String) async throws {
+        struct Empty: Encodable {}
+        try await post(path: "users/me/messages/\(pathEscape(id))/trash", body: Empty())
+    }
+
     func deleteThread(id: String) async throws {
         guard let url = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/threads/\(pathEscape(id))") else {
             throw GmailAPIError.invalidURL
@@ -346,6 +407,31 @@ struct GmailAPIClient: Sendable {
         request.setValue("z8l/0.1", forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONEncoder().encode(body)
         return try await send(request)
+    }
+
+    private func patch<Body: Encodable, T: Decodable>(path: String, body: Body) async throws -> T {
+        guard let url = URL(string: "https://gmail.googleapis.com/gmail/v1/\(path)") else {
+            throw GmailAPIError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PATCH"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("z8l/0.1", forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONEncoder().encode(body)
+        let data = try await send(request)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private func delete(path: String) async throws {
+        guard let url = URL(string: "https://gmail.googleapis.com/gmail/v1/\(path)") else {
+            throw GmailAPIError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("z8l/0.1", forHTTPHeaderField: "User-Agent")
+        _ = try await send(request)
     }
 
     private func send(_ request: URLRequest) async throws -> Data {

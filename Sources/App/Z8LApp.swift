@@ -13,6 +13,7 @@ struct Z8LApp: App {
                 .environment(preferences)
         }
         .defaultSize(width: 1280, height: 800)
+        .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
         .commands {
             MailCommands(appState: appState, preferences: preferences)
@@ -23,7 +24,7 @@ struct Z8LApp: App {
                 .environment(appState)
                 .environment(preferences)
                 .preferredColorScheme(preferences.appearance.colorScheme)
-                .frame(minWidth: 520, minHeight: 560)
+                .frame(minWidth: 560, minHeight: 640)
         }
     }
 }

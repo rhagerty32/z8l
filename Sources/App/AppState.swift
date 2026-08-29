@@ -6,6 +6,8 @@ struct RestoredDraft: Equatable {
     var body: String
     var attachments: [Attachment]
     var recipients: [String]
+    var cc: [String] = []
+    var bcc: [String] = []
     var subject: String
     var isNewMessage: Bool
 }
@@ -16,11 +18,14 @@ private struct QueuedSend {
     var createdConversation: Bool
     var accountEmail: String
     var to: [String]
+    var cc: [String]
+    var bcc: [String]
     var subject: String
     var body: String
     var attachments: [Attachment]
     var threadID: String?
     var inReplyTo: Message?
+    var labelNames: [String]
     var task: Task<Void, Never>
 }
 
@@ -29,13 +34,12 @@ private struct QueuedSend {
 final class AppState {
     var store = MockMailStore()
     var mailbox: Mailbox = .inbox
-    var inboxTab: InboxTab?
-    var selectedAccountID: Account.ID?
-    var expandedAccountID: Account.ID?
+    var inboxTab: InboxTab? = .primary
+    var showingUnread = false
     var selectedConversationID: Conversation.ID?
+    var listRevealNonce = 0
     var isComposing = false
     var searchText = ""
-    var showingAccountPicker = false
     var isSigningIn = false
     var authError: String?
     var syncFraction: Double = 0
@@ -47,15 +51,22 @@ final class AppState {
     var isChecking = false
     var isSending = false
     var sendError: String?
-    var searchPresented = false
+    var searchFocusNonce = 0
     var commandID = 0
     var lastCommand: MailHotkeyCommand?
     var restoredDraft: RestoredDraft?
+    var pendingQuote: String?
+    var gmailLabels: [GmailLabel] = []
+    var renamingConversationID: Conversation.ID?
+    var renamingDraft = ""
+    var renameFieldActive = false
+    var draggingConversationID: Conversation.ID?
+    var isRestoringMail = false
     private(set) var queuedSendIDs: Set<Message.ID> = []
 
     private let googleAuth = GoogleAuthService()
     private let db = MailDatabase.shared
-    private var didStart = false
+    private var startTask: Task<Void, Never>?
     private var syncingEmails: Set<String> = []
     private var visibleSyncCount = 0
     private var historyIDs: [String: String] = [:]
@@ -67,26 +78,49 @@ final class AppState {
     private var searchGeneration = 0
     private var searchQueryKey = ""
     private var didFinishInitialSync = false
-    private var hydratingFull: Set<Conversation.ID> = []
+    private var hydratingThreadIDs: Set<Conversation.ID> = []
+    private var inflightHydrates: Set<Conversation.ID> = []
+    private var hydrateGeneration = 0
     private var markReadTask: Task<Void, Never>?
     private var queuedSends: [Message.ID: QueuedSend] = [:]
 
     init() {
         if ProcessInfo.processInfo.environment["Z8L_FIXTURES"] == "1" {
             store.addAccount(Fixtures.personal)
-            store.addAccount(Fixtures.work)
-            expandedAccountID = Fixtures.personal.id
             selectedConversationID = FixtureID.offsite
             return
         }
-        for session in googleAuth.restoreSessions() {
+        if let session = googleAuth.restoreSession() {
             store.addAccount(session.account)
         }
         store.hydratePhotos(ProfilePhotoSync.hydrate())
-        expandFirstAccountIfNeeded()
         if selectedConversationID == nil {
             selectedConversationID = visibleConversations.first?.id
         }
+        isRestoringMail = true
+        startTask = Task { await self.performStart() }
+        MailNotifications.shared.attach(self)
+    }
+
+    var inboxUnreadCount: Int {
+        var count = unreadCount(for: .inbox)
+        if foldsSentIntoInbox {
+            count += unreadCount(for: .sent)
+        }
+        return count
+    }
+
+    func openConversationFromNotification(_ id: Conversation.ID) {
+        guard let conversation = store.conversation(id: id) else { return }
+        searchText = ""
+        if foldsSentIntoInbox, conversation.mailbox == .sent {
+            selectInboxTab(.primary)
+        } else if conversation.mailbox == .inbox, let tab = conversation.inboxTab {
+            selectInboxTab(tab)
+        } else {
+            selectMailbox(conversation.mailbox)
+        }
+        selectConversation(id, revealInList: true)
     }
 
     var selectedConversation: Conversation? {
@@ -96,15 +130,69 @@ final class AppState {
 
     var visibleConversations: [Conversation] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty {
-            return store.conversations(
-                in: mailbox,
-                accountID: selectedAccountID,
-                tab: inboxTab,
+        let accountID = currentAccount?.id
+        if !query.isEmpty {
+            return store.conversations(in: nil, accountID: accountID, tab: nil, search: query)
+        }
+        if showingUnread {
+            return unreadConversations(accountID: accountID)
+        }
+        if foldsSentIntoInbox, mailbox == .inbox, inboxTab == .primary {
+            let inbox = store.conversations(
+                in: .inbox,
+                accountID: accountID,
+                tab: .primary,
                 search: ""
             )
+            let sent = store.conversations(in: .sent, accountID: accountID, tab: nil, search: "")
+            var byID = Dictionary(uniqueKeysWithValues: inbox.map { ($0.id, $0) })
+            for conversation in sent {
+                byID[conversation.id] = conversation
+            }
+            return byID.values.sorted { $0.lastMessageAt > $1.lastMessageAt }
         }
-        return store.conversations(in: nil, accountID: nil, tab: nil, search: query)
+        return store.conversations(
+            in: mailbox,
+            accountID: accountID,
+            tab: inboxTab,
+            search: ""
+        )
+    }
+
+    private func unreadConversations(accountID: Account.ID?) -> [Conversation] {
+        let inbox = store.conversations(in: .inbox, accountID: accountID, tab: nil, search: "")
+            .filter(\.unread)
+        guard foldsSentIntoInbox else { return inbox }
+        let sent = store.conversations(in: .sent, accountID: accountID, tab: nil, search: "")
+            .filter(\.unread)
+        var byID = Dictionary(uniqueKeysWithValues: inbox.map { ($0.id, $0) })
+        for conversation in sent {
+            byID[conversation.id] = conversation
+        }
+        return byID.values.sorted { $0.lastMessageAt > $1.lastMessageAt }
+    }
+
+    var pinnedConversations: [Conversation] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let accountID = currentAccount?.id
+        if query.isEmpty {
+            let pinned = store.pinnedConversations(accountID: accountID)
+            if showingUnread {
+                return pinned.filter(\.unread)
+            }
+            return pinned
+        }
+        return store.conversations(in: nil, accountID: accountID, tab: nil, search: query)
+            .filter(\.isPinned)
+            .sorted { ($0.pinnedAt ?? .distantPast) < ($1.pinnedAt ?? .distantPast) }
+    }
+
+    var listedConversations: [Conversation] {
+        visibleConversations.filter { !$0.isPinned }
+    }
+
+    var navigableConversations: [Conversation] {
+        pinnedConversations + listedConversations
     }
 
     var listTitle: String {
@@ -112,15 +200,52 @@ final class AppState {
         if !query.isEmpty {
             return "Search"
         }
+        if showingUnread {
+            return "Unread"
+        }
         return inboxTab?.title ?? mailbox.title
     }
 
+    var listSymbol: String {
+        if showingUnread { return "envelope.badge" }
+        return inboxTab?.symbol ?? mailbox.symbol
+    }
+
+    var currentAccount: Account? {
+        store.accounts.first
+    }
+
     var hasAccounts: Bool {
-        !store.accounts.isEmpty
+        currentAccount != nil
     }
 
     var isGoogleConfigured: Bool {
         GoogleAuthService.isConfigured
+    }
+
+    var foldsSentIntoInbox: Bool {
+        !AppPreferences.shared.legacySentMailbox
+    }
+
+    func unreadCount(for tab: InboxTab) -> Int {
+        var count = store.unreadCount(
+            in: tab.mailbox,
+            accountID: currentAccount?.id,
+            tab: tab
+        )
+        if foldsSentIntoInbox, tab == .primary {
+            count += store.unreadCount(in: .sent, accountID: currentAccount?.id, tab: nil)
+        }
+        return count
+    }
+
+    func unreadCount(for box: Mailbox) -> Int {
+        store.unreadCount(in: box, accountID: currentAccount?.id, tab: nil)
+    }
+
+    func lastMessageIsOutgoing(in conversation: Conversation) -> Bool? {
+        guard let last = store.messages(in: conversation.id).last else { return nil }
+        return isOutgoing(sender: last.from, in: conversation)
     }
 
     var isSyncing: Bool {
@@ -128,14 +253,33 @@ final class AppState {
     }
 
     func startIfNeeded() async {
-        if ProcessInfo.processInfo.environment["Z8L_FIXTURES"] == "1" { return }
-        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return }
-        guard !didStart else { return }
-        didStart = true
+        if ProcessInfo.processInfo.environment["Z8L_FIXTURES"] == "1"
+            || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        {
+            isRestoringMail = false
+            return
+        }
+        if let startTask {
+            await startTask.value
+            return
+        }
+        let task = Task { await performStart() }
+        startTask = task
+        await task.value
+    }
+
+    private func performStart() async {
+        if ProcessInfo.processInfo.environment["Z8L_FIXTURES"] == "1"
+            || ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+        {
+            isRestoringMail = false
+            return
+        }
+        isRestoringMail = true
         do {
             try await db.start()
-            let snapshot = try await db.loadSnapshot()
-            store.applySnapshot(snapshot)
+            let catalog = try await db.loadCatalog()
+            store.applySnapshot(catalog)
             historyIDs = try await db.historyIDs()
             let cursors = try await db.loadPageCursors()
             for (key, record) in cursors {
@@ -146,42 +290,66 @@ final class AppState {
                 }
             }
             teamEmails = Set(try await db.loadTeamMembers())
-            expandFirstAccountIfNeeded()
+            pruneToSingleAccount()
             pruneSelection()
             if selectedConversationID == nil {
                 selectedConversationID = visibleConversations.first?.id
             }
+            isRestoringMail = false
+            let accountByConversation = Dictionary(
+                uniqueKeysWithValues: catalog.conversations.map { ($0.id, $0.accountID) }
+            )
+            let messages = try await db.loadMessages(accountByConversation: accountByConversation)
+            store.ingest(
+                conversations: [],
+                messages: messages,
+                people: [],
+                reclip: true
+            )
+            if let selected = selectedConversationID {
+                store.materializeDisplay(in: selected)
+            }
         } catch {
+            isRestoringMail = false
             authError = error.localizedDescription
             print("[z8l] database: \(error)")
             return
         }
-        for session in googleAuth.restoreSessions() {
+        if let session = googleAuth.restoreSession() {
             let visible = historyIDs[session.email] == nil
             await syncAccount(session.email, kind: .automatic, userVisible: visible)
         }
         didFinishInitialSync = true
+        MailNotifications.shared.refreshDockBadge()
         if visibleConversations.count < 25 {
             await loadMoreIfSparse()
         }
         startLiveSync()
     }
 
-    func selectConversation(_ id: Conversation.ID?) {
+    func isHydratingThread(_ id: Conversation.ID) -> Bool {
+        hydratingThreadIDs.contains(id)
+    }
+
+    func selectConversation(_ id: Conversation.ID?, revealInList: Bool = false) {
         isComposing = false
         selectedConversationID = id
+        if revealInList {
+            listRevealNonce += 1
+        }
+        hydrateGeneration += 1
+        let generation = hydrateGeneration
+        hydratingThreadIDs.removeAll()
         if let id {
             scheduleMarkRead(id)
-            Task { await ensureFullThread(id) }
+            Task {
+                await hydrateFullThread(id, selectionGeneration: generation)
+                guard generation == hydrateGeneration, selectedConversationID == id else { return }
+                prefetchNeighborThreads(of: id)
+            }
         } else {
             markReadTask?.cancel()
         }
-    }
-
-    func conversationBecameVisible(_ id: Conversation.ID) {
-        isComposing = false
-        scheduleMarkRead(id)
-        Task { await ensureFullThread(id) }
     }
 
     func beginCompose() {
@@ -203,16 +371,16 @@ final class AppState {
     }
 
     func selectAdjacentConversation(offset: Int) {
-        let list = visibleConversations
+        let list = navigableConversations
         guard !list.isEmpty else { return }
         guard let current = selectedConversationID,
               let index = list.firstIndex(where: { $0.id == current }) else {
-            selectConversation(offset >= 0 ? list.first?.id : list.last?.id)
+            selectConversation(offset >= 0 ? list.first?.id : list.last?.id, revealInList: true)
             return
         }
         let next = index + offset
         guard list.indices.contains(next) else { return }
-        selectConversation(list[next].id)
+        selectConversation(list[next].id, revealInList: true)
     }
 
     func markSelectedUnread() {
@@ -225,6 +393,7 @@ final class AppState {
             markReadTask?.cancel()
         }
         store.markUnread(id)
+        MailNotifications.shared.refreshDockBadge()
         Task {
             try? await db.markUnread(id: id)
             await addGmailUnread(id)
@@ -243,7 +412,8 @@ final class AppState {
         } else {
             store.moveConversation(id, to: .trash)
         }
-        if selectedConversationID == id {
+        MailNotifications.shared.refreshDockBadge()
+        if selectedConversationID == id, permanently || !conversation.isPinned {
             if let nextID {
                 selectConversation(nextID)
             } else {
@@ -262,52 +432,51 @@ final class AppState {
     }
 
     func refreshCurrentAccount() {
-        let id = selectedAccountID ?? store.accounts.first?.id
-        guard let id else { return }
+        guard let id = currentAccount?.id else { return }
         Task { await resyncAccount(id) }
     }
 
     func selectMailbox(_ box: Mailbox) {
+        showingUnread = false
+        if box == .inbox {
+            selectInboxTab(.primary)
+            return
+        }
         mailbox = box
         inboxTab = nil
-        selectedAccountID = nil
         isComposing = false
         pruneSelection()
     }
 
-    func selectAccount(_ id: Account.ID) {
-        expandedAccountID = id
-        selectInboxTab(.primary, accountID: id)
-    }
-
-    func toggleAccountExpanded(_ id: Account.ID) {
-        if expandedAccountID == id {
-            expandedAccountID = nil
-        } else {
-            expandedAccountID = id
-        }
-    }
-
-    func isAccountExpanded(_ id: Account.ID) -> Bool {
-        expandedAccountID == id
-    }
-
-    func selectInboxTab(_ tab: InboxTab, accountID: Account.ID) {
-        selectedAccountID = accountID
-        expandedAccountID = accountID
+    func selectInboxTab(_ tab: InboxTab) {
+        showingUnread = false
         inboxTab = tab
         mailbox = tab.mailbox
         isComposing = false
         pruneSelection()
     }
 
+    func selectUnread() {
+        showingUnread = true
+        mailbox = .inbox
+        inboxTab = nil
+        isComposing = false
+        pruneSelection()
+    }
+
     func addAccount(_ account: Account) {
+        if let existing = store.accounts.first, existing.id != account.id {
+            removeAccount(existing.id)
+        }
         store.addAccount(account)
-        showingAccountPicker = false
-        selectInboxTab(.primary, accountID: account.id)
+        selectInboxTab(.primary)
         if selectedConversationID == nil {
             selectedConversationID = visibleConversations.first?.id
         }
+    }
+
+    func useSampleData() {
+        addAccount(Fixtures.personal)
     }
 
     func addGoogleAccount() async {
@@ -345,14 +514,9 @@ final class AppState {
         historyIDs[id] = nil
         clearCursors(prefix: "\(id)|")
         Task { try? await db.deleteAccount(email: id) }
-        if selectedAccountID == id {
-            selectedAccountID = nil
-            inboxTab = nil
-            mailbox = .inbox
-        }
-        if expandedAccountID == id {
-            expandedAccountID = store.accounts.first?.id
-        }
+        inboxTab = .primary
+        mailbox = .inbox
+        showingUnread = false
         if wasSelected {
             selectedConversationID = visibleConversations.first?.id
         }
@@ -401,6 +565,8 @@ final class AppState {
             body: job.body,
             attachments: job.attachments,
             recipients: job.to,
+            cc: job.cc,
+            bcc: job.bcc,
             subject: job.subject,
             isNewMessage: job.createdConversation
         )
@@ -413,13 +579,185 @@ final class AppState {
         restoredDraft = nil
     }
 
+    func quoteSelection(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingQuote = trimmed
+    }
+
+    func clearPendingQuote() {
+        pendingQuote = nil
+    }
+
+    func beginRenaming(_ id: Conversation.ID) {
+        selectedConversationID = id
+        let selfEmails = Set(store.accounts.map(\.email))
+        if let conversation = store.conversation(id: id) {
+            renamingDraft = conversation.localTitle
+                ?? conversation.title(people: store.people, selfEmails: selfEmails)
+        } else {
+            renamingDraft = ""
+        }
+        renamingConversationID = id
+    }
+
+    func cancelRenaming() {
+        renamingConversationID = nil
+        renamingDraft = ""
+        renameFieldActive = false
+    }
+
+    func renameConversation(_ id: Conversation.ID, title: String?) {
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let local = trimmed.isEmpty ? nil : trimmed
+        store.renameConversation(id, localTitle: local)
+        renamingConversationID = nil
+        renamingDraft = ""
+        renameFieldActive = false
+        Task { try? await db.updateLocalTitle(id: id, title: local) }
+    }
+
+    func setConversationPinned(_ id: Conversation.ID, pinned: Bool) {
+        store.setPinned(id, pinned: pinned)
+        let pinnedAt = store.conversation(id: id)?.pinnedAt
+        if !pinned {
+            pruneSelection()
+        }
+        Task { try? await db.updatePinnedAt(id: id, pinnedAt: pinnedAt) }
+    }
+
+    func teachSignature(email: String, text: String) {
+        let signature = SignatureExtractor.normalizedTaught(text)
+        guard signature.count >= 12 else { return }
+        let key = email.lowercased()
+        let profile = SignatureExtractor.parseProfile(
+            signature,
+            senderName: store.person(for: key).name,
+            senderEmail: key
+        )
+        var person = store.person(for: key).correcting(from: profile, signature: signature)
+        person.email = key
+        store.updatePerson(person)
+        store.reclipSender(key)
+        Task { try? await db.updatePerson(person) }
+    }
+
+    func copyMessage(_ message: Message) {
+        let name = store.displayName(for: message.from)
+        let time = Formatters.messageTime(message.sentAt)
+        let body = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        writePasteboard([name, time, "", body].joined(separator: "\n"))
+    }
+
+    func copyQuoted(_ message: Message) {
+        writePasteboard(quotedLines(message.body))
+    }
+
+    func copyText(_ text: String) {
+        writePasteboard(text)
+    }
+
+    func forwardSelectedConversation() {
+        guard let conversation = selectedConversation else { return }
+        guard let message = store.messages(in: conversation.id).last else { return }
+        forwardMessage(message)
+    }
+
+    func forwardMessage(_ message: Message) {
+        guard let conversation = store.conversation(id: message.conversationID) else { return }
+        let attachments = message.visibleAttachments.filter { $0.resolvedFileURL != nil }
+        restoredDraft = RestoredDraft(
+            conversationID: nil,
+            body: forwardedBody(message: message, conversation: conversation),
+            attachments: attachments,
+            recipients: [],
+            cc: [],
+            bcc: [],
+            subject: GmailOutgoing.forwardSubject(conversation.subject),
+            isNewMessage: true
+        )
+        beginCompose()
+    }
+
+    func archiveConversation(_ id: Conversation.ID) {
+        guard let conversation = store.conversation(id: id) else { return }
+        if conversation.mailbox == .trash || conversation.mailbox == .spam { return }
+        if selectedConversationID == id {
+            markReadTask?.cancel()
+        }
+        let nextID = adjacentConversationID(afterDeleting: id)
+        store.moveConversation(id, to: .archive)
+        MailNotifications.shared.refreshDockBadge()
+        if selectedConversationID == id, !conversation.isPinned {
+            if let nextID {
+                selectConversation(nextID)
+            } else {
+                selectedConversationID = nil
+            }
+        }
+        Task {
+            try? await db.updateMailbox(id: id, mailbox: .archive, inboxTab: nil)
+            await modifyGmailThread(conversation, add: [], remove: ["INBOX"])
+        }
+    }
+
+    func setSpam(_ id: Conversation.ID, spam: Bool) {
+        guard let conversation = store.conversation(id: id) else { return }
+        if selectedConversationID == id {
+            markReadTask?.cancel()
+        }
+        let nextID = adjacentConversationID(afterDeleting: id)
+        if spam {
+            store.moveConversation(id, to: .spam)
+        } else {
+            store.moveConversation(id, to: .inbox)
+        }
+        MailNotifications.shared.refreshDockBadge()
+        if selectedConversationID == id, !conversation.isPinned {
+            if let nextID {
+                selectConversation(nextID)
+            } else {
+                selectedConversationID = nil
+            }
+        }
+        Task {
+            if spam {
+                try? await db.updateMailbox(id: id, mailbox: .spam, inboxTab: nil)
+                await modifyGmailThread(conversation, add: ["SPAM"], remove: ["INBOX"])
+            } else {
+                try? await db.updateMailbox(id: id, mailbox: .inbox, inboxTab: .primary)
+                await modifyGmailThread(conversation, add: ["INBOX"], remove: ["SPAM"])
+            }
+        }
+    }
+
+    func deleteMessage(_ message: Message) {
+        guard message.gmailMessageID != nil else { return }
+        guard let conversation = store.conversation(id: message.conversationID) else { return }
+        let remaining = store.messages(in: conversation.id).filter { $0.id != message.id }
+        if remaining.isEmpty {
+            deleteConversation(conversation.id)
+            return
+        }
+        store.removeMessage(message.id)
+        Task {
+            try? await db.deleteMessage(id: message.id)
+            await trashGmailMessage(message, accountEmail: conversation.accountID)
+        }
+    }
+
     func sendReply(
         conversation: Conversation,
         body: String,
         recipients: [String],
-        attachments: [Attachment]
+        attachments: [Attachment],
+        cc: [String] = [],
+        bcc: [String] = [],
+        labelNames: [String] = []
     ) {
         var to = GmailOutgoing.uniquedEmails(recipients)
+        let copied = GmailOutgoing.uniquedEmails(cc)
+        let hidden = GmailOutgoing.uniquedEmails(bcc)
         if to.isEmpty {
             to = [conversation.accountID]
         }
@@ -429,7 +767,9 @@ final class AppState {
             from: conversation.accountID,
             body: body,
             recipients: to,
-            attachments: attachments
+            attachments: attachments,
+            cc: copied,
+            bcc: hidden
         )
         enqueueSend(
             message: message,
@@ -437,11 +777,14 @@ final class AppState {
             createdConversation: false,
             accountEmail: conversation.accountID,
             to: to,
+            cc: copied,
+            bcc: hidden,
             subject: GmailOutgoing.replySubject(conversation.subject),
             body: body,
             attachments: attachments,
             threadID: conversation.gmailThreadID,
-            inReplyTo: inReplyTo
+            inReplyTo: inReplyTo,
+            labelNames: labelNames
         )
     }
 
@@ -450,19 +793,26 @@ final class AppState {
         to: [String],
         subject: String,
         body: String,
-        attachments: [Attachment]
+        attachments: [Attachment],
+        cc: [String] = [],
+        bcc: [String] = [],
+        labelNames: [String] = []
     ) {
         let recipients = GmailOutgoing.uniquedEmails(to)
+        let copied = GmailOutgoing.uniquedEmails(cc)
+        let hidden = GmailOutgoing.uniquedEmails(bcc)
         guard !recipients.isEmpty else { return }
         let conversation = store.createConversation(
             accountID: account.email,
             to: recipients,
             subject: subject,
             body: body,
-            attachments: attachments
+            attachments: attachments,
+            cc: copied,
+            bcc: hidden
         )
         guard let message = store.messages(in: conversation.id).last else { return }
-        selectInboxTab(.primary, accountID: conversation.accountID)
+        selectInboxTab(.primary)
         selectConversation(conversation.id)
         enqueueSend(
             message: message,
@@ -470,11 +820,14 @@ final class AppState {
             createdConversation: true,
             accountEmail: account.email,
             to: recipients,
+            cc: copied,
+            bcc: hidden,
             subject: subject,
             body: body,
             attachments: attachments,
             threadID: nil,
-            inReplyTo: nil
+            inReplyTo: nil,
+            labelNames: labelNames
         )
     }
 
@@ -484,11 +837,14 @@ final class AppState {
         createdConversation: Bool,
         accountEmail: String,
         to: [String],
+        cc: [String],
+        bcc: [String],
         subject: String,
         body: String,
         attachments: [Attachment],
         threadID: String?,
-        inReplyTo: Message?
+        inReplyTo: Message?,
+        labelNames: [String]
     ) {
         let messageID = message.id
         let task = Task { @MainActor [weak self] in
@@ -502,11 +858,14 @@ final class AppState {
             createdConversation: createdConversation,
             accountEmail: accountEmail,
             to: to,
+            cc: cc,
+            bcc: bcc,
             subject: subject,
             body: body,
             attachments: attachments,
             threadID: threadID,
             inReplyTo: inReplyTo,
+            labelNames: labelNames,
             task: task
         )
         queuedSendIDs.insert(messageID)
@@ -523,11 +882,14 @@ final class AppState {
             let ingestedID = try await sendMail(
                 accountEmail: job.accountEmail,
                 to: job.to,
+                cc: job.cc,
+                bcc: job.bcc,
                 subject: job.subject,
                 body: job.body,
                 attachments: job.attachments,
                 threadID: job.threadID,
-                inReplyTo: job.inReplyTo
+                inReplyTo: job.inReplyTo,
+                labelNames: job.labelNames
             )
             queuedSends[id] = nil
             queuedSendIDs.remove(id)
@@ -548,6 +910,8 @@ final class AppState {
                 body: job.body,
                 attachments: job.attachments,
                 recipients: job.to,
+                cc: job.cc,
+                bcc: job.bcc,
                 subject: job.subject,
                 isNewMessage: job.createdConversation
             )
@@ -568,11 +932,14 @@ final class AppState {
     private func sendMail(
         accountEmail: String,
         to: [String],
+        cc: [String],
+        bcc: [String],
         subject: String,
         body: String,
         attachments: [Attachment],
         threadID: String?,
-        inReplyTo: Message?
+        inReplyTo: Message?,
+        labelNames: [String]
     ) async throws -> Conversation.ID? {
         guard let account = store.accounts.first(where: { $0.email == accountEmail })
                 ?? store.accounts.first(where: { $0.email.lowercased() == accountEmail.lowercased() })
@@ -584,12 +951,26 @@ final class AppState {
 
         do {
             let payloads = try await outgoingAttachments(attachments)
+            let html: String
+            let plain: String
+            if MailHTML.looksLikeHTML(body) {
+                html = body
+                let stripped = QuoteClipper.htmlToText(body)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                plain = stripped.isEmpty ? " " : stripped
+            } else {
+                plain = body
+                html = MailComposeHTML.wrapPlain(body)
+            }
             let rfc822 = GmailOutgoing.rfc822(
                 fromName: account.displayName,
                 fromEmail: account.email,
                 to: to,
+                cc: cc,
+                bcc: bcc,
                 subject: subject,
-                body: body,
+                body: plain,
+                htmlBody: html,
                 attachments: payloads,
                 inReplyTo: inReplyTo?.rfcMessageID,
                 references: GmailOutgoing.references(
@@ -604,6 +985,7 @@ final class AppState {
             )
             let sentThreadID = sent.threadId ?? threadID ?? sent.id
             print("[z8l] sent \(sent.id) thread \(sentThreadID)")
+            await applyGmailLabels(names: labelNames, threadID: sentThreadID, token: token)
             do {
                 return try await ingestSentThread(email: account.email, token: token, threadID: sentThreadID)
             } catch {
@@ -720,7 +1102,7 @@ final class AppState {
 
     func pruneSelection() {
         if let selectedConversationID,
-           visibleConversations.contains(where: { $0.id == selectedConversationID }) {
+           navigableConversations.contains(where: { $0.id == selectedConversationID }) {
             return
         }
         selectedConversationID = nil
@@ -736,19 +1118,33 @@ final class AppState {
         }
     }
 
+    func focusSearch() {
+        searchFocusNonce += 1
+    }
+
     func searchQueryDidChange() {
+        scheduleGmailSearch(delayMilliseconds: 180)
+    }
+
+    func submitSearch() {
+        scheduleGmailSearch(delayMilliseconds: 0)
+    }
+
+    private func scheduleGmailSearch(delayMilliseconds: UInt64) {
         searchTask?.cancel()
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        isSearchingRemote = false
+        let query = MailSearch.normalized(searchText)
         guard !query.isEmpty else {
-            isSearchingRemote = false
             searchQueryKey = ""
             return
         }
         searchGeneration += 1
         let generation = searchGeneration
         searchTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
+            if delayMilliseconds > 0 {
+                try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+                guard !Task.isCancelled else { return }
+            }
             await self?.runGmailSearch(query, generation: generation)
         }
     }
@@ -777,17 +1173,22 @@ final class AppState {
     static func previewPopulated() -> AppState {
         let state = AppState()
         state.store.addAccount(Fixtures.personal)
-        state.store.addAccount(Fixtures.work)
-        state.expandedAccountID = Fixtures.personal.id
+        state.inboxTab = .primary
         state.selectedConversationID = FixtureID.offsite
         return state
     }
 
-    private func expandFirstAccountIfNeeded() {
-        if let expandedAccountID, store.accounts.contains(where: { $0.id == expandedAccountID }) {
-            return
+    private func pruneToSingleAccount() {
+        let preferred = googleAuth.restoreSession()?.email ?? store.accounts.first?.email
+        guard let preferred else { return }
+        if store.accounts.contains(where: { $0.email == preferred }) == false,
+           let session = googleAuth.restoreSession()
+        {
+            store.addAccount(session.account)
         }
-        expandedAccountID = store.accounts.first?.id
+        for account in store.accounts.filter({ $0.email != preferred }) {
+            store.removeAccount(account.id)
+        }
     }
 
     private func scheduleMarkRead(_ id: Conversation.ID) {
@@ -808,6 +1209,7 @@ final class AppState {
     private func markConversationRead(_ id: Conversation.ID) {
         let wasUnread = store.conversation(id: id)?.unread == true
         store.markRead(id)
+        MailNotifications.shared.refreshDockBadge()
         Task {
             try? await db.markRead(id: id)
             if wasUnread {
@@ -849,7 +1251,7 @@ final class AppState {
     }
 
     private func adjacentConversationID(afterDeleting id: Conversation.ID) -> Conversation.ID? {
-        let list = visibleConversations
+        let list = navigableConversations
         guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
         if list.indices.contains(index + 1) {
             return list[index + 1].id
@@ -868,6 +1270,186 @@ final class AppState {
         } catch {
             print("[z8l] gmail trash failed: \(error)")
         }
+    }
+
+    private func trashGmailMessage(_ message: Message, accountEmail: String) async {
+        guard isLiveGoogleSession, let id = message.gmailMessageID else { return }
+        do {
+            let token = try await googleAuth.validAccessToken(for: accountEmail)
+            try await GmailAPIClient(accessToken: token).trashMessage(id: id)
+        } catch {
+            print("[z8l] gmail message trash failed: \(error)")
+        }
+    }
+
+    private func modifyGmailThread(_ conversation: Conversation, add: [String], remove: [String]) async {
+        guard isLiveGoogleSession, let threadID = conversation.gmailThreadID else { return }
+        do {
+            let token = try await googleAuth.validAccessToken(for: conversation.accountID)
+            try await GmailAPIClient(accessToken: token).modifyThread(
+                id: threadID,
+                addLabelIds: add,
+                removeLabelIds: remove
+            )
+        } catch {
+            print("[z8l] gmail modify failed: \(error)")
+        }
+    }
+
+    private func loadGmailLabels(token: String) async throws {
+        let labels = try await GmailAPIClient(accessToken: token).listLabels()
+        gmailLabels = labels
+            .filter(\.isUserLabel)
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func refreshUserLabels() async {
+        guard let email = currentAccount?.email else { return }
+        do {
+            let token = try await googleAuth.validAccessToken(for: email)
+            try await loadGmailLabels(token: token)
+        } catch {
+            print("[z8l] labels refresh failed: \(error)")
+        }
+    }
+
+    func createUserLabel(named name: String) async throws {
+        let trimmed = Self.normalizedLabelName(name)
+        guard !trimmed.isEmpty else { throw GmailLabelError.emptyName }
+        try ensureUniqueLabelName(trimmed)
+        if !isLiveGoogleSession {
+            insertUserLabel(GmailLabel(id: "local-\(UUID().uuidString)", name: trimmed, type: "user"))
+            return
+        }
+        let email = try requireAccountEmail()
+        let token = try await googleAuth.validAccessToken(for: email)
+        let created = try await GmailAPIClient(accessToken: token).createLabel(name: trimmed)
+        insertUserLabel(created)
+    }
+
+    func renameUserLabel(id: String, to name: String) async throws {
+        let trimmed = Self.normalizedLabelName(name)
+        guard !trimmed.isEmpty else { throw GmailLabelError.emptyName }
+        try ensureUniqueLabelName(trimmed, ignoringID: id)
+        if !isLiveGoogleSession {
+            guard let index = gmailLabels.firstIndex(where: { $0.id == id }) else { return }
+            gmailLabels[index].name = trimmed
+            sortUserLabels()
+            return
+        }
+        let email = try requireAccountEmail()
+        let token = try await googleAuth.validAccessToken(for: email)
+        let updated = try await GmailAPIClient(accessToken: token).updateLabel(id: id, name: trimmed)
+        if let index = gmailLabels.firstIndex(where: { $0.id == id }) {
+            gmailLabels[index] = updated
+        } else {
+            gmailLabels.append(updated)
+        }
+        sortUserLabels()
+    }
+
+    func deleteUserLabel(id: String) async throws {
+        if !isLiveGoogleSession {
+            gmailLabels.removeAll { $0.id == id }
+            return
+        }
+        let email = try requireAccountEmail()
+        let token = try await googleAuth.validAccessToken(for: email)
+        try await GmailAPIClient(accessToken: token).deleteLabel(id: id)
+        gmailLabels.removeAll { $0.id == id }
+    }
+
+    private func insertUserLabel(_ label: GmailLabel) {
+        if let index = gmailLabels.firstIndex(where: { $0.id == label.id }) {
+            gmailLabels[index] = label
+        } else {
+            gmailLabels.append(label)
+        }
+        sortUserLabels()
+    }
+
+    private func sortUserLabels() {
+        gmailLabels.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func ensureUniqueLabelName(_ name: String, ignoringID: String? = nil) throws {
+        let taken = gmailLabels.contains {
+            $0.id != ignoringID && $0.name.caseInsensitiveCompare(name) == .orderedSame
+        }
+        if taken { throw GmailLabelError.duplicate(name) }
+    }
+
+    private func requireAccountEmail() throws -> String {
+        guard let email = currentAccount?.email else { throw GmailLabelError.notSignedIn }
+        return email
+    }
+
+    private static func normalizedLabelName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func applyGmailLabels(names: [String], threadID: String, token: String) async {
+        let wanted = names
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !wanted.isEmpty else { return }
+        do {
+            var known = gmailLabels
+            if known.isEmpty {
+                known = try await GmailAPIClient(accessToken: token).listLabels().filter(\.isUserLabel)
+            }
+            var ids: [String] = []
+            let client = GmailAPIClient(accessToken: token)
+            for name in wanted {
+                if let existing = known.first(where: { $0.name.lowercased() == name.lowercased() }) {
+                    ids.append(existing.id)
+                    continue
+                }
+                let created = try await client.createLabel(name: name)
+                known.append(created)
+                ids.append(created.id)
+            }
+            gmailLabels = known.sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+            if !ids.isEmpty {
+                try await client.modifyThread(id: threadID, addLabelIds: ids)
+            }
+        } catch {
+            print("[z8l] apply labels failed: \(error)")
+        }
+    }
+
+    private func writePasteboard(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+
+    private func quotedLines(_ text: String) -> String {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { line in
+                let value = String(line)
+                if value.hasPrefix(">") { return value }
+                return "> \(value)"
+            }
+            .joined(separator: "\n")
+    }
+
+    private func forwardedBody(message: Message, conversation: Conversation) -> String {
+        let name = store.person(for: message.from).name
+        let from = "\(name) <\(message.from)>"
+        let date = message.sentAt.formatted(date: .long, time: .shortened)
+        let to = message.recipientEmails.joined(separator: ", ")
+        return """
+
+        ---------- Forwarded message ---------
+        From: \(from)
+        Date: \(date)
+        Subject: \(conversation.subject)
+        To: \(to)
+
+        \(message.body)
+        """
     }
 
     private func permanentlyDeleteGmail(_ conversation: Conversation) async {
@@ -890,7 +1472,7 @@ final class AppState {
                 return
             }
             while !Task.isCancelled {
-                await self?.pollAllAccounts()
+                await self?.pollAccount()
                 do {
                     try await Task.sleep(for: .seconds(2))
                 } catch {
@@ -904,14 +1486,13 @@ final class AppState {
             )
             for await _ in notifications {
                 if Task.isCancelled { return }
-                await self?.pollAllAccounts()
+                await self?.pollAccount()
             }
         }
     }
 
-    private func pollAllAccounts() async {
-        let sessions = googleAuth.restoreSessions()
-        guard !sessions.isEmpty else { return }
+    private func pollAccount() async {
+        guard let email = currentAccount?.email, TokenStore.load(email: email) != nil else { return }
         isChecking = true
         var succeeded = false
         defer {
@@ -920,12 +1501,8 @@ final class AppState {
                 lastCheckedAt = Date()
             }
         }
-        for session in sessions {
-            if Task.isCancelled { return }
-            if await syncAccount(session.email, kind: .automatic, userVisible: false) {
-                succeeded = true
-            }
-        }
+        if Task.isCancelled { return }
+        succeeded = await syncAccount(email, kind: .automatic, userVisible: false)
     }
 
     private enum SyncKind {
@@ -976,6 +1553,7 @@ final class AppState {
                     try await runPeekNew(email: email, token: token)
                 }
             }
+            try? await loadGmailLabels(token: token)
             return true
         } catch is CancellationError {
             return false
@@ -1061,26 +1639,45 @@ final class AppState {
         if refreshProfilePhotos {
             await refreshPhotos(for: email, token: token)
         }
+        MailNotifications.shared.refreshDockBadge()
     }
 
     func ensureFullThread(_ id: Conversation.ID) async {
+        await hydrateFullThread(id, selectionGeneration: nil)
+    }
+
+    private func hydrateFullThread(_ id: Conversation.ID, selectionGeneration: Int?) async {
+        await Task.yield()
+        if let selectionGeneration, selectionGeneration != hydrateGeneration { return }
+        guard !Task.isCancelled else { return }
+        store.materializeDisplay(in: id)
         guard isLiveGoogleSession else { return }
         guard let conversation = store.conversation(id: id),
               let threadID = conversation.gmailThreadID
         else { return }
         let existing = store.messages(in: id)
         if !existing.isEmpty, existing.allSatisfy({ !$0.isPartial }) { return }
-        guard !hydratingFull.contains(id) else { return }
-        hydratingFull.insert(id)
-        defer { hydratingFull.remove(id) }
+        guard inflightHydrates.insert(id).inserted else { return }
+        let showProgress = selectedConversationID == id
+        if showProgress {
+            hydratingThreadIDs.insert(id)
+        }
+        defer {
+            inflightHydrates.remove(id)
+            hydratingThreadIDs.remove(id)
+        }
         do {
             let token = try await googleAuth.validAccessToken(for: conversation.accountID)
+            if let selectionGeneration, selectionGeneration != hydrateGeneration { return }
+            guard !Task.isCancelled else { return }
             let mail = try await GmailSync.hydrate(
                 email: conversation.accountID,
                 accessToken: token,
                 threadIDs: [threadID],
                 detail: .full
             )
+            if let selectionGeneration, selectionGeneration != hydrateGeneration { return }
+            guard !Task.isCancelled else { return }
             guard !mail.conversations.isEmpty else { return }
             if let account = store.accounts.first(where: { $0.email == conversation.accountID }) {
                 try await db.upsertMail(
@@ -1092,6 +1689,8 @@ final class AppState {
                     replaceMessages: true
                 )
             }
+            if let selectionGeneration, selectionGeneration != hydrateGeneration { return }
+            guard !Task.isCancelled else { return }
             store.ingest(
                 conversations: mail.conversations,
                 messages: mail.messages,
@@ -1104,6 +1703,21 @@ final class AppState {
         }
     }
 
+    private func prefetchNeighborThreads(of id: Conversation.ID) {
+        let list = navigableConversations
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        var neighbors: [Conversation.ID] = []
+        if list.indices.contains(index + 1) {
+            neighbors.append(list[index + 1].id)
+        }
+        if list.indices.contains(index - 1) {
+            neighbors.append(list[index - 1].id)
+        }
+        for neighbor in neighbors {
+            Task { await ensureFullThread(neighbor) }
+        }
+    }
+
     private func runIncrementalSync(email: String, token: String, historyID: String) async throws {
         let delta = try await GmailSync.pullChanges(
             email: email,
@@ -1111,6 +1725,7 @@ final class AppState {
             startHistoryId: historyID
         )
         guard let account = store.accounts.first(where: { $0.email == email }) else { return }
+        let knownIDs = store.knownMessageIDs()
         try await db.applyDelta(
             account: account,
             conversations: delta.conversations,
@@ -1125,6 +1740,13 @@ final class AppState {
                 messages: delta.messages,
                 people: delta.people
             )
+            if didFinishInitialSync {
+                MailNotifications.shared.notifyNewMail(
+                    incoming: delta.messages,
+                    previouslyKnown: knownIDs,
+                    store: store
+                )
+            }
         }
         if !delta.removedConversationIDs.isEmpty {
             store.removeConversations(delta.removedConversationIDs)
@@ -1137,6 +1759,7 @@ final class AppState {
                 "[z8l] live \(email): \(delta.conversations.count) updated, \(delta.removedConversationIDs.count) removed"
             )
         }
+        MailNotifications.shared.refreshDockBadge()
     }
 
     private func runPeekNew(email: String, token: String) async throws {
@@ -1147,6 +1770,7 @@ final class AppState {
             knownThreadIDs: known
         )
         guard !mail.conversations.isEmpty else { return }
+        let knownIDs = store.knownMessageIDs()
         if let account = store.accounts.first(where: { $0.email == email }) {
             try await db.upsertMail(
                 account: account,
@@ -1162,6 +1786,14 @@ final class AppState {
             messages: mail.messages,
             people: mail.people
         )
+        if didFinishInitialSync {
+            MailNotifications.shared.notifyNewMail(
+                incoming: mail.messages,
+                previouslyKnown: knownIDs,
+                store: store
+            )
+        }
+        MailNotifications.shared.refreshDockBadge()
         print("[z8l] peek \(email): \(mail.conversations.count) new threads")
     }
 
@@ -1174,9 +1806,12 @@ final class AppState {
             pictureURL: session?.pictureURL,
             emails: emails
         )
-        guard !hits.isEmpty else { return }
-        store.hydratePhotos(hits)
-        print("[z8l] cached \(hits.count) profile photos")
+        if !hits.names.isEmpty {
+            store.mergeDirectoryNames(hits.names)
+        }
+        guard !hits.photos.isEmpty else { return }
+        store.hydratePhotos(hits.photos)
+        print("[z8l] cached \(hits.photos.count) profile photos")
     }
 
     private var isLiveGoogleSession: Bool {
@@ -1185,7 +1820,13 @@ final class AppState {
     }
 
     private func mailboxCursorKey(email: String) -> String {
+        if showingUnread {
+            return "\(email)|unread"
+        }
         if let inboxTab {
+            if inboxTab == .primary, foldsSentIntoInbox {
+                return "\(email)|tab:primary+sent"
+            }
             return "\(email)|tab:\(inboxTab.rawValue)"
         }
         return "\(email)|box:\(mailbox.rawValue)"
@@ -1233,26 +1874,25 @@ final class AppState {
     private func loadMoreMailbox() async {
         guard isLiveGoogleSession else { return }
         guard !isLoadingMore else { return }
-        let emails: [String]
-        if let selectedAccountID {
-            emails = [selectedAccountID]
-        } else {
-            emails = store.accounts.map(\.email)
-        }
-        let pending = emails.filter { TokenStore.load(email: $0) != nil }
-        guard !pending.isEmpty else { return }
-        let query = GmailSync.gmailQuery(mailbox: mailbox, tab: inboxTab)
+        guard let email = currentAccount?.email, TokenStore.load(email: email) != nil else { return }
+        let query = showingUnread
+            ? GmailSync.unreadQuery(includeSent: foldsSentIntoInbox)
+            : GmailSync.gmailQuery(
+                mailbox: mailbox,
+                tab: inboxTab,
+                includeSentInInbox: foldsSentIntoInbox
+            )
         isLoadingMore = true
         defer { isLoadingMore = false }
-        for email in pending {
-            let key = mailboxCursorKey(email: email)
-            if exhaustedCursors.contains(key) { continue }
-            await fetchAndIngestPage(email: email, key: key, query: query)
-        }
+        let key = mailboxCursorKey(email: email)
+        if exhaustedCursors.contains(key) { return }
+        await fetchAndIngestPage(email: email, key: key, query: query)
     }
 
     private func runGmailSearch(_ query: String, generation: Int, loadingMore: Bool = false) async {
         guard isLiveGoogleSession else { return }
+        guard query.count >= 2 || MailSearch.isStructured(query) else { return }
+        let gmail = MailSearch.gmailQuery(from: query)
         if !loadingMore {
             searchQueryKey = query
             isSearchingRemote = true
@@ -1267,16 +1907,14 @@ final class AppState {
                 isSearchingRemote = false
             }
         }
-        let accounts = store.accounts.map(\.email).filter { TokenStore.load(email: $0) != nil }
-        for email in accounts {
-            let key = searchCursorKey(email: email, query: query)
-            if loadingMore, exhaustedCursors.contains(key) { continue }
-            if !loadingMore {
-                pageTokens[key] = nil
-                exhaustedCursors.remove(key)
-            }
-            await fetchAndIngestPage(email: email, key: key, query: query)
+        guard let email = currentAccount?.email, TokenStore.load(email: email) != nil else { return }
+        let key = searchCursorKey(email: email, query: query)
+        if loadingMore, exhaustedCursors.contains(key) { return }
+        if !loadingMore {
+            pageTokens[key] = nil
+            exhaustedCursors.remove(key)
         }
+        await fetchAndIngestPage(email: email, key: key, query: gmail)
         guard generation == searchGeneration else { return }
         print("[z8l] gmail search '\(query)': \(visibleConversations.count) local matches")
     }
@@ -1290,6 +1928,7 @@ final class AppState {
             var added = 0
             var safety = 0
             while added == 0, safety < 8 {
+                try Task.checkCancellation()
                 safety += 1
                 let page = try await GmailSync.listPage(
                     accessToken: access,
@@ -1300,6 +1939,7 @@ final class AppState {
                 persistCursor(key: key, token: page.nextPageToken, exhausted: page.nextPageToken == nil)
                 token = page.nextPageToken
                 if !fresh.isEmpty {
+                    try Task.checkCancellation()
                     let mail = try await GmailSync.hydrate(
                         email: email,
                         accessToken: access,

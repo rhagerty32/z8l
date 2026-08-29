@@ -88,10 +88,43 @@ struct Message: Identifiable, Hashable, Sendable {
         !(htmlBody?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
+    var fullHTMLBody: String? {
+        if let raw = rawBody?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           raw.range(of: #"</?[a-zA-Z][^>]*>"#, options: .regularExpression) != nil
+        {
+            return raw
+        }
+        var parts: [String] = []
+        if let html = htmlBody?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty {
+            parts.append(html)
+        }
+        if let quoted = htmlQuoted?.trimmingCharacters(in: .whitespacesAndNewlines), !quoted.isEmpty {
+            parts.append(quoted)
+        }
+        if parts.isEmpty { return nil }
+        return parts.joined(separator: "\n<hr>\n")
+    }
+
     var hasHiddenQuote: Bool {
         let quoted = quotedBody?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let quotedHTML = htmlQuoted?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return !quoted.isEmpty || !quotedHTML.isEmpty
+    }
+
+    /// Forward with no extra commentary — chat shows a placeholder, not an empty bubble.
+    var isBareForward: Bool {
+        let htmlText = (htmlBody.map { QuoteClipper.htmlToText($0) } ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let plain = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let authored = (hasHTMLBody && !htmlText.isEmpty) ? htmlText : plain
+        if !authored.isEmpty, !QuoteClipper.isForwardOnlyText(authored) {
+            return false
+        }
+        return QuoteClipper.looksLikeForwardedContent(quotedBody)
+            || QuoteClipper.looksLikeForwardedContent(htmlQuoted)
+            || QuoteClipper.isForwardOnlyText(plain)
+            || (!hasHiddenQuote && QuoteClipper.looksLikeForwardedContent(rawBody))
     }
 
     var visibleAttachments: [Attachment] {

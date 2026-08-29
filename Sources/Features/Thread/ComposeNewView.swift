@@ -3,14 +3,18 @@ import SwiftUI
 struct ComposeNewView: View {
     @Environment(AppState.self) private var appState
 
-    @State private var toText = ""
     @State private var recipients: [String] = []
+    @State private var cc: [String] = []
+    @State private var bcc: [String] = []
+    @State private var recipientsExpanded = true
+    @State private var draggingEmail: String?
     @State private var subject = ""
     @State private var draft = ""
     @State private var attachments: [Attachment] = []
     @State private var showingImporter = false
     @FocusState private var composerFocused: Bool
-    @FocusState private var toFocused: Bool
+    @State private var pendingLabels: [GmailLabel] = []
+    @State private var recipientsBeforeSolo: (to: [String], cc: [String], bcc: [String])?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,8 +33,44 @@ struct ComposeNewView: View {
                 attachments: $attachments,
                 composerFocused: $composerFocused,
                 isSending: appState.isSending,
+                maxEditorHeight: 220,
+                mentionPeople: appState.store.typeaheadPeople(),
+                quotePeople: appState.store.typeaheadPeople(),
+                gmailLabels: appState.gmailLabels,
+                mergeContext: SnippetMergeContext(
+                    recipient: recipients.first.map { appState.store.person(for: $0) },
+                    sender: sendingAccount?.asPerson,
+                    subject: subject
+                ),
+                onMentionAdded: { person in
+                    RecipientMove.addCCIfAbsent(
+                        person.email,
+                        to: recipients,
+                        cc: &cc,
+                        bcc: bcc
+                    )
+                },
+                onSolo: { person in
+                    if recipientsBeforeSolo == nil {
+                        recipientsBeforeSolo = (recipients, cc, bcc)
+                    }
+                    recipients = [person.email]
+                    cc = []
+                    bcc = []
+                    recipientsExpanded = true
+                },
+                onReplyAllSlash: {
+                    if let saved = recipientsBeforeSolo {
+                        recipients = saved.to
+                        cc = saved.cc
+                        bcc = saved.bcc
+                        recipientsBeforeSolo = nil
+                    }
+                    recipientsExpanded = true
+                },
                 onAttach: { showingImporter = true },
-                onSend: send
+                onSend: send,
+                pendingLabels: $pendingLabels
             )
         }
         .navigationTitle("New message")
@@ -47,49 +87,48 @@ struct ComposeNewView: View {
         .onAppear {
             if let restored = appState.restoredDraft, restored.isNewMessage {
                 recipients = restored.recipients
+                cc = restored.cc
+                bcc = restored.bcc
+                recipientsExpanded = restored.recipients.isEmpty
                 subject = restored.subject
                 draft = restored.body
                 attachments = restored.attachments
                 appState.clearRestoredDraft()
                 composerFocused = true
-            } else {
-                toFocused = true
             }
         }
     }
 
     private var sendingAccount: Account? {
-        if let id = appState.selectedAccountID {
-            return appState.store.accounts.first { $0.id == id }
-        }
-        return appState.store.accounts.first
+        appState.currentAccount
+    }
+
+    private var people: [Person] {
+        appState.store.typeaheadPeople()
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("New message")
-                .font(.headline)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("To")
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 56, alignment: .leading)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(recipients, id: \.self) { email in
-                            recipientChip(email)
-                        }
-                        TextField("Name or email", text: $toText)
-                            .textFieldStyle(.plain)
-                            .focused($toFocused)
-                            .frame(minWidth: 120)
-                            .onSubmit { commitRecipient() }
-                    }
-                }
+            HStack {
+                Text("New message")
+                    .font(.headline)
+                Spacer()
             }
+            RecipientHeader(
+                to: $recipients,
+                cc: $cc,
+                bcc: $bcc,
+                people: people,
+                draggingEmail: $draggingEmail,
+                expanded: $recipientsExpanded,
+                onReceive: { receiveRecipient($0, into: $1) }
+            )
             HStack(spacing: 8) {
                 Text("Subject")
                     .foregroundStyle(.tertiary)
-                    .frame(width: 56, alignment: .leading)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(width: RecipientEditor.labelWidth, alignment: .leading)
                 TextField("Conversation title", text: $subject)
                     .textFieldStyle(.plain)
             }
@@ -100,55 +139,19 @@ struct ComposeNewView: View {
         }
     }
 
-    private func recipientChip(_ email: String) -> some View {
-        HStack(spacing: 4) {
-            Text(appState.store.person(for: email).name)
-                .font(.caption)
-            Button {
-                recipients.removeAll { $0 == email }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(.quaternary, in: Capsule())
-    }
-
-    private func commitRecipient() {
-        let raw = toText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return }
-        if let person = resolvePerson(raw), !recipients.contains(person.email) {
-            recipients.append(person.email)
-            toText = ""
-            return
-        }
-        if raw.contains("@"), !recipients.contains(raw) {
-            recipients.append(raw)
-            toText = ""
-        }
-    }
-
-    private func resolvePerson(_ query: String) -> Person? {
-        let q = query.lowercased()
-        if let person = appState.store.people.values.first(where: { $0.email.lowercased() == q }) {
-            return person
-        }
-        return appState.store.people.values.first {
-            $0.name.lowercased().contains(q) || $0.email.lowercased().contains(q)
-        }
+    private func receiveRecipient(_ email: String, into lane: RecipientLane) {
+        RecipientMove.apply(email, to: lane, toEmails: &recipients, cc: &cc, bcc: &bcc)
     }
 
     private func send() {
-        commitRecipient()
-        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = draft
         guard let account = sendingAccount else { return }
         guard !recipients.isEmpty else { return }
-        guard !body.isEmpty || !attachments.isEmpty else { return }
+        guard !MailComposeHTML.isBlank(draft) || !attachments.isEmpty else { return }
         let pending = attachments
         let to = recipients
+        let copied = cc
+        let hidden = bcc
         let title = subject
         draft = ""
         attachments = []
@@ -157,8 +160,13 @@ struct ComposeNewView: View {
             to: to,
             subject: title,
             body: body,
-            attachments: pending
+            attachments: pending,
+            cc: copied,
+            bcc: hidden,
+            labelNames: pendingLabels.map(\.name)
         )
+        pendingLabels = []
+        recipientsBeforeSolo = nil
     }
 
     private func handleMailCommand() {
@@ -169,6 +177,8 @@ struct ComposeNewView: View {
         case .attachFile:
             showingImporter = true
         case .reply, .replyAll:
+            break
+        case .findInThread, .findNext, .findPrevious:
             break
         }
     }

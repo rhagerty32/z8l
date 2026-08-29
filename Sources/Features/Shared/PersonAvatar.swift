@@ -49,3 +49,47 @@ struct AvatarStack: View {
         return size + CGFloat(count - 1) * (size * 0.64)
     }
 }
+
+/// Overlapping circular avatars for pinned threads (one person, or a cluster).
+struct PinnedAvatarCluster: View {
+    var people: [Person]
+    var diameter: CGFloat = 56
+
+    var body: some View {
+        let shown = Array(people.prefix(3))
+        ZStack {
+            switch shown.count {
+            case 0:
+                Circle()
+                    .fill(Color.secondary.opacity(0.2))
+                    .frame(width: diameter, height: diameter)
+            case 1:
+                pinAvatar(shown[0], size: diameter, ring: false)
+            case 2:
+                pinAvatar(shown[0], size: diameter * 0.66)
+                    .offset(x: -diameter * 0.18, y: diameter * 0.16)
+                pinAvatar(shown[1], size: diameter * 0.66)
+                    .offset(x: diameter * 0.18, y: -diameter * 0.16)
+            default:
+                pinAvatar(shown[0], size: diameter * 0.52)
+                    .offset(y: -diameter * 0.22)
+                pinAvatar(shown[1], size: diameter * 0.52)
+                    .offset(x: -diameter * 0.22, y: diameter * 0.18)
+                pinAvatar(shown[2], size: diameter * 0.52)
+                    .offset(x: diameter * 0.22, y: diameter * 0.18)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+    }
+
+    private func pinAvatar(_ person: Person, size: CGFloat, ring: Bool = true) -> some View {
+        PersonAvatar(person: person, size: size)
+            .overlay {
+                if ring {
+                    Circle()
+                        .strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2)
+                }
+            }
+            .shadow(color: .black.opacity(0.16), radius: 3.5, y: 1.5)
+    }
+}

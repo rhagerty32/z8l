@@ -5,17 +5,13 @@ struct RootView: View {
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
-        @Bindable var appState = appState
         Group {
             if appState.hasAccounts {
                 MainSplitView()
+                    .frame(minWidth: 400, minHeight: 360)
             } else {
                 SignInView()
             }
-        }
-        .sheet(isPresented: $appState.showingAccountPicker) {
-            AccountPickerSheet()
-                .environment(appState)
         }
         .onOpenURL { url in
             GoogleAuthService.handleOpenURL(url)
@@ -40,6 +36,11 @@ struct RootView: View {
             HotkeyMonitorInstaller()
         }
         .preferredColorScheme(preferences.appearance.colorScheme)
+        .onChange(of: preferences.legacySentMailbox) { _, enabled in
+            if !enabled, appState.mailbox == .sent {
+                appState.selectInboxTab(.primary)
+            }
+        }
     }
 }
 
@@ -50,10 +51,10 @@ struct MainSplitView: View {
     var body: some View {
         @Bindable var preferences = preferences
         columns
-            .navigationSplitViewStyle(.balanced)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .inspector(isPresented: $preferences.inspectorOpen) {
                 ThreadInspector()
-                    .inspectorColumnWidth(min: 240, ideal: 260, max: 360)
+                    .inspectorColumnWidth(min: 100, ideal: 200, max: 280)
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -76,46 +77,26 @@ struct MainSplitView: View {
 
     @ViewBuilder
     private var columns: some View {
-        @Bindable var preferences = preferences
-        if preferences.conversationListOpen {
-            NavigationSplitView(columnVisibility: columnVisibility) {
-                SidebarView()
-                    .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
-            } content: {
-                ConversationListView()
-                    .navigationSplitViewColumnWidth(min: 280, ideal: 320, max: 380)
-            } detail: {
-                detail
-            }
-        } else {
-            NavigationSplitView(columnVisibility: columnVisibility) {
-                SidebarView()
-                    .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
-            } detail: {
-                detail
-            }
-        }
-    }
-
-    private var columnVisibility: Binding<NavigationSplitViewVisibility> {
-        Binding(
-            get: {
+        GeometryReader { geo in
+            HSplitView {
                 if preferences.sidebarOpen {
-                    return .all
+                    SidebarView()
+                        .frame(minWidth: 100, idealWidth: 180, maxWidth: 220)
+                        .frame(maxHeight: .infinity)
                 }
-                return preferences.conversationListOpen ? .doubleColumn : .detailOnly
-            },
-            set: { newValue in
-                switch newValue {
-                case .all:
-                    preferences.sidebarOpen = true
-                case .doubleColumn, .detailOnly:
-                    preferences.sidebarOpen = false
-                default:
-                    break
+                if preferences.conversationListOpen {
+                    ConversationListView()
+                        .frame(minWidth: 120, idealWidth: 240, maxWidth: 300)
+                        .frame(maxHeight: .infinity)
                 }
+                NavigationStack {
+                    detail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(minWidth: 48, maxWidth: .infinity, maxHeight: .infinity)
             }
-        )
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
     }
 
     @ViewBuilder
@@ -124,18 +105,26 @@ struct MainSplitView: View {
             ComposeNewView()
         } else if let conversation = appState.selectedConversation {
             ThreadView(conversationID: conversation.id)
-        } else if appState.mailbox == .inbox && appState.inboxTab == nil {
+                .id(conversation.id)
+                .transaction { $0.disablesAnimations = true }
+        } else if appState.isRestoringMail {
+            ProgressView("Loading inbox…")
+                .controlSize(.regular)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if appState.navigableConversations.isEmpty {
+            ContentUnavailableView(
+                "No conversations",
+                systemImage: appState.listSymbol,
+                description: Text("Nothing in \(appState.listTitle.lowercased()) yet.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
             ContentUnavailableView(
                 "Select a conversation",
                 systemImage: "bubble.left.and.bubble.right",
                 description: Text("Pick a thread from the list, or start a new message.")
             )
-        } else {
-            ContentUnavailableView(
-                "No conversations",
-                systemImage: appState.inboxTab?.symbol ?? appState.mailbox.symbol,
-                description: Text("Nothing in \(appState.listTitle.lowercased()) yet.")
-            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

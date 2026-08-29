@@ -28,10 +28,14 @@ enum GmailSync {
     static let spamLimit = 25
     static let pageSize = 40
 
-    static func gmailQuery(mailbox: Mailbox, tab: InboxTab?) -> String {
+    static func gmailQuery(mailbox: Mailbox, tab: InboxTab?, includeSentInInbox: Bool = false) -> String {
         if let tab {
             switch tab {
-            case .primary: return "in:inbox category:primary"
+            case .primary:
+                if includeSentInInbox {
+                    return "(in:inbox category:primary) OR (in:sent -in:inbox -in:drafts -in:spam -in:trash)"
+                }
+                return "in:inbox category:primary"
             case .social: return "in:inbox category:social"
             case .promotions: return "in:inbox category:promotions"
             case .updates: return "in:inbox category:updates"
@@ -45,7 +49,15 @@ enum GmailSync {
         case .drafts: return "in:drafts"
         case .trash: return "in:trash"
         case .spam: return "in:spam"
+        case .archive: return "in:all -in:inbox -in:spam -in:trash -in:drafts"
         }
+    }
+
+    static func unreadQuery(includeSent: Bool) -> String {
+        if includeSent {
+            return "is:unread -in:drafts -in:spam -in:trash"
+        }
+        return "in:inbox is:unread"
     }
 
     static func listPage(
@@ -404,7 +416,8 @@ enum GmailSync {
             let display = SignatureExtractor.applied(
                 to: clipped,
                 senderName: senderName,
-                senderEmail: fromEmail
+                senderEmail: fromEmail,
+                knownSignature: people[fromEmail]?.signatureText ?? ""
             )
             if display.profile.hasContent {
                 let person = people[fromEmail] ?? Person.unknown(fromEmail)
@@ -480,6 +493,6 @@ enum GmailSync {
         if labels.contains("DRAFT") { return .drafts }
         if labels.contains("INBOX") { return .inbox }
         if labels.contains("SENT") { return .sent }
-        return nil
+        return .archive
     }
 }

@@ -147,8 +147,13 @@ final class GoogleAuthService {
         return session
     }
 
-    func restoreSessions() -> [GoogleAccountSession] {
-        TokenStore.loadAll()
+    func restoreSession() -> GoogleAccountSession? {
+        let sessions = TokenStore.loadAll().sorted { $0.email < $1.email }
+        guard let keep = sessions.first else { return nil }
+        if sessions.count > 1 {
+            try? TokenStore.save(keep)
+        }
+        return keep
     }
 
     func signOut(email: String) {

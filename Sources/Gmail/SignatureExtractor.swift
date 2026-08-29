@@ -10,7 +10,8 @@ enum SignatureExtractor {
     static func applied(
         to clip: QuoteClipResult,
         senderName: String,
-        senderEmail: String
+        senderEmail: String,
+        knownSignature: String = ""
     ) -> (
         body: String,
         quoted: String?,
@@ -22,10 +23,18 @@ enum SignatureExtractor {
             from: clip.visible,
             priorSignature: clip.signatureText,
             senderName: senderName,
-            senderEmail: senderEmail
+            senderEmail: senderEmail,
+            knownSignature: knownSignature
         )
-        let htmlBody = clip.htmlBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        var htmlBody = clip.htmlBody.trimmingCharacters(in: .whitespacesAndNewlines)
         let htmlQuoted = clip.htmlQuoted.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !knownSignature.isEmpty {
+            if let peeled = peelTaughtHTML(htmlBody, known: knownSignature) {
+                htmlBody = peeled
+            } else if peelTaughtSignature(clip.visible, known: knownSignature) != nil {
+                htmlBody = ""
+            }
+        }
         return (
             extracted.body,
             clip.quoted.isEmpty ? nil : clip.quoted,
@@ -39,10 +48,16 @@ enum SignatureExtractor {
         from text: String,
         priorSignature: String = "",
         senderName: String,
-        senderEmail: String
+        senderEmail: String,
+        knownSignature: String = ""
     ) -> SignatureExtractResult {
         let cleaned = stripImageArtifacts(text)
-        let split = splitSignature(cleaned, senderName: senderName, senderEmail: senderEmail)
+        let split = splitSignature(
+            cleaned,
+            senderName: senderName,
+            senderEmail: senderEmail,
+            knownSignature: knownSignature
+        )
         let signature = [priorSignature, split.signature]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -62,8 +77,12 @@ enum SignatureExtractor {
     private static func splitSignature(
         _ text: String,
         senderName: String,
-        senderEmail: String
+        senderEmail: String,
+        knownSignature: String
     ) -> (body: String, signature: String) {
+        if let taught = peelTaughtSignature(text, known: knownSignature) {
+            return taught
+        }
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         guard lines.count >= 2 else { return (text, "") }
 
@@ -115,6 +134,146 @@ enum SignatureExtractor {
             return (text, "")
         }
         return (body, signature)
+    }
+
+    static func normalizedTaught(_ text: String) -> String {
+        sanitizeTaught(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func sanitizeTaught(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\u{fffc}", with: "")
+            .replacingOccurrences(of: "\u{200b}", with: "")
+            .replacingOccurrences(of: "\u{00a0}", with: " ")
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init)
+            .filter { !isImageArtifact($0.trimmingCharacters(in: .whitespaces)) }
+            .joined(separator: "\n")
+    }
+
+    private static func compactForMatch(_ text: String) -> String {
+        String(
+            sanitizeTaught(text)
+                .lowercased()
+                .compactMap { character -> Character? in
+                    character.isLetter || character.isNumber ? character : nil
+                }
+        )
+    }
+
+    private static func peelTaughtSignature(_ text: String, known: String) -> (body: String, signature: String)? {
+        guard let cut = cutIndex(of: known, in: text, html: false) else { return nil }
+        let body = String(text[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let signature = String(text[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body.count >= 8, signature.count >= 12 else { return nil }
+        return (body, signature)
+    }
+
+    private static func peelTaughtHTML(_ html: String, known: String) -> String? {
+        guard !html.isEmpty, let cut = cutIndex(of: known, in: html, html: true) else { return nil }
+        let visible = String(html[..<cut])
+        if visible.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 {
+            return nil
+        }
+        return visible
+    }
+
+    private static func cutIndex(of known: String, in text: String, html: Bool) -> String.Index? {
+        let compact = compactForMatch(known)
+        guard compact.count >= 12 else { return nil }
+        if let start = lastIndexOfCompact(compact, in: text, html: html) {
+            return start
+        }
+        if compact.count > 24 {
+            return lastIndexOfCompact(String(compact.prefix(24)), in: text, html: html)
+        }
+        return nil
+    }
+
+    private static func lastIndexOfCompact(_ needle: String, in text: String, html: Bool) -> String.Index? {
+        let want = Array(needle)
+        guard want.count >= 6 else { return nil }
+        var lastMatch: String.Index?
+        var n = 0
+        var i = text.startIndex
+        var matchStart: String.Index?
+        var inTag = false
+        while i < text.endIndex {
+            if html {
+                if !inTag, text[i] == "<" {
+                    inTag = true
+                    i = text.index(after: i)
+                    continue
+                }
+                if inTag {
+                    if text[i] == ">" { inTag = false }
+                    i = text.index(after: i)
+                    continue
+                }
+            }
+            let charStart = i
+            let decoded: Character
+            if html, text[i] == "&" {
+                let entity = decodeEntity(in: text, from: i)
+                i = entity.next
+                guard let character = entity.character else { continue }
+                decoded = character
+            } else {
+                decoded = text[i]
+                i = text.index(after: i)
+            }
+            guard let lower = decoded.lowercased().first else { continue }
+            guard lower.isLetter || lower.isNumber else { continue }
+            if lower == want[n] {
+                if n == 0 { matchStart = charStart }
+                n += 1
+                if n == want.count {
+                    lastMatch = matchStart
+                    n = 0
+                    matchStart = nil
+                }
+            } else if lower == want[0] {
+                matchStart = charStart
+                n = 1
+            } else {
+                n = 0
+                matchStart = nil
+            }
+        }
+        return lastMatch
+    }
+
+    private static func decodeEntity(
+        in text: String,
+        from index: String.Index
+    ) -> (character: Character?, next: String.Index) {
+        let search = text.index(after: index)
+        guard let semi = text[search...].firstIndex(of: ";"),
+              text.distance(from: index, to: semi) <= 10
+        else {
+            return (text[index], text.index(after: index))
+        }
+        let name = String(text[search..<semi])
+        let next = text.index(after: semi)
+        let mapped: [String: Character] = [
+            "nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'",
+        ]
+        if let character = mapped[name.lowercased()] {
+            return (character, next)
+        }
+        if name.hasPrefix("#x") || name.hasPrefix("#X"),
+           let scalar = UInt32(name.dropFirst(2), radix: 16),
+           let unicode = UnicodeScalar(scalar)
+        {
+            return (Character(unicode), next)
+        }
+        if name.hasPrefix("#"),
+           let scalar = UInt32(name.dropFirst(), radix: 10),
+           let unicode = UnicodeScalar(scalar)
+        {
+            return (Character(unicode), next)
+        }
+        return (text[index], text.index(after: index))
     }
 
     private static func peelDashSignature(_ lines: [String]) -> (body: String, signature: String)? {

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ThreadInspector: View {
     @Environment(AppState.self) private var appState
+    @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
         Group {
@@ -15,7 +16,7 @@ struct ThreadInspector: View {
                 )
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func inspector(for conversation: Conversation) -> some View {
@@ -33,6 +34,13 @@ struct ThreadInspector: View {
                         isSelf: appState.store.isSelf(person.email)
                     )
                 }
+                Button(preferences.isThreadMuted(conversation.id) ? "Unmute thread" : "Mute thread") {
+                    preferences.setThreadMuted(
+                        conversation.id,
+                        muted: !preferences.isThreadMuted(conversation.id)
+                    )
+                }
+                .buttonStyle(.borderless)
                 if !files.isEmpty {
                     Text("Files")
                         .font(.caption)
@@ -51,6 +59,7 @@ struct ThreadInspector: View {
 }
 
 private struct InspectorPersonRow: View {
+    @Environment(AppPreferences.self) private var preferences
     let person: Person
     var isSelf: Bool
     @State private var showingProfile = false
@@ -76,6 +85,21 @@ private struct InspectorPersonRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if !isSelf {
+                let exact = preferences.mutedSenders.contains(person.email.lowercased())
+                let muted = preferences.isSenderMuted(person.email)
+                Button(exact ? "Unmute" : "Mute") {
+                    if exact {
+                        preferences.removeMutedSender(person.email.lowercased())
+                    } else {
+                        preferences.addMutedSender(person.email)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .disabled(muted && !exact)
+                .help(muted && !exact ? "Muted by a domain rule in Settings" : "Mute notifications from this sender")
+            }
         }
         .contentShape(Rectangle())
         .pointerStyle(.link)

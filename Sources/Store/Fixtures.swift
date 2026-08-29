@@ -180,6 +180,33 @@ enum Fixtures {
                 recipientEmails: [personal.email],
                 attachments: []
             ),
+            Message(
+                id: UUID(uuidString: "11111111-1111-1111-1111-000000000007")!,
+                conversationID: id,
+                from: personal.email,
+                sentAt: date(daysAgo: 0, hour: 14, minute: 19),
+                body: "I can do Friday. Keep it between us.",
+                recipientEmails: [maya.email],
+                attachments: []
+            ),
+            Message(
+                id: UUID(uuidString: "11111111-1111-1111-1111-000000000008")!,
+                conversationID: id,
+                from: maya.email,
+                sentAt: date(daysAgo: 0, hour: 14, minute: 22),
+                body: "Thanks. I’ll keep the invite as Thu–Fri.",
+                recipientEmails: [personal.email],
+                attachments: []
+            ),
+            Message(
+                id: UUID(uuidString: "11111111-1111-1111-1111-000000000009")!,
+                conversationID: id,
+                from: jordan.email,
+                sentAt: date(daysAgo: 0, hour: 15, minute: 4),
+                body: "Priya the lodge photo is perfect. Let’s send invites today.",
+                recipientEmails: [maya.email, personal.email, priya.email],
+                attachments: []
+            ),
         ]
 
         let conversation = Conversation(

@@ -49,20 +49,31 @@ struct PeopleAPIClient: Sendable {
     }
 
     func photoURLByEmail() async throws -> [String: String] {
-        var map: [String: String] = [:]
+        try await directory().photos
+    }
+
+    func directory() async throws -> (photos: [String: String], names: [String: String]) {
+        var photos: [String: String] = [:]
+        var names: [String: String] = [:]
         for person in try await connections() + otherContacts() {
-            guard let url = person.photoURL else { continue }
+            let name = person.names?.first?.displayName?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             for email in person.emails {
-                map[email] = url
+                if let url = person.photoURL {
+                    photos[email] = url
+                }
+                if !name.isEmpty {
+                    names[email] = name
+                }
             }
         }
-        return map
+        return (photos, names)
     }
 
     private func connections() async throws -> [GooglePersonRecord] {
         try await list(
             url: "https://people.googleapis.com/v1/people/me/connections",
-            query: ["personFields": "emailAddresses,photos", "pageSize": "1000"],
+            query: ["personFields": "emailAddresses,photos,names", "pageSize": "1000"],
             keyPath: \.connections
         )
     }
@@ -70,7 +81,7 @@ struct PeopleAPIClient: Sendable {
     private func otherContacts() async throws -> [GooglePersonRecord] {
         try await list(
             url: "https://people.googleapis.com/v1/otherContacts",
-            query: ["readMask": "emailAddresses,photos", "pageSize": "1000"],
+            query: ["readMask": "emailAddresses,photos,names", "pageSize": "1000"],
             keyPath: \.otherContacts
         )
     }

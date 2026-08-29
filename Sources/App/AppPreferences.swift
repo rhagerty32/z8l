@@ -214,6 +214,33 @@ final class AppPreferences {
     var unreadAccent: UnreadAccent {
         didSet { persist(Keys.unreadAccent, unreadAccent.rawValue) }
     }
+    /// Classic separate Sent folder. Off by default: outbound mail stays in the inbox.
+    var legacySentMailbox: Bool {
+        didSet { persist(Keys.legacySentMailbox, legacySentMailbox) }
+    }
+    var slashSnippets: [SlashSnippet] {
+        didSet { persistSnippets() }
+    }
+    var desktopNotificationsEnabled: Bool {
+        didSet {
+            persist(Keys.desktopNotificationsEnabled, desktopNotificationsEnabled)
+            if desktopNotificationsEnabled {
+                Task { await MailNotifications.shared.requestAuthorizationIfNeeded() }
+            }
+        }
+    }
+    var dockUnreadBadge: Bool {
+        didSet {
+            persist(Keys.dockUnreadBadge, dockUnreadBadge)
+            MailNotifications.shared.refreshDockBadge()
+        }
+    }
+    var mutedThreadIDs: Set<UUID> {
+        didSet { persistMutedThreads() }
+    }
+    var mutedSenders: [String] {
+        didSet { persistMutedSenders() }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -235,6 +262,30 @@ final class AppPreferences {
         unreadShowBackground = defaults.object(forKey: Keys.unreadShowBackground) as? Bool ?? false
         unreadBold = defaults.object(forKey: Keys.unreadBold) as? Bool ?? true
         unreadAccent = UnreadAccent(rawValue: defaults.string(forKey: Keys.unreadAccent) ?? "") ?? .blue
+        legacySentMailbox = defaults.object(forKey: Keys.legacySentMailbox) as? Bool ?? false
+        if let data = defaults.data(forKey: Keys.slashSnippets),
+           let decoded = try? JSONDecoder().decode([SlashSnippet].self, from: data)
+        {
+            slashSnippets = decoded
+        } else {
+            slashSnippets = []
+        }
+        desktopNotificationsEnabled = defaults.object(forKey: Keys.desktopNotificationsEnabled) as? Bool ?? true
+        dockUnreadBadge = defaults.object(forKey: Keys.dockUnreadBadge) as? Bool ?? true
+        if let data = defaults.data(forKey: Keys.mutedThreadIDs),
+           let decoded = try? JSONDecoder().decode([UUID].self, from: data)
+        {
+            mutedThreadIDs = Set(decoded)
+        } else {
+            mutedThreadIDs = []
+        }
+        if let data = defaults.data(forKey: Keys.mutedSenders),
+           let decoded = try? JSONDecoder().decode([String].self, from: data)
+        {
+            mutedSenders = decoded
+        } else {
+            mutedSenders = []
+        }
     }
 
     @discardableResult
@@ -283,6 +334,70 @@ final class AppPreferences {
         }
     }
 
+    func upsertSnippet(_ snippet: SlashSnippet) {
+        let trigger = SlashSnippet.normalizedTrigger(snippet.trigger)
+        guard !trigger.isEmpty, !SlashCatalog.reserved.contains(trigger) else { return }
+        var next = slashSnippets
+        if let index = next.firstIndex(where: { $0.id == snippet.id }) {
+            next[index] = SlashSnippet(id: snippet.id, trigger: trigger, html: snippet.html)
+        } else {
+            next.removeAll { $0.trigger == trigger }
+            next.append(SlashSnippet(id: snippet.id, trigger: trigger, html: snippet.html))
+        }
+        slashSnippets = next.sorted { $0.trigger < $1.trigger }
+    }
+
+    func removeSnippet(_ id: UUID) {
+        slashSnippets.removeAll { $0.id == id }
+    }
+
+    func isThreadMuted(_ id: UUID) -> Bool {
+        mutedThreadIDs.contains(id)
+    }
+
+    func setThreadMuted(_ id: UUID, muted: Bool) {
+        if muted {
+            mutedThreadIDs.insert(id)
+        } else {
+            mutedThreadIDs.remove(id)
+        }
+    }
+
+    func isSenderMuted(_ email: String) -> Bool {
+        let key = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return false }
+        return mutedSenders.contains { rule in
+            if rule.hasPrefix("@") {
+                return key.hasSuffix(rule)
+            }
+            return key == rule
+        }
+    }
+
+    @discardableResult
+    func addMutedSender(_ raw: String) -> Bool {
+        guard let rule = Self.normalizedMuteRule(raw) else { return false }
+        if mutedSenders.contains(rule) { return true }
+        mutedSenders = (mutedSenders + [rule]).sorted()
+        return true
+    }
+
+    func removeMutedSender(_ rule: String) {
+        mutedSenders.removeAll { $0 == rule }
+    }
+
+    static func normalizedMuteRule(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("@") {
+            let domain = String(trimmed.dropFirst())
+            guard domain.contains("."), !domain.contains("@") else { return nil }
+            return "@" + domain
+        }
+        guard TeamAlignment.isValidEmail(trimmed) else { return nil }
+        return trimmed
+    }
+
     private func persist(_ key: String, _ value: String) {
         UserDefaults.standard.set(value, forKey: key)
     }
@@ -294,6 +409,24 @@ final class AppPreferences {
     private func persistHotkeys() {
         if let data = try? JSONEncoder().encode(hotkeys) {
             UserDefaults.standard.set(data, forKey: Keys.hotkeys)
+        }
+    }
+
+    private func persistSnippets() {
+        if let data = try? JSONEncoder().encode(slashSnippets) {
+            UserDefaults.standard.set(data, forKey: Keys.slashSnippets)
+        }
+    }
+
+    private func persistMutedThreads() {
+        if let data = try? JSONEncoder().encode(Array(mutedThreadIDs)) {
+            UserDefaults.standard.set(data, forKey: Keys.mutedThreadIDs)
+        }
+    }
+
+    private func persistMutedSenders() {
+        if let data = try? JSONEncoder().encode(mutedSenders) {
+            UserDefaults.standard.set(data, forKey: Keys.mutedSenders)
         }
     }
 
@@ -309,6 +442,12 @@ final class AppPreferences {
         static let unreadShowBackground = "z8l.unreadShowBackground"
         static let unreadBold = "z8l.unreadBold"
         static let unreadAccent = "z8l.unreadAccent"
+        static let legacySentMailbox = "z8l.legacySentMailbox"
+        static let slashSnippets = "z8l.slashSnippets"
+        static let desktopNotificationsEnabled = "z8l.desktopNotificationsEnabled"
+        static let dockUnreadBadge = "z8l.dockUnreadBadge"
+        static let mutedThreadIDs = "z8l.mutedThreadIDs"
+        static let mutedSenders = "z8l.mutedSenders"
     }
 }
 

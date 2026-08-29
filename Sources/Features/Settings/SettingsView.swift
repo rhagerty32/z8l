@@ -1,10 +1,14 @@
 import SwiftUI
+import AppKit
+import UserNotifications
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
     @Environment(AppPreferences.self) private var preferences
     @State private var teamDraft = ""
     @State private var teamStatus = ""
+    @State private var muteDraft = ""
+    @State private var notificationAuth: UNAuthorizationStatus = .notDetermined
 
     var body: some View {
         TabView {
@@ -14,42 +18,40 @@ struct SettingsView: View {
             Tab("Hotkeys", systemImage: "keyboard") {
                 HotkeysSettingsView()
             }
+            Tab("Slash commands", systemImage: "slash.circle") {
+                SlashCommandsSettingsView()
+            }
+            Tab("Labels", systemImage: "tag") {
+                LabelsSettingsView()
+            }
         }
     }
 
     private var generalForm: some View {
         Form {
             appearanceSection
+            notificationsSection
             messagesSection
             threadListSection
             panelsSection
             appIconSection
-            Section("Accounts") {
-                if appState.store.accounts.isEmpty {
-                    Text("No accounts yet. Add one from the sidebar.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(appState.store.accounts) { account in
-                        HStack {
-                            PersonAvatar(person: appState.store.person(for: account.email), size: 28)
-                            VStack(alignment: .leading) {
-                                Text(account.displayName)
-                                Text(account.email)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Remove", role: .destructive) {
-                                appState.removeAccount(account.id)
-                            }
+            Section("Account") {
+                if let account = appState.currentAccount {
+                    HStack {
+                        PersonAvatar(person: appState.store.person(for: account.email), size: 28)
+                        VStack(alignment: .leading) {
+                            Text(account.displayName)
+                            Text(account.email)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Sign Out", role: .destructive) {
+                            appState.removeAccount(account.id)
                         }
                     }
-                }
-                Button("Add Google account") {
-                    Task { await appState.addGoogleAccount() }
-                }
-                .disabled(appState.isSigningIn)
-                Button("Add sample mailbox") {
-                    appState.showingAccountPicker = true
+                } else {
+                    Text("No account signed in.")
+                        .foregroundStyle(.secondary)
                 }
             }
             Section {
@@ -117,6 +119,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
+        .task {
+            notificationAuth = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        }
     }
 
     @ViewBuilder
@@ -129,6 +134,85 @@ struct SettingsView: View {
                 }
             }
             .pickerStyle(.segmented)
+        }
+    }
+
+    @ViewBuilder
+    private var notificationsSection: some View {
+        @Bindable var preferences = preferences
+        Section {
+            Toggle("Desktop notifications", isOn: $preferences.desktopNotificationsEnabled)
+            Toggle("Unread count on Dock", isOn: $preferences.dockUnreadBadge)
+            if preferences.desktopNotificationsEnabled, notificationAuth == .denied {
+                Text("Notifications are off in System Settings.")
+                    .foregroundStyle(.secondary)
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text("Banners fire when new mail arrives while z8l is in the background. Your own sends and the frontmost window are skipped.")
+        }
+        Section {
+            if preferences.mutedThreadIDs.isEmpty {
+                Text("No muted threads.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(mutedThreads, id: \.id) { item in
+                    HStack {
+                        Text(item.title)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Unmute", role: .destructive) {
+                            preferences.setThreadMuted(item.id, muted: false)
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Muted threads")
+        } footer: {
+            Text("Mute a thread from its context menu. Muted threads stay unread but never banner.")
+        }
+        Section {
+            if preferences.mutedSenders.isEmpty {
+                Text("No muted senders.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(preferences.mutedSenders, id: \.self) { rule in
+                    HStack {
+                        Text(rule)
+                        Spacer()
+                        Button("Remove", role: .destructive) {
+                            preferences.removeMutedSender(rule)
+                        }
+                    }
+                }
+            }
+            HStack {
+                TextField("name@company.com or @company.com", text: $muteDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(addMutedSender)
+                Button("Mute") {
+                    addMutedSender()
+                }
+                .disabled(AppPreferences.normalizedMuteRule(muteDraft) == nil)
+            }
+        } header: {
+            Text("Muted senders")
+        } footer: {
+            Text("Mute an address or a whole domain with @company.com.")
+        }
+        .onChange(of: preferences.desktopNotificationsEnabled) { _, enabled in
+            guard enabled else { return }
+            Task {
+                await MailNotifications.shared.requestAuthorizationIfNeeded()
+                notificationAuth = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            }
         }
     }
 
@@ -192,40 +276,38 @@ struct SettingsView: View {
         } footer: {
             Text("Unread threads can use a dot, a light background, bold text, or any mix of the three. The accent colors the dot and the background.")
         }
+        Section {
+            Toggle("Sent mailbox (legacy)", isOn: $preferences.legacySentMailbox)
+        } header: {
+            Text("Mailboxes")
+        } footer: {
+            Text("Sent mail stays in the inbox by default, like a chat. Turn this on for a separate Sent folder.")
+        }
     }
 
     private var unreadPreview: some View {
         let unread = true
         let weight: Font.Weight = unread && preferences.unreadBold ? .semibold : .regular
-        return HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(Color.blue.opacity(0.85))
-                .frame(width: 28, height: 28)
-                .overlay {
-                    Text("AF")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                if unread && preferences.unreadShowDot {
+                    Circle()
+                        .fill(preferences.unreadAccent.color)
+                        .frame(width: 6, height: 6)
                 }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if unread && preferences.unreadShowDot {
-                        Circle()
-                            .fill(preferences.unreadAccent.color)
-                            .frame(width: 6, height: 6)
-                    }
-                    Text("Revenue share split")
-                        .font(.body.weight(weight))
-                        .lineLimit(1)
-                    Spacer()
-                    Text("12:24 PM")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                Text("Ashley Foggett: Thank you for the quick response.")
-                    .font(.subheadline.weight(weight))
-                    .foregroundStyle(.secondary)
+                Text("Revenue share split")
+                    .font(.body.weight(weight))
                     .lineLimit(1)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text("12:24 PM")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
             }
+            Text("Ashley Foggett: Thank you for the quick response.")
+                .font(.subheadline.weight(weight))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -302,6 +384,16 @@ struct SettingsView: View {
         appState.teamEmails.sorted().map { appState.store.person(for: $0) }
     }
 
+    private var mutedThreads: [(id: UUID, title: String)] {
+        let selfEmails = Set(appState.store.accounts.map(\.email))
+        return preferences.mutedThreadIDs.sorted { $0.uuidString < $1.uuidString }.map { id in
+            if let conversation = appState.store.conversation(id: id) {
+                return (id, conversation.title(people: appState.store.people, selfEmails: selfEmails))
+            }
+            return (id, "Muted thread")
+        }
+    }
+
     private var domainList: String {
         appState.workDomains.joined(separator: ", ")
     }
@@ -314,6 +406,12 @@ struct SettingsView: View {
             return "Add 1 person from \(domainList)"
         }
         return "Add \(pendingCount) people from \(domainList)"
+    }
+
+    private func addMutedSender() {
+        if preferences.addMutedSender(muteDraft) {
+            muteDraft = ""
+        }
     }
 
     private func addTeamMember() {

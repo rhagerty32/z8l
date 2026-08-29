@@ -27,6 +27,33 @@ enum MailHTML {
         value = value.replacingOccurrences(of: #"(?i)javascript\s*:"#, with: "", options: .regularExpression)
         return value
     }
+
+    static func looksLikeHTML(_ value: String) -> Bool {
+        value.range(of: #"</?[a-zA-Z][^>]*>"#, options: .regularExpression) != nil
+    }
+
+    /// Keeps CSS/layout so WKWebView can render the original message.
+    static func sanitizeForPreview(_ html: String) -> String {
+        var value = html
+        let blocked = [
+            #"(?is)<script\b.*?</script>"#,
+            #"(?is)<iframe\b.*?</iframe>"#,
+            #"(?is)<object\b.*?</object>"#,
+            #"(?is)<embed\b.*?</embed>"#,
+            #"(?is)<form\b.*?</form>"#,
+            #"(?is)<base\b[^>]*>"#,
+        ]
+        for pattern in blocked {
+            value = value.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
+        }
+        value = value.replacingOccurrences(
+            of: #"(?i)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#,
+            with: "",
+            options: .regularExpression
+        )
+        value = value.replacingOccurrences(of: #"(?i)javascript\s*:"#, with: "", options: .regularExpression)
+        return value
+    }
 }
 
 enum MailRichText {
@@ -50,6 +77,7 @@ private struct MailRichStyle {
     var background: NSColor?
     var link: URL?
     var indent: CGFloat = 0
+    var mono = false
 }
 
 private struct MailRichList {
@@ -174,7 +202,7 @@ private struct Renderer {
             }
         case "h1", "h2", "h3", "h4", "h5", "h6":
             paragraphBreak()
-        case "blockquote":
+        case "blockquote", "pre":
             blockBreak()
         default:
             break
@@ -207,6 +235,11 @@ private struct Renderer {
         case "blockquote":
             next.indent += 16
             next.italic = true
+        case "pre":
+            next.mono = true
+            next.size = 12
+        case "code":
+            next.mono = true
         case "mark":
             next.background = NSColor.systemYellow.withAlphaComponent(0.55)
         default:
@@ -228,7 +261,7 @@ private struct Renderer {
         case "ul", "ol":
             if !lists.isEmpty { lists.removeLast() }
             blockBreak()
-        case "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote":
+        case "p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre":
             blockBreak()
         case "tr", "table":
             blockBreak()
@@ -331,11 +364,24 @@ private struct Renderer {
         var traits: NSFontDescriptor.SymbolicTraits = []
         if current.bold { traits.insert(.bold) }
         if current.italic { traits.insert(.italic) }
-        let base = current.bold && !current.italic
-            ? NSFont.boldSystemFont(ofSize: current.size)
-            : NSFont.systemFont(ofSize: current.size)
+        if current.mono { traits.insert(.monoSpace) }
+        let base: NSFont
+        if current.mono {
+            base = NSFont.monospacedSystemFont(ofSize: current.size, weight: current.bold ? .bold : .regular)
+        } else if current.bold && !current.italic {
+            base = NSFont.boldSystemFont(ofSize: current.size)
+        } else {
+            base = NSFont.systemFont(ofSize: current.size)
+        }
         let font: NSFont
-        if traits.isEmpty || (current.bold && !current.italic) {
+        if current.mono {
+            if current.italic {
+                let descriptor = base.fontDescriptor.withSymbolicTraits(traits)
+                font = NSFont(descriptor: descriptor, size: current.size) ?? base
+            } else {
+                font = base
+            }
+        } else if traits.isEmpty || (current.bold && !current.italic) {
             font = base
         } else {
             let descriptor = base.fontDescriptor.withSymbolicTraits(traits)
@@ -570,40 +616,35 @@ private enum MailRichColor {
     }
 }
 
-private struct MailRichTextHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 struct MailHTMLBody: View {
     let html: String
     var maxHeight: CGFloat? = nil
     var isClipped: Binding<Bool>? = nil
+    var highlightQuery: String = ""
+    var activeRange: NSRange? = nil
+    var onSelectionChange: (SelectionReport?) -> Void = { _ in }
     @Environment(\.colorScheme) private var colorScheme
     @State private var naturalHeight: CGFloat = 0
 
     var body: some View {
-        let attributed = MailRichText.attributed(html: html, dark: colorScheme == .dark)
-        Text(attributed)
-            .textSelection(.enabled)
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .background {
-                GeometryReader { geo in
-                    Color.clear.preference(key: MailRichTextHeightKey.self, value: geo.size.height)
+        SelectableMailText(
+            content: .html(html, dark: colorScheme == .dark),
+            maxHeight: maxHeight,
+            highlightQuery: highlightQuery,
+            activeRange: activeRange,
+            onHeightChange: { height in
+                if abs(naturalHeight - height) >= 1 {
+                    naturalHeight = height
+                    reportClipping()
                 }
-            }
-            .onPreferenceChange(MailRichTextHeightKey.self) { height in
-                naturalHeight = height
-                reportClipping()
-            }
-            .frame(maxHeight: maxHeight, alignment: .top)
-            .clipped()
-            .onChange(of: maxHeight) { reportClipping() }
-            .onChange(of: html) { reportClipping() }
-            .onAppear(perform: reportClipping)
+            },
+            onSelectionChange: onSelectionChange
+        )
+        .frame(maxHeight: maxHeight, alignment: .top)
+        .clipped()
+        .onChange(of: maxHeight) { reportClipping() }
+        .onChange(of: html) { reportClipping() }
+        .onAppear(perform: reportClipping)
     }
 
     private func reportClipping() {

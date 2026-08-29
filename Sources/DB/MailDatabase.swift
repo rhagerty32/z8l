@@ -87,6 +87,46 @@ actor MailDatabase {
         )
     }
 
+    func updateLocalTitle(id: UUID, title: String?) async throws {
+        let client = try requireClient()
+        let value = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        try await client.query("UPDATE conversations SET local_title = \(value) WHERE id = \(id)")
+    }
+
+    func updatePinnedAt(id: UUID, pinnedAt: Date?) async throws {
+        let client = try requireClient()
+        let value = pinnedAt?.timeIntervalSince1970 ?? 0
+        try await client.query("UPDATE conversations SET pinned_at = \(value) WHERE id = \(id)")
+    }
+
+    func updatePerson(_ person: Person) async throws {
+        let client = try requireClient()
+        try await client.query(
+            """
+            INSERT INTO people (email, name, color, title, company, phone, website, address, signature_text)
+            VALUES (
+              \(person.email), \(person.name), \(person.color.rawValue),
+              \(person.title), \(person.company), \(person.phone), \(person.website), \(person.address),
+              \(person.signatureText)
+            )
+            ON CONFLICT (email) DO UPDATE SET
+              name = EXCLUDED.name,
+              color = EXCLUDED.color,
+              title = EXCLUDED.title,
+              company = EXCLUDED.company,
+              phone = EXCLUDED.phone,
+              website = EXCLUDED.website,
+              address = EXCLUDED.address,
+              signature_text = EXCLUDED.signature_text
+            """
+        )
+    }
+
+    func deleteMessage(id: UUID) async throws {
+        let client = try requireClient()
+        try await client.query("DELETE FROM messages WHERE id = \(id)")
+    }
+
     func loadTeamMembers() async throws -> [String] {
         let client = try requireClient()
         var emails: [String] = []
@@ -204,10 +244,11 @@ actor MailDatabase {
         for person in people {
             try await client.query(
                 """
-                INSERT INTO people (email, name, color, title, company, phone, website, address)
+                INSERT INTO people (email, name, color, title, company, phone, website, address, signature_text)
                 VALUES (
                   \(person.email), \(person.name), \(person.color.rawValue),
-                  \(person.title), \(person.company), \(person.phone), \(person.website), \(person.address)
+                  \(person.title), \(person.company), \(person.phone), \(person.website), \(person.address),
+                  \(person.signatureText)
                 )
                 ON CONFLICT (email) DO UPDATE SET
                   name = EXCLUDED.name,
@@ -216,23 +257,27 @@ actor MailDatabase {
                   company = CASE WHEN EXCLUDED.company = '' THEN people.company ELSE EXCLUDED.company END,
                   phone = CASE WHEN EXCLUDED.phone = '' THEN people.phone ELSE EXCLUDED.phone END,
                   website = CASE WHEN EXCLUDED.website = '' THEN people.website ELSE EXCLUDED.website END,
-                  address = CASE WHEN EXCLUDED.address = '' THEN people.address ELSE EXCLUDED.address END
+                  address = CASE WHEN EXCLUDED.address = '' THEN people.address ELSE EXCLUDED.address END,
+                  signature_text = CASE WHEN EXCLUDED.signature_text = '' THEN people.signature_text ELSE EXCLUDED.signature_text END
                 """
             )
         }
         for conversation in conversations {
             let participants = try encodeJSON(conversation.participantEmails)
             let threadID = conversation.gmailThreadID ?? ""
+            let localTitle = conversation.localTitle ?? ""
+            let pinnedAt = conversation.pinnedAt?.timeIntervalSince1970 ?? 0
             try await client.query(
                 """
                 INSERT INTO conversations (
                   id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
-                  participant_emails, last_message_at, unread
+                  participant_emails, last_message_at, unread, local_title, pinned_at
                 )
                 VALUES (
                   \(conversation.id), \(threadID), \(conversation.accountID), \(conversation.mailbox.rawValue),
                   \(conversation.inboxTab?.rawValue ?? ""), \(conversation.subject), \(participants),
-                  \(conversation.lastMessageAt.timeIntervalSince1970), \(conversation.unread)
+                  \(conversation.lastMessageAt.timeIntervalSince1970), \(conversation.unread), \(localTitle),
+                  \(pinnedAt)
                 )
                 ON CONFLICT (id) DO UPDATE SET
                   mailbox = EXCLUDED.mailbox,
@@ -286,6 +331,16 @@ actor MailDatabase {
     }
 
     func loadSnapshot() async throws -> MailSnapshot {
+        var snapshot = try await loadCatalog()
+        snapshot.messagesByConversation = try await loadMessages(
+            accountByConversation: Dictionary(
+                uniqueKeysWithValues: snapshot.conversations.map { ($0.id, $0.accountID) }
+            )
+        )
+        return snapshot
+    }
+
+    func loadCatalog() async throws -> MailSnapshot {
         let client = try requireClient()
         var accounts: [Account] = []
         let accountRows = try await client.query(
@@ -303,10 +358,10 @@ actor MailDatabase {
 
         var people: [Person] = []
         let peopleRows = try await client.query(
-            "SELECT email, name, color, title, company, phone, website, address FROM people"
+            "SELECT email, name, color, title, company, phone, website, address, signature_text FROM people"
         )
-        for try await (email, name, color, title, company, phone, website, address)
-            in peopleRows.decode((String, String, String, String, String, String, String, String).self)
+        for try await (email, name, color, title, company, phone, website, address, signatureText)
+            in peopleRows.decode((String, String, String, String, String, String, String, String, String).self)
         {
             people.append(
                 Person(
@@ -318,7 +373,8 @@ actor MailDatabase {
                     company: company,
                     phone: phone,
                     website: website,
-                    address: address
+                    address: address,
+                    signatureText: signatureText
                 )
             )
         }
@@ -327,18 +383,24 @@ actor MailDatabase {
         let conversationRows = try await client.query(
             """
             SELECT id, gmail_thread_id, account_email, mailbox, inbox_tab, subject,
-                   participant_emails, last_message_at, unread
+                   participant_emails, last_message_at, unread, local_title, pinned_at
             FROM conversations
+            ORDER BY last_message_at DESC
             """
         )
-        for try await (id, threadID, account, mailbox, inboxTab, subject, participantsJSON, lastAt, unread)
-            in conversationRows.decode((UUID, String, String, String, String, String, String, Double, Bool).self)
+        for try await (
+            id, threadID, account, mailbox, inboxTab, subject, participantsJSON, lastAt, unread, localTitle, pinnedAt
+        )
+            in conversationRows.decode(
+                (UUID, String, String, String, String, String, String, Double, Bool, String, Double).self
+            )
         {
             let box = Mailbox(rawValue: mailbox) ?? .inbox
             var tab = InboxTab(rawValue: inboxTab)
             if tab == nil, box == .inbox {
                 tab = .primary
             }
+            let local = localTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             conversations.append(
                 Conversation(
                     id: id,
@@ -349,7 +411,9 @@ actor MailDatabase {
                     participantEmails: decodeJSON(participantsJSON, as: [String].self) ?? [],
                     lastMessageAt: Date(timeIntervalSince1970: lastAt),
                     unread: unread,
-                    gmailThreadID: threadID.isEmpty ? nil : threadID
+                    gmailThreadID: threadID.isEmpty ? nil : threadID,
+                    localTitle: local.isEmpty ? nil : local,
+                    pinnedAt: pinnedAt > 0 ? Date(timeIntervalSince1970: pinnedAt) : nil
                 )
             )
         }
@@ -364,8 +428,16 @@ actor MailDatabase {
                 peopleByEmail[copy.email] = copy
             }
         }
-        let accountByConversation = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0.accountID) })
+        return MailSnapshot(
+            accounts: accounts,
+            people: Array(peopleByEmail.values),
+            conversations: conversations,
+            messagesByConversation: [:]
+        )
+    }
 
+    func loadMessages(accountByConversation: [UUID: String]) async throws -> [UUID: [Message]] {
+        let client = try requireClient()
         var messagesByConversation: [UUID: [Message]] = [:]
         let messageRows = try await client.query(
             """
@@ -376,77 +448,38 @@ actor MailDatabase {
             """
         )
         for try await (
-            id, gmailID, conversationID, from, sentAt, body, _, raw, recipientsJSON, attachmentsJSON, rfcID, rfcRefs,
+            id, gmailID, conversationID, from, sentAt, body, quoted, raw, recipientsJSON, attachmentsJSON, rfcID, rfcRefs,
             isPartial
         ) in messageRows.decode(
             (UUID, String, UUID, String, Double, String, String, String, String, String, String, String, Bool).self
         ) {
             let dtos = decodeJSON(attachmentsJSON, as: [AttachmentDTO].self) ?? []
             let source = raw.isEmpty ? body : raw
-            let fromKey = from.lowercased()
             let accountEmail = accountByConversation[conversationID]
             let gmailMessageID = gmailID.isEmpty ? nil : gmailID
             let rfcMessageID = rfcID.isEmpty ? nil : rfcID
             let rfcReferences = rfcRefs.isEmpty ? nil : rfcRefs
-            if isPartial {
-                let message = Message(
-                    id: id,
-                    conversationID: conversationID,
-                    from: from,
-                    sentAt: Date(timeIntervalSince1970: sentAt),
-                    body: body,
-                    recipientEmails: decodeJSON(recipientsJSON, as: [String].self) ?? [],
-                    attachments: dtos.map {
-                        $0.attachment(accountEmail: accountEmail, gmailMessageID: gmailMessageID)
-                    },
-                    gmailMessageID: gmailMessageID,
-                    quotedBody: nil,
-                    rawBody: source,
-                    rfcMessageID: rfcMessageID,
-                    rfcReferences: rfcReferences,
-                    isPartial: true
-                )
-                messagesByConversation[conversationID, default: []].append(message)
-                continue
-            }
-            let clip = QuoteClipper.clip(raw: source)
-            let senderName = peopleByEmail[fromKey]?.name ?? ""
-            let display = SignatureExtractor.applied(
-                to: clip,
-                senderName: senderName,
-                senderEmail: fromKey
-            )
-            if display.profile.hasContent {
-                let person = peopleByEmail[fromKey] ?? Person.unknown(fromKey)
-                peopleByEmail[fromKey] = person.applying(display.profile)
-            }
+            let quotedText = quoted.trimmingCharacters(in: .whitespacesAndNewlines)
             let message = Message(
                 id: id,
                 conversationID: conversationID,
                 from: from,
                 sentAt: Date(timeIntervalSince1970: sentAt),
-                body: display.body,
+                body: body,
                 recipientEmails: decodeJSON(recipientsJSON, as: [String].self) ?? [],
                 attachments: dtos.map {
                     $0.attachment(accountEmail: accountEmail, gmailMessageID: gmailMessageID)
                 },
                 gmailMessageID: gmailMessageID,
-                quotedBody: display.quoted,
+                quotedBody: quotedText.isEmpty ? nil : quotedText,
                 rawBody: source,
                 rfcMessageID: rfcMessageID,
                 rfcReferences: rfcReferences,
-                isPartial: false,
-                htmlBody: display.htmlBody,
-                htmlQuoted: display.htmlQuoted
+                isPartial: isPartial
             )
             messagesByConversation[conversationID, default: []].append(message)
         }
-        return MailSnapshot(
-            accounts: accounts,
-            people: Array(peopleByEmail.values),
-            conversations: conversations,
-            messagesByConversation: messagesByConversation
-        )
+        return messagesByConversation
     }
 
     private func requireClient() throws -> PostgresClient {
@@ -539,6 +572,15 @@ actor MailDatabase {
         )
         try await client.query(
             "ALTER TABLE messages ADD COLUMN IF NOT EXISTS rfc_references TEXT NOT NULL DEFAULT ''"
+        )
+        try await client.query(
+            "ALTER TABLE people ADD COLUMN IF NOT EXISTS signature_text TEXT NOT NULL DEFAULT ''"
+        )
+        try await client.query(
+            "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS local_title TEXT NOT NULL DEFAULT ''"
+        )
+        try await client.query(
+            "ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pinned_at DOUBLE PRECISION NOT NULL DEFAULT 0"
         )
         try await client.query(
             """

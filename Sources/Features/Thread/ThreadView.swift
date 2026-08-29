@@ -8,7 +8,22 @@ struct ThreadView: View {
     @State private var pendingAttachments: [Attachment] = []
     @State private var replyMode: ReplyMode = .replyAll
     @State private var showingImporter = false
+    @State private var toRecipients: [String] = []
+    @State private var ccRecipients: [String] = []
+    @State private var bccRecipients: [String] = []
+    @State private var recipientsExpanded = false
+    @State private var draggingEmail: String?
+    @State private var threadHeight: CGFloat = 560
     @FocusState private var composerFocused: Bool
+    @State private var findPresented = false
+    @State private var findQuery = ""
+    @State private var findHits: [ThreadFindHit] = []
+    @State private var findIndex = 0
+    @State private var findFocusNonce = 0
+    @State private var expandedBranchIDs: Set<String> = []
+    @State private var suppressAddressingReset = false
+    @State private var revealMessages = false
+    @State private var pendingLabels: [GmailLabel] = []
 
     var body: some View {
         Group {
@@ -21,7 +36,10 @@ struct ThreadView: View {
                 )
             }
         }
+        .frame(minWidth: 0)
         .task {
+            await Task.yield()
+            revealMessages = true
             await appState.ensureFullThread(conversationID)
         }
     }
@@ -34,41 +52,104 @@ struct ThreadView: View {
         appState.store.messages(in: conversationID)
     }
 
+    private var people: [Person] {
+        appState.store.typeaheadPeople()
+    }
+
+    private var quotePeople: [Person] {
+        var seen = Set<String>()
+        var result: [Person] = []
+        for message in messages {
+            let key = message.from.lowercased()
+            if seen.contains(key) { continue }
+            seen.insert(key)
+            result.append(appState.store.person(for: message.from))
+        }
+        return result
+    }
+
+    private var mergeContext: SnippetMergeContext {
+        let email = toRecipients.first ?? ccRecipients.first
+        return SnippetMergeContext(
+            recipient: email.map { appState.store.person(for: $0) },
+            sender: appState.currentAccount?.asPerson,
+            subject: conversation?.subject ?? ""
+        )
+    }
+
+    private var maxEditorHeight: CGFloat {
+        max(72, threadHeight * 0.36)
+    }
+
     private func thread(_ conversation: Conversation) -> some View {
-        let items = Timeline.items(messages: messages, store: appState.store)
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             ThreadHeader(conversation: conversation, replyMode: $replyMode)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .center, spacing: 8) {
-                        ForEach(items) { item in
-                            timelineRow(item, conversation: conversation)
-                                .id(item.id)
+            if findPresented {
+                ThreadFindBar(
+                    query: $findQuery,
+                    currentIndex: findIndex,
+                    total: findHits.count,
+                    focusNonce: findFocusNonce,
+                    onNext: { moveFind(1) },
+                    onPrevious: { moveFind(-1) },
+                    onClose: closeFind
+                )
+                Divider()
+            }
+            if revealMessages {
+                threadScroll(conversation)
+            } else {
+                ThreadSwitchPlaceholder(
+                    hydrating: appState.isHydratingThread(conversationID)
+                        || messages.isEmpty
+                        || messages.contains(where: \.isPartial)
+                )
+            }
+        }
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { threadHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in
+                        let stepped = (height / 24).rounded() * 24
+                        if stepped != threadHeight {
+                            threadHeight = stepped
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity)
-                }
-                .onAppear {
-                    composerFocused = true
-                    scrollToEnd(items: items, proxy: proxy)
-                }
-                .onChange(of: items.last?.id) { _, _ in
-                    scrollToEnd(items: items, proxy: proxy)
-                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerView(
-                caption: composerCaption(for: conversation),
-                draft: $draft,
-                attachments: $pendingAttachments,
-                composerFocused: $composerFocused,
-                isSending: appState.isSending,
-                onAttach: { showingImporter = true },
-                onSend: { send(in: conversation) }
-            )
+            VStack(spacing: 0) {
+                Divider()
+                recipientHeader(for: conversation)
+                ComposerView(
+                    caption: composerCaption(for: conversation),
+                    draft: $draft,
+                    attachments: $pendingAttachments,
+                    composerFocused: $composerFocused,
+                    isSending: appState.isSending,
+                    maxEditorHeight: maxEditorHeight,
+                    mentionPeople: people,
+                    quotePeople: quotePeople,
+                    gmailLabels: appState.gmailLabels,
+                    quotedBody: quotedBody(from:),
+                    mergeContext: mergeContext,
+                    onMentionAdded: { person in
+                        RecipientMove.addCCIfAbsent(
+                            person.email,
+                            to: toRecipients,
+                            cc: &ccRecipients,
+                            bcc: bccRecipients
+                        )
+                    },
+                    onSolo: applySolo,
+                    onReplyAllSlash: applySlashAll,
+                    onAttach: { showingImporter = true },
+                    onSend: { send(in: conversation) },
+                    pendingLabels: $pendingLabels
+                )
+            }
+            .background { OpaqueWindowFill() }
         }
         .navigationTitle(conversation.title(
             people: appState.store.people,
@@ -87,6 +168,80 @@ struct ThreadView: View {
         .onChange(of: appState.restoredDraft) { _, restored in
             applyRestoredDraft(restored)
         }
+        .onChange(of: appState.pendingQuote) { _, quote in
+            applyQuote(quote)
+        }
+        .onChange(of: replyMode) { _, _ in
+            if suppressAddressingReset {
+                suppressAddressingReset = false
+                return
+            }
+            applyAddressing(for: conversation)
+        }
+        .onChange(of: conversationID) { _, _ in
+            expandedBranchIDs = []
+            resetComposer(for: conversation)
+        }
+        .onExitCommand {
+            if findPresented {
+                closeFind()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recipientHeader(for conversation: Conversation) -> some View {
+        RecipientHeader(
+            to: $toRecipients,
+            cc: $ccRecipients,
+            bcc: $bccRecipients,
+            people: people,
+            draggingEmail: $draggingEmail,
+            expanded: $recipientsExpanded,
+            onReceive: { receiveRecipient($0, into: $1) }
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private func threadScroll(_ conversation: Conversation) -> some View {
+        let items = Timeline.items(messages: messages, store: appState.store)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .center, spacing: 8) {
+                    ForEach(items) { item in
+                        timelineRow(item, conversation: conversation)
+                            .id(item.id)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+            }
+            .onAppear {
+                composerFocused = true
+                scrollToEnd(items: items, proxy: proxy)
+                if toRecipients.isEmpty {
+                    applyAddressing(for: conversation)
+                }
+            }
+            .onChange(of: items.last?.id) { _, _ in
+                scrollToEnd(items: items, proxy: proxy)
+            }
+            .onChange(of: findQuery) { _, _ in
+                refreshFindHits(resetIndex: true)
+                expandBranchForCurrentFind(items: items)
+                scrollToCurrentFind(proxy: proxy)
+            }
+            .onChange(of: messages.count) { _, _ in
+                refreshFindHits(resetIndex: false)
+            }
+            .onChange(of: findIndex) { _, _ in
+                expandBranchForCurrentFind(items: items)
+                scrollToCurrentFind(proxy: proxy)
+            }
+        }
     }
 
     @ViewBuilder
@@ -96,14 +251,52 @@ struct ThreadView: View {
             DateSeparator(date: date)
         case .event(let event):
             SystemEventRow(event: event)
-        case .message(let message, let grouped, let caption):
-            MessageBubble(
-                message: message,
-                grouped: grouped,
-                subsetCaption: caption,
-                outgoing: appState.isOutgoing(sender: message.from, in: conversation)
+        case .message(let message, let grouped):
+            messageBubble(message, grouped: grouped, conversation: conversation)
+        case .branchCluster(let cluster):
+            ThreadBranchClusterView(
+                cluster: cluster,
+                expandedBranchIDs: expandedBranchIDs,
+                conversation: conversation,
+                findQuery: findPresented ? findQuery : "",
+                findHit: findPresented ? currentFindHit : nil,
+                onToggle: { toggleBranch($0) },
+                onReply: { reply(to: $0, mode: .reply, in: conversation) },
+                onReplyAll: { reply(to: $0, mode: .replyAll, in: conversation) }
             )
         }
+    }
+
+    private func messageBubble(
+        _ message: Message,
+        grouped: Bool,
+        conversation: Conversation
+    ) -> MessageBubble {
+        MessageBubble(
+            message: message,
+            grouped: grouped,
+            outgoing: appState.isOutgoing(sender: message.from, in: conversation),
+            findQuery: findPresented ? findQuery : "",
+            findHit: findPresented ? currentFindHit : nil,
+            onReply: { reply(to: message, mode: .reply, in: conversation) },
+            onReplyAll: { reply(to: message, mode: .replyAll, in: conversation) }
+        )
+    }
+
+    private func toggleBranch(_ run: BranchRun) {
+        guard run.entries.count >= 3 else { return }
+        if expandedBranchIDs.contains(run.id) {
+            expandedBranchIDs.remove(run.id)
+        } else {
+            expandedBranchIDs.insert(run.id)
+        }
+    }
+
+    private func expandBranchForCurrentFind(items: [TimelineItem]) {
+        guard let hit = currentFindHit,
+              let run = Timeline.run(containing: hit.messageID, in: items)
+        else { return }
+        expandedBranchIDs.insert(run.id)
     }
 
     private func scrollToEnd(items: [TimelineItem], proxy: ScrollViewProxy) {
@@ -114,20 +307,9 @@ struct ThreadView: View {
     }
 
     private func composerCaption(for conversation: Conversation) -> String {
-        let selfEmails = Set(appState.store.accounts.map(\.email))
-        let others = conversation.participantEmails.filter { !selfEmails.contains($0) }
         switch replyMode {
-        case .replyAll:
-            let names = others.map { appState.store.person(for: $0).name }
-            if names.isEmpty {
-                return "Reply all"
-            }
-            return "Reply all · \(names.joined(separator: ", "))"
-        case .reply:
-            if let target = replyTarget(in: conversation) {
-                return "Reply · \(appState.store.person(for: target).name)"
-            }
-            return "Reply"
+        case .replyAll: "Reply all"
+        case .reply: "Reply"
         }
     }
 
@@ -139,38 +321,154 @@ struct ThreadView: View {
         return conversation.participantEmails.first { !appState.store.isSelf($0) }
     }
 
-    private func send(in conversation: Conversation) {
-        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty || !pendingAttachments.isEmpty else { return }
-        guard appState.store.sendingAccount(for: conversation) != nil else { return }
-        let attachments = pendingAttachments
-        let recipients: [String]
+    private func receiveRecipient(_ email: String, into lane: RecipientLane) {
+        RecipientMove.apply(
+            email,
+            to: lane,
+            toEmails: &toRecipients,
+            cc: &ccRecipients,
+            bcc: &bccRecipients
+        )
+    }
+
+    private func resetComposer(for conversation: Conversation?) {
+        draft = ""
+        pendingAttachments = []
+        pendingLabels = []
+        replyMode = .replyAll
+        recipientsExpanded = false
+        draggingEmail = nil
+        showingImporter = false
+        if let conversation {
+            applyAddressing(for: conversation)
+        } else {
+            toRecipients = []
+            ccRecipients = []
+            bccRecipients = []
+        }
+        closeFind()
+    }
+
+    private func applyAddressing(for conversation: Conversation, around message: Message? = nil) {
+        let store = appState.store
+        let messagePeople = message.map {
+            GmailOutgoing.uniquedEmails([$0.from] + $0.recipientEmails)
+        } ?? []
+        let room = GmailOutgoing.uniquedEmails(conversation.participantEmails + messagePeople)
+            .filter { !store.isSelf($0) }
+        let messageOthers = messagePeople.filter { !store.isSelf($0) }
+        let primary: String?
+        if let message, !store.isSelf(message.from) {
+            primary = message.from
+        } else if let first = messageOthers.first {
+            primary = first
+        } else {
+            primary = replyTarget(in: conversation)
+        }
         switch replyMode {
-        case .replyAll:
-            recipients = conversation.participantEmails.filter { !appState.store.isSelf($0) }
         case .reply:
-            if let target = replyTarget(in: conversation) {
-                recipients = [target]
+            let targets = message == nil ? room : messageOthers
+            if let primary, targets.contains(where: { $0.lowercased() == primary.lowercased() }) {
+                toRecipients = [primary]
             } else {
-                recipients = conversation.participantEmails.filter { !appState.store.isSelf($0) }
+                toRecipients = targets
+            }
+            ccRecipients = []
+        case .replyAll:
+            if let primary {
+                toRecipients = [primary]
+                ccRecipients = room.filter { $0.lowercased() != primary.lowercased() }
+            } else {
+                toRecipients = room
+                ccRecipients = []
             }
         }
+        bccRecipients = []
+    }
+
+    private func applySolo(_ person: Person) {
+        suppressAddressingReset = true
+        replyMode = .reply
+        toRecipients = [person.email]
+        ccRecipients = []
+        bccRecipients = []
+        recipientsExpanded = true
+    }
+
+    private func applySlashAll() {
+        replyMode = .replyAll
+        if let conversation {
+            applyAddressing(for: conversation)
+        }
+        recipientsExpanded = true
+    }
+
+    private func quotedBody(from email: String?) -> String? {
+        let message: Message?
+        if let email, !email.isEmpty {
+            message = messages.last { $0.from.lowercased() == email.lowercased() }
+        } else {
+            message = messages.last { !appState.store.isSelf($0.from) }
+        }
+        guard let message else { return nil }
+        if let html = message.htmlBody?.trimmingCharacters(in: .whitespacesAndNewlines), !html.isEmpty {
+            return html
+        }
+        let plain = message.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? nil : plain
+    }
+
+    private func reply(to message: Message, mode: ReplyMode, in conversation: Conversation) {
+        if replyMode != mode {
+            suppressAddressingReset = true
+            replyMode = mode
+        }
+        applyAddressing(for: conversation, around: message)
+        composerFocused = true
+    }
+
+    private func send(in conversation: Conversation) {
+        let body = draft
+        guard !MailComposeHTML.isBlank(draft) || !pendingAttachments.isEmpty else { return }
+        guard appState.store.sendingAccount(for: conversation) != nil else { return }
+        var to = toRecipients
+        if to.isEmpty {
+            applyAddressing(for: conversation)
+            to = toRecipients
+        }
+        let attachments = pendingAttachments
         draft = ""
         pendingAttachments = []
         appState.sendReply(
             conversation: conversation,
             body: body,
-            recipients: recipients,
-            attachments: attachments
+            recipients: to,
+            attachments: attachments,
+            cc: ccRecipients,
+            bcc: bccRecipients,
+            labelNames: pendingLabels.map(\.name)
         )
+        pendingLabels = []
     }
 
     private func applyRestoredDraft(_ restored: RestoredDraft?) {
         guard let restored, !restored.isNewMessage, restored.conversationID == conversationID else { return }
         draft = restored.body
         pendingAttachments = restored.attachments
+        if !restored.recipients.isEmpty {
+            toRecipients = restored.recipients
+            ccRecipients = restored.cc
+            bccRecipients = restored.bcc
+        }
         composerFocused = true
         appState.clearRestoredDraft()
+    }
+
+    private func applyQuote(_ quote: String?) {
+        guard let quote, !quote.isEmpty else { return }
+        draft = MailComposeHTML.appendQuote(quote, toHTML: draft)
+        composerFocused = true
+        appState.clearPendingQuote()
     }
 
     private func addImportedFiles(_ result: Result<[URL], Error>) {
@@ -188,11 +486,104 @@ struct ThreadView: View {
             showingImporter = true
         case .reply:
             replyMode = .reply
+            if let conversation {
+                applyAddressing(for: conversation)
+            }
             composerFocused = true
         case .replyAll:
             replyMode = .replyAll
+            if let conversation {
+                applyAddressing(for: conversation)
+            }
             composerFocused = true
+        case .findInThread:
+            presentFind()
+        case .findNext:
+            if findPresented {
+                moveFind(1)
+            } else {
+                presentFind()
+            }
+        case .findPrevious:
+            if findPresented {
+                moveFind(-1)
+            } else {
+                presentFind()
+            }
         }
+    }
+
+    private var currentFindHit: ThreadFindHit? {
+        guard findHits.indices.contains(findIndex) else { return nil }
+        return findHits[findIndex]
+    }
+
+    private func presentFind() {
+        findPresented = true
+        findFocusNonce += 1
+        composerFocused = false
+        refreshFindHits(resetIndex: findQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        expandBranchForCurrentFind(items: Timeline.items(messages: messages, store: appState.store))
+    }
+
+    private func closeFind() {
+        findPresented = false
+        findQuery = ""
+        findHits = []
+        findIndex = 0
+        composerFocused = true
+    }
+
+    private func refreshFindHits(resetIndex: Bool) {
+        findHits = ThreadFind.hits(in: messages, query: findQuery)
+        if resetIndex || !findHits.indices.contains(findIndex) {
+            findIndex = 0
+        }
+    }
+
+    private func moveFind(_ delta: Int) {
+        refreshFindHits(resetIndex: false)
+        guard !findHits.isEmpty else { return }
+        findIndex = (findIndex + delta + findHits.count) % findHits.count
+    }
+
+    private func scrollToCurrentFind(proxy: ScrollViewProxy) {
+        guard let hit = currentFindHit else { return }
+        Task { @MainActor in
+            proxy.scrollTo(hit.messageID.uuidString, anchor: .center)
+        }
+    }
+}
+
+private struct ThreadSwitchPlaceholder: View {
+    var hydrating: Bool
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 24)
+            if hydrating {
+                ProgressView()
+                    .controlSize(.regular)
+                Text("Loading thread")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    skeletonBar(width: 220)
+                    skeletonBar(width: 280)
+                    skeletonBar(width: 160)
+                }
+                .padding(.horizontal, 28)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func skeletonBar(width: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(Color.primary.opacity(0.06))
+            .frame(width: width, height: 12)
     }
 }
 
@@ -205,6 +596,8 @@ struct ThreadHeader: View {
     @Environment(AppState.self) private var appState
     let conversation: Conversation
     @Binding var replyMode: ReplyMode
+    @State private var editing = false
+    @State private var titleDraft = ""
 
     init(conversation: Conversation, replyMode: Binding<ReplyMode>) {
         self.conversation = conversation
@@ -216,11 +609,31 @@ struct ThreadHeader: View {
         let others = conversation.participantEmails
             .filter { !selfEmails.contains($0) }
             .map { appState.store.person(for: $0) }
+        let title = conversation.title(people: appState.store.people, selfEmails: selfEmails)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(conversation.title(people: appState.store.people, selfEmails: selfEmails))
-                        .font(.headline)
+                    Group {
+                        if editing {
+                            InlineRenameField(
+                                text: $titleDraft,
+                                style: .headline,
+                                onSubmit: saveTitle,
+                                onCancel: { editing = false }
+                            )
+                        } else {
+                            Text(title)
+                                .font(.headline)
+                                .lineLimit(1)
+                        }
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .overlay {
+                        DoubleClickCatcher(enabled: !editing) {
+                            startEditing(title)
+                        }
+                    }
                     HStack(spacing: 8) {
                         AvatarStack(people: others, size: 22)
                         Text(others.map(\.name).joined(separator: ", "))
@@ -229,7 +642,15 @@ struct ThreadHeader: View {
                             .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 8)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Button {
+                    appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)
+                } label: {
+                    Image(systemName: conversation.isPinned ? "pin.fill" : "pin")
+                        .foregroundStyle(conversation.isPinned ? Color.accentColor : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(conversation.isPinned ? "Unpin" : "Pin")
                 Picker("Reply", selection: $replyMode) {
                     Text("Reply All").tag(ReplyMode.replyAll)
                     Text("Reply").tag(ReplyMode.reply)
@@ -242,5 +663,15 @@ struct ThreadHeader: View {
             .padding(.vertical, 10)
             Divider()
         }
+    }
+
+    private func startEditing(_ title: String) {
+        titleDraft = conversation.localTitle ?? title
+        editing = true
+    }
+
+    private func saveTitle() {
+        appState.renameConversation(conversation.id, title: titleDraft)
+        editing = false
     }
 }

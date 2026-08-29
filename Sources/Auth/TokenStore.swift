@@ -17,8 +17,10 @@ struct GoogleAccountSession: Codable, Hashable, Sendable {
 
 enum TokenStore {
     static func save(_ session: GoogleAccountSession) throws {
-        try FileStore.upsert(session: session)
-        Keychain.delete(email: session.email)
+        try FileStore.replaceAll(with: session)
+        for email in Keychain.emails() {
+            Keychain.delete(email: email)
+        }
     }
 
     static func load(email: String) -> GoogleAccountSession? {
@@ -98,6 +100,10 @@ private enum Keychain {
 }
 
 private enum FileStore {
+    static func replaceAll(with session: GoogleAccountSession) throws {
+        try saveMap([session.email: session])
+    }
+
     static func upsert(session: GoogleAccountSession) throws {
         var map = loadMap()
         map[session.email] = session

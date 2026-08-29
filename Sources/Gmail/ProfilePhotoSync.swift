@@ -20,9 +20,10 @@ enum ProfilePhotoSync {
         accessToken: String,
         pictureURL: String?,
         emails: [String]
-    ) async -> [CachedPhoto] {
+    ) async -> (photos: [CachedPhoto], names: [String: String]) {
         let client = PeopleAPIClient(accessToken: accessToken)
         var remote: [String: String] = [:]
+        var names: [String: String] = [:]
         let own = accountEmail.lowercased()
         let wanted = Set(emails.map { $0.lowercased() } + [own])
         if AvatarDisk.shared.needsFetch(email: own, maxAge: ownMaxAge) {
@@ -39,7 +40,9 @@ enum ProfilePhotoSync {
             $0 != own && AvatarDisk.shared.needsFetch(email: $0, maxAge: otherMaxAge)
         }
         if othersNeedFetch {
-            for (email, url) in await listedPhotos(using: client) where remote[email] == nil {
+            let directory = await listedDirectory(using: client)
+            names = directory.names
+            for (email, url) in directory.photos where remote[email] == nil {
                 if !isPlaceholderPhoto(url) {
                     remote[email] = url
                 }
@@ -61,19 +64,19 @@ enum ProfilePhotoSync {
                 }
             }
         }
-        return hits
+        return (hits, names)
     }
 
-    private static func listedPhotos(using client: PeopleAPIClient) async -> [String: String] {
+    private static func listedDirectory(using client: PeopleAPIClient) async -> (photos: [String: String], names: [String: String]) {
         if let cached = AvatarDisk.shared.cachedDirectoryIfFresh(maxAge: otherMaxAge) {
-            return cached
+            return (cached, [:])
         }
-        let fresh = (try? await client.photoURLByEmail()) ?? [:]
-        if !fresh.isEmpty {
-            AvatarDisk.shared.storeDirectory(fresh)
+        let fresh = (try? await client.directory()) ?? (photos: [:], names: [:])
+        if !fresh.photos.isEmpty {
+            AvatarDisk.shared.storeDirectory(fresh.photos)
             return fresh
         }
-        return AvatarDisk.shared.cachedDirectoryIfFresh(maxAge: .infinity) ?? [:]
+        return (AvatarDisk.shared.cachedDirectoryIfFresh(maxAge: .infinity) ?? [:], fresh.names)
     }
 
     private static func download(email: String, remoteURL: String) async -> CachedPhoto? {

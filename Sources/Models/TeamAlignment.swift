@@ -57,4 +57,15 @@ enum TeamAlignment {
         guard hasOutsider else { return false }
         return team.contains(from)
     }
+
+    static func isTeamSender(
+        _ sender: String,
+        selfEmails: Set<String>,
+        teamEmails: Set<String>
+    ) -> Bool {
+        let from = normalize(sender)
+        let selves = Set(selfEmails.map(normalize))
+        if selves.contains(from) { return true }
+        return Set(teamEmails.map(normalize)).contains(from)
+    }
 }

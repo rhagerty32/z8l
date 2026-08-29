@@ -20,10 +20,10 @@ final class MockMailStore: MailStore {
         if let tab {
             result = result.filter { $0.inboxTab == tab }
         }
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             result = result.filter { conversation in
-                matches(conversation, query: query, selfEmails: signedIn)
+                MailSearch.matches(conversation, people: people, query: query)
             }
         }
         return result.sorted { $0.lastMessageAt > $1.lastMessageAt }
@@ -47,7 +47,10 @@ final class MockMailStore: MailStore {
     }
 
     func addAccount(_ account: Account) {
-        guard !accounts.contains(where: { $0.email == account.email }) else { return }
+        if accounts.contains(where: { $0.email == account.email }) { return }
+        for id in accounts.map(\.id) {
+            removeAccount(id)
+        }
         accounts.append(account)
         let key = account.email.lowercased()
         if people[key] == nil {
@@ -74,27 +77,32 @@ final class MockMailStore: MailStore {
         }
     }
 
-    func availableAccountsToAdd() -> [Account] {
-        let added = Set(accounts.map(\.email))
-        return Fixtures.pickerAccounts.filter { !added.contains($0.email) }
-    }
-
     @discardableResult
     func send(
         conversationID: Conversation.ID,
         from accountEmail: String,
         body: String,
         recipients: [String],
-        attachments: [Attachment]
+        attachments: [Attachment],
+        cc: [String] = [],
+        bcc: [String] = []
     ) -> Message {
+        let to = GmailOutgoing.uniquedEmails(recipients)
+        let copied = GmailOutgoing.uniquedEmails(cc)
+        let hidden = GmailOutgoing.uniquedEmails(bcc)
+        let clip = QuoteClipper.clip(raw: body)
         let message = Message(
             id: UUID(),
             conversationID: conversationID,
             from: accountEmail,
             sentAt: Date(),
-            body: body,
-            recipientEmails: recipients,
-            attachments: attachments
+            body: clip.visible,
+            recipientEmails: GmailOutgoing.uniquedEmails(to + copied + hidden),
+            attachments: attachments,
+            quotedBody: clip.quoted.isEmpty ? nil : clip.quoted,
+            rawBody: body,
+            htmlBody: clip.htmlBody.isEmpty ? nil : clip.htmlBody,
+            htmlQuoted: clip.htmlQuoted.isEmpty ? nil : clip.htmlQuoted
         )
         messagesByConversation[conversationID, default: []].append(message)
         guard let index = allConversations.firstIndex(where: { $0.id == conversationID }) else { return message }
@@ -103,7 +111,8 @@ final class MockMailStore: MailStore {
         conversation.unread = false
         var participants = Set(conversation.participantEmails)
         participants.insert(accountEmail)
-        participants.formUnion(recipients)
+        participants.formUnion(to)
+        participants.formUnion(copied)
         conversation.participantEmails = Array(participants)
         allConversations[index] = conversation
         sortConversations()
@@ -115,19 +124,29 @@ final class MockMailStore: MailStore {
         to: [String],
         subject: String,
         body: String,
-        attachments: [Attachment]
+        attachments: [Attachment],
+        cc: [String] = [],
+        bcc: [String] = []
     ) -> Conversation {
+        let recipients = GmailOutgoing.uniquedEmails(to)
+        let copied = GmailOutgoing.uniquedEmails(cc)
+        let hidden = GmailOutgoing.uniquedEmails(bcc)
         let id = UUID()
+        let clip = QuoteClipper.clip(raw: body)
         let message = Message(
             id: UUID(),
             conversationID: id,
             from: accountID,
             sentAt: Date(),
-            body: body,
-            recipientEmails: to,
-            attachments: attachments
+            body: clip.visible,
+            recipientEmails: GmailOutgoing.uniquedEmails(recipients + copied + hidden),
+            attachments: attachments,
+            quotedBody: clip.quoted.isEmpty ? nil : clip.quoted,
+            rawBody: body,
+            htmlBody: clip.htmlBody.isEmpty ? nil : clip.htmlBody,
+            htmlQuoted: clip.htmlQuoted.isEmpty ? nil : clip.htmlQuoted
         )
-        var participants = Set(to)
+        var participants = Set(recipients + copied)
         participants.insert(accountID)
         let conversation = Conversation(
             id: id,
@@ -160,6 +179,8 @@ final class MockMailStore: MailStore {
         allConversations[index].mailbox = mailbox
         if mailbox != .inbox {
             allConversations[index].inboxTab = nil
+        } else if allConversations[index].inboxTab == nil {
+            allConversations[index].inboxTab = .primary
         }
         sortConversations()
     }
@@ -194,6 +215,9 @@ final class MockMailStore: MailStore {
     func snippet(for conversation: Conversation) -> String {
         guard let last = messages(in: conversation.id).last else { return "" }
         let name = displayName(for: last.from)
+        if last.isBareForward {
+            return "\(name): Forwarded the message"
+        }
         let body = last.body.replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if body.isEmpty, let attachment = last.visibleAttachments.first ?? last.attachments.first {
@@ -211,6 +235,15 @@ final class MockMailStore: MailStore {
         messages: [UUID: [Message]],
         people extraPeople: [Person]
     ) {
+        ingest(conversations: conversations, messages: messages, people: extraPeople, reclip: true)
+    }
+
+    func ingest(
+        conversations: [Conversation],
+        messages: [UUID: [Message]],
+        people extraPeople: [Person],
+        reclip: Bool
+    ) {
         for person in extraPeople {
             let key = person.email.lowercased()
             var merged = person
@@ -226,7 +259,21 @@ final class MockMailStore: MailStore {
         }
         var byID = Dictionary(uniqueKeysWithValues: allConversations.map { ($0.id, $0) })
         for conversation in conversations {
-            byID[conversation.id] = conversation
+            if var existing = byID[conversation.id] {
+                let localTitle = existing.localTitle
+                let pinnedAt = existing.pinnedAt
+                let keepArchived = existing.mailbox == .archive && conversation.mailbox == .sent
+                existing = conversation
+                existing.localTitle = localTitle
+                existing.pinnedAt = pinnedAt
+                if keepArchived {
+                    existing.mailbox = .archive
+                    existing.inboxTab = nil
+                }
+                byID[conversation.id] = existing
+            } else {
+                byID[conversation.id] = conversation
+            }
         }
         allConversations = Array(byID.values)
         for (id, incoming) in messages {
@@ -237,9 +284,140 @@ final class MockMailStore: MailStore {
             {
                 continue
             }
-            messagesByConversation[id] = incoming
+            messagesByConversation[id] = incoming.map { reclip ? reclipIfNeeded($0) : $0 }
         }
         sortConversations()
+    }
+
+    func messageIdentity(_ message: Message) -> String {
+        if let gmail = message.gmailMessageID, !gmail.isEmpty {
+            return gmail
+        }
+        return message.id.uuidString
+    }
+
+    func knownMessageIDs() -> Set<String> {
+        var ids = Set<String>()
+        for messages in messagesByConversation.values {
+            for message in messages {
+                ids.insert(messageIdentity(message))
+            }
+        }
+        return ids
+    }
+
+    func typeaheadPeople() -> [Person] {
+        var result: [Person] = []
+        var seen = Set<String>()
+        for person in people.values {
+            let key = person.email.lowercased()
+            if seen.insert(key).inserted {
+                result.append(person)
+            }
+        }
+        for email in knownEmails() where seen.insert(email).inserted {
+            result.append(person(for: email))
+        }
+        return result
+    }
+
+    func renameConversation(_ id: Conversation.ID, localTitle: String?) {
+        guard let index = allConversations.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = localTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        allConversations[index].localTitle = trimmed.isEmpty ? nil : trimmed
+    }
+
+    func setPinned(_ id: Conversation.ID, pinned: Bool) {
+        guard let index = allConversations.firstIndex(where: { $0.id == id }) else { return }
+        if pinned {
+            if allConversations[index].pinnedAt == nil {
+                allConversations[index].pinnedAt = Date()
+            }
+        } else {
+            allConversations[index].pinnedAt = nil
+        }
+    }
+
+    func pinnedConversations(accountID: Account.ID?) -> [Conversation] {
+        let signedIn = Set(accounts.map(\.email))
+        var result = allConversations.filter { $0.isPinned && signedIn.contains($0.accountID) }
+        if let accountID {
+            result = result.filter { $0.accountID == accountID }
+        }
+        return result.sorted { ($0.pinnedAt ?? .distantPast) < ($1.pinnedAt ?? .distantPast) }
+    }
+
+    func updatePerson(_ person: Person) {
+        var copy = person
+        copy.email = person.email.lowercased()
+        if let existing = people[copy.email] {
+            copy.photoURL = copy.photoURL ?? existing.photoURL
+            copy.photoFetchedAt = copy.photoFetchedAt ?? existing.photoFetchedAt
+        }
+        people[copy.email] = copy
+    }
+
+    func materializeDisplay(in conversationID: Conversation.ID) {
+        guard let messages = messagesByConversation[conversationID] else { return }
+        var changed = false
+        let next = messages.map { message -> Message in
+            guard !message.isPartial, message.htmlBody == nil, let raw = message.rawBody, !raw.isEmpty else {
+                return message
+            }
+            changed = true
+            return processedDisplay(message)
+        }
+        if changed {
+            messagesByConversation[conversationID] = next
+        }
+    }
+
+    func reclipSender(_ email: String) {
+        let key = email.lowercased()
+        for (conversationID, messages) in messagesByConversation {
+            messagesByConversation[conversationID] = messages.map { message in
+                guard message.from.lowercased() == key else { return message }
+                return processedDisplay(message)
+            }
+        }
+    }
+
+    private func processedDisplay(_ message: Message) -> Message {
+        let key = message.from.lowercased()
+        let clip = QuoteClipper.clip(raw: message.rawBody ?? message.body)
+        let display = SignatureExtractor.applied(
+            to: clip,
+            senderName: people[key]?.name ?? "",
+            senderEmail: key,
+            knownSignature: people[key]?.signatureText ?? ""
+        )
+        var copy = message
+        copy.body = display.body
+        copy.quotedBody = display.quoted
+        copy.htmlBody = display.htmlBody
+        copy.htmlQuoted = display.htmlQuoted
+        return copy
+    }
+
+    private func reclipIfNeeded(_ message: Message) -> Message {
+        guard !message.isPartial, let raw = message.rawBody, !raw.isEmpty else { return message }
+        let key = message.from.lowercased()
+        let known = people[key]?.signatureText ?? ""
+        guard !known.isEmpty else { return message }
+        return processedDisplay(message)
+    }
+
+    func mergeDirectoryNames(_ names: [String: String]) {
+        for (email, name) in names {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = email.lowercased()
+            var person = person(for: key)
+            person.email = key
+            person.name = Person.richerName(person.name, trimmed, email: key)
+            person.initials = Person.initials(from: person.name)
+            people[key] = person
+        }
     }
 
     func removeConversations(_ ids: [UUID]) {
@@ -290,7 +468,8 @@ final class MockMailStore: MailStore {
         ingest(
             conversations: snapshot.conversations,
             messages: snapshot.messagesByConversation,
-            people: snapshot.people
+            people: snapshot.people,
+            reclip: true
         )
         hydratePhotos(ProfilePhotoSync.hydrate())
     }
@@ -309,23 +488,4 @@ final class MockMailStore: MailStore {
         allConversations.sort { $0.lastMessageAt > $1.lastMessageAt }
     }
 
-    private func matches(_ conversation: Conversation, query: String, selfEmails: Set<String>) -> Bool {
-        let title = conversation.title(people: people, selfEmails: selfEmails).lowercased()
-        if title.contains(query) { return true }
-        if snippet(for: conversation).lowercased().contains(query) { return true }
-        if conversation.subject.lowercased().contains(query) { return true }
-        for email in conversation.participantEmails {
-            if email.lowercased().contains(query) { return true }
-            if person(for: email).name.lowercased().contains(query) { return true }
-        }
-        for message in messages(in: conversation.id) {
-            if message.body.lowercased().contains(query) { return true }
-            if (message.quotedBody ?? "").lowercased().contains(query) { return true }
-            if (message.rawBody ?? "").lowercased().contains(query) { return true }
-            if message.attachments.contains(where: { $0.filename.lowercased().contains(query) }) {
-                return true
-            }
-        }
-        return false
-    }
 }

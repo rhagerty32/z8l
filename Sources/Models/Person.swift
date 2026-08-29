@@ -74,6 +74,7 @@ struct Person: Identifiable, Hashable, Sendable {
     var address: String = ""
     var photoURL: URL? = nil
     var photoFetchedAt: Date? = nil
+    var signatureText: String = ""
 
     var id: String { email }
 
@@ -108,6 +109,24 @@ struct Person: Identifiable, Hashable, Sendable {
             copy.photoURL = other.photoURL
             copy.photoFetchedAt = other.photoFetchedAt
         }
+        if copy.signatureText.isEmpty {
+            copy.signatureText = other.signatureText
+        }
+        return copy
+    }
+
+    func correcting(from profile: PersonProfile, signature: String) -> Person {
+        var copy = self
+        if !profile.inferredName.isEmpty {
+            copy.name = Person.richerName(copy.name, profile.inferredName, email: email)
+            copy.initials = Person.initials(from: copy.name)
+        }
+        if !profile.title.isEmpty { copy.title = profile.title }
+        if !profile.company.isEmpty { copy.company = profile.company }
+        if !profile.phone.isEmpty { copy.phone = profile.phone }
+        if !profile.website.isEmpty { copy.website = profile.website }
+        if !profile.address.isEmpty { copy.address = profile.address }
+        copy.signatureText = signature
         return copy
     }
 

@@ -36,6 +36,10 @@ enum InboxTab: String, CaseIterable, Identifiable, Hashable, Sendable {
         self == .spam ? .spam : .inbox
     }
 
+    static var categories: [InboxTab] {
+        [.primary, .social, .promotions, .updates, .forums]
+    }
+
     static func from(labels: Set<String>) -> InboxTab? {
         if labels.contains("TRASH") || labels.contains("DRAFT") { return nil }
         if labels.contains("SPAM") { return .spam }

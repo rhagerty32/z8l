@@ -21,6 +21,26 @@ struct MailCommands: Commands {
             .disabled(!appState.hasAccounts)
         }
 
+        CommandGroup(after: .pasteboard) {
+            Button("Find in Thread") {
+                HotkeyRouter.perform(.findInThread, appState: appState, preferences: preferences)
+            }
+            .mailHotkey(.findInThread, bindings: preferences.hotkeys)
+            .disabled(!canFindInThread)
+
+            Button("Find Next") {
+                HotkeyRouter.perform(.findNext, appState: appState, preferences: preferences)
+            }
+            .mailHotkey(.findNext, bindings: preferences.hotkeys)
+            .disabled(!canFindInThread)
+
+            Button("Find Previous") {
+                HotkeyRouter.perform(.findPrevious, appState: appState, preferences: preferences)
+            }
+            .mailHotkey(.findPrevious, bindings: preferences.hotkeys)
+            .disabled(!canFindInThread)
+        }
+
         CommandMenu("Message") {
             Button("Send") {
                 appState.issue(.sendDraft)
@@ -48,6 +68,11 @@ struct MailCommands: Commands {
             .mailHotkey(.replyAll, bindings: preferences.hotkeys)
             .disabled(!canReply)
 
+            Button("Forward") {
+                appState.forwardSelectedConversation()
+            }
+            .disabled(!canReply)
+
             Divider()
 
             Button("Mark as Unread") {
@@ -55,6 +80,27 @@ struct MailCommands: Commands {
             }
             .mailHotkey(.markUnread, bindings: preferences.hotkeys)
             .disabled(appState.selectedConversation == nil)
+
+            Button(appState.selectedConversation?.isPinned == true ? "Unpin" : "Pin") {
+                if let conversation = appState.selectedConversation {
+                    appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)
+                }
+            }
+            .disabled(appState.selectedConversation == nil)
+
+            Button("Archive") {
+                if let id = appState.selectedConversationID {
+                    appState.archiveConversation(id)
+                }
+            }
+            .disabled(!canArchive)
+
+            Button(appState.selectedConversation?.mailbox == .spam ? "Not Spam" : "Move to Spam") {
+                if let conversation = appState.selectedConversation {
+                    appState.setSpam(conversation.id, spam: conversation.mailbox != .spam)
+                }
+            }
+            .disabled(appState.selectedConversation == nil || appState.selectedConversation?.mailbox == .trash)
 
             Button(
                 appState.selectedConversation?.mailbox == .trash ? "Delete Forever" : "Delete",
@@ -102,7 +148,7 @@ struct MailCommands: Commands {
                 HotkeyRouter.perform(.goSent, appState: appState, preferences: preferences)
             }
             .mailHotkey(.goSent, bindings: preferences.hotkeys)
-            .disabled(!appState.hasAccounts)
+            .disabled(!appState.hasAccounts || !preferences.legacySentMailbox)
 
             Button("Drafts") {
                 HotkeyRouter.perform(.goDrafts, appState: appState, preferences: preferences)
@@ -140,15 +186,24 @@ struct MailCommands: Commands {
         }
     }
 
+    private var canFindInThread: Bool {
+        appState.hasAccounts && appState.selectedConversation != nil && !appState.isComposing
+    }
+
     private var canCompose: Bool {
         appState.hasAccounts && (appState.isComposing || appState.selectedConversation != nil)
     }
 
     private var canSend: Bool {
-        canCompose && !appState.isSending
+        canCompose && !appState.isSending && !appState.renameFieldActive
     }
 
     private var canReply: Bool {
         appState.hasAccounts && appState.selectedConversation != nil && !appState.isComposing
+    }
+
+    private var canArchive: Bool {
+        guard let conversation = appState.selectedConversation, !appState.isComposing else { return false }
+        return conversation.mailbox == .inbox || conversation.mailbox == .sent
     }
 }

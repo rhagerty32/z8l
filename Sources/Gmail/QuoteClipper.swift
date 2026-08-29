@@ -43,6 +43,17 @@ enum QuoteClipper {
                     signatureText: clamp(tidy(signature), 8_000)
                 )
             }
+            if visible.isEmpty || isForwardOnlyText(visible),
+               let forwardOnly = bareForwardResult(
+                quoted: quoted,
+                quotedHTML: quotedHTML,
+                raw: raw,
+                fallbackHTML: normalized,
+                signature: signature
+               )
+            {
+                return forwardOnly
+            }
             return QuoteClipResult(
                 visible: clamp(tidy(htmlToText(normalized)), 20_000),
                 quoted: clamp(quoted, 80_000),
@@ -59,6 +70,17 @@ enum QuoteClipper {
         var visible = stripLegalFooters(peeled.visible)
         let quoted = stripLegalFooters(tidy(split.quoted))
         if visible.count < 8 {
+            if visible.isEmpty || isForwardOnlyText(visible),
+               let forwardOnly = bareForwardResult(
+                quoted: quoted.isEmpty ? plain : quoted,
+                quotedHTML: "",
+                raw: raw,
+                fallbackHTML: "",
+                signature: peeled.signature
+               )
+            {
+                return forwardOnly
+            }
             visible = tidy(stripLegalFooters(plain))
             return QuoteClipResult(visible: clamp(visible, 20_000), quoted: "", raw: raw)
         }
@@ -255,6 +277,10 @@ enum QuoteClipper {
         consider(outlookFromHeaderCut(in: html))
         consider(html.range(of: "-----Original Message-----", options: .caseInsensitive)?.lowerBound)
         consider(html.range(of: "Begin forwarded message:", options: .caseInsensitive)?.lowerBound)
+        consider(html.range(
+            of: #"[-–—_]{2,}.{0,20}forwarded message"#,
+            options: [.regularExpression, .caseInsensitive]
+        )?.lowerBound)
         guard let startHint = earliest else { return nil }
         let start = tagStart(before: startHint, in: html)
         let visible = String(html[..<start])
@@ -334,12 +360,17 @@ enum QuoteClipper {
                 }
             }
         }
-        if cut <= 0 || cut >= lines.count {
+        if cut < 0 || cut >= lines.count {
             return (text, "")
         }
         let visible = lines[..<cut].joined(separator: "\n")
         let quoted = lines[cut...].joined(separator: "\n")
-        if visible.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 {
+        let visibleText = visible.trimmingCharacters(in: .whitespacesAndNewlines)
+        if visibleText.count < 8 {
+            let cutLine = lines[cut].trimmingCharacters(in: .whitespaces)
+            if isOriginalMessageLine(cutLine) || isSeparatorLine(cutLine) {
+                return (visibleText, quoted)
+            }
             return (text, "")
         }
         return (visible, quoted)
@@ -362,10 +393,78 @@ enum QuoteClipper {
     }
 
     private static func isOriginalMessageLine(_ line: String) -> Bool {
-        let folded = line.trimmingCharacters(in: .whitespaces).lowercased()
-        return folded == "-----original message-----"
-            || folded == "begin forwarded message:"
-            || folded == "forwarded message"
+        let core = markerCore(line)
+        return core == "original message"
+            || core == "begin forwarded message:"
+            || core == "forwarded message"
+    }
+
+    static func looksLikeForwardedContent(_ text: String?) -> Bool {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if isForwardOnlyText(text) { return true }
+        let head = String(text.prefix(1200))
+        let folded = head.lowercased()
+        if folded.contains("begin forwarded message") { return true }
+        if folded.range(
+            of: #"[-–—_]{2,}.{0,20}forwarded message"#,
+            options: .regularExpression
+        ) != nil {
+            return true
+        }
+        for line in head.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let core = markerCore(String(line))
+            if core == "forwarded message" || core == "begin forwarded message:" {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func isForwardOnlyText(_ text: String) -> Bool {
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            let core = markerCore(trimmed)
+            return core == "forwarded message" || core == "begin forwarded message:"
+        }
+        return false
+    }
+
+    private static func markerCore(_ line: String) -> String {
+        line.trimmingCharacters(in: .whitespaces)
+            .lowercased()
+            .filter { $0.isLetter || $0.isWhitespace || $0 == ":" }
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func bareForwardResult(
+        quoted: String,
+        quotedHTML: String,
+        raw: String,
+        fallbackHTML: String,
+        signature: String
+    ) -> QuoteClipResult? {
+        let quotedText = quoted.trimmingCharacters(in: .whitespacesAndNewlines)
+        let html = quotedHTML.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard looksLikeForwardedContent(quotedText)
+            || looksLikeForwardedContent(html)
+            || isForwardOnlyText(quotedText)
+            || (quotedText.isEmpty && html.isEmpty && looksLikeForwardedContent(raw))
+        else {
+            return nil
+        }
+        let quotedHTMLOut = html.isEmpty ? fallbackHTML : quotedHTML
+        return QuoteClipResult(
+            visible: "",
+            quoted: clamp(quotedText.isEmpty ? tidy(htmlToText(quotedHTMLOut)) : quoted, 80_000),
+            raw: raw,
+            htmlBody: "",
+            htmlQuoted: clamp(quotedHTMLOut, 200_000),
+            signatureText: clamp(tidy(signature), 8_000)
+        )
     }
 
     private static func isOnWrote(_ line: String) -> Bool {

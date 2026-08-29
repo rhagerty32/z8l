@@ -1253,8 +1253,12 @@ final class AppState {
     }
 
     private func markConversationRead(_ id: Conversation.ID) {
-        let wasUnread = store.conversation(id: id)?.unread == true
+        let conversation = store.conversation(id: id)
+        let wasUnread = conversation?.unread == true
         store.markRead(id)
+        if let conversation {
+            MailNotifications.shared.clear(for: conversation)
+        }
         MailNotifications.shared.refreshDockBadge()
         Task {
             try? await db.markRead(id: id)
@@ -1680,6 +1684,45 @@ final class AppState {
             }
         }
         try? await loadGmailLabels(token: token)
+        await recategorizeInboxTabsIfNeeded(email: email, token: token)
+    }
+
+    private func recategorizeInboxTabsIfNeeded(email: String, token: String) async {
+        let flag = "z8l.inboxTabFromLatestMessage.v1"
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: flag) == nil else { return }
+        var threadIDs: [String] = []
+        var seen = Set<String>()
+        for tab in [InboxTab.social, .promotions, .updates, .forums] {
+            for conversation in store.conversations(in: .inbox, accountID: email, tab: tab, search: "") {
+                guard let threadID = conversation.gmailThreadID, seen.insert(threadID).inserted else { continue }
+                threadIDs.append(threadID)
+            }
+        }
+        guard !threadIDs.isEmpty else {
+            defaults.set(true, forKey: flag)
+            return
+        }
+        do {
+            let mail = try await GmailSync.hydrate(
+                email: email,
+                accessToken: token,
+                threadIDs: threadIDs,
+                detail: .metadata
+            )
+            try await applySyncedMail(
+                mail,
+                email: email,
+                persistHistory: false,
+                applyCursors: false,
+                refreshProfilePhotos: false,
+                token: token
+            )
+            defaults.set(true, forKey: flag)
+            print("[z8l] recategorized \(mail.conversations.count) inbox threads from latest message")
+        } catch {
+            print("[z8l] inbox tab recategorize failed: \(error)")
+        }
     }
 
     private func recordSyncFailure(_ error: Error, userVisible: Bool) {

@@ -50,4 +50,11 @@ enum InboxTab: String, CaseIterable, Identifiable, Hashable, Sendable {
         if labels.contains("CATEGORY_FORUMS") { return .forums }
         return .primary
     }
+
+    static func fromLatestMessage(labels: Set<String>, mailbox: Mailbox) -> InboxTab? {
+        guard mailbox == .inbox else { return nil }
+        var labels = labels
+        labels.insert("INBOX")
+        return from(labels: labels)
+    }
 }

@@ -177,7 +177,16 @@ enum MailComposeHTML {
         let ns = attributed.string as NSString
         guard ns.length > 0 else { return "" }
         var blocks: [String] = []
+        var bodyLines: [String] = []
         var location = 0
+
+        func flushBody() {
+            guard !bodyLines.isEmpty else { return }
+            let inner = bodyLines.joined(separator: "<br>")
+            blocks.append("<div>\(inner.isEmpty ? "<br>" : inner)</div>")
+            bodyLines.removeAll(keepingCapacity: true)
+        }
+
         while location < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
             let inner = stripTrailingNewline(para, in: ns)
@@ -185,13 +194,19 @@ enum MailComposeHTML {
             let block = MailComposeStyle.block(from: sample)
             let body: String
             if inner.length == 0 {
-                body = "<br>"
+                body = ""
             } else {
                 body = encodeRuns(attributed, range: inner, block: block)
             }
-            blocks.append(wrapBlock(body, block: block))
+            if block == .body {
+                bodyLines.append(body)
+            } else {
+                flushBody()
+                blocks.append(wrapBlock(body.isEmpty ? "<br>" : body, block: block))
+            }
             location = NSMaxRange(para)
         }
+        flushBody()
         return "<div dir=\"ltr\">\(blocks.joined())</div>"
     }
 
@@ -307,7 +322,7 @@ enum MailComposeHTML {
         case .pre:
             return "<pre style=\"font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;background:#f1f3f4;padding:8px;white-space:pre-wrap;margin:0 0 8px\">\(inner)</pre>"
         case .body:
-            return "<div style=\"margin:0 0 8px\">\(inner)</div>"
+            return "<div>\(inner.isEmpty ? "<br>" : inner)</div>"
         }
     }
 

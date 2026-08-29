@@ -39,6 +39,7 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
         guard AppPreferences.shared.dockUnreadBadge, let appState else {
             application.dockTile.badgeLabel = nil
             application.dockTile.display()
+            syncDeliveredNotifications()
             return
         }
         let count = appState.inboxUnreadCount
@@ -50,6 +51,18 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
             application.dockTile.badgeLabel = "\(count)"
         }
         application.dockTile.display()
+        syncDeliveredNotifications()
+    }
+
+    func clear(for conversation: Conversation) {
+        Task {
+            await Self.removeDelivered(
+                matching: NotificationMatch(
+                    conversationID: conversation.id,
+                    gmailThreadID: conversation.gmailThreadID
+                )
+            )
+        }
     }
 
     func notifyNewMail(
@@ -142,8 +155,12 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
         content.body = body
         content.sound = .default
-        content.userInfo = [Self.conversationKey: conversation.id.uuidString]
-        content.threadIdentifier = conversation.id.uuidString
+        var userInfo: [String: String] = [Self.conversationKey: conversation.id.uuidString]
+        if let threadID = conversation.gmailThreadID, !threadID.isEmpty {
+            userInfo[MailWatchLink.threadKey] = threadID
+        }
+        content.userInfo = userInfo
+        content.threadIdentifier = conversation.gmailThreadID ?? conversation.id.uuidString
         let request = UNNotificationRequest(
             identifier: "mail.\(conversation.id.uuidString).\(store.messageIdentity(message))",
             content: content,
@@ -174,6 +191,144 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
         } catch {
             print("[z8l] notification: \(error)")
         }
+    }
+
+    private func syncDeliveredNotifications() {
+        guard let appState else { return }
+        let conversations = appState.store.conversations(
+            in: nil,
+            accountID: nil,
+            tab: nil,
+            search: ""
+        )
+        let unreadIDs = Set(conversations.filter(\.unread).map(\.id))
+        let unreadThreads = Set(conversations.filter(\.unread).compactMap(\.gmailThreadID))
+        let knownIDs = Set(conversations.map(\.id))
+        let knownThreads = Set(conversations.compactMap(\.gmailThreadID))
+        let clearAll = !appState.isRestoringMail && unreadIDs.isEmpty
+        Task {
+            await Self.removeStaleDelivered(
+                unreadIDs: unreadIDs,
+                unreadThreads: unreadThreads,
+                knownIDs: knownIDs,
+                knownThreads: knownThreads,
+                clearAll: clearAll
+            )
+        }
+    }
+
+    private struct NotificationMatch: Sendable {
+        var conversationID: UUID?
+        var gmailThreadID: String?
+        var isTest: Bool = false
+    }
+
+    private static func removeDelivered(matching target: NotificationMatch) async {
+        let ids = await mailNotificationIDs { candidate in
+            if target.isTest { return candidate.isTest }
+            if let id = target.conversationID, candidate.conversationID == id { return true }
+            if let thread = target.gmailThreadID, !thread.isEmpty, candidate.gmailThreadID == thread {
+                return true
+            }
+            return false
+        }
+        remove(identifiers: ids)
+    }
+
+    private static func removeStaleDelivered(
+        unreadIDs: Set<UUID>,
+        unreadThreads: Set<String>,
+        knownIDs: Set<UUID>,
+        knownThreads: Set<String>,
+        clearAll: Bool
+    ) async {
+        let ids = await mailNotificationIDs { candidate in
+            if clearAll { return true }
+            if candidate.isTest { return false }
+            if let id = candidate.conversationID, knownIDs.contains(id) {
+                return !unreadIDs.contains(id)
+            }
+            if let thread = candidate.gmailThreadID, knownThreads.contains(thread) {
+                return !unreadThreads.contains(thread)
+            }
+            return false
+        }
+        remove(identifiers: ids)
+    }
+
+    private static func mailNotificationIDs(
+        where predicate: (NotificationMatch) -> Bool
+    ) async -> [String] {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let pending = await center.pendingNotificationRequests()
+        var ids: [String] = []
+        for notification in delivered {
+            let request = notification.request
+            guard let match = decode(request) else { continue }
+            if predicate(match) { ids.append(request.identifier) }
+        }
+        for request in pending {
+            guard let match = decode(request) else { continue }
+            if predicate(match) { ids.append(request.identifier) }
+        }
+        return ids
+    }
+
+    private static func decode(_ request: UNNotificationRequest) -> NotificationMatch? {
+        let identifier = request.identifier
+        let info = request.content.userInfo
+        var conversationID: UUID?
+        var gmailThreadID: String?
+        if identifier.hasPrefix("mail.test.") {
+            return NotificationMatch(isTest: true)
+        }
+        if let raw = info[conversationKey] as? String {
+            conversationID = UUID(uuidString: raw)
+        }
+        if let thread = info[MailWatchLink.threadKey] as? String, !thread.isEmpty {
+            gmailThreadID = thread
+        }
+        if identifier.hasPrefix("mail.") {
+            let rest = identifier.dropFirst(5)
+            if let dot = rest.firstIndex(of: "."),
+               let uuid = UUID(uuidString: String(rest[..<dot]))
+            {
+                conversationID = conversationID ?? uuid
+            }
+        } else if identifier.hasPrefix("watch.") {
+            let rest = identifier.dropFirst(6)
+            if let dot = rest.firstIndex(of: ".") {
+                gmailThreadID = gmailThreadID ?? String(rest[..<dot])
+            } else if !rest.isEmpty {
+                gmailThreadID = gmailThreadID ?? String(rest)
+            }
+        } else if conversationID == nil, gmailThreadID == nil {
+            return nil
+        }
+        if conversationID == nil, gmailThreadID == nil {
+            let thread = request.content.threadIdentifier
+            if !thread.isEmpty {
+                if let uuid = UUID(uuidString: thread) {
+                    conversationID = uuid
+                } else {
+                    gmailThreadID = thread
+                }
+            }
+        }
+        if conversationID == nil, gmailThreadID == nil {
+            return identifier.hasPrefix("mail.") || identifier.hasPrefix("watch.")
+                ? NotificationMatch()
+                : nil
+        }
+        return NotificationMatch(conversationID: conversationID, gmailThreadID: gmailThreadID)
+    }
+
+    private static func remove(identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
     nonisolated private static let conversationKey = "conversationID"

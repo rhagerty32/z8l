@@ -449,11 +449,12 @@ enum GmailSync {
         }
 
         guard let last = mapped.last, let mailbox = mailbox(from: allLabels) else { return nil }
+        let latestLabels = Set(gmailMessages.last?.labelIds ?? [])
         let conversation = Conversation(
             id: conversationID,
             accountID: accountEmail,
             mailbox: mailbox,
-            inboxTab: InboxTab.from(labels: allLabels),
+            inboxTab: InboxTab.fromLatestMessage(labels: latestLabels, mailbox: mailbox),
             subject: subject,
             participantEmails: Array(participants),
             lastMessageAt: last.sentAt,

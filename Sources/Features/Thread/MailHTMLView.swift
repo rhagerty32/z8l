@@ -162,11 +162,11 @@ private struct Renderer {
     mutating func open(_ name: String, attrs: [String: String]) {
         switch name {
         case "br":
-            emit("\n")
+            lineBreak()
             return
         case "hr":
             blockBreak()
-            emit("\n")
+            lineBreak()
             return
         case "img":
             return
@@ -340,6 +340,10 @@ private struct Renderer {
     mutating func blockBreak() {
         if result.length == 0 { return }
         if result.string.last == "\n" { return }
+        result.append(NSAttributedString(string: "\n", attributes: attributes()))
+    }
+
+    mutating func lineBreak() {
         result.append(NSAttributedString(string: "\n", attributes: attributes()))
     }
 

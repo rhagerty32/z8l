@@ -14,7 +14,7 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            GoogleAuthService.handleOpenURL(url)
+            AppDelegate.routeOpenURL(url)
         }
         .task {
             await appState.startIfNeeded()

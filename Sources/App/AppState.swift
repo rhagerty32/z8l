@@ -100,6 +100,7 @@ final class AppState {
         isRestoringMail = true
         startTask = Task { await self.performStart() }
         MailNotifications.shared.attach(self)
+        Task { await listenForMailWatchLinks() }
     }
 
     var inboxUnreadCount: Int {
@@ -121,6 +122,20 @@ final class AppState {
             selectMailbox(conversation.mailbox)
         }
         selectConversation(id, revealInList: true)
+    }
+
+    func openGmailThread(_ threadID: String) {
+        MailWatchLink.pendingThreadID = nil
+        if let conversation = store.conversation(gmailThreadID: threadID) {
+            openConversationFromNotification(conversation.id)
+            return
+        }
+        Task {
+            await pollAccount()
+            if let conversation = store.conversation(gmailThreadID: threadID) {
+                openConversationFromNotification(conversation.id)
+            }
+        }
     }
 
     var selectedConversation: Conversation? {
@@ -281,6 +296,7 @@ final class AppState {
             let catalog = try await db.loadCatalog()
             store.applySnapshot(catalog)
             historyIDs = try await db.historyIDs()
+            MailWatchState.publish(historyByEmail: historyIDs)
             let cursors = try await db.loadPageCursors()
             for (key, record) in cursors {
                 if record.exhausted {
@@ -325,6 +341,22 @@ final class AppState {
             await loadMoreIfSparse()
         }
         startLiveSync()
+        if let threadID = MailWatchLink.pendingThreadID {
+            openGmailThread(threadID)
+        }
+    }
+
+    private func listenForMailWatchLinks() async {
+        if let threadID = MailWatchLink.pendingThreadID {
+            openGmailThread(threadID)
+        }
+        let stream = NotificationCenter.default.notifications(named: MailWatchLink.opened)
+        for await notification in stream {
+            if Task.isCancelled { return }
+            if let threadID = notification.userInfo?[MailWatchLink.threadKey] as? String {
+                openGmailThread(threadID)
+            }
+        }
     }
 
     func isHydratingThread(_ id: Conversation.ID) -> Bool {
@@ -1628,6 +1660,7 @@ final class AppState {
         )
         if persistHistory, let historyID = mail.historyID, !historyID.isEmpty {
             historyIDs[email] = historyID
+            MailWatchState.publish(historyByEmail: historyIDs)
         }
         if applyCursors {
             applyPageCursors(mail.pageCursors, email: email, replacingPrefix: "\(email)|box:")
@@ -1753,6 +1786,7 @@ final class AppState {
             pruneSelection()
         }
         historyIDs[email] = delta.historyID
+        MailWatchState.publish(historyByEmail: historyIDs)
         if !delta.conversations.isEmpty || !delta.removedConversationIDs.isEmpty {
             await refreshPhotos(for: email, token: token)
             print(

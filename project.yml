@@ -32,13 +32,12 @@ targets:
     platform: macOS
     sources:
       - path: Sources
+        excludes:
+          - "MailWatchAgent/**"
       - path: z8l.icon
         buildPhase: resources
       - path: Resources/AppIcons
         buildPhase: resources
-    dependencies:
-      - package: PostgresNIO
-        product: PostgresNIO
     settings:
       base:
         PRODUCT_NAME: z8l
@@ -74,11 +73,70 @@ targets:
             CFBundleTypeRole: Editor
             CFBundleURLSchemes:
               - $(GOOGLE_REVERSED_CLIENT_ID)
+          - CFBundleURLName: z8l-mail
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - z8l
+    dependencies:
+      - package: PostgresNIO
+        product: PostgresNIO
+      - target: z8l-mailwatch
+        embed: false
+        link: false
+    postBuildScripts:
+      - name: Embed mailwatch agent
+        basedOnDependencyAnalysis: false
+        script: |
+          mkdir -p "${BUILT_PRODUCTS_DIR}/${WRAPPER_NAME}/Contents/MacOS"
+          mkdir -p "${BUILT_PRODUCTS_DIR}/${WRAPPER_NAME}/Contents/Library/LaunchAgents"
+          cp "${BUILT_PRODUCTS_DIR}/z8l-mailwatch" "${BUILT_PRODUCTS_DIR}/${WRAPPER_NAME}/Contents/MacOS/z8l-mailwatch"
+          cp "${SRCROOT}/Resources/LaunchAgents/app.z8l.mailwatch.plist" "${BUILT_PRODUCTS_DIR}/${WRAPPER_NAME}/Contents/Library/LaunchAgents/app.z8l.mailwatch.plist"
+
+  z8l-mailwatch:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/MailWatchAgent
+      - path: Sources/MailWatch
+      - path: Sources/Auth/TokenStore.swift
+        type: file
+      - path: Sources/Auth/FormURLEncoder.swift
+        type: file
+      - path: Sources/Auth/GoogleAuthError.swift
+        type: file
+      - path: Sources/Auth/GoogleTokenRefresh.swift
+        type: file
+      - path: Sources/Gmail/GmailAPIClient.swift
+        type: file
+      - path: Sources/Auth/PKCE.swift
+        type: file
+    settings:
+      base:
+        PRODUCT_NAME: z8l-mailwatch
+        PRODUCT_BUNDLE_IDENTIFIER: app.z8l.mailwatch
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_ALLOWED: YES
+        CODE_SIGNING_REQUIRED: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+    info:
+      path: Resources/MailWatch-Info.plist
+      properties:
+        GIDClientID: $(GOOGLE_CLIENT_ID)
+        GoogleClientID: $(GOOGLE_CLIENT_ID)
+        GoogleReversedClientID: $(GOOGLE_REVERSED_CLIENT_ID)
 schemes:
   z8l:
     build:
       targets:
         z8l: all
+        z8l-mailwatch: all
     run:
       config: Debug
     profile:

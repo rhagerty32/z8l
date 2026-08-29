@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         applyDockIcon()
         MailNotifications.shared.refreshDockBadge()
+        MailWatchService.syncWithPreferences()
         NSAppleEventManager.shared().setEventHandler(
             self,
             andSelector: #selector(handleGetURLEvent(_:replyEvent:)),
@@ -20,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        urls.forEach(GoogleAuthService.handleOpenURL)
+        urls.forEach(Self.routeOpenURL)
     }
 
     @objc private func handleGetURLEvent(
@@ -31,6 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let string = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
             let url = URL(string: string)
         else { return }
+        Self.routeOpenURL(url)
+    }
+
+    static func routeOpenURL(_ url: URL) {
+        if MailWatchLink.consume(url) { return }
         GoogleAuthService.handleOpenURL(url)
     }
 

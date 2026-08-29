@@ -178,6 +178,17 @@ struct GmailAPIClient: Sendable {
         try await get(path: "users/me/profile")
     }
 
+    func messageMetadata(id: String) async throws -> GmailMessage {
+        try await get(
+            path: "users/me/messages/\(pathEscape(id))",
+            items: [
+                URLQueryItem(name: "format", value: "metadata"),
+                URLQueryItem(name: "metadataHeaders", value: "From"),
+                URLQueryItem(name: "metadataHeaders", value: "Subject"),
+            ]
+        )
+    }
+
     func listLabels() async throws -> [GmailLabel] {
         let page: GmailLabelList = try await get(path: "users/me/labels")
         return page.labels ?? []

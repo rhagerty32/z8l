@@ -7,6 +7,7 @@ protocol MailStore: AnyObject {
 
     func conversations(in mailbox: Mailbox?, accountID: Account.ID?, tab: InboxTab?, search: String) -> [Conversation]
     func conversation(id: Conversation.ID) -> Conversation?
+    func conversation(gmailThreadID: String) -> Conversation?
     func messages(in conversationID: Conversation.ID) -> [Message]
     func addAccount(_ account: Account)
     func removeAccount(_ id: Account.ID)

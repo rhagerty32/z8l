@@ -1,44 +1,6 @@
 import AppKit
 import Foundation
 
-enum GoogleAuthError: LocalizedError {
-    case notConfigured
-    case missingProfile
-    case missingRefreshToken
-    case tokenRefreshFailed
-    case canceled
-    case timedOut
-    case oauthFailed(String)
-    case invalidCallback
-    case tokenExchangeFailed(String)
-    case browserOpenFailed
-
-    var errorDescription: String? {
-        switch self {
-        case .notConfigured:
-            return "Add your iOS OAuth client ID in Config/Google.xcconfig and rebuild."
-        case .missingProfile:
-            return "Google did not return an email for this account."
-        case .missingRefreshToken:
-            return "Google did not return a refresh token. Sign in again and click Allow on the consent screen."
-        case .tokenRefreshFailed:
-            return "Could not refresh the Google access token. Try signing in again."
-        case .canceled:
-            return "Sign-in was canceled."
-        case .timedOut:
-            return "Sign-in timed out. Finish Google’s prompt in your browser, then choose Open z8l when asked."
-        case .oauthFailed(let message):
-            return message
-        case .invalidCallback:
-            return "Google returned an invalid sign-in response."
-        case .tokenExchangeFailed(let message):
-            return "Google token exchange failed: \(message)"
-        case .browserOpenFailed:
-            return "Could not open your default browser to sign in with Google."
-        }
-    }
-}
-
 @MainActor
 final class GoogleAuthService {
     static let gmailScopes = [
@@ -50,18 +12,7 @@ final class GoogleAuthService {
         "https://www.googleapis.com/auth/contacts.other.readonly",
     ]
 
-    static var clientID: String? {
-        let keys = ["GoogleClientID", "GIDClientID"]
-        for key in keys {
-            guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String else { continue }
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || trimmed.contains("REPLACE_ME") || trimmed.contains("YOUR_CLIENT_ID") {
-                continue
-            }
-            return trimmed
-        }
-        return nil
-    }
+    static var clientID: String? { GoogleTokenRefresh.clientID() }
 
     static var reversedClientID: String? {
         if let value = Bundle.main.object(forInfoDictionaryKey: "GoogleReversedClientID") as? String {
@@ -161,33 +112,7 @@ final class GoogleAuthService {
     }
 
     func validAccessToken(for email: String) async throws -> String {
-        guard var session = TokenStore.load(email: email) else {
-            throw GoogleAuthError.missingProfile
-        }
-        if session.expiry.timeIntervalSinceNow > 120 {
-            return session.accessToken
-        }
-        guard let clientID = Self.clientID else { throw GoogleAuthError.notConfigured }
-        guard let url = URL(string: "https://oauth2.googleapis.com/token") else {
-            throw GoogleAuthError.tokenRefreshFailed
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = FormURLEncoder.encode([
-            "client_id": clientID,
-            "refresh_token": session.refreshToken,
-            "grant_type": "refresh_token",
-        ])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw GoogleAuthError.tokenRefreshFailed
-        }
-        let payload = try JSONDecoder().decode(RefreshResponse.self, from: data)
-        session.accessToken = payload.access_token
-        session.expiry = Date().addingTimeInterval(TimeInterval(payload.expires_in))
-        try TokenStore.save(session)
-        return session.accessToken
+        try await GoogleTokenRefresh.validAccessToken(for: email)
     }
 
     private static func authorizationURL(
@@ -370,36 +295,12 @@ final class GoogleOAuthCallbackBroker {
     }
 }
 
-enum FormURLEncoder {
-    private static let allowed: CharacterSet = {
-        var set = CharacterSet.alphanumerics
-        set.insert(charactersIn: "-._~")
-        return set
-    }()
-
-    static func encode(_ pairs: [String: String]) -> Data {
-        let body = pairs.map { key, value in
-            "\(encode(key))=\(encode(value))"
-        }.joined(separator: "&")
-        return Data(body.utf8)
-    }
-
-    private static func encode(_ string: String) -> String {
-        string.addingPercentEncoding(withAllowedCharacters: allowed) ?? string
-    }
-}
-
 private struct TokenResponse: Decodable {
     var access_token: String
     var expires_in: Int
     var refresh_token: String?
     var scope: String?
     var id_token: String?
-}
-
-private struct RefreshResponse: Decodable {
-    var access_token: String
-    var expires_in: Int
 }
 
 private struct UserInfoResponse: Decodable {

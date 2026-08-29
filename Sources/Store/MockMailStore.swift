@@ -33,6 +33,10 @@ final class MockMailStore: MailStore {
         allConversations.first { $0.id == id }
     }
 
+    func conversation(gmailThreadID: String) -> Conversation? {
+        allConversations.first { $0.gmailThreadID == gmailThreadID }
+    }
+
     func knownEmails() -> Set<String> {
         var emails = Set(people.keys.map { $0.lowercased() })
         emails.formUnion(accounts.map { $0.email.lowercased() })

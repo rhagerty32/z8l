@@ -30,6 +30,7 @@ actor MailDatabase {
 
     func start() async throws {
         if client != nil { return }
+        try LocalPostgres.ensureRunning()
         let client = PostgresClient(configuration: Self.configuration())
         self.client = client
         runTask = Task { await client.run() }

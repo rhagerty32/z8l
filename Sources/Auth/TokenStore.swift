@@ -9,10 +9,6 @@ struct GoogleAccountSession: Codable, Hashable, Sendable {
     var refreshToken: String
     var expiry: Date
     var scopes: [String]
-
-    var account: Account {
-        Account.google(email: email, displayName: name)
-    }
 }
 
 enum TokenStore {

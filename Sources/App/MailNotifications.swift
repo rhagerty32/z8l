@@ -59,7 +59,6 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
     ) {
         guard AppPreferences.shared.desktopNotificationsEnabled else { return }
         guard !Self.isPreviewOrFixture else { return }
-        guard !NSApp.isActive else { return }
 
         var posted = 0
         for (conversationID, messages) in incoming {
@@ -89,6 +88,14 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
         appState?.openConversationFromNotification(id)
     }
 
+    func openGmailThread(_ threadID: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+        appState?.openGmailThread(threadID)
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
@@ -103,10 +110,14 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let raw = response.notification.request.content.userInfo[Self.conversationKey] as? String
+            ?? (response.notification.request.content.userInfo[MailWatchLink.threadKey] as? String)
         completionHandler()
         Task { @MainActor in
-            if let raw, let id = UUID(uuidString: raw) {
+            guard let raw else { return }
+            if let id = UUID(uuidString: raw) {
                 MailNotifications.shared.openConversation(id)
+            } else {
+                MailNotifications.shared.openGmailThread(raw)
             }
         }
     }
@@ -144,6 +155,24 @@ final class MailNotifications: NSObject, UNUserNotificationCenterDelegate {
             } catch {
                 print("[z8l] notification: \(error)")
             }
+        }
+    }
+
+    func postTest() async {
+        await requestAuthorizationIfNeeded()
+        let content = UNMutableNotificationContent()
+        content.title = "z8l"
+        content.body = "Notifications are working."
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "mail.test.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            print("[z8l] notification: \(error)")
         }
     }
 

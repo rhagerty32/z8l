@@ -26,4 +26,5 @@ APP="$PWD/build/Build/Products/Debug/z8l.app"
 touch "$APP"
 
 pkill -x z8l 2>/dev/null || true
-exec "$APP/Contents/MacOS/z8l" "$@"
+open "$APP" --args "$@"
+echo "Launched $APP (detached). Install with ./scripts/install.sh; refresh that copy with ./scripts/update.sh"

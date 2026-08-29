@@ -227,6 +227,7 @@ final class AppPreferences {
             if desktopNotificationsEnabled {
                 Task { await MailNotifications.shared.requestAuthorizationIfNeeded() }
             }
+            MailWatchService.syncWithPreferences()
         }
     }
     var dockUnreadBadge: Bool {

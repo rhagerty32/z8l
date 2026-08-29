@@ -12,7 +12,7 @@ z8l talks to Gmail over OAuth, stores mail in a local Postgres database, and nev
 | Xcode | **26** or later (macOS 26 SDK, Swift 6) |
 | Homebrew | [brew.sh](https://brew.sh) |
 
-The run script expects Homebrew at `/opt/homebrew`. Intel Macs and custom Postgres installs are not supported out of the box.
+Scripts and the app itself expect Homebrew at `/opt/homebrew`. Intel Macs and custom Postgres installs are not supported out of the box.
 
 ## Quick start
 
@@ -25,19 +25,35 @@ brew install xcodegen postgresql@18
 cp Config/Google.xcconfig.example Config/Google.xcconfig
 # paste your iOS OAuth client ID (see below) — or skip this and use sample mail
 
-./scripts/run.sh
+./scripts/install.sh
 ```
 
-That script:
-
-1. Starts a local Postgres 18 and creates a `z8l` database
-2. Generates `z8l.xcodeproj` with XcodeGen
-3. Builds Debug
-4. Launches the app
+That copies a Release build to **`/Applications/z8l.app`** and opens it. After that, launch it from Applications, Spotlight, or the Dock like any other Mac app — no terminal left open.
 
 On first launch you can **Continue with Google** or **Use sample data** to poke at the UI without an account.
 
-Postgres data lives at `~/Library/Application Support/z8l/postgres`. The app connects over the Unix socket as your macOS username; no password.
+The app starts local Postgres 18 if needed and creates the `z8l` database. Data lives at `~/Library/Application Support/z8l/postgres`. It connects over the Unix socket as your macOS username; no password.
+
+With **Desktop notifications** on (Settings), a LaunchAgent (`z8l-mailwatch`) keeps watching Gmail after you quit the app (including ⌘Q). It polls history about once a minute and does not boot Postgres. macOS may prompt once to allow a background item (System Settings → General → Login Items). Clicking a banner opens z8l.
+
+## Install, update, and run from the repo
+
+| Script | What it does |
+|---|---|
+| `./scripts/install.sh` | Release build → `/Applications/z8l.app`, then opens it |
+| `./scripts/update.sh` | Rebuilds Release, replaces that copy. Relaunches only if z8l was already running |
+| `./scripts/run.sh` | Debug build from the repo and `open`s it (detached). Does not install to Applications |
+| `./scripts/ensure-postgres.sh` | Start/init Postgres without launching the app |
+
+After you change code and want the Applications copy refreshed:
+
+```bash
+./scripts/update.sh
+```
+
+If `/Applications/z8l.app` is missing, `update.sh` runs `install.sh` instead.
+
+`run.sh` is for a quick Debug launch while developing. It no longer `exec`s the binary, so the terminal is free as soon as the app opens.
 
 ## Google sign-in
 
@@ -83,7 +99,7 @@ GOOGLE_CLIENT_ID = 1234567890-abcdefg.apps.googleusercontent.com
 GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.1234567890-abcdefg
 ```
 
-That file is gitignored. Rebuild after changing it (`./scripts/run.sh` or **Product → Build** in Xcode).
+That file is gitignored. Rebuild after changing it (`./scripts/update.sh` for the Applications copy, `./scripts/run.sh` for Debug, or **Product → Build** in Xcode).
 
 ### 4. Sign in
 
@@ -102,7 +118,7 @@ xcodegen generate
 open z8l.xcodeproj
 ```
 
-`z8l.xcodeproj` is generated — do not commit it. After adding Swift files, run `xcodegen generate` (or `./scripts/run.sh`) so they join the target.
+`z8l.xcodeproj` is generated — do not commit it. After adding Swift files, run `xcodegen generate` (or `./scripts/update.sh` / `./scripts/run.sh`) so they join the target.
 
 Select the **z8l** scheme, destination **My Mac**, then Run.
 
@@ -113,13 +129,15 @@ Config/          Google OAuth xcconfig (example checked in, secrets not)
 Sources/
   App/           SwiftUI app, state, preferences, menu commands
   Auth/          PKCE OAuth, Keychain tokens
-  DB/            Postgres schema + access
+  MailWatch/     Background mail watcher (Gmail history → banners)
+  MailWatchAgent/ LaunchAgent entry point
+  DB/            Postgres schema, local server bootstrap, access
   Features/      sidebar, inbox, thread, composer, settings
   Gmail/         Gmail + People API, sync, send, MIME
   Models/        conversations, messages, people
   Store/         in-memory store + sample fixtures
-Resources/       Info.plist, dock icons
-scripts/         run.sh, ensure-postgres.sh
+Resources/       Info.plist, dock icons, LaunchAgent plist
+scripts/         install.sh, update.sh, run.sh, ensure-postgres.sh, build-release.sh
 project.yml      XcodeGen project (source of truth)
 ```
 
@@ -129,7 +147,16 @@ project.yml      XcodeGen project (source of truth)
 `brew install postgresql@18`
 
 **`Could not connect to Postgres`**  
-`./scripts/ensure-postgres.sh` — check `~/Library/Application Support/z8l/postgres/server.log`. If another Postgres is already bound to port 5432, z8l will use that instance and just `createdb z8l`.
+The app starts Postgres on launch. Check `~/Library/Application Support/z8l/postgres/server.log`, or run `./scripts/ensure-postgres.sh`. If another Postgres is already bound to port 5432, z8l will use that instance and just `createdb z8l`.
+
+**macOS won’t open `/Applications/z8l.app`**  
+The build is ad-hoc signed. Right-click the app → **Open** the first time, or run `./scripts/install.sh` again.
+
+**Applications copy is stale after I edited code**  
+`./scripts/update.sh` — `run.sh` only launches the Debug build in `build/`, not the Applications copy.
+
+**No banners after quit**  
+Turn on Desktop notifications in z8l Settings and allow the background item in System Settings → General → Login Items. Rebuild/reinstall so `z8l-mailwatch` is inside the app bundle. The watcher skips polling while the main app is already running.
 
 **Sign-in says Google OAuth is not configured**  
 `Config/Google.xcconfig` is missing, still has `YOUR_CLIENT_ID`, or you have not rebuilt since editing it.
@@ -147,7 +174,7 @@ Run `xcodegen generate`. Files are not added to the Xcode project by dropping th
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `Z8L_PGDATA` | `~/Library/Application Support/z8l/postgres` | Postgres data directory (run script) |
+| `Z8L_PGDATA` | `~/Library/Application Support/z8l/postgres` | Postgres data directory (app and scripts) |
 | `Z8L_PGDATABASE` | `z8l` | Database name |
 | `Z8L_PGUSER` | your macOS username | Role used by the app |
 | `Z8L_PGSOCKET` | `/tmp/.s.PGSQL.5432` | Unix socket |

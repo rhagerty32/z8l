@@ -143,6 +143,11 @@ struct SettingsView: View {
         Section {
             Toggle("Desktop notifications", isOn: $preferences.desktopNotificationsEnabled)
             Toggle("Unread count on Dock", isOn: $preferences.dockUnreadBadge)
+            if preferences.desktopNotificationsEnabled {
+                Button("Send test notification") {
+                    Task { await MailNotifications.shared.postTest() }
+                }
+            }
             if preferences.desktopNotificationsEnabled, notificationAuth == .denied {
                 Text("Notifications are off in System Settings.")
                     .foregroundStyle(.secondary)
@@ -155,7 +160,7 @@ struct SettingsView: View {
         } header: {
             Text("Notifications")
         } footer: {
-            Text("Banners fire when new mail arrives while z8l is in the background. Your own sends and the frontmost window are skipped.")
+            Text(MailWatchService.statusText + " Your own sends are skipped. Use Send test notification to verify banners.")
         }
         Section {
             if preferences.mutedThreadIDs.isEmpty {

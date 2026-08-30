@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type SendMailPayload } from "./desktopApi";
-import { getAppPrefs } from "./appPrefs";
+import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
+import { conversationTitle, snippet } from "./format";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
 import type {
   Account,
@@ -17,11 +18,15 @@ import type {
   Person,
 } from "./types";
 import {
+  gmailLabelCatalogsEqual,
   loadConversationLabels,
   loadGmailLabels,
   loadLabelHotkeys,
+  mergeRemoteUserLabels,
   newLocalLabelID,
   overlayConversationLabels,
+  remapLabelIDs,
+  remapStoredConversationLabels,
   saveConversationLabels,
   saveGmailLabels,
   saveLabelHotkeys,
@@ -41,7 +46,29 @@ import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssoci
 import { editorPlainText } from "./editorSettings";
 import { looksLikeHtml } from "./emailHtml";
 import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
-import { isWaitingConversation, type WaitingContext } from "./waiting";
+import {
+  clearWaitingDismiss,
+  dismissWaiting,
+  isWaitingConversation,
+  subscribeWaitingDismiss,
+  waitingStatus,
+  type WaitingContext,
+  type WaitingStatus,
+} from "./waiting";
+import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
+import {
+  clearSnoozeUntil,
+  dismissSnoozeUnread,
+  getResurfacedAt,
+  getSnoozedUntil,
+  holdsResurfaceUnread,
+  isSnoozed,
+  listActiveSnoozes,
+  setSnoozeUntil,
+  startSnoozeWatch,
+  subscribeSnoozes,
+  takeDueSnoozes,
+} from "./snooze";
 
 export type SettingsSection =
   | "general"
@@ -83,6 +110,7 @@ export type AppState = {
   draftReplyHelp: string;
   gmailLabels: GmailLabel[];
   labelHotkeys: Record<string, ShortcutBinding>;
+  queuedSendIDs: string[];
 };
 
 const emptyCompose: ComposeDraft = {
@@ -101,7 +129,7 @@ let state: AppState = {
   people: {},
   conversations: [],
   messages: {},
-  nav: { kind: "tab", tab: "primary" },
+  nav: defaultInboxNav(getAppPrefs().inboxSortMode),
   selectedID: null,
   search: "",
   composing: false,
@@ -126,10 +154,67 @@ let state: AppState = {
   draftReplyHelp: "Draft a reply with Apple Intelligence",
   gmailLabels: loadGmailLabels(),
   labelHotkeys: loadLabelHotkeys(),
+  queuedSendIDs: [],
 };
 
 const listeners = new Set<() => void>();
 const pendingSends = new Map<string, { kind: "reply" | "new"; messageID: string }>();
+const queuedSends = new Map<string, QueuedSend>();
+const SEND_UNDO_MS = 5000;
+
+type QueuedSend = {
+  messageID: string;
+  conversationID: string;
+  createdConversation: boolean;
+  timer: ReturnType<typeof setTimeout>;
+  flush: () => void;
+  restore: () => void;
+};
+
+function syncQueuedSendIDs() {
+  const queuedSendIDs = [...queuedSends.keys()];
+  if (
+    queuedSendIDs.length === state.queuedSendIDs.length &&
+    queuedSendIDs.every((id, index) => id === state.queuedSendIDs[index])
+  ) {
+    return;
+  }
+  set({ queuedSendIDs });
+}
+
+function enqueueSend(job: Omit<QueuedSend, "timer">) {
+  const timer = setTimeout(() => {
+    const current = queuedSends.get(job.messageID);
+    if (!current) return;
+    queuedSends.delete(job.messageID);
+    syncQueuedSendIDs();
+    current.flush();
+  }, SEND_UNDO_MS);
+  queuedSends.set(job.messageID, { ...job, timer });
+  syncQueuedSendIDs();
+}
+
+function dropQueuedMessage(conversationID: string, messageID: string, createdConversation: boolean) {
+  if (createdConversation) {
+    const messages = { ...state.messages };
+    delete messages[conversationID];
+    set({
+      conversations: state.conversations.filter((item) => item.id !== conversationID),
+      messages,
+      selectedID: state.selectedID === conversationID ? null : state.selectedID,
+    });
+    persistConversationLabels(conversationID, []);
+    return;
+  }
+  const remaining = (state.messages[conversationID] ?? []).filter((item) => item.id !== messageID);
+  const last = remaining.at(-1);
+  set({
+    messages: { ...state.messages, [conversationID]: remaining },
+    conversations: state.conversations.map((c) =>
+      c.id === conversationID && last ? { ...c, lastMessageAt: last.sentAt } : c,
+    ),
+  });
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -205,35 +290,67 @@ function waitingCtx(s: AppState): WaitingContext {
   };
 }
 
+function conversationSortTime(c: Conversation): number {
+  const at = new Date(c.lastMessageAt).getTime();
+  const bump = getResurfacedAt(c.id);
+  if (!bump) return at;
+  return Math.max(at, new Date(bump).getTime());
+}
+
 export function listedConversations(s: AppState = state): Conversation[] {
   const matches = s.conversations.filter((c) => inNav(c, s.nav, s));
+  const snoozedNav = s.nav.kind === "snoozed";
   return matches.sort((a, b) => {
-    if (Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
-    return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+    if (!snoozedNav && Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
+    if (snoozedNav) {
+      return (getSnoozedUntil(a.id) ?? "").localeCompare(getSnoozedUntil(b.id) ?? "");
+    }
+    return conversationSortTime(b) - conversationSortTime(a);
   });
 }
 
 export function navForConversation(c: Conversation): Nav {
-  const foldSent = !getAppPrefs().legacySentMailbox;
-  if (c.mailbox === "inbox") return { kind: "tab", tab: c.inboxTab ?? "primary" };
-  if (c.mailbox === "sent" && foldSent) return { kind: "tab", tab: "primary" };
+  if (isSnoozed(c.id)) return { kind: "snoozed" };
+  const prefs = getAppPrefs();
+  const foldSent = !prefs.legacySentMailbox;
+  if (c.mailbox === "inbox") {
+    if (prefs.inboxSortMode === "z8l") {
+      return { kind: "z8l", bucket: z8lBucketFor(c, state.messages[c.id] ?? []) };
+    }
+    return { kind: "tab", tab: c.inboxTab ?? "primary" };
+  }
+  if (c.mailbox === "sent" && foldSent) return defaultInboxNav(prefs.inboxSortMode);
   return { kind: "mailbox", mailbox: c.mailbox };
 }
 
 function inNav(c: Conversation, nav: Nav, s: AppState): boolean {
-  const foldSent = !getAppPrefs().legacySentMailbox;
-  if (nav.kind === "unread") {
+  const prefs = getAppPrefs();
+  const foldSent = !prefs.legacySentMailbox;
+  const resolved = resolveNav(nav, prefs.inboxSortMode);
+  if (resolved.kind === "snoozed") return isSnoozed(c.id);
+  if (isSnoozed(c.id)) return false;
+  if (resolved.kind === "unread") {
     if (!c.unread) return false;
-    if (c.mailbox === "inbox") return true;
+    if (c.mailbox === "inbox") {
+      if (prefs.inboxSortMode === "z8l") return z8lBucketFor(c, s.messages[c.id] ?? []) === "imbox";
+      return true;
+    }
     return foldSent && c.mailbox === "sent";
   }
-  if (nav.kind === "waiting") return isWaitingConversation(c, waitingCtx(s));
-  if (nav.kind === "tab") {
-    if (foldSent && nav.tab === "primary" && c.mailbox === "sent") return true;
-    return c.mailbox === "inbox" && c.inboxTab === nav.tab;
+  if (resolved.kind === "waiting") {
+    if (!getAppPrefs().waitingEnabled) return false;
+    return isWaitingConversation(c, waitingCtx(s));
   }
-  if (nav.kind === "label") return (c.userLabelIDs ?? []).includes(nav.id);
-  return c.mailbox === nav.mailbox;
+  if (resolved.kind === "z8l") {
+    if (foldSent && resolved.bucket === "imbox" && c.mailbox === "sent") return true;
+    return c.mailbox === "inbox" && z8lBucketFor(c, s.messages[c.id] ?? []) === resolved.bucket;
+  }
+  if (resolved.kind === "tab") {
+    if (foldSent && resolved.tab === "primary" && c.mailbox === "sent") return true;
+    return c.mailbox === "inbox" && c.inboxTab === resolved.tab;
+  }
+  if (resolved.kind === "label") return (c.userLabelIDs ?? []).includes(resolved.id);
+  return c.mailbox === resolved.mailbox;
 }
 
 export function unreadCount(s: AppState, nav: Nav): number {
@@ -241,14 +358,28 @@ export function unreadCount(s: AppState, nav: Nav): number {
 }
 
 export function waitingCount(s: AppState): number {
+  if (!getAppPrefs().waitingEnabled) return 0;
   const ctx = waitingCtx(s);
-  return s.conversations.filter((c) => isWaitingConversation(c, ctx)).length;
+  return s.conversations.filter((c) => !isSnoozed(c.id) && isWaitingConversation(c, ctx)).length;
+}
+
+export function conversationWaitingStatus(c: Conversation, s: AppState = state): WaitingStatus | null {
+  if (!getAppPrefs().waitingEnabled) return null;
+  return waitingStatus(c, waitingCtx(s));
+}
+
+function overlaySnoozeUnread(conversations: Conversation[]): Conversation[] {
+  return conversations.map((c) => (holdsResurfaceUnread(c.id) && !c.unread ? { ...c, unread: true } : c));
 }
 
 export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = state.gmailLabels): GmailLabel[] {
-  return (conversation.userLabelIDs ?? []).map(
-    (id) => labels.find((label) => label.id === id) ?? { id, name: id, type: "user" },
-  );
+  return (conversation.userLabelIDs ?? []).map((id) => {
+    const byID = labels.find((label) => label.id === id);
+    if (byID) return byID;
+    const needle = id.toLowerCase();
+    const byName = labels.find((label) => label.name.toLowerCase() === needle);
+    return byName ?? { id, name: id, type: "user" };
+  });
 }
 
 function withLockedNames(people: Record<string, Person>): Record<string, Person> {
@@ -298,8 +429,10 @@ function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" |
   return {
     account: personal,
     people: withLockedNames(enrichPeopleFromMessages(peopleMap(), seed.messages)),
-    conversations: overlayConversationLabels(
-      seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
+    conversations: overlaySnoozeUnread(
+      overlayConversationLabels(
+        seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
+      ),
     ),
     messages: seed.messages,
     selectedID,
@@ -331,7 +464,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       set({
         ...flags,
         ...dummyMailbox(),
-        nav: { kind: "tab", tab: "primary" },
+        nav: defaultInboxNav(getAppPrefs().inboxSortMode),
         search: "",
         composing: false,
         compose: emptyCompose,
@@ -346,15 +479,25 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   const selectedID = boot.focusConversationID && mail.conversations.some((c) => c.id === boot.focusConversationID)
     ? boot.focusConversationID
     : resetSelection
-      ? pickSelected(mail.conversations, { kind: "tab", tab: "primary" }, null)
+      ? pickSelected(mail.conversations, defaultInboxNav(getAppPrefs().inboxSortMode), null)
       : pickSelected(mail.conversations, state.nav, state.selectedID);
+  const remoteLabels = applyRemoteGmailLabels(boot.gmailLabels);
+  const conversations = overlaySnoozeUnread(
+    overlayConversationLabels(
+      mail.conversations.map((conversation) => ({
+        ...conversation,
+        userLabelIDs: remapLabelIDs(conversation.userLabelIDs, remoteLabels.renamedIDs),
+      })),
+    ),
+  );
   set({
     ...flags,
     account: boot.account,
     people: withLockedNames(enrichPeopleFromMessages(boot.people, mail.messages)),
-    conversations: overlayConversationLabels(mail.conversations),
+    conversations,
     messages: mail.messages,
     selectedID,
+    gmailLabels: remoteLabels.labels,
   });
   ingestMailSnapshot({
     dataMode: boot.dataMode,
@@ -363,12 +506,81 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     conversations: state.conversations,
     messages: state.messages,
   });
+  applyDueSnoozes();
+}
+
+function applyRemoteGmailLabels(remote?: GmailLabel[]): {
+  labels: GmailLabel[];
+  renamedIDs: Record<string, string>;
+} {
+  if (!remote?.length) return { labels: state.gmailLabels, renamedIDs: {} };
+  const merged = mergeRemoteUserLabels(state.gmailLabels, remote);
+  if (gmailLabelCatalogsEqual(state.gmailLabels, merged.labels)) {
+    return { labels: state.gmailLabels, renamedIDs: merged.renamedIDs };
+  }
+  saveGmailLabels(merged.labels);
+  remapStoredConversationLabels(merged.renamedIDs);
+  return merged;
+}
+
+function applyDueSnoozes() {
+  const ids = takeDueSnoozes();
+  if (ids.length) actions().resurfaceSnoozed(ids);
+}
+
+function snoozeNotificationCopy(id: string): { title: string; body: string } {
+  const conversation = state.conversations.find((item) => item.id === id);
+  const self = new Set(state.account ? [state.account.email.toLowerCase()] : []);
+  const title = conversation ? conversationTitle(conversation, state.people, self) : "Remind me later";
+  const preview = snippet(state.messages[id] ?? []).slice(0, 140);
+  return { title, body: preview || "This conversation is ready for you." };
+}
+
+function pushSnoozeNotification(id: string) {
+  const api = desktopAPI();
+  if (!api?.scheduleSnoozeNotification) return;
+  if (!getAppPrefs().desktopNotificationsEnabled) {
+    void api.cancelSnoozeNotification?.(id);
+    return;
+  }
+  const until = getSnoozedUntil(id);
+  if (!until || new Date(until).getTime() <= Date.now()) {
+    void api.cancelSnoozeNotification?.(id);
+    return;
+  }
+  const { title, body } = snoozeNotificationCopy(id);
+  void api.scheduleSnoozeNotification({
+    conversationID: id,
+    fireAt: until,
+    title,
+    subtitle: "Remind me later",
+    body,
+  });
+}
+
+function syncAllSnoozeNotifications() {
+  const api = desktopAPI();
+  if (!api?.scheduleSnoozeNotification) return;
+  if (!getAppPrefs().desktopNotificationsEnabled) {
+    void api.cancelAllSnoozeNotifications?.();
+    return;
+  }
+  for (const { id } of listActiveSnoozes()) pushSnoozeNotification(id);
+}
+
+function startSnoozeClock() {
+  startSnoozeWatch((ids) => {
+    actions().resurfaceSnoozed(ids);
+  });
 }
 
 export async function boot() {
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
     set({ electron: false, dataMode: "dummy", ...dummyMailbox() });
+    applyDueSnoozes();
+    startSnoozeClock();
+    syncAllSnoozeNotifications();
     return;
   }
   api.onSnapshot((next) => applySnapshot(next));
@@ -389,7 +601,17 @@ export async function boot() {
       ...dummyMailbox(),
       authError: error instanceof Error ? error.message : String(error),
     });
+    applyDueSnoozes();
   }
+  startSnoozeClock();
+  syncAllSnoozeNotifications();
+  let notifyPref = getAppPrefs().desktopNotificationsEnabled;
+  subscribeAppPrefs(() => {
+    const on = getAppPrefs().desktopNotificationsEnabled;
+    if (on === notifyPref) return;
+    notifyPref = on;
+    syncAllSnoozeNotifications();
+  });
 }
 
 export function actions() {
@@ -468,11 +690,15 @@ export function actions() {
     },
 
     selectNav(nav: Nav) {
+      if (nav.kind === "waiting" && !getAppPrefs().waitingEnabled) {
+        nav = defaultInboxNav(getAppPrefs().inboxSortMode);
+      }
       const next = { ...state, nav, composing: false, settingsOpen: false };
       const listed = listedConversations(next);
       const selectedID = listed.some((c) => c.id === state.selectedID)
         ? state.selectedID
         : (listed[0]?.id ?? null);
+      if (selectedID) dismissSnoozeUnread(selectedID);
       set({
         nav,
         composing: false,
@@ -488,6 +714,7 @@ export function actions() {
     },
 
     selectConversation(id: string) {
+      dismissSnoozeUnread(id);
       const from = state.conversations.find((c) => c.id === state.selectedID);
       const to = state.conversations.find((c) => c.id === id);
       runWithForkTransition(from, to, () => {
@@ -595,61 +822,65 @@ export function actions() {
         to: uniqueMailAddresses([...toEmails, ...ccEmails]),
         associations: takeHubSpotAssociations(conversationID),
       };
-      if (state.dataMode !== "real") {
-        logHubSpotSend(hubSpot);
-        return;
-      }
-      const parent = conversation.forkParentID
-        ? state.conversations.find((c) => c.id === conversation.forkParentID)
-        : undefined;
-      fireGmailSend(
-        {
-          kind: "reply",
-          optimisticConversationID: conversationID,
-          optimisticMessage: slimOutgoingMessage(message),
-          to: toEmails,
-          cc: ccEmails,
-          bcc: bccEmails,
-          subject: conversation.subject,
-          text: editorPlainText(signed),
-          html: looksLikeHtml(signed) ? signed : undefined,
-          threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
-          inReplyTo: threading.inReplyTo,
-          references: threading.references,
-          attachments: outgoingAttachments(attachments),
+      const restoreReply = () => {
+        if (hubSpot.associations.length) {
+          setHubSpotAssociations(conversationID, hubSpot.associations);
+        }
+        dropQueuedMessage(conversationID, message.id, false);
+        set((prev) => ({
+          ...prev,
+          draftByThread: { ...prev.draftByThread, [conversationID]: html },
+          draftAttachmentsByThread: attachments.length
+            ? { ...prev.draftAttachmentsByThread, [conversationID]: attachments }
+            : prev.draftAttachmentsByThread,
+          pendingLabelsByThread: pendingLabels.length
+            ? { ...prev.pendingLabelsByThread, [conversationID]: pendingLabels }
+            : prev.pendingLabelsByThread,
+          replyToEmailsByThread: toEmails.length
+            ? { ...prev.replyToEmailsByThread, [conversationID]: toEmails }
+            : prev.replyToEmailsByThread,
+          replyCcByThread: ccEmails.length
+            ? { ...prev.replyCcByThread, [conversationID]: ccEmails }
+            : prev.replyCcByThread,
+          replyBccByThread: composerBcc.length
+            ? { ...prev.replyBccByThread, [conversationID]: composerBcc }
+            : prev.replyBccByThread,
+        }));
+      };
+      enqueueSend({
+        messageID: message.id,
+        conversationID,
+        createdConversation: false,
+        restore: restoreReply,
+        flush: () => {
+          if (getState().dataMode !== "real") {
+            logHubSpotSend(hubSpot);
+            return;
+          }
+          const parent = getState().conversations.find((c) => c.id === conversation.forkParentID);
+          fireGmailSend(
+            {
+              kind: "reply",
+              optimisticConversationID: conversationID,
+              optimisticMessage: slimOutgoingMessage(message),
+              to: toEmails,
+              cc: ccEmails,
+              bcc: bccEmails,
+              subject: conversation.subject,
+              text: editorPlainText(signed),
+              html: looksLikeHtml(signed) ? signed : undefined,
+              threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+              inReplyTo: threading.inReplyTo,
+              references: threading.references,
+              attachments: outgoingAttachments(attachments),
+            },
+            {
+              onSuccess: () => logHubSpotSend(hubSpot),
+              onFail: restoreReply,
+            },
+          );
         },
-        {
-          onSuccess: () => logHubSpotSend(hubSpot),
-          onFail: () => {
-            if (hubSpot.associations.length) {
-              setHubSpotAssociations(conversationID, hubSpot.associations);
-            }
-            set((prev) => ({
-              ...prev,
-              messages: {
-                ...prev.messages,
-                [conversationID]: (prev.messages[conversationID] ?? []).filter((item) => item.id !== message.id),
-              },
-              draftByThread: { ...prev.draftByThread, [conversationID]: html },
-              draftAttachmentsByThread: attachments.length
-                ? { ...prev.draftAttachmentsByThread, [conversationID]: attachments }
-                : prev.draftAttachmentsByThread,
-              pendingLabelsByThread: pendingLabels.length
-                ? { ...prev.pendingLabelsByThread, [conversationID]: pendingLabels }
-                : prev.pendingLabelsByThread,
-              replyToEmailsByThread: toEmails.length
-                ? { ...prev.replyToEmailsByThread, [conversationID]: toEmails }
-                : prev.replyToEmailsByThread,
-              replyCcByThread: ccEmails.length
-                ? { ...prev.replyCcByThread, [conversationID]: ccEmails }
-                : prev.replyCcByThread,
-              replyBccByThread: composerBcc.length
-                ? { ...prev.replyBccByThread, [conversationID]: composerBcc }
-                : prev.replyBccByThread,
-            }));
-          },
-        },
-      );
+      });
     },
 
     setDraftAttachments(threadID: string, files: Attachment[]) {
@@ -784,56 +1015,59 @@ export function actions() {
         composing: false,
         compose: emptyCompose,
         selectedID: id,
-        nav: { kind: "tab", tab: "primary" },
+        nav: defaultInboxNav(getAppPrefs().inboxSortMode),
       });
-      if (state.dataMode !== "real") {
-        logHubSpotSend(hubSpot);
-        return;
-      }
-      fireGmailSend(
-        {
-          kind: "new",
-          optimisticConversationID: id,
-          optimisticMessage: slimOutgoingMessage(message),
-          conversation,
-          people: Object.values(peoplePatch),
-          to: toList,
-          cc,
-          bcc: bccEmails,
-          subject: conversation.subject,
-          text: editorPlainText(signed),
-          html: looksLikeHtml(signed) ? signed : undefined,
-          attachments: outgoingAttachments(attachments),
-        },
-        {
-          onSuccess: (conversationID) => {
-            if (conversationID !== id) {
-              persistConversationLabels(conversationID, userLabelIDs);
-              persistConversationLabels(id, []);
-            }
+      const restoreNew = () => {
+        persistConversationLabels(id, []);
+        if (hubSpot.associations.length) {
+          setHubSpotAssociations("new", hubSpot.associations);
+        }
+        dropQueuedMessage(id, message.id, true);
+        set((prev) => ({
+          ...prev,
+          composing: true,
+          compose: composeSnapshot,
+          selectedID: null,
+        }));
+      };
+      enqueueSend({
+        messageID: message.id,
+        conversationID: id,
+        createdConversation: true,
+        restore: restoreNew,
+        flush: () => {
+          if (getState().dataMode !== "real") {
             logHubSpotSend(hubSpot);
-          },
-          onFail: () => {
-            persistConversationLabels(id, []);
-            if (hubSpot.associations.length) {
-              setHubSpotAssociations("new", hubSpot.associations);
-            }
-            set((prev) => {
-              const conversations = prev.conversations.filter((item) => item.id !== id);
-              const messages = { ...prev.messages };
-              delete messages[id];
-              return {
-                ...prev,
-                conversations,
-                messages,
-                composing: true,
-                compose: composeSnapshot,
-                selectedID: null,
-              };
-            });
-          },
+            return;
+          }
+          fireGmailSend(
+            {
+              kind: "new",
+              optimisticConversationID: id,
+              optimisticMessage: slimOutgoingMessage(message),
+              conversation,
+              people: Object.values(peoplePatch),
+              to: toList,
+              cc,
+              bcc: bccEmails,
+              subject: conversation.subject,
+              text: editorPlainText(signed),
+              html: looksLikeHtml(signed) ? signed : undefined,
+              attachments: outgoingAttachments(attachments),
+            },
+            {
+              onSuccess: (conversationID) => {
+                if (conversationID !== id) {
+                  persistConversationLabels(conversationID, userLabelIDs);
+                  persistConversationLabels(id, []);
+                }
+                logHubSpotSend(hubSpot);
+              },
+              onFail: restoreNew,
+            },
+          );
         },
-      );
+      });
     },
 
     archive(id: string) {
@@ -867,6 +1101,7 @@ export function actions() {
     trash(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
+      clearSnoozeUntil(id);
       if (state.dataMode === "real") {
         void desktopAPI()?.trash(id);
         return;
@@ -940,7 +1175,20 @@ export function actions() {
       }
     },
 
+    unsend(messageID: string) {
+      const job = queuedSends.get(messageID);
+      if (!job) return;
+      clearTimeout(job.timer);
+      queuedSends.delete(messageID);
+      syncQueuedSendIDs();
+      job.restore();
+    },
+
     deleteMessage(message: Message) {
+      if (queuedSends.has(message.id)) {
+        actions().unsend(message.id);
+        return;
+      }
       const threadID = message.conversationID;
       const remaining = (state.messages[threadID] ?? []).filter((item) => item.id !== message.id);
       if (remaining.length === 0) {
@@ -962,6 +1210,65 @@ export function actions() {
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: true } : c)),
       });
       if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
+    },
+
+    markRead(id: string) {
+      dismissSnoozeUnread(id);
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+      });
+      if (state.dataMode === "real") void desktopAPI()?.markRead(id);
+    },
+
+    snooze(id: string, until: Date) {
+      if (until.getTime() <= Date.now()) return;
+      setSnoozeUntil(id, until);
+      pushSnoozeNotification(id);
+      if (state.selectedID !== id) return;
+      const listed = listedConversations();
+      set({ selectedID: listed[0]?.id ?? null, composing: false });
+    },
+
+    unsnooze(id: string) {
+      if (!isSnoozed(id)) return;
+      clearSnoozeUntil(id);
+      void desktopAPI()?.cancelSnoozeNotification?.(id);
+      if (state.selectedID !== id) return;
+      const listed = listedConversations();
+      if (listed.some((c) => c.id === id)) return;
+      set({ selectedID: listed[0]?.id ?? null, composing: false });
+    },
+
+    toggleWaitingDismiss(id: string) {
+      if (!getAppPrefs().waitingEnabled) return;
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const status = waitingStatus(conversation, waitingCtx(state));
+      if (!status) return;
+      if (status === "dismissed") {
+        clearWaitingDismiss(id);
+        return;
+      }
+      const last = state.messages[id]?.at(-1);
+      dismissWaiting(id, last?.sentAt);
+      if (state.nav.kind !== "waiting" || state.selectedID !== id) return;
+      const listed = listedConversations();
+      set({ selectedID: listed[0]?.id ?? null, composing: false });
+    },
+
+    resurfaceSnoozed(ids: string[]) {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const conversations = state.conversations.map((c) => (idSet.has(c.id) ? { ...c, unread: true } : c));
+      const listed = listedConversations({ ...state, conversations });
+      const selectedID =
+        state.nav.kind === "snoozed" && state.selectedID && idSet.has(state.selectedID)
+          ? (listed[0]?.id ?? null)
+          : state.selectedID;
+      set({ conversations, selectedID });
+      if (state.dataMode === "real") {
+        for (const id of ids) void desktopAPI()?.markUnread(id);
+      }
     },
 
     forkBranch(run: BranchRun, parentID: string) {
@@ -1110,7 +1417,7 @@ export function actions() {
       const { [id]: _removed, ...labelHotkeys } = state.labelHotkeys;
       saveLabelHotkeys(labelHotkeys);
       const nav =
-        state.nav.kind === "label" && state.nav.id === id ? ({ kind: "tab", tab: "primary" } as Nav) : state.nav;
+        state.nav.kind === "label" && state.nav.id === id ? defaultInboxNav(getAppPrefs().inboxSortMode) : state.nav;
       set({
         gmailLabels,
         labelHotkeys,
@@ -1279,12 +1586,25 @@ function overlayPendingSends(boot: Bootstrap): {
   conversations: Conversation[];
   messages: Record<string, Message[]>;
 } {
-  if (pendingSends.size === 0 || boot.focusConversationID) {
+  const localOutgoing: { conversationID: string; kind: "reply" | "new"; messageID: string }[] = [
+    ...[...pendingSends.entries()].map(([conversationID, pending]) => ({
+      conversationID,
+      kind: pending.kind,
+      messageID: pending.messageID,
+    })),
+    ...[...queuedSends.values()].map((job) => ({
+      conversationID: job.conversationID,
+      kind: job.createdConversation ? ("new" as const) : ("reply" as const),
+      messageID: job.messageID,
+    })),
+  ];
+  if (localOutgoing.length === 0 || boot.focusConversationID) {
     return { conversations: boot.conversations, messages: boot.messages };
   }
   let conversations = boot.conversations;
   const messages = { ...boot.messages };
-  for (const [id, pending] of pendingSends) {
+  for (const pending of localOutgoing) {
+    const id = pending.conversationID;
     const localConversation = state.conversations.find((item) => item.id === id);
     const localMessages = state.messages[id];
     if (!localConversation || !localMessages) continue;
@@ -1411,3 +1731,10 @@ export const FOLDERS: { id: "drafts" | "spam" | "trash" | "archive"; label: stri
   { id: "spam", label: "Spam" },
   { id: "trash", label: "Trash" },
 ];
+
+subscribeSnoozes(() => emit());
+subscribeWaitingDismiss(() => emit());
+subscribeAppPrefs(() => {
+  if (getAppPrefs().waitingEnabled || state.nav.kind !== "waiting") return;
+  actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode));
+});

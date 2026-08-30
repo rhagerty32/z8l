@@ -1,0 +1,244 @@
+import Foundation
+import UserNotifications
+
+private let prefix = "z8l.snooze."
+private let lock = NSLock()
+private var previousDelegate: UNUserNotificationCenterDelegate?
+private var activationPath = ""
+private let proxy = SnoozeNotifyProxy()
+private var delegateInstalled = false
+
+private func cString(_ ptr: UnsafePointer<CChar>?) -> String {
+  guard let ptr else { return "" }
+  return String(cString: ptr)
+}
+
+private func writeCString(_ text: String, to out: UnsafeMutablePointer<CChar>?, length: Int32) -> Int32 {
+  guard let out, length > 1 else { return -1 }
+  var chars = Array(text.utf8CString)
+  if chars.count > Int(length) { return -1 }
+  out.update(from: &chars, count: chars.count)
+  return Int32(chars.count - 1)
+}
+
+private func requestID(for conversationID: String) -> String {
+  "\(prefix)\(conversationID)"
+}
+
+private func conversationID(from requestID: String, userInfo: [AnyHashable: Any]) -> String? {
+  if let id = userInfo["conversationID"] as? String, !id.isEmpty { return id }
+  guard requestID.hasPrefix(prefix) else { return nil }
+  let id = String(requestID.dropFirst(prefix.count))
+  return id.isEmpty ? nil : id
+}
+
+private func writeActivation(_ conversationID: String) {
+  let path = lock.withLock { activationPath }
+  guard !path.isEmpty else { return }
+  try? conversationID.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
+}
+
+private func onMain(_ work: () -> Void) {
+  if Thread.isMainThread {
+    work()
+  } else {
+    DispatchQueue.main.sync(execute: work)
+  }
+}
+
+final class SnoozeNotifyProxy: NSObject, UNUserNotificationCenterDelegate {
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if notification.request.identifier.hasPrefix(prefix) {
+      completionHandler([.banner, .list, .sound])
+      return
+    }
+    let previous = lock.withLock { previousDelegate }
+    if let previous {
+      previous.userNotificationCenter?(center, willPresent: notification, withCompletionHandler: completionHandler)
+    } else {
+      completionHandler([.banner, .list, .sound])
+    }
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    if let id = conversationID(
+      from: response.notification.request.identifier,
+      userInfo: response.notification.request.content.userInfo
+    ) {
+      writeActivation(id)
+    }
+    let previous = lock.withLock { previousDelegate }
+    if let previous {
+      previous.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler)
+    } else {
+      completionHandler()
+    }
+  }
+}
+
+private func authorizeAndRun(_ work: @escaping (UNUserNotificationCenter) -> Void) {
+  let center = UNUserNotificationCenter.current()
+  center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+    if !granted {
+      NSLog("[z8l-snooze] not authorized: %@", error?.localizedDescription ?? "denied")
+    }
+    work(center)
+  }
+}
+
+@_cdecl("z8l_set_activation_path")
+public func z8l_set_activation_path(_ path: UnsafePointer<CChar>?) -> Int32 {
+  let next = cString(path)
+  lock.lock()
+  activationPath = next
+  lock.unlock()
+  return next.isEmpty ? -1 : 0
+}
+
+@_cdecl("z8l_install_delegate")
+public func z8l_install_delegate() -> Int32 {
+  var result: Int32 = 0
+  onMain {
+    lock.lock()
+    if delegateInstalled {
+      lock.unlock()
+      result = 0
+      return
+    }
+    let center = UNUserNotificationCenter.current()
+    let current = center.delegate
+    if current !== proxy {
+      previousDelegate = current
+      center.delegate = proxy
+    }
+    delegateInstalled = true
+    lock.unlock()
+    result = 0
+  }
+  return result
+}
+
+@_cdecl("z8l_schedule_snooze")
+public func z8l_schedule_snooze(
+  _ conversationID: UnsafePointer<CChar>?,
+  _ title: UnsafePointer<CChar>?,
+  _ subtitle: UnsafePointer<CChar>?,
+  _ body: UnsafePointer<CChar>?,
+  _ fireAtUnix: Double
+) -> Int32 {
+  let id = cString(conversationID)
+  if id.isEmpty { return -1 }
+  let fireAt = Date(timeIntervalSince1970: fireAtUnix)
+  if fireAt.timeIntervalSinceNow < 0.5 { return -1 }
+  let contentTitle = cString(title)
+  let contentSubtitle = cString(subtitle)
+  let contentBody = cString(body)
+  DispatchQueue.global(qos: .userInitiated).async {
+    authorizeAndRun { center in
+      let content = UNMutableNotificationContent()
+      content.title = contentTitle.isEmpty ? "Remind me later" : contentTitle
+      if !contentSubtitle.isEmpty { content.subtitle = contentSubtitle }
+      content.body = contentBody.isEmpty ? "This conversation is ready for you." : contentBody
+      content.sound = .default
+      content.userInfo = ["conversationID": id, "kind": "snooze"]
+      content.threadIdentifier = id
+      var comps = Calendar.current.dateComponents(
+        [.year, .month, .day, .hour, .minute, .second],
+        from: fireAt
+      )
+      comps.calendar = Calendar.current
+      let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+      let request = UNNotificationRequest(
+        identifier: requestID(for: id),
+        content: content,
+        trigger: trigger
+      )
+      center.add(request) { error in
+        if let error {
+          NSLog("[z8l-snooze] add failed: %@", error.localizedDescription)
+        } else {
+          NSLog("[z8l-snooze] scheduled %@", id)
+        }
+      }
+    }
+  }
+  return 0
+}
+
+@_cdecl("z8l_cancel_snooze")
+public func z8l_cancel_snooze(_ conversationID: UnsafePointer<CChar>?) -> Int32 {
+  let id = cString(conversationID)
+  if id.isEmpty { return -1 }
+  let identifier = requestID(for: id)
+  DispatchQueue.global(qos: .userInitiated).async {
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [identifier])
+    center.removeDeliveredNotifications(withIdentifiers: [identifier])
+  }
+  return 0
+}
+
+@_cdecl("z8l_cancel_all_snoozes")
+public func z8l_cancel_all_snoozes() -> Int32 {
+  DispatchQueue.global(qos: .userInitiated).async {
+    let center = UNUserNotificationCenter.current()
+    center.getPendingNotificationRequests { requests in
+      let ids = requests.map(\.identifier).filter { $0.hasPrefix(prefix) }
+      if !ids.isEmpty {
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+      }
+    }
+    center.getDeliveredNotifications { notes in
+      let ids = notes.map(\.request.identifier).filter { $0.hasPrefix(prefix) }
+      if !ids.isEmpty {
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+      }
+    }
+  }
+  return 0
+}
+
+@_cdecl("z8l_take_activation")
+public func z8l_take_activation(_ out: UnsafeMutablePointer<CChar>?, _ length: Int32) -> Int32 {
+  let path = lock.withLock { activationPath }
+  guard !path.isEmpty else { return 0 }
+  let url = URL(fileURLWithPath: path)
+  guard let text = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
+  let id = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  try? FileManager.default.removeItem(at: url)
+  if id.isEmpty { return 0 }
+  return writeCString(id, to: out, length: length)
+}
+
+@_cdecl("z8l_recent_delivered")
+public func z8l_recent_delivered(
+  _ maxAgeSeconds: Double,
+  _ out: UnsafeMutablePointer<CChar>?,
+  _ length: Int32
+) -> Int32 {
+  let sem = DispatchSemaphore(value: 0)
+  var found = ""
+  let center = UNUserNotificationCenter.current()
+  center.getDeliveredNotifications { notes in
+    let cutoff = Date().addingTimeInterval(-max(maxAgeSeconds, 1))
+    let match = notes
+      .filter { $0.request.identifier.hasPrefix(prefix) && $0.date >= cutoff }
+      .sorted { $0.date > $1.date }
+      .first
+    if let match {
+      found = conversationID(from: match.request.identifier, userInfo: match.request.content.userInfo) ?? ""
+    }
+    sem.signal()
+  }
+  _ = sem.wait(timeout: .now() + 4)
+  if found.isEmpty { return 0 }
+  return writeCString(found, to: out, length: length)
+}

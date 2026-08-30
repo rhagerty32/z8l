@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { toggleInspector, useAppPrefs } from "../appPrefs";
 import { accountPerson, conversationTitle, personForEmail, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
-import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
-import type { Conversation, Person } from "../types";
+import { resolveNav, z8lBucketLabel } from "../inboxSort";
+import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
+import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
+import { SnoozePopover } from "./SnoozePopover";
+import { PanelResizeHandle } from "./PanelResizeHandle";
+import { WaitingDismissControl } from "./WaitingDismissControl";
 
 type Menu = { id: string; x: number; y: number };
 
@@ -17,7 +21,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const listed = listedConversations(state);
   const pinned = listed.filter((c) => c.pinnedAt);
   const rest = listed.filter((c) => !c.pinnedAt);
-  const title = listTitle(state);
+  const title = listTitle(state, prefs.inboxSortMode);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renamingID, setRenamingID] = useState<string | null>(null);
   const inspectorShortcut = formatShortcutLabel(getBinding("toggleInspector"));
@@ -25,6 +29,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
 
   return (
     <section className="list-pane">
+      <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
         <div className="list-header-leading">
           <div className="list-title">{title}</div>
@@ -58,7 +63,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
         {listed.length === 0 ? (
           <div className="empty">
             <strong>No conversations</strong>
-            <span>{emptyCopy(state)}</span>
+            <span>{emptyCopy(state, prefs.inboxSortMode)}</span>
             {state.dataMode === "real" && !state.google ? (
               <button className="ghost-chip empty-connect" type="button" onClick={() => actions().openSettings("accounts")}>
                 Open Accounts
@@ -188,6 +193,8 @@ function ConversationRow({
   const preview = snippet(state.messages[conversation.id] ?? []);
   const last = state.messages[conversation.id]?.at(-1);
   const outgoing = last ? last.from === state.account?.email : false;
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const snoozeBtnRef = useRef<HTMLButtonElement>(null);
 
   return (
     <div
@@ -195,7 +202,7 @@ function ConversationRow({
         "conv-row",
         selected ? "is-selected" : "",
         conversation.unread ? "is-unread" : "",
-        conversation.mailbox === "spam" || conversation.mailbox === "archive" ? "has-restore" : "",
+        snoozeOpen ? "is-actions-open" : "",
       ].join(" ")}
       role="button"
       tabIndex={0}
@@ -228,10 +235,108 @@ function ConversationRow({
         <span className="conv-dir" title={outgoing ? "You sent the last reply" : "Waiting for a response"}>
           {outgoing ? "↗" : "↙"}
         </span>
-        <ListRestoreActions conversation={conversation} />
+        <RowHoverActions
+          state={state}
+          conversation={conversation}
+          snoozeOpen={snoozeOpen}
+          snoozeBtnRef={snoozeBtnRef}
+          onToggleSnooze={() => setSnoozeOpen((open) => !open)}
+        />
       </div>
       <div className="conv-snippet">{preview}</div>
+      {snoozeOpen && snoozeBtnRef.current ? (
+        <SnoozePopover
+          conversationID={conversation.id}
+          anchor={snoozeBtnRef.current.getBoundingClientRect()}
+          onPick={(until) => {
+            actions().snooze(conversation.id, until);
+            setSnoozeOpen(false);
+          }}
+          onWake={() => {
+            actions().unsnooze(conversation.id);
+            setSnoozeOpen(false);
+          }}
+          onClose={() => setSnoozeOpen(false)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function RowHoverActions({
+  state,
+  conversation,
+  snoozeOpen,
+  snoozeBtnRef,
+  onToggleSnooze,
+}: {
+  state: AppState;
+  conversation: Conversation;
+  snoozeOpen: boolean;
+  snoozeBtnRef: RefObject<HTMLButtonElement | null>;
+  onToggleSnooze: () => void;
+}) {
+  const archiveHint = formatShortcutLabel(getBinding("archive"));
+  const unreadHint = formatShortcutLabel(getBinding("markUnread"));
+  const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
+  const archived = conversation.mailbox === "archive";
+  const unread = conversation.unread;
+  const waiting = conversationWaitingStatus(conversation, state);
+  const archiveLabel = archived ? "Unarchive" : "Archive";
+  const readLabel = unread ? "Mark as read" : "Mark as unread";
+
+  return (
+    <span className="conv-hover-actions" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      {waiting ? (
+        <WaitingDismissControl
+          status={waiting}
+          compact
+          onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+        />
+      ) : null}
+      {canArchive || archived ? (
+        <button
+          className="icon-btn conv-hover-btn"
+          type="button"
+          title={archiveHint ? `${archiveLabel} (${archiveHint})` : archiveLabel}
+          aria-label={archiveLabel}
+          onClick={() => {
+            if (archived) actions().unarchive(conversation.id);
+            else actions().archive(conversation.id);
+          }}
+        >
+          <Icon name="archive" size={15} />
+        </button>
+      ) : null}
+      <button
+        className="icon-btn conv-hover-btn"
+        type="button"
+        title={unreadHint ? `${readLabel} (${unreadHint})` : readLabel}
+        aria-label={readLabel}
+        onClick={() => {
+          if (unread) actions().markRead(conversation.id);
+          else actions().markUnread(conversation.id);
+        }}
+      >
+        <Icon name={unread ? "mailOpen" : "unread"} size={15} />
+      </button>
+      {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
+        <button
+          ref={snoozeBtnRef}
+          className={snoozeOpen ? "icon-btn conv-hover-btn is-on" : "icon-btn conv-hover-btn"}
+          type="button"
+          title="Remind me later"
+          aria-label="Remind me later"
+          aria-haspopup="dialog"
+          aria-expanded={snoozeOpen}
+          data-z8l-snooze=""
+          onClick={onToggleSnooze}
+        >
+          <Icon name="snooze" size={15} />
+        </button>
+      ) : null}
+      <ListRestoreActions conversation={conversation} />
+    </span>
   );
 }
 
@@ -250,23 +355,6 @@ function ListRestoreActions({ conversation }: { conversation: Conversation }) {
           }}
         >
           Not Spam
-        </button>
-      </span>
-    );
-  }
-  if (conversation.mailbox === "archive") {
-    return (
-      <span className="conv-row-actions">
-        <button
-          className="ghost-chip conv-restore"
-          type="button"
-          title={archiveHint ? `Unarchive (${archiveHint})` : "Unarchive"}
-          onClick={(e) => {
-            e.stopPropagation();
-            actions().unarchive(conversation.id);
-          }}
-        >
-          Unarchive
         </button>
       </span>
     );
@@ -310,10 +398,12 @@ function RenameField({
   );
 }
 
-function listTitle(state: AppState): string {
-  const nav = state.nav;
+function listTitle(state: AppState, mode: InboxSortMode): string {
+  const nav = resolveNav(state.nav, mode);
   if (nav.kind === "unread") return "Unread";
   if (nav.kind === "waiting") return "Waiting";
+  if (nav.kind === "snoozed") return "Snoozed";
+  if (nav.kind === "z8l") return z8lBucketLabel(nav.bucket);
   if (nav.kind === "tab") return nav.tab[0].toUpperCase() + nav.tab.slice(1);
   if (nav.kind === "label") {
     return state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "Label";
@@ -341,14 +431,20 @@ function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
   return [];
 }
 
-function emptyCopy(state: AppState): string {
+function emptyCopy(state: AppState, mode: InboxSortMode): string {
   if (state.dataMode === "real" && !state.google) {
     return "Connect Google in Settings → Accounts to see your mail.";
   }
   if (state.dataMode === "real" && state.syncLabel) return state.syncLabel;
-  const nav = state.nav;
+  const nav = resolveNav(state.nav, mode);
   if (nav.kind === "unread") return "Nothing unread.";
   if (nav.kind === "waiting") return "Nobody you’re waiting on.";
+  if (nav.kind === "snoozed") return "Nothing snoozed.";
+  if (nav.kind === "z8l") {
+    if (nav.bucket === "imbox") return "No conversations in Inbox.";
+    if (nav.bucket === "feed") return "Feed is empty.";
+    return "Paper Trail is empty.";
+  }
   if (nav.kind === "tab") return `Nothing in ${nav.tab}.`;
   if (nav.kind === "label") {
     const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "that label";

@@ -1,3 +1,5 @@
+import type { GmailLabel } from "./types.js";
+
 export class GmailAPIError extends Error {
   readonly status: number;
 
@@ -173,6 +175,40 @@ export class GmailAPIClient {
 
   async trashThread(id: string): Promise<void> {
     await this.post(`users/me/threads/${encodeURIComponent(id)}/trash`, {});
+  }
+
+  attachment(messageId: string, attachmentId: string): Promise<{ size?: number; data?: string }> {
+    return this.get(
+      `users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+    );
+  }
+
+  async listUserLabels(): Promise<GmailLabel[]> {
+    const page = await this.get<{
+      labels?: {
+        id?: string;
+        name?: string;
+        type?: string;
+        color?: { textColor?: string; backgroundColor?: string };
+      }[];
+    }>("users/me/labels");
+    return (page.labels ?? [])
+      .flatMap((label) => {
+        if (!label.id || !label.name) return [];
+        if ((label.type ?? "user") !== "user") return [];
+        const background = label.color?.backgroundColor;
+        return [
+          {
+            id: label.id,
+            name: label.name,
+            type: label.type ?? "user",
+            color: background
+              ? { backgroundColor: background, textColor: label.color?.textColor ?? "#ffffff" }
+              : undefined,
+          },
+        ];
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   }
 
   sendMessage(rfc822: Buffer, threadId?: string): Promise<GmailSentMessage> {

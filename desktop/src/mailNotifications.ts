@@ -5,6 +5,7 @@ import {
   personSwatch,
 } from "./format";
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
+import { z8lBucketFor } from "./inboxSort";
 import type { Conversation, Message, Person } from "./types";
 
 const MAX_BANNERS = 8;
@@ -120,6 +121,10 @@ async function notifyNewMail(
       continue;
     }
     if (isThreadMuted(conversation.id)) continue;
+    if (getAppPrefs().inboxSortMode === "z8l") {
+      const bucket = z8lBucketFor(conversation, input.messages[conversation.id] ?? []);
+      if (bucket !== "imbox") continue;
+    }
     const messages = input.messages[conversation.id] ?? [];
     const fresh = messages.filter((message) => {
       const id = messageIdentity(message);

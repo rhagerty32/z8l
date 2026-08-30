@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { mailPath, prefsPath } from "./paths.js";
-import type { Conversation, DataMode, MailCache, Message, Person } from "./types.js";
+import type { Conversation, DataMode, GmailLabel, GmailLabelColor, MailCache, Message, Person } from "./types.js";
 
 export type AppIconStyle = "light" | "dark" | "clear";
 
@@ -20,10 +20,38 @@ const emptyMail = (): MailCache => ({
   people: {},
   conversations: [],
   messages: {},
+  gmailLabels: [],
   historyID: "",
   pageCursors: {},
   lastSyncedAt: null,
 });
+
+function readCachedLabels(raw: unknown): GmailLabel[] {
+  if (!Array.isArray(raw)) return [];
+  const labels: GmailLabel[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const value = item as { id?: unknown; name?: unknown; type?: unknown; color?: unknown };
+    if (typeof value.id !== "string" || typeof value.name !== "string") continue;
+    let color: GmailLabelColor | undefined;
+    if (value.color && typeof value.color === "object" && "backgroundColor" in value.color) {
+      const pair = value.color as GmailLabelColor;
+      if (typeof pair.backgroundColor === "string") {
+        color = {
+          backgroundColor: pair.backgroundColor,
+          textColor: typeof pair.textColor === "string" ? pair.textColor : "#ffffff",
+        };
+      }
+    }
+    labels.push({
+      id: value.id,
+      name: value.name,
+      type: typeof value.type === "string" ? value.type : "user",
+      color,
+    });
+  }
+  return labels;
+}
 
 export const prefsStore = {
   load(): Prefs {
@@ -52,6 +80,7 @@ export const mailStore = {
         people: raw.people ?? {},
         conversations: raw.conversations ?? [],
         messages: raw.messages ?? {},
+        gmailLabels: readCachedLabels(raw.gmailLabels),
         historyID: raw.historyID ?? "",
         pageCursors: raw.pageCursors ?? {},
         lastSyncedAt: raw.lastSyncedAt ?? null,

@@ -9,6 +9,8 @@ export const IDs = {
   promo: "66666666-6666-6666-6666-666666666666",
   spam: "77777777-7777-7777-7777-777777777777",
   archive: "88888888-8888-8888-8888-888888888888",
+  otp: "99999999-9999-9999-9999-999999999999",
+  ship: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
 };
 
 export const personal: Account = {
@@ -61,6 +63,20 @@ export const linear: Person = {
   color: "purple",
 };
 
+export const googleAuth: Person = {
+  name: "Google",
+  email: "noreply@accounts.google.com",
+  initials: "G",
+  color: "blue",
+};
+
+export const amazonShip: Person = {
+  name: "Amazon",
+  email: "shipment-tracking@amazon.com",
+  initials: "A",
+  color: "orange",
+};
+
 export function peopleMap(): Record<string, Person> {
   const people: Person[] = [
     maya,
@@ -69,6 +85,8 @@ export function peopleMap(): Record<string, Person> {
     billing,
     linkedin,
     linear,
+    googleAuth,
+    amazonShip,
     {
       name: personal.displayName,
       email: personal.email,
@@ -132,9 +150,11 @@ export function seedPersonal(): { conversations: Conversation[]; messages: Recor
   const social = linkedinThread();
   const updates = linearThread();
   const promotions = promoThread();
+  const otp = otpThread();
+  const ship = shipThread();
   const spam = spamThread();
   const archived = archiveThread();
-  const threads = [offsite, mayaThread, standup, social, updates, promotions, spam, archived];
+  const threads = [offsite, mayaThread, standup, social, updates, promotions, otp, ship, spam, archived];
   return {
     conversations: threads.map((t) => t.conversation),
     messages: Object.fromEntries(threads.map((t) => [t.conversation.id, t.messages])),
@@ -269,10 +289,47 @@ function linearThread() {
 function promoThread() {
   const id = IDs.promo;
   const messages = [
-    msg("p1", id, billing.email, at(4, 11, 20), "20% off annual if you renew before Friday. Invoice 1842 still open.", [personal.email], [file("pa1", "INV-1842.pdf", 112_000)]),
+    msg("p1", id, billing.email, at(4, 11, 20), "20% off annual if you renew before Friday. Invoice 1842 still open. Unsubscribe anytime.", [personal.email], [file("pa1", "INV-1842.pdf", 112_000)]),
   ];
   return {
     conversation: conv(id, "Renewal offer", [billing.email, personal.email], messages, false, "promotions"),
+    messages,
+  };
+}
+
+function otpThread() {
+  const id = IDs.otp;
+  const messages = [
+    msg(
+      "otp1",
+      id,
+      googleAuth.email,
+      at(0, 16, 12),
+      "Your verification code is 482911. It expires in 10 minutes. Don’t share this code.",
+      [personal.email],
+    ),
+  ];
+  return {
+    conversation: conv(id, "Your Google verification code", [googleAuth.email, personal.email], messages, true, "updates"),
+    messages,
+  };
+}
+
+function shipThread() {
+  const id = IDs.ship;
+  const messages = [
+    msg(
+      "sh1",
+      id,
+      amazonShip.email,
+      at(0, 8, 40),
+      "Your order confirmation for $64.20 is on the way. Tracking number 1Z999AA10123456784. Delivery Thursday by 8:00 PM.",
+      [personal.email],
+      [file("sh-rec", "receipt.pdf", 86_000)],
+    ),
+  ];
+  return {
+    conversation: conv(id, "Your package is out for delivery", [amazonShip.email, personal.email], messages, true, "updates"),
     messages,
   };
 }

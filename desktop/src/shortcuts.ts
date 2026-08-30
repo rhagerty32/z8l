@@ -23,6 +23,7 @@ export type ShortcutId =
   | "previousConversation"
   | "markUnread"
   | "archive"
+  | "dismissWaiting"
   | "spam"
   | "focusSearch"
   | "findInThread"
@@ -148,6 +149,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "e" },
   },
   {
+    id: "dismissWaiting",
+    section: "conversation",
+    label: "Done",
+    description: "Drop the current thread from Waiting until you send again.",
+    default: { key: "w" },
+  },
+  {
     id: "spam",
     section: "conversation",
     label: "Spam",
@@ -199,36 +207,36 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   {
     id: "navPrimary",
     section: "go",
-    label: "Inbox",
-    description: "Show the primary inbox.",
+    label: "Inbox / Primary",
+    description: "Show Inbox, or Primary when Gmail tabs (legacy) is on.",
     default: { key: "2", meta: true },
   },
   {
     id: "navSocial",
     section: "go",
-    label: "Social",
-    description: "Show Social.",
+    label: "Feed / Social",
+    description: "Show Feed, or Social when Gmail tabs (legacy) is on.",
     default: { key: "3", meta: true, shift: true },
   },
   {
     id: "navPromotions",
     section: "go",
     label: "Promotions",
-    description: "Show Promotions.",
+    description: "Show Promotions, or Feed when z8l sort is on.",
     default: { key: "4", meta: true, shift: true },
   },
   {
     id: "navUpdates",
     section: "go",
-    label: "Updates",
-    description: "Show Updates.",
+    label: "Paper Trail / Updates",
+    description: "Show Paper Trail, or Updates when Gmail tabs (legacy) is on.",
     default: { key: "5", meta: true },
   },
   {
     id: "navForums",
     section: "go",
     label: "Forums",
-    description: "Show Forums.",
+    description: "Show Forums, or Feed when z8l sort is on.",
     default: { key: "6", meta: true },
   },
   {

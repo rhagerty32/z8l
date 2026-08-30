@@ -81,6 +81,7 @@ import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubs
 import { ShortcutHint } from "./ShortcutHint";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
 import { ComposerSizeMenu } from "./ComposerSizeMenu";
+import { shouldWarnForgottenAttachment } from "../emailExtract";
 import {
   RecipientHeader,
   uniquedEmails,
@@ -431,6 +432,8 @@ export function Composer({
   const [addressingExpanded, setAddressingExpanded] = useState(false);
   const [markdownPasteOpen, setMarkdownPasteOpen] = useState(false);
   const pendingMarkdown = useRef<string | null>(null);
+  const [attachWarn, setAttachWarn] = useState(false);
+  const attachOverride = useRef(false);
 
   useEffect(() => {
     refreshHubSpotApi();
@@ -819,6 +822,32 @@ export function Composer({
       });
     }
     onPendingAttachmentsChange([...pendingAttachments, ...added]);
+    setAttachWarn(false);
+    attachOverride.current = false;
+  };
+
+  const trySend = () => {
+    if (isEmptyHtml(value)) return;
+    if (
+      pendingAttachments.length === 0 &&
+      shouldWarnForgottenAttachment(editorPlainText(value)) &&
+      !attachOverride.current
+    ) {
+      if (attachWarn) {
+        sendAnyway();
+        return;
+      }
+      setAttachWarn(true);
+      return;
+    }
+    setAttachWarn(false);
+    onSend();
+  };
+
+  const sendAnyway = () => {
+    attachOverride.current = true;
+    setAttachWarn(false);
+    if (!isEmptyHtml(value)) onSend();
   };
 
   const suggestionReady = Boolean(suggestionHtml && isEmptyHtml(value));
@@ -859,26 +888,8 @@ export function Composer({
           ) : null}
         </div>
       ) : null}
-      {pendingLabels.length > 0 ||
-      pendingAttachments.length > 0 ||
-      (addressing &&
-        addressing.to.length === 1 &&
-        addressing.cc.length === 0 &&
-        addressing.bcc.length === 0) ? (
+      {pendingLabels.length > 0 || pendingAttachments.length > 0 ? (
         <div className="slash-chips">
-          {addressing &&
-          addressing.to.length === 1 &&
-          addressing.cc.length === 0 &&
-          addressing.bcc.length === 0 ? (
-            <span className="slash-chip">
-              To {addressing.to[0]} only
-              {onReplyAll ? (
-                <button type="button" aria-label="Reply all" onClick={() => onReplyAll()}>
-                  ×
-                </button>
-              ) : null}
-            </span>
-          ) : null}
           {pendingLabels.map((label) => (
             <span key={`${label.id}-${label.name}`} className="slash-chip">
               <LabelTagIcon label={label} size={9} />
@@ -1026,10 +1037,30 @@ export function Composer({
           className="composer"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!isEmptyHtml(value)) onSend();
+            trySend();
           }}
         >
           <div className="composer-editor-stack">
+          {attachWarn ? (
+            <div className="composer-attach-warn" role="status">
+              <strong>No file attached</strong>
+              <p>This draft mentions an attachment, but nothing is attached.</p>
+              <div className="markdown-paste-actions">
+                <button type="button" className="markdown-paste-parse" onClick={sendAnyway}>
+                  Send anyway
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachWarn(false);
+                    attachInputRef.current?.click();
+                  }}
+                >
+                  Attach a file
+                </button>
+              </div>
+            </div>
+          ) : null}
           {markdownPasteOpen ? (
             <div className="markdown-paste-prompt" role="dialog" aria-label="Parse markdown?">
               <strong>Parse markdown?</strong>
@@ -1252,7 +1283,7 @@ export function Composer({
               }
               if (eventMatchesShortcut(e, "send") || eventMatchesShortcut(e, "sendAlternate")) {
                 e.preventDefault();
-                if (!isEmptyHtml(value)) onSend();
+                trySend();
                 return;
               }
               if (eventMatchesShortcut(e, "attachFile")) {

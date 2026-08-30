@@ -3,29 +3,43 @@ import { createPortal } from "react-dom";
 import { Building2, Globe, Mail, MapPin, Phone } from "lucide-react";
 import { hasSignatureDetails } from "../personProfile";
 import type { Person } from "../types";
+import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
-import { placeContextMenu } from "./ContextMenu";
+import { placeAnchoredPopover } from "./ContextMenu";
+
+/** Prefer the circular face — `.bubble-avatar` stretches the full row height. */
+export function profileAnchorRect(root: HTMLElement | null): DOMRect | null {
+  if (!root) return null;
+  const face = root.querySelector<HTMLElement>(".avatar");
+  return (face ?? root).getBoundingClientRect();
+}
 
 export function PersonProfilePopover({
   person,
   isSelf,
   anchor,
+  align = "auto",
+  files = [],
   onClose,
 }: {
   person: Person;
   isSelf: boolean;
   anchor: DOMRect;
+  align?: "start" | "end" | "auto";
+  files?: ThreadFile[];
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: anchor.left, top: anchor.bottom + 8 });
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const [placed, setPlaced] = useState(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const box = el.getBoundingClientRect();
-    setPos(placeContextMenu(anchor.left, anchor.bottom + 8, box.width, box.height));
-  }, [anchor.left, anchor.bottom, anchor.width, person.email]);
+    setPos(placeAnchoredPopover(anchor, box.width, box.height, align));
+    setPlaced(true);
+  }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email]);
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -62,7 +76,7 @@ export function PersonProfilePopover({
       className="person-popover"
       role="dialog"
       aria-label={isSelf ? "You" : person.name}
-      style={{ left: pos.left, top: pos.top }}
+      style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
     >
       <div className="person-popover-head">
         <Avatar person={person} size={40} />
@@ -87,6 +101,14 @@ export function PersonProfilePopover({
         )}
         {!hasSignatureDetails(person) ? <p className="person-popover-empty">No signature details yet</p> : null}
       </div>
+      {files.length > 0 ? (
+        <div className="person-popover-files">
+          <strong>Files</strong>
+          {files.map(({ file, message }) => (
+            <AttachmentView key={file.id} attachment={file} message={message} />
+          ))}
+        </div>
+      ) : null}
     </div>,
     document.body,
   );

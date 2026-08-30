@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import {
   applyDockBadge,
   setSidebarOpen,
@@ -16,6 +16,7 @@ import { Thread } from "./components/Thread";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
+import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 
@@ -113,33 +114,34 @@ export function App() {
         return;
       }
       if (eventMatchesShortcut(e, "navWaiting")) {
+        if (!prefs.waitingEnabled) return;
         e.preventDefault();
         actions().selectNav({ kind: "waiting" });
         return;
       }
       if (eventMatchesShortcut(e, "navPrimary")) {
         e.preventDefault();
-        actions().selectNav({ kind: "tab", tab: "primary" });
+        actions().selectNav(navForInboxShortcut("primary", prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navSocial")) {
         e.preventDefault();
-        actions().selectNav({ kind: "tab", tab: "social" });
+        actions().selectNav(navForInboxShortcut("social", prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navPromotions")) {
         e.preventDefault();
-        actions().selectNav({ kind: "tab", tab: "promotions" });
+        actions().selectNav(navForInboxShortcut("promotions", prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navUpdates")) {
         e.preventDefault();
-        actions().selectNav({ kind: "tab", tab: "updates" });
+        actions().selectNav(navForInboxShortcut("updates", prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navForums")) {
         e.preventDefault();
-        actions().selectNav({ kind: "tab", tab: "forums" });
+        actions().selectNav(navForInboxShortcut("forums", prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navDrafts")) {
@@ -182,6 +184,11 @@ export function App() {
           e.preventDefault();
           actions().archive(state.selectedID);
         }
+      } else if (eventMatchesShortcut(e, "dismissWaiting")) {
+        if (prefs.waitingEnabled && state.selectedID) {
+          e.preventDefault();
+          actions().toggleWaitingDismiss(state.selectedID);
+        }
       } else if (eventMatchesShortcut(e, "spam")) {
         if (state.selectedID) {
           e.preventDefault();
@@ -212,6 +219,8 @@ export function App() {
     state.settingsOpen,
     state.labelHotkeys,
     prefs.legacySentMailbox,
+    prefs.inboxSortMode,
+    prefs.waitingEnabled,
     paletteOpen,
   ]);
 
@@ -235,14 +244,18 @@ export function App() {
             <Settings state={state} />
           </>
         ) : (
-          <SidebarProvider open={prefs.sidebarOpen} onOpenChange={setSidebarOpen}>
+          <SidebarProvider
+            open={prefs.sidebarOpen}
+            onOpenChange={setSidebarOpen}
+            style={{ "--sidebar-width": `${prefs.sidebarWidth}px` } as CSSProperties}
+          >
             <Sidebar state={state} />
             <SidebarInset className={mailMainClass}>
               {listOpen ? <ConversationList state={state} onSearch={() => setPaletteOpen(true)} /> : null}
               {state.composing ? (
                 <ComposeNew state={state} />
               ) : conversation ? (
-                <Thread state={state} conversation={conversation} />
+                <Thread key={conversation.id} state={state} conversation={conversation} />
               ) : (
                 <section className="thread-pane empty-thread">
                   <strong>Select a conversation</strong>

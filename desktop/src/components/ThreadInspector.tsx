@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   addMutedSender,
   isSenderMuted,
@@ -9,11 +9,14 @@ import {
 } from "../appPrefs";
 import { labelSwatch } from "../labelStorage";
 import { initialsFrom } from "../person";
-import { actions, type AppState } from "../store";
+import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Conversation, Message, Person } from "../types";
-import { AttachmentView, isGmailRemoteAttachment } from "./AttachmentViews";
+import { AttachmentView, filesInMessages } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
+import { PanelResizeHandle } from "./PanelResizeHandle";
+import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 
 export function ThreadInspector({
   state,
@@ -25,6 +28,7 @@ export function ThreadInspector({
   if (!conversation || state.composing) {
     return (
       <aside className="inspector-pane empty-thread">
+        <PanelResizeHandle panel="inspector" edge="start" />
         <strong>No conversation</strong>
         <span>People and files for the open thread show up here.</span>
       </aside>
@@ -32,15 +36,16 @@ export function ThreadInspector({
   }
 
   const people = conversation.participantEmails.map((email) => personFor(state, email));
-  const files = (state.messages[conversation.id] ?? []).flatMap((message) =>
-    message.attachments.map((file) => ({ file, message })),
-  );
+  const threadMessages = state.messages[conversation.id] ?? [];
+  const files = filesInMessages(threadMessages);
   const labels = state.gmailLabels;
   const applied = new Set(conversation.userLabelIDs ?? []);
   const muted = isThreadMuted(conversation.id);
+  const waiting = conversationWaitingStatus(conversation, state);
 
   return (
     <aside className="inspector-pane">
+      <PanelResizeHandle panel="inspector" edge="start" />
       <div className="inspector-scroll">
         <div className="inspector-section-label">People</div>
         {people.map((person) => (
@@ -48,6 +53,7 @@ export function ThreadInspector({
             key={person.email}
             person={person}
             isSelf={normalizeEmail(person.email) === normalizeEmail(state.account?.email ?? "")}
+            files={files.filter(({ message }) => normalizeEmail(message.from) === normalizeEmail(person.email))}
           />
         ))}
         <button
@@ -57,6 +63,15 @@ export function ThreadInspector({
         >
           {muted ? "Unmute thread" : "Mute thread"}
         </button>
+        {waiting ? (
+          <button
+            className="inspector-text-btn"
+            type="button"
+            onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+          >
+            {waitingDismissLabel(waiting)}
+          </button>
+        ) : null}
         {labels.length > 0 ? (
           <>
             <div className="inspector-section-label">Labels</div>
@@ -73,29 +88,69 @@ export function ThreadInspector({
             ))}
           </>
         ) : null}
-        {files.length > 0 ? (
-          <>
-            <div className="inspector-section-label">Files</div>
-            {files.map(({ file, message }) => (
-              <InspectorFileRow key={file.id} file={file} message={message} />
-            ))}
-          </>
-        ) : null}
+        <div className="inspector-section-label">Files</div>
+        {files.length === 0 ? (
+          <p className="inspector-empty">No files in this thread.</p>
+        ) : (
+          files.map(({ file, message }) => (
+            <InspectorFileRow
+              key={file.id}
+              file={file}
+              message={message}
+              senderName={personFor(state, message.from).name}
+            />
+          ))
+        )}
       </div>
     </aside>
   );
 }
 
-function InspectorPersonRow({ person, isSelf }: { person: Person; isSelf: boolean }) {
+function InspectorPersonRow({
+  person,
+  isSelf,
+  files,
+}: {
+  person: Person;
+  isSelf: boolean;
+  files: { file: Attachment; message: Message }[];
+}) {
   const prefs = useAppPrefs();
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(person.name);
+  const [showingProfile, setShowingProfile] = useState(false);
+  const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  const avatarRef = useRef<HTMLDivElement>(null);
   const exact = prefs.mutedSenders.includes(normalizeEmail(person.email));
   const muted = isSenderMuted(person.email);
 
+  const openProfile = () => {
+    const rect = profileAnchorRect(avatarRef.current);
+    if (!rect) return;
+    setProfileAnchor(rect);
+    setShowingProfile(true);
+  };
+
   return (
     <div className="inspector-person">
-      <Avatar person={person} size={28} />
+      <div ref={avatarRef}>
+        <Avatar
+          person={person}
+          size={28}
+          onClick={openProfile}
+          title={isSelf ? "You" : `Profile · ${person.name}`}
+        />
+      </div>
+      {showingProfile && profileAnchor ? (
+        <PersonProfilePopover
+          person={person}
+          isSelf={isSelf}
+          align="end"
+          anchor={profileAnchor}
+          files={files}
+          onClose={() => setShowingProfile(false)}
+        />
+      ) : null}
       <div className="inspector-person-copy">
         {renaming && !isSelf ? (
           <input
@@ -117,9 +172,14 @@ function InspectorPersonRow({ person, isSelf }: { person: Person; isSelf: boolea
           />
         ) : (
           <strong
-            title={isSelf ? "You" : "Double-click to edit name"}
-            onDoubleClick={() => {
+            className="inspector-person-name"
+            title={isSelf ? "You" : "Click for profile · Double-click to edit name"}
+            onClick={openProfile}
+            onDoubleClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
               if (isSelf) return;
+              setShowingProfile(false);
               setNameDraft(person.name);
               setRenaming(true);
             }}
@@ -150,11 +210,23 @@ function InspectorPersonRow({ person, isSelf }: { person: Person; isSelf: boolea
   );
 }
 
-function InspectorFileRow({ file, message }: { file: Attachment; message: Message }) {
+function InspectorFileRow({
+  file,
+  message,
+  senderName,
+}: {
+  file: Attachment;
+  message: Message;
+  senderName: string;
+}) {
   return (
     <div className="inspector-file">
-      <AttachmentView attachment={file} message={message} />
-      {isGmailRemoteAttachment(file) ? <em className="inspector-file-hint">Filename only</em> : null}
+      <AttachmentView
+        attachment={file}
+        message={message}
+        layout="rail"
+        senderName={senderName}
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import grokBotIcon from "../assets/grokbot.png";
 import { desktopAPI } from "../desktopApi";
@@ -7,18 +7,36 @@ import {
   GROK_BOT_PROMPT_EXAMPLES,
   grokBotConfigured,
   grokBotReady,
+  resolveGrokBotAuth,
   useIntegrations,
 } from "../integrations";
 import { actions } from "../store";
 import type { Conversation } from "../types";
 
+const PAD = 12;
+
+function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
+  const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
+  const maxTop = Math.max(PAD, window.innerHeight - PAD - height);
+  let left = trigger.right - width;
+  if (left < PAD) left = trigger.left;
+  left = Math.min(Math.max(left, PAD), maxLeft);
+
+  let top = trigger.bottom + 8;
+  if (top + height > window.innerHeight - PAD) top = trigger.top - 8 - height;
+  top = Math.min(Math.max(top, PAD), maxTop);
+  return { left, top };
+}
+
 export function GrokBotHeaderButton({ conversation }: { conversation: Conversation }) {
   const { grokBot } = useIntegrations();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   if (!grokBot.enabled) return null;
   return (
     <>
       <button
+        ref={triggerRef}
         className="icon-btn grok-bot-header-btn"
         type="button"
         title="Send thread to Grok Bot"
@@ -26,16 +44,20 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
       >
         <img src={grokBotIcon} alt="" width={18} height={18} />
       </button>
-      {open ? <GrokBotSendModal conversation={conversation} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <GrokBotSendModal conversation={conversation} triggerRef={triggerRef} onClose={() => setOpen(false)} />
+      ) : null}
     </>
   );
 }
 
 function GrokBotSendModal({
   conversation,
+  triggerRef,
   onClose,
 }: {
   conversation: Conversation;
+  triggerRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 }) {
   const { grokBot } = useIntegrations();
@@ -43,14 +65,46 @@ function GrokBotSendModal({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const field = useRef<HTMLTextAreaElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const sending = useRef(false);
   const ready = grokBotReady(grokBot);
   const configured = grokBotConfigured(grokBot);
   const threadId = conversation.gmailThreadID?.trim() ?? "";
 
-  useEffect(() => {
-    field.current?.focus();
-  }, []);
+  useLayoutEffect(() => {
+    const update = () => {
+      const trigger = triggerRef.current;
+      const modal = modalRef.current;
+      if (!trigger || !modal) return;
+      const next = placeGrokBotModal(trigger.getBoundingClientRect(), modal.offsetWidth, modal.offsetHeight);
+      setPos((prev) =>
+        prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true },
+      );
+    };
+    update();
+    const modal = modalRef.current;
+    const ro = new ResizeObserver(update);
+    if (modal) ro.observe(modal);
+    window.addEventListener("resize", update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [triggerRef, note, failed]);
+
+  useLayoutEffect(() => {
+    if (!pos.placed) return;
+    const el = field.current;
+    if (!el) return;
+    el.focus();
+    // Opening click can restore focus to the header button after this frame.
+    const id = requestAnimationFrame(() => {
+      if (document.activeElement !== el) el.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [pos.placed]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -64,10 +118,11 @@ function GrokBotSendModal({
   }, [onClose]);
 
   const send = async (raw: string) => {
+    if (sending.current) return;
     const next = raw.trim() || GROK_BOT_DEFAULT_PROMPT;
     if (!configured) {
       setFailed(true);
-      setNote("Paste POST to, header, and key in Settings → Integrations.");
+      setNote("Paste POST to and key in Settings → Plugins.");
       return;
     }
     if (!threadId) {
@@ -81,31 +136,55 @@ function GrokBotSendModal({
       setNote("Grok Bot send only works in the z8l desktop app.");
       return;
     }
+    sending.current = true;
     setBusy(true);
     setNote(null);
     setFailed(false);
-    const result = await api.postWebhook({
-      url: grokBot.postUrl,
-      header: grokBot.header,
-      key: grokBot.key,
-      threadId,
-      prompt: next,
-    });
-    setBusy(false);
-    if (!result.ok) {
-      setFailed(true);
-      setNote(result.error ?? "Send failed.");
-      return;
+    try {
+      const auth = resolveGrokBotAuth(grokBot.header, grokBot.key, grokBot.postUrl);
+      const sent = auth.header === "Authorization" && /^bearer\s+\S/i.test(auth.value)
+        ? "Authorization (Bearer)"
+        : auth.header;
+      const result = await api.postWebhook({
+        url: grokBot.postUrl,
+        header: auth.header,
+        key: auth.value,
+        threadId,
+        prompt: next,
+      });
+      if (!result.ok) {
+        setFailed(true);
+        const err = result.error ?? "Send failed.";
+        const mentionsHeader = /sent /i.test(err);
+        setNote(
+          result.status === 401 || /\b401\b/.test(err)
+            ? mentionsHeader
+              ? err
+              : `401 — sent ${sent}. Check the Key in Plugins matches this webhook.`
+            : err,
+        );
+        return;
+      }
+      setFailed(false);
+      setNote("Sent to Grok Bot.");
+      window.setTimeout(onClose, 700);
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
-    setFailed(false);
-    setNote("Sent to Grok Bot.");
-    window.setTimeout(onClose, 700);
   };
 
   return createPortal(
     <div className="grok-bot-root">
       <button className="grok-bot-backdrop" type="button" aria-label="Close" onClick={onClose} />
-      <div className="grok-bot-modal" role="dialog" aria-labelledby="grok-bot-title">
+      <div
+        ref={modalRef}
+        className={pos.placed ? "grok-bot-modal is-placed" : "grok-bot-modal"}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="grok-bot-title"
+        style={{ left: pos.left, top: pos.top }}
+      >
         <header className="grok-bot-head">
           <img src={grokBotIcon} alt="" width={28} height={28} />
           <div>
@@ -117,7 +196,7 @@ function GrokBotSendModal({
           <p className="grok-bot-warn">
             {configured
               ? "Grok Bot is configured but turned off."
-              : "Finish the Grok Bot fields in Integrations, then turn it on."}{" "}
+              : "Finish the Grok Bot fields in Plugins, then turn it on."}{" "}
             <button className="text-btn" type="button" onClick={() => {
               onClose();
               actions().openSettings("integrations");
@@ -132,12 +211,14 @@ function GrokBotSendModal({
           <span>Prompt</span>
           <textarea
             ref={field}
+            autoFocus
             value={prompt}
             disabled={busy}
             placeholder={GROK_BOT_DEFAULT_PROMPT}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              if (e.nativeEvent.isComposing || e.key === "Process") return;
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 void send(prompt);
               }

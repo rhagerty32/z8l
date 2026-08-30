@@ -63,6 +63,7 @@ export type Message = {
   signatureBody?: string;
   isPartial?: boolean;
   htmlBody?: string;
+  rawHtmlBody?: string;
 };
 
 export type Conversation = {
@@ -107,6 +108,7 @@ export type MailCache = {
   people: Record<string, Person>;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
+  gmailLabels: GmailLabel[];
   historyID: string;
   pageCursors: Record<string, string>;
   lastSyncedAt: number | null;
@@ -146,6 +148,7 @@ export type Bootstrap = {
   people: Record<string, Person>;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
+  gmailLabels?: GmailLabel[];
   focusConversationID?: string;
 };
 
@@ -176,6 +179,18 @@ export type SendMailPayload = {
 
 export type SendMailResult = {
   conversationID: string;
+};
+
+export type FetchAttachmentPayload = {
+  gmailMessageID: string;
+  gmailAttachmentID: string;
+  filename?: string;
+};
+
+export type FetchAttachmentResult = {
+  dataURL: string;
+  byteCount: number;
+  mimeType: string;
 };
 
 export type GoogleSession = {

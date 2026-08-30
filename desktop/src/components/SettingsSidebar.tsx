@@ -10,7 +10,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: typeof SunMoon }[] =
   { id: "labels", label: "Labels", icon: Tag },
   { id: "slash", label: "Slash commands", icon: Slash },
   { id: "signature", label: "Signature", icon: PenLine },
-  { id: "integrations", label: "Integrations", icon: Plug },
+  { id: "integrations", label: "Plugins", icon: Plug },
 ];
 
 export function SettingsSidebar({ state }: { state: AppState }) {

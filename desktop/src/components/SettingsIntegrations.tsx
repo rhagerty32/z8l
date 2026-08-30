@@ -31,7 +31,7 @@ export function SettingsIntegrations() {
     <>
       <header className="settings-header">
         <div>
-          <h2>Integrations</h2>
+          <h2>Plugins</h2>
           <p>Grok Bot, Tailscale teammates, and HubSpot.</p>
         </div>
       </header>
@@ -144,7 +144,7 @@ export function SettingsIntegrations() {
               <input
                 value={grokBot.header}
                 onChange={(e) => patchGrokBot({ header: e.target.value })}
-                placeholder="X-Api-Key"
+                placeholder="Authorization"
                 spellCheck={false}
                 autoComplete="off"
               />
@@ -156,7 +156,7 @@ export function SettingsIntegrations() {
                   type={showKey ? "text" : "password"}
                   value={grokBot.key}
                   onChange={(e) => patchGrokBot({ key: e.target.value })}
-                  placeholder="Sender key from the Grok Bot panel"
+                  placeholder="Webhook secret (crsr_…)"
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -167,8 +167,10 @@ export function SettingsIntegrations() {
             </label>
           </div>
           <p className="pref-note">
-            z8l POSTs JSON <code>{`{ "threadId", "prompt" }`}</code> and attaches the key on the header you paste. Empty
-            prompts fall back to “summarize this and draft a reply”.
+            z8l POSTs JSON <code>{`{ "threadId", "prompt" }`}</code>. Cursor / Agent Hub webhook URLs always send{" "}
+            <code>Authorization: Bearer</code> — Header can stay blank or leftover <code>X-Api-Key</code>; paste only
+            the <code>crsr_…</code> secret in Key. Other hosts use the Header name you type (blank →{" "}
+            <code>X-Api-Key</code>). Empty prompts fall back to “summarize this and draft a reply”.
           </p>
         </div>
 

@@ -8,10 +8,11 @@
   "type": "module",
   "main": "electron-dist/main.js",
   "scripts": {
-    "dev": "node scripts/build-reply-draft.mjs && node scripts/dev.mjs",
+    "dev": "node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && node scripts/dev.mjs",
     "build:reply-draft": "node scripts/build-reply-draft.mjs",
+    "build:snooze-notify": "node scripts/build-snooze-notify.mjs",
     "web": "vite",
-    "build": "node scripts/build-reply-draft.mjs && tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
+    "build": "node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "start": "npm run build && node scripts/run-electron.mjs",
     "preview": "vite preview"
@@ -22,6 +23,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "koffi": "^3.1.6",
     "lucide-react": "^1.37.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

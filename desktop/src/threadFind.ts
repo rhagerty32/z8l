@@ -1,5 +1,6 @@
 import { editorPlainText } from "./editorSettings";
 import { emailHtmlForBubble, looksLikeHtml } from "./emailHtml";
+import { peelEmail } from "./emailPeel";
 import type { Message } from "./types";
 
 export type ThreadFindField = "body" | "quoted" | "signature";
@@ -52,12 +53,17 @@ export function rangesOf(query: string, text: string): { start: number; length: 
 
 export function bodyText(message: Message): string {
   const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
-  if (rawHtml) return editorPlainText(emailHtmlForBubble(rawHtml));
-  return message.body;
+  if (rawHtml) {
+    return editorPlainText(emailHtmlForBubble(rawHtml, { senderEmail: message.from }));
+  }
+  return peelEmail(message.body, { senderEmail: message.from }).visibleText || message.body;
 }
 
 export function quotedText(message: Message): string {
-  return message.quotedBody ?? "";
+  const stored = (message.quotedBody ?? "").trim();
+  if (stored) return stored;
+  const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  return peelEmail(rawHtml || message.body, { senderEmail: message.from }).quotedText;
 }
 
 export function highlightPlain(

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
@@ -9,6 +9,15 @@ import {
   showDesktopNotification,
   type DesktopNotificationPayload,
 } from "./notifications.js";
+import {
+  cancelAllSnoozeNotifications,
+  cancelSnoozeNotification,
+  flushPendingSnoozeOpen,
+  followSnoozeNotificationClick,
+  primeScheduledNotifications,
+  scheduleSnoozeNotification,
+  type SnoozeNotificationPayload,
+} from "./scheduledNotifications.js";
 import { draftStatus, generateDraftReply } from "./appleIntelligence.js";
 import {
   hubspotConfigured,
@@ -25,7 +34,7 @@ import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js"
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { syncWorker } from "./syncWorker.js";
-import type { DataMode, SendMailPayload } from "./types.js";
+import type { DataMode, FetchAttachmentPayload, SendMailPayload } from "./types.js";
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
@@ -96,8 +105,12 @@ function createWindow() {
   }
 
   win.once("ready-to-show", () => win.show());
+  win.webContents.once("did-finish-load", () => {
+    flushPendingSnoozeOpen();
+  });
   win.on("focus", () => {
     void syncWorker.poll();
+    void followSnoozeNotificationClick();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
@@ -121,6 +134,9 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
+  ipcMain.handle("z8l:fetch-attachment", (_event, payload: FetchAttachmentPayload) =>
+    syncWorker.fetchAttachment(payload),
+  );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
   ipcMain.handle("z8l:archive", (_event, id: string) => syncWorker.archive(id));
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));
@@ -198,6 +214,22 @@ function registerIpc() {
       conversationID: typeof payload.conversationID === "string" ? payload.conversationID : undefined,
     });
   });
+  ipcMain.handle("z8l:schedule-snooze-notification", (_event, payload: SnoozeNotificationPayload) => {
+    if (!payload || typeof payload.conversationID !== "string" || typeof payload.fireAt !== "string") {
+      return { ok: false, reason: "invalid" as const, detail: "Reminder is missing a conversation or time." };
+    }
+    return scheduleSnoozeNotification({
+      conversationID: payload.conversationID,
+      fireAt: payload.fireAt,
+      title: typeof payload.title === "string" ? payload.title : "",
+      subtitle: typeof payload.subtitle === "string" ? payload.subtitle : undefined,
+      body: typeof payload.body === "string" ? payload.body : "",
+    });
+  });
+  ipcMain.handle("z8l:cancel-snooze-notification", (_event, conversationID: string) => {
+    return cancelSnoozeNotification(String(conversationID ?? ""));
+  });
+  ipcMain.handle("z8l:cancel-all-snooze-notifications", () => cancelAllSnoozeNotifications());
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
   ipcMain.handle("z8l:tailscale", () => tailscale.snapshot());
   ipcMain.handle("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
@@ -276,8 +308,22 @@ function installAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function stripImageReferrers(ses: Electron.Session) {
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    if (details.resourceType !== "image") {
+      callback({ requestHeaders: details.requestHeaders });
+      return;
+    }
+    const requestHeaders = { ...details.requestHeaders };
+    delete requestHeaders.Referer;
+    delete requestHeaders.referer;
+    callback({ requestHeaders });
+  });
+}
+
 app.whenReady().then(() => {
   applyDockIcon();
+  stripImageReferrers(session.defaultSession);
   protocol.handle(AVATAR_SCHEME, (request) => {
     const file = avatarFileForRequest(request.url);
     if (!file) return new Response("Not found", { status: 404 });
@@ -286,15 +332,18 @@ app.whenReady().then(() => {
   installAppMenu();
   registerIpc();
   primeNotificationCenter();
+  primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
   syncWorker.restore();
   tailscale.start();
   createWindow();
+  void followSnoozeNotificationClick({ includeDelivered: true });
   nativeTheme.on("updated", () => {
     const color = chromeBackground();
     for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(color);
   });
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    void followSnoozeNotificationClick();
   });
 });
 

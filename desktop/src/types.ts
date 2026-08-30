@@ -13,6 +13,10 @@ export type Mailbox = "inbox" | "sent" | "drafts" | "trash" | "spam" | "archive"
 
 export type InboxTab = "primary" | "social" | "promotions" | "updates" | "forums";
 
+export type InboxSortMode = "z8l" | "gmail";
+
+export type Z8lBucket = "imbox" | "feed" | "paperTrail";
+
 export type AttachmentKind = "image" | "file";
 
 export type Person = {
@@ -44,7 +48,7 @@ export type Attachment = {
   kind: AttachmentKind;
   gmailAttachmentID?: string;
   gmailMessageID?: string;
-  /** Local sample / fixture preview. Never populated from a Gmail download. */
+  /** Local bytes for preview or send. Fixtures, composer files, or a Gmail fetch. */
   dataURL?: string;
   fileURL?: string;
 };
@@ -66,6 +70,8 @@ export type Message = {
   signatureBody?: string;
   isPartial?: boolean;
   htmlBody?: string;
+  /** Original MIME HTML (tables, styles, images) for View Raw. */
+  rawHtmlBody?: string;
 };
 
 export type Conversation = {
@@ -88,7 +94,9 @@ export type Conversation = {
 export type Nav =
   | { kind: "unread" }
   | { kind: "waiting" }
+  | { kind: "snoozed" }
   | { kind: "tab"; tab: InboxTab }
+  | { kind: "z8l"; bucket: Z8lBucket }
   | { kind: "mailbox"; mailbox: Mailbox }
   | { kind: "label"; id: string };
 

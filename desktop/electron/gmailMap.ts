@@ -181,36 +181,120 @@ function htmlToText(html: string): string {
     .trim();
 }
 
+const WEEKDAY = "Mon(?:day)?|Tue(?:s(?:day)?)?|Wed(?:nesday)?|Thu(?:rs(?:day)?)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?";
+const OUTLOOK_FROM_SENT = new RegExp(
+  `\\bFrom:\\s+\\S[\\s\\S]{0,200}?\\bSent:\\s+(?:${WEEKDAY})\\b`,
+  "i",
+);
+
 function splitHtmlQuote(html: string): { visible: string; quoted: string } {
-  const markers = [/<div[^>]*class="[^"]*gmail_quote[^"]*"/i, /<blockquote\b/i];
+  const markers = [
+    /class\s*=\s*["'][^"']*gmail_quote/i,
+    /class\s*=\s*["'][^"']*gmail_attr/i,
+    /class\s*=\s*["'][^"']*gmail_quote_container/i,
+    /id\s*=\s*["']?divRplyFwdMsg/i,
+    /id\s*=\s*["']?appendonsend/i,
+    /class\s*=\s*["'][^"']*yahoo_quoted/i,
+    /OutlookMessageHeader/i,
+    /<blockquote\b/i,
+    /-----Original Message-----/i,
+    /Begin forwarded message:/i,
+  ];
   let idx = -1;
   for (const re of markers) {
     const match = html.search(re);
     if (match >= 0 && (idx < 0 || match < idx)) idx = match;
   }
+  const fromLabel = html.search(
+    /<(?:b|strong)[^>]*>\s*(?:<span[^>]*>\s*)?From:\s*(?:<\/span>\s*)?<\/(?:b|strong)>/i,
+  );
+  if (fromLabel >= 0) {
+    const window = html.slice(fromLabel, fromLabel + 900).toLowerCase();
+    if (
+      (window.includes("sent:") || window.includes("date:")) &&
+      (window.includes("to:") || window.includes("subject:")) &&
+      (idx < 0 || fromLabel < idx)
+    ) {
+      idx = fromLabel;
+    }
+  }
+  const fromSent = html.search(OUTLOOK_FROM_SENT);
+  if (fromSent > 0 && (idx < 0 || fromSent < idx)) idx = fromSent;
+  const hr = html.search(/<hr\b[^>]*>[\s\S]{0,400}From:/i);
+  if (hr >= 0 && (idx < 0 || hr < idx)) idx = hr;
   if (idx < 0) return { visible: html, quoted: "" };
-  return { visible: html.slice(0, idx), quoted: html.slice(idx) };
+  const open = html.lastIndexOf("<", idx);
+  const start = open >= 0 && idx - open < 240 ? open : idx;
+  const visible = html.slice(0, start);
+  if (visible.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim().length < 8) {
+    return { visible: html, quoted: "" };
+  }
+  return { visible, quoted: html.slice(start) };
 }
 
 function splitPlainQuote(plain: string): { visible: string; quoted: string } {
-  const match = plain.search(/^On .+ wrote:\s*$/m);
-  if (match < 0) return { visible: plain, quoted: "" };
-  return { visible: plain.slice(0, match).trim(), quoted: plain.slice(match).trim() };
+  const lines = plain.replace(/\r\n/g, "\n").split("\n");
+  let cut = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = (lines[i] ?? "").trim();
+    if (/^On .{8,240}wrote:\s*$/i.test(trimmed)) {
+      cut = i;
+      break;
+    }
+    if (i + 1 < lines.length && /^On .{8,240}wrote:\s*$/i.test(`${trimmed} ${(lines[i + 1] ?? "").trim()}`)) {
+      cut = i;
+      break;
+    }
+    if (/^-----Original Message-----$/i.test(trimmed) || /^Begin forwarded message:$/i.test(trimmed)) {
+      cut = i;
+      break;
+    }
+    if (/^[_—–-]{8,}$/.test(trimmed.replace(/\s+/g, ""))) {
+      cut = i;
+      break;
+    }
+    if (trimmed.toLowerCase().startsWith("from:")) {
+      const window = lines.slice(i, i + 7).join("\n").toLowerCase();
+      if ((window.includes("sent:") || window.includes("date:")) && (window.includes("to:") || window.includes("subject:"))) {
+        cut = i;
+        break;
+      }
+    }
+  }
+  if (cut >= lines.length) return { visible: plain, quoted: "" };
+  const visible = lines.slice(0, cut).join("\n").trim();
+  const quoted = lines.slice(cut).join("\n").trim();
+  if (visible.length < 8) return { visible: plain, quoted: "" };
+  return { visible, quoted };
 }
 
 const MAX_INLINE_BYTES = 400_000;
 
-function clipMime(payload?: GmailPayload): { body: string; quoted?: string; htmlBody?: string; signatureBody?: string } {
+function clipMime(payload?: GmailPayload): {
+  body: string;
+  quoted?: string;
+  htmlBody?: string;
+  rawHtml?: string;
+  signatureBody?: string;
+} {
   const parts = decodeParts(payload);
   if (parts.html) {
     const split = splitHtmlQuote(parts.html);
     const peeled = peelHtmlSignature(split.visible || parts.html);
-    const plainPeeled = peelPlainSignature(htmlToText(peeled.visible));
+    const plainSplit = splitPlainQuote(htmlToText(peeled.visible));
+    let visibleHtml = peeled.visible;
+    if (plainSplit.quoted && plainSplit.visible.length >= 8) {
+      const cut = visibleHtml.search(OUTLOOK_FROM_SENT);
+      if (cut > 0) visibleHtml = visibleHtml.slice(0, cut);
+    }
+    const plainPeeled = peelPlainSignature(plainSplit.visible || htmlToText(visibleHtml));
     const signature = [htmlToText(peeled.signature), plainPeeled.signature].filter(Boolean).join("\n").trim();
+    const quoted = htmlToText(split.quoted) || plainSplit.quoted || undefined;
     return {
-      body: plainPeeled.body || htmlToText(peeled.visible) || htmlToText(parts.html),
-      quoted: htmlToText(split.quoted) || undefined,
-      htmlBody: peeled.visible,
+      body: plainPeeled.body || htmlToText(visibleHtml) || htmlToText(parts.html),
+      quoted,
+      htmlBody: visibleHtml,
+      rawHtml: parts.html,
       signatureBody: signature || undefined,
     };
   }
@@ -227,7 +311,15 @@ function clipMime(payload?: GmailPayload): { body: string; quoted?: string; html
 }
 
 function peelHtmlSignature(html: string): { visible: string; signature: string } {
-  const markers = ["z8l-signature", "gmail_signature", "moz-signature", "apple-mail-signature"];
+  const markers = [
+    "z8l-signature",
+    "gmail_signature",
+    "moz-signature",
+    "apple-mail-signature",
+    'id="Signature"',
+    "id='Signature'",
+    "id=Signature",
+  ];
   let earliest = -1;
   const lower = html.toLowerCase();
   for (const marker of markers) {
@@ -269,7 +361,47 @@ function headerOf(part: GmailPayload, name: string): string {
 function contentIdOf(part: GmailPayload): string | null {
   const raw = headerOf(part, "content-id").trim();
   if (!raw) return null;
-  return raw.replace(/^<|>$/g, "").trim().toLowerCase() || null;
+  return normalizeCid(raw) || null;
+}
+
+function contentLocationOf(part: GmailPayload): string | null {
+  const raw = headerOf(part, "content-location").trim();
+  if (!raw) return null;
+  return normalizeCid(raw.replace(/^cid:/i, "")) || null;
+}
+
+/** Word OLE placeholders — not user-facing images. */
+export function isJunkAttachmentFilename(filename: string): boolean {
+  const base = filename.trim().split(/[/\\]/).pop() ?? filename;
+  return /^~wrd\d+/i.test(base) || /^~wrl\d+/i.test(base);
+}
+
+/** Outlook/Word auto-names for CID inline images (image001.png). */
+export function isOutlookInlineImageName(filename: string): boolean {
+  const base = filename.trim().split(/[/\\]/).pop() ?? filename;
+  return /^image\d{3}\.(png|jpe?g|gif|bmp|wmz)$/i.test(base);
+}
+
+function imageMimeOf(part: GmailPayload): string | null {
+  const mime = (part.mimeType ?? "application/octet-stream").toLowerCase().split(";")[0]?.trim() ?? "";
+  if (mime.startsWith("image/")) return mime;
+  const name = (part.filename ?? "").toLowerCase();
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  if (name.endsWith(".gif")) return "image/gif";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".bmp")) return "image/bmp";
+  return null;
+}
+
+function rememberCid(
+  map: Map<string, { mime: string; base64: string }>,
+  cid: string,
+  dataUrl: { mime: string; base64: string },
+) {
+  map.set(cid, dataUrl);
+  const local = cid.split("@")[0];
+  if (local && !map.has(local)) map.set(local, dataUrl);
 }
 
 function collectCidData(payload?: GmailPayload): Map<string, { mime: string; base64: string }> {
@@ -281,16 +413,18 @@ function collectCidData(payload?: GmailPayload): Map<string, { mime: string; bas
       for (const child of part.parts ?? []) walk(child);
       return;
     }
-    const cid = contentIdOf(part);
+    const filename = (part.filename ?? "").trim();
+    if (filename && isJunkAttachmentFilename(filename)) return;
+    const cid = contentIdOf(part) ?? contentLocationOf(part);
     const data = part.body?.data;
     if (!cid || !data) return;
-    if (!mime.startsWith("image/")) return;
+    const imageMime = imageMimeOf(part);
+    if (!imageMime) return;
     const bytes = decodeBase64Url(data);
     if (bytes.length === 0 || bytes.length > MAX_INLINE_BYTES) return;
-    const dataUrl = { mime: mime.split(";")[0] ?? mime, base64: bytes.toString("base64") };
-    map.set(cid, dataUrl);
-    const local = cid.split("@")[0];
-    if (local && !map.has(local)) map.set(local, dataUrl);
+    const payload = { mime: imageMime, base64: bytes.toString("base64") };
+    rememberCid(map, cid, payload);
+    if (filename) rememberCid(map, filename.toLowerCase(), payload);
   };
   walk(payload);
   return map;
@@ -312,20 +446,150 @@ function rewriteCidImages(
 ): { html: string; inlined: Set<string> } {
   const inlined = new Set<string>();
   if (!cids.size) return { html, inlined };
-  const next = html.replace(
-    /\bsrc\s*=\s*(["']?)cid:([^"'>\s]+)\1/gi,
-    (match, quote: string, raw: string) => {
-      const cid = normalizeCid(raw);
-      const part = cids.get(cid) ?? cids.get(cid.split("@")[0] ?? "");
-      if (!part) return match;
-      inlined.add(cid);
-      const local = cid.split("@")[0];
-      if (local) inlined.add(local);
-      const q = quote || '"';
-      return `src=${q}data:${part.mime};base64,${part.base64}${q}`;
-    },
-  );
+
+  const lookup = (raw: string) => {
+    const cid = normalizeCid(raw);
+    return { cid, part: cids.get(cid) ?? cids.get(cid.split("@")[0] ?? "") };
+  };
+  const mark = (cid: string) => {
+    inlined.add(cid);
+    const local = cid.split("@")[0];
+    if (local) inlined.add(local);
+  };
+  const dataUrl = (part: { mime: string; base64: string }) => `data:${part.mime};base64,${part.base64}`;
+
+  let next = html.replace(/\bsrc\s*=\s*(["']?)cid:([^"'>\s]+)\1/gi, (match, quote: string, raw: string) => {
+    const { cid, part } = lookup(raw);
+    if (!part) return match;
+    mark(cid);
+    const q = quote || '"';
+    return `src=${q}${dataUrl(part)}${q}`;
+  });
+  next = next.replace(/\bbackground\s*=\s*(["']?)cid:([^"'>\s]+)\1/gi, (match, quote: string, raw: string) => {
+    const { cid, part } = lookup(raw);
+    if (!part) return match;
+    mark(cid);
+    const q = quote || '"';
+    return `background=${q}${dataUrl(part)}${q}`;
+  });
+  next = next.replace(/url\(\s*(['"]?)cid:([^'")\s]+)\1\s*\)/gi, (match, quote: string, raw: string) => {
+    const { cid, part } = lookup(raw);
+    if (!part) return match;
+    mark(cid);
+    return `url(${quote}${dataUrl(part)}${quote})`;
+  });
   return { html: next, inlined };
+}
+
+export type CidFetch = {
+  gmailMessageID: string;
+  attachmentId: string;
+  cid: string;
+  mime: string;
+  filename?: string;
+};
+
+function referencedCids(html: string): Set<string> {
+  const set = new Set<string>();
+  const add = (raw: string) => {
+    const cid = normalizeCid(raw);
+    if (!cid) return;
+    set.add(cid);
+    const local = cid.split("@")[0];
+    if (local) set.add(local);
+  };
+  html.replace(/\bcid:([^"'>\s)]+)/gi, (_, raw: string) => {
+    add(raw);
+    return "";
+  });
+  return set;
+}
+
+export function collectCidFetches(payload: GmailPayload | undefined, gmailMessageID: string): CidFetch[] {
+  const out: CidFetch[] = [];
+  if (!payload) return out;
+  const needed = referencedCids(decodeParts(payload).html ?? "");
+  const walk = (part: GmailPayload) => {
+    const mime = (part.mimeType ?? "").toLowerCase();
+    if (mime.startsWith("multipart/")) {
+      for (const child of part.parts ?? []) walk(child);
+      return;
+    }
+    const filename = (part.filename ?? "").trim();
+    if (filename && isJunkAttachmentFilename(filename)) return;
+    const attachmentId = part.body?.attachmentId;
+    if (!attachmentId || part.body?.data) return;
+    const imageMime = imageMimeOf(part);
+    if (!imageMime) return;
+    const cid = contentIdOf(part);
+    const location = contentLocationOf(part);
+    const fileKey = filename.toLowerCase();
+    const referenced =
+      Boolean(fileKey) && (needed.has(fileKey) || needed.has(fileKey.replace(/\.[^.]+$/, "")));
+    if (!cid && !location && !referenced) return;
+    out.push({
+      gmailMessageID,
+      attachmentId,
+      cid: cid ?? location ?? fileKey,
+      mime: imageMime,
+      filename: fileKey || undefined,
+    });
+  };
+  walk(payload);
+  return out;
+}
+
+function filenameMatchesInlined(filename: string, inlined: Set<string>): boolean {
+  const name = filename.trim().toLowerCase();
+  if (!name) return false;
+  if (inlined.has(name)) return true;
+  const stem = name.replace(/\.[^.]+$/, "");
+  for (const cid of inlined) {
+    if (cid === name || cid === stem) return true;
+    if (cid.startsWith(`${name}@`) || cid.startsWith(`${stem}@`)) return true;
+  }
+  return false;
+}
+
+export function applyCidDataToMessages(
+  messages: Record<string, Message[]>,
+  byMessage: Map<string, Map<string, { mime: string; base64: string }>>,
+): void {
+  for (const list of Object.values(messages)) {
+    for (const message of list) {
+      const gmailId = message.gmailMessageID;
+      if (!gmailId) continue;
+      const cids = byMessage.get(gmailId);
+      if (!cids?.size) continue;
+      const inlined = new Set<string>();
+      if (message.htmlBody) {
+        const next = rewriteCidImages(message.htmlBody, cids);
+        message.htmlBody = next.html;
+        for (const cid of next.inlined) inlined.add(cid);
+      }
+      if (message.rawHtmlBody) {
+        const next = rewriteCidImages(message.rawHtmlBody, cids);
+        message.rawHtmlBody = next.html;
+        for (const cid of next.inlined) inlined.add(cid);
+      }
+      if (inlined.size && message.attachments.length) {
+        message.attachments = message.attachments.filter((file) => !filenameMatchesInlined(file.filename, inlined));
+      }
+    }
+  }
+}
+
+export function messageHasLeftoverInlineChips(message: Message): boolean {
+  if (message.attachments.length === 0) return false;
+  if (message.attachments.some((file) => isJunkAttachmentFilename(file.filename))) return true;
+  const html = `${message.htmlBody ?? ""}\n${message.rawHtmlBody ?? ""}`;
+  if (htmlHasUnresolvedCid(html)) return false;
+  if (!/data:image\//i.test(html)) return false;
+  return message.attachments.some((file) => isOutlookInlineImageName(file.filename));
+}
+
+export function htmlHasUnresolvedCid(html: string | undefined): boolean {
+  return Boolean(html && /\bcid:/i.test(html));
 }
 
 function collectAttachments(
@@ -345,6 +609,18 @@ function collectAttachments(
     const cid = contentIdOf(part);
     if (cid && (inlinedCids.has(cid) || inlinedCids.has(cid.split("@")[0] ?? ""))) return;
     const filename = part.filename?.trim();
+    if (filename && isJunkAttachmentFilename(filename)) return;
+    if (filename && filenameMatchesInlined(filename, inlinedCids)) return;
+    const disposition = headerOf(part, "content-disposition").toLowerCase();
+    const image = Boolean(imageMimeOf(part));
+    const explicitAttachment = disposition.includes("attachment");
+    if (
+      !explicitAttachment &&
+      image &&
+      (cid || disposition.includes("inline") || (filename ? isOutlookInlineImageName(filename) : false))
+    ) {
+      return;
+    }
     const attachmentId = part.body?.attachmentId;
     if (!filename && !attachmentId) return;
     if (!filename) return;
@@ -450,7 +726,13 @@ function mapThread(
 
     const clipped = clipMime(gmail.payload);
     const cidData = collectCidData(gmail.payload);
-    const rewritten = clipped.htmlBody ? rewriteCidImages(clipped.htmlBody, cidData) : { html: "", inlined: new Set<string>() };
+    const bubbleRewritten = clipped.htmlBody
+      ? rewriteCidImages(clipped.htmlBody, cidData)
+      : { html: "", inlined: new Set<string>() };
+    const rawRewritten = clipped.rawHtml
+      ? rewriteCidImages(clipped.rawHtml, cidData)
+      : { html: "", inlined: new Set<string>() };
+    const inlined = new Set([...bubbleRewritten.inlined, ...rawRewritten.inlined]);
     mapped.push({
       id: stableUuid("msg", accountEmail, gmail.id),
       conversationID,
@@ -458,13 +740,14 @@ function mapThread(
       sentAt,
       body: clipped.body,
       recipientEmails: recipients,
-      attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, rewritten.inlined),
+      attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, inlined),
       gmailMessageID: gmail.id,
       rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
       quotedBody: clipped.quoted,
       signatureBody: clipped.signatureBody,
       isPartial: false,
-      htmlBody: rewritten.html || clipped.htmlBody,
+      htmlBody: bubbleRewritten.html || clipped.htmlBody,
+      rawHtmlBody: rawRewritten.html || clipped.rawHtml,
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);

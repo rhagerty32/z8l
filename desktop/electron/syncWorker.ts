@@ -2,7 +2,14 @@ import { BrowserWindow } from "electron";
 import { googleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
-import { accountFromProfile, hashedColor, initialsFrom } from "./gmailMap.js";
+import { decodeBase64Url } from "./pkce.js";
+import {
+  accountFromProfile,
+  hashedColor,
+  htmlHasUnresolvedCid,
+  initialsFrom,
+  messageHasLeftoverInlineChips,
+} from "./gmailMap.js";
 import {
   buildRfc822,
   loadOutgoingAttachments,
@@ -26,6 +33,8 @@ import { tokenStore } from "./tokenStore.js";
 import type {
   Bootstrap,
   DataMode,
+  FetchAttachmentPayload,
+  FetchAttachmentResult,
   GoogleSession,
   MailCache,
   Message,
@@ -48,6 +57,7 @@ class SyncWorker {
   private hydrating = new Set<string>();
   private photosRefreshing = false;
   private photosQueued = false;
+  private labelsFetchedAt = 0;
 
   restore(): void {
     this.prefs = prefsStore.load();
@@ -64,6 +74,7 @@ class SyncWorker {
     if (this.prefs.dataMode === "real" && session) {
       void this.sync("automatic", Boolean(!this.cache.historyID || this.cache.conversations.length === 0));
       void this.refreshPhotos();
+      void this.refreshUserLabelsEarly();
       this.startLive();
     }
   }
@@ -86,6 +97,7 @@ class SyncWorker {
       people: real ? this.cache.people : {},
       conversations: real ? this.cache.conversations : [],
       messages: real ? this.cache.messages : {},
+      gmailLabels: real ? this.cache.gmailLabels : [],
     };
   }
 
@@ -278,7 +290,20 @@ class SyncWorker {
     const email = conversation?.accountID;
     if (!conversation || !threadID || !email) return;
     const existing = this.cache.messages[conversationID] ?? [];
-    if (existing.length > 0 && existing.every((m) => !m.isPartial)) return;
+    const unresolvedCid = existing.some(
+      (m) => htmlHasUnresolvedCid(m.htmlBody) || htmlHasUnresolvedCid(m.rawHtmlBody),
+    );
+    const missingRawHtml = existing.some((m) => !m.isPartial && !m.rawHtmlBody && Boolean(m.htmlBody));
+    const leftoverInlineChips = existing.some((m) => messageHasLeftoverInlineChips(m));
+    if (
+      existing.length > 0 &&
+      existing.every((m) => !m.isPartial) &&
+      !unresolvedCid &&
+      !missingRawHtml &&
+      !leftoverInlineChips
+    ) {
+      return;
+    }
     if (this.hydrating.has(conversationID)) return;
     this.hydrating.add(conversationID);
     try {
@@ -292,6 +317,31 @@ class SyncWorker {
       console.log("[z8l] full thread fetch failed:", messageOf(error));
     } finally {
       this.hydrating.delete(conversationID);
+    }
+  }
+
+  async fetchAttachment(payload: FetchAttachmentPayload): Promise<FetchAttachmentResult | null> {
+    if (this.prefs.dataMode !== "real") return null;
+    const messageID = payload.gmailMessageID?.trim();
+    const attachmentID = payload.gmailAttachmentID?.trim();
+    if (!messageID || !attachmentID || !tokenStore.load()) return null;
+    const maxBytes = 20_000_000;
+    try {
+      return await this.withSendClient(async (client) => {
+        const att = await client.attachment(messageID, attachmentID);
+        if (!att?.data) return null;
+        const bytes = decodeBase64Url(att.data);
+        if (bytes.length === 0 || bytes.length > maxBytes) return null;
+        const mimeType = sniffAttachmentMime(bytes, payload.filename ?? "");
+        return {
+          dataURL: `data:${mimeType};base64,${bytes.toString("base64")}`,
+          byteCount: bytes.length,
+          mimeType,
+        };
+      });
+    } catch (error) {
+      console.log("[z8l] attachment fetch failed:", messageOf(error));
+      return null;
     }
   }
 
@@ -457,6 +507,7 @@ class SyncWorker {
     if (!session) return;
     const token = await validAccessToken(forceRefresh);
     const email = session.email;
+    await this.refreshUserLabels(token, kind === "full" || this.cache.gmailLabels.length === 0);
     if (kind === "full") {
       await this.runFullSync(email, token, userVisible);
       return;
@@ -660,6 +711,32 @@ class SyncWorker {
     this.cache = applyPersonPhotos(this.cache, ProfilePhotoSync.hydrate());
   }
 
+  private async refreshUserLabelsEarly(): Promise<void> {
+    try {
+      const token = await validAccessToken();
+      await this.refreshUserLabels(token, this.cache.gmailLabels.length === 0);
+    } catch (error) {
+      console.log("[z8l] labels refresh failed:", messageOf(error));
+    }
+  }
+
+  private async refreshUserLabels(token: string, force = false): Promise<void> {
+    const ttlMs = 5 * 60 * 1000;
+    if (!force && this.cache.gmailLabels.length > 0 && Date.now() - this.labelsFetchedAt < ttlMs) {
+      return;
+    }
+    try {
+      const labels = await new GmailAPIClient(token).listUserLabels();
+      this.labelsFetchedAt = Date.now();
+      if (gmailLabelsEqual(this.cache.gmailLabels, labels)) return;
+      this.cache = { ...this.cache, gmailLabels: labels };
+      this.persist();
+      this.push();
+    } catch (error) {
+      console.log("[z8l] labels refresh failed:", messageOf(error));
+    }
+  }
+
   private async refreshPhotos(): Promise<void> {
     if (this.prefs.dataMode !== "real") return;
     if (this.photosRefreshing) {
@@ -730,6 +807,23 @@ class SyncWorker {
   }
 }
 
+function gmailLabelsEqual(
+  a: MailCache["gmailLabels"],
+  b: MailCache["gmailLabels"],
+): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((label, index) => {
+    const other = b[index];
+    return (
+      Boolean(other) &&
+      label.id === other.id &&
+      label.name === other.name &&
+      (label.color?.backgroundColor ?? "") === (other.color?.backgroundColor ?? "") &&
+      (label.color?.textColor ?? "") === (other.color?.textColor ?? "")
+    );
+  });
+}
+
 function isCanceled(error: unknown): boolean {
   return error instanceof Error && /canceled/i.test(error.message);
 }
@@ -748,6 +842,33 @@ function slimMessage(message: Message): Message {
       kind: file.kind,
     })),
   };
+}
+
+function sniffAttachmentMime(bytes: Buffer, filename: string): string {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return "image/gif";
+  if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
+    return "application/pdf";
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) return "application/zip";
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return "application/gzip";
+  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+  const byExt: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    bmp: "image/bmp",
+    pdf: "application/pdf",
+    txt: "text/plain",
+    zip: "application/zip",
+    gz: "application/gzip",
+  };
+  return byExt[ext] ?? "application/octet-stream";
 }
 
 export const syncWorker = new SyncWorker();

@@ -1,21 +1,57 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { bytes } from "../format";
+import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
+import { bytes, relativeListTime } from "../format";
 import { Icon } from "../icons";
 import { actions } from "../store";
 import type { Attachment, Message } from "../types";
 
-const DATA_IMAGE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+export type ThreadFile = { file: Attachment; message: Message };
 
-/** Gmail-linked parts stay filename-only — never fetch attachment bytes. */
+const DATA_IMAGE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+const fetchCache = new Map<string, Promise<FetchAttachmentResult | null>>();
+
+export function isJunkAttachmentFilename(filename: string): boolean {
+  const base = filename.trim().split(/[/\\]/).pop() ?? filename;
+  return /^~wrd\d+/i.test(base) || /^~wrl\d+/i.test(base);
+}
+
+export function isOutlookInlineImageName(filename: string): boolean {
+  const base = filename.trim().split(/[/\\]/).pop() ?? filename;
+  return /^image\d{3}\.(png|jpe?g|gif|bmp|wmz)$/i.test(base);
+}
+
+export function isHiddenAttachmentChip(file: Attachment, message?: Message): boolean {
+  if (isJunkAttachmentFilename(file.filename)) return true;
+  if (!message || !isOutlookInlineImageName(file.filename)) return false;
+  const html = `${message.htmlBody ?? ""}\n${message.rawHtmlBody ?? ""}`;
+  if (/\bcid:/i.test(html)) return false;
+  return /data:image\//i.test(html);
+}
+
+export function filesInMessages(messages: Message[]): ThreadFile[] {
+  return messages.flatMap((message) =>
+    message.attachments
+      .filter((file) => !isHiddenAttachmentChip(file, message))
+      .map((file) => ({ file, message })),
+  );
+}
+
+export function attachmentTypeLabel(file: Attachment): string {
+  const dot = file.filename.lastIndexOf(".");
+  if (dot > 0) return file.filename.slice(dot + 1).toUpperCase();
+  return file.kind === "image" ? "Image" : "File";
+}
+
+/** True when bytes are only on Gmail and have not been loaded locally. */
 export function isGmailRemoteAttachment(file: Attachment): boolean {
-  return Boolean(file.gmailAttachmentID);
+  return Boolean(file.gmailAttachmentID) && !file.dataURL && !file.fileURL;
 }
 
 export function attachmentPreviewSrc(file: Attachment, message?: Message): string | null {
-  if (isGmailRemoteAttachment(file)) return null;
   if (file.dataURL) return file.dataURL;
   if (file.fileURL) return file.fileURL;
+  if (file.gmailAttachmentID) return null;
   if (file.kind !== "image" || !message) return null;
   return dataUrlFromMessage(message, file.filename);
 }
@@ -33,6 +69,30 @@ function dataUrlFromMessage(message: Message, filename: string): string | null {
   }
   const urls = html.match(DATA_IMAGE) ?? [];
   return urls.length === 1 ? urls[0] : null;
+}
+
+function fetchGmailAttachment(file: Attachment, message?: Message): Promise<FetchAttachmentResult | null> {
+  const messageID = file.gmailMessageID ?? message?.gmailMessageID;
+  const attachmentID = file.gmailAttachmentID;
+  const api = desktopAPI();
+  if (!messageID || !attachmentID || !api?.fetchAttachment) return Promise.resolve(null);
+  const key = `${messageID}:${attachmentID}`;
+  const cached = fetchCache.get(key);
+  if (cached) return cached;
+  const pending = api.fetchAttachment({
+    gmailMessageID: messageID,
+    gmailAttachmentID: attachmentID,
+    filename: file.filename,
+  }).then((result) => {
+    if (!result) fetchCache.delete(key);
+    return result;
+  });
+  fetchCache.set(key, pending);
+  if (fetchCache.size > 24) {
+    const first = fetchCache.keys().next().value;
+    if (first && first !== key) fetchCache.delete(first);
+  }
+  return pending;
 }
 
 function downloadLocal(src: string, filename: string) {
@@ -63,10 +123,11 @@ function typeLabel(file: Attachment, src: string | null): string {
 }
 
 export function AttachmentList({ message }: { message: Message }) {
-  if (message.attachments.length === 0) return null;
+  const files = message.attachments.filter((file) => !isHiddenAttachmentChip(file, message));
+  if (files.length === 0) return null;
   return (
     <div className="attach-list">
-      {message.attachments.map((file) => (
+      {files.map((file) => (
         <AttachmentView key={file.id} attachment={file} message={message} />
       ))}
     </div>
@@ -76,16 +137,42 @@ export function AttachmentList({ message }: { message: Message }) {
 export function AttachmentView({
   attachment,
   message,
+  layout = "chip",
+  senderName,
 }: {
   attachment: Attachment;
   message?: Message;
+  layout?: "chip" | "rail";
+  senderName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const src = attachmentPreviewSrc(attachment, message);
 
   return (
     <>
-      {attachment.kind === "image" && src ? (
+      {layout === "rail" ? (
+        <button
+          type="button"
+          className="thread-file-row"
+          onClick={() => setOpen(true)}
+          title={attachment.filename}
+        >
+          <Icon name="paperclip" size={15} />
+          <span className="thread-file-copy">
+            <strong>{attachment.filename}</strong>
+            <em>
+              {[
+                attachmentTypeLabel(attachment),
+                attachment.byteCount > 0 ? bytes(attachment.byteCount) : null,
+                senderName,
+                message ? relativeListTime(message.sentAt) : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </em>
+          </span>
+        </button>
+      ) : attachment.kind === "image" && src ? (
         <button type="button" className="attach-image" onClick={() => setOpen(true)} title={attachment.filename}>
           <img src={src} alt={attachment.filename} />
           <span>{attachment.filename}</span>
@@ -93,7 +180,7 @@ export function AttachmentView({
       ) : (
         <button type="button" className="attach is-button" onClick={() => setOpen(true)} title={attachment.filename}>
           <Icon name="paperclip" size={13} />
-          {attachment.filename}
+          <span className="attach-name">{attachment.filename}</span>
           {attachment.byteCount > 0 ? <em>{bytes(attachment.byteCount)}</em> : null}
         </button>
       )}
@@ -109,6 +196,36 @@ export function AttachmentView({
   );
 }
 
+export function ThreadAttachmentRail({
+  files,
+  senderName,
+}: {
+  files: ThreadFile[];
+  senderName: (email: string) => string;
+}) {
+  if (files.length === 0) {
+    return (
+      <div className="thread-files-empty">
+        <strong>No attachments</strong>
+        <span>Files in this conversation show up here.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="thread-file-rail">
+      {files.map(({ file, message }) => (
+        <AttachmentView
+          key={file.id}
+          attachment={file}
+          message={message}
+          layout="rail"
+          senderName={senderName(message.from)}
+        />
+      ))}
+    </div>
+  );
+}
+
 function AttachmentPreview({
   attachment,
   message,
@@ -120,11 +237,13 @@ function AttachmentPreview({
   src: string | null;
   onClose: () => void;
 }) {
-  const remote = isGmailRemoteAttachment(attachment);
-  const canDownload = Boolean(src) && !remote;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(src);
+  const [status, setStatus] = useState<"ready" | "loading" | "error">(src ? "ready" : "loading");
   const threadID = message?.conversationID ?? null;
-  const pdf = Boolean(src) && isPdfAttachment(attachment, src);
-  const image = Boolean(src) && (attachment.kind === "image" || Boolean(mimeFromSrc(src)?.startsWith("image/")));
+  const previewSrc = loadedSrc ?? src;
+  const pdf = Boolean(previewSrc) && isPdfAttachment(attachment, previewSrc);
+  const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
+  const canDownload = Boolean(previewSrc);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -137,14 +256,38 @@ function AttachmentPreview({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  useEffect(() => {
+    if (src) {
+      setLoadedSrc(src);
+      setStatus("ready");
+      return;
+    }
+    let cancelled = false;
+    setStatus("loading");
+    void fetchGmailAttachment(attachment, message).then((result) => {
+      if (cancelled) return;
+      if (result?.dataURL) {
+        setLoadedSrc(result.dataURL);
+        setStatus("ready");
+        return;
+      }
+      setStatus("error");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attachment, message, src]);
+
   const download = () => {
-    if (!src || remote) return;
-    downloadLocal(src, attachment.filename);
+    if (!previewSrc) return;
+    downloadLocal(previewSrc, attachment.filename);
   };
+
+  const usable = previewSrc ? { ...attachment, dataURL: previewSrc } : attachment;
 
   const forward = () => {
     actions().beginCompose({
-      attachments: [attachment],
+      attachments: [usable],
       subject: attachment.filename ? `Fwd: ${attachment.filename}` : "",
     });
     onClose();
@@ -152,9 +295,16 @@ function AttachmentPreview({
 
   const attachToThread = () => {
     if (!threadID) return;
-    actions().addDraftAttachment(threadID, attachment);
+    actions().addDraftAttachment(threadID, usable);
     onClose();
   };
+
+  const missingLabel =
+    status === "loading"
+      ? "Loading from Gmail…"
+      : isGmailRemoteAttachment(attachment)
+        ? "Couldn’t load from Gmail"
+        : "Not available locally";
 
   return createPortal(
     <div className="attach-preview-overlay" role="presentation" onClick={onClose}>
@@ -166,23 +316,25 @@ function AttachmentPreview({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="attach-preview-header">
-          <strong id="attach-preview-title">{attachment.filename}</strong>
+          <strong id="attach-preview-title" title={attachment.filename}>
+            {attachment.filename}
+          </strong>
           <button className="ghost-chip" type="button" onClick={onClose}>
             Close
           </button>
         </header>
         <div className="attach-preview-body">
-          {image && src ? (
-            <img className="attach-preview-img" src={src} alt={attachment.filename} />
-          ) : pdf && src ? (
-            <iframe className="attach-preview-pdf" title={attachment.filename} src={src} />
+          {image && previewSrc ? (
+            <img className="attach-preview-img" src={previewSrc} alt={attachment.filename} />
+          ) : pdf && previewSrc ? (
+            <iframe className="attach-preview-pdf" title={attachment.filename} src={previewSrc} />
           ) : (
             <div className="attach-preview-placeholder">
               <Icon name="paperclip" size={28} />
-              <strong>{attachment.filename}</strong>
-              <span>{typeLabel(attachment, src)}</span>
+              <strong title={attachment.filename}>{attachment.filename}</strong>
+              <span>{typeLabel(attachment, previewSrc)}</span>
               {attachment.byteCount > 0 ? <em>{bytes(attachment.byteCount)}</em> : null}
-              {remote || !src ? <em>Not available locally</em> : null}
+              {!previewSrc ? <em>{missingLabel}</em> : null}
             </div>
           )}
         </div>
@@ -191,7 +343,7 @@ function AttachmentPreview({
             className="ghost-chip"
             type="button"
             disabled={!canDownload}
-            title={canDownload ? "Download" : "Not available locally"}
+            title={canDownload ? "Download" : missingLabel}
             onClick={download}
           >
             Download

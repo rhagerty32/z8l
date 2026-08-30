@@ -1,3 +1,10 @@
+import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout";
+import { peelEmail, type PeelHints } from "./emailPeel";
+import type { Message } from "./types";
+
+export { isRichLayoutEmail, type RichLayoutHints };
+export type { PeelHints };
+
 const BLOCK_TAGS = new Set([
   "ADDRESS",
   "ARTICLE",
@@ -82,27 +89,129 @@ const DROP_TAGS = new Set([
   "TITLE",
 ]);
 
+/** Tags that must not run or navigate inside a full-HTML mail viewer. */
+const RAW_DROP_TAGS = new Set([
+  "SCRIPT",
+  "NOSCRIPT",
+  "IFRAME",
+  "OBJECT",
+  "EMBED",
+  "FORM",
+  "INPUT",
+  "BUTTON",
+  "TEXTAREA",
+  "SELECT",
+  "OPTION",
+  "SVG",
+  "CANVAS",
+  "VIDEO",
+  "AUDIO",
+  "SOURCE",
+  "TEMPLATE",
+  "FRAME",
+  "FRAMESET",
+]);
+
 export function looksLikeHtml(value: string): boolean {
   return /<[a-z][\s\S]*>/i.test(value);
 }
 
+/** Designed newsletters stay cards. Named people / Outlook replies stay chat bubbles. */
+export function messageUsesRichPreview(message: Message, subject?: string): boolean {
+  const html = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  if (!html) return false;
+  return isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from });
+}
+
 /** Strip Gmail/Outlook layout so a message can sit in a chat bubble. */
-export function emailHtmlForBubble(html: string): string {
-  const doc = new DOMParser().parseFromString(html, "text/html");
+export function emailHtmlForBubble(html: string, hints?: PeelHints): string {
+  const peeled = peelEmail(html, hints);
+  const source = peeled.visibleHtml.trim() || html;
+  const doc = new DOMParser().parseFromString(source, "text/html");
   dropTags(doc, DROP_TAGS);
+  dropQuotedSubtrees(doc);
+  dropBannersAndNotices(doc);
   flattenTables(doc);
   const out = doc.createElement("div");
-  copySafe(doc.body, out);
+  copySafe(doc.body, out, doc);
   pruneEmpty(out);
   collapseBlankRuns(out);
   trimTrailingBlanks(out);
   return out.innerHTML.trim();
 }
 
+/**
+ * Full document for View Raw — tables, styles, images, branded layout.
+ * Scripts and active content are removed; links open in a new context.
+ */
+export function emailHtmlForRawDocument(html: string): string {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  dropTags(doc, RAW_DROP_TAGS);
+  sanitizeRawTree(doc.documentElement);
+  const head = doc.head ?? doc.createElement("head");
+  if (!doc.head) doc.documentElement.prepend(head);
+  if (!doc.querySelector("meta[charset], meta[http-equiv='content-type' i]")) {
+    const charset = doc.createElement("meta");
+    charset.setAttribute("charset", "utf-8");
+    head.prepend(charset);
+  }
+  if (!doc.querySelector("meta[name='viewport']")) {
+    const viewport = doc.createElement("meta");
+    viewport.setAttribute("name", "viewport");
+    viewport.setAttribute("content", "width=device-width, initial-scale=1");
+    head.prepend(viewport);
+  }
+  const reset = doc.createElement("style");
+  reset.textContent = "html,body{margin:0;background:#fff;color-scheme:light;}";
+  head.prepend(reset);
+  return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
+}
+
 function dropTags(doc: Document, tags: Set<string>) {
   for (const tag of tags) {
     for (const node of [...doc.querySelectorAll(tag.toLowerCase())]) node.remove();
   }
+}
+
+function dropQuotedSubtrees(doc: Document) {
+  const selectors = [
+    "#divRplyFwdMsg",
+    "#appendonsend",
+    ".gmail_quote",
+    ".gmail_quote_container",
+    ".yahoo_quoted",
+    "blockquote.gmail_quote",
+    "blockquote[type='cite']",
+  ];
+  for (const selector of selectors) {
+    for (const el of [...doc.querySelectorAll(selector)]) {
+      let node: ChildNode | null = el;
+      while (node) {
+        const next: ChildNode | null = node.nextSibling;
+        node.parentNode?.removeChild(node);
+        node = next;
+      }
+    }
+  }
+}
+
+function dropBannersAndNotices(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const el of [...root.querySelectorAll("p, div, td, th, table, span")]) {
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 900) continue;
+    if (isCautionBanner(text) || isLegalNotice(text)) el.remove();
+  }
+}
+
+function isCautionBanner(text: string): boolean {
+  return /^(CAUTION:\s*)?This e-?mail originated from outside/i.test(text);
+}
+
+function isLegalNotice(text: string): boolean {
+  if (!/^(NOTICE|CONFIDENTIALITY NOTICE|DISCLAIMER)\s*:/i.test(text)) return false;
+  return /confidential|privileged|privacy act|intended (only )?for/i.test(text);
 }
 
 function flattenTables(doc: Document) {
@@ -122,7 +231,7 @@ function flattenTables(doc: Document) {
   }
 }
 
-function copySafe(from: Node, into: Element) {
+function copySafe(from: Node, into: Element, sourceDoc: Document) {
   const doc = into.ownerDocument;
   for (const child of Array.from(from.childNodes)) {
     if (child.nodeType === Node.COMMENT_NODE) continue;
@@ -134,12 +243,12 @@ function copySafe(from: Node, into: Element) {
     const tag = child.tagName;
     if (DROP_TAGS.has(tag)) continue;
     if (tag === "IMG") {
-      const img = safeImage(doc, child);
+      const img = safeImage(doc, sourceDoc, child);
       if (img) into.appendChild(img);
       continue;
     }
     if (!KEEP_TAGS.has(tag)) {
-      copySafe(child, into);
+      copySafe(child, into, sourceDoc);
       if (BLOCK_TAGS.has(tag) && into.lastChild && into.lastChild.nodeName !== "BR") {
         into.appendChild(doc.createElement("br"));
       }
@@ -152,25 +261,49 @@ function copySafe(from: Node, into: Element) {
       next.setAttribute("target", "_blank");
       next.setAttribute("rel", "noreferrer noopener");
     }
-    copySafe(child, next);
+    copySafe(child, next, sourceDoc);
     into.appendChild(next);
   }
 }
 
-function safeImage(doc: Document, source: HTMLElement): HTMLImageElement | null {
-  const src = (source.getAttribute("src") ?? "").trim();
+function safeImage(doc: Document, sourceDoc: Document, source: HTMLElement): HTMLImageElement | null {
+  const raw = (source.getAttribute("src") ?? "").trim();
+  const src = resolveImageSrc(sourceDoc, raw);
   if (!isSafeImageSrc(src)) return null;
   if (isSpacerImage(source, src)) return null;
   const img = doc.createElement("img");
   img.setAttribute("src", src);
+  img.setAttribute("referrerpolicy", "no-referrer");
   const alt = (source.getAttribute("alt") ?? "").trim();
   if (alt) img.setAttribute("alt", alt);
   return img;
 }
 
-function isSafeImageSrc(src: string): boolean {
+function resolveImageSrc(doc: Document, src: string): string {
+  if (!src) return src;
+  if (src.startsWith("//")) {
+    try {
+      return new URL(`https:${src}`).href;
+    } catch {
+      return src;
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(src)) return src;
+  const base = doc.querySelector("base")?.getAttribute("href")?.trim();
+  if (!base) return src;
+  try {
+    return new URL(src, base).href;
+  } catch {
+    return src;
+  }
+}
+
+export function isSafeImageSrc(src: string): boolean {
   const lower = src.toLowerCase();
-  if (!src || lower.startsWith("cid:")) return false;
+  if (!src) return false;
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return false;
+  if (lower.startsWith("cid:")) return true;
+  if (lower.startsWith("blob:")) return true;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return true;
   try {
     const url = new URL(src);
@@ -211,6 +344,112 @@ function safeHref(raw: string | null): string | null {
     return null;
   }
   return null;
+}
+
+function sanitizeRawTree(root: Element) {
+  for (const el of [...root.querySelectorAll("*")]) {
+    for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on") || name === "srcdoc" || name === "formaction" || name === "xlink:href") {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "href" || name === "src" || name === "background" || name === "poster" || name === "action") {
+        const allowMailto = name === "href";
+        const safe = sanitizeRawUrl(attr.value, allowMailto);
+        if (safe) el.setAttribute(attr.name, safe);
+        else el.removeAttribute(attr.name);
+        continue;
+      }
+      if (name === "srcset") {
+        const safe = sanitizeSrcset(attr.value);
+        if (safe) el.setAttribute("srcset", safe);
+        else el.removeAttribute("srcset");
+        continue;
+      }
+      if (name === "style") {
+        const safe = sanitizeStyleAttr(attr.value);
+        if (safe) el.setAttribute("style", safe);
+        else el.removeAttribute("style");
+      }
+    }
+    if (el.tagName === "A" || el.tagName === "AREA") {
+      el.setAttribute("target", "_blank");
+      el.setAttribute("rel", "noreferrer noopener");
+    }
+    if (el.tagName === "IMG") {
+      el.setAttribute("referrerpolicy", "no-referrer");
+      const src = el.getAttribute("src");
+      if (src && !isSafeImageSrc(src) && !isRelativeUrl(src)) el.removeAttribute("src");
+    }
+    if (el.tagName === "BASE") {
+      const href = sanitizeRawUrl(el.getAttribute("href") ?? "", false);
+      if (href) el.setAttribute("href", href);
+      else el.remove();
+    }
+    if (el.tagName === "META") {
+      const httpEquiv = (el.getAttribute("http-equiv") ?? "").toLowerCase();
+      if (httpEquiv && httpEquiv !== "content-type") el.remove();
+    }
+    if (el.tagName === "LINK") {
+      const rel = (el.getAttribute("rel") ?? "").toLowerCase();
+      const href = sanitizeRawUrl(el.getAttribute("href") ?? "", false);
+      if (rel !== "stylesheet" || !href) el.remove();
+    }
+  }
+}
+
+function sanitizeRawUrl(raw: string, allowMailto: boolean): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const lower = value.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return null;
+  if (lower.startsWith("data:text/html")) return null;
+  if (lower.startsWith("cid:") || lower.startsWith("blob:")) return value;
+  if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return value;
+  if (value.startsWith("//")) {
+    try {
+      const url = new URL(`https:${value}`);
+      return url.protocol === "https:" ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" || url.protocol === "http:") return value;
+    if (allowMailto && url.protocol === "mailto:") return value;
+  } catch {
+    if (isRelativeUrl(value)) return value;
+  }
+  return null;
+}
+
+function isRelativeUrl(value: string): boolean {
+  return Boolean(value) && !/^[a-z][a-z0-9+.-]*:/i.test(value);
+}
+
+function sanitizeSrcset(value: string): string | null {
+  const parts = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [url, ...rest] = part.split(/\s+/);
+      if (!url) return null;
+      const safe = sanitizeRawUrl(url, false);
+      if (!safe) return null;
+      return [safe, ...rest].join(" ");
+    })
+    .filter((part): part is string => Boolean(part));
+  return parts.length ? parts.join(", ") : null;
+}
+
+function sanitizeStyleAttr(value: string): string {
+  return value
+    .replace(/expression\s*\([^)]*\)/gi, "none")
+    .replace(/url\s*\(\s*['"]?\s*(?:javascript|vbscript|data\s*:\s*text\s*\/\s*html)[^)]*\)/gi, "none")
+    .replace(/-moz-binding\s*:[^;]*/gi, "");
 }
 
 function pruneEmpty(root: Element) {

@@ -1,4 +1,4 @@
-import type { Account, Conversation, Message, Person } from "./types";
+import type { Account, Conversation, GmailLabel, Message, Person } from "./types";
 
 export type DataMode = "dummy" | "real";
 
@@ -28,6 +28,7 @@ export type Bootstrap = {
   people: Record<string, Person>;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
+  gmailLabels?: GmailLabel[];
   focusConversationID?: string;
 };
 
@@ -60,6 +61,18 @@ export type SendMailResult = {
   conversationID: string;
 };
 
+export type FetchAttachmentPayload = {
+  gmailMessageID: string;
+  gmailAttachmentID: string;
+  filename?: string;
+};
+
+export type FetchAttachmentResult = {
+  dataURL: string;
+  byteCount: number;
+  mimeType: string;
+};
+
 export type DraftStatus = {
   available: boolean;
   help: string;
@@ -81,6 +94,8 @@ export type WebhookPostResult = {
   ok: boolean;
   status?: number;
   error?: string;
+  /** Header name that was sent — never the secret. */
+  header?: string;
 };
 
 export type TailscalePeer = {
@@ -149,6 +164,7 @@ export type DesktopAPI = {
   googleCancel: () => Promise<void>;
   resync: () => Promise<void>;
   hydrateThread: (id: string) => Promise<void>;
+  fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   archive: (id: string) => Promise<void>;
   unarchive?: (id: string) => Promise<void>;
@@ -195,6 +211,15 @@ export type DesktopAPI = {
     iconDataURL?: string;
     conversationID?: string;
   }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  scheduleSnoozeNotification?: (payload: {
+    conversationID: string;
+    fireAt: string;
+    title: string;
+    subtitle?: string;
+    body: string;
+  }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  cancelSnoozeNotification?: (conversationID: string) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  cancelAllSnoozeNotifications?: () => Promise<NotificationShowResult | void> | NotificationShowResult | void;
   postWebhook?: (payload: {
     url: string;
     header: string;

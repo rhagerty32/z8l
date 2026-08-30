@@ -154,7 +154,7 @@ export function ComposerHubSpotMenu({
 
           {!hubspot.apiConfigured ? (
             <p className="hubspot-assoc-hint">
-              Add a private app token in Settings → Integrations to attach contacts, companies, and deals.
+              Add a private app token in Settings → Plugins to attach contacts, companies, and deals.
             </p>
           ) : null}
 

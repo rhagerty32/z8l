@@ -161,6 +161,63 @@ export function colorsEqual(a?: GmailLabelColor | null, b?: GmailLabelColor | nu
   return (a?.backgroundColor ?? "").toLowerCase() === (b?.backgroundColor ?? "").toLowerCase();
 }
 
+export function mergeRemoteUserLabels(
+  local: GmailLabel[],
+  remote: GmailLabel[],
+): { labels: GmailLabel[]; renamedIDs: Record<string, string> } {
+  const renamedIDs: Record<string, string> = {};
+  const remoteByName = new Map(remote.map((label) => [label.name.toLowerCase(), label]));
+  const remoteIDs = new Set(remote.map((label) => label.id));
+  const kept: GmailLabel[] = [];
+  for (const label of local) {
+    const match = remoteByName.get(label.name.toLowerCase());
+    if (match) {
+      if (label.id !== match.id) renamedIDs[label.id] = match.id;
+      continue;
+    }
+    if (remoteIDs.has(label.id)) continue;
+    kept.push(label);
+  }
+  const merged = remote.map((label) => {
+    const prior = local.find(
+      (item) => item.id === label.id || item.name.toLowerCase() === label.name.toLowerCase(),
+    );
+    if (!label.color && prior?.color) return { ...label, color: prior.color };
+    return label;
+  });
+  return { labels: sortLabels([...merged, ...kept]), renamedIDs };
+}
+
+export function remapLabelIDs(ids: string[] | undefined, renamedIDs: Record<string, string>): string[] {
+  if (!ids?.length) return [];
+  if (Object.keys(renamedIDs).length === 0) return [...ids];
+  return [...new Set(ids.map((id) => renamedIDs[id] ?? id))];
+}
+
+export function remapStoredConversationLabels(renamedIDs: Record<string, string>) {
+  if (Object.keys(renamedIDs).length === 0) return;
+  const map = loadConversationLabels();
+  const next: Record<string, string[]> = {};
+  for (const [conversationID, ids] of Object.entries(map)) {
+    const remapped = remapLabelIDs(ids, renamedIDs);
+    if (remapped.length) next[conversationID] = remapped;
+  }
+  saveConversationLabels(next);
+}
+
+export function gmailLabelCatalogsEqual(a: GmailLabel[], b: GmailLabel[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((label, index) => {
+    const other = b[index];
+    return (
+      Boolean(other) &&
+      label.id === other.id &&
+      label.name === other.name &&
+      colorsEqual(label.color, other.color)
+    );
+  });
+}
+
 export function findLabelHotkeyID(
   hotkeys: Record<string, ShortcutBinding>,
   binding: ShortcutBinding,

@@ -37,6 +37,24 @@ function focusMainWindow() {
   win.focus();
 }
 
+export function deliverConversationOpen(conversationID: string) {
+  const wins = BrowserWindow.getAllWindows();
+  const win = wins[0];
+  if (!win) return false;
+  focusMainWindow();
+  const send = () => {
+    for (const next of BrowserWindow.getAllWindows()) {
+      next.webContents.send("z8l:open-conversation", conversationID);
+    }
+  };
+  if (win.webContents.isLoadingMainFrame()) {
+    win.webContents.once("did-finish-load", send);
+  } else {
+    send();
+  }
+  return true;
+}
+
 function log(message: string, extra?: Record<string, unknown>) {
   if (extra) console.log(`[z8l:notify] ${message}`, extra);
   else console.log(`[z8l:notify] ${message}`);
@@ -106,12 +124,9 @@ function postNotification(
   notification.on("click", () => {
     log("click", { title });
     drop();
-    focusMainWindow();
     const id = payload.conversationID;
-    if (!id) return;
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send("z8l:open-conversation", id);
-    }
+    if (id) deliverConversationOpen(id);
+    else focusMainWindow();
   });
   notification.on("close", () => {
     log("close", { title });

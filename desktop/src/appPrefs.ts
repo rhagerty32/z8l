@@ -9,6 +9,8 @@ import {
   type ThreadQuoteStyle,
   type ThreadRunStyle,
 } from "./threadDisplay";
+import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
+import type { InboxSortMode } from "./types";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
 export { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES };
@@ -26,10 +28,17 @@ export type UnreadAccent =
   | "teal"
   | "gray";
 
+export type OutgoingAccent = "z8l" | UnreadAccent;
+
+export type WaitingDismissControl = "done" | "icon";
+
 export type AppPrefs = {
   sidebarOpen: boolean;
   conversationListOpen: boolean;
   inspectorOpen: boolean;
+  sidebarWidth: number;
+  conversationListWidth: number;
+  inspectorWidth: number;
   desktopNotificationsEnabled: boolean;
   dockUnreadBadge: boolean;
   mutedThreadIDs: string[];
@@ -39,12 +48,16 @@ export type AppPrefs = {
   unreadShowBackground: boolean;
   unreadBold: boolean;
   unreadAccent: UnreadAccent;
+  outgoingAccent: OutgoingAccent;
   legacySentMailbox: boolean;
   teamEmails: string[];
   threadRunStyle: ThreadRunStyle;
   threadQuoteStyle: ThreadQuoteStyle;
   threadDensity: ThreadDensity;
   threadAutoDigest: boolean;
+  inboxSortMode: InboxSortMode;
+  waitingEnabled: boolean;
+  waitingDismissControl: WaitingDismissControl;
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -52,6 +65,9 @@ export const PREF_KEYS = {
   sidebarOpen: "z8l.sidebarOpen",
   conversationListOpen: "z8l.conversationListOpen",
   inspectorOpen: "z8l.inspectorOpen",
+  sidebarWidth: "z8l.sidebarWidth",
+  conversationListWidth: "z8l.conversationListWidth",
+  inspectorWidth: "z8l.inspectorWidth",
   desktopNotificationsEnabled: "z8l.desktopNotificationsEnabled",
   dockUnreadBadge: "z8l.dockUnreadBadge",
   mutedThreadIDs: "z8l.mutedThreadIDs",
@@ -61,12 +77,16 @@ export const PREF_KEYS = {
   unreadShowBackground: "z8l.unreadShowBackground",
   unreadBold: "z8l.unreadBold",
   unreadAccent: "z8l.unreadAccent",
+  outgoingAccent: "z8l.outgoingAccent",
   legacySentMailbox: "z8l.legacySentMailbox",
   teamEmails: "z8l.teamEmails",
   threadRunStyle: "z8l.threadRunStyle",
   threadQuoteStyle: "z8l.threadQuoteStyle",
   threadDensity: "z8l.threadDensity",
   threadAutoDigest: "z8l.threadAutoDigest",
+  inboxSortMode: "z8l.inboxSortMode",
+  waitingEnabled: "z8l.waitingEnabled",
+  waitingDismissControl: "z8l.waitingDismissControl",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -82,6 +102,16 @@ export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] 
   { id: "gray", title: "Gray", hex: "94A3B8" },
 ];
 
+export const OUTGOING_ACCENTS: { id: OutgoingAccent; title: string; hex: string }[] = [
+  { id: "z8l", title: "z8l", hex: "D57878" },
+  ...UNREAD_ACCENTS,
+];
+
+export const WAITING_DISMISS_CONTROLS: { id: WaitingDismissControl; title: string; detail: string }[] = [
+  { id: "done", title: "Done", detail: "A short Done label on waiting threads." },
+  { id: "icon", title: "Icon", detail: "Reply arrow with a slash." },
+];
+
 export const PREVIEW_LENGTHS: { id: MessagePreviewLength; title: string; lines: number | null }[] = [
   { id: "small", title: "Small", lines: 1 },
   { id: "medium", title: "Medium", lines: 2 },
@@ -93,6 +123,9 @@ const DEFAULTS: AppPrefs = {
   sidebarOpen: true,
   conversationListOpen: true,
   inspectorOpen: true,
+  sidebarWidth: PANEL_LAYOUT.sidebar.default,
+  conversationListWidth: PANEL_LAYOUT.conversationList.default,
+  inspectorWidth: PANEL_LAYOUT.inspector.default,
   desktopNotificationsEnabled: true,
   dockUnreadBadge: true,
   mutedThreadIDs: [],
@@ -102,12 +135,16 @@ const DEFAULTS: AppPrefs = {
   unreadShowBackground: false,
   unreadBold: true,
   unreadAccent: "blue",
+  outgoingAccent: "z8l",
   legacySentMailbox: false,
   teamEmails: [],
   threadRunStyle: "spine",
   threadQuoteStyle: "chips",
   threadDensity: "compact",
   threadAutoDigest: true,
+  inboxSortMode: "z8l",
+  waitingEnabled: true,
+  waitingDismissControl: "done",
 };
 
 const listeners = new Set<() => void>();
@@ -174,6 +211,14 @@ function readJSON<T>(key: string, fallback: T): T {
   }
 }
 
+function readStoredWidth(key: string, panel: "sidebar" | "conversationList" | "inspector"): number {
+  try {
+    return readPanelWidth(localStorage.getItem(key), panel);
+  } catch {
+    return PANEL_LAYOUT[panel].default;
+  }
+}
+
 function loadPrefs(): AppPrefs {
   const mutedThreadIDs = readJSON<string[]>(PREF_KEYS.mutedThreadIDs, []);
   const mutedSenders = readJSON<string[]>(PREF_KEYS.mutedSenders, []);
@@ -182,6 +227,9 @@ function loadPrefs(): AppPrefs {
     sidebarOpen: readBool(PREF_KEYS.sidebarOpen, DEFAULTS.sidebarOpen),
     conversationListOpen: readBool(PREF_KEYS.conversationListOpen, DEFAULTS.conversationListOpen),
     inspectorOpen: readBool(PREF_KEYS.inspectorOpen, DEFAULTS.inspectorOpen),
+    sidebarWidth: readStoredWidth(PREF_KEYS.sidebarWidth, "sidebar"),
+    conversationListWidth: readStoredWidth(PREF_KEYS.conversationListWidth, "conversationList"),
+    inspectorWidth: readStoredWidth(PREF_KEYS.inspectorWidth, "inspector"),
     desktopNotificationsEnabled: readBool(
       PREF_KEYS.desktopNotificationsEnabled,
       DEFAULTS.desktopNotificationsEnabled,
@@ -202,6 +250,11 @@ function loadPrefs(): AppPrefs {
       UNREAD_ACCENTS.map((item) => item.id),
       DEFAULTS.unreadAccent,
     ),
+    outgoingAccent: readString(
+      PREF_KEYS.outgoingAccent,
+      OUTGOING_ACCENTS.map((item) => item.id),
+      DEFAULTS.outgoingAccent,
+    ),
     legacySentMailbox: readBool(PREF_KEYS.legacySentMailbox, DEFAULTS.legacySentMailbox),
     teamEmails: Array.isArray(teamEmails) ? teamEmails.map(normalizeEmail) : [],
     threadRunStyle: readRunStyle(),
@@ -212,6 +265,13 @@ function loadPrefs(): AppPrefs {
       DEFAULTS.threadDensity,
     ),
     threadAutoDigest: readBool(PREF_KEYS.threadAutoDigest, DEFAULTS.threadAutoDigest),
+    inboxSortMode: readString(PREF_KEYS.inboxSortMode, ["z8l", "gmail"] as const, DEFAULTS.inboxSortMode),
+    waitingEnabled: readBool(PREF_KEYS.waitingEnabled, DEFAULTS.waitingEnabled),
+    waitingDismissControl: readString(
+      PREF_KEYS.waitingDismissControl,
+      WAITING_DISMISS_CONTROLS.map((item) => item.id),
+      DEFAULTS.waitingDismissControl,
+    ),
   };
 }
 
@@ -239,6 +299,14 @@ function persistString(key: string, value: string) {
   }
 }
 
+function persistNumber(key: string, value: number) {
+  try {
+    localStorage.setItem(key, String(Math.round(value)));
+  } catch {
+    /* ignore */
+  }
+}
+
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const value = Number.parseInt(hex, 16);
   return { r: (value >> 16) & 0xff, g: (value >> 8) & 0xff, b: value & 0xff };
@@ -246,6 +314,10 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
 
 export function accentHex(accent: UnreadAccent): string {
   return UNREAD_ACCENTS.find((item) => item.id === accent)?.hex ?? "5B9CFF";
+}
+
+export function outgoingAccentHex(accent: OutgoingAccent): string {
+  return OUTGOING_ACCENTS.find((item) => item.id === accent)?.hex ?? "D57878";
 }
 
 export function applyListChrome(next: AppPrefs = prefs) {
@@ -257,15 +329,30 @@ export function applyListChrome(next: AppPrefs = prefs) {
   root.style.setProperty("--unread-row-bg", next.unreadShowBackground ? `rgba(${r}, ${g}, ${b}, 0.22)` : "transparent");
   root.style.setProperty("--unread-weight", next.unreadBold ? "620" : "400");
   root.style.setProperty("--unread-dot-opacity", next.unreadShowDot ? "1" : "0");
+  const outHex = outgoingAccentHex(next.outgoingAccent);
+  const out = hexToRgb(outHex);
+  root.style.setProperty("--out", `rgba(${out.r}, ${out.g}, ${out.b}, 0.22)`);
   root.dataset.threadRun = next.threadRunStyle;
   root.dataset.threadDensity = next.threadDensity;
+  root.style.setProperty(PANEL_CSS_VARS.sidebar, `${next.sidebarWidth}px`);
+  root.style.setProperty(PANEL_CSS_VARS.conversationList, `${next.conversationListWidth}px`);
+  root.style.setProperty(PANEL_CSS_VARS.inspector, `${next.inspectorWidth}px`);
 }
 
 function commit(next: AppPrefs) {
+  next = {
+    ...next,
+    sidebarWidth: readPanelWidth(next.sidebarWidth, "sidebar"),
+    conversationListWidth: readPanelWidth(next.conversationListWidth, "conversationList"),
+    inspectorWidth: readPanelWidth(next.inspectorWidth, "inspector"),
+  };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
   persistBool(PREF_KEYS.conversationListOpen, next.conversationListOpen);
   persistBool(PREF_KEYS.inspectorOpen, next.inspectorOpen);
+  persistNumber(PREF_KEYS.sidebarWidth, next.sidebarWidth);
+  persistNumber(PREF_KEYS.conversationListWidth, next.conversationListWidth);
+  persistNumber(PREF_KEYS.inspectorWidth, next.inspectorWidth);
   persistBool(PREF_KEYS.desktopNotificationsEnabled, next.desktopNotificationsEnabled);
   persistBool(PREF_KEYS.dockUnreadBadge, next.dockUnreadBadge);
   persistJSON(PREF_KEYS.mutedThreadIDs, next.mutedThreadIDs);
@@ -275,12 +362,16 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.unreadShowBackground, next.unreadShowBackground);
   persistBool(PREF_KEYS.unreadBold, next.unreadBold);
   persistString(PREF_KEYS.unreadAccent, next.unreadAccent);
+  persistString(PREF_KEYS.outgoingAccent, next.outgoingAccent);
   persistBool(PREF_KEYS.legacySentMailbox, next.legacySentMailbox);
   persistJSON(PREF_KEYS.teamEmails, next.teamEmails);
   persistString(PREF_KEYS.threadRunStyle, next.threadRunStyle);
   persistString(PREF_KEYS.threadQuoteStyle, next.threadQuoteStyle);
   persistString(PREF_KEYS.threadDensity, next.threadDensity);
   persistBool(PREF_KEYS.threadAutoDigest, next.threadAutoDigest);
+  persistString(PREF_KEYS.inboxSortMode, next.inboxSortMode);
+  persistBool(PREF_KEYS.waitingEnabled, next.waitingEnabled);
+  persistString(PREF_KEYS.waitingDismissControl, next.waitingDismissControl);
   applyListChrome(next);
   emit();
 }

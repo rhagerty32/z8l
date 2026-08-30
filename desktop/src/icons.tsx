@@ -5,6 +5,9 @@ export function Icon({
   name:
     | "unread"
     | "primary"
+    | "imbox"
+    | "feed"
+    | "paperTrail"
     | "social"
     | "promotions"
     | "updates"
@@ -22,9 +25,13 @@ export function Icon({
     | "tag"
     | "fork"
     | "close"
+    | "expand"
     | "chevronUp"
     | "chevronDown"
-    | "chevronRight";
+    | "chevronRight"
+    | "mailOpen"
+    | "snooze"
+    | "noReply";
   size?: number;
 }) {
   const props = {
@@ -47,10 +54,28 @@ export function Icon({
         </svg>
       );
     case "primary":
+    case "imbox":
       return (
         <svg {...props}>
           <path d="M4 7h16v12H4z" />
           <path d="M4 7 12 3l8 4" />
+        </svg>
+      );
+    case "feed":
+      return (
+        <svg {...props}>
+          <path d="M5 6h14" />
+          <path d="M5 12h14" />
+          <path d="M5 18h9" />
+          <circle cx="18.2" cy="18" r="1.6" />
+        </svg>
+      );
+    case "paperTrail":
+      return (
+        <svg {...props}>
+          <path d="M5 7h9l3 3v10H5z" />
+          <path d="M8 11h6" />
+          <path d="M8 15h6" />
         </svg>
       );
     case "social":
@@ -177,6 +202,15 @@ export function Icon({
           <path d="m18 6-12 12" />
         </svg>
       );
+    case "expand":
+      return (
+        <svg {...props}>
+          <path d="M9 4H4v5" />
+          <path d="M15 4h5v5" />
+          <path d="M4 15v5h5" />
+          <path d="M20 15v5h-5" />
+        </svg>
+      );
     case "chevronUp":
       return (
         <svg {...props}>
@@ -193,6 +227,29 @@ export function Icon({
       return (
         <svg {...props}>
           <path d="m10 6 6 6-6 6" />
+        </svg>
+      );
+    case "mailOpen":
+      return (
+        <svg {...props}>
+          <path d="M4 9h16v10H4z" />
+          <path d="m4 9 8 6 8-6" />
+          <path d="M4 9 12 4l8 5" />
+        </svg>
+      );
+    case "snooze":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 8v4l3 2" />
+        </svg>
+      );
+    case "noReply":
+      return (
+        <svg {...props}>
+          <path d="M9 17 4 12l5-5" />
+          <path d="M4 12h10a4 4 0 0 1 4 4v2" />
+          <path d="M19 5 5 19" />
         </svg>
       );
   }

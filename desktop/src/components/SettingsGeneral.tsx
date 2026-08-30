@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import {
-  PREVIEW_LENGTHS,
-  UNREAD_ACCENTS,
   addMutedSender,
   addTeamMember,
   normalizedMuteRule,
@@ -11,23 +9,23 @@ import {
   requestDesktopNotifications,
   setThreadMuted,
   useAppPrefs,
-  type MessagePreviewLength,
-  type UnreadAccent,
+  WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
-import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
 import { desktopAPI } from "../desktopApi";
 import { initialsFrom } from "../person";
-import { formatShortcutLabel, getBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import { INBOX_SORT_MODES, defaultInboxNav, resolveNav } from "../inboxSort";
+import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { clearWaitingDismiss, useWaitingDismissed, waitingDismissedIDs } from "../waiting";
+import type { InboxSortMode, Nav } from "../types";
 import { domainOf, isValidEmail, normalizeEmail, workDomains } from "../teamAlignment";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
-import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
 
 export function SettingsGeneral({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
+  useWaitingDismissed();
   const [muteDraft, setMuteDraft] = useState("");
   const [teamDraft, setTeamDraft] = useState("");
   const [teamStatus, setTeamStatus] = useState("");
@@ -58,20 +56,30 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         : "Muted thread",
     };
   });
+  const dismissedThreads = waitingDismissedIDs()
+    .map((id) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || conversationWaitingStatus(conversation, state) !== "dismissed") return null;
+      return {
+        id,
+        title: conversationTitle(conversation, state.people, new Set(selfEmails.map(normalizeEmail))),
+      };
+    })
+    .filter((item): item is { id: string; title: string } => Boolean(item));
 
   return (
     <>
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Notifications, thread layout, unread styling, and who counts as your team.</p>
+          <p>Inbox sort, notifications, mutes, mailboxes, and who counts as your team.</p>
         </div>
       </header>
       <div className="settings-body">
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Notifications</strong>
-            <span>Your own sends are skipped. Send a test banner here. The first run should prompt for permission in System Settings.</span>
+            <span>Your own sends are skipped. Remind me later can still banner after you quit. Send a test banner here. The first run should prompt for permission in System Settings.</span>
           </div>
           <ToggleRow
             label="Desktop notifications"
@@ -134,6 +142,65 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <div className="settings-field">
           <div className="settings-field-label">
+            <strong>Waiting</strong>
+            <span>
+              Threads where you sent last and a reply would still be useful. Turn this off to hide the Waiting list and
+              Done.
+            </span>
+          </div>
+          <ToggleRow
+            label="Waiting list"
+            on={prefs.waitingEnabled}
+            onChange={(on) => {
+              patchAppPrefs({ waitingEnabled: on });
+              if (!on && state.nav.kind === "waiting") {
+                actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
+              }
+            }}
+          />
+          {prefs.waitingEnabled ? (
+            <>
+              <div className="settings-field-label settings-field-label-sub">
+                <strong>Done control</strong>
+                <span>How you mark a waiting thread as not needing a reply.</span>
+              </div>
+              <div className="theme-picker pref-choice-grid">
+                {WAITING_DISMISS_CONTROLS.map((option) => (
+                  <button
+                    key={option.id}
+                    className={
+                      prefs.waitingDismissControl === option.id
+                        ? "theme-option is-active pref-choice"
+                        : "theme-option pref-choice"
+                    }
+                    type="button"
+                    onClick={() => patchAppPrefs({ waitingDismissControl: option.id })}
+                  >
+                    {option.title}
+                    <em>{option.detail}</em>
+                  </button>
+                ))}
+              </div>
+              {dismissedThreads.length === 0 ? (
+                <p className="pref-empty">Nothing marked Done.</p>
+              ) : (
+                <ul className="pref-list">
+                  {dismissedThreads.map((item) => (
+                    <li key={item.id}>
+                      <span>{item.title}</span>
+                      <button className="text-btn" type="button" onClick={() => clearWaitingDismiss(item.id)}>
+                        Wait again
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : null}
+        </div>
+
+        <div className="settings-field">
+          <div className="settings-field-label">
             <strong>Muted senders</strong>
             <span>Mute an address or a whole domain with @company.com.</span>
           </div>
@@ -178,41 +245,27 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <div className="settings-field">
           <div className="settings-field-label">
-            <strong>Thread list</strong>
-            <span>Unread threads can use a dot, a light background, bold text, or any mix. The accent colors the dot and the background.</span>
+            <strong>Inbox sort</strong>
+            <span>
+              z8l keeps people in Inbox, newsletters in Feed, and receipts or codes in Paper Trail. Gmail tabs
+              (legacy) keeps Primary, Social, Promotions, Updates, and Forums.
+            </span>
           </div>
-          <ToggleRow
-            label="Unread dot"
-            on={prefs.unreadShowDot}
-            onChange={(on) => patchAppPrefs({ unreadShowDot: on })}
-          />
-          <ToggleRow
-            label="Unread background"
-            on={prefs.unreadShowBackground}
-            onChange={(on) => patchAppPrefs({ unreadShowBackground: on })}
-          />
-          <ToggleRow
-            label="Bold unread text"
-            on={prefs.unreadBold}
-            onChange={(on) => patchAppPrefs({ unreadBold: on })}
-          />
-          <div className="pref-accent-row">
-            <span>Accent</span>
-            <div className="pref-accents">
-              {UNREAD_ACCENTS.map((accent) => (
-                <button
-                  key={accent.id}
-                  className={prefs.unreadAccent === accent.id ? "pref-accent is-active" : "pref-accent"}
-                  type="button"
-                  title={accent.title}
-                  aria-label={accent.title}
-                  style={{ background: `#${accent.hex}` }}
-                  onClick={() => patchAppPrefs({ unreadAccent: accent.id as UnreadAccent })}
-                />
-              ))}
-            </div>
+          <div className="theme-picker pref-choice-grid">
+            {INBOX_SORT_MODES.map((option) => (
+              <button
+                key={option.id}
+                className={
+                  prefs.inboxSortMode === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"
+                }
+                type="button"
+                onClick={() => applyInboxSort(option.id, state.nav)}
+              >
+                {option.title}
+                <em>{option.detail}</em>
+              </button>
+            ))}
           </div>
-          <UnreadPreview prefs={prefs} />
         </div>
 
         <div className="settings-field">
@@ -226,124 +279,9 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             onChange={(on) => {
               patchAppPrefs({ legacySentMailbox: on });
               if (!on && state.nav.kind === "mailbox" && state.nav.mailbox === "sent") {
-                actions().selectNav({ kind: "tab", tab: "primary" });
+                actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
               }
             }}
-          />
-        </div>
-
-        <div className="settings-thread-studio">
-          <div className="settings-thread-controls">
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Thread layout</strong>
-            <span>How consecutive messages from the same person sit in the chat.</span>
-          </div>
-          <div className="theme-picker pref-choice-grid">
-            {THREAD_RUN_STYLES.map((option) => (
-              <button
-                key={option.id}
-                className={prefs.threadRunStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
-                type="button"
-                onClick={() => patchAppPrefs({ threadRunStyle: option.id })}
-              >
-                {option.title}
-                <em>{option.detail}</em>
-              </button>
-            ))}
-          </div>
-          {prefs.threadRunStyle !== "digest" ? (
-            <ToggleRow
-              label="Auto-collapse long same-sender runs"
-              on={prefs.threadAutoDigest}
-              onChange={(on) => patchAppPrefs({ threadAutoDigest: on })}
-            />
-          ) : null}
-        </div>
-
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Quotes and signatures</strong>
-            <span>Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find in thread still expands a hit.</span>
-          </div>
-          <div className="theme-picker pref-choice-grid">
-            {THREAD_QUOTE_STYLES.map((option) => (
-              <button
-                key={option.id}
-                className={prefs.threadQuoteStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
-                type="button"
-                onClick={() => patchAppPrefs({ threadQuoteStyle: option.id })}
-              >
-                {option.title}
-                <em>{option.detail}</em>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Thread density</strong>
-            <span>Padding between bubbles. Compact is the default for mail bursts.</span>
-          </div>
-          <div className="theme-picker pref-chip-row">
-            {THREAD_DENSITIES.map((option) => (
-              <button
-                key={option.id}
-                className={prefs.threadDensity === option.id ? "theme-option is-active" : "theme-option"}
-                type="button"
-                onClick={() => patchAppPrefs({ threadDensity: option.id })}
-              >
-                {option.title}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Messages</strong>
-            <span>Long messages collapse in the thread. Click a collapsed message to open the full thing.</span>
-          </div>
-          <div className="theme-picker pref-chip-row">
-            {PREVIEW_LENGTHS.map((option) => (
-              <button
-                key={option.id}
-                className={prefs.messagePreviewLength === option.id ? "theme-option is-active" : "theme-option"}
-                type="button"
-                onClick={() => patchAppPrefs({ messagePreviewLength: option.id as MessagePreviewLength })}
-              >
-                {option.title}
-              </button>
-            ))}
-          </div>
-        </div>
-          </div>
-          <ThreadDisplayPreview />
-        </div>
-
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Panels</strong>
-            <span>
-              These are the defaults when z8l opens. You can still hide a panel from the toolbar. Inspector shortcut{" "}
-              {formatShortcutLabel(getBinding("toggleInspector"))}.
-            </span>
-          </div>
-          <ToggleRow
-            label="Sidebar"
-            on={prefs.sidebarOpen}
-            onChange={(on) => patchAppPrefs({ sidebarOpen: on })}
-          />
-          <ToggleRow
-            label="Conversation list"
-            on={prefs.conversationListOpen}
-            onChange={(on) => patchAppPrefs({ conversationListOpen: on })}
-          />
-          <ToggleRow
-            label="Inspector"
-            on={prefs.inspectorOpen}
-            onChange={(on) => patchAppPrefs({ inspectorOpen: on })}
           />
         </div>
 
@@ -436,6 +374,13 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   );
 }
 
+function applyInboxSort(mode: InboxSortMode, nav: Nav) {
+  patchAppPrefs({ inboxSortMode: mode });
+  if (nav.kind === "tab" || nav.kind === "z8l" || nav.kind === "unread") {
+    actions().selectNav(resolveNav(nav, mode));
+  }
+}
+
 function ToggleRow({
   label,
   on,
@@ -456,36 +401,6 @@ function ToggleRow({
           Off
         </button>
       </div>
-    </div>
-  );
-}
-
-function UnreadPreview({
-  prefs,
-}: {
-  prefs: {
-    unreadShowDot: boolean;
-    unreadShowBackground: boolean;
-    unreadBold: boolean;
-    unreadAccent: UnreadAccent;
-  };
-}) {
-  const hex = UNREAD_ACCENTS.find((item) => item.id === prefs.unreadAccent)?.hex ?? "5B9CFF";
-  return (
-    <div
-      className="unread-preview"
-      style={{
-        background: prefs.unreadShowBackground ? `#${hex}38` : "var(--hover)",
-        fontWeight: prefs.unreadBold ? 620 : 400,
-      }}
-      aria-label="Unread thread preview"
-    >
-      <div className="conv-top">
-        {prefs.unreadShowDot ? <span className="unread-dot" style={{ background: `#${hex}`, opacity: 1 }} /> : null}
-        <span className="conv-title">Revenue share split</span>
-        <span className="conv-time">12:24 PM</span>
-      </div>
-      <div className="conv-snippet">Ashley Foggett: Thank you for the quick response.</div>
     </div>
   );
 }

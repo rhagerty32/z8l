@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { isSenderMuted, isThreadMuted } from "./appPrefs";
 import { normalizeEmail } from "./teamAlignment";
 import type { Conversation, Message } from "./types";
@@ -85,26 +86,116 @@ function counterparties(conversation: Conversation, last: Message, selves: Set<s
   return out;
 }
 
-export function isWaitingConversation(conversation: Conversation, ctx: WaitingContext): boolean {
-  if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent") return false;
-  if (isThreadMuted(conversation.id)) return false;
+export type WaitingStatus = "waiting" | "dismissed";
+
+function isWaitingCandidate(conversation: Conversation, ctx: WaitingContext): Message | null {
+  if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent") return null;
+  if (isThreadMuted(conversation.id)) return null;
 
   const messages = ctx.messages[conversation.id] ?? [];
   const last = messages.at(-1);
-  if (!last) return false;
+  if (!last) return null;
 
   const selves = selfEmailSet(ctx);
-  if (selves.size === 0) return false;
-  if (!selves.has(normalizeEmail(last.from))) return false;
-  if (looksCalendarAck(conversation, last)) return false;
+  if (selves.size === 0) return null;
+  if (!selves.has(normalizeEmail(last.from))) return null;
+  if (looksCalendarAck(conversation, last)) return null;
 
   const others = counterparties(conversation, last, selves);
   const humans = others.filter((email) => !looksAutomatedEmail(email) && !isSenderMuted(email));
-  if (humans.length === 0) return false;
+  if (humans.length === 0) return null;
 
-  if (conversation.pinnedAt) return true;
+  if (conversation.pinnedAt) return last;
   const now = ctx.now ?? Date.now();
   const lastAt = new Date(conversation.lastMessageAt).getTime();
+  if (!Number.isFinite(lastAt)) return null;
+  if (now - lastAt > WAITING_WINDOW_MS) return null;
+  return last;
+}
+
+export function waitingStatus(conversation: Conversation, ctx: WaitingContext): WaitingStatus | null {
+  const last = isWaitingCandidate(conversation, ctx);
+  if (!last) return null;
+  return isWaitingEpisodeDismissed(conversation.id, last.sentAt) ? "dismissed" : "waiting";
+}
+
+export function isWaitingConversation(conversation: Conversation, ctx: WaitingContext): boolean {
+  return waitingStatus(conversation, ctx) === "waiting";
+}
+
+const DISMISS_KEY = "z8l.waitingDismissed";
+
+const dismissListeners = new Set<() => void>();
+let dismissedAt: Record<string, number> = loadDismissed();
+
+function loadDismissed(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(DISMISS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const next: Record<string, number> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (typeof value === "number" && Number.isFinite(value)) next[id] = value;
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function persistDismissed(next: Record<string, number>) {
+  try {
+    localStorage.setItem(DISMISS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+function emitDismissed() {
+  for (const listener of dismissListeners) listener();
+}
+
+function commitDismissed(next: Record<string, number>) {
+  dismissedAt = next;
+  persistDismissed(next);
+  emitDismissed();
+}
+
+export function subscribeWaitingDismiss(listener: () => void) {
+  dismissListeners.add(listener);
+  return () => dismissListeners.delete(listener);
+}
+
+export function getWaitingDismissed(): Record<string, number> {
+  return dismissedAt;
+}
+
+export function useWaitingDismissed() {
+  return useSyncExternalStore(subscribeWaitingDismiss, getWaitingDismissed, getWaitingDismissed);
+}
+
+export function waitingDismissedIDs(): string[] {
+  return Object.keys(dismissedAt);
+}
+
+export function isWaitingEpisodeDismissed(id: string, lastSentAt: string): boolean {
+  const at = dismissedAt[id];
+  if (at == null) return false;
+  const lastAt = new Date(lastSentAt).getTime();
   if (!Number.isFinite(lastAt)) return false;
-  return now - lastAt <= WAITING_WINDOW_MS;
+  return lastAt <= at;
+}
+
+export function dismissWaiting(id: string, lastSentAt?: string) {
+  const lastAt = lastSentAt ? new Date(lastSentAt).getTime() : Number.NaN;
+  const at = Number.isFinite(lastAt) ? Math.max(Date.now(), lastAt) : Date.now();
+  commitDismissed({ ...dismissedAt, [id]: at });
+}
+
+export function clearWaitingDismiss(id: string) {
+  if (dismissedAt[id] == null) return;
+  const next = { ...dismissedAt };
+  delete next[id];
+  commitDismissed(next);
 }

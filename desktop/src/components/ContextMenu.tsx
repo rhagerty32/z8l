@@ -36,6 +36,27 @@ export function placeContextMenu(x: number, y: number, width: number, height: nu
   return clampBox(left, top, width, height);
 }
 
+/** Place a profile popover under an avatar. `end` aligns to the right edge (outgoing). */
+export function placeAnchoredPopover(
+  anchor: DOMRect,
+  width: number,
+  height: number,
+  align: "start" | "end" | "auto" = "auto",
+) {
+  const resolved =
+    align === "auto"
+      ? anchor.right + width > window.innerWidth - MENU_PAD
+        ? "end"
+        : "start"
+      : align;
+  const left = resolved === "end" ? anchor.right - width : anchor.left;
+  let top = anchor.bottom + MENU_PAD;
+  if (top + height > window.innerHeight - MENU_PAD) {
+    top = anchor.top - height - MENU_PAD;
+  }
+  return clampBox(left, top, width, height);
+}
+
 /** Place a nested submenu beside its parent item: prefer right, flip left/up, then clamp. */
 export function placeSubmenu(trigger: DOMRect, width: number, height: number) {
   let left = trigger.right - SUBMENU_OVERLAP;

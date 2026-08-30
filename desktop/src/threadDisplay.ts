@@ -1,5 +1,8 @@
+import { peelHtmlSignature, peelPlainSignature } from "./emailPeel";
 import type { Message } from "./types";
 import type { TimelineItem } from "./timeline";
+
+export { peelHtmlSignature, peelPlainSignature };
 
 export type ThreadRunStyle = "spine" | "envelope" | "digest";
 export type ThreadQuoteStyle = "peek" | "chips" | "none";
@@ -22,6 +25,13 @@ export const THREAD_DENSITIES: { id: ThreadDensity; title: string }[] = [
   { id: "compact", title: "Compact" },
   { id: "comfortable", title: "Comfortable" },
 ];
+
+/** Visible name chip on the current account’s bubbles. Inspector/popover stay “You”. */
+export const SELF_BUBBLE_LABEL = "Me";
+
+export function bubbleSenderLabel(outgoing: boolean, name: string): string {
+  return outgoing ? SELF_BUBBLE_LABEL : name;
+}
 
 export const DIGEST_MIN_AUTO = 5;
 export const DIGEST_MIN_ALWAYS = 2;
@@ -87,56 +97,13 @@ export function splitSignature(
       signature: storedTrim,
     };
   }
-  const peeled = peelPlainSignature(visible);
+  const peeled = peelPlainSignature(visible, { knownSignature: taught });
   if (peeled.signature) return peeled;
   const taughtTrim = taught?.trim() ?? "";
   if (taughtTrim.length >= 12 && visible.includes(taughtTrim)) {
     return { body: stripSuffix(visible, taughtTrim), signature: taughtTrim };
   }
   return { body: visible.trim(), signature: "" };
-}
-
-export function peelHtmlSignature(html: string): { visible: string; signature: string } {
-  const markers = [
-    "z8l-signature",
-    "gmail_signature",
-    "moz-signature",
-    "apple-mail-signature",
-    'id="Signature"',
-    "id='Signature'",
-  ];
-  let earliest = -1;
-  for (const marker of markers) {
-    const idx = html.toLowerCase().indexOf(marker.toLowerCase());
-    if (idx < 0) continue;
-    const start = tagStartBefore(html, idx);
-    if (earliest < 0 || start < earliest) earliest = start;
-  }
-  if (earliest < 0) return { visible: html, signature: "" };
-  const visible = html.slice(0, earliest);
-  const signature = html.slice(earliest);
-  if (visible.replace(/<[^>]+>/g, "").trim().length < 8 && !/z8l-signature/i.test(signature)) {
-    return { visible: html, signature: "" };
-  }
-  return { visible, signature };
-}
-
-export function peelPlainSignature(text: string): { body: string; signature: string } {
-  const lines = text.split("\n");
-  let sig = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i] === "-- " || lines[i] === "--") {
-      sig = i;
-      break;
-    }
-  }
-  if (sig <= 0 || sig < (lines.length * 2) / 3) {
-    return { body: text.trim(), signature: "" };
-  }
-  const body = lines.slice(0, sig).join("\n").trim();
-  const signature = lines.slice(sig + 1).join("\n").trim();
-  if (body.length < 8) return { body: text.trim(), signature: "" };
-  return { body, signature };
 }
 
 function annotateRunRoles(items: TimelineItem[]): Array<TimelineItem | TimelineMessageItem> {
@@ -218,10 +185,4 @@ function stripSuffix(text: string, suffix: string): string {
   const idx = trimmed.toLowerCase().lastIndexOf(needle.toLowerCase());
   if (idx < 0) return trimmed;
   return trimmed.slice(0, idx).trim();
-}
-
-function tagStartBefore(html: string, index: number): number {
-  const slice = html.slice(0, index);
-  const open = slice.lastIndexOf("<");
-  return open >= 0 ? open : index;
 }

@@ -15,10 +15,13 @@ import {
   useShortcutBindings,
   type ShortcutId,
 } from "../shortcuts";
+import { useAppPrefs } from "../appPrefs";
+import { shortcutNavLabel } from "../inboxSort";
 import { ShortcutKeys } from "./ShortcutHint";
 
 export function SettingsShortcuts() {
   useShortcutBindings();
+  const prefs = useAppPrefs();
   const [recording, setRecording] = useState<ShortcutId | null>(null);
   const [note, setNote] = useState("");
   const [query, setQuery] = useState("");
@@ -121,9 +124,13 @@ export function SettingsShortcuts() {
 
       <div className="settings-body">
         {SHORTCUT_SECTIONS.map((section) => {
-          const actions = SHORTCUTS.filter(
-            (shortcut) => shortcut.section === section.id && matchesQuery(shortcut.id, shortcut.label, shortcut.description),
-          );
+          const actions = SHORTCUTS.filter((shortcut) => {
+            if (!prefs.waitingEnabled && (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting")) {
+              return false;
+            }
+            const label = shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label;
+            return shortcut.section === section.id && matchesQuery(shortcut.id, label, shortcut.description);
+          });
           if (actions.length === 0) return null;
           return (
             <div key={section.id} className="settings-field shortcut-section">
@@ -154,7 +161,7 @@ export function SettingsShortcuts() {
                     <li key={shortcut.id} className="shortcut-row-wrap">
                       <button className={rowClass} type="button" onClick={() => startRecording(shortcut.id)}>
                         <div className="shortcut-info">
-                          <strong>{shortcut.label}</strong>
+                          <strong>{shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label}</strong>
                           <span>{shortcut.description}</span>
                           {conflict ? (
                             <span className="shortcut-conflict">Conflicts with {conflict.label}</span>

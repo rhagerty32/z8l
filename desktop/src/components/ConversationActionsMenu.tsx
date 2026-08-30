@@ -1,6 +1,8 @@
 import { isThreadMuted, setThreadMuted } from "../appPrefs";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import { formatSnoozeWhen, isSnoozed, snoozePresets } from "../snooze";
+import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation } from "../types";
 import { LabelTagIcon } from "./LabelTag";
 import { MenuDivider, MenuSubmenu } from "./ContextMenu";
@@ -21,6 +23,8 @@ export function ConversationActionsMenu({
     onClose();
   };
   const muted = isThreadMuted(conversation.id);
+  const waiting = conversationWaitingStatus(conversation, state);
+  const waitingHint = formatShortcutLabel(getBinding("dismissWaiting"));
   const labels = state.gmailLabels;
   const applied = new Set(conversation.userLabelIDs ?? []);
   const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
@@ -40,6 +44,12 @@ export function ConversationActionsMenu({
       <button type="button" onClick={() => run(() => setThreadMuted(conversation.id, !muted))}>
         {muted ? "Unmute notifications" : "Mute notifications"}
       </button>
+      {waiting ? (
+        <button type="button" onClick={() => run(() => actions().toggleWaitingDismiss(conversation.id))}>
+          {waitingDismissLabel(waiting)}
+          {waitingHint ? <span className="menu-hint">{waitingHint}</span> : null}
+        </button>
+      ) : null}
       <MenuDivider />
       <button
         type="button"
@@ -48,6 +58,25 @@ export function ConversationActionsMenu({
       >
         Mark as Unread
       </button>
+      {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
+        <MenuSubmenu label="Remind me later">
+          {isSnoozed(conversation.id) ? (
+            <button type="button" onClick={() => run(() => actions().unsnooze(conversation.id))}>
+              Wake now
+            </button>
+          ) : null}
+          {snoozePresets().map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => run(() => actions().snooze(conversation.id, preset.until))}
+            >
+              {preset.label}
+              <span className="menu-hint">{formatSnoozeWhen(preset.until)}</span>
+            </button>
+          ))}
+        </MenuSubmenu>
+      ) : null}
       <button type="button" onClick={() => run(onRename)}>
         Rename
       </button>

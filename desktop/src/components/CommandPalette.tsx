@@ -5,8 +5,17 @@ import { getAppPrefs, setSidebarOpen, toggleConversationList, toggleInspector } 
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding, type ShortcutId } from "../shortcuts";
-import { actions, FOLDERS, TABS, type AppState, type SettingsSection } from "../store";
-import type { Conversation, InboxTab } from "../types";
+import { waitingDismissLabel } from "./WaitingDismissControl";
+import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
+import {
+  actions,
+  conversationWaitingStatus,
+  FOLDERS,
+  TABS,
+  type AppState,
+  type SettingsSection,
+} from "../store";
+import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
 type PaletteCommand = {
   id: string;
@@ -35,6 +44,12 @@ const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
   promotions: "navPromotions",
   updates: "navUpdates",
   forums: "navForums",
+};
+
+const Z8L_SHORTCUT: Record<Z8lBucket, ShortcutId> = {
+  imbox: "navPrimary",
+  feed: "navSocial",
+  paperTrail: "navUpdates",
 };
 
 const FOLDER_SHORTCUT: Record<(typeof FOLDERS)[number]["id"], ShortcutId> = {
@@ -188,6 +203,8 @@ function paletteCommands(state: AppState): PaletteCommand[] {
   const prefs = getAppPrefs();
   const hint = (id: ShortcutId) => formatShortcutLabel(getBinding(id));
   const settingsHint = hint("openSettings");
+  const selected = state.conversations.find((c) => c.id === state.selectedID) ?? null;
+  const selectedWaiting = selected ? conversationWaitingStatus(selected, state) : null;
 
   const settingsSections: { id: SettingsSection; title: string }[] = [
     { id: "general", title: "General" },
@@ -197,7 +214,7 @@ function paletteCommands(state: AppState): PaletteCommand[] {
     { id: "labels", title: "Labels" },
     { id: "signature", title: "Signature" },
     { id: "slash", title: "Slash commands" },
-    { id: "integrations", title: "Integrations" },
+    { id: "integrations", title: "Plugins" },
   ];
 
   return [
@@ -219,24 +236,56 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       pinned: true,
       run: () => actions().selectNav({ kind: "unread" }),
     },
-    {
-      id: "nav-waiting",
-      title: "Waiting",
-      subtitle: "Threads waiting on a reply",
-      hint: hint("navWaiting"),
-      icon: <Icon name="sent" size={15} />,
-      pinned: true,
-      run: () => actions().selectNav({ kind: "waiting" }),
-    },
-    ...TABS.map((tab) => ({
-      id: `nav-tab-${tab.id}`,
-      title: tab.label,
-      subtitle: `Go to ${tab.label}`,
-      hint: hint(TAB_SHORTCUT[tab.id]),
-      icon: <Icon name={tab.id} size={15} />,
-      pinned: tab.id === "primary",
-      run: () => actions().selectNav({ kind: "tab", tab: tab.id }),
-    })),
+    ...(prefs.waitingEnabled
+      ? [
+          {
+            id: "nav-waiting",
+            title: "Waiting",
+            subtitle: "Threads waiting on a reply",
+            hint: hint("navWaiting"),
+            icon: <Icon name="sent" size={15} />,
+            pinned: true,
+            run: () => actions().selectNav({ kind: "waiting" }),
+          },
+        ]
+      : []),
+    ...(prefs.waitingEnabled && selectedWaiting
+      ? [
+          {
+            id: "dismiss-waiting",
+            title: waitingDismissLabel(selectedWaiting),
+            subtitle:
+              selectedWaiting === "dismissed"
+                ? "Put this thread back in Waiting"
+                : "Drop this thread from Waiting until you send again",
+            hint: hint("dismissWaiting"),
+            icon: <Icon name="noReply" size={15} />,
+            pinned: true,
+            run: () => {
+              if (state.selectedID) actions().toggleWaitingDismiss(state.selectedID);
+            },
+          },
+        ]
+      : []),
+    ...(prefs.inboxSortMode === "z8l"
+      ? Z8L_BUCKETS.map((bucket) => ({
+          id: `nav-z8l-${bucket.id}`,
+          title: bucket.label,
+          subtitle: bucket.detail,
+          hint: hint(Z8L_SHORTCUT[bucket.id]),
+          icon: <Icon name={bucket.id} size={15} />,
+          pinned: bucket.id === "imbox",
+          run: () => actions().selectNav({ kind: "z8l", bucket: bucket.id }),
+        }))
+      : TABS.map((tab) => ({
+          id: `nav-tab-${tab.id}`,
+          title: shortcutNavLabel(TAB_SHORTCUT[tab.id], "gmail") ?? tab.label,
+          subtitle: `Go to ${tab.label}`,
+          hint: hint(TAB_SHORTCUT[tab.id]),
+          icon: <Icon name={tab.id} size={15} />,
+          pinned: tab.id === "primary",
+          run: () => actions().selectNav({ kind: "tab", tab: tab.id }),
+        }))),
     ...(prefs.legacySentMailbox
       ? [
           {
@@ -259,6 +308,14 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       pinned: folder.id === "archive" || folder.id === "spam",
       run: () => actions().selectNav({ kind: "mailbox", mailbox: folder.id }),
     })),
+    {
+      id: "nav-snoozed",
+      title: "Snoozed",
+      subtitle: "Threads coming back later",
+      icon: <Icon name="snooze" size={15} />,
+      pinned: false,
+      run: () => actions().selectNav({ kind: "snoozed" }),
+    },
     ...state.gmailLabels.map((label) => ({
       id: `label-${label.id}`,
       title: label.name,
@@ -325,6 +382,7 @@ function paletteCommands(state: AppState): PaletteCommand[] {
 
 function searchMail(state: AppState, query: string): PaletteMail[] {
   const self = new Set(state.account ? [state.account.email] : []);
+  const mode = getAppPrefs().inboxSortMode;
   return state.conversations
     .map((conversation) => {
       const title = conversationTitle(conversation, state.people, self);
@@ -339,7 +397,7 @@ function searchMail(state: AppState, query: string): PaletteMail[] {
         item: {
           id: conversation.id,
           title,
-          subtitle: [names || "Just you", mailboxLabel(conversation), relativeListTime(conversation.lastMessageAt)].join(
+          subtitle: [names || "Just you", mailboxLabel(conversation, state.messages, mode), relativeListTime(conversation.lastMessageAt)].join(
             " · ",
           ),
           conversation,
@@ -355,8 +413,9 @@ function searchMail(state: AppState, query: string): PaletteMail[] {
     .map((entry) => entry.item);
 }
 
-function mailboxLabel(conversation: Conversation): string {
+function mailboxLabel(conversation: Conversation, messages: AppState["messages"], mode: ReturnType<typeof getAppPrefs>["inboxSortMode"]): string {
   if (conversation.mailbox === "inbox") {
+    if (mode === "z8l") return z8lBucketLabel(z8lBucketFor(conversation, messages[conversation.id] ?? []));
     const tab = conversation.inboxTab ?? "primary";
     return tab[0].toUpperCase() + tab.slice(1);
   }

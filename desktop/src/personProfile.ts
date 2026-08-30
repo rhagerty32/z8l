@@ -1,4 +1,4 @@
-import { richerName } from "./person";
+import { isSignaturePlaceholderName, richerName } from "./person";
 import type { Person } from "./types";
 
 export type PersonProfile = {
@@ -19,10 +19,12 @@ export function hasSignatureDetails(person: Person): boolean {
 }
 
 export function applyingProfile(person: Person, profile: PersonProfile, signature = ""): Person {
-  const name =
-    person.nameLocked || !profile.inferredName
+  const inferred = isSignaturePlaceholderName(profile.inferredName) ? "" : profile.inferredName;
+  const current =
+    person.nameLocked || !isSignaturePlaceholderName(person.name)
       ? person.name
-      : richerName(person.name, profile.inferredName, person.email);
+      : person.email.split("@")[0] || person.name;
+  const name = person.nameLocked || !inferred ? current : richerName(current, inferred, person.email);
   return {
     ...person,
     name,
@@ -57,7 +59,11 @@ export function parseProfile(signature: string, senderName: string, senderEmail:
       addressParts.push(line);
       continue;
     }
-    if (!profile.inferredName && (namesMatch(line, senderName) || looksLikePersonName(line))) {
+    if (
+      !profile.inferredName &&
+      !isSignaturePlaceholderName(line) &&
+      (namesMatch(line, senderName) || looksLikePersonName(line))
+    ) {
       profile.inferredName = line;
       continue;
     }
@@ -70,7 +76,9 @@ export function parseProfile(signature: string, senderName: string, senderEmail:
     }
   }
   if (addressParts.length) profile.address = addressParts.join(", ");
-  if (!profile.inferredName && looksLikePersonName(senderName)) profile.inferredName = senderName;
+  if (!profile.inferredName && looksLikePersonName(senderName) && !isSignaturePlaceholderName(senderName)) {
+    profile.inferredName = senderName;
+  }
   return profile;
 }
 
@@ -131,6 +139,7 @@ function isTitle(line: string): boolean {
 }
 
 function looksLikePersonName(line: string): boolean {
+  if (isSignaturePlaceholderName(line)) return false;
   const words = line.split(/\s+/);
   if (words.length < 2 || words.length > 4 || line.length > 40 || /\d/.test(line)) return false;
   if (looksLikeSentence(line)) return false;

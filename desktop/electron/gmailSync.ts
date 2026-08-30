@@ -1,6 +1,15 @@
+import { decodeBase64Url } from "./pkce.js";
 import { GmailAPIClient, GmailAPIError, historyThreadIDs, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
-import { mapThreads, stableUuid } from "./gmailMap.js";
+import {
+  applyCidDataToMessages,
+  collectCidFetches,
+  mapThreads,
+  stableUuid,
+  type MappedMail,
+} from "./gmailMap.js";
 import type { SyncedDelta, SyncedMail } from "./types.js";
+
+const MAX_FETCH_INLINE_BYTES = 2_000_000;
 
 export class GmailSyncError extends Error {
   constructor(readonly kind: "historyExpired") {
@@ -28,6 +37,7 @@ export const GmailSync = {
     const client = new GmailAPIClient(accessToken);
     const threads = await fetchThreads(client, threadIDs, detail);
     const mapped = mapThreads(threads, email, detail === "metadata");
+    if (detail === "full") await inlineCidAttachments(client, threads, mapped);
     return {
       conversations: mapped.conversations,
       messages: mapped.messages,
@@ -163,6 +173,7 @@ export const GmailSync = {
     });
 
     const mapped = mapThreads(found, email, false);
+    await inlineCidAttachments(client, found, mapped);
     const removedIDs = [
       ...missing.map((id) => stableUuid("thread", email, id)),
       ...mapped.droppedConversationIDs,
@@ -196,6 +207,39 @@ export const GmailSync = {
     return this.hydrate(email, accessToken, fresh);
   },
 };
+
+async function inlineCidAttachments(
+  client: GmailAPIClient,
+  threads: GmailThread[],
+  mapped: MappedMail,
+): Promise<void> {
+  const jobs = threads.flatMap((thread) =>
+    (thread.messages ?? []).flatMap((gmail) => collectCidFetches(gmail.payload, gmail.id)),
+  );
+  if (jobs.length === 0) return;
+  const byMessage = new Map<string, Map<string, { mime: string; base64: string }>>();
+  await mapPool(jobs, 4, async (job) => {
+    try {
+      const att = await client.attachment(job.gmailMessageID, job.attachmentId);
+      if (!att?.data) return;
+      const bytes = decodeBase64Url(att.data);
+      if (bytes.length === 0 || bytes.length > MAX_FETCH_INLINE_BYTES) return;
+      const dataUrl = { mime: job.mime, base64: bytes.toString("base64") };
+      let cids = byMessage.get(job.gmailMessageID);
+      if (!cids) {
+        cids = new Map();
+        byMessage.set(job.gmailMessageID, cids);
+      }
+      cids.set(job.cid, dataUrl);
+      const local = job.cid.split("@")[0];
+      if (local && !cids.has(local)) cids.set(local, dataUrl);
+      if (job.filename && !cids.has(job.filename)) cids.set(job.filename, dataUrl);
+    } catch {
+      /* leave cid: unresolved */
+    }
+  });
+  applyCidDataToMessages(mapped.messages, byMessage);
+}
 
 async function fetchThreads(
   client: GmailAPIClient,

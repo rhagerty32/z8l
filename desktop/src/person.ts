@@ -28,10 +28,21 @@ export function givenNameFrom(name: string): string {
   return name.split(/\s+/)[0] ?? name;
 }
 
+/** Default signature-template line — never a real person name. */
+export function isSignaturePlaceholderName(name: string): boolean {
+  const folded = name
+    .trim()
+    .toLowerCase()
+    .replace(/[•∙·]/g, "·")
+    .replace(/\s+/g, " ");
+  return folded === "title · company";
+}
+
 export function richerName(first: string, second: string, email: string): string {
   const score = (name: string) => {
     const trimmed = name.trim();
     if (!trimmed) return -10;
+    if (isSignaturePlaceholderName(trimmed)) return -20;
     const local = email.split("@")[0] ?? "";
     let value = Math.min(trimmed.length, 48);
     if (trimmed.toLowerCase() !== local.toLowerCase()) value += 4;

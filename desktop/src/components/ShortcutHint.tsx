@@ -1,9 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { shortcutKeyParts, type ShortcutBinding } from "../shortcuts";
 
 type Placement = "auto" | "top" | "bottom" | "right";
 
 const HOVER_DELAY_MS = 600;
+const GAP = 8;
+const MARGIN = 10;
 
 export function ShortcutKeys({ binding }: { binding: ShortcutBinding }) {
   const keys = shortcutKeyParts(binding);
@@ -15,6 +18,44 @@ export function ShortcutKeys({ binding }: { binding: ShortcutBinding }) {
       ))}
     </span>
   );
+}
+
+function placeHint(
+  anchor: DOMRect,
+  hintWidth: number,
+  hintHeight: number,
+  placement: Placement,
+): { top: number; left: number; resolved: "top" | "bottom" | "right" } {
+  if (placement === "right") {
+    let top = anchor.top + anchor.height / 2 - hintHeight / 2;
+    let left = anchor.right + GAP;
+    if (left + hintWidth > window.innerWidth - MARGIN) {
+      left = Math.max(MARGIN, anchor.left - GAP - hintWidth);
+    }
+    top = Math.min(Math.max(MARGIN, top), window.innerHeight - MARGIN - hintHeight);
+    return { top, left, resolved: "right" };
+  }
+
+  let vertical: "top" | "bottom" =
+    placement === "top" ? "top" : placement === "bottom" ? "bottom" : "bottom";
+  if (placement === "auto") {
+    const spaceBelow = window.innerHeight - anchor.bottom;
+    const spaceAbove = anchor.top;
+    vertical =
+      spaceBelow < hintHeight + GAP && spaceAbove >= hintHeight + GAP ? "top" : "bottom";
+    if (vertical === "bottom" && spaceBelow < hintHeight + GAP && spaceAbove > spaceBelow) {
+      vertical = "top";
+    }
+  }
+
+  const top = vertical === "bottom" ? anchor.bottom + GAP : anchor.top - GAP - hintHeight;
+  const center = anchor.left + anchor.width / 2;
+  let left = center - hintWidth / 2;
+  if (left < MARGIN) left = MARGIN;
+  if (left + hintWidth > window.innerWidth - MARGIN) {
+    left = window.innerWidth - MARGIN - hintWidth;
+  }
+  return { top, left, resolved: vertical };
 }
 
 export function ShortcutHint({
@@ -32,56 +73,31 @@ export function ShortcutHint({
   const hintRef = useRef<HTMLSpanElement>(null);
   const showTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [visible, setVisible] = useState(false);
-  const [resolved, setResolved] = useState<"top" | "bottom" | "right">(
-    placement === "top" ? "top" : placement === "right" ? "right" : "bottom",
-  );
-  const [offsetX, setOffsetX] = useState(0);
+  const [coords, setCoords] = useState({ top: 0, left: 0, resolved: "bottom" as "top" | "bottom" | "right" });
 
   const reposition = useCallback(() => {
     const anchor = anchorRef.current;
     const hint = hintRef.current;
-    if (!anchor || !hint) return;
-
-    const gap = 8;
-    const margin = 10;
-    const anchorRect = anchor.getBoundingClientRect();
-    const hintWidth = hint.offsetWidth;
-    const hintHeight = hint.offsetHeight;
-
-    if (placement === "right") {
-      setResolved("right");
-      setOffsetX(0);
-      return;
-    }
-
-    let vertical: "top" | "bottom" =
-      placement === "top" ? "top" : placement === "bottom" ? "bottom" : "bottom";
-    if (placement === "auto") {
-      const spaceBelow = window.innerHeight - anchorRect.bottom;
-      const spaceAbove = anchorRect.top;
-      vertical =
-        spaceBelow < hintHeight + gap && spaceAbove >= hintHeight + gap ? "top" : "bottom";
-      if (vertical === "bottom" && spaceBelow < hintHeight + gap && spaceAbove > spaceBelow) {
-        vertical = "top";
-      }
-    }
-
-    const anchorCenter = anchorRect.left + anchorRect.width / 2;
-    let left = anchorCenter - hintWidth / 2;
-    if (left < margin) left = margin;
-    if (left + hintWidth > window.innerWidth - margin) {
-      left = window.innerWidth - margin - hintWidth;
-    }
-
-    setResolved(vertical);
-    setOffsetX(left - anchorRect.left);
+    if (!anchor) return;
+    const next = placeHint(
+      anchor.getBoundingClientRect(),
+      hint?.offsetWidth ?? 0,
+      hint?.offsetHeight ?? 0,
+      placement,
+    );
+    setCoords(next);
   }, [placement]);
 
   useLayoutEffect(() => {
+    if (!visible) return;
     reposition();
     window.addEventListener("resize", reposition);
-    return () => window.removeEventListener("resize", reposition);
-  }, [reposition, binding, label]);
+    window.addEventListener("scroll", reposition, true);
+    return () => {
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+    };
+  }, [visible, reposition, binding, label]);
 
   useLayoutEffect(() => {
     return () => {
@@ -90,6 +106,7 @@ export function ShortcutHint({
   }, []);
 
   const scheduleShow = () => {
+    if (!binding) return;
     if (showTimeoutRef.current) clearTimeout(showTimeoutRef.current);
     showTimeoutRef.current = setTimeout(() => {
       reposition();
@@ -112,14 +129,19 @@ export function ShortcutHint({
       onBlurCapture={hide}
     >
       {children}
-      <span
-        ref={hintRef}
-        className={`shortcut-hint is-${resolved}${visible ? " is-visible" : ""}`}
-        style={resolved === "right" ? undefined : { left: offsetX }}
-      >
-        <span className="shortcut-hint-label">{label}</span>
-        {binding ? <ShortcutKeys binding={binding} /> : null}
-      </span>
+      {visible
+        ? createPortal(
+            <span
+              ref={hintRef}
+              className={`shortcut-hint is-portaled is-${coords.resolved} is-visible`}
+              style={{ top: coords.top, left: coords.left }}
+            >
+              <span className="shortcut-hint-label">{label}</span>
+              {binding ? <ShortcutKeys binding={binding} /> : null}
+            </span>,
+            document.body,
+          )
+        : null}
     </span>
   );
 }

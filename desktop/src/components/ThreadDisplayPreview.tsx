@@ -3,10 +3,10 @@ import { useAppPrefs, type AppPrefs } from "../appPrefs";
 import { messageTime } from "../format";
 import { Icon } from "../icons";
 import { applyingProfile, parseProfile } from "../personProfile";
-import { digestMinCount, quoteMeta, type RunRole, type ThreadQuoteStyle } from "../threadDisplay";
+import { bubbleSenderLabel, digestMinCount, quoteMeta, type RunRole, type ThreadQuoteStyle } from "../threadDisplay";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
-import { PersonProfilePopover } from "./PersonProfilePopover";
+import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 
 const MAYA: Person = applyingProfile(
   {
@@ -207,7 +207,7 @@ function PreviewBubble({
   const person = msg.from;
   const clamped = Boolean(msg.long) && previewLength !== "unlimited" && !expanded;
   const openProfile = () => {
-    const rect = avatarRef.current?.getBoundingClientRect();
+    const rect = profileAnchorRect(avatarRef.current);
     if (!rect) return;
     setProfileAnchor(rect);
     setShowingProfile(true);
@@ -226,20 +226,23 @@ function PreviewBubble({
         .filter(Boolean)
         .join(" ")}
     >
-      <div className="bubble-avatar" ref={avatarRef}>
+      <div className="bubble-avatar">
         {showAvatar ? (
-          <Avatar
-            person={person}
-            size={compact ? 22 : 28}
-            onClick={openProfile}
-            title={msg.outgoing ? "You" : `Profile · ${person.name}`}
-          />
+          <div className="bubble-avatar-face" ref={avatarRef}>
+            <Avatar
+              person={person}
+              size={compact ? 22 : 28}
+              onClick={openProfile}
+              title={msg.outgoing ? "You" : `Profile · ${person.name}`}
+            />
+          </div>
         ) : null}
         {showRail ? <div className="bubble-spine" aria-hidden="true" /> : null}
         {showingProfile && profileAnchor ? (
           <PersonProfilePopover
             person={person}
             isSelf={msg.outgoing}
+            align={msg.outgoing ? "end" : "start"}
             anchor={profileAnchor}
             onClose={() => setShowingProfile(false)}
           />
@@ -250,7 +253,7 @@ function PreviewBubble({
           <div className="bubble-meta">
             {showName ? (
               <strong className="bubble-name" onClick={openProfile}>
-                {person.name}
+                {bubbleSenderLabel(msg.outgoing, person.name)}
               </strong>
             ) : null}
             {showTime ? <time>{messageTime(msg.time)}</time> : null}

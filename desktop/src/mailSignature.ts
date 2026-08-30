@@ -586,6 +586,8 @@ function quoteStart(html: string): number {
   const patterns = [
     /class\s*=\s*["'][^"']*gmail_quote/i,
     /class\s*=\s*["'][^"']*gmail_attr/i,
+    /id\s*=\s*["']?divRplyFwdMsg/i,
+    /<(?:b|strong)[^>]*>\s*From:\s*<\/(?:b|strong)>/i,
     /<blockquote/i,
   ];
   let earliest = -1;

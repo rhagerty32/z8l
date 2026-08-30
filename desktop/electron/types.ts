@@ -138,6 +138,7 @@ export type SyncProgress = {
 export type Bootstrap = {
   dataMode: DataMode;
   oauthConfigured: boolean;
+  scheduleConfigured: boolean;
   electron: boolean;
   google: GoogleProfile | null;
   signingIn: boolean;
@@ -191,6 +192,15 @@ export type FetchAttachmentResult = {
   dataURL: string;
   byteCount: number;
   mimeType: string;
+};
+
+export type ScheduleMailPayload = SendMailPayload & {
+  sendAt: string;
+};
+
+export type ScheduleMailResult = {
+  scheduleId: string;
+  sendAt: string;
 };
 
 export type GoogleSession = {

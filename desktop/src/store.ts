@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type SendMailPayload } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type ScheduleMailPayload, type SendMailPayload } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { conversationTitle, snippet } from "./format";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
@@ -100,6 +100,7 @@ export type AppState = {
   settingsSection: SettingsSection;
   dataMode: DataMode;
   oauthConfigured: boolean;
+  scheduleConfigured: boolean;
   electron: boolean;
   google: GoogleProfile | null;
   signingIn: boolean;
@@ -144,6 +145,7 @@ let state: AppState = {
   settingsSection: "general",
   dataMode: "dummy",
   oauthConfigured: false,
+  scheduleConfigured: false,
   electron: false,
   google: null,
   signingIn: false,
@@ -449,6 +451,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   const flags: Partial<AppState> = {
     dataMode: boot.dataMode,
     oauthConfigured: boot.oauthConfigured,
+    scheduleConfigured: boot.scheduleConfigured,
     electron: boot.electron,
     google: boot.google,
     signingIn: boot.signingIn,
@@ -623,6 +626,7 @@ export function actions() {
           {
             dataMode: "dummy",
             oauthConfigured: false,
+            scheduleConfigured: false,
             electron: false,
             google: null,
             signingIn: false,
@@ -1068,6 +1072,158 @@ export function actions() {
           );
         },
       });
+    },
+
+    scheduleReply(conversationID: string, sendAt: string) {
+      const html = state.draftByThread[conversationID] ?? "";
+      const body = editorPlainText(html);
+      if (!body || !state.account) return;
+      const conversation = state.conversations.find((c) => c.id === conversationID);
+      if (!conversation) return;
+      const signed = appendedTo(getSignature(), html, true);
+      const toEmails = recipientsForSend({
+        participantEmails: conversation.participantEmails,
+        selfEmail: state.account.email,
+        replyToEmails: state.replyToEmailsByThread[conversationID],
+      });
+      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const composerBcc = state.replyBccByThread[conversationID] ?? [];
+      const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
+      const existingMessages = state.messages[conversationID] ?? [];
+      const threading = threadingHeaders(existingMessages);
+      const attachments = (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
+      const pendingLabels = state.pendingLabelsByThread[conversationID] ?? [];
+      const restDrafts = { ...state.draftByThread };
+      delete restDrafts[conversationID];
+      const restAttach = { ...state.draftAttachmentsByThread };
+      delete restAttach[conversationID];
+      const restLabels = { ...state.pendingLabelsByThread };
+      delete restLabels[conversationID];
+      const restReply = { ...state.replyToEmailsByThread };
+      delete restReply[conversationID];
+      const restCc = { ...state.replyCcByThread };
+      delete restCc[conversationID];
+      const restBcc = { ...state.replyBccByThread };
+      delete restBcc[conversationID];
+      set({
+        draftByThread: restDrafts,
+        draftAttachmentsByThread: restAttach,
+        pendingLabelsByThread: restLabels,
+        replyToEmailsByThread: restReply,
+        replyCcByThread: restCc,
+        replyBccByThread: restBcc,
+      });
+      if (state.dataMode !== "real") return;
+      const parent = conversation.forkParentID
+        ? state.conversations.find((c) => c.id === conversation.forkParentID)
+        : undefined;
+      fireGmailSchedule(
+        {
+          kind: "reply",
+          optimisticConversationID: conversationID,
+          optimisticMessage: {
+            id: crypto.randomUUID(),
+            conversationID,
+            from: state.account.email,
+            sentAt: new Date().toISOString(),
+            body: signed,
+            recipientEmails: [],
+            attachments: [],
+          },
+          to: toEmails,
+          cc: ccEmails,
+          bcc: bccEmails,
+          subject: conversation.subject,
+          text: editorPlainText(signed),
+          html: looksLikeHtml(signed) ? signed : undefined,
+          threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+          inReplyTo: threading.inReplyTo,
+          references: threading.references,
+          attachments: outgoingAttachments(attachments),
+          sendAt,
+        },
+        {
+          onFail: () => {
+            set((prev) => ({
+              ...prev,
+              draftByThread: { ...prev.draftByThread, [conversationID]: html },
+              draftAttachmentsByThread: attachments.length
+                ? { ...prev.draftAttachmentsByThread, [conversationID]: attachments }
+                : prev.draftAttachmentsByThread,
+              pendingLabelsByThread: pendingLabels.length
+                ? { ...prev.pendingLabelsByThread, [conversationID]: pendingLabels }
+                : prev.pendingLabelsByThread,
+              replyToEmailsByThread: toEmails.length
+                ? { ...prev.replyToEmailsByThread, [conversationID]: toEmails }
+                : prev.replyToEmailsByThread,
+              replyCcByThread: ccEmails.length
+                ? { ...prev.replyCcByThread, [conversationID]: ccEmails }
+                : prev.replyCcByThread,
+              replyBccByThread: composerBcc.length
+                ? { ...prev.replyBccByThread, [conversationID]: composerBcc }
+                : prev.replyBccByThread,
+            }));
+          },
+        },
+      );
+    },
+
+    scheduleNew(sendAt: string) {
+      const toList = uniqueMailAddresses(
+        state.compose.toEmails?.length
+          ? state.compose.toEmails
+          : [state.compose.to.trim().toLowerCase()],
+      );
+      const cc = uniqueMailAddresses(state.compose.cc ?? []);
+      const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
+      const to = toList[0] ?? "";
+      const html = state.compose.body;
+      const body = editorPlainText(html);
+      if (!state.account || !to || !body) return;
+      const composeSnapshot = {
+        ...state.compose,
+        attachments: (state.compose.attachments ?? []).map(copyAttachment),
+        pendingLabels: state.compose.pendingLabels ?? [],
+      };
+      const signed = appendedTo(getSignature(), html, false);
+      const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
+      const attachments = (state.compose.attachments ?? []).map(copyAttachment);
+      const subject = state.compose.subject.trim();
+      set({ composing: false, compose: emptyCompose, selectedID: null });
+      if (state.dataMode !== "real") return;
+      const id = crypto.randomUUID();
+      fireGmailSchedule(
+        {
+          kind: "new",
+          optimisticConversationID: id,
+          optimisticMessage: {
+            id: crypto.randomUUID(),
+            conversationID: id,
+            from: state.account.email,
+            sentAt: new Date().toISOString(),
+            body: signed,
+            recipientEmails: [],
+            attachments: [],
+          },
+          to: toList,
+          cc,
+          bcc: bccEmails,
+          subject,
+          text: editorPlainText(signed),
+          html: looksLikeHtml(signed) ? signed : undefined,
+          attachments: outgoingAttachments(attachments),
+          sendAt,
+        },
+        {
+          onFail: () => {
+            set({
+              composing: true,
+              compose: composeSnapshot,
+              selectedID: null,
+            });
+          },
+        },
+      );
     },
 
     archive(id: string) {
@@ -1553,6 +1709,26 @@ function logHubSpotSend(args: {
     })
     .catch((error: unknown) => {
       console.warn("[z8l] HubSpot log failed", error);
+    });
+}
+
+function fireGmailSchedule(
+  payload: ScheduleMailPayload,
+  hooks: { onSuccess?: (result: { scheduleId: string; sendAt: string }) => void; onFail: () => void },
+) {
+  const api = desktopAPI();
+  if (!api?.scheduleMail) {
+    hooks.onFail();
+    return;
+  }
+  void api
+    .scheduleMail(payload)
+    .then((result) => {
+      hooks.onSuccess?.(result);
+    })
+    .catch((error: unknown) => {
+      console.warn("[z8l] schedule failed", error);
+      hooks.onFail();
     });
 }
 

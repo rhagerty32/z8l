@@ -79,6 +79,7 @@ import {
 } from "../shortcuts";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { ShortcutHint } from "./ShortcutHint";
+import { SendLaterMenu } from "./SendLaterMenu";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
 import { ComposerSizeMenu } from "./ComposerSizeMenu";
 import { shouldWarnForgottenAttachment } from "../emailExtract";
@@ -348,6 +349,8 @@ export function Composer({
   value,
   onChange,
   onSend,
+  onScheduleLater,
+  scheduleEnabled = false,
   onDraftReply,
   isDraftingReply = false,
   draftReplyEnabled = false,
@@ -379,6 +382,8 @@ export function Composer({
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  onScheduleLater?: (sendAt: string) => void;
+  scheduleEnabled?: boolean;
   onDraftReply?: () => void;
   isDraftingReply?: boolean;
   draftReplyEnabled?: boolean;
@@ -1301,16 +1306,24 @@ export function Composer({
           />
           </div>
           {showsSend ? (
-          <ShortcutHint label="Send" binding={bindings.send}>
-            <button
-              className="send"
-              type="submit"
-              disabled={isEmptyHtml(value)}
-              aria-label={`Send (${sendShortcut})`}
-            >
-              <Send size={18} strokeWidth={1.75} aria-hidden />
-            </button>
-          </ShortcutHint>
+          <div className="send-controls">
+            <ShortcutHint label="Send" binding={bindings.send}>
+              <button
+                className="send send-primary"
+                type="submit"
+                disabled={isEmptyHtml(value)}
+                aria-label={`Send (${sendShortcut})`}
+              >
+                <Send size={18} strokeWidth={1.75} aria-hidden />
+              </button>
+            </ShortcutHint>
+            {scheduleEnabled && onScheduleLater ? (
+              <SendLaterMenu
+                disabled={isEmptyHtml(value)}
+                onSchedule={onScheduleLater}
+              />
+            ) : null}
+          </div>
           ) : null}
         </form>
         {showsMergeTagBar ? (

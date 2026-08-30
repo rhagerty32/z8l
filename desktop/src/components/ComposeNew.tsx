@@ -64,6 +64,10 @@ export function ComposeNew({ state }: { state: AppState }) {
           onSend={() => {
             if (canSend) actions().sendNew();
           }}
+          scheduleEnabled={state.scheduleConfigured && state.dataMode === "real"}
+          onScheduleLater={(sendAt) => {
+            if (canSend) actions().scheduleNew(sendAt);
+          }}
           hubspotDraftId="new"
           addressing={{ to, cc, bcc }}
           people={people}

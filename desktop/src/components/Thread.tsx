@@ -568,6 +568,8 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         value={draft}
         onChange={(value) => actions().setThreadDraft(conversation.id, value)}
         onSend={() => actions().sendReply(conversation.id)}
+        scheduleEnabled={state.scheduleConfigured && state.dataMode === "real"}
+        onScheduleLater={(sendAt) => actions().scheduleReply(conversation.id, sendAt)}
         hubspotDraftId={conversation.id}
         onDraftReply={() => void runDraft()}
         isDraftingReply={drafting}

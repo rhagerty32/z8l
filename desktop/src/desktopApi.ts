@@ -18,6 +18,7 @@ export type SyncProgress = {
 export type Bootstrap = {
   dataMode: DataMode;
   oauthConfigured: boolean;
+  scheduleConfigured: boolean;
   electron: boolean;
   google: GoogleProfile | null;
   signingIn: boolean;
@@ -71,6 +72,15 @@ export type FetchAttachmentResult = {
   dataURL: string;
   byteCount: number;
   mimeType: string;
+};
+
+export type ScheduleMailPayload = SendMailPayload & {
+  sendAt: string;
+};
+
+export type ScheduleMailResult = {
+  scheduleId: string;
+  sendAt: string;
 };
 
 export type DraftStatus = {
@@ -166,6 +176,7 @@ export type DesktopAPI = {
   hydrateThread: (id: string) => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
+  scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
   archive: (id: string) => Promise<void>;
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;

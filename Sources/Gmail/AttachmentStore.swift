@@ -36,7 +36,36 @@ enum ComposeFileStore {
 
     static func importFiles(_ result: Result<[URL], Error>) -> [Attachment] {
         guard let urls = try? result.get() else { return [] }
-        return urls.compactMap { importFile(from: $0) }
+        return importFileURLs(urls)
+    }
+
+    static func importFileURLs(_ urls: [URL]) -> [Attachment] {
+        urls.compactMap { url in
+            guard url.isFileURL else { return nil }
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                  !isDirectory.boolValue
+            else { return nil }
+            return importFile(from: url)
+        }
+    }
+
+    static func importData(_ data: Data, filename: String) -> Attachment? {
+        let safeName = filename.isEmpty ? "attachment" : filename
+        let dest = root
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(safeName)
+        do {
+            try FileManager.default.createDirectory(
+                at: dest.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: dest, options: .atomic)
+            return Attachment.fromFileURL(dest)
+        } catch {
+            print("[z8l] compose data copy failed: \(error)")
+            return nil
+        }
     }
 }
 

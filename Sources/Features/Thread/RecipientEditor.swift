@@ -268,16 +268,12 @@ struct RecipientHeader: View {
 
     private func displayNames(for emails: [String]) -> String {
         let everyone = to + cc + bcc
-        let firsts = everyone.map { firstName(appState.store.person(for: $0).name) }
+        let firsts = everyone.map { Person.givenName(from: appState.store.person(for: $0).name) }
         let useFirst = Set(firsts).count == firsts.count
         return emails.map { email in
             let name = appState.store.person(for: email).name
-            return useFirst ? firstName(name) : name
+            return useFirst ? Person.givenName(from: name) : name
         }.joined(separator: ", ")
-    }
-
-    private func firstName(_ name: String) -> String {
-        name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
     }
 
     private var summaryAccessibility: String {

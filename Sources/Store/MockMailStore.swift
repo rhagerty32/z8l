@@ -34,7 +34,8 @@ final class MockMailStore: MailStore {
     }
 
     func conversation(gmailThreadID: String) -> Conversation? {
-        allConversations.first { $0.gmailThreadID == gmailThreadID }
+        let matches = allConversations.filter { $0.gmailThreadID == gmailThreadID }
+        return matches.first { !$0.isFork } ?? matches.first
     }
 
     func knownEmails() -> Set<String> {
@@ -266,10 +267,14 @@ final class MockMailStore: MailStore {
             if var existing = byID[conversation.id] {
                 let localTitle = existing.localTitle
                 let pinnedAt = existing.pinnedAt
+                let forkParentID = existing.forkParentID
+                let forkMessageIDs = existing.forkMessageIDs
                 let keepArchived = existing.mailbox == .archive && conversation.mailbox == .sent
                 existing = conversation
                 existing.localTitle = localTitle
                 existing.pinnedAt = pinnedAt
+                existing.forkParentID = forkParentID
+                existing.forkMessageIDs = forkMessageIDs
                 if keepArchived {
                     existing.mailbox = .archive
                     existing.inboxTab = nil
@@ -290,6 +295,7 @@ final class MockMailStore: MailStore {
             }
             messagesByConversation[id] = incoming.map { reclip ? reclipIfNeeded($0) : $0 }
         }
+        redistributeForks()
         sortConversations()
     }
 
@@ -323,6 +329,123 @@ final class MockMailStore: MailStore {
             result.append(person(for: email))
         }
         return result
+    }
+
+    func forkedConversations() -> [Conversation] {
+        allConversations.filter(\.isFork)
+    }
+
+    func forks(of parentID: Conversation.ID) -> [Conversation] {
+        allConversations.filter { $0.forkParentID == parentID }
+    }
+
+    @discardableResult
+    func forkBranch(_ run: BranchRun, from parent: Conversation) -> Conversation? {
+        let ids = run.messageIDs
+        guard !ids.isEmpty, let first = run.entries.first?.message else { return nil }
+        if let existing = allConversations.first(where: { fork in
+            fork.forkParentID == parent.id && Set(fork.forkMessageIDs) == Set(ids)
+        }) {
+            return existing
+        }
+        var participants = Array(run.key.emails)
+        if participants.isEmpty {
+            participants = GmailOutgoing.uniquedEmails(
+                run.entries.flatMap { [$0.message.from] + $0.message.recipientEmails }
+            )
+        }
+        var fork = Conversation(
+            id: UUID(),
+            accountID: parent.accountID,
+            mailbox: parent.mailbox,
+            inboxTab: parent.inboxTab,
+            subject: parent.subject,
+            participantEmails: participants,
+            lastMessageAt: run.entries.last?.message.sentAt ?? first.sentAt,
+            unread: false,
+            gmailThreadID: parent.gmailThreadID,
+            localTitle: run.label,
+            forkParentID: parent.id,
+            forkMessageIDs: ids
+        )
+        allConversations.append(fork)
+        redistributeForks()
+        if let updated = conversation(id: fork.id) {
+            fork = updated
+        }
+        sortConversations()
+        return conversation(id: fork.id)
+    }
+
+    func unfork(_ id: Conversation.ID) -> Conversation.ID? {
+        guard let fork = conversation(id: id), let parentID = fork.forkParentID else { return nil }
+        let moving = messagesByConversation[id] ?? []
+        var parentMessages = messagesByConversation[parentID] ?? []
+        for var message in moving {
+            message.conversationID = parentID
+            parentMessages.append(message)
+        }
+        parentMessages.sort { $0.sentAt < $1.sentAt }
+        messagesByConversation[parentID] = parentMessages
+        messagesByConversation[id] = nil
+        allConversations.removeAll { $0.id == id }
+        if let last = parentMessages.last,
+           let index = allConversations.firstIndex(where: { $0.id == parentID })
+        {
+            allConversations[index].lastMessageAt = last.sentAt
+        }
+        sortConversations()
+        return parentID
+    }
+
+    func redistributeForks() {
+        let forks = allConversations.filter(\.isFork)
+        guard !forks.isEmpty else { return }
+        for fork in forks {
+            redistribute(fork: fork)
+        }
+    }
+
+    private func redistribute(fork: Conversation) {
+        guard let parentID = fork.forkParentID else { return }
+        let audience = Set(fork.participantEmails.map { $0.lowercased() })
+        var claimed = Set(fork.forkMessageIDs)
+        claimed.formUnion((messagesByConversation[fork.id] ?? []).map(\.id))
+        let parentMessages = messagesByConversation[parentID] ?? []
+        for message in parentMessages where Timeline.messageFitsFork(message, audience: audience) {
+            claimed.insert(message.id)
+        }
+        var byID: [Message.ID: Message] = [:]
+        for message in parentMessages + (messagesByConversation[fork.id] ?? []) {
+            byID[message.id] = message
+        }
+        var forkMessages: [Message] = []
+        for id in claimed {
+            guard var message = byID[id] else { continue }
+            message.conversationID = fork.id
+            forkMessages.append(message)
+        }
+        forkMessages.sort { $0.sentAt < $1.sentAt }
+        let nextParent = parentMessages.filter { !claimed.contains($0.id) }.map { message -> Message in
+            var copy = message
+            copy.conversationID = parentID
+            return copy
+        }
+        messagesByConversation[fork.id] = forkMessages
+        messagesByConversation[parentID] = nextParent
+        guard let forkIndex = allConversations.firstIndex(where: { $0.id == fork.id }) else { return }
+        allConversations[forkIndex].forkMessageIDs = forkMessages.map(\.id)
+        if let last = forkMessages.last {
+            allConversations[forkIndex].lastMessageAt = last.sentAt
+            allConversations[forkIndex].participantEmails = GmailOutgoing.uniquedEmails(
+                forkMessages.flatMap { [$0.from] + $0.recipientEmails }
+            )
+        }
+        if let last = nextParent.last,
+           let parentIndex = allConversations.firstIndex(where: { $0.id == parentID })
+        {
+            allConversations[parentIndex].lastMessageAt = last.sentAt
+        }
     }
 
     func renameConversation(_ id: Conversation.ID, localTitle: String?) {
@@ -422,6 +545,7 @@ final class MockMailStore: MailStore {
             guard !trimmed.isEmpty else { continue }
             let key = email.lowercased()
             var person = person(for: key)
+            if person.nameLocked { continue }
             person.email = key
             person.name = Person.richerName(person.name, trimmed, email: key)
             person.initials = Person.initials(from: person.name)
@@ -431,9 +555,13 @@ final class MockMailStore: MailStore {
 
     func removeConversations(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
-        let dropping = Set(ids)
+        var dropping = Set(ids)
+        dropping.formUnion(allConversations.filter { fork in
+            guard let parent = fork.forkParentID else { return false }
+            return dropping.contains(parent)
+        }.map(\.id))
         allConversations.removeAll { dropping.contains($0.id) }
-        for id in ids {
+        for id in dropping {
             messagesByConversation.removeValue(forKey: id)
         }
     }
@@ -456,7 +584,7 @@ final class MockMailStore: MailStore {
     func gmailThreadIDs(for accountID: Account.ID) -> Set<String> {
         Set(
             allConversations.compactMap { conversation in
-                guard conversation.accountID == accountID else { return nil }
+                guard conversation.accountID == accountID, !conversation.isFork else { return nil }
                 return conversation.gmailThreadID
             }
         )

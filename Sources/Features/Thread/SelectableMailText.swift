@@ -219,6 +219,9 @@ struct GrowingComposerText: NSViewRepresentable {
     var focused: FocusState<Bool>.Binding
     var maxHeight: CGFloat
     var hotkeys: HotkeyBindings
+    var fileDropEnabled: Bool = false
+    var onFileDropTargeted: (Bool) -> Void = { _ in }
+    var onFilesDropped: ([URL]) -> Bool = { _ in false }
     var mentionOpen: Bool
     var pendingMention: Person?
     var mentionGeneration: Int
@@ -277,6 +280,14 @@ struct GrowingComposerText: NSViewRepresentable {
         view.onComposerPaste = { kind in
             context.coordinator.handlePaste(kind, view: view)
         }
+        view.onComposerFilesDropped = { urls in
+            guard context.coordinator.parent.fileDropEnabled else { return false }
+            return context.coordinator.parent.onFilesDropped(urls)
+        }
+        view.onComposerFileDropTargeted = { hovering in
+            context.coordinator.parent.onFileDropTargeted(hovering && context.coordinator.parent.fileDropEnabled)
+        }
+        view.interceptsFileDrops = fileDropEnabled
         scroll.documentView = view
         context.coordinator.applyContent(text, to: view)
         context.coordinator.seenSwiftUIText = text
@@ -287,6 +298,15 @@ struct GrowingComposerText: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let view = scroll.documentView as? MailNSTextView else { return }
+        view.onComposerFilesDropped = { urls in
+            guard context.coordinator.parent.fileDropEnabled else { return false }
+            return context.coordinator.parent.onFilesDropped(urls)
+        }
+        view.onComposerFileDropTargeted = { hovering in
+            context.coordinator.parent.onFileDropTargeted(hovering && context.coordinator.parent.fileDropEnabled)
+        }
+        view.interceptsFileDrops = fileDropEnabled
+        var replacedContent = false
         if let person = pendingMention, mentionGeneration != context.coordinator.appliedMentionGeneration {
             context.coordinator.appliedMentionGeneration = mentionGeneration
             context.coordinator.insertMention(person, in: view)
@@ -318,6 +338,7 @@ struct GrowingComposerText: NSViewRepresentable {
             context.coordinator.applyContent(text, to: view)
             let length = view.textStorage?.length ?? 0
             view.setSelectedRange(NSRange(location: min(cursor.location, length), length: 0))
+            replacedContent = true
         }
         context.coordinator.seenSwiftUIText = text
         if focused.wrappedValue {
@@ -328,7 +349,17 @@ struct GrowingComposerText: NSViewRepresentable {
         } else {
             context.coordinator.didApplyFocus = false
         }
-        context.coordinator.relayout(view, scroll: scroll, force: false)
+        if replacedContent {
+            context.coordinator.relayout(view, scroll: scroll, force: true)
+            DispatchQueue.main.async {
+                guard let scroll = context.coordinator.scroll,
+                      let view = scroll.documentView as? MailNSTextView
+                else { return }
+                context.coordinator.relayout(view, scroll: scroll, force: true)
+            }
+        } else {
+            context.coordinator.relayout(view, scroll: scroll, force: false)
+        }
     }
 
     @MainActor
@@ -365,6 +396,11 @@ struct GrowingComposerText: NSViewRepresentable {
             let attributed = MailComposeHTML.attributedString(fromHTML: value)
             view.textStorage?.setAttributedString(attributed)
             publishedHTML = value
+            view.invalidateIntrinsicContentSize()
+            view.layoutManager?.invalidateLayout(
+                forCharacterRange: NSRange(location: 0, length: attributed.length),
+                actualCharacterRange: nil
+            )
         }
 
         func publish(from view: MailNSTextView) {
@@ -721,6 +757,9 @@ final class MailNSTextView: NSTextView {
     var onCommitSelection: ((NSEvent) -> Void)?
     var onComposerKey: ((NSEvent) -> Bool)?
     var onComposerPaste: ((ComposerPasteRequest) -> Bool)?
+    var onComposerFilesDropped: (([URL]) -> Bool)?
+    var onComposerFileDropTargeted: ((Bool) -> Void)?
+    var interceptsFileDrops = false
     var isMouseSelecting = false
 
     static func make(editable: Bool) -> MailNSTextView {
@@ -804,6 +843,64 @@ final class MailNSTextView: NSTextView {
     }
 
     override func performFindPanelAction(_ sender: Any?) {}
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard interceptsFileDrops, isEditable, Self.looksLikeFileDrop(sender) else {
+            return super.draggingEntered(sender)
+        }
+        onComposerFileDropTargeted?(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard interceptsFileDrops, isEditable, Self.looksLikeFileDrop(sender) else {
+            return super.draggingUpdated(sender)
+        }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onComposerFileDropTargeted?(false)
+        super.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onComposerFileDropTargeted?(false)
+        super.draggingEnded(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if interceptsFileDrops, isEditable, Self.looksLikeFileDrop(sender) {
+            return true
+        }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onComposerFileDropTargeted?(false)
+        let urls = Self.fileURLs(from: sender)
+        if interceptsFileDrops, isEditable, !urls.isEmpty, let onComposerFilesDropped {
+            return onComposerFilesDropped(urls)
+        }
+        return super.performDragOperation(sender)
+    }
+
+    private static func looksLikeFileDrop(_ sender: NSDraggingInfo) -> Bool {
+        sender.draggingPasteboard.availableType(from: [.fileURL]) != nil
+    }
+
+    private static func fileURLs(from sender: NSDraggingInfo) -> [URL] {
+        let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+        return urls.filter { url in
+            guard url.isFileURL else { return false }
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+                && !isDirectory.boolValue
+        }
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         nextResponder?.rightMouseDown(with: event)

@@ -471,7 +471,10 @@ enum GmailSync {
     ) {
         guard let mailbox else { return }
         if var existing = people[mailbox.email] {
-            if let name = mailbox.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            if !existing.nameLocked,
+               let name = mailbox.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !name.isEmpty
+            {
                 existing.name = Person.richerName(existing.name, name, email: mailbox.email)
                 existing.initials = Person.initials(from: existing.name)
             }

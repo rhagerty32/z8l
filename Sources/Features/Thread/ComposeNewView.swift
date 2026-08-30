@@ -74,12 +74,19 @@ struct ComposeNewView: View {
             )
         }
         .navigationTitle("New message")
+        .toolbarTitleDisplayMode(.inline)
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: [.item],
             allowsMultipleSelection: true
         ) { result in
             attachments.append(contentsOf: ComposeFileStore.importFiles(result))
+        }
+        .onChange(of: appState.pendingComposerDrop) { _, drop in
+            guard let drop else { return }
+            attachments.append(contentsOf: drop.attachments)
+            composerFocused = true
+            appState.clearPendingComposerDrop()
         }
         .onChange(of: appState.commandID) {
             handleMailCommand()

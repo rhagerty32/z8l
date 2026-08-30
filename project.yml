@@ -78,6 +78,8 @@ targets:
             CFBundleURLSchemes:
               - z8l
     dependencies:
+      - sdk: FoundationModels.framework
+      - sdk: QuickLookUI.framework
       - package: PostgresNIO
         product: PostgresNIO
       - target: z8l-mailwatch

@@ -194,6 +194,7 @@ enum SlashPayload: Equatable {
     case all
     case label(GmailLabel)
     case snippet(String)
+    case draftReply
 }
 
 struct SlashMenuItem: Identifiable, Equatable {
@@ -205,7 +206,7 @@ struct SlashMenuItem: Identifiable, Equatable {
 }
 
 enum SlashCatalog {
-    static let reserved = Set(["quote", "unquote", "solo", "all", "label"])
+    static let reserved = Set(["quote", "unquote", "solo", "all", "label", "draft"])
 
     static func query(in text: String, utf16Location: Int) -> (query: String, range: NSRange)? {
         let ns = text as NSString
@@ -223,11 +224,12 @@ enum SlashCatalog {
         people: [Person],
         labels: [GmailLabel],
         snippets: [SlashSnippet],
-        quoteAvailable: Bool
+        quoteAvailable: Bool,
+        draftReplyAvailable: Bool = false
     ) -> [SlashMenuItem] {
         let parsed = parse(query)
         var items: [SlashMenuItem] = []
-        let builtins = builtinTokens(quoteAvailable: quoteAvailable)
+        let builtins = builtinTokens(quoteAvailable: quoteAvailable, draftReplyAvailable: draftReplyAvailable)
         let matching = builtins.filter { token in
             parsed.token.isEmpty || token.hasPrefix(parsed.token) || parsed.token.hasPrefix(token)
         }
@@ -246,6 +248,8 @@ enum SlashCatalog {
                 items.append(unquoteItem)
             case "all":
                 items.append(allItem)
+            case "draft" where draftReplyAvailable:
+                items.append(draftItem)
             default:
                 break
             }
@@ -281,6 +285,8 @@ enum SlashCatalog {
                 )
             case "all":
                 items.append(allItem)
+            case "draft" where draftReplyAvailable:
+                items.append(draftItem)
             case "label":
                 items.append(
                     SlashMenuItem(
@@ -332,9 +338,20 @@ enum SlashCatalog {
         )
     }
 
-    private static func builtinTokens(quoteAvailable: Bool) -> [String] {
+    private static var draftItem: SlashMenuItem {
+        SlashMenuItem(
+            id: "draft",
+            title: "/draft",
+            subtitle: "Write a reply with Apple Intelligence",
+            symbol: "apple.intelligence",
+            payload: .draftReply
+        )
+    }
+
+    private static func builtinTokens(quoteAvailable: Bool, draftReplyAvailable: Bool) -> [String] {
         var tokens = ["unquote", "solo", "all", "label"]
         if quoteAvailable { tokens.insert("quote", at: 0) }
+        if draftReplyAvailable { tokens.append("draft") }
         return tokens
     }
 

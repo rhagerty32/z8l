@@ -20,10 +20,15 @@ struct MessageBubble: View {
     @State private var htmlClipped = false
     @State private var quoteHTMLClipped = false
     @State private var selection: SelectionReport?
+    @State private var renaming = false
+    @State private var nameDraft = ""
+
+    private var isSelfSender: Bool {
+        appState.store.isSelf(message.from)
+    }
 
     var body: some View {
         let person = appState.store.person(for: message.from)
-        let isSelf = appState.store.isSelf(message.from)
         HStack(alignment: .top, spacing: 8) {
             if outgoing {
                 Spacer(minLength: 12)
@@ -37,7 +42,7 @@ struct MessageBubble: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity)
         .popover(isPresented: $showingProfile, arrowEdge: outgoing ? .trailing : .leading) {
-            PersonProfilePopover(person: person, isSelf: isSelf)
+            PersonProfilePopover(person: person, isSelf: isSelfSender)
         }
         .sheet(isPresented: $showingFullMessage) {
             FullMessageDialog(message: message, outgoing: outgoing)
@@ -92,15 +97,44 @@ struct MessageBubble: View {
         .frame(width: 28, height: 28)
     }
 
+    @ViewBuilder
+    private func nameLabel() -> some View {
+        if renaming, !isSelfSender {
+            InlineRenameField(
+                text: $nameDraft,
+                style: .body(semibold: true),
+                alignment: outgoing ? .right : .left,
+                onSubmit: commitRename,
+                onCancel: { renaming = false }
+            )
+            .frame(minWidth: 80, maxWidth: 280)
+        } else {
+            Text(appState.store.displayName(for: message.from))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .pointerStyle(.link)
+                .help(isSelfSender ? "You" : "Click for profile · Double-click to edit name")
+                .onTapGesture { showingProfile = true }
+                .highPriorityGesture(
+                    TapGesture(count: 2).onEnded {
+                        guard !isSelfSender else { return }
+                        nameDraft = appState.store.person(for: message.from).name
+                        renaming = true
+                    }
+                )
+        }
+    }
+
+    private func commitRename() {
+        appState.renamePerson(email: message.from, name: nameDraft)
+        renaming = false
+    }
+
     private func bubbleColumn() -> some View {
         VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
             if !grouped {
                 HStack(spacing: 8) {
-                    Text(appState.store.displayName(for: message.from))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .pointerStyle(.link)
-                        .onTapGesture { showingProfile = true }
+                    nameLabel()
                     Text(Formatters.messageTime(message.sentAt))
                         .font(.caption)
                         .foregroundStyle(.tertiary)

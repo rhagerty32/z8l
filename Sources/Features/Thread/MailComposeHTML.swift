@@ -169,8 +169,28 @@ enum MailComposeHTML {
     }
 
     static func wrapPlain(_ text: String) -> String {
-        let escaped = escape(text).replacingOccurrences(of: "\n", with: "<br>\n")
-        return "<div dir=\"ltr\">\(escaped)</div>"
+        wrapReply(text)
+    }
+
+    /// Blank lines become `<br><br>` so NSTextView keeps paragraph spacing.
+    static func wrapReply(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let paragraphs = normalized
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let chunks = paragraphs.isEmpty
+            ? [normalized.trimmingCharacters(in: .whitespacesAndNewlines)]
+            : paragraphs
+        let inner = chunks.map { paragraph in
+            paragraph
+                .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                .map { escape(String($0).trimmingCharacters(in: .whitespaces)) }
+                .joined(separator: "<br>")
+        }.joined(separator: "<br><br>")
+        return "<div dir=\"ltr\">\(inner)</div>"
     }
 
     static func html(from attributed: NSAttributedString) -> String {

@@ -56,23 +56,6 @@ struct MainSplitView: View {
                 ThreadInspector()
                     .inspectorColumnWidth(min: 100, ideal: 200, max: 280)
             }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("New Message", systemImage: "square.and.pencil") {
-                        appState.beginCompose()
-                    }
-                    .help("New Message (\(preferences.hotkeys.display(for: .newMessage)))")
-                }
-                ToolbarItem(placement: .automatic) {
-                    Button(
-                        preferences.inspectorOpen ? "Hide Inspector" : "Show Inspector",
-                        systemImage: "sidebar.trailing"
-                    ) {
-                        preferences.inspectorOpen.toggle()
-                    }
-                    .help("Toggle Inspector (\(preferences.hotkeys.display(for: .toggleInspector)))")
-                }
-            }
     }
 
     @ViewBuilder
@@ -89,11 +72,8 @@ struct MainSplitView: View {
                         .frame(minWidth: 120, idealWidth: 240, maxWidth: 300)
                         .frame(maxHeight: .infinity)
                 }
-                NavigationStack {
-                    detail
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(minWidth: 48, maxWidth: .infinity, maxHeight: .infinity)
+                detail
+                    .frame(minWidth: 48, maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }

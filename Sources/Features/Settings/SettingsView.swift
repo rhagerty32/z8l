@@ -24,6 +24,10 @@ struct SettingsView: View {
             Tab("Labels", systemImage: "tag") {
                 LabelsSettingsView()
             }
+            Tab("Signature", systemImage: "signature") {
+                SignatureSettingsView()
+                    .frame(minWidth: 880, minHeight: 640)
+            }
         }
     }
 

@@ -290,7 +290,16 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
   function send(ip: string, packet: PresencePacket) {
     if (!socket || !listening) return;
     if (!isTailscaleIPv4(ip) || ip === parsed.self?.ip) return;
-    const body = Buffer.from(JSON.stringify(packet), "utf8");
+    let payload: PresencePacket = packet;
+    let body = Buffer.from(JSON.stringify(payload), "utf8");
+    if (payload.type === "typing") {
+      while (body.length > MAX_UDP && payload.ids.length > 1) {
+        const keepGmail = payload.ids[0]?.startsWith("g:");
+        const ids: string[] = keepGmail ? payload.ids.slice(0, -1) : payload.ids.slice(1);
+        payload = { ...payload, ids };
+        body = Buffer.from(JSON.stringify(payload), "utf8");
+      }
+    }
     if (body.length > MAX_UDP) return;
     socket.send(body, PRESENCE_PORT, ip, () => {
       /* ignore send errors — peer may not run z8l */

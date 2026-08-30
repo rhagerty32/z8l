@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { desktopAPI, type TailscaleSnapshot, type TailscaleTyper } from "./desktopApi";
-import { idsOverlap, rfcIdSet } from "./threadFingerprint";
+import { idsOverlap, typingKeySet } from "./threadFingerprint";
 import type { Message } from "./types";
 
 const EMPTY: TailscaleSnapshot = {
@@ -63,9 +63,12 @@ export function reportTailscaleTyping(ids: string[], typing: boolean) {
   void desktopAPI()?.setTailscaleTyping?.({ ids, typing });
 }
 
-export function useThreadTypers(messages: Message[]): TailscaleTyper[] {
+export function useThreadTypers(
+  conversation: { gmailThreadID?: string },
+  messages: Message[],
+): TailscaleTyper[] {
   const status = useTailscale();
-  const local = rfcIdSet(messages);
+  const local = typingKeySet(conversation, messages);
   return status.typers.filter((typer) => idsOverlap(local, typer.ids));
 }
 

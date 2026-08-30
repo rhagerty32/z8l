@@ -7,7 +7,7 @@ import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { useAppPrefs } from "../appPrefs";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
-import { rfcIdsFromMessages } from "../threadFingerprint";
+import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import {
   eventMatchesShortcut,
@@ -72,8 +72,11 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     .filter((p): p is Person => Boolean(p));
   const messages = state.messages[conversation.id] ?? [];
   const draft = state.draftByThread[conversation.id] ?? "";
-  const typers = useThreadTypers(messages);
-  const rfcIds = useMemo(() => rfcIdsFromMessages(messages), [messages]);
+  const typers = useThreadTypers(conversation, messages);
+  const typingKeys = useMemo(
+    () => typingKeysForThread(conversation, messages),
+    [conversation.gmailThreadID, messages],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const [suggestedHTML, setSuggestedHTML] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -113,9 +116,9 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   }, [conversation.id, messages.length, findOpen, typers.length]);
 
   useEffect(() => {
-    const typing = editorPlainText(draft).length > 0 && rfcIds.length > 0;
-    reportTailscaleTyping(rfcIds, typing);
-  }, [conversation.id, draft, rfcIds]);
+    const typing = editorPlainText(draft).length > 0 && typingKeys.length > 0;
+    reportTailscaleTyping(typingKeys, typing);
+  }, [conversation.id, draft, typingKeys]);
 
   useEffect(() => {
     return () => reportTailscaleTyping([], false);

@@ -119,8 +119,11 @@ export function listedConversations(s: AppState = state): Conversation[] {
 }
 
 function inNav(c: Conversation, nav: Nav): boolean {
-  if (nav.kind === "unread") return c.unread && c.mailbox === "inbox";
-  if (nav.kind === "tab") return c.mailbox === "inbox" && c.inboxTab === nav.tab;
+  if (nav.kind === "unread") return c.unread && (c.mailbox === "inbox" || c.mailbox === "sent");
+  if (nav.kind === "tab") {
+    if (nav.tab === "primary" && c.mailbox === "sent") return true;
+    return c.mailbox === "inbox" && c.inboxTab === nav.tab;
+  }
   return c.mailbox === nav.mailbox;
 }
 
@@ -211,7 +214,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
 
 export async function boot() {
   const api = desktopAPI();
-  if (!api) {
+  if (!api || typeof api.bootstrap !== "function") {
     set({ electron: false, dataMode: "dummy", ...dummyMailbox() });
     return;
   }
@@ -219,11 +222,19 @@ export async function boot() {
   api.onSyncProgress((progress) => {
     set({ syncFraction: progress.fraction, syncLabel: progress.label });
   });
-  const snapshot = await api.bootstrap();
-  applySnapshot(snapshot, true);
-  const status = await api.draftStatus?.();
-  if (status) {
-    set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
+  try {
+    const snapshot = await api.bootstrap();
+    applySnapshot(snapshot, true);
+    const status = await api.draftStatus?.();
+    if (status) {
+      set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
+    }
+  } catch (error) {
+    set({
+      electron: true,
+      ...dummyMailbox(),
+      authError: error instanceof Error ? error.message : String(error),
+    });
   }
 }
 
@@ -257,7 +268,7 @@ export function actions() {
 
     async connectGoogle() {
       const api = desktopAPI();
-      if (!api) {
+      if (!api || typeof api.googleSignIn !== "function") {
         set({
           authError: "Google sign-in needs the Electron app (`npm run dev`).",
           settingsOpen: true,
@@ -265,9 +276,26 @@ export function actions() {
         });
         return;
       }
+      if (state.electron && !state.oauthConfigured) {
+        set({
+          authError:
+            "Add a Desktop OAuth client ID to desktop/.env (GOOGLE_CLIENT_ID). Copy desktop/.env.example, then restart npm run dev.",
+          settingsOpen: true,
+          settingsSection: "accounts",
+          signingIn: false,
+        });
+        return;
+      }
       set({ settingsOpen: true, settingsSection: "accounts", signingIn: true, authError: null });
-      const snapshot = await api.googleSignIn();
-      applySnapshot(snapshot);
+      try {
+        const snapshot = await api.googleSignIn();
+        applySnapshot(snapshot);
+      } catch (error) {
+        set({
+          signingIn: false,
+          authError: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
 
     cancelGoogle() {

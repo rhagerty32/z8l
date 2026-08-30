@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { desktopAPI } from "../desktopApi";
+import { emailHtmlForBubble, looksLikeHtml } from "../emailHtml";
+import { editorPlainText } from "../editorSettings";
 import { bytes, conversationTitle, dateSeparator, messageTime } from "../format";
 import { Icon } from "../icons";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { editorPlainText } from "../editorSettings";
 import { actions, type AppState } from "../store";
 import type { Conversation, Message, Person } from "../types";
 import { Avatar, AvatarStack } from "./Avatar";
@@ -270,20 +271,30 @@ function Bubble({
 }
 
 function MessageBody({ message }: { message: Message }) {
-  const html = message.htmlBody?.trim();
-  if (html) {
-    return <div className="bubble-body" dangerouslySetInnerHTML={{ __html: html }} />;
-  }
-  const plain = message.body.trim();
+  const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  const safe = rawHtml ? emailHtmlForBubble(rawHtml) : "";
+  if (safe) return <HtmlBody html={safe} />;
+  const plain = (looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body).trim();
   if (!plain) return null;
-  if (plain.includes("<") && plain.includes(">")) {
-    return <div className="bubble-body" dangerouslySetInnerHTML={{ __html: message.body }} />;
-  }
   return (
-    <div className="bubble-body">
-      <p>{message.body}</p>
+    <div className="bubble-body is-plain">
+      <p>{plain}</p>
     </div>
   );
+}
+
+function HtmlBody({ html }: { html: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    for (const img of [...root.querySelectorAll("img")]) {
+      const drop = () => img.remove();
+      img.addEventListener("error", drop);
+      if (img.complete && img.naturalWidth === 0) drop();
+    }
+  }, [html]);
+  return <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 function replyPlaceholder(others: Person[]): string {

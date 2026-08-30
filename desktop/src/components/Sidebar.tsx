@@ -15,7 +15,6 @@ import {
   SidebarGroupContent,
   SidebarHeader,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
@@ -69,7 +68,7 @@ export function Sidebar({ state }: { state: AppState }) {
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
+        <SidebarGroup className="sidebar-nav-group">
           <SidebarGroupContent>
             <SidebarMenu>
               <NavRow
@@ -92,11 +91,7 @@ export function Sidebar({ state }: { state: AppState }) {
                 />
               ))}
             </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-        <SidebarSeparator />
-        <SidebarGroup>
-          <SidebarGroupContent>
+            <SidebarSeparator className="sidebar-nav-separator" />
             <SidebarMenu>
               {FOLDERS.map((folder) => (
                 <NavRow
@@ -160,14 +155,19 @@ function NavRow({
 }) {
   const bindings = useShortcutBindings();
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className="sidebar-nav-item">
       <ShortcutHint label={label} binding={bindings[shortcutId]} placement="right">
-        <SidebarMenuButton isActive={active} onClick={onClick} type="button">
+        <SidebarMenuButton
+          className="sidebar-nav-btn grid grid-cols-[1rem_minmax(0,1fr)_3ch] gap-x-2 overflow-visible px-2 py-0"
+          isActive={active}
+          onClick={onClick}
+          type="button"
+        >
           <Icon name={icon} />
-          <span>{label}</span>
+          <span className="sidebar-nav-label">{label}</span>
+          <span className="sidebar-nav-count">{count > 0 ? count : ""}</span>
         </SidebarMenuButton>
       </ShortcutHint>
-      {count > 0 ? <SidebarMenuBadge>{count}</SidebarMenuBadge> : null}
     </SidebarMenuItem>
   );
 }

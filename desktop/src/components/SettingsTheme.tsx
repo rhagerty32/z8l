@@ -56,7 +56,7 @@ export function SettingsTheme() {
       <div className="settings-field">
         <div className="settings-field-label">
           <strong>Window traffic lights</strong>
-          <span>Show close, minimize, and zoom in the sidebar. Off uses the system window buttons.</span>
+          <span>Show close, minimize, and zoom in the sidebar. Off hides all window buttons; quit with ⌘Q.</span>
         </div>
         <div className="theme-picker">
           <button

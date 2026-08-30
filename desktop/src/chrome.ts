@@ -20,11 +20,6 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-function hasWindowControls() {
-  const api = desktopAPI();
-  return Boolean(api?.windowClose && api?.windowMinimize && api?.windowZoom);
-}
-
 export function subscribeTrafficLights(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -34,10 +29,10 @@ export function getShowTrafficLights() {
   return showTrafficLights;
 }
 
-export function applyTrafficLights(enabled: boolean = showTrafficLights) {
+export function applyTrafficLights(_enabled: boolean = showTrafficLights) {
   const api = desktopAPI();
   if (!api?.setCustomTrafficLights) return;
-  void api.setCustomTrafficLights(Boolean(enabled && hasWindowControls()));
+  void api.setCustomTrafficLights(false);
 }
 
 export function setShowTrafficLights(next: boolean) {

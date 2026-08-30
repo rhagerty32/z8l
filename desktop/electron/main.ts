@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
 import { googleConfig } from "./config.js";
 import { syncWorker } from "./syncWorker.js";
@@ -32,6 +32,10 @@ function createWindow() {
       sandbox: true,
     },
   });
+
+  if (process.platform === "darwin") {
+    win.setWindowButtonVisibility(false);
+  }
 
   win.once("ready-to-show", () => win.show());
   win.on("focus", () => {
@@ -80,15 +84,60 @@ function registerIpc() {
     if (win.isMaximized()) win.unmaximize();
     else win.maximize();
   });
-  ipcMain.handle("z8l:set-custom-traffic-lights", (event, ready: boolean) => {
+  ipcMain.handle("z8l:set-custom-traffic-lights", (event, _ready: boolean) => {
     if (process.platform !== "darwin") return;
-    const win = windowFrom(event);
-    if (!win) return;
-    win.setWindowButtonVisibility(!ready);
+    windowFrom(event)?.setWindowButtonVisibility(false);
   });
 }
 
+function installAppMenu() {
+  const isMac = process.platform === "darwin";
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" as const },
+              { type: "separator" as const },
+              { role: "hide" as const },
+              { role: "hideOthers" as const },
+              { role: "unhide" as const },
+              { type: "separator" as const },
+              { role: "quit" as const },
+            ],
+          },
+        ]
+      : [
+          {
+            label: "File",
+            submenu: [{ role: "quit" as const }],
+          },
+        ]),
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "Window",
+      submenu: isMac
+        ? [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }]
+        : [{ role: "minimize" }, { role: "zoom" }, { role: "close" }],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 app.whenReady().then(() => {
+  installAppMenu();
   registerIpc();
   syncWorker.restore();
   createWindow();

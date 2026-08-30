@@ -1,0 +1,86 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { googleConfig } from "./config.js";
+
+export type DraftStatus = {
+  available: boolean;
+  help: string;
+};
+
+export type DraftReplyResult = {
+  kind: string;
+  body: string;
+  signOff: string;
+};
+
+function helperPath(): string {
+  return path.join(googleConfig.desktopRoot, "helpers", "z8l-reply-draft");
+}
+
+function runHelper(args: string[], stdin?: string, timeoutMs = 12_000): Promise<{ stdout: string; stderr: string; code: number }> {
+  return new Promise((resolve, reject) => {
+    const bin = helperPath();
+    if (!fs.existsSync(bin)) {
+      reject(new Error("missing"));
+      return;
+    }
+    const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("Apple Intelligence timed out."));
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr, code: code ?? 1 });
+    });
+    if (stdin) child.stdin.write(stdin);
+    child.stdin.end();
+  });
+}
+
+const missing: DraftStatus = {
+  available: false,
+  help: "Apple Intelligence isn’t available. Build the reply helper with `npm run build:reply-draft` (needs Xcode on this Mac).",
+};
+
+export async function draftStatus(): Promise<DraftStatus> {
+  try {
+    const result = await runHelper(["--status"], undefined, 8_000);
+    const parsed = JSON.parse(result.stdout.trim()) as DraftStatus;
+    if (typeof parsed.available === "boolean" && typeof parsed.help === "string") {
+      return parsed;
+    }
+    return missing;
+  } catch {
+    return missing;
+  }
+}
+
+export async function generateDraftReply(prompt: string): Promise<DraftReplyResult> {
+  const result = await runHelper([], JSON.stringify({ prompt }), 60_000);
+  if (result.code !== 0) {
+    throw new Error(result.stderr.trim() || result.stdout.trim() || "Apple Intelligence failed.");
+  }
+  const parsed = JSON.parse(result.stdout.trim()) as Partial<DraftReplyResult>;
+  if (!parsed.body) {
+    throw new Error("Apple Intelligence returned an empty draft.");
+  }
+  return {
+    kind: parsed.kind ?? "followup",
+    body: parsed.body,
+    signOff: parsed.signOff ?? "",
+  };
+}

@@ -20,6 +20,12 @@ export type Person = {
   email: string;
   initials: string;
   color: PersonColor;
+  title?: string;
+  company?: string;
+  phone?: string;
+  website?: string;
+  address?: string;
+  nameLocked?: boolean;
 };
 
 export type Account = {

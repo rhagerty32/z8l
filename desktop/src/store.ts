@@ -12,9 +12,13 @@ import type {
   Nav,
   Person,
 } from "./types";
+import { loadLockedNames, saveLockedName } from "./lockedNames";
+import { initialsFrom } from "./person";
+import { appendedTo } from "./mailSignature";
+import { getSignature } from "./signatureStore";
 import { editorPlainText } from "./editorSettings";
 
-export type SettingsSection = "accounts" | "theme" | "shortcuts";
+export type SettingsSection = "accounts" | "theme" | "shortcuts" | "signature";
 
 export type AppState = {
   account: Account | null;
@@ -37,6 +41,8 @@ export type AppState = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  draftReplyAvailable: boolean;
+  draftReplyHelp: string;
 };
 
 const emptyCompose: ComposeDraft = { to: "", subject: "", body: "" };
@@ -62,6 +68,8 @@ let state: AppState = {
   authError: null,
   syncFraction: 0,
   syncLabel: "",
+  draftReplyAvailable: false,
+  draftReplyHelp: "Draft a reply with Apple Intelligence",
 };
 
 const listeners = new Set<() => void>();
@@ -120,12 +128,33 @@ export function unreadCount(s: AppState, nav: Nav): number {
   return s.conversations.filter((c) => c.unread && inNav(c, nav)).length;
 }
 
+function withLockedNames(people: Record<string, Person>): Record<string, Person> {
+  const locked = loadLockedNames();
+  const next = { ...people };
+  for (const [email, name] of Object.entries(locked)) {
+    const prev = next[email];
+    next[email] = {
+      name,
+      email,
+      initials: initialsFrom(name),
+      color: prev?.color ?? "gray",
+      title: prev?.title,
+      company: prev?.company,
+      phone: prev?.phone,
+      website: prev?.website,
+      address: prev?.address,
+      nameLocked: true,
+    };
+  }
+  return next;
+}
+
 function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" | "messages" | "selectedID"> {
   const seed = seedPersonal();
   const selectedID = seed.conversations.find((c) => c.unread)?.id ?? seed.conversations[0]?.id ?? null;
   return {
     account: personal,
-    people: peopleMap(),
+    people: withLockedNames(peopleMap()),
     conversations: seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
     messages: seed.messages,
     selectedID,
@@ -173,7 +202,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   set({
     ...flags,
     account: boot.account,
-    people: boot.people,
+    people: withLockedNames(boot.people),
     conversations: boot.conversations,
     messages: boot.messages,
     selectedID,
@@ -192,6 +221,10 @@ export async function boot() {
   });
   const snapshot = await api.bootstrap();
   applySnapshot(snapshot, true);
+  const status = await api.draftStatus?.();
+  if (status) {
+    set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
+  }
 }
 
 export function actions() {
@@ -300,12 +333,13 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
+      const signed = appendedTo(getSignature(), html, true);
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID,
         from: state.account.email,
         sentAt: now,
-        body: html,
+        body: signed,
         recipientEmails: conversation.participantEmails.filter((e) => e !== state.account?.email),
         attachments: [],
       };
@@ -364,12 +398,13 @@ export function actions() {
         localTitle: null,
         pinnedAt: null,
       };
+      const signed = appendedTo(getSignature(), html, false);
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID: id,
         from: state.account.email,
         sentAt: now,
-        body: html,
+        body: signed,
         recipientEmails: [to],
         attachments: [],
       };
@@ -416,6 +451,29 @@ export function actions() {
         ),
       });
       if (state.dataMode === "real") void desktopAPI()?.pin(id, Boolean(nextPinned));
+    },
+
+    renamePerson(email: string, name: string) {
+      const trimmed = name.trim();
+      const key = email.trim().toLowerCase();
+      if (!trimmed || !key) return;
+      if (state.account?.email.toLowerCase() === key) return;
+      const prev = state.people[key];
+      const person: Person = {
+        name: trimmed,
+        email: key,
+        initials: initialsFrom(trimmed),
+        color: prev?.color ?? "gray",
+        title: prev?.title,
+        company: prev?.company,
+        phone: prev?.phone,
+        website: prev?.website,
+        address: prev?.address,
+        nameLocked: true,
+      };
+      set({ people: { ...state.people, [key]: person } });
+      saveLockedName(key, trimmed);
+      if (state.dataMode === "real") void desktopAPI()?.renamePerson?.(key, trimmed);
     },
 
     selectRelative(delta: number) {

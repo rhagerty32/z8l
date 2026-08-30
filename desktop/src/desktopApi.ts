@@ -28,6 +28,17 @@ export type Bootstrap = {
   messages: Record<string, Message[]>;
 };
 
+export type DraftStatus = {
+  available: boolean;
+  help: string;
+};
+
+export type DraftReplyResult = {
+  kind: string;
+  body: string;
+  signOff: string;
+};
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -42,6 +53,9 @@ export type DesktopAPI = {
   markRead: (id: string) => Promise<void>;
   markUnread: (id: string) => Promise<void>;
   pin: (id: string, pinned: boolean) => Promise<void>;
+  renamePerson?: (email: string, name: string) => Promise<Bootstrap>;
+  draftStatus?: () => Promise<DraftStatus>;
+  draftReply?: (prompt: string) => Promise<DraftReplyResult>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   windowClose?: () => Promise<void> | void;
   windowMinimize?: () => Promise<void> | void;

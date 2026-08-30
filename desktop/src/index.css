@@ -2161,3 +2161,253 @@ html.electron .signin-card button {
     @apply font-sans;
   }
 }
+
+.name-rename {
+  min-width: 80px;
+  max-width: 280px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  padding: 1px 6px;
+}
+
+.suggested-reply {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 16px 4px;
+}
+
+.suggested-reply-col {
+  max-width: 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.suggested-reply-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.suggested-reply-card {
+  width: 100%;
+  text-align: left;
+  border-radius: 10px;
+  padding: 10px 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.suggested-reply-card.is-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.suggested-reply-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.suggested-reply-icon {
+  color: var(--text-3);
+  margin-top: 22px;
+  flex: none;
+}
+
+.draft-reply-error {
+  padding: 0 16px 8px;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.signature-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.signature-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sig-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.sig-mode {
+  margin-left: auto;
+}
+
+.sig-note {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.sig-html {
+  width: 100%;
+  min-height: 220px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 12px;
+}
+
+.signature-visual {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr) 240px;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  min-height: 280px;
+  overflow: hidden;
+}
+
+.sig-palette,
+.sig-canvas,
+.sig-inspector {
+  padding: 10px;
+  overflow: auto;
+}
+
+.sig-palette,
+.sig-inspector {
+  background: var(--bg-sidebar);
+}
+
+.sig-canvas {
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.sig-add,
+.sig-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 8px;
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  margin-bottom: 6px;
+}
+
+.sig-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.sig-row.is-active .sig-row-main {
+  background: var(--selected);
+}
+
+.sig-row-main {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.sig-tiny {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.sig-tiny:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sig-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sig-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.sig-fields input,
+.sig-fields select,
+.sig-fields textarea {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+}
+
+.sig-fields textarea {
+  min-height: 72px;
+}
+
+.sig-preview {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--bg-elev);
+}
+
+.sig-frame {
+  width: 100%;
+  height: 180px;
+  border: 0;
+  background: #fff;
+  border-radius: 8px;
+}
+
+@media (max-width: 900px) {
+  .signature-visual {
+    grid-template-columns: 1fr;
+  }
+}

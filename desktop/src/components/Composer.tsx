@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Bold, ChevronDown, Italic, Send, Strikethrough, Underline } from "lucide-react";
+import { Bold, ChevronDown, Italic, Send, Sparkles, Strikethrough, Underline } from "lucide-react";
 import { tryMarkdownShortcut } from "../composerMarkdown";
 import {
   caretAnchor,
@@ -131,11 +131,19 @@ export function Composer({
   value,
   onChange,
   onSend,
+  onDraftReply,
+  isDraftingReply = false,
+  draftReplyEnabled = false,
+  draftReplyHelp = "",
 }: {
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  onDraftReply?: () => void;
+  isDraftingReply?: boolean;
+  draftReplyEnabled?: boolean;
+  draftReplyHelp?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const savedSelection = useRef<Range | null>(null);
@@ -315,6 +323,7 @@ export function Composer({
   };
 
   const hasFormatButtons =
+    Boolean(onDraftReply) ||
     editorSettings.showBold ||
     editorSettings.showUnderline ||
     editorSettings.showItalic ||
@@ -363,6 +372,18 @@ export function Composer({
           >
             <div className="composer-toolbar">
               <div className="composer-toolbar-buttons">
+                {onDraftReply ? (
+                  <button
+                    className="composer-tool"
+                    type="button"
+                    title={draftReplyHelp}
+                    disabled={isDraftingReply || !draftReplyEnabled}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={onDraftReply}
+                  >
+                    <Sparkles size={15} strokeWidth={1.75} aria-hidden />
+                  </button>
+                ) : null}
                 {editorSettings.showBold ? (
                   <button
                     className={formatState.bold ? "composer-tool is-active" : "composer-tool"}

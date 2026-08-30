@@ -1,7 +1,7 @@
 import { BrowserWindow } from "electron";
 import { googleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
-import { accountFromProfile } from "./gmailMap.js";
+import { accountFromProfile, initialsFrom } from "./gmailMap.js";
 import { GmailSync, GmailSyncError } from "./gmailSync.js";
 import {
   mailStore,
@@ -197,6 +197,35 @@ class SyncWorker {
     });
     this.persist();
     this.push();
+  }
+
+  renamePerson(email: string, name: string): Bootstrap {
+    const trimmed = name.trim();
+    const key = email.trim().toLowerCase();
+    if (!trimmed || !key) return this.bootstrap();
+    if (this.cache.account?.email.toLowerCase() === key) return this.bootstrap();
+    const prev = this.cache.people[key];
+    this.cache = {
+      ...this.cache,
+      people: {
+        ...this.cache.people,
+        [key]: {
+          name: trimmed,
+          email: key,
+          initials: initialsFrom(trimmed),
+          color: prev?.color ?? "gray",
+          title: prev?.title,
+          company: prev?.company,
+          phone: prev?.phone,
+          website: prev?.website,
+          address: prev?.address,
+          nameLocked: true,
+        },
+      },
+    };
+    this.persist();
+    this.push();
+    return this.bootstrap();
   }
 
   async poll(): Promise<void> {

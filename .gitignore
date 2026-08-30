@@ -8,6 +8,7 @@ xcuserdata/
 .idea/
 GoogleService-Info.plist
 Config/Google.xcconfig
+.env
 z8l.xcodeproj/
 node_modules/
 desktop/dist/
@@ -15,3 +16,4 @@ desktop/dist-electron/
 desktop/electron-dist/
 desktop/release/
 desktop/.env
+desktop/helpers/z8l-reply-draft

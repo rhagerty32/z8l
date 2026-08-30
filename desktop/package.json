@@ -7,9 +7,10 @@
   "type": "module",
   "main": "electron-dist/main.js",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "dev": "node scripts/build-reply-draft.mjs && node scripts/dev.mjs",
+    "build:reply-draft": "node scripts/build-reply-draft.mjs",
     "web": "vite",
-    "build": "tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
+    "build": "node scripts/build-reply-draft.mjs && tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "start": "npm run build && electron .",
     "preview": "vite preview"

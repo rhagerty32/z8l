@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
 import { googleConfig } from "./config.js";
+import { draftStatus, generateDraftReply } from "./appleIntelligence.js";
 import { syncWorker } from "./syncWorker.js";
 import type { DataMode } from "./types.js";
 
@@ -68,6 +69,11 @@ function registerIpc() {
   ipcMain.handle("z8l:mark-read", (_event, id: string) => syncWorker.markRead(id));
   ipcMain.handle("z8l:mark-unread", (_event, id: string) => syncWorker.markUnread(id));
   ipcMain.handle("z8l:pin", (_event, id: string, pinned: boolean) => syncWorker.pin(id, pinned));
+  ipcMain.handle("z8l:rename-person", (_event, email: string, name: string) =>
+    syncWorker.renamePerson(email, name),
+  );
+  ipcMain.handle("z8l:draft-status", () => draftStatus());
+  ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
   ipcMain.handle("z8l:set-theme", (event, theme: "system" | "light" | "dark") => {
     nativeTheme.themeSource = theme;
     windowFrom(event)?.setBackgroundColor(chromeBackground());

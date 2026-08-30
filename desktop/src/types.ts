@@ -20,6 +20,13 @@ export type Person = {
   email: string;
   initials: string;
   color: PersonColor;
+  title?: string;
+  company?: string;
+  phone?: string;
+  website?: string;
+  address?: string;
+  /** User set this name in z8l; Gmail sync must not replace it. */
+  nameLocked?: boolean;
 };
 
 export type Account = {

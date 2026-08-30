@@ -60,9 +60,20 @@ Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Libra
 - Reply in the thread (Enter to send, Shift+Enter for a newline)
 - New message, archive, pin, mark unread, delete
 - Search, `j`/`k` to move, `c` / `⌘N` to compose, `⌘K` to search, `e` to archive, `r` to focus reply
-- Settings: Accounts, Theme, Keyboard shortcuts
+- Settings: Accounts, Theme, Keyboard shortcuts, Signature
+- Visual/HTML signature editor; signatures append on send
+- Double-click a sender name to lock a local display name (Gmail sync won’t overwrite it)
+- Suggested replies via Apple Intelligence (same on-device model as the Mac app)
 
 Sending new mail over Gmail SMTP/API is still local-only in this pass (replies stay in the UI until a later send pipeline).
+
+## Apple Intelligence drafts
+
+Suggested-reply bubbles and the sparkle button in the composer use a small Swift helper (`desktop/helpers/ReplyDraftCLI.swift`). `npm run dev` compiles it when Xcode/`swiftc` is present. If Apple Intelligence isn’t available, the button stays disabled and shows the same help text as the native app.
+
+```
+npm run build:reply-draft
+```
 
 ## Keys
 

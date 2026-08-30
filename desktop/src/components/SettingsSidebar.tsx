@@ -1,4 +1,4 @@
-import { ChevronLeft, CircleUser, Keyboard, SunMoon } from "lucide-react";
+import { ChevronLeft, CircleUser, Keyboard, PenLine, SunMoon } from "lucide-react";
 import { actions, type AppState, type SettingsSection } from "../store";
 import { TrafficLights } from "./TrafficLights";
 
@@ -6,6 +6,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: typeof SunMoon }[] =
   { id: "accounts", label: "Accounts", icon: CircleUser },
   { id: "theme", label: "Theme", icon: SunMoon },
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard },
+  { id: "signature", label: "Signature", icon: PenLine },
 ];
 
 export function SettingsSidebar({ state }: { state: AppState }) {

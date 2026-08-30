@@ -74,7 +74,7 @@ export function upsertCache(
   incoming: {
     conversations: Conversation[];
     messages: Record<string, Message[]>;
-    people: { email: string; name: string; initials: string; color: MailCache["people"][string]["color"] }[];
+    people: MailCache["people"][string][];
     historyID?: string;
     pageCursors?: Record<string, string>;
     replaceMessages?: boolean;
@@ -102,13 +102,23 @@ export function upsertCache(
   const people = { ...cache.people };
   for (const person of incoming.people) {
     const prev = people[person.email];
-    people[person.email] = prev
-      ? {
-          ...prev,
-          name: richerName(prev.name, person.name, person.email),
-          initials: person.initials || prev.initials,
-        }
-      : person;
+    if (!prev) {
+      people[person.email] = person;
+      continue;
+    }
+    const locked = Boolean(prev.nameLocked);
+    people[person.email] = {
+      ...prev,
+      ...person,
+      name: locked ? prev.name : richerName(prev.name, person.name, person.email),
+      initials: locked ? prev.initials : person.initials || prev.initials,
+      nameLocked: locked || Boolean(person.nameLocked),
+      title: person.title || prev.title,
+      company: person.company || prev.company,
+      phone: person.phone || prev.phone,
+      website: person.website || prev.website,
+      address: person.address || prev.address,
+    };
   }
 
   let pageCursors = cache.pageCursors;

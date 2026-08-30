@@ -25,7 +25,7 @@ import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js"
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { syncWorker } from "./syncWorker.js";
-import type { DataMode } from "./types.js";
+import type { DataMode, SendMailPayload } from "./types.js";
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
@@ -121,6 +121,7 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
+  ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
   ipcMain.handle("z8l:archive", (_event, id: string) => syncWorker.archive(id));
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));
   ipcMain.handle("z8l:trash", (_event, id: string) => syncWorker.trash(id));

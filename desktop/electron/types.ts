@@ -146,6 +146,36 @@ export type Bootstrap = {
   people: Record<string, Person>;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
+  focusConversationID?: string;
+};
+
+export type SendMailAttachment = {
+  filename: string;
+  mimeType?: string;
+  dataURL?: string;
+  fileURL?: string;
+};
+
+export type SendMailPayload = {
+  kind: "reply" | "new";
+  optimisticConversationID: string;
+  optimisticMessage: Message;
+  conversation?: Conversation;
+  people?: Person[];
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  threadId?: string;
+  inReplyTo?: string;
+  references?: string;
+  attachments: SendMailAttachment[];
+};
+
+export type SendMailResult = {
+  conversationID: string;
 };
 
 export type GoogleSession = {

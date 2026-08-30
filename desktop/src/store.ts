@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type SendMailPayload } from "./desktopApi";
 import { getAppPrefs } from "./appPrefs";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
 import type {
@@ -37,7 +37,7 @@ import { applyingProfile, parseProfile } from "./personProfile";
 import { appendedTo } from "./mailSignature";
 import { getSignature } from "./signatureStore";
 import { mergeHubSpotBcc } from "./hubspotStore";
-import { takeHubSpotAssociations } from "./hubspotAssociations";
+import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { editorPlainText } from "./editorSettings";
 import { looksLikeHtml } from "./emailHtml";
 import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
@@ -129,6 +129,7 @@ let state: AppState = {
 };
 
 const listeners = new Set<() => void>();
+const pendingSends = new Map<string, { kind: "reply" | "new"; messageID: string }>();
 
 function emit() {
   for (const listener of listeners) listener();
@@ -341,15 +342,18 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     return;
   }
 
-  const selectedID = resetSelection
-    ? pickSelected(boot.conversations, { kind: "tab", tab: "primary" }, null)
-    : pickSelected(boot.conversations, state.nav, state.selectedID);
+  const mail = overlayPendingSends(boot);
+  const selectedID = boot.focusConversationID && mail.conversations.some((c) => c.id === boot.focusConversationID)
+    ? boot.focusConversationID
+    : resetSelection
+      ? pickSelected(mail.conversations, { kind: "tab", tab: "primary" }, null)
+      : pickSelected(mail.conversations, state.nav, state.selectedID);
   set({
     ...flags,
     account: boot.account,
-    people: withLockedNames(enrichPeopleFromMessages(boot.people, boot.messages)),
-    conversations: overlayConversationLabels(boot.conversations),
-    messages: boot.messages,
+    people: withLockedNames(enrichPeopleFromMessages(boot.people, mail.messages)),
+    conversations: overlayConversationLabels(mail.conversations),
+    messages: mail.messages,
     selectedID,
   });
   ingestMailSnapshot({
@@ -532,12 +536,17 @@ export function actions() {
         selfEmail: state.account.email,
         replyToEmails: state.replyToEmailsByThread[conversationID],
       });
-      const recipientEmails = uniqueMailAddresses([
-        ...toEmails,
-        ...(state.replyCcByThread[conversationID] ?? []),
-        ...(state.replyBccByThread[conversationID] ?? []),
-      ]);
-      const bccEmails = mergeHubSpotBcc();
+      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const composerBcc = state.replyBccByThread[conversationID] ?? [];
+      const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
+      const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
+      const existingMessages = state.messages[conversationID] ?? [];
+      const threading = threadingHeaders(existingMessages);
+      const attachments = (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
+      const pendingLabels = state.pendingLabelsByThread[conversationID] ?? [];
+      const extraLabels = pendingLabelIDs(pendingLabels);
+      const userLabelIDs = mergeLabelIDs(conversation.userLabelIDs, extraLabels);
+      persistConversationLabels(conversationID, userLabelIDs);
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID,
@@ -547,18 +556,8 @@ export function actions() {
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails,
         bccEmails: bccEmails.length ? bccEmails : undefined,
-        attachments: (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment),
+        attachments,
       };
-      const extraLabels = pendingLabelIDs(state.pendingLabelsByThread[conversationID] ?? []);
-      const userLabelIDs = mergeLabelIDs(conversation.userLabelIDs, extraLabels);
-      persistConversationLabels(conversationID, userLabelIDs);
-      logHubSpotSend({
-        draftId: conversationID,
-        subject: conversation.subject,
-        html: signed,
-        from: state.account.email,
-        to: uniqueMailAddresses([...toEmails, ...(state.replyCcByThread[conversationID] ?? [])]),
-      });
       const restDrafts = { ...state.draftByThread };
       delete restDrafts[conversationID];
       const restAttach = { ...state.draftAttachmentsByThread };
@@ -574,7 +573,7 @@ export function actions() {
       set({
         messages: {
           ...state.messages,
-          [conversationID]: [...(state.messages[conversationID] ?? []), message],
+          [conversationID]: [...existingMessages, message],
         },
         conversations: state.conversations.map((c) =>
           c.id === conversationID
@@ -588,6 +587,69 @@ export function actions() {
         replyCcByThread: restCc,
         replyBccByThread: restBcc,
       });
+      const hubSpot = {
+        draftId: conversationID,
+        subject: conversation.subject,
+        html: signed,
+        from: state.account.email,
+        to: uniqueMailAddresses([...toEmails, ...ccEmails]),
+        associations: takeHubSpotAssociations(conversationID),
+      };
+      if (state.dataMode !== "real") {
+        logHubSpotSend(hubSpot);
+        return;
+      }
+      const parent = conversation.forkParentID
+        ? state.conversations.find((c) => c.id === conversation.forkParentID)
+        : undefined;
+      fireGmailSend(
+        {
+          kind: "reply",
+          optimisticConversationID: conversationID,
+          optimisticMessage: slimOutgoingMessage(message),
+          to: toEmails,
+          cc: ccEmails,
+          bcc: bccEmails,
+          subject: conversation.subject,
+          text: editorPlainText(signed),
+          html: looksLikeHtml(signed) ? signed : undefined,
+          threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+          inReplyTo: threading.inReplyTo,
+          references: threading.references,
+          attachments: outgoingAttachments(attachments),
+        },
+        {
+          onSuccess: () => logHubSpotSend(hubSpot),
+          onFail: () => {
+            if (hubSpot.associations.length) {
+              setHubSpotAssociations(conversationID, hubSpot.associations);
+            }
+            set((prev) => ({
+              ...prev,
+              messages: {
+                ...prev.messages,
+                [conversationID]: (prev.messages[conversationID] ?? []).filter((item) => item.id !== message.id),
+              },
+              draftByThread: { ...prev.draftByThread, [conversationID]: html },
+              draftAttachmentsByThread: attachments.length
+                ? { ...prev.draftAttachmentsByThread, [conversationID]: attachments }
+                : prev.draftAttachmentsByThread,
+              pendingLabelsByThread: pendingLabels.length
+                ? { ...prev.pendingLabelsByThread, [conversationID]: pendingLabels }
+                : prev.pendingLabelsByThread,
+              replyToEmailsByThread: toEmails.length
+                ? { ...prev.replyToEmailsByThread, [conversationID]: toEmails }
+                : prev.replyToEmailsByThread,
+              replyCcByThread: ccEmails.length
+                ? { ...prev.replyCcByThread, [conversationID]: ccEmails }
+                : prev.replyCcByThread,
+              replyBccByThread: composerBcc.length
+                ? { ...prev.replyBccByThread, [conversationID]: composerBcc }
+                : prev.replyBccByThread,
+            }));
+          },
+        },
+      );
     },
 
     setDraftAttachments(threadID: string, files: Attachment[]) {
@@ -657,6 +719,11 @@ export function actions() {
       const html = state.compose.body;
       const body = editorPlainText(html);
       if (!state.account || !to || !body) return;
+      const composeSnapshot = {
+        ...state.compose,
+        attachments: (state.compose.attachments ?? []).map(copyAttachment),
+        pendingLabels: state.compose.pendingLabels ?? [],
+      };
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
       const nextPeople = { ...state.people };
@@ -686,7 +753,8 @@ export function actions() {
         userLabelIDs,
       };
       const signed = appendedTo(getSignature(), html, false);
-      const bccEmails = mergeHubSpotBcc();
+      const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
+      const attachments = (state.compose.attachments ?? []).map(copyAttachment);
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID: id,
@@ -696,15 +764,19 @@ export function actions() {
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails: uniqueMailAddresses([...toList, ...cc, ...bcc]),
         bccEmails: bccEmails.length ? bccEmails : undefined,
-        attachments: (state.compose.attachments ?? []).map(copyAttachment),
+        attachments,
       };
-      logHubSpotSend({
+      const peoplePatch = Object.fromEntries(
+        toList.filter((email) => !state.people[email]).map((email) => [email, nextPeople[email]!]),
+      );
+      const hubSpot = {
         draftId: "new",
         subject: state.compose.subject.trim(),
         html: signed,
         from: state.account.email,
         to: uniqueMailAddresses([...toList, ...cc]),
-      });
+        associations: takeHubSpotAssociations("new"),
+      };
       set({
         people: { ...nextPeople, [to]: person },
         conversations: [conversation, ...state.conversations],
@@ -714,6 +786,54 @@ export function actions() {
         selectedID: id,
         nav: { kind: "tab", tab: "primary" },
       });
+      if (state.dataMode !== "real") {
+        logHubSpotSend(hubSpot);
+        return;
+      }
+      fireGmailSend(
+        {
+          kind: "new",
+          optimisticConversationID: id,
+          optimisticMessage: slimOutgoingMessage(message),
+          conversation,
+          people: Object.values(peoplePatch),
+          to: toList,
+          cc,
+          bcc: bccEmails,
+          subject: conversation.subject,
+          text: editorPlainText(signed),
+          html: looksLikeHtml(signed) ? signed : undefined,
+          attachments: outgoingAttachments(attachments),
+        },
+        {
+          onSuccess: (conversationID) => {
+            if (conversationID !== id) {
+              persistConversationLabels(conversationID, userLabelIDs);
+              persistConversationLabels(id, []);
+            }
+            logHubSpotSend(hubSpot);
+          },
+          onFail: () => {
+            persistConversationLabels(id, []);
+            if (hubSpot.associations.length) {
+              setHubSpotAssociations("new", hubSpot.associations);
+            }
+            set((prev) => {
+              const conversations = prev.conversations.filter((item) => item.id !== id);
+              const messages = { ...prev.messages };
+              delete messages[id];
+              return {
+                ...prev,
+                conversations,
+                messages,
+                composing: true,
+                compose: composeSnapshot,
+                selectedID: null,
+              };
+            });
+          },
+        },
+      );
     },
 
     archive(id: string) {
@@ -1111,8 +1231,9 @@ function logHubSpotSend(args: {
   html: string;
   from: string;
   to: string[];
+  associations?: { kind: "contact" | "company" | "deal"; id: string }[];
 }) {
-  const associations = takeHubSpotAssociations(args.draftId);
+  const associations = args.associations ?? takeHubSpotAssociations(args.draftId);
   if (!associations.length) return;
   void desktopAPI()
     ?.hubspotLogEmail?.({
@@ -1126,6 +1247,91 @@ function logHubSpotSend(args: {
     .catch((error: unknown) => {
       console.warn("[z8l] HubSpot log failed", error);
     });
+}
+
+function fireGmailSend(
+  payload: SendMailPayload,
+  hooks: { onSuccess?: (conversationID: string) => void; onFail: () => void },
+) {
+  const api = desktopAPI();
+  if (!api?.sendMail) {
+    hooks.onFail();
+    return;
+  }
+  pendingSends.set(payload.optimisticConversationID, {
+    kind: payload.kind,
+    messageID: payload.optimisticMessage.id,
+  });
+  void api
+    .sendMail(payload)
+    .then((result) => {
+      pendingSends.delete(payload.optimisticConversationID);
+      hooks.onSuccess?.(result.conversationID);
+    })
+    .catch((error: unknown) => {
+      pendingSends.delete(payload.optimisticConversationID);
+      console.warn("[z8l] send failed", error);
+      hooks.onFail();
+    });
+}
+
+function overlayPendingSends(boot: Bootstrap): {
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+} {
+  if (pendingSends.size === 0 || boot.focusConversationID) {
+    return { conversations: boot.conversations, messages: boot.messages };
+  }
+  let conversations = boot.conversations;
+  const messages = { ...boot.messages };
+  for (const [id, pending] of pendingSends) {
+    const localConversation = state.conversations.find((item) => item.id === id);
+    const localMessages = state.messages[id];
+    if (!localConversation || !localMessages) continue;
+    const pendingMessage = localMessages.find((item) => item.id === pending.messageID);
+    if (!pendingMessage) continue;
+    if (pending.kind === "new" && !conversations.some((item) => item.id === id)) {
+      conversations = [localConversation, ...conversations];
+    }
+    const incoming = messages[id] ?? [];
+    if (!incoming.some((item) => item.id === pending.messageID)) {
+      messages[id] = [...incoming, pendingMessage];
+    }
+  }
+  return { conversations, messages };
+}
+
+function threadingHeaders(messages: Message[]): { inReplyTo?: string; references?: string } {
+  const ids = messages.map((message) => message.rfcMessageID?.trim()).filter((id): id is string => Boolean(id));
+  const last = ids.at(-1);
+  if (!last) return {};
+  const angled = (id: string) => (id.startsWith("<") && id.endsWith(">") ? id : `<${id}>`);
+  return {
+    inReplyTo: last,
+    references: ids.slice(-12).map(angled).join(" "),
+  };
+}
+
+function outgoingAttachments(files: Attachment[]): SendMailPayload["attachments"] {
+  return files
+    .filter((file) => file.dataURL || file.fileURL)
+    .map((file) => ({
+      filename: file.filename,
+      dataURL: file.dataURL,
+      fileURL: file.fileURL,
+    }));
+}
+
+function slimOutgoingMessage(message: Message): Message {
+  return {
+    ...message,
+    attachments: message.attachments.map((file) => ({
+      id: file.id,
+      filename: file.filename,
+      byteCount: file.byteCount,
+      kind: file.kind,
+    })),
+  };
 }
 
 function uniqueMailAddresses(emails: string[]): string[] {

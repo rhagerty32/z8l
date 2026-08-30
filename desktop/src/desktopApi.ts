@@ -28,6 +28,36 @@ export type Bootstrap = {
   people: Record<string, Person>;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
+  focusConversationID?: string;
+};
+
+export type SendMailAttachment = {
+  filename: string;
+  mimeType?: string;
+  dataURL?: string;
+  fileURL?: string;
+};
+
+export type SendMailPayload = {
+  kind: "reply" | "new";
+  optimisticConversationID: string;
+  optimisticMessage: Message;
+  conversation?: Conversation;
+  people?: Person[];
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  threadId?: string;
+  inReplyTo?: string;
+  references?: string;
+  attachments: SendMailAttachment[];
+};
+
+export type SendMailResult = {
+  conversationID: string;
 };
 
 export type DraftStatus = {
@@ -119,6 +149,7 @@ export type DesktopAPI = {
   googleCancel: () => Promise<void>;
   resync: () => Promise<void>;
   hydrateThread: (id: string) => Promise<void>;
+  sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   archive: (id: string) => Promise<void>;
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;

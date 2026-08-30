@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("z8l", {
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),
   resync: () => ipcRenderer.invoke("z8l:resync"),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
+  sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
   archive: (id) => ipcRenderer.invoke("z8l:archive", id),
   unarchive: (id) => ipcRenderer.invoke("z8l:unarchive", id),
   trash: (id) => ipcRenderer.invoke("z8l:trash", id),

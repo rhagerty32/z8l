@@ -52,6 +52,12 @@ export type GmailThread = {
   messages?: GmailMessage[];
 };
 
+export type GmailSentMessage = {
+  id: string;
+  threadId?: string;
+  labelIds?: string[];
+};
+
 type GmailHistoryMessageRef = {
   id?: string;
   threadId?: string;
@@ -169,6 +175,13 @@ export class GmailAPIClient {
     await this.post(`users/me/threads/${encodeURIComponent(id)}/trash`, {});
   }
 
+  sendMessage(rfc822: Buffer, threadId?: string): Promise<GmailSentMessage> {
+    const body: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
+    const id = threadId?.trim();
+    if (id) body.threadId = id;
+    return this.post<GmailSentMessage>("users/me/messages/send", body);
+  }
+
   private async get<T>(path: string, items?: URLSearchParams): Promise<T> {
     const url = new URL(`https://gmail.googleapis.com/gmail/v1/${path}`);
     if (items) url.search = items.toString();
@@ -182,7 +195,7 @@ export class GmailAPIClient {
     return JSON.parse(data) as T;
   }
 
-  private async post(path: string, body: unknown): Promise<void> {
+  private async post<T = void>(path: string, body: unknown): Promise<T> {
     const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
     const request = new Request(url, {
       method: "POST",
@@ -193,7 +206,9 @@ export class GmailAPIClient {
       },
       body: JSON.stringify(body),
     });
-    await this.send(request);
+    const text = await this.send(request);
+    if (!text) return undefined as T;
+    return JSON.parse(text) as T;
   }
 
   private async send(request: Request): Promise<string> {
@@ -217,6 +232,10 @@ export class GmailAPIClient {
       throw new GmailAPIError(response.status, message);
     }
   }
+}
+
+function encodeBase64Url(buffer: Buffer): string {
+  return buffer.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
 function sleep(ms: number): Promise<void> {

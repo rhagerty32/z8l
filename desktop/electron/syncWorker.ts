@@ -3,6 +3,12 @@ import { googleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { accountFromProfile, hashedColor, initialsFrom } from "./gmailMap.js";
+import {
+  buildRfc822,
+  loadOutgoingAttachments,
+  replySubject,
+  uniquedEmails,
+} from "./gmailOutgoing.js";
 import { GmailSync, GmailSyncError } from "./gmailSync.js";
 import {
   applyDirectoryNames,
@@ -17,7 +23,16 @@ import {
 import { cancelGoogleSignIn, signInWithGoogle, validAccessToken } from "./oauth.js";
 import { ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
-import type { Bootstrap, DataMode, GoogleSession, MailCache, SyncProgress } from "./types.js";
+import type {
+  Bootstrap,
+  DataMode,
+  GoogleSession,
+  MailCache,
+  Message,
+  SendMailPayload,
+  SendMailResult,
+  SyncProgress,
+} from "./types.js";
 
 type SyncKind = "full" | "automatic";
 
@@ -187,6 +202,72 @@ class SyncWorker {
     };
     this.persist();
     this.push();
+  }
+
+  async sendMail(payload: SendMailPayload): Promise<SendMailResult> {
+    if (this.prefs.dataMode !== "real") {
+      return { conversationID: payload.optimisticConversationID };
+    }
+    const account = this.cache.account;
+    if (!tokenStore.load() || !account) {
+      throw new Error("Not signed in to Gmail.");
+    }
+
+    this.stageOptimistic(payload);
+    this.persist();
+
+    const to = uniquedEmails(payload.to);
+    const cc = uniquedEmails(payload.cc);
+    const bcc = uniquedEmails(payload.bcc);
+    if (to.length === 0) {
+      this.dropOptimistic(payload);
+      this.persist();
+      this.push();
+      throw new Error("Add at least one recipient.");
+    }
+
+    try {
+      const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+      const text = payload.text.trim() || " ";
+      const html = payload.html?.trim();
+      const rfc822 = buildRfc822({
+        fromName: account.displayName,
+        fromEmail: account.email,
+        to,
+        cc,
+        bcc,
+        subject: payload.kind === "reply" ? replySubject(payload.subject) : payload.subject,
+        body: text,
+        htmlBody: html,
+        attachments,
+        inReplyTo: payload.inReplyTo,
+        references: payload.references,
+      });
+      const sent = await this.withSendClient((client) => client.sendMessage(rfc822, payload.threadId));
+      const threadId = sent.threadId || payload.threadId || sent.id;
+      console.log(`[z8l] sent ${sent.id} thread ${threadId}`);
+      let ingestedID: string | undefined;
+      try {
+        ingestedID = await this.ingestSentThread(account.email, threadId);
+      } catch (error) {
+        console.log("[z8l] sent, but refresh failed:", messageOf(error));
+      }
+      if (ingestedID) {
+        this.dropOptimistic(payload);
+        this.persist();
+        this.push(ingestedID);
+        return { conversationID: ingestedID };
+      }
+      this.persist();
+      this.push();
+      return { conversationID: payload.optimisticConversationID };
+    } catch (error) {
+      this.dropOptimistic(payload);
+      this.persist();
+      this.push();
+      console.log("[z8l] send failed:", messageOf(error));
+      throw error;
+    }
   }
 
   async hydrateThread(conversationID: string): Promise<void> {
@@ -475,6 +556,73 @@ class SyncWorker {
     });
   }
 
+  private async ingestSentThread(email: string, threadID: string): Promise<string | undefined> {
+    const token = await validAccessToken();
+    const mail = await GmailSync.hydrate(email, token, [threadID], "full");
+    if (mail.conversations.length === 0) return undefined;
+    this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+    return mail.conversations[0]?.id;
+  }
+
+  private stageOptimistic(payload: SendMailPayload): void {
+    const message = slimMessage(payload.optimisticMessage);
+    if (payload.kind === "new" && payload.conversation) {
+      const conversation = payload.conversation;
+      const people = { ...this.cache.people };
+      for (const person of payload.people ?? []) {
+        if (!people[person.email]) people[person.email] = person;
+      }
+      this.cache = {
+        ...this.cache,
+        people,
+        conversations: [
+          conversation,
+          ...this.cache.conversations.filter((item) => item.id !== conversation.id),
+        ],
+        messages: { ...this.cache.messages, [conversation.id]: [message] },
+      };
+      return;
+    }
+    const id = payload.optimisticConversationID;
+    const existing = this.cache.messages[id] ?? [];
+    if (existing.some((item) => item.id === message.id)) return;
+    this.cache = {
+      ...this.cache,
+      messages: { ...this.cache.messages, [id]: [...existing, message] },
+      conversations: this.cache.conversations.map((item) =>
+        item.id === id ? { ...item, lastMessageAt: message.sentAt, unread: false } : item,
+      ),
+    };
+  }
+
+  private dropOptimistic(payload: SendMailPayload): void {
+    if (payload.kind === "new") {
+      this.cache = removeConversations(this.cache, [payload.optimisticConversationID]);
+      return;
+    }
+    const id = payload.optimisticConversationID;
+    const remaining = (this.cache.messages[id] ?? []).filter(
+      (item) => item.id !== payload.optimisticMessage.id,
+    );
+    this.cache = {
+      ...this.cache,
+      messages: { ...this.cache.messages, [id]: remaining },
+    };
+  }
+
+  private async withSendClient<T>(fn: (client: GmailAPIClient) => Promise<T>): Promise<T> {
+    try {
+      const token = await validAccessToken();
+      return await fn(new GmailAPIClient(token));
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isUnauthorized) {
+        const token = await validAccessToken(true);
+        return await fn(new GmailAPIClient(token));
+      }
+      throw error;
+    }
+  }
+
   private async withClient(fn: (client: GmailAPIClient) => Promise<void>): Promise<void> {
     if (!tokenStore.load()) return;
     try {
@@ -566,8 +714,9 @@ class SyncWorker {
     console.log("[z8l] sync failed:", messageOf(error));
   }
 
-  private push(): void {
+  private push(focusConversationID?: string): void {
     const payload = this.bootstrap();
+    if (focusConversationID) payload.focusConversationID = focusConversationID;
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send("z8l:snapshot", payload);
     }
@@ -587,6 +736,18 @@ function isCanceled(error: unknown): boolean {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function slimMessage(message: Message): Message {
+  return {
+    ...message,
+    attachments: message.attachments.map((file) => ({
+      id: file.id,
+      filename: file.filename,
+      byteCount: file.byteCount,
+      kind: file.kind,
+    })),
+  };
 }
 
 export const syncWorker = new SyncWorker();

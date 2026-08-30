@@ -58,6 +58,11 @@ export type GmailSentMessage = {
   labelIds?: string[];
 };
 
+export type GmailDraft = {
+  id: string;
+  message?: GmailSentMessage;
+};
+
 type GmailHistoryMessageRef = {
   id?: string;
   threadId?: string;
@@ -180,6 +185,13 @@ export class GmailAPIClient {
     const id = threadId?.trim();
     if (id) body.threadId = id;
     return this.post<GmailSentMessage>("users/me/messages/send", body);
+  }
+
+  createDraft(rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
+    const message: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
+    const id = threadId?.trim();
+    if (id) message.threadId = id;
+    return this.post<GmailDraft>("users/me/drafts", { message });
   }
 
   private async get<T>(path: string, items?: URLSearchParams): Promise<T> {

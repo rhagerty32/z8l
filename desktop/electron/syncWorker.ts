@@ -1,5 +1,5 @@
 import { BrowserWindow } from "electron";
-import { googleConfig } from "./config.js";
+import { googleConfig, scheduleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { accountFromProfile, hashedColor, initialsFrom } from "./gmailMap.js";
@@ -21,6 +21,7 @@ import {
   type Prefs,
 } from "./mailStore.js";
 import { cancelGoogleSignIn, signInWithGoogle, validAccessToken } from "./oauth.js";
+import { postScheduleIngest } from "./scheduleMail.js";
 import { ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
 import type {
@@ -31,6 +32,8 @@ import type {
   Message,
   SendMailPayload,
   SendMailResult,
+  ScheduleMailPayload,
+  ScheduleMailResult,
   SyncProgress,
 } from "./types.js";
 
@@ -74,6 +77,7 @@ class SyncWorker {
     return {
       dataMode: this.prefs.dataMode,
       oauthConfigured: googleConfig.isConfigured(),
+      scheduleConfigured: googleConfig.isConfigured() && scheduleConfig.isConfigured(),
       electron: true,
       google: session
         ? { email: session.email, displayName: session.name, pictureURL: session.pictureURL }
@@ -268,6 +272,67 @@ class SyncWorker {
       console.log("[z8l] send failed:", messageOf(error));
       throw error;
     }
+  }
+
+  async scheduleMail(payload: ScheduleMailPayload): Promise<ScheduleMailResult> {
+    if (this.prefs.dataMode !== "real") {
+      throw new Error("Scheduled send requires real Gmail mode.");
+    }
+    if (!scheduleConfig.isConfigured()) {
+      throw new Error("Scheduled send is not configured.");
+    }
+    const account = this.cache.account;
+    const session = tokenStore.load();
+    if (!session?.refreshToken || !account) {
+      throw new Error("Not signed in to Gmail.");
+    }
+
+    const sendAtMs = Date.parse(payload.sendAt);
+    if (!Number.isFinite(sendAtMs) || sendAtMs <= Date.now()) {
+      throw new Error("Choose a send time in the future.");
+    }
+
+    const to = uniquedEmails(payload.to);
+    const cc = uniquedEmails(payload.cc);
+    const bcc = uniquedEmails(payload.bcc);
+    if (to.length === 0) {
+      throw new Error("Add at least one recipient.");
+    }
+
+    const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const text = payload.text.trim() || " ";
+    const html = payload.html?.trim();
+    const rfc822 = buildRfc822({
+      fromName: account.displayName,
+      fromEmail: account.email,
+      to,
+      cc,
+      bcc,
+      subject: payload.kind === "reply" ? replySubject(payload.subject) : payload.subject,
+      body: text,
+      htmlBody: html,
+      attachments,
+      inReplyTo: payload.inReplyTo,
+      references: payload.references,
+    });
+
+    const draft = await this.withSendClient((client) => client.createDraft(rfc822, payload.threadId));
+    const draftId = draft.id?.trim();
+    if (!draftId) {
+      throw new Error("Gmail did not return a draft id.");
+    }
+
+    const ingest = await postScheduleIngest({
+      draftId,
+      sendAt: new Date(sendAtMs).toISOString(),
+      refreshToken: session.refreshToken,
+    });
+    if (!ingest.ok) {
+      throw new Error(ingest.error || "Could not queue the scheduled send.");
+    }
+
+    console.log(`[z8l] scheduled draft ${draftId} for ${ingest.sendAt ?? payload.sendAt}`);
+    return { scheduleId: ingest.id ?? draftId, sendAt: ingest.sendAt ?? payload.sendAt };
   }
 
   async hydrateThread(conversationID: string): Promise<void> {

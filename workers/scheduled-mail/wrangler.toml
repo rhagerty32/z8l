@@ -1,0 +1,12 @@
+name = "z8l-scheduled-mail"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+# Replace with your KV namespace id after `wrangler kv namespace create SCHEDULED_MAIL`.
+[[kv_namespaces]]
+binding = "SCHEDULED_MAIL"
+id = "00000000000000000000000000000000"
+
+[triggers]
+# One of five free cron triggers on Workers free tier (~1,440 runs/day, UTC).
+crons = ["* * * * *"]

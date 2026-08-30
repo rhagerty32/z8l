@@ -136,6 +136,7 @@ export type SyncProgress = {
 export type Bootstrap = {
   dataMode: DataMode;
   oauthConfigured: boolean;
+  scheduleConfigured: boolean;
   electron: boolean;
   google: GoogleProfile | null;
   signingIn: boolean;
@@ -176,6 +177,15 @@ export type SendMailPayload = {
 
 export type SendMailResult = {
   conversationID: string;
+};
+
+export type ScheduleMailPayload = SendMailPayload & {
+  sendAt: string;
+};
+
+export type ScheduleMailResult = {
+  scheduleId: string;
+  sendAt: string;
 };
 
 export type GoogleSession = {

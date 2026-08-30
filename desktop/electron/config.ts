@@ -66,3 +66,24 @@ export const googleConfig = {
     return Boolean(this.clientID());
   },
 };
+
+export const scheduleConfig = {
+  workerURL(): string | null {
+    const raw = readValue("SCHEDULE_WORKER_URL", "Z8L_SCHEDULE_WORKER_URL");
+    if (!raw) return null;
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== "https:") return null;
+      if (url.username || url.password) return null;
+      return url.origin;
+    } catch {
+      return null;
+    }
+  },
+  ingestKey(): string | null {
+    return readValue("SCHEDULE_INGEST_KEY", "Z8L_SCHEDULE_INGEST_KEY");
+  },
+  isConfigured(): boolean {
+    return Boolean(this.workerURL() && this.ingestKey());
+  },
+};

@@ -1,0 +1,162 @@
+import fs from "node:fs";
+import { mailPath, prefsPath } from "./paths.js";
+import type { Conversation, DataMode, MailCache, Message } from "./types.js";
+
+export type Prefs = {
+  dataMode: DataMode;
+};
+
+const emptyMail = (): MailCache => ({
+  account: null,
+  people: {},
+  conversations: [],
+  messages: {},
+  historyID: "",
+  pageCursors: {},
+  lastSyncedAt: null,
+});
+
+export const prefsStore = {
+  load(): Prefs {
+    try {
+      const raw = JSON.parse(fs.readFileSync(prefsPath(), "utf8")) as Partial<Prefs>;
+      return { dataMode: raw.dataMode === "real" ? "real" : "dummy" };
+    } catch {
+      return { dataMode: "dummy" };
+    }
+  },
+  save(prefs: Prefs): void {
+    fs.writeFileSync(prefsPath(), JSON.stringify(prefs, null, 2), { mode: 0o600 });
+  },
+};
+
+export const mailStore = {
+  load(): MailCache {
+    try {
+      const raw = JSON.parse(fs.readFileSync(mailPath(), "utf8")) as MailCache;
+      return {
+        account: raw.account ?? null,
+        people: raw.people ?? {},
+        conversations: raw.conversations ?? [],
+        messages: raw.messages ?? {},
+        historyID: raw.historyID ?? "",
+        pageCursors: raw.pageCursors ?? {},
+        lastSyncedAt: raw.lastSyncedAt ?? null,
+      };
+    } catch {
+      return emptyMail();
+    }
+  },
+
+  save(cache: MailCache): void {
+    fs.writeFileSync(mailPath(), JSON.stringify(cache), { mode: 0o600 });
+  },
+
+  clear(): void {
+    this.save(emptyMail());
+  },
+};
+
+export function mergeMessages(
+  existing: Message[] | undefined,
+  incoming: Message[],
+): Message[] {
+  if (!incoming.length) return existing ?? [];
+  if (!existing?.length) return incoming;
+  const incomingPartial = incoming.every((m) => m.isPartial);
+  const existingFull = existing.some((m) => !m.isPartial);
+  if (incomingPartial && existingFull) return existing;
+  return incoming;
+}
+
+export function upsertCache(
+  cache: MailCache,
+  incoming: {
+    conversations: Conversation[];
+    messages: Record<string, Message[]>;
+    people: { email: string; name: string; initials: string; color: MailCache["people"][string]["color"] }[];
+    historyID?: string;
+    pageCursors?: Record<string, string>;
+    replaceMessages?: boolean;
+    removedIDs?: string[];
+  },
+): MailCache {
+  const removed = new Set(incoming.removedIDs ?? []);
+  const conversations = cache.conversations.filter((c) => !removed.has(c.id));
+  const convMap = new Map(conversations.map((c) => [c.id, c]));
+  for (const next of incoming.conversations) {
+    const prev = convMap.get(next.id);
+    convMap.set(next.id, {
+      ...next,
+      localTitle: next.localTitle ?? prev?.localTitle ?? null,
+      pinnedAt: next.pinnedAt ?? prev?.pinnedAt ?? null,
+    });
+  }
+
+  const messages = { ...cache.messages };
+  for (const id of removed) delete messages[id];
+  for (const [id, list] of Object.entries(incoming.messages)) {
+    messages[id] = incoming.replaceMessages ? list : mergeMessages(messages[id], list);
+  }
+
+  const people = { ...cache.people };
+  for (const person of incoming.people) {
+    const prev = people[person.email];
+    people[person.email] = prev
+      ? {
+          ...prev,
+          name: richerName(prev.name, person.name, person.email),
+          initials: person.initials || prev.initials,
+        }
+      : person;
+  }
+
+  let pageCursors = cache.pageCursors;
+  if (incoming.pageCursors) {
+    const next = { ...pageCursors };
+    for (const key of Object.keys(next)) {
+      if (key.startsWith("box:")) delete next[key];
+    }
+    pageCursors = { ...next, ...incoming.pageCursors };
+  }
+
+  return {
+    ...cache,
+    conversations: [...convMap.values()],
+    messages,
+    people,
+    historyID: incoming.historyID && incoming.historyID.length > 0 ? incoming.historyID : cache.historyID,
+    pageCursors,
+    lastSyncedAt: Date.now(),
+  };
+}
+
+function richerName(current: string, incoming: string, email: string): string {
+  const local = email.split("@")[0] ?? email;
+  if (!incoming.trim()) return current;
+  if (!current.trim() || current === email || current === local) return incoming;
+  if (incoming.includes(" ") && !current.includes(" ")) return incoming;
+  return current;
+}
+
+export function patchConversation(
+  cache: MailCache,
+  id: string,
+  patch: Partial<Conversation>,
+): MailCache {
+  return {
+    ...cache,
+    conversations: cache.conversations.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+  };
+}
+
+export function removeConversations(cache: MailCache, ids: string[]): MailCache {
+  const drop = new Set(ids);
+  const messages = { ...cache.messages };
+  for (const id of ids) delete messages[id];
+  return {
+    ...cache,
+    conversations: cache.conversations.filter((c) => !drop.has(c.id)),
+    messages,
+  };
+}

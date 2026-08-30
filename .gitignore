@@ -9,3 +9,9 @@ xcuserdata/
 GoogleService-Info.plist
 Config/Google.xcconfig
 z8l.xcodeproj/
+node_modules/
+desktop/dist/
+desktop/dist-electron/
+desktop/electron-dist/
+desktop/release/
+desktop/.env

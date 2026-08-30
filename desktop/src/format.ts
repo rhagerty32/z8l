@@ -1,0 +1,99 @@
+import { editorPlainText } from "./editorSettings";
+import type { Account, Conversation, Message, Person } from "./types";
+
+const COLORS: Record<Person["color"], { fill: string; on: string }> = {
+  gray: { fill: "#8e8e93", on: "#1c1c1e" },
+  purple: { fill: "#af52de", on: "#fff" },
+  green: { fill: "#34c759", on: "#1c1c1e" },
+  yellow: { fill: "#ffcc00", on: "#1c1c1e" },
+  cyan: { fill: "#32ade6", on: "#1c1c1e" },
+  pink: { fill: "#ff2d55", on: "#fff" },
+  blue: { fill: "#007aff", on: "#fff" },
+  orange: { fill: "#ff9500", on: "#fff" },
+  red: { fill: "#ff3b30", on: "#fff" },
+};
+
+export function personSwatch(color: Person["color"]) {
+  return COLORS[color];
+}
+
+export function accountPerson(account: Account): Person {
+  return {
+    name: account.displayName,
+    email: account.email,
+    initials: initialsFrom(account.displayName),
+    color: account.color,
+  };
+}
+
+export function initialsFrom(name: string): string {
+  const parts = name.split(/\s+/).filter(Boolean);
+  const letters = parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "");
+  return letters.join("") || "?";
+}
+
+export function conversationTitle(
+  conversation: Conversation,
+  people: Record<string, Person>,
+  selfEmails: Set<string>,
+): string {
+  const local = conversation.localTitle?.trim();
+  if (local) return local;
+  const subject = conversation.subject.trim();
+  if (subject) return subject;
+  const others = conversation.participantEmails.filter((e) => !selfEmails.has(e));
+  if (others.length === 0) return "You";
+  return others.map((e) => people[e]?.name ?? e).join(", ");
+}
+
+export function bytes(count: number): string {
+  const kb = 1024;
+  const mb = kb * 1024;
+  if (count >= mb) return `${(count / mb).toFixed(1)} MB`;
+  if (count >= kb) return `${Math.round(count / kb)} KB`;
+  return `${count} B`;
+}
+
+export function messageTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+export function relativeListTime(iso: string): string {
+  const date = new Date(iso);
+  const now = new Date();
+  if (sameDay(date, now)) return messageTime(iso);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) return "Yesterday";
+  const startOfWeek = new Date(now);
+  startOfWeek.setDate(now.getDate() - now.getDay());
+  startOfWeek.setHours(0, 0, 0, 0);
+  if (date >= startOfWeek) {
+    return date.toLocaleDateString(undefined, { weekday: "short" });
+  }
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+export function dateSeparator(iso: string): string {
+  const date = new Date(iso);
+  const now = new Date();
+  if (sameDay(date, now)) return "Today";
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) return "Yesterday";
+  return date.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export function snippet(messages: Message[]): string {
+  const last = messages.at(-1);
+  if (!last) return "";
+  return editorPlainText(last.body).replace(/\s+/g, " ").trim();
+}
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}

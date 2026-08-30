@@ -1,0 +1,78 @@
+# z8l desktop
+
+A basic port of the native Mac client: threads as chats, bubbles that hug the text, sample mail or a live Gmail inbox.
+
+## Run
+
+You already have **Node 20+**. Nothing else to install besides npm packages:
+
+```bash
+cd desktop
+npm install
+npm run dev
+```
+
+That compiles the Electron main process, starts Vite, and opens a real **Electron** window. The app boots into the mailbox (no splash). Sample mail is on by default; switch to Gmail in **Settings → Accounts**.
+
+`npm run web` serves the same UI in a normal browser tab at http://localhost:5173. Sample mail works there; Google OAuth does not (it needs Electron).
+
+`npm start` builds the UI and opens Electron against the production files (no Vite).
+
+## Google OAuth (live Gmail)
+
+The Swift app uses an **iOS** OAuth client (`Config/Google.xcconfig`). Electron needs a **Desktop** client — they are not interchangeable.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/) enable **Gmail API** and **People API**.
+2. Configure the OAuth consent screen. While it is in Testing, add your Gmail address as a test user.
+3. Add the same scopes as the Mac app:
+   - `openid`, `email`, `profile`
+   - `https://www.googleapis.com/auth/gmail.modify`
+   - `https://www.googleapis.com/auth/contacts.readonly`
+   - `https://www.googleapis.com/auth/contacts.other.readonly`
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**
+   - Application type: **Desktop app** (not iOS, not Web)
+5. Copy `desktop/.env.example` to `desktop/.env` and paste the client ID:
+
+```
+GOOGLE_CLIENT_ID=1234567890-abcdef.apps.googleusercontent.com
+```
+
+Do not commit `.env`. Desktop clients allow loopback redirects (`http://127.0.0.1:<port>/oauth2redirect`) automatically; you do not register a Web redirect URI.
+
+Some older Desktop clients also show a client secret. PKCE does not require it; set `GOOGLE_CLIENT_SECRET` only if token exchange fails without it.
+
+Then **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your system browser and returns to z8l over a local loopback port.
+
+Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is cached as JSON in that same folder. The native app’s Postgres at `~/Library/Application Support/z8l/` is left alone.
+
+## Dummy vs real mail
+
+| | |
+|---|---|
+| **Sample mailbox** (default) | Local fixtures. No Google required. |
+| **Gmail**, signed in | Sync worker: full pull, then Gmail history every ~2s (and on window focus). Opening a thread hydrates full MIME. |
+| **Gmail**, not signed in | Empty mailbox. Connect Google from Settings → Accounts — no splash screen. |
+
+## What’s in this build
+
+- Three-pane layout: sidebar, conversation list, chat thread
+- Unread / Primary / Social / Promotions / Updates / Forums
+- Reply in the thread (Enter to send, Shift+Enter for a newline)
+- New message, archive, pin, mark unread, delete
+- Search, `j`/`k` to move, `c` / `⌘N` to compose, `⌘K` to search, `e` to archive, `r` to focus reply
+- Settings: Accounts, Theme, Keyboard shortcuts
+
+Sending new mail over Gmail SMTP/API is still local-only in this pass (replies stay in the UI until a later send pipeline).
+
+## Keys
+
+| | |
+|---|---|
+| `j` / `k` | Next / previous thread |
+| `c` or `⌘N` | New message |
+| `⌘K` | Focus search |
+| `e` | Archive |
+| `r` | Focus reply |
+| `⌘B` | Bold in the composer |
+| `⌘[` | Toggle sidebar |
+| `Enter` | Send |

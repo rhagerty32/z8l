@@ -1,0 +1,224 @@
+export class GmailAPIError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(status ? `Gmail API error (${status}): ${message}` : message);
+    this.name = "GmailAPIError";
+    this.status = status;
+  }
+
+  get isNotFound(): boolean {
+    return this.status === 404;
+  }
+
+  get isUnauthorized(): boolean {
+    return this.status === 401;
+  }
+}
+
+export type GmailThreadDetail = "metadata" | "full";
+
+export type GmailThreadPage = {
+  ids: string[];
+  nextPageToken?: string;
+};
+
+export type GmailProfile = {
+  emailAddress?: string;
+  historyId?: string;
+};
+
+export type GmailHeader = { name: string; value: string };
+export type GmailBody = { size?: number; data?: string; attachmentId?: string };
+export type GmailPayload = {
+  mimeType?: string;
+  filename?: string;
+  headers?: GmailHeader[];
+  body?: GmailBody;
+  parts?: GmailPayload[];
+};
+
+export type GmailMessage = {
+  id: string;
+  threadId?: string;
+  labelIds?: string[];
+  snippet?: string;
+  internalDate?: string;
+  payload?: GmailPayload;
+};
+
+export type GmailThread = {
+  id: string;
+  messages?: GmailMessage[];
+};
+
+type GmailHistoryMessageRef = {
+  id?: string;
+  threadId?: string;
+  labelIds?: string[];
+};
+
+export type GmailHistoryRecord = {
+  id?: string;
+  messages?: GmailHistoryMessageRef[];
+  messagesAdded?: { message?: GmailHistoryMessageRef }[];
+  messagesDeleted?: { message?: GmailHistoryMessageRef }[];
+  labelsAdded?: { message?: GmailHistoryMessageRef }[];
+  labelsRemoved?: { message?: GmailHistoryMessageRef }[];
+};
+
+export function historyThreadIDs(record: GmailHistoryRecord): string[] {
+  const ids: string[] = [];
+  const take = (ref?: GmailHistoryMessageRef) => {
+    if (ref?.threadId) ids.push(ref.threadId);
+  };
+  for (const message of record.messages ?? []) take(message);
+  for (const wrapper of record.messagesAdded ?? []) take(wrapper.message);
+  for (const wrapper of record.messagesDeleted ?? []) take(wrapper.message);
+  for (const change of record.labelsAdded ?? []) take(change.message);
+  for (const change of record.labelsRemoved ?? []) take(change.message);
+  return ids;
+}
+
+const UA = "z8l/0.1";
+
+export class GmailAPIClient {
+  constructor(private accessToken: string) {}
+
+  profile(): Promise<GmailProfile> {
+    return this.get("users/me/profile");
+  }
+
+  async threadPage(args: {
+    query?: string;
+    labelIds?: string[];
+    maxResults?: number;
+    pageToken?: string;
+  }): Promise<GmailThreadPage> {
+    const items = new URLSearchParams();
+    items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 50))));
+    const query = args.query?.trim();
+    if (query) items.set("q", query);
+    for (const label of args.labelIds ?? []) items.append("labelIds", label);
+    if (args.pageToken) items.set("pageToken", args.pageToken);
+    const page = await this.get<{ threads?: { id: string }[]; nextPageToken?: string }>(
+      "users/me/threads",
+      items,
+    );
+    return {
+      ids: page.threads?.map((t) => t.id) ?? [],
+      nextPageToken: page.nextPageToken,
+    };
+  }
+
+  thread(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread> {
+    const items = new URLSearchParams();
+    if (detail === "full") {
+      items.set("format", "full");
+      return this.get(`users/me/threads/${encodeURIComponent(id)}`, items);
+    }
+    items.set("format", "metadata");
+    for (const header of ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References", "In-Reply-To"]) {
+      items.append("metadataHeaders", header);
+    }
+    return this.get(`users/me/threads/${encodeURIComponent(id)}`, items);
+  }
+
+  async threadIfExists(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread | null> {
+    try {
+      return await this.thread(id, detail);
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) return null;
+      throw error;
+    }
+  }
+
+  async history(startHistoryId: string): Promise<{ records: GmailHistoryRecord[]; historyId: string }> {
+    const records: GmailHistoryRecord[] = [];
+    let pageToken: string | undefined;
+    let latest = startHistoryId;
+    while (true) {
+      const items = new URLSearchParams();
+      items.set("startHistoryId", startHistoryId);
+      items.set("maxResults", "500");
+      for (const type of ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"]) {
+        items.append("historyTypes", type);
+      }
+      if (pageToken) items.set("pageToken", pageToken);
+      const page = await this.get<{
+        history?: GmailHistoryRecord[];
+        nextPageToken?: string;
+        historyId?: string;
+      }>("users/me/history", items);
+      records.push(...(page.history ?? []));
+      if (page.historyId) latest = page.historyId;
+      pageToken = page.nextPageToken;
+      if (!pageToken) break;
+    }
+    return { records, historyId: latest };
+  }
+
+  async modifyThread(id: string, addLabelIds: string[] = [], removeLabelIds: string[] = []): Promise<void> {
+    await this.post(`users/me/threads/${encodeURIComponent(id)}/modify`, {
+      addLabelIds: addLabelIds.length ? addLabelIds : undefined,
+      removeLabelIds: removeLabelIds.length ? removeLabelIds : undefined,
+    });
+  }
+
+  async trashThread(id: string): Promise<void> {
+    await this.post(`users/me/threads/${encodeURIComponent(id)}/trash`, {});
+  }
+
+  private async get<T>(path: string, items?: URLSearchParams): Promise<T> {
+    const url = new URL(`https://gmail.googleapis.com/gmail/v1/${path}`);
+    if (items) url.search = items.toString();
+    const request = new Request(url, {
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+        "User-Agent": UA,
+      },
+    });
+    const data = await this.send(request);
+    return JSON.parse(data) as T;
+  }
+
+  private async post(path: string, body: unknown): Promise<void> {
+    const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
+    const request = new Request(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+        "Content-Type": "application/json",
+        "User-Agent": UA,
+      },
+      body: JSON.stringify(body),
+    });
+    await this.send(request);
+  }
+
+  private async send(request: Request): Promise<string> {
+    let attempt = 0;
+    while (true) {
+      const response = await fetch(request.clone());
+      const text = await response.text();
+      if (response.ok) return text;
+      if ((response.status === 429 || response.status === 503) && attempt < 4) {
+        attempt += 1;
+        await sleep(400 * attempt);
+        continue;
+      }
+      let message = text || `HTTP ${response.status}`;
+      try {
+        const envelope = JSON.parse(text) as { error?: { message?: string } };
+        if (envelope.error?.message) message = envelope.error.message;
+      } catch {
+        /* keep text */
+      }
+      throw new GmailAPIError(response.status, message);
+    }
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

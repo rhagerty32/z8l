@@ -1,0 +1,25 @@
+import fs from "node:fs";
+import path from "node:path";
+import { app } from "electron";
+
+let resolved: string | null = null;
+
+export function userDataDir(): string {
+  if (resolved) return resolved;
+  const dir = path.join(app.getPath("appData"), "z8l-desktop");
+  fs.mkdirSync(dir, { recursive: true });
+  resolved = dir;
+  return dir;
+}
+
+export function prefsPath(): string {
+  return path.join(userDataDir(), "prefs.json");
+}
+
+export function mailPath(): string {
+  return path.join(userDataDir(), "mail.json");
+}
+
+export function tokensPath(): string {
+  return path.join(userDataDir(), "google-tokens.bin");
+}

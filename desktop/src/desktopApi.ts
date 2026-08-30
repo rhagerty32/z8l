@@ -1,0 +1,56 @@
+import type { Account, Conversation, Message, Person } from "./types";
+
+export type DataMode = "dummy" | "real";
+
+export type GoogleProfile = {
+  email: string;
+  displayName: string;
+  pictureURL?: string;
+};
+
+export type SyncProgress = {
+  fraction: number;
+  label: string;
+};
+
+export type Bootstrap = {
+  dataMode: DataMode;
+  oauthConfigured: boolean;
+  electron: boolean;
+  google: GoogleProfile | null;
+  signingIn: boolean;
+  authError: string | null;
+  syncFraction: number;
+  syncLabel: string;
+  account: Account | null;
+  people: Record<string, Person>;
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+};
+
+export type DesktopAPI = {
+  platform: string;
+  bootstrap: () => Promise<Bootstrap>;
+  setDataMode: (mode: DataMode) => Promise<Bootstrap>;
+  googleSignIn: () => Promise<Bootstrap>;
+  googleSignOut: () => Promise<Bootstrap>;
+  googleCancel: () => Promise<void>;
+  resync: () => Promise<void>;
+  hydrateThread: (id: string) => Promise<void>;
+  archive: (id: string) => Promise<void>;
+  trash: (id: string) => Promise<void>;
+  markRead: (id: string) => Promise<void>;
+  markUnread: (id: string) => Promise<void>;
+  pin: (id: string, pinned: boolean) => Promise<void>;
+  setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
+  windowClose?: () => Promise<void> | void;
+  windowMinimize?: () => Promise<void> | void;
+  windowZoom?: () => Promise<void> | void;
+  setCustomTrafficLights?: (ready: boolean) => Promise<void> | void;
+  onSnapshot: (callback: (snapshot: Bootstrap) => void) => () => void;
+  onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
+};
+
+export function desktopAPI(): DesktopAPI | null {
+  return window.z8l ?? null;
+}

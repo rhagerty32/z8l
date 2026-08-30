@@ -1,0 +1,375 @@
+import { createHash } from "node:crypto";
+import { decodeBase64UrlText } from "./pkce.js";
+import type { GmailPayload, GmailThread } from "./gmailApi.js";
+import type {
+  Attachment,
+  Conversation,
+  InboxTab,
+  Mailbox,
+  Message,
+  Person,
+  PersonColor,
+} from "./types.js";
+
+const COLORS: PersonColor[] = ["purple", "green", "yellow", "cyan", "pink", "blue", "orange", "red"];
+
+export function stableUuid(...parts: string[]): string {
+  const digest = createHash("sha256").update(parts.join("\u{1e}")).digest();
+  const bytes = Buffer.from(digest.subarray(0, 16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function hashedColor(value: string): PersonColor {
+  const sum = [...Buffer.from(value, "utf8")].reduce((acc, byte) => (acc + byte) | 0, 0);
+  return COLORS[sum % COLORS.length]!;
+}
+
+export function initialsFrom(name: string): string {
+  const parts = name.split(/\s+/).filter(Boolean);
+  const letters = parts.slice(0, 2).map((part) => part[0] ?? "");
+  return letters.join("").toUpperCase() || "?";
+}
+
+export type MailboxAddr = { name: string | null; email: string };
+
+export function parseList(raw: string): MailboxAddr[] {
+  const results: MailboxAddr[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (const character of raw) {
+    if (character === '"') {
+      inQuotes = !inQuotes;
+      current += character;
+      continue;
+    }
+    if (character === "," && !inQuotes) {
+      const mailbox = parseMailbox(current);
+      if (mailbox) results.push(mailbox);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  const mailbox = parseMailbox(current);
+  if (mailbox) results.push(mailbox);
+  return results;
+}
+
+export function parseMailbox(raw: string): MailboxAddr | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const start = trimmed.lastIndexOf("<");
+  const end = trimmed.lastIndexOf(">");
+  if (start >= 0 && end > start) {
+    const email = trimmed.slice(start + 1, end).trim().toLowerCase();
+    if (!email.includes("@")) return null;
+    const name = trimmed.slice(0, start).trim().replace(/^"|"$/g, "");
+    return { name: name || null, email };
+  }
+  const email = trimmed.toLowerCase();
+  if (!email.includes("@")) return null;
+  return { name: null, email };
+}
+
+export function mailboxFromLabels(labels: Set<string>): Mailbox | null {
+  if (labels.has("TRASH")) return "trash";
+  if (labels.has("SPAM")) return "spam";
+  if (labels.has("DRAFT")) return "drafts";
+  if (labels.has("INBOX")) return "inbox";
+  if (labels.has("SENT")) return "sent";
+  return "archive";
+}
+
+export function inboxTabFromLatest(labels: Set<string>, mailbox: Mailbox): InboxTab | null {
+  if (mailbox !== "inbox") return null;
+  const next = new Set(labels);
+  next.add("INBOX");
+  if (next.has("TRASH") || next.has("DRAFT")) return null;
+  if (next.has("SPAM")) return null;
+  if (!next.has("INBOX")) return null;
+  if (next.has("CATEGORY_SOCIAL")) return "social";
+  if (next.has("CATEGORY_PROMOTIONS")) return "promotions";
+  if (next.has("CATEGORY_UPDATES")) return "updates";
+  if (next.has("CATEGORY_FORUMS")) return "forums";
+  return "primary";
+}
+
+function userLabelIDs(labels: Set<string>): string[] {
+  return [...labels].filter((id) => id.startsWith("Label_") || id.startsWith("local-")).sort();
+}
+
+function remember(mailbox: MailboxAddr | null, people: Map<string, Person>): void {
+  if (!mailbox) return;
+  const existing = people.get(mailbox.email);
+  if (existing) {
+    const name = mailbox.name?.trim();
+    if (name) {
+      existing.name = richerName(existing.name, name, mailbox.email);
+      existing.initials = initialsFrom(existing.name);
+    }
+    return;
+  }
+  const name = mailbox.name?.trim();
+  const display = name || mailbox.email.split("@")[0] || mailbox.email;
+  people.set(mailbox.email, {
+    name: display,
+    email: mailbox.email,
+    initials: initialsFrom(display),
+    color: hashedColor(mailbox.email),
+  });
+}
+
+function richerName(current: string, incoming: string, email: string): string {
+  const local = email.split("@")[0] ?? email;
+  if (!incoming.trim()) return current;
+  if (!current.trim() || current === email || current === local) return incoming;
+  if (incoming.includes(" ") && !current.includes(" ")) return incoming;
+  return current;
+}
+
+function headerMap(payload?: GmailPayload): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const header of payload?.headers ?? []) {
+    map[header.name.toLowerCase()] = header.value;
+  }
+  return map;
+}
+
+function decodeParts(payload?: GmailPayload): { plain?: string; html?: string } {
+  if (!payload) return {};
+  let text: string | undefined;
+  let html: string | undefined;
+  const walk = (part: GmailPayload) => {
+    const mime = (part.mimeType ?? "text/plain").toLowerCase();
+    if (mime.startsWith("multipart/")) {
+      for (const child of part.parts ?? []) walk(child);
+      return;
+    }
+    const data = part.body?.data;
+    if (!data) return;
+    const decoded = decodeBase64UrlText(data);
+    if (mime === "text/plain" && text === undefined) text = decoded;
+    else if (mime === "text/html" && html === undefined) html = decoded;
+  };
+  walk(payload);
+  return { plain: text, html };
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<\/div>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function splitHtmlQuote(html: string): { visible: string; quoted: string } {
+  const markers = [/<div[^>]*class="[^"]*gmail_quote[^"]*"/i, /<blockquote\b/i];
+  let idx = -1;
+  for (const re of markers) {
+    const match = html.search(re);
+    if (match >= 0 && (idx < 0 || match < idx)) idx = match;
+  }
+  if (idx < 0) return { visible: html, quoted: "" };
+  return { visible: html.slice(0, idx), quoted: html.slice(idx) };
+}
+
+function splitPlainQuote(plain: string): { visible: string; quoted: string } {
+  const match = plain.search(/^On .+ wrote:\s*$/m);
+  if (match < 0) return { visible: plain, quoted: "" };
+  return { visible: plain.slice(0, match).trim(), quoted: plain.slice(match).trim() };
+}
+
+function clipMime(payload?: GmailPayload): { body: string; quoted?: string; htmlBody?: string } {
+  const parts = decodeParts(payload);
+  if (parts.html) {
+    const split = splitHtmlQuote(parts.html);
+    const visible = htmlToText(split.visible) || split.visible;
+    return {
+      body: visible.trim() || htmlToText(parts.html),
+      quoted: htmlToText(split.quoted) || undefined,
+      htmlBody: split.visible || parts.html,
+    };
+  }
+  if (parts.plain) {
+    const split = splitPlainQuote(parts.plain);
+    return { body: split.visible, quoted: split.quoted || undefined };
+  }
+  return { body: "" };
+}
+
+function collectAttachments(
+  payload: GmailPayload | undefined,
+  messageID: string,
+  accountEmail: string,
+): Attachment[] {
+  if (!payload) return [];
+  const result: Attachment[] = [];
+  const walk = (part: GmailPayload) => {
+    const mime = (part.mimeType ?? "").toLowerCase();
+    if (mime.startsWith("multipart/")) {
+      for (const child of part.parts ?? []) walk(child);
+      return;
+    }
+    const filename = part.filename?.trim();
+    const attachmentId = part.body?.attachmentId;
+    if (!filename && !attachmentId) return;
+    if (!filename) return;
+    const kind: Attachment["kind"] = mime.startsWith("image/") ? "image" : "file";
+    result.push({
+      id: stableUuid("att", accountEmail, messageID, filename, attachmentId ?? ""),
+      filename,
+      byteCount: part.body?.size ?? 0,
+      kind,
+      gmailAttachmentID: attachmentId,
+      gmailMessageID: messageID,
+    });
+  };
+  walk(payload);
+  return result;
+}
+
+export type MappedMail = {
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+  people: Person[];
+  droppedConversationIDs: string[];
+};
+
+export function mapThreads(
+  threads: GmailThread[],
+  accountEmail: string,
+  isPartial: boolean,
+): MappedMail {
+  const conversations: Conversation[] = [];
+  const messages: Record<string, Message[]> = {};
+  const people = new Map<string, Person>();
+  const dropped: string[] = [];
+  for (const thread of threads) {
+    const mapped = mapThread(thread, accountEmail, people, isPartial);
+    if (!mapped) {
+      dropped.push(stableUuid("thread", accountEmail, thread.id));
+      continue;
+    }
+    conversations.push(mapped.conversation);
+    messages[mapped.conversation.id] = mapped.messages;
+  }
+  return {
+    conversations,
+    messages,
+    people: [...people.values()],
+    droppedConversationIDs: dropped,
+  };
+}
+
+function mapThread(
+  thread: GmailThread,
+  accountEmail: string,
+  people: Map<string, Person>,
+  isPartial: boolean,
+): { conversation: Conversation; messages: Message[] } | null {
+  const gmailMessages = [...(thread.messages ?? [])].sort(
+    (a, b) => Number(a.internalDate ?? "0") - Number(b.internalDate ?? "0"),
+  );
+  if (gmailMessages.length === 0) return null;
+  const conversationID = stableUuid("thread", accountEmail, thread.id);
+  const mapped: Message[] = [];
+  const participants = new Set<string>([accountEmail.toLowerCase()]);
+  let subject = "";
+  let unread = false;
+  const allLabels = new Set<string>();
+
+  for (const gmail of gmailMessages) {
+    const headers = headerMap(gmail.payload);
+    if (!subject) subject = headers.subject ?? "";
+    const from = parseMailbox(headers.from ?? "");
+    const to = parseList(headers.to ?? "");
+    const cc = parseList(headers.cc ?? "");
+    const fromEmail = from?.email ?? accountEmail.toLowerCase();
+    remember(from, people);
+    for (const addr of [...to, ...cc]) remember(addr, people);
+    const recipients = [...to, ...cc].map((addr) => addr.email);
+    participants.add(fromEmail);
+    for (const email of recipients) participants.add(email);
+    const labels = new Set(gmail.labelIds ?? []);
+    for (const label of labels) allLabels.add(label);
+    if (labels.has("UNREAD")) unread = true;
+    const sentAt = gmail.internalDate
+      ? new Date(Number(gmail.internalDate)).toISOString()
+      : new Date().toISOString();
+
+    if (isPartial) {
+      const snippet = (gmail.snippet ?? "").replaceAll("\n", " ").trim();
+      mapped.push({
+        id: stableUuid("msg", accountEmail, gmail.id),
+        conversationID,
+        from: fromEmail,
+        sentAt,
+        body: snippet,
+        recipientEmails: recipients,
+        attachments: [],
+        gmailMessageID: gmail.id,
+        isPartial: true,
+      });
+      continue;
+    }
+
+    const clipped = clipMime(gmail.payload);
+    mapped.push({
+      id: stableUuid("msg", accountEmail, gmail.id),
+      conversationID,
+      from: fromEmail,
+      sentAt,
+      body: clipped.htmlBody || clipped.body,
+      recipientEmails: recipients,
+      attachments: collectAttachments(gmail.payload, gmail.id, accountEmail),
+      gmailMessageID: gmail.id,
+      quotedBody: clipped.quoted,
+      isPartial: false,
+      htmlBody: clipped.htmlBody,
+    });
+  }
+
+  const last = mapped.at(-1);
+  const mailbox = mailboxFromLabels(allLabels);
+  if (!last || !mailbox) return null;
+  const latestLabels = new Set(gmailMessages.at(-1)?.labelIds ?? []);
+  const conversation: Conversation = {
+    id: conversationID,
+    accountID: accountEmail,
+    mailbox,
+    inboxTab: inboxTabFromLatest(latestLabels, mailbox),
+    subject,
+    participantEmails: [...participants],
+    lastMessageAt: last.sentAt,
+    unread,
+    localTitle: null,
+    pinnedAt: null,
+    gmailThreadID: thread.id,
+    userLabelIDs: userLabelIDs(allLabels),
+  };
+  return { conversation, messages: mapped };
+}
+
+export function accountFromProfile(email: string, name: string): {
+  email: string;
+  displayName: string;
+  color: PersonColor;
+} {
+  return {
+    email,
+    displayName: name || email.split("@")[0] || email,
+    color: hashedColor(email),
+  };
+}

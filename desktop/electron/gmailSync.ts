@@ -1,0 +1,227 @@
+import { GmailAPIClient, GmailAPIError, historyThreadIDs, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
+import { mapThreads, stableUuid } from "./gmailMap.js";
+import type { SyncedDelta, SyncedMail } from "./types.js";
+
+export class GmailSyncError extends Error {
+  constructor(readonly kind: "historyExpired") {
+    super(kind);
+    this.name = "GmailSyncError";
+  }
+}
+
+export const GmailSync = {
+  inboxLimit: 50,
+  sentLimit: 25,
+  draftsLimit: 10,
+  trashLimit: 10,
+  spamLimit: 25,
+
+  async hydrate(
+    email: string,
+    accessToken: string,
+    threadIDs: string[],
+    detail: GmailThreadDetail = "metadata",
+  ): Promise<SyncedMail> {
+    if (threadIDs.length === 0) {
+      return { conversations: [], messages: {}, people: [] };
+    }
+    const client = new GmailAPIClient(accessToken);
+    const threads = await fetchThreads(client, threadIDs, detail);
+    const mapped = mapThreads(threads, email, detail === "metadata");
+    return {
+      conversations: mapped.conversations,
+      messages: mapped.messages,
+      people: mapped.people,
+    };
+  },
+
+  async pull(
+    email: string,
+    accessToken: string,
+    progress: (fraction: number, label: string) => Promise<void> | void,
+    onInbox?: (mail: SyncedMail) => Promise<void> | void,
+  ): Promise<SyncedMail> {
+    const client = new GmailAPIClient(accessToken);
+    await progress(0.04, "Connecting to Gmail…");
+
+    const profileTask = client.profile();
+    const inboxPageTask = client.threadPage({ labelIds: ["INBOX"], maxResults: this.inboxLimit });
+    const sentPageTask = client.threadPage({ labelIds: ["SENT"], maxResults: this.sentLimit });
+    const draftsPageTask = client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit });
+    const trashPageTask = client.threadPage({ labelIds: ["TRASH"], maxResults: this.trashLimit });
+    const spamPageTask = client.threadPage({ labelIds: ["SPAM"], maxResults: this.spamLimit });
+
+    const orderedIDs: string[] = [];
+    const seen = new Set<string>();
+    const pageCursors: Record<string, string> = {};
+    const append = (page: { ids: string[]; nextPageToken?: string }, key: string) => {
+      for (const id of page.ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        orderedIDs.push(id);
+      }
+      pageCursors[key] = page.nextPageToken ?? "";
+    };
+
+    await progress(0.08, "Listing inbox…");
+    const inboxPage = await inboxPageTask;
+    append(inboxPage, "box:inbox");
+    const inboxIDs = inboxPage.ids;
+    let inboxThreads: GmailThread[] = [];
+    if (inboxIDs.length > 0) {
+      await progress(0.12, "Loading inbox…");
+      const inboxCount = inboxIDs.length;
+      inboxThreads = await fetchThreads(client, inboxIDs, "metadata", async (done) => {
+        const fraction = 0.12 + 0.38 * (done / Math.max(inboxCount, 1));
+        await progress(fraction, `Loading inbox ${done} of ${inboxCount}…`);
+      });
+      if (onInbox) {
+        const mapped = mapThreads(inboxThreads, email, true);
+        await onInbox({
+          conversations: mapped.conversations,
+          messages: mapped.messages,
+          people: mapped.people,
+        });
+      }
+    }
+
+    append(await sentPageTask, "box:sent");
+    append(await draftsPageTask, "box:drafts");
+    append(await trashPageTask, "box:trash");
+    append(await spamPageTask, "box:spam");
+
+    const inboxSet = new Set(inboxIDs);
+    const restIDs = orderedIDs.filter((id) => !inboxSet.has(id));
+    let restThreads: GmailThread[] = [];
+    if (restIDs.length > 0) {
+      await progress(0.52, `Fetching ${restIDs.length} more threads…`);
+      const restCount = restIDs.length;
+      restThreads = await fetchThreads(client, restIDs, "metadata", async (done) => {
+        const fraction = 0.52 + 0.44 * (done / Math.max(restCount, 1));
+        await progress(fraction, `Fetching ${done} of ${restCount}…`);
+      });
+    }
+
+    const mapped = mapThreads([...inboxThreads, ...restThreads], email, true);
+    const profile = await profileTask;
+    await progress(0.97, "Saving…");
+    return {
+      conversations: mapped.conversations,
+      messages: mapped.messages,
+      people: mapped.people,
+      historyID: profile.historyId,
+      pageCursors,
+    };
+  },
+
+  async pullChanges(email: string, accessToken: string, startHistoryId: string): Promise<SyncedDelta> {
+    const client = new GmailAPIClient(accessToken);
+    let records: GmailHistoryRecord[];
+    let historyID: string;
+    try {
+      ({ records, historyId: historyID } = await client.history(startHistoryId));
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) {
+        throw new GmailSyncError("historyExpired");
+      }
+      if (
+        error instanceof GmailAPIError &&
+        error.status === 400 &&
+        error.message.toLowerCase().includes("history")
+      ) {
+        throw new GmailSyncError("historyExpired");
+      }
+      throw error;
+    }
+
+    const orderedIDs: string[] = [];
+    const seen = new Set<string>();
+    for (const record of records) {
+      for (const id of historyThreadIDs(record)) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        orderedIDs.push(id);
+      }
+    }
+
+    if (orderedIDs.length === 0) {
+      return {
+        conversations: [],
+        messages: {},
+        people: [],
+        removedConversationIDs: [],
+        historyID,
+      };
+    }
+
+    const found: GmailThread[] = [];
+    const missing: string[] = [];
+    await mapPool(orderedIDs, 5, async (id) => {
+      const thread = await client.threadIfExists(id);
+      if (thread) found.push(thread);
+      else missing.push(id);
+    });
+
+    const mapped = mapThreads(found, email, false);
+    const removedIDs = [
+      ...missing.map((id) => stableUuid("thread", email, id)),
+      ...mapped.droppedConversationIDs,
+    ];
+    return {
+      conversations: mapped.conversations,
+      messages: mapped.messages,
+      people: mapped.people,
+      removedConversationIDs: [...new Set(removedIDs)],
+      historyID,
+    };
+  },
+
+  async peekNewThreads(email: string, accessToken: string, knownThreadIDs: Set<string>): Promise<SyncedMail> {
+    const client = new GmailAPIClient(accessToken);
+    const orderedIDs: string[] = [];
+    const seen = new Set<string>();
+    const take = (page: { ids: string[] }) => {
+      for (const id of page.ids) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        orderedIDs.push(id);
+      }
+    };
+    take(await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 }));
+    take(await client.threadPage({ labelIds: ["SENT"], maxResults: 8 }));
+    const fresh = orderedIDs.filter((id) => !knownThreadIDs.has(id));
+    if (fresh.length === 0) {
+      return { conversations: [], messages: {}, people: [] };
+    }
+    return this.hydrate(email, accessToken, fresh);
+  },
+};
+
+async function fetchThreads(
+  client: GmailAPIClient,
+  ids: string[],
+  detail: GmailThreadDetail,
+  progress?: (done: number) => Promise<void> | void,
+): Promise<GmailThread[]> {
+  const parallelism = detail === "metadata" ? 10 : 5;
+  const threads: GmailThread[] = [];
+  await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
+    const thread = await client.thread(id, detail);
+    threads.push(thread);
+    if (progress) await progress(threads.length);
+  });
+  return threads;
+}
+
+async function mapPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  let next = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+}

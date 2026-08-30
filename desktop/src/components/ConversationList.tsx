@@ -40,10 +40,11 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
         </div>
         <div className="list-header-actions">
           <button
-            className={prefs.inspectorOpen ? "icon-btn is-on" : "icon-btn"}
+            className="icon-btn"
             type="button"
             title={prefs.inspectorOpen ? `Hide inspector (${inspectorShortcut})` : `Show inspector (${inspectorShortcut})`}
             aria-label={prefs.inspectorOpen ? "Hide inspector" : "Show inspector"}
+            aria-pressed={prefs.inspectorOpen}
             onClick={() => toggleInspector()}
           >
             <Icon name="inspector" />

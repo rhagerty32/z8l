@@ -2,8 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import {
   AlignLeft,
   Bold,
-  ChevronDown,
-  ChevronsUpDown,
   Italic,
   Minus,
   Paperclip,
@@ -18,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { ComposerColorMenus } from "./ComposerColorMenus";
+import { ReplyModeMenu } from "./ReplyModeMenu";
 import { presetPaint, type ComposeColorPresetId } from "../composeColors";
 import {
   canCommitSlash,
@@ -70,7 +69,6 @@ import {
 import {
   editorPlainText,
   getEditorSettings,
-  setEditorSettings,
   subscribeEditorSettings,
   type HeadingTag,
 } from "../editorSettings";
@@ -807,17 +805,6 @@ export function Composer({
     editorSettings.showStrikethrough ||
     editorSettings.showSize;
 
-  const toolbarHidden =
-    !editorSettings.toolbarVisible || editorSettings.toolbarCollapsed;
-
-  const showFormattingBar = () => {
-    setEditorSettings({ toolbarVisible: true, toolbarCollapsed: false });
-  };
-
-  const hideFormattingBar = () => {
-    setEditorSettings({ toolbarCollapsed: true });
-  };
-
   const addFiles = async (fileList: FileList | null) => {
     if (!fileList || !onPendingAttachmentsChange) return;
     const added: Attachment[] = [];
@@ -835,21 +822,16 @@ export function Composer({
   };
 
   const suggestionReady = Boolean(suggestionHtml && isEmptyHtml(value));
-  const shownPlaceholder =
+  const suggestionPlaceholder =
     suggestionPending && isEmptyHtml(value) && !suggestionHtml
       ? "Writing a reply…"
       : suggestionReady && suggestionHtml
         ? previewFromHTML(suggestionHtml).replace(/\s+/g, " ")
-        : placeholder;
+        : null;
+  const shownPlaceholder = suggestionPlaceholder ?? placeholder;
 
   return (
-    <div
-      className={
-        hasFormatButtons && toolbarHidden
-          ? "composer-wrap is-toolbar-hidden"
-          : "composer-wrap"
-      }
-    >
+    <div className="composer-wrap">
       <input
         ref={attachInputRef}
         className="composer-attach-input"
@@ -873,20 +855,7 @@ export function Composer({
             onChange={onAddressingChange}
           />
           {onReplyModeChange ? (
-            <label className="reply-mode">
-              <span className="reply-mode-label">
-                {replyMode === "reply" ? "Reply" : "Reply All"}
-                <ChevronsUpDown size={12} strokeWidth={2} aria-hidden />
-              </span>
-              <select
-                aria-label="Choose Reply or Reply All"
-                value={replyMode ?? "replyAll"}
-                onChange={(event) => onReplyModeChange(event.target.value as ReplyMode)}
-              >
-                <option value="replyAll">Reply All</option>
-                <option value="reply">Reply</option>
-              </select>
-            </label>
+            <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} />
           ) : null}
         </div>
       ) : null}
@@ -943,27 +912,9 @@ export function Composer({
           ))}
         </div>
       ) : null}
-      {hasFormatButtons && toolbarHidden ? (
-        <div className="composer-format-anchor">
-          <button
-            className="composer-format-show"
-            type="button"
-            aria-label="Show formatting toolbar"
-            onClick={showFormattingBar}
-          >
-            Aa
-          </button>
-        </div>
-      ) : null}
-
       <div className="composer-card">
         {hasFormatButtons ? (
-          <div
-            className={
-              toolbarHidden ? "composer-toolbar-frame is-hidden" : "composer-toolbar-frame"
-            }
-            aria-hidden={toolbarHidden}
-          >
+          <div className="composer-toolbar-frame">
             <div className="composer-toolbar">
               <div className="composer-toolbar-buttons">
                 {showHubSpot ? (
@@ -1067,14 +1018,6 @@ export function Composer({
                   onMouseDown={captureSelection}
                 />
               </div>
-              <button
-                className="composer-toolbar-toggle"
-                type="button"
-                aria-label="Hide formatting toolbar"
-                onClick={hideFormattingBar}
-              >
-                <ChevronDown size={16} strokeWidth={1.75} aria-hidden />
-              </button>
             </div>
           </div>
         ) : null}
@@ -1123,6 +1066,12 @@ export function Composer({
               ))}
             </div>
           ) : null}
+          {suggestionPlaceholder ? (
+            <span className="composer-ai-ph" key={suggestionPlaceholder} aria-hidden>
+              <span className="composer-ai-ph-blur">{suggestionPlaceholder}</span>
+              <span className="composer-ai-ph-sharp">{suggestionPlaceholder}</span>
+            </span>
+          ) : null}
           <div
             ref={ref}
             className="composer-editor"
@@ -1131,7 +1080,7 @@ export function Composer({
             lang="en"
             role="textbox"
             aria-multiline="true"
-            data-placeholder={shownPlaceholder}
+            data-placeholder={suggestionPlaceholder ? "" : shownPlaceholder}
             suppressContentEditableWarning
             onBeforeInput={(e) => {
               const root = ref.current;

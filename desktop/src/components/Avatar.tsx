@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { personSwatch } from "../format";
+import { usePersonActive } from "../tailscaleStore";
 import type { Person } from "../types";
 
 export function Avatar({
@@ -16,6 +17,7 @@ export function Avatar({
   const swatch = personSwatch(person.color);
   const [failed, setFailed] = useState<string | null>(null);
   const src = person.pictureURL && failed !== person.pictureURL ? person.pictureURL : undefined;
+  const active = usePersonActive(person.email);
   const label = title ?? `${person.name} <${person.email}>`;
   const style = {
     width: size,
@@ -29,16 +31,19 @@ export function Avatar({
   ) : (
     person.initials
   );
-  if (onClick) {
-    return (
-      <button type="button" className="avatar avatar-btn" style={style} title={label} onClick={onClick}>
-        {inner}
-      </button>
-    );
-  }
-  return (
+  const face = onClick ? (
+    <button type="button" className="avatar avatar-btn" style={style} title={label} onClick={onClick}>
+      {inner}
+    </button>
+  ) : (
     <span className="avatar" style={style} title={label}>
       {inner}
+    </span>
+  );
+  return (
+    <span className={active ? "avatar-wrap is-active" : "avatar-wrap"}>
+      {face}
+      {active ? <i className="avatar-presence" aria-label="Active on z8l" /> : null}
     </span>
   );
 }

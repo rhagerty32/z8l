@@ -12,6 +12,7 @@ const EMPTY: TailscaleSnapshot = {
   tailnet: null,
   self: null,
   peers: [],
+  activeUsers: [],
   typers: [],
 };
 
@@ -56,11 +57,11 @@ export function useTailscale() {
 }
 
 export function syncTailscaleIdentity(email: string, name: string) {
-  void desktopAPI()?.setTailscaleIdentity?.({ email, name });
+  desktopAPI()?.setTailscaleIdentity?.({ email, name });
 }
 
 export function reportTailscaleTyping(ids: string[], typing: boolean) {
-  void desktopAPI()?.setTailscaleTyping?.({ ids, typing });
+  desktopAPI()?.setTailscaleTyping?.({ ids, typing });
 }
 
 export function useThreadTypers(
@@ -70,6 +71,15 @@ export function useThreadTypers(
   const status = useTailscale();
   const local = typingKeySet(conversation, messages);
   return status.typers.filter((typer) => idsOverlap(local, typer.ids));
+}
+
+export function usePersonActive(email: string): boolean {
+  const status = useTailscale();
+  const key = email.trim().toLowerCase();
+  if (!key) return false;
+  const self = status.self?.loginName.trim().toLowerCase();
+  if (self && self === key) return false;
+  return (status.activeUsers ?? []).some((user) => user.email.trim().toLowerCase() === key && user.active);
 }
 
 export function useTailscaleIdentitySync(email: string, name: string) {
@@ -83,4 +93,13 @@ export function typerLabel(typer: { email: string; name: string }): string {
   const email = typer.email.trim();
   if (name && name.toLowerCase() !== email.toLowerCase() && !name.includes("@")) return name;
   return email || name || "Someone";
+}
+
+export function formatLastSeen(seenAt: number, now = Date.now()): string {
+  const sec = Math.max(0, Math.round((now - seenAt) / 1000));
+  if (sec < 12) return "Active now";
+  if (sec < 60) return `Last seen ${sec}s ago`;
+  if (sec < 3600) return `Last seen ${Math.floor(sec / 60)}m ago`;
+  if (sec < 86400) return `Last seen ${Math.floor(sec / 3600)}h ago`;
+  return `Last seen ${Math.floor(sec / 86400)}d ago`;
 }

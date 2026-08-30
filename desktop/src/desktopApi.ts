@@ -63,6 +63,14 @@ export type TailscalePeer = {
   z8l: boolean;
   z8lEmail: string | null;
   z8lName: string | null;
+  z8lSeenAt?: number | null;
+};
+
+export type TailscaleActiveUser = {
+  email: string;
+  name: string;
+  seenAt: number;
+  active: boolean;
 };
 
 export type TailscaleTyper = {
@@ -80,6 +88,7 @@ export type TailscaleSnapshot = {
   tailnet: string | null;
   self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
   peers: TailscalePeer[];
+  activeUsers?: TailscaleActiveUser[];
   typers: TailscaleTyper[];
 };
 

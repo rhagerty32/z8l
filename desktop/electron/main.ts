@@ -206,10 +206,19 @@ function registerIpc() {
       name: typeof next.name === "string" ? next.name : "",
     });
   });
-  ipcMain.handle("z8l:tailscale-typing", (_event, payload: { ids?: unknown; typing?: unknown }) => {
+  ipcMain.on("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
+    if (!next || typeof next !== "object") return;
+    tailscale.setIdentity({
+      email: typeof next.email === "string" ? next.email : "",
+      name: typeof next.name === "string" ? next.name : "",
+    });
+  });
+  const applyTyping = (_event: unknown, payload: { ids?: unknown; typing?: unknown }) => {
     const ids = Array.isArray(payload?.ids) ? payload.ids.filter((id): id is string => typeof id === "string") : [];
     tailscale.setTyping(ids, payload?.typing === true);
-  });
+  };
+  ipcMain.on("z8l:tailscale-typing", applyTyping);
+  ipcMain.handle("z8l:tailscale-typing", applyTyping);
   ipcMain.handle("z8l:set-badge-count", (_event, count: number) => {
     const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
     if (process.platform === "darwin") {

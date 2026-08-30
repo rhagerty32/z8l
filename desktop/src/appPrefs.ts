@@ -252,19 +252,11 @@ export function applyListChrome(next: AppPrefs = prefs) {
   const root = document.documentElement;
   const hex = accentHex(next.unreadAccent);
   const { r, g, b } = hexToRgb(hex);
-  const lines = PREVIEW_LENGTHS.find((item) => item.id === next.messagePreviewLength)?.lines;
   root.style.setProperty("--unread-accent", `#${hex}`);
   root.style.setProperty("--unread-accent-bg", `rgba(${r}, ${g}, ${b}, 0.22)`);
   root.style.setProperty("--unread-row-bg", next.unreadShowBackground ? `rgba(${r}, ${g}, ${b}, 0.22)` : "transparent");
   root.style.setProperty("--unread-weight", next.unreadBold ? "620" : "400");
   root.style.setProperty("--unread-dot-opacity", next.unreadShowDot ? "1" : "0");
-  if (lines == null) {
-    root.style.setProperty("--conv-snippet-lines", "none");
-    root.dataset.preview = "unlimited";
-  } else {
-    root.style.setProperty("--conv-snippet-lines", String(lines));
-    root.dataset.preview = next.messagePreviewLength;
-  }
   root.dataset.threadRun = next.threadRunStyle;
   root.dataset.threadDensity = next.threadDensity;
 }

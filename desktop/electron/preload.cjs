@@ -41,8 +41,8 @@ contextBridge.exposeInMainWorld("z8l", {
   showNotification: (payload) => ipcRenderer.invoke("z8l:show-notification", payload),
   postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
   tailscale: () => ipcRenderer.invoke("z8l:tailscale"),
-  setTailscaleIdentity: (identity) => ipcRenderer.invoke("z8l:tailscale-identity", identity),
-  setTailscaleTyping: (payload) => ipcRenderer.invoke("z8l:tailscale-typing", payload),
+  setTailscaleIdentity: (identity) => ipcRenderer.send("z8l:tailscale-identity", identity),
+  setTailscaleTyping: (payload) => ipcRenderer.send("z8l:tailscale-typing", payload),
   onSnapshot: (callback) => {
     const handler = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on("z8l:snapshot", handler);

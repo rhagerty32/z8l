@@ -8,12 +8,13 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 export const PRESENCE_PORT = 18781;
-const HELLO_EVERY_MS = 4000;
+const HELLO_EVERY_MS = 2000;
 const STATUS_EVERY_MS = 5000;
-const TYPING_PULSE_MS = 1500;
-const Z8L_STALE_MS = 22000;
-const TYPING_STALE_MS = 4500;
-const MAX_IDS = 16;
+const TYPING_PULSE_MS = 400;
+const Z8L_STALE_MS = 16000;
+const TYPING_STALE_MS = 1400;
+const ACTIVE_WITHIN_MS = 8000;
+const MAX_IDS = 24;
 const MAX_UDP = 1100;
 
 export type TailscaleIdentity = {
@@ -31,6 +32,14 @@ export type TailscalePeer = {
   z8l: boolean;
   z8lEmail: string | null;
   z8lName: string | null;
+  z8lSeenAt: number | null;
+};
+
+export type TailscaleActiveUser = {
+  email: string;
+  name: string;
+  seenAt: number;
+  active: boolean;
 };
 
 export type TailscaleTyper = {
@@ -48,6 +57,7 @@ export type TailscaleSnapshot = {
   tailnet: string | null;
   self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
   peers: TailscalePeer[];
+  activeUsers: TailscaleActiveUser[];
   typers: TailscaleTyper[];
 };
 
@@ -68,6 +78,7 @@ const emptySnapshot = (): TailscaleSnapshot => ({
   tailnet: null,
   self: null,
   peers: [],
+  activeUsers: [],
   typers: [],
 });
 
@@ -135,7 +146,7 @@ type ParsedStatus = {
   backendState: string;
   tailnet: string | null;
   self: TailscaleSnapshot["self"];
-  peers: Omit<TailscalePeer, "z8l" | "z8lEmail" | "z8lName">[];
+  peers: Omit<TailscalePeer, "z8l" | "z8lEmail" | "z8lName" | "z8lSeenAt">[];
 };
 
 function isTaggedNode(peer: Record<string, unknown>, user: Record<string, unknown> | null): boolean {
@@ -236,6 +247,7 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
   let statusTimer: ReturnType<typeof setInterval> | null = null;
   let helloTimer: ReturnType<typeof setInterval> | null = null;
   let pulseTimer: ReturnType<typeof setInterval> | null = null;
+  let burstTimers: ReturnType<typeof setTimeout>[] = [];
   let identity: TailscaleIdentity = { email: "", name: "" };
   let typingIds: string[] = [];
   let typingOn = false;
@@ -271,8 +283,30 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
         z8l: Boolean(hit),
         z8lEmail: hit?.email ?? null,
         z8lName: hit?.name ?? null,
+        z8lSeenAt: hit?.at ?? null,
       };
     });
+    const byEmail = new Map<string, TailscaleActiveUser>();
+    for (const hit of z8l.values()) {
+      const email = hit.email.trim().toLowerCase();
+      if (!email || email === selfEmail()) continue;
+      const prev = byEmail.get(email);
+      if (prev && prev.seenAt >= hit.at) continue;
+      byEmail.set(email, {
+        email: hit.email.trim(),
+        name: hit.name.trim() || hit.email.trim(),
+        seenAt: hit.at,
+        active: now - hit.at <= ACTIVE_WITHIN_MS,
+      });
+    }
+    const typerByEmail = new Map<string, TailscaleTyper>();
+    for (const hit of typers.values()) {
+      const email = hit.email.trim().toLowerCase();
+      if (!email) continue;
+      const prev = typerByEmail.get(email);
+      const ids = clipIds([...(prev?.ids ?? []), ...hit.ids]);
+      typerByEmail.set(email, { email: hit.email.trim(), name: hit.name.trim() || hit.email.trim(), ids });
+    }
     snapshot = {
       cliFound,
       backendState: parsed.backendState,
@@ -282,7 +316,11 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       tailnet: parsed.tailnet,
       self: parsed.self,
       peers,
-      typers: [...typers.values()].map((hit) => ({ email: hit.email, name: hit.name, ids: hit.ids })),
+      activeUsers: [...byEmail.values()].sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return b.seenAt - a.seenAt || a.name.localeCompare(b.name);
+      }),
+      typers: [...typerByEmail.values()],
     };
     opts.onChange(snapshot);
   }
@@ -306,6 +344,15 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
     });
   }
 
+  function fanout(packet: PresencePacket) {
+    const ips = new Set<string>();
+    for (const ip of z8l.keys()) ips.add(ip);
+    for (const peer of parsed.peers) {
+      if (peer.online) ips.add(peer.ip);
+    }
+    for (const ip of ips) send(ip, packet);
+  }
+
   function announce(toIp?: string) {
     const me = liveIdentity();
     const packet: PresencePacket = {
@@ -315,24 +362,27 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       name: me.name,
       node: parsed.self?.hostname || os.hostname(),
     };
-    const targets = toIp ? [toIp] : parsed.peers.filter((peer) => peer.online).map((peer) => peer.ip);
-    for (const ip of targets) send(ip, packet);
+    if (toIp) {
+      send(toIp, packet);
+      return;
+    }
+    fanout(packet);
+  }
+
+  function typingPacket(on: boolean): PresencePacket {
+    const me = liveIdentity();
+    return { v: 1, type: "typing", email: me.email, name: me.name, ids: typingIds, on };
   }
 
   function pulseTyping() {
     if (!typingOn || typingIds.length === 0) return;
-    const me = liveIdentity();
-    const packet: PresencePacket = {
-      v: 1,
-      type: "typing",
-      email: me.email,
-      name: me.name,
-      ids: typingIds,
-      on: true,
-    };
-    for (const peer of parsed.peers) {
-      if (peer.online) send(peer.ip, packet);
-    }
+    fanout(typingPacket(true));
+  }
+
+  function burstTyping() {
+    pulseTyping();
+    for (const timer of burstTimers) clearTimeout(timer);
+    burstTimers = [16, 50, 120].map((ms) => setTimeout(() => pulseTyping(), ms));
   }
 
   function rememberZ8l(ip: string, email: string, name: string) {
@@ -431,6 +481,8 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       if (statusTimer) clearInterval(statusTimer);
       if (helloTimer) clearInterval(helloTimer);
       if (pulseTimer) clearInterval(pulseTimer);
+      for (const timer of burstTimers) clearTimeout(timer);
+      burstTimers = [];
       statusTimer = helloTimer = pulseTimer = null;
       try {
         socket?.close();
@@ -458,13 +510,9 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       typingIds = nextIds;
       typingOn = nextOn;
       if (!nextOn) {
-        const me = liveIdentity();
-        const packet: PresencePacket = { v: 1, type: "typing", email: me.email, name: me.name, ids: nextIds, on: false };
-        for (const peer of parsed.peers) {
-          if (peer.online) send(peer.ip, packet);
-        }
+        fanout(typingPacket(false));
       } else if (changed) {
-        pulseTyping();
+        burstTyping();
       }
     },
   };

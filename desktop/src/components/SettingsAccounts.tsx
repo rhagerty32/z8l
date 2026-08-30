@@ -1,7 +1,5 @@
 import { CircleUser } from "lucide-react";
-import { accountPerson } from "../format";
 import { actions, type AppState } from "../store";
-import { Avatar } from "./Avatar";
 
 export function SettingsAccounts({ state }: { state: AppState }) {
   const dummy = state.dataMode === "dummy";
@@ -16,49 +14,6 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         </div>
       </header>
       <div className="settings-body">
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Current mailbox</strong>
-            <span>The identity in the sidebar. Google sign-in is below.</span>
-          </div>
-          {state.account ? (
-            <ul className="pref-people">
-              <li>
-                <Avatar person={accountPerson(state.account)} size={28} />
-                <div>
-                  <strong>{state.account.displayName}</strong>
-                  <span>{state.account.email}</span>
-                </div>
-              </li>
-            </ul>
-          ) : (
-            <p className="pref-empty">No account signed in.</p>
-          )}
-        </div>
-
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Mailbox data</strong>
-            <span>Sample threads stay on this device. Gmail syncs from your account when you connect Google.</span>
-          </div>
-          <div className="theme-picker">
-            <button
-              className={dummy ? "theme-option is-active" : "theme-option"}
-              type="button"
-              onClick={() => void actions().setDataMode("dummy")}
-            >
-              Sample mailbox
-            </button>
-            <button
-              className={!dummy ? "theme-option is-active" : "theme-option"}
-              type="button"
-              onClick={() => void actions().setDataMode("real")}
-            >
-              Gmail
-            </button>
-          </div>
-        </div>
-
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Google</strong>

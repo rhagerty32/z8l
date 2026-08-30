@@ -1,56 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import { CircleHelp, Waypoints } from "lucide-react";
+import { CircleHelp } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
-import { desktopAPI, type TailscalePeer } from "../desktopApi";
+import hubspotIcon from "../assets/hubspot.webp";
+import tailscaleIcon from "../assets/tailscale.png";
+import { desktopAPI } from "../desktopApi";
 import {
   hubspotAddressConfigured,
   setHubSpotApiConfigured,
   setHubSpotBccAddress,
   useHubSpot,
 } from "../hubspotStore";
-import { HubSpotIcon } from "../icons";
 import { grokBotConfigured, patchGrokBot, useIntegrations } from "../integrations";
-import { useTailscale } from "../tailscaleStore";
-
-const HIDDEN_HOSTS = new Set([
-  "spotsentry",
-  "raspberrypi",
-  "spotbot",
-  "devcpu",
-  "spot-parking-demo-computer",
-]);
-
-function hostLabel(raw: string): string {
-  return raw.trim().toLowerCase().split(".")[0] ?? "";
-}
-
-function isHiddenTailscalePeer(peer: TailscalePeer): boolean {
-  if (peer.tagged) return true;
-  const login = peer.loginName.trim().toLowerCase();
-  const display = peer.displayName.trim().toLowerCase();
-  if (login === "tagged-devices" || display === "tagged devices") return true;
-  const labels = [peer.hostname, peer.displayName]
-    .filter((value): value is string => Boolean(value))
-    .map(hostLabel)
-    .filter(Boolean);
-  return labels.some(
-    (label) =>
-      HIDDEN_HOSTS.has(label) ||
-      label.startsWith("pi-") ||
-      label.startsWith("ip-") ||
-      label.startsWith("spotsentry-"),
-  );
-}
+import { formatLastSeen, useTailscale } from "../tailscaleStore";
 
 export function SettingsIntegrations() {
   const { grokBot } = useIntegrations();
   const tailscale = useTailscale();
+  const [now, setNow] = useState(Date.now());
   const [showKey, setShowKey] = useState(false);
   const ready = grokBotConfigured(grokBot);
-  const visiblePeers = tailscale.peers.filter((peer) => !isHiddenTailscalePeer(peer));
-  const z8lPeers = visiblePeers.filter((peer) => peer.z8l);
-  const otherPeers = visiblePeers.filter((peer) => !peer.z8l);
+  const users = tailscale.activeUsers ?? [];
   const status = tailscale.connected && tailscale.listening ? "connected" : tailscale.cliFound ? "partial" : "off";
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
     <>
@@ -63,9 +38,7 @@ export function SettingsIntegrations() {
       <div className="settings-body">
         <div className="integration-card">
           <div className="integration-card-head">
-            <div className="integration-mark is-placeholder" aria-hidden>
-              <Waypoints size={20} strokeWidth={1.7} />
-            </div>
+            <img className="integration-mark" src={tailscaleIcon} alt="" width={40} height={40} />
             <div className="integration-card-copy">
               <strong>Tailscale</strong>
               <span>{tailscale.help}</span>
@@ -100,18 +73,23 @@ export function SettingsIntegrations() {
             ) : null}
           </dl>
           <div className="integration-people">
-            <strong>z8l on this tailnet</strong>
-            {z8lPeers.length === 0 ? (
+            <strong>Active users</strong>
+            {users.length === 0 ? (
               <p className="pref-empty">Nobody else with z8l open yet. They need Tailscale and z8l running.</p>
             ) : (
               <ul className="pref-people">
-                {z8lPeers.map((peer) => (
-                  <li key={peer.ip}>
+                {users.map((user) => (
+                  <li key={user.email.toLowerCase()}>
+                    <span
+                      className={user.active ? "presence-dot is-on" : "presence-dot"}
+                      title={user.active ? "Active" : "Away"}
+                      aria-hidden
+                    />
                     <div>
-                      <strong>{peer.z8lName || peer.displayName || peer.hostname}</strong>
+                      <strong>{user.name}</strong>
                       <span>
-                        {peer.z8lEmail || peer.loginName || peer.ip}
-                        {peer.online ? "" : " · offline"}
+                        {formatLastSeen(user.seenAt, now)}
+                        {user.email ? ` · ${user.email}` : ""}
                       </span>
                     </div>
                   </li>
@@ -119,25 +97,6 @@ export function SettingsIntegrations() {
               </ul>
             )}
           </div>
-          {otherPeers.length > 0 ? (
-            <div className="integration-people">
-              <strong>Other devices</strong>
-              <ul className="pref-people is-muted">
-                {otherPeers.map((peer) => (
-                  <li key={peer.ip}>
-                    <div>
-                      <strong>{peer.displayName || peer.hostname}</strong>
-                      <span>
-                        {peer.online ? "Online" : "Offline"}
-                        {peer.loginName ? ` · ${peer.loginName}` : ""}
-                        {peer.hostname && peer.hostname !== peer.displayName ? ` · ${peer.hostname}` : ""}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
         </div>
 
         <div className="integration-card">
@@ -299,9 +258,7 @@ function HubSpotCard() {
   return (
     <div className="integration-card">
       <div className="integration-card-head">
-        <div className="integration-mark is-placeholder" aria-hidden>
-          <HubSpotIcon size={20} />
-        </div>
+        <img className="integration-mark" src={hubspotIcon} alt="" width={40} height={40} />
         <div className="integration-card-copy">
           <strong>HubSpot</strong>
           <span>Track sent mail, and attach contacts, companies, and deals.</span>

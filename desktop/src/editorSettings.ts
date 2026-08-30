@@ -1,8 +1,6 @@
 export type HeadingTag = "p" | "h1" | "h2" | "h3" | "h4";
 
 export type EditorSettings = {
-  toolbarVisible: boolean;
-  toolbarCollapsed: boolean;
   showBold: boolean;
   showUnderline: boolean;
   showItalic: boolean;
@@ -23,8 +21,6 @@ const STORAGE_KEY = "z8l-editor-settings";
 const listeners = new Set<() => void>();
 
 const DEFAULTS: EditorSettings = {
-  toolbarVisible: true,
-  toolbarCollapsed: false,
   showBold: true,
   showUnderline: true,
   showItalic: true,
@@ -41,8 +37,6 @@ function loadSettings(): EditorSettings {
     if (!raw) return { ...DEFAULTS };
     const parsed = JSON.parse(raw) as Partial<EditorSettings>;
     return {
-      toolbarVisible: parsed.toolbarVisible ?? DEFAULTS.toolbarVisible,
-      toolbarCollapsed: parsed.toolbarCollapsed ?? DEFAULTS.toolbarCollapsed,
       showBold: parsed.showBold ?? DEFAULTS.showBold,
       showUnderline: parsed.showUnderline ?? DEFAULTS.showUnderline,
       showItalic: parsed.showItalic ?? DEFAULTS.showItalic,

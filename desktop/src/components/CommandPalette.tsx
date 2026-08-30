@@ -192,11 +192,12 @@ function paletteCommands(state: AppState): PaletteCommand[] {
   const settingsSections: { id: SettingsSection; title: string }[] = [
     { id: "general", title: "General" },
     { id: "accounts", title: "Accounts" },
-    { id: "theme", title: "Theme" },
+    { id: "theme", title: "Appearance" },
     { id: "shortcuts", title: "Shortcuts" },
     { id: "labels", title: "Labels" },
     { id: "signature", title: "Signature" },
     { id: "slash", title: "Slash commands" },
+    { id: "integrations", title: "Integrations" },
   ];
 
   return [
@@ -217,6 +218,15 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       icon: <Icon name="unread" size={15} />,
       pinned: true,
       run: () => actions().selectNav({ kind: "unread" }),
+    },
+    {
+      id: "nav-waiting",
+      title: "Waiting",
+      subtitle: "Threads waiting on a reply",
+      hint: hint("navWaiting"),
+      icon: <Icon name="sent" size={15} />,
+      pinned: true,
+      run: () => actions().selectNav({ kind: "waiting" }),
     },
     ...TABS.map((tab) => ({
       id: `nav-tab-${tab.id}`,

@@ -1,5 +1,4 @@
-import { Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import {
   PREVIEW_LENGTHS,
   UNREAD_ACCENTS,
@@ -10,16 +9,15 @@ import {
   removeMutedSender,
   removeTeamMember,
   requestDesktopNotifications,
-  sendTestNotification,
   setThreadMuted,
   useAppPrefs,
   type MessagePreviewLength,
   type UnreadAccent,
 } from "../appPrefs";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
-import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
-import { desktopAPI, type AppIconStyle } from "../desktopApi";
+import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
+import { desktopAPI } from "../desktopApi";
 import { initialsFrom } from "../person";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
@@ -27,33 +25,23 @@ import { domainOf, isValidEmail, normalizeEmail, workDomains } from "../teamAlig
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
-import lightIcon from "@app-icons/AppIconLight.png";
-import darkIcon from "@app-icons/AppIconDark.png";
-import clearIcon from "@app-icons/AppIconClear.png";
-
-const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
-  { id: "light", label: "Light", src: lightIcon },
-  { id: "dark", label: "Dark", src: darkIcon },
-  { id: "clear", label: "Clear", src: clearIcon },
-];
-
-const THEME_OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
-  { id: "system", label: "System", icon: Monitor },
-  { id: "light", label: "Light", icon: Sun },
-  { id: "dark", label: "Dark", icon: Moon },
-];
 
 export function SettingsGeneral({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
-  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
   const [muteDraft, setMuteDraft] = useState("");
   const [teamDraft, setTeamDraft] = useState("");
   const [teamStatus, setTeamStatus] = useState("");
-  const [notifyPermission, setNotifyPermission] = useState<NotificationPermission>(
-    typeof Notification === "undefined" ? "denied" : Notification.permission,
+  const [notifyPermission, setNotifyPermission] = useState<NotificationPermission>(() =>
+    desktopAPI()?.showNotification
+      ? "default"
+      : typeof Notification === "undefined"
+        ? "denied"
+        : Notification.permission,
   );
+  const [notifyError, setNotifyError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (desktopAPI()?.showNotification) return;
     if (typeof Notification !== "undefined") setNotifyPermission(Notification.permission);
   }, [prefs.desktopNotificationsEnabled]);
 
@@ -82,32 +70,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <div className="settings-body">
         <div className="settings-field">
           <div className="settings-field-label">
-            <strong>Appearance</strong>
-            <span>Match your system or pick a fixed theme. Window traffic lights live under Theme.</span>
-          </div>
-          <div className="theme-picker">
-            {THEME_OPTIONS.map((option) => {
-              const Icon = option.icon;
-              const active = theme === option.id;
-              return (
-                <button
-                  key={option.id}
-                  className={active ? "theme-option is-active" : "theme-option"}
-                  type="button"
-                  onClick={() => setTheme(option.id)}
-                >
-                  <Icon size={16} strokeWidth={1.75} aria-hidden />
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="settings-field">
-          <div className="settings-field-label">
             <strong>Notifications</strong>
-            <span>Your own sends are skipped. Use Send test notification to verify banners.</span>
+            <span>Your own sends are skipped. Send a test banner here. The first run should prompt for permission in System Settings.</span>
           </div>
           <ToggleRow
             label="Desktop notifications"
@@ -115,6 +79,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             onChange={async (on) => {
               patchAppPrefs({ desktopNotificationsEnabled: on });
               if (on) {
+                setNotifyError(null);
                 const permission = await requestDesktopNotifications();
                 setNotifyPermission(permission);
               }
@@ -129,13 +94,20 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             <button
               className="ghost-chip pref-action"
               type="button"
-              onClick={() => void sendTestNotification().then(setNotifyPermission)}
+              onClick={() => {
+                void sendTestNotification().then((result) => {
+                  setNotifyPermission(result.permission);
+                  setNotifyError(result.error ?? null);
+                });
+              }}
             >
               Send test notification
             </button>
           ) : null}
-          {prefs.desktopNotificationsEnabled && notifyPermission === "denied" ? (
-            <p className="pref-note">Notifications are blocked in the browser or system settings.</p>
+          {prefs.desktopNotificationsEnabled && (notifyError || notifyPermission === "denied") ? (
+            <p className="pref-note">
+              {notifyError ?? "Notifications are blocked. Allow z8l in System Settings → Notifications, then try again."}
+            </p>
           ) : null}
         </div>
 
@@ -267,7 +239,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             <strong>Thread layout</strong>
             <span>How consecutive messages from the same person sit in the chat.</span>
           </div>
-          <div className="theme-picker">
+          <div className="theme-picker pref-choice-grid">
             {THREAD_RUN_STYLES.map((option) => (
               <button
                 key={option.id}
@@ -292,9 +264,9 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Quotes and signatures</strong>
-            <span>Quoted history and detected signatures stay collapsed until you open them. Find in thread still expands a hit.</span>
+            <span>Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find in thread still expands a hit.</span>
           </div>
-          <div className="theme-picker">
+          <div className="theme-picker pref-choice-grid">
             {THREAD_QUOTE_STYLES.map((option) => (
               <button
                 key={option.id}
@@ -314,7 +286,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             <strong>Thread density</strong>
             <span>Padding between bubbles. Compact is the default for mail bursts.</span>
           </div>
-          <div className="theme-picker">
+          <div className="theme-picker pref-chip-row">
             {THREAD_DENSITIES.map((option) => (
               <button
                 key={option.id}
@@ -333,7 +305,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             <strong>Messages</strong>
             <span>Long messages collapse in the thread. Click a collapsed message to open the full thing.</span>
           </div>
-          <div className="theme-picker">
+          <div className="theme-picker pref-chip-row">
             {PREVIEW_LENGTHS.map((option) => (
               <button
                 key={option.id}
@@ -373,35 +345,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             on={prefs.inspectorOpen}
             onChange={(on) => patchAppPrefs({ inspectorOpen: on })}
           />
-        </div>
-
-        <AppIconPicker />
-
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Account</strong>
-            <span>Google sign-in is in Accounts. This is the mailbox currently in the sidebar.</span>
-          </div>
-          {state.account ? (
-            <ul className="pref-people">
-              <li>
-                <Avatar person={personFor(state, state.account.email)} size={28} />
-                <div>
-                  <strong>{state.account.displayName}</strong>
-                  <span>{state.account.email}</span>
-                </div>
-                <button
-                  className="text-btn"
-                  type="button"
-                  onClick={() => actions().openSettings("accounts")}
-                >
-                  Manage
-                </button>
-              </li>
-            </ul>
-          ) : (
-            <p className="pref-empty">No account signed in.</p>
-          )}
         </div>
 
         <div className="settings-field">
@@ -490,49 +433,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         </div>
       </div>
     </>
-  );
-}
-
-function AppIconPicker() {
-  const [appIcon, setAppIcon] = useState<AppIconStyle>("light");
-  const api = desktopAPI();
-
-  useEffect(() => {
-    void api?.appIcon?.().then((style) => {
-      if (style) setAppIcon(style);
-    });
-  }, [api]);
-
-  return (
-    <div className="settings-field">
-      <div className="settings-field-label">
-        <strong>App icon</strong>
-        <span>
-          Light, Dark, and Clear are rendered from the Icon Composer file. This only changes the Dock icon while z8l is
-          running.
-        </span>
-      </div>
-      <div className="app-icon-picker">
-        {APP_ICONS.map((option) => {
-          const active = appIcon === option.id;
-          return (
-            <button
-              key={option.id}
-              className={active ? "app-icon-option is-active" : "app-icon-option"}
-              type="button"
-              title={`Use the ${option.label.toLowerCase()} app icon in the Dock`}
-              onClick={() => {
-                setAppIcon(option.id);
-                void api?.setAppIcon?.(option.id);
-              }}
-            >
-              <img src={option.src} alt="" width={72} height={72} />
-              <span>{option.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
   );
 }
 

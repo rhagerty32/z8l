@@ -1,16 +1,55 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const APP_NAME = "z8l";
 const BUNDLE_ID = "app.z8l.desktop";
-const COPY_VERSION = "2";
+const COPY_VERSION = "5";
+const ICON_SIZES = [
+  [16, "icon_16x16.png"],
+  [32, "icon_16x16@2x.png"],
+  [32, "icon_32x32.png"],
+  [64, "icon_32x32@2x.png"],
+  [128, "icon_128x128.png"],
+  [256, "icon_128x128@2x.png"],
+  [256, "icon_256x256.png"],
+  [512, "icon_256x256@2x.png"],
+  [512, "icon_512x512.png"],
+  [1024, "icon_512x512@2x.png"],
+];
 
 function run(command, args) {
   const result = spawnSync(command, args, { encoding: "utf8" });
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout || "").trim();
     throw new Error(`${command} failed${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+function productIconPng(desktopRoot) {
+  return path.join(desktopRoot, "..", "Resources", "AppIcons", "AppIconLight.png");
+}
+
+function installAppIcns(destApp, desktopRoot) {
+  const png = productIconPng(desktopRoot);
+  if (!fs.existsSync(png)) {
+    throw new Error(`missing ${png}`);
+  }
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-icon-"));
+  try {
+    const iconset = path.join(work, "z8l.iconset");
+    fs.mkdirSync(iconset);
+    for (const [px, name] of ICON_SIZES) {
+      run("sips", ["-z", String(px), String(px), png, "--out", path.join(iconset, name)]);
+    }
+    const icns = path.join(work, "z8l.icns");
+    run("iconutil", ["-c", "icns", iconset, "-o", icns]);
+    const resources = path.join(destApp, "Contents/Resources");
+    fs.copyFileSync(icns, path.join(resources, "z8l.icns"));
+    fs.copyFileSync(icns, path.join(resources, "electron.icns"));
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
@@ -23,7 +62,9 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
   const dest = path.join(desktopRoot, ".cache", `${APP_NAME}.app`);
   const stampPath = path.join(desktopRoot, ".cache", "electron-app.stamp");
   const plistSrc = path.join(electronApp, "Contents/Info.plist");
-  const stamp = `${COPY_VERSION}\n${electronApp}\n${fs.statSync(plistSrc).mtimeMs}`;
+  const iconPng = productIconPng(desktopRoot);
+  const iconStamp = fs.existsSync(iconPng) ? fs.statSync(iconPng).mtimeMs : 0;
+  const stamp = `${COPY_VERSION}\n${electronApp}\n${fs.statSync(plistSrc).mtimeMs}\n${iconStamp}`;
   const binary = path.join(dest, "Contents/MacOS/Electron");
 
   if (fs.existsSync(binary) && fs.existsSync(stampPath) && fs.readFileSync(stampPath, "utf8") === stamp) {
@@ -38,7 +79,30 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
   run("plutil", ["-replace", "CFBundleName", "-string", APP_NAME, plist]);
   run("plutil", ["-replace", "CFBundleDisplayName", "-string", APP_NAME, plist]);
   run("plutil", ["-replace", "CFBundleIdentifier", "-string", BUNDLE_ID, plist]);
-  spawnSync("codesign", ["--force", "--sign", "-", dest], { encoding: "utf8" });
+  try {
+    run("plutil", ["-replace", "NSUserNotificationAlertStyle", "-string", "banner", plist]);
+  } catch {
+    run("plutil", ["-insert", "NSUserNotificationAlertStyle", "-string", "banner", plist]);
+  }
+  try {
+    installAppIcns(dest, desktopRoot);
+    run("plutil", ["-replace", "CFBundleIconFile", "-string", "z8l.icns", plist]);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.warn(`[z8l] could not install app icon into the Electron bundle: ${detail}`);
+  }
+  // UNUserNotificationCenter refuses linker-signed / unsigned binaries. Ad-hoc
+  // (`-`) is enough for local .cache/z8l.app; a Developer ID is not required.
+  const signed = spawnSync("codesign", ["--force", "--sign", "-", "--timestamp=none", dest], {
+    encoding: "utf8",
+  });
+  if (signed.status !== 0) {
+    console.warn(`[z8l] codesign failed: ${(signed.stderr || signed.stdout || "").trim()}`);
+  } else {
+    const verify = spawnSync("codesign", ["-dv", dest], { encoding: "utf8" });
+    const info = (verify.stderr || verify.stdout || "").trim().split("\n")[0];
+    console.log(`[z8l] signed ${dest}${info ? ` (${info})` : ""}`);
+  }
 
   fs.writeFileSync(stampPath, stamp);
   return binary;

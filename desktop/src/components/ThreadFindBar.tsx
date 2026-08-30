@@ -31,7 +31,7 @@ export function ThreadFindBar({
   const countLabel = !trimmed ? "" : total === 0 ? "No results" : `${currentIndex + 1} of ${total}`;
 
   return (
-    <div className="thread-find">
+    <div className="thread-find-bar">
       <Icon name="search" size={14} />
       <input
         ref={input}

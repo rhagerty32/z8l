@@ -25,6 +25,7 @@ export type Person = {
   phone?: string;
   website?: string;
   address?: string;
+  signatureText?: string;
   /** User set this name in z8l; Gmail sync must not replace it. */
   nameLocked?: boolean;
 };
@@ -56,6 +57,8 @@ export type Message = {
   recipientEmails: string[];
   attachments: Attachment[];
   gmailMessageID?: string;
+  /** RFC 5322 Message-ID, used to match the same thread across mailboxes. */
+  rfcMessageID?: string;
   quotedBody?: string;
   signatureBody?: string;
   isPartial?: boolean;
@@ -81,6 +84,7 @@ export type Conversation = {
 
 export type Nav =
   | { kind: "unread" }
+  | { kind: "waiting" }
   | { kind: "tab"; tab: InboxTab }
   | { kind: "mailbox"; mailbox: Mailbox }
   | { kind: "label"; id: string };

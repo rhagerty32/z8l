@@ -1,8 +1,8 @@
 import type { Message } from "./types";
 import type { TimelineItem } from "./timeline";
 
-export type ThreadRunStyle = "overlap" | "spine" | "envelope" | "digest";
-export type ThreadQuoteStyle = "toggle" | "peek" | "chips";
+export type ThreadRunStyle = "spine" | "envelope" | "digest";
+export type ThreadQuoteStyle = "peek" | "chips" | "none";
 export type ThreadDensity = "comfortable" | "compact";
 export type RunRole = "solo" | "first" | "middle" | "last";
 
@@ -10,13 +10,12 @@ export const THREAD_RUN_STYLES: { id: ThreadRunStyle; title: string; detail: str
   { id: "spine", title: "Spine", detail: "Time on every message, a rail for follow-ups." },
   { id: "envelope", title: "Envelope", detail: "One well with dividers between sends." },
   { id: "digest", title: "Digest", detail: "Collapse same-sender bursts to a header." },
-  { id: "overlap", title: "Overlap", detail: "Old look: stacked bubbles, no times." },
 ];
 
 export const THREAD_QUOTE_STYLES: { id: ThreadQuoteStyle; title: string; detail: string }[] = [
   { id: "chips", title: "Chips", detail: "Quoted and signature as pills." },
   { id: "peek", title: "Peek", detail: "First quoted line plus a count." },
-  { id: "toggle", title: "Link", detail: "Show quoted text / Hide quoted text." },
+  { id: "none", title: "None", detail: "Hidden in the bubble. Click avatar or name for their card." },
 ];
 
 export const THREAD_DENSITIES: { id: ThreadDensity; title: string }[] = [
@@ -55,6 +54,17 @@ export function digestContaining(messageID: string, items: PresentedItem[]): Sen
     if (item.messages.some((message) => message.id === messageID)) return item;
   }
   return null;
+}
+
+export function latestSenderSignature(messages: Message[], email: string): string {
+  const key = email.trim().toLowerCase();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.from.toLowerCase() !== key) continue;
+    const { signature } = splitSignature(message.body, message.signatureBody);
+    if (signature) return signature;
+  }
+  return "";
 }
 
 export function quoteMeta(quoted: string): { lines: number; peek: string } {

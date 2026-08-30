@@ -2,6 +2,8 @@ type LinePoint = { node: Node; offset: number };
 
 const BLOCK_TAGS = new Set(["P", "DIV", "BLOCKQUOTE", "PRE", "LI", "H1", "H2", "H3", "H4", "H5", "H6"]);
 
+type WrapStyle = "bold" | "italic" | "code" | "strike";
+
 function isBlockElement(node: Node): node is HTMLElement {
   return node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName);
 }
@@ -13,6 +15,15 @@ function closestBlock(node: Node, root: HTMLElement): HTMLElement {
     current = current.parentNode;
   }
   return root;
+}
+
+function inPreOrCode(node: Node, root: HTMLElement): boolean {
+  let el: HTMLElement | null = node instanceof HTMLElement ? node : node.parentElement;
+  while (el && el !== root) {
+    if (el.tagName === "PRE" || el.tagName === "CODE") return true;
+    el = el.parentElement;
+  }
+  return false;
 }
 
 function collapsedCaret(root: HTMLElement): Range | null {
@@ -166,7 +177,18 @@ function placeCaretAfter(node: Node) {
   selection.addRange(range);
 }
 
-function applyWrap(style: "bold" | "italic" | "code", text: string): HTMLElement {
+function placeCaretInside(el: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection) return;
+  if (!el.firstChild) el.appendChild(document.createElement("br"));
+  const range = document.createRange();
+  range.setStart(el, 0);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function applyWrap(style: WrapStyle, text: string): HTMLElement {
   if (style === "code") {
     const el = document.createElement("code");
     el.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
@@ -174,7 +196,8 @@ function applyWrap(style: "bold" | "italic" | "code", text: string): HTMLElement
     el.textContent = text;
     return el;
   }
-  const el = document.createElement(style === "bold" ? "b" : "i");
+  const tag = style === "bold" ? "b" : style === "italic" ? "i" : "s";
+  const el = document.createElement(tag);
   el.textContent = text;
   return el;
 }
@@ -183,14 +206,20 @@ function closeMarker(
   lineRange: Range,
   prefix: string,
   marker: string,
-  style: "bold" | "italic" | "code",
+  style: WrapStyle,
   extra = 0,
 ): boolean {
   const searchEnd = prefix.length;
   const search = prefix;
   const open = lastIndexOf(search, marker);
   if (open < 0) return false;
-  if (style === "italic" && open > 0 && search[open - 1] === "*") return false;
+  if ((style === "italic" || style === "bold") && (marker === "*" || marker === "_")) {
+    if (open > 0 && search[open - 1] === marker) return false;
+  }
+  if (marker === "_") {
+    const previous = open > 0 ? search[open - 1] ?? "" : "";
+    if (previous && /[\p{L}\p{N}]/u.test(previous)) return false;
+  }
   const innerStart = open + marker.length;
   const inner = search.slice(innerStart, searchEnd);
   if (!inner) return false;
@@ -216,14 +245,71 @@ function lastIndexOf(haystack: string, needle: string): number {
   return found;
 }
 
-function applyBlockTag(tag: string) {
-  document.execCommand("formatBlock", false, tag);
+function renameOrWrapBlock(root: HTMLElement, tag: string) {
+  const caret = collapsedCaret(root);
+  if (!caret) {
+    const el = document.createElement(tag);
+    el.appendChild(document.createElement("br"));
+    root.appendChild(el);
+    placeCaretInside(el);
+    return;
+  }
+  const block = closestBlock(caret.startContainer, root);
+
+  if (block !== root) {
+    if (block.tagName.toLowerCase() === tag) {
+      placeCaretInside(block);
+      return;
+    }
+    const next = document.createElement(tag);
+    while (block.firstChild) next.appendChild(block.firstChild);
+    if (!next.firstChild) next.appendChild(document.createElement("br"));
+    block.replaceWith(next);
+    placeCaretInside(next);
+    return;
+  }
+
+  const el = document.createElement(tag);
+  el.appendChild(document.createElement("br"));
+  caret.insertNode(el);
+  placeCaretInside(el);
+}
+
+function visiblePrefix(raw: string): string {
+  return raw.replace(/[\u200B\uFEFF]/g, "");
+}
+
+function listInsert(prefix: string): string | null {
+  if (prefix === "-" || prefix === "*" || prefix === "+") return "• ";
+  return null;
+}
+
+function insertTextAtCaret(text: string) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  placeCaretAfter(node);
 }
 
 function convertLinePrefix(root: HTMLElement, inserting: " " | "\n"): boolean {
+  const caret = collapsedCaret(root);
+  if (!caret || inPreOrCode(caret.startContainer, root)) return false;
   const lineRange = lineRangeToCaret(root);
   if (!lineRange) return false;
-  const prefix = lineRange.toString();
+  const prefix = visiblePrefix(lineRange.toString());
+
+  if (inserting === " ") {
+    const list = listInsert(prefix);
+    if (list) {
+      lineRange.deleteContents();
+      insertTextAtCaret(list);
+      return true;
+    }
+  }
+
   let tag: string | null = null;
   if (inserting === " ") {
     if (prefix === "#") tag = "h1";
@@ -235,29 +321,64 @@ function convertLinePrefix(root: HTMLElement, inserting: " " | "\n"): boolean {
   }
   if (!tag) return false;
   lineRange.deleteContents();
-  const selection = window.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(lineRange);
-  applyBlockTag(tag);
+  try {
+    lineRange.collapse(true);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(lineRange);
+  } catch {
+    /* deleted node may invalidate the range; wrap uses current caret */
+  }
+  renameOrWrapBlock(root, tag);
   if (inserting === "\n") document.execCommand("insertLineBreak");
   return true;
 }
 
-function closeEmphasis(lineRange: Range, prefix: string): boolean {
-  if (prefix.endsWith("*")) {
-    if (closeMarker(lineRange, prefix.slice(0, -1), "**", "bold", 1)) return true;
+function closeEmphasis(lineRange: Range, prefix: string, marker: "*" | "_"): boolean {
+  const pair = marker + marker;
+  const style: WrapStyle = "bold";
+  if (prefix.endsWith(marker)) {
+    if (closeMarker(lineRange, prefix.slice(0, -1), pair, style, 1)) return true;
   }
-  return closeMarker(lineRange, prefix, "*", "italic");
+  return closeMarker(lineRange, prefix, marker, "italic");
+}
+
+function closeStrike(lineRange: Range, prefix: string): boolean {
+  if (prefix.endsWith("~")) {
+    return closeMarker(lineRange, prefix.slice(0, -1), "~~", "strike", 1);
+  }
+  return false;
+}
+
+/** Character about to be inserted that can close or convert markdown. */
+export function markdownCharFromBeforeInput(event: InputEvent): string | null {
+  const { inputType, data } = event;
+  if (inputType === "insertParagraph" || inputType === "insertLineBreak") return "\n";
+  if (inputType !== "insertText" || data == null) return null;
+  if (data === " " || data === "\n" || data === "*" || data === "`" || data === "_" || data === "~") {
+    return data;
+  }
+  return null;
+}
+
+export function markdownCharFromKey(key: string, modifiers: { meta?: boolean; ctrl?: boolean; alt?: boolean }): string | null {
+  if (modifiers.meta || modifiers.ctrl || modifiers.alt) return null;
+  if (key === " ") return " ";
+  if (key === "Enter") return "\n";
+  if (key === "*" || key === "`" || key === "_" || key === "~") return key;
+  return null;
 }
 
 /**
  * Convert Swift-style markdown triggers as the closing character is typed.
- * `replacement` is the character about to be inserted (` `, `\n`, `*`, or `` ` ``).
+ * `replacement` is the character about to be inserted (` `, `\n`, `*`, `_`, `~`, or `` ` ``).
  */
 export function tryMarkdownTyping(root: HTMLElement, replacement: string): boolean {
   if (replacement === " " || replacement === "\n") {
     return convertLinePrefix(root, replacement);
   }
+  const caret = collapsedCaret(root);
+  if (!caret || inPreOrCode(caret.startContainer, root)) return false;
   const lineRange = lineRangeToCaret(root);
   if (!lineRange) return false;
   const prefix = lineRange.toString();
@@ -265,7 +386,13 @@ export function tryMarkdownTyping(root: HTMLElement, replacement: string): boole
     return closeMarker(lineRange, prefix, "`", "code");
   }
   if (replacement === "*") {
-    return closeEmphasis(lineRange, prefix);
+    return closeEmphasis(lineRange, prefix, "*");
+  }
+  if (replacement === "_") {
+    return closeEmphasis(lineRange, prefix, "_");
+  }
+  if (replacement === "~") {
+    return closeStrike(lineRange, prefix);
   }
   return false;
 }

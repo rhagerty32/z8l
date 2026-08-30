@@ -8,6 +8,9 @@ import "./theme";
 import "./chrome";
 import "./appPrefs";
 import "./index.css";
+import { initScrollFade } from "./scrollFade";
+
+initScrollFade();
 
 void boot();
 

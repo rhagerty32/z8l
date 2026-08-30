@@ -22,6 +22,8 @@ export const maya: Person = {
   email: "maya@northline.co",
   initials: "MC",
   color: "blue",
+  title: "Director, Ops",
+  company: "Northline",
 };
 
 export const jordan: Person = {
@@ -110,7 +112,17 @@ function msg(
   attachments: Attachment[] = [],
   extra: Partial<Message> = {},
 ): Message {
-  return { id, conversationID, from, sentAt, body, recipientEmails, attachments, ...extra };
+  return {
+    id,
+    conversationID,
+    from,
+    sentAt,
+    body,
+    recipientEmails,
+    attachments,
+    rfcMessageID: extra.rfcMessageID ?? `${id}@z8l.sample`,
+    ...extra,
+  };
 }
 
 export function seedPersonal(): { conversations: Conversation[]; messages: Record<string, Message[]> } {

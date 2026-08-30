@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
+import { applyingProfile, parseProfile } from "./personProfile.js";
 import type { GmailPayload, GmailThread } from "./gmailApi.js";
 import type {
   Attachment,
@@ -136,6 +137,12 @@ function headerMap(payload?: GmailPayload): Record<string, string> {
     map[header.name.toLowerCase()] = header.value;
   }
   return map;
+}
+
+export function normalizeRfcMessageID(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const id = raw.trim().replace(/^<|>$/g, "").trim();
+  return id || undefined;
 }
 
 function decodeParts(payload?: GmailPayload): { plain?: string; html?: string } {
@@ -435,6 +442,7 @@ function mapThread(
         recipientEmails: recipients,
         attachments: [],
         gmailMessageID: gmail.id,
+        rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
         isPartial: true,
       });
       continue;
@@ -452,11 +460,21 @@ function mapThread(
       recipientEmails: recipients,
       attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, rewritten.inlined),
       gmailMessageID: gmail.id,
+      rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
       quotedBody: clipped.quoted,
       signatureBody: clipped.signatureBody,
       isPartial: false,
       htmlBody: rewritten.html || clipped.htmlBody,
     });
+    if (clipped.signatureBody) {
+      const person = people.get(fromEmail);
+      if (person) {
+        people.set(
+          fromEmail,
+          applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody),
+        );
+      }
+    }
   }
 
   const last = mapped.at(-1);

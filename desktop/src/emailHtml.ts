@@ -95,6 +95,7 @@ export function emailHtmlForBubble(html: string): string {
   copySafe(doc.body, out);
   pruneEmpty(out);
   collapseBlankRuns(out);
+  trimTrailingBlanks(out);
   return out.innerHTML.trim();
 }
 
@@ -234,6 +235,40 @@ function collapseBlankRuns(root: Element) {
       continue;
     }
     blank = 0;
+  }
+}
+
+/** Drop signature spacers and contenteditable leftover `<br>`s at the end of a bubble. */
+function trimTrailingBlanks(root: Element) {
+  stripTrailingBreaks(root);
+}
+
+function stripTrailingBreaks(el: Element) {
+  if (el.tagName === "PRE") return;
+  while (el.lastChild) {
+    const last = el.lastChild;
+    if (last.nodeType === Node.TEXT_NODE) {
+      const text = last.textContent ?? "";
+      const trimmed = text.replace(/[\s\u00a0]+$/g, "");
+      if (!trimmed) {
+        el.removeChild(last);
+        continue;
+      }
+      if (trimmed !== text) last.textContent = trimmed;
+      break;
+    }
+    if (last instanceof HTMLBRElement) {
+      el.removeChild(last);
+      continue;
+    }
+    if (last instanceof HTMLElement) {
+      stripTrailingBreaks(last);
+      if (isBlankNode(last)) {
+        el.removeChild(last);
+        continue;
+      }
+    }
+    break;
   }
 }
 

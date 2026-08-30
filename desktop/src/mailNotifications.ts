@@ -1,0 +1,208 @@
+import { desktopAPI, type NotificationShowResult } from "./desktopApi";
+import {
+  conversationTitle,
+  initialsFrom,
+  personSwatch,
+} from "./format";
+import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
+import type { Conversation, Message, Person } from "./types";
+
+const MAX_BANNERS = 8;
+
+let primed = false;
+const knownIDs = new Set<string>();
+
+function messageIdentity(message: Message): string {
+  return message.gmailMessageID || message.id;
+}
+
+function collectIdentities(messages: Record<string, Message[]>): Set<string> {
+  const ids = new Set<string>();
+  for (const list of Object.values(messages)) {
+    for (const message of list) ids.add(messageIdentity(message));
+  }
+  return ids;
+}
+
+function personFor(email: string, people: Record<string, Person>): Person {
+  const key = email.toLowerCase();
+  const existing = people[key] ?? people[email];
+  if (existing) return existing;
+  const local = key.split("@")[0] ?? key;
+  return {
+    name: email,
+    email: key,
+    initials: initialsFrom(local),
+    color: "gray",
+  };
+}
+
+function previewFor(message: Message): string {
+  let text = message.body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (!text && message.quotedBody) {
+    text = message.quotedBody.replace(/\s+/g, " ").trim();
+  }
+  if (!text && message.attachments[0]) return message.attachments[0].filename;
+  if (text.length > 180) return `${text.slice(0, 179)}…`;
+  return text;
+}
+
+export function personAvatarDataURL(person: Person, size = 128): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return undefined;
+  const swatch = personSwatch(person.color);
+  ctx.fillStyle = swatch.fill;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = swatch.on;
+  ctx.font = `600 ${Math.round(size * 0.36)}px system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(person.initials.slice(0, 2), size / 2, size / 2 + size * 0.02);
+  try {
+    return canvas.toDataURL("image/png");
+  } catch {
+    return undefined;
+  }
+}
+
+export function resetMailNotifications() {
+  primed = false;
+  knownIDs.clear();
+}
+
+export function ingestMailSnapshot(input: {
+  dataMode: string;
+  accountEmail: string | null;
+  people: Record<string, Person>;
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+}) {
+  if (input.dataMode !== "real") {
+    resetMailNotifications();
+    return;
+  }
+  const nextKnown = collectIdentities(input.messages);
+  if (!primed) {
+    primed = true;
+    for (const id of nextKnown) knownIDs.add(id);
+    return;
+  }
+  if (getAppPrefs().desktopNotificationsEnabled) {
+    void notifyNewMail(input, nextKnown);
+  }
+  knownIDs.clear();
+  for (const id of nextKnown) knownIDs.add(id);
+}
+
+async function notifyNewMail(
+  input: {
+    accountEmail: string | null;
+    people: Record<string, Person>;
+    conversations: Conversation[];
+    messages: Record<string, Message[]>;
+  },
+  nextKnown: Set<string>,
+) {
+  const permission = await requestDesktopNotifications();
+  if (permission !== "granted") return;
+  const self = input.accountEmail?.toLowerCase() ?? "";
+  const selfEmails = new Set(self ? [self] : []);
+  let posted = 0;
+  for (const conversation of input.conversations) {
+    if (posted >= MAX_BANNERS) break;
+    if (conversation.mailbox === "drafts" || conversation.mailbox === "trash" || conversation.mailbox === "spam") {
+      continue;
+    }
+    if (isThreadMuted(conversation.id)) continue;
+    const messages = input.messages[conversation.id] ?? [];
+    const fresh = messages.filter((message) => {
+      const id = messageIdentity(message);
+      return (
+        nextKnown.has(id) &&
+        !knownIDs.has(id) &&
+        message.from.toLowerCase() !== self &&
+        !isSenderMuted(message.from)
+      );
+    });
+    const latest = fresh.reduce<Message | null>((best, message) => {
+      if (!best) return message;
+      return message.sentAt > best.sentAt ? message : best;
+    }, null);
+    if (!latest) continue;
+    const sender = personFor(latest.from, input.people);
+    const extra = fresh.length - 1;
+    let body = previewFor(latest);
+    if (extra === 1) body = `${body}\n+1 more message`;
+    else if (extra > 1) body = `${body}\n+${extra} more messages`;
+    await showNativeNotification({
+      title: sender.name,
+      subtitle: conversationTitle(conversation, input.people, selfEmails),
+      body,
+      iconDataURL: personAvatarDataURL(sender),
+      conversationID: conversation.id,
+    });
+    posted += 1;
+  }
+}
+
+export async function showNativeNotification(payload: {
+  title: string;
+  subtitle?: string;
+  body: string;
+  iconDataURL?: string;
+  conversationID?: string;
+}): Promise<NotificationShowResult> {
+  const api = desktopAPI();
+  if (api?.showNotification) {
+    try {
+      const result = await api.showNotification(payload);
+      if (result && typeof result === "object" && "ok" in result) return result;
+      return { ok: true };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return { ok: false, reason: "failed", detail };
+    }
+  }
+  const permission = await requestDesktopNotifications();
+  if (permission !== "granted") {
+    return {
+      ok: false,
+      reason: "denied",
+      detail:
+        permission === "denied"
+          ? "Notifications are blocked in this browser. Allow them in site settings, then try again."
+          : "Notification permission was not granted.",
+    };
+  }
+  try {
+    new Notification(payload.title, { body: payload.body, icon: payload.iconDataURL });
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      reason: "failed",
+      detail: "The browser could not display a notification.",
+    };
+  }
+}
+
+export async function sendTestNotification(): Promise<{
+  permission: NotificationPermission;
+  error?: string;
+}> {
+  const result = await showNativeNotification({
+    title: "z8l",
+    body: "Notifications are working.",
+  });
+  if (result.ok) return { permission: "granted" };
+  return {
+    permission: "denied",
+    error: result.detail ?? "Could not show a test notification.",
+  };
+}

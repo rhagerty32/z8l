@@ -1,17 +1,23 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useAppPrefs, type AppPrefs } from "../appPrefs";
 import { messageTime } from "../format";
 import { Icon } from "../icons";
+import { applyingProfile, parseProfile } from "../personProfile";
 import { digestMinCount, quoteMeta, type RunRole, type ThreadQuoteStyle } from "../threadDisplay";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
+import { PersonProfilePopover } from "./PersonProfilePopover";
 
-const MAYA: Person = {
-  name: "Maya Chen",
-  email: "maya@northline.co",
-  initials: "MC",
-  color: "blue",
-};
+const MAYA: Person = applyingProfile(
+  {
+    name: "Maya Chen",
+    email: "maya@northline.co",
+    initials: "MC",
+    color: "blue",
+  },
+  parseProfile("Maya Chen\nDirector, Ops\nmaya@northline.co", "Maya Chen", "maya@northline.co"),
+  "Maya Chen\nDirector, Ops\nmaya@northline.co",
+);
 
 const YOU: Person = {
   name: "You",
@@ -110,6 +116,7 @@ function ThreadPreviewStage({ prefs }: { prefs: AppPrefs }) {
         className="thread-settings-preview-thread"
         data-thread-run={runStyle}
         data-thread-density={prefs.threadDensity}
+        data-thread-quote={prefs.threadQuoteStyle}
         data-msg-preview={prefs.messagePreviewLength}
       >
         <div className="date-sep">Today</div>
@@ -141,7 +148,7 @@ function ThreadPreviewStage({ prefs }: { prefs: AppPrefs }) {
               <PreviewBubble
                 key={msg.id}
                 msg={msg}
-                grouped={index > 0}
+                grouped={Boolean(digest && digestOpen) || index > 0}
                 runRole={runRole(index, MAYA_RUN.length)}
                 runStyle={runStyle === "digest" ? "spine" : runStyle}
                 quoteStyle={prefs.threadQuoteStyle}
@@ -189,12 +196,22 @@ function PreviewBubble({
   previewLength: AppPrefs["messagePreviewLength"];
 }) {
   const [quoteOpen, setQuoteOpen] = useState(false);
-  const [sigOpen, setSigOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [showingProfile, setShowingProfile] = useState(false);
+  const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  const avatarRef = useRef<HTMLDivElement>(null);
   const showName = !grouped;
-  const showTime = runStyle !== "overlap" || !grouped;
-  const showRail = runStyle === "spine" && grouped;
+  const showTime = true;
+  const showRail = runStyle === "spine" && (grouped || runRole === "first");
+  const showAvatar = !grouped;
+  const person = msg.from;
   const clamped = Boolean(msg.long) && previewLength !== "unlimited" && !expanded;
+  const openProfile = () => {
+    const rect = avatarRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setProfileAnchor(rect);
+    setShowingProfile(true);
+  };
 
   return (
     <div
@@ -209,14 +226,33 @@ function PreviewBubble({
         .filter(Boolean)
         .join(" ")}
     >
-      <div className="bubble-avatar">
+      <div className="bubble-avatar" ref={avatarRef}>
+        {showAvatar ? (
+          <Avatar
+            person={person}
+            size={compact ? 22 : 28}
+            onClick={openProfile}
+            title={msg.outgoing ? "You" : `Profile · ${person.name}`}
+          />
+        ) : null}
         {showRail ? <div className="bubble-spine" aria-hidden="true" /> : null}
-        {grouped ? null : <Avatar person={msg.from} size={compact ? 22 : 28} />}
+        {showingProfile && profileAnchor ? (
+          <PersonProfilePopover
+            person={person}
+            isSelf={msg.outgoing}
+            anchor={profileAnchor}
+            onClose={() => setShowingProfile(false)}
+          />
+        ) : null}
       </div>
       <div className="bubble-col">
         {showName || showTime ? (
           <div className="bubble-meta">
-            {showName ? <strong>{msg.from.name}</strong> : null}
+            {showName ? (
+              <strong className="bubble-name" onClick={openProfile}>
+                {person.name}
+              </strong>
+            ) : null}
             {showTime ? <time>{messageTime(msg.time)}</time> : null}
           </div>
         ) : null}
@@ -238,16 +274,14 @@ function PreviewBubble({
             <p style={{ whiteSpace: "pre-wrap" }}>{msg.body}</p>
           </div>
           {clamped ? <div className="bubble-clamp-fade" /> : null}
-          <PreviewQuote
-            quoted={msg.quoted ?? ""}
-            signature={msg.signature ?? ""}
-            senderName={msg.from.name}
-            style={quoteStyle}
-            quoteOpen={quoteOpen}
-            sigOpen={sigOpen}
-            onQuote={() => setQuoteOpen((open) => !open)}
-            onSig={() => setSigOpen((open) => !open)}
-          />
+          {quoteStyle === "none" ? null : (
+            <PreviewQuote
+              quoted={msg.quoted ?? ""}
+              style={quoteStyle}
+              quoteOpen={quoteOpen}
+              onQuote={() => setQuoteOpen((open) => !open)}
+            />
+          )}
         </div>
       </div>
     </div>
@@ -256,43 +290,27 @@ function PreviewBubble({
 
 function PreviewQuote({
   quoted,
-  signature,
-  senderName,
   style,
   quoteOpen,
-  sigOpen,
   onQuote,
-  onSig,
 }: {
   quoted: string;
-  signature: string;
-  senderName: string;
   style: ThreadQuoteStyle;
   quoteOpen: boolean;
-  sigOpen: boolean;
   onQuote: () => void;
-  onSig: () => void;
 }) {
   const meta = quoteMeta(quoted);
-  if (!quoted && !signature) return null;
+  if (!quoted) return null;
 
   if (style === "chips") {
     return (
       <div className="quote-block" onClick={(e) => e.stopPropagation()}>
         <div className="quote-chips">
-          {quoted ? (
-            <button type="button" className={quoteOpen ? "quote-chip is-on" : "quote-chip"} onClick={onQuote}>
-              {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
-            </button>
-          ) : null}
-          {signature ? (
-            <button type="button" className={sigOpen ? "quote-chip is-on" : "quote-chip"} onClick={onSig}>
-              {sigOpen ? "Signature" : `Signature · ${senderName}`}
-            </button>
-          ) : null}
+          <button type="button" className={quoteOpen ? "quote-chip is-on" : "quote-chip"} onClick={onQuote}>
+            {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
+          </button>
         </div>
-        {quoteOpen && quoted ? <p className="bubble-quote">{quoted}</p> : null}
-        {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+        {quoteOpen ? <p className="bubble-quote">{quoted}</p> : null}
       </div>
     );
   }
@@ -300,39 +318,22 @@ function PreviewQuote({
   if (style === "peek") {
     return (
       <div className="quote-block" onClick={(e) => e.stopPropagation()}>
-        {quoted ? (
-          <button type="button" className="quote-toggle" onClick={onQuote}>
-            <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-            {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
-          </button>
-        ) : null}
-        {quoteOpen && quoted ? <p className="bubble-quote">{quoted}</p> : null}
-        {signature ? (
-          <button type="button" className="quote-toggle" onClick={onSig}>
-            <Icon name={sigOpen ? "chevronDown" : "chevronRight"} size={12} />
-            {sigOpen ? "Hide signature" : `Signature · ${senderName}`}
-          </button>
-        ) : null}
-        {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+        <button type="button" className="quote-toggle" onClick={onQuote}>
+          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
+          {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
+        </button>
+        {quoteOpen ? <p className="bubble-quote">{quoted}</p> : null}
       </div>
     );
   }
 
   return (
     <div className="quote-block" onClick={(e) => e.stopPropagation()}>
-      {quoted ? (
-        <button type="button" className="quote-toggle" onClick={onQuote}>
-          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-          {quoteOpen ? "Hide quoted text" : "Show quoted text"}
-        </button>
-      ) : null}
-      {quoteOpen && quoted ? <p className="bubble-quote">{quoted}</p> : null}
-      {signature && !sigOpen ? (
-        <button type="button" className="quote-toggle" onClick={onSig}>
-          Show signature
-        </button>
-      ) : null}
-      {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+      <button type="button" className="quote-toggle" onClick={onQuote}>
+        <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
+        {quoteOpen ? "Hide quoted text" : "Show quoted text"}
+      </button>
+      {quoteOpen ? <p className="bubble-quote">{quoted}</p> : null}
     </div>
   );
 }

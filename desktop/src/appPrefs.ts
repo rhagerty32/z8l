@@ -138,6 +138,32 @@ function readString<T extends string>(key: string, allowed: readonly T[], fallba
   return fallback;
 }
 
+function readRunStyle(): ThreadRunStyle {
+  try {
+    if (localStorage.getItem(PREF_KEYS.threadRunStyle) === "overlap") return "spine";
+  } catch {
+    /* ignore */
+  }
+  return readString(
+    PREF_KEYS.threadRunStyle,
+    THREAD_RUN_STYLES.map((item) => item.id),
+    DEFAULTS.threadRunStyle,
+  );
+}
+
+function readQuoteStyle(): ThreadQuoteStyle {
+  try {
+    if (localStorage.getItem(PREF_KEYS.threadQuoteStyle) === "toggle") return "peek";
+  } catch {
+    /* ignore */
+  }
+  return readString(
+    PREF_KEYS.threadQuoteStyle,
+    THREAD_QUOTE_STYLES.map((item) => item.id),
+    DEFAULTS.threadQuoteStyle,
+  );
+}
+
 function readJSON<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -178,16 +204,8 @@ function loadPrefs(): AppPrefs {
     ),
     legacySentMailbox: readBool(PREF_KEYS.legacySentMailbox, DEFAULTS.legacySentMailbox),
     teamEmails: Array.isArray(teamEmails) ? teamEmails.map(normalizeEmail) : [],
-    threadRunStyle: readString(
-      PREF_KEYS.threadRunStyle,
-      THREAD_RUN_STYLES.map((item) => item.id),
-      DEFAULTS.threadRunStyle,
-    ),
-    threadQuoteStyle: readString(
-      PREF_KEYS.threadQuoteStyle,
-      THREAD_QUOTE_STYLES.map((item) => item.id),
-      DEFAULTS.threadQuoteStyle,
-    ),
+    threadRunStyle: readRunStyle(),
+    threadQuoteStyle: readQuoteStyle(),
     threadDensity: readString(
       PREF_KEYS.threadDensity,
       THREAD_DENSITIES.map((item) => item.id),
@@ -367,22 +385,19 @@ export function removeTeamMember(email: string) {
 }
 
 export async function requestDesktopNotifications(): Promise<NotificationPermission> {
+  const api = desktopAPI();
+  if (api?.showNotification) {
+    if (api.notificationAccess) {
+      const access = await api.notificationAccess();
+      if (!access.supported) return "denied";
+    }
+    return "granted";
+  }
   if (typeof Notification === "undefined") return "denied";
   if (Notification.permission === "granted" || Notification.permission === "denied") {
     return Notification.permission;
   }
   return Notification.requestPermission();
-}
-
-export async function sendTestNotification() {
-  const permission = await requestDesktopNotifications();
-  if (permission !== "granted") return permission;
-  try {
-    new Notification("z8l", { body: "Notifications are working." });
-  } catch {
-    /* browser or Electron renderer may still deny */
-  }
-  return permission;
 }
 
 export function applyDockBadge(count: number) {

@@ -17,6 +17,8 @@ import {
   User,
   Users,
 } from "lucide-react";
+import { ComposerColorMenus } from "./ComposerColorMenus";
+import { presetPaint, type ComposeColorPresetId } from "../composeColors";
 import {
   canCommitSlash,
   expandSnippet,
@@ -34,23 +36,36 @@ import {
 } from "../slashCommands";
 import type { Attachment, Person } from "../types";
 import { LabelTagIcon } from "./LabelTag";
-import { clipboardHasRichText, tryMarkdownTyping } from "../composerMarkdown";
+import {
+  clipboardHasRichText,
+  markdownCharFromBeforeInput,
+  markdownCharFromKey,
+  tryMarkdownTyping,
+} from "../composerMarkdown";
 import {
   looksLikeMarkdown,
   markdownToHtml,
   normalizeMarkdown,
 } from "../composerPasteMarkdown";
+import { previewFromHTML } from "../replyDraft";
 import {
+  applyBackground,
+  applyForeground,
+  applyInlineCode,
   caretAnchor,
+  clearTypingFormatting,
   emptyInlineFlags,
+  emptyTypingPaint,
   flagsAtNode,
   flagsEqual,
   flagsForSelection,
   insertTextWithFlags,
+  paintAtNode,
   sameCaretAnchor,
   toggleInlineFormat,
   type InlineFlags,
   type InlineFormatId,
+  type TypingPaint,
 } from "../composerInlineFormat";
 import {
   editorPlainText,
@@ -80,6 +95,8 @@ type FormatState = {
   underline: boolean;
   strikethrough: boolean;
   block: HeadingTag;
+  color: string | null;
+  background: string | null;
 };
 
 const defaultFormatState: FormatState = {
@@ -88,6 +105,8 @@ const defaultFormatState: FormatState = {
   underline: false,
   strikethrough: false,
   block: "p",
+  color: null,
+  background: null,
 };
 
 function isBlockTag(tag: string): boolean {
@@ -126,17 +145,25 @@ function inlineFormatCommand(command: string): InlineFormatId | null {
   return null;
 }
 
-function readFormatState(root: HTMLElement, typing: InlineFlags): FormatState {
+function readFormatState(root: HTMLElement, typing: InlineFlags, paint: TypingPaint): FormatState {
   const selection = window.getSelection();
-  if (!selection?.rangeCount) return { ...defaultFormatState, ...typing };
+  if (!selection?.rangeCount) {
+    return { ...defaultFormatState, ...typing, color: paint.color, background: paint.background };
+  }
 
   const range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) {
-    return { ...defaultFormatState, ...typing };
+    return { ...defaultFormatState, ...typing, color: paint.color, background: paint.background };
   }
 
   const inline = range.collapsed ? typing : flagsForSelection(root, range);
-  return { ...inline, block: blockTagAtSelection(root) };
+  const shown = range.collapsed ? paint : paintAtNode(range.startContainer, root);
+  return {
+    ...inline,
+    block: blockTagAtSelection(root),
+    color: shown.color,
+    background: shown.background,
+  };
 }
 
 function inlineFormatFromKey(key: string): InlineFormatId | null {
@@ -304,6 +331,16 @@ function placeCaretAtStart(root: HTMLElement) {
   selection.addRange(range);
 }
 
+function placeCaretAtEnd(root: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 export function Composer({
   placeholder,
   value,
@@ -313,6 +350,9 @@ export function Composer({
   isDraftingReply = false,
   draftReplyEnabled = false,
   draftReplyHelp = "",
+  suggestionHtml = null,
+  suggestionPending = false,
+  onAcceptSuggestion,
   slashEnabled = true,
   showsSend = true,
   showsMergeTagBar = false,
@@ -340,6 +380,9 @@ export function Composer({
   isDraftingReply?: boolean;
   draftReplyEnabled?: boolean;
   draftReplyHelp?: string;
+  suggestionHtml?: string | null;
+  suggestionPending?: boolean;
+  onAcceptSuggestion?: () => void;
   slashEnabled?: boolean;
   showsSend?: boolean;
   showsMergeTagBar?: boolean;
@@ -364,12 +407,14 @@ export function Composer({
   const savedSelection = useRef<Range | null>(null);
   const syncRaf = useRef<number | undefined>(undefined);
   const typingFormats = useRef<InlineFlags>({ ...emptyInlineFlags });
+  const typingPaint = useRef<TypingPaint>({ ...emptyTypingPaint });
   const typingAnchor = useRef<{ node: Node; offset: number } | null>(null);
   const bindings = useShortcutBindings();
   const editorSettings = useEditorSettings();
   const snippets = useSlashSnippets();
   const sendShortcut = formatShortcutLabel(bindings.send);
   const lastValue = useRef(value);
+  const acceptedSuggestion = useRef(false);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
   const [slashHighlight, setSlashHighlight] = useState(0);
@@ -380,7 +425,11 @@ export function Composer({
   const readEditorFormatState = () => {
     const root = ref.current;
     if (!root) return defaultFormatState;
-    return readFormatState(root, typingFormats.current);
+    return readFormatState(root, typingFormats.current, typingPaint.current);
+  };
+
+  const rememberPaint = (paint: TypingPaint) => {
+    typingPaint.current = paint;
   };
 
   const rememberTyping = (flags: InlineFlags) => {
@@ -404,6 +453,9 @@ export function Composer({
     typingFormats.current = range.collapsed
       ? flagsAtNode(range.startContainer, root)
       : flagsForSelection(root, range);
+    typingPaint.current = range.collapsed
+      ? { ...paintAtNode(range.startContainer, root), plain: false }
+      : paintAtNode(range.startContainer, root);
     typingAnchor.current = range.collapsed ? caretAnchor(range) : null;
   };
 
@@ -424,6 +476,19 @@ export function Composer({
     emitHtmlChange();
     syncFormatStateNow();
     refreshSlash();
+  };
+
+  const applyMarkdownTrigger = (root: HTMLElement, ch: string): boolean => {
+    if (!tryMarkdownTyping(root, ch)) return false;
+    const sel = window.getSelection();
+    if (sel?.rangeCount) {
+      rememberTyping(flagsAtNode(sel.getRangeAt(0).startContainer, root));
+      rememberPaint({ ...paintAtNode(sel.getRangeAt(0).startContainer, root), plain: false });
+    }
+    emitHtmlChange();
+    syncFormatStateNow();
+    refreshSlash();
+    return true;
   };
 
   const syncFormatState = () => {
@@ -480,6 +545,11 @@ export function Composer({
     if (value !== lastValue.current && el.innerHTML !== value) {
       el.innerHTML = value || "";
       lastValue.current = value;
+    }
+    if (acceptedSuggestion.current) {
+      acceptedSuggestion.current = false;
+      el.focus();
+      placeCaretAtEnd(el);
     }
     resize();
   }, [value]);
@@ -613,6 +683,73 @@ export function Composer({
     emitHtmlChange();
   };
 
+  const setForeground = (hex: string | null) => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    restoreSelection();
+    rememberPaint({ ...typingPaint.current, color: hex, plain: false });
+    const selection = window.getSelection();
+    if (selection?.rangeCount && !selection.getRangeAt(0).collapsed) {
+      applyForeground(el, hex);
+      emitHtmlChange();
+    }
+    syncFormatStateNow();
+  };
+
+  const setBackground = (hex: string | null) => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    restoreSelection();
+    rememberPaint({ ...typingPaint.current, background: hex, plain: false });
+    const selection = window.getSelection();
+    if (selection?.rangeCount && !selection.getRangeAt(0).collapsed) {
+      applyBackground(el, hex);
+      emitHtmlChange();
+    }
+    syncFormatStateNow();
+  };
+
+  const applyColorPreset = (id: ComposeColorPresetId) => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    restoreSelection();
+    const colors = presetPaint(id);
+    if (id === "code") {
+      rememberPaint({ ...emptyTypingPaint, code: true });
+      applyInlineCode(el, true);
+      emitHtmlChange();
+      syncFormatStateNow();
+      return;
+    }
+    rememberPaint({
+      color: colors.color,
+      background: colors.background,
+      code: false,
+      plain: false,
+    });
+    const selection = window.getSelection();
+    const collapsed = !selection?.rangeCount || selection.getRangeAt(0).collapsed;
+    if (id === "default") applyInlineCode(el, false);
+    if (!collapsed) {
+      applyForeground(el, colors.color);
+      applyBackground(el, colors.background);
+      emitHtmlChange();
+    }
+    syncFormatStateNow();
+  };
+
+  const resetTypingToDefault = () => {
+    const el = ref.current;
+    if (!el) return;
+    clearTypingFormatting(el);
+    rememberTyping({ ...emptyInlineFlags });
+    rememberPaint({ ...emptyTypingPaint, plain: true });
+    syncFormatStateNow();
+  };
+
   const runFormat = (command: string, value?: string) => {
     const el = ref.current;
     if (!el) return;
@@ -679,6 +816,14 @@ export function Composer({
     }
     onPendingAttachmentsChange([...pendingAttachments, ...added]);
   };
+
+  const suggestionReady = Boolean(suggestionHtml && isEmptyHtml(value));
+  const shownPlaceholder =
+    suggestionPending && isEmptyHtml(value) && !suggestionHtml
+      ? "Writing a reply…"
+      : suggestionReady && suggestionHtml
+        ? previewFromHTML(suggestionHtml).replace(/\s+/g, " ")
+        : placeholder;
 
   return (
     <div
@@ -893,6 +1038,14 @@ export function Composer({
                     onMouseDown={captureSelection}
                   />
                 ) : null}
+                <ComposerColorMenus
+                  color={formatState.color}
+                  background={formatState.background}
+                  onForeground={setForeground}
+                  onBackground={setBackground}
+                  onPreset={applyColorPreset}
+                  onMouseDown={captureSelection}
+                />
               </div>
               <button
                 className="composer-toolbar-toggle"
@@ -958,7 +1111,7 @@ export function Composer({
             lang="en"
             role="textbox"
             aria-multiline="true"
-            data-placeholder={placeholder}
+            data-placeholder={shownPlaceholder}
             suppressContentEditableWarning
             onBeforeInput={(e) => {
               const root = ref.current;
@@ -966,24 +1119,15 @@ export function Composer({
               if (!root || !selection?.rangeCount) return;
               if (!root.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
 
-              const inputType = e.nativeEvent.inputType;
-              const markdownChar =
-                inputType === "insertText" && (e.data === " " || e.data === "*" || e.data === "`")
-                  ? e.data
-                  : inputType === "insertParagraph" || inputType === "insertLineBreak"
-                    ? "\n"
-                    : null;
-              if (markdownChar && tryMarkdownTyping(root, markdownChar)) {
+              const native = e.nativeEvent;
+              const inserted = native.data ?? e.data;
+              const markdownChar = markdownCharFromBeforeInput(native);
+              if (markdownChar && applyMarkdownTrigger(root, markdownChar)) {
                 e.preventDefault();
-                const sel = window.getSelection();
-                if (sel?.rangeCount) rememberTyping(flagsAtNode(sel.getRangeAt(0).startContainer, root));
-                emitHtmlChange();
-                syncFormatStateNow();
-                refreshSlash();
                 return;
               }
 
-              if (e.nativeEvent.inputType !== "insertText" || e.data == null) return;
+              if (native.inputType !== "insertText" || inserted == null) return;
 
               if (isEmptyHtml(root.innerHTML)) {
                 root.innerHTML = "";
@@ -992,12 +1136,20 @@ export function Composer({
 
               const range = selection.getRangeAt(0);
               const wanted = typingFormats.current;
+              const wantedPaint = typingPaint.current;
               const actual = flagsAtNode(range.startContainer, root);
-              if (flagsEqual(wanted, actual)) return;
+              const actualPaint = paintAtNode(range.startContainer, root);
+              const paintDiffers =
+                wantedPaint.plain ||
+                wantedPaint.color !== actualPaint.color ||
+                wantedPaint.background !== actualPaint.background ||
+                wantedPaint.code !== actualPaint.code;
+              if (flagsEqual(wanted, actual) && !paintDiffers) return;
 
               e.preventDefault();
-              insertTextWithFlags(root, e.data, wanted);
+              insertTextWithFlags(root, inserted, wanted, wantedPaint);
               rememberTyping(wanted);
+              rememberPaint(wantedPaint);
               emitHtmlChange();
               syncFormatStateNow();
               refreshSlash();
@@ -1016,6 +1168,7 @@ export function Composer({
               if (root && isEmptyHtml(root.innerHTML)) {
                 root.innerHTML = "";
                 rememberTyping({ ...emptyInlineFlags });
+                rememberPaint({ ...emptyTypingPaint });
                 placeCaretAtStart(root);
                 emitHtmlChange();
                 syncFormatStateNow();
@@ -1080,6 +1233,44 @@ export function Composer({
                   setSlashQueryText(null);
                   return;
                 }
+              }
+              if (
+                e.key === "Escape" &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !e.shiftKey
+              ) {
+                if (document.querySelector(".composer-color-popover, .composer-size-popover")) return;
+                e.preventDefault();
+                resetTypingToDefault();
+                return;
+              }
+              const markdownKey = markdownCharFromKey(e.key, {
+                meta: e.metaKey,
+                ctrl: e.ctrlKey,
+                alt: e.altKey,
+              });
+              if (markdownKey && !e.isComposing) {
+                const editor = ref.current;
+                if (editor && applyMarkdownTrigger(editor, markdownKey)) {
+                  e.preventDefault();
+                  return;
+                }
+              }
+              if (
+                e.key === "Tab" &&
+                !e.shiftKey &&
+                !e.altKey &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                suggestionReady &&
+                onAcceptSuggestion
+              ) {
+                e.preventDefault();
+                acceptedSuggestion.current = true;
+                onAcceptSuggestion();
+                return;
               }
               if ((e.metaKey || e.ctrlKey) && !e.altKey) {
                 const kind = inlineFormatFromKey(e.key.toLowerCase());

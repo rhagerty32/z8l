@@ -29,6 +29,7 @@ export type ShortcutId =
   | "findNext"
   | "findPrevious"
   | "navUnread"
+  | "navWaiting"
   | "navPrimary"
   | "navSocial"
   | "navPromotions"
@@ -187,6 +188,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Unread",
     description: "Show Unread.",
     default: { key: "1", meta: true },
+  },
+  {
+    id: "navWaiting",
+    section: "go",
+    label: "Waiting",
+    description: "Show threads waiting on a reply.",
+    default: { key: "1", meta: true, shift: true },
   },
   {
     id: "navPrimary",

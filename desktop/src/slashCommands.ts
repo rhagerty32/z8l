@@ -569,27 +569,21 @@ export function stripQuoteBlocks(html: string): string {
   return doc.body.innerHTML;
 }
 
+function clampCaretOffset(node: Node, offset: number): number {
+  const max = node.nodeType === Node.TEXT_NODE ? (node as Text).data.length : node.childNodes.length;
+  return Math.max(0, Math.min(offset, max));
+}
+
 export function caretTextOffset(root: HTMLElement, node: Node, offset: number): number {
-  if (node === root) {
-    let n = 0;
-    for (let i = 0; i < offset && i < root.childNodes.length; i++) {
-      n += root.childNodes[i]?.textContent?.length ?? 0;
-    }
-    return n;
+  if (node !== root && (node === node.parentNode || !root.contains(node))) return 0;
+  try {
+    const range = document.createRange();
+    range.setStart(root, 0);
+    range.setEnd(node, clampCaretOffset(node, offset));
+    return range.toString().length;
+  } catch {
+    return root.textContent?.length ?? 0;
   }
-  if (node.nodeType === Node.ELEMENT_NODE) {
-    const child = node.childNodes[offset] ?? null;
-    if (child) return caretTextOffset(root, child, 0);
-    return caretTextOffset(root, node, 0) + (node.textContent?.length ?? 0);
-  }
-  let n = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let current: Node | null;
-  while ((current = walker.nextNode())) {
-    if (current === node) return n + offset;
-    n += (current as Text).data.length;
-  }
-  return root.textContent?.length ?? 0;
 }
 
 export function rangeFromTextOffsets(root: HTMLElement, start: number, end: number): Range | null {

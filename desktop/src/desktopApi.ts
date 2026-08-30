@@ -41,6 +41,48 @@ export type DraftReplyResult = {
   signOff: string;
 };
 
+export type NotificationShowResult = {
+  ok: boolean;
+  reason?: "unsupported" | "invalid" | "denied" | "failed";
+  detail?: string;
+};
+
+export type WebhookPostResult = {
+  ok: boolean;
+  status?: number;
+  error?: string;
+};
+
+export type TailscalePeer = {
+  ip: string;
+  hostname: string;
+  online: boolean;
+  loginName: string;
+  displayName: string;
+  tagged: boolean;
+  z8l: boolean;
+  z8lEmail: string | null;
+  z8lName: string | null;
+};
+
+export type TailscaleTyper = {
+  email: string;
+  name: string;
+  ids: string[];
+};
+
+export type TailscaleSnapshot = {
+  cliFound: boolean;
+  backendState: string;
+  connected: boolean;
+  listening: boolean;
+  help: string;
+  tailnet: string | null;
+  self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
+  peers: TailscalePeer[];
+  typers: TailscaleTyper[];
+};
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -82,8 +124,28 @@ export type DesktopAPI = {
   setCustomTrafficLights?: (ready: boolean) => Promise<void> | void;
   /** Dock / taskbar unread count. Main channel: `z8l:set-badge-count`. */
   setBadgeCount?: (count: number) => Promise<void> | void;
+  notificationAccess?: () => Promise<{ supported: boolean; detail?: string }>;
+  showNotification?: (payload: {
+    title: string;
+    subtitle?: string;
+    body: string;
+    iconDataURL?: string;
+    conversationID?: string;
+  }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  postWebhook?: (payload: {
+    url: string;
+    header: string;
+    key: string;
+    threadId: string;
+    prompt: string;
+  }) => Promise<WebhookPostResult>;
+  tailscale?: () => Promise<TailscaleSnapshot>;
+  setTailscaleIdentity?: (identity: { email: string; name: string }) => Promise<void> | void;
+  setTailscaleTyping?: (payload: { ids: string[]; typing: boolean }) => Promise<void> | void;
   onSnapshot: (callback: (snapshot: Bootstrap) => void) => () => void;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
+  onOpenConversation?: (callback: (id: string) => void) => () => void;
+  onTailscale?: (callback: (snapshot: TailscaleSnapshot) => void) => () => void;
 };
 
 export function desktopAPI(): DesktopAPI | null {

@@ -30,6 +30,9 @@ export function getShowTrafficLights() {
 }
 
 export function applyTrafficLights(_enabled: boolean = showTrafficLights) {
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.trafficLights = showTrafficLights ? "true" : "false";
+  }
   const api = desktopAPI();
   if (!api?.setCustomTrafficLights) return;
   void api.setCustomTrafficLights(false);

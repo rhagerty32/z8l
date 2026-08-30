@@ -1,6 +1,22 @@
+import { cssColorToHex } from "./composeColors";
+
 export type InlineFormatId = "bold" | "italic" | "underline" | "strikethrough";
 
 export type InlineFlags = Record<InlineFormatId, boolean>;
+
+export type TypingPaint = {
+  color: string | null;
+  background: string | null;
+  code: boolean;
+  plain: boolean;
+};
+
+export const emptyTypingPaint: TypingPaint = {
+  color: null,
+  background: null,
+  code: false,
+  plain: false,
+};
 
 export const emptyInlineFlags: InlineFlags = {
   bold: false,
@@ -206,20 +222,53 @@ function toggleFormatOnRange(root: HTMLElement, kind: InlineFormatId, range: Ran
   selectNodeContents(wrapper);
 }
 
-export function insertTextWithFlags(root: HTMLElement, text: string, flags: InlineFlags) {
+export function insertTextWithFlags(
+  root: HTMLElement,
+  text: string,
+  flags: InlineFlags,
+  paint: TypingPaint = emptyTypingPaint,
+) {
   const selection = window.getSelection();
   if (!selection?.rangeCount) return;
 
-  const range = selection.getRangeAt(0);
+  let range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+
+  if (range.collapsed) exitUnwantedInline(root, flags, paint);
+  range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return;
 
   range.deleteContents();
 
   const at = flagsAtNode(range.startContainer, root);
+  const atPaint = paintAtNode(range.startContainer, root);
   let node: Node = document.createTextNode(text);
   for (const kind of ["strikethrough", "underline", "italic", "bold"] as InlineFormatId[]) {
     if (!flags[kind] || at[kind]) continue;
     const el = document.createElement(FORMAT_TAG[kind]);
+    el.appendChild(node);
+    node = el;
+  }
+  if (paint.code && !atPaint.code) {
+    const el = document.createElement("code");
+    el.appendChild(node);
+    node = el;
+  }
+  if (paint.background && atPaint.background !== paint.background) {
+    const el = document.createElement("span");
+    el.style.backgroundColor = paint.background;
+    el.appendChild(node);
+    node = el;
+  }
+  if (paint.color && atPaint.color !== paint.color) {
+    const el = document.createElement("span");
+    el.style.color = paint.color;
+    el.appendChild(node);
+    node = el;
+  }
+  if (paint.plain && styledBlockAncestor(range.startContainer, root)) {
+    const el = document.createElement("span");
+    el.className = "composer-type-default";
     el.appendChild(node);
     node = el;
   }
@@ -236,6 +285,208 @@ export function insertTextWithFlags(root: HTMLElement, text: string, flags: Inli
   caret.collapse(true);
   selection.removeAllRanges();
   selection.addRange(caret);
+}
+
+function styledBlockAncestor(node: Node, root: HTMLElement): HTMLElement | null {
+  let el: HTMLElement | null =
+    node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  while (el && el !== root) {
+    const tag = el.tagName;
+    if (
+      tag === "H1" ||
+      tag === "H2" ||
+      tag === "H3" ||
+      tag === "H4" ||
+      tag === "H5" ||
+      tag === "H6" ||
+      tag === "BLOCKQUOTE" ||
+      tag === "PRE"
+    ) {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function findTagAncestor(node: Node, root: HTMLElement, tag: string): HTMLElement | null {
+  let el: HTMLElement | null =
+    node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  while (el && el !== root) {
+    if (el.tagName === tag) return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function inlineColorOf(el: HTMLElement): string | null {
+  return cssColorToHex(el.style.color) ?? cssColorToHex(el.getAttribute("color") ?? "");
+}
+
+function inlineBackgroundOf(el: HTMLElement): string | null {
+  return cssColorToHex(el.style.backgroundColor) ?? cssColorToHex(el.style.background);
+}
+
+function findColorAncestor(node: Node, root: HTMLElement): HTMLElement | null {
+  let el: HTMLElement | null =
+    node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  while (el && el !== root) {
+    if (inlineColorOf(el)) return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function findBackgroundAncestor(node: Node, root: HTMLElement): HTMLElement | null {
+  let el: HTMLElement | null =
+    node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  while (el && el !== root) {
+    if (inlineBackgroundOf(el)) return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
+export function paintAtNode(node: Node, root: HTMLElement): TypingPaint {
+  const colorEl = findColorAncestor(node, root);
+  const bgEl = findBackgroundAncestor(node, root);
+  const code = Boolean(findTagAncestor(node, root, "CODE"));
+  const host = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  return {
+    color: colorEl ? inlineColorOf(colorEl) : null,
+    background: bgEl ? inlineBackgroundOf(bgEl) : null,
+    code,
+    plain: Boolean(host?.closest?.(".composer-type-default")),
+  };
+}
+
+export function exitUnwantedInline(root: HTMLElement, flags: InlineFlags, paint: TypingPaint) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  let range = selection.getRangeAt(0);
+  if (!range.collapsed || !root.contains(range.commonAncestorContainer)) return;
+
+  for (const kind of ALL_KINDS) {
+    if (flags[kind]) continue;
+    const ancestor = findFormatAncestor(range.startContainer, root, kind);
+    if (!ancestor) continue;
+    exitFormatAtCaret(ancestor, range);
+    if (!selection.rangeCount) return;
+    range = selection.getRangeAt(0);
+  }
+
+  if (!paint.code) {
+    const code = findTagAncestor(range.startContainer, root, "CODE");
+    if (code && !code.closest("pre")) {
+      exitFormatAtCaret(code, range);
+      if (!selection.rangeCount) return;
+      range = selection.getRangeAt(0);
+    }
+  }
+
+  if (!paint.color) {
+    const el = findColorAncestor(range.startContainer, root);
+    if (el) {
+      exitFormatAtCaret(el, range);
+      if (!selection.rangeCount) return;
+      range = selection.getRangeAt(0);
+    }
+  }
+
+  if (!paint.background) {
+    const el = findBackgroundAncestor(range.startContainer, root);
+    if (el) {
+      exitFormatAtCaret(el, range);
+      if (!selection.rangeCount) return;
+      range = selection.getRangeAt(0);
+    }
+  }
+}
+
+/** Reset typing to body: keep existing runs, split so following keystrokes are default. */
+export function clearTypingFormatting(root: HTMLElement) {
+  exitUnwantedInline(root, { ...emptyInlineFlags }, { ...emptyTypingPaint, plain: true });
+}
+
+function wrapSelectionWithSpan(root: HTMLElement, style: { color?: string; backgroundColor?: string }) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (range.collapsed || !root.contains(range.commonAncestorContainer)) return;
+  const contents = range.extractContents();
+  const span = document.createElement("span");
+  if (style.color) span.style.color = style.color;
+  if (style.backgroundColor) span.style.backgroundColor = style.backgroundColor;
+  span.appendChild(contents);
+  range.insertNode(span);
+  selectNodeContents(span);
+}
+
+function stripInlineStyle(node: Node, kind: "color" | "background") {
+  for (const child of [...node.childNodes]) stripInlineStyle(child, kind);
+  if (!(node instanceof HTMLElement)) return;
+  if (kind === "color") {
+    node.style.color = "";
+    node.removeAttribute("color");
+  } else {
+    node.style.backgroundColor = "";
+    node.style.background = "";
+  }
+  if (!node.getAttribute("style")) node.removeAttribute("style");
+  if (!node.getAttribute("style") && node.tagName === "SPAN" && !node.className) unwrapElement(node);
+}
+
+export function applyForeground(root: HTMLElement, hex: string | null) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (range.collapsed || !root.contains(range.commonAncestorContainer)) return;
+  if (!hex) {
+    const contents = range.extractContents();
+    stripInlineStyle(contents, "color");
+    range.insertNode(contents);
+    return;
+  }
+  wrapSelectionWithSpan(root, { color: hex });
+}
+
+export function applyBackground(root: HTMLElement, hex: string | null) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (range.collapsed || !root.contains(range.commonAncestorContainer)) return;
+  if (!hex) {
+    const contents = range.extractContents();
+    stripInlineStyle(contents, "background");
+    range.insertNode(contents);
+    return;
+  }
+  wrapSelectionWithSpan(root, { backgroundColor: hex });
+}
+
+export function applyInlineCode(root: HTMLElement, on: boolean) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+  if (range.collapsed) {
+    if (!on) {
+      const code = findTagAncestor(range.startContainer, root, "CODE");
+      if (code && !code.closest("pre")) exitFormatAtCaret(code, range);
+    }
+    return;
+  }
+  if (!on) {
+    const contents = range.extractContents();
+    for (const child of [...contents.querySelectorAll("code")]) unwrapElement(child);
+    range.insertNode(contents);
+    return;
+  }
+  const contents = range.extractContents();
+  const code = document.createElement("code");
+  code.appendChild(contents);
+  range.insertNode(code);
+  selectNodeContents(code);
 }
 
 export function toggleInlineFormat(root: HTMLElement, kind: InlineFormatId, pending: InlineFlags): InlineFlags {

@@ -1,0 +1,179 @@
+import { richerName } from "./person";
+import type { Person } from "./types";
+
+export type PersonProfile = {
+  inferredName: string;
+  title: string;
+  company: string;
+  phone: string;
+  website: string;
+  address: string;
+};
+
+export function emptyProfile(): PersonProfile {
+  return { inferredName: "", title: "", company: "", phone: "", website: "", address: "" };
+}
+
+export function hasSignatureDetails(person: Person): boolean {
+  return Boolean(person.title || person.company || person.phone || person.website || person.address);
+}
+
+export function applyingProfile(person: Person, profile: PersonProfile, signature = ""): Person {
+  const name =
+    person.nameLocked || !profile.inferredName
+      ? person.name
+      : richerName(person.name, profile.inferredName, person.email);
+  return {
+    ...person,
+    name,
+    initials: person.nameLocked ? person.initials : initialsFromName(name),
+    title: person.title || profile.title || undefined,
+    company: person.company || profile.company || undefined,
+    phone: person.phone || profile.phone || undefined,
+    website: person.website || profile.website || undefined,
+    address: person.address || profile.address || undefined,
+    signatureText: person.signatureText || signature || undefined,
+  };
+}
+
+export function parseProfile(signature: string, senderName: string, senderEmail: string): PersonProfile {
+  const lines = signature
+    .split(/\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !isClosing(line) && !isDeviceFooter(line));
+  const profile = emptyProfile();
+  const addressParts: string[] = [];
+  for (const line of lines) {
+    if (!profile.phone && isPhone(line)) {
+      profile.phone = normalizePhone(line);
+      continue;
+    }
+    if (!profile.website && isWebsite(line)) {
+      profile.website = normalizeWebsite(line);
+      continue;
+    }
+    if (isEmailLine(line, senderEmail)) continue;
+    if (isAddress(line)) {
+      addressParts.push(line);
+      continue;
+    }
+    if (!profile.inferredName && (namesMatch(line, senderName) || looksLikePersonName(line))) {
+      profile.inferredName = line;
+      continue;
+    }
+    if (!profile.title && isTitle(line)) {
+      profile.title = line;
+      continue;
+    }
+    if (!profile.company && looksLikeCompany(line)) {
+      profile.company = line;
+    }
+  }
+  if (addressParts.length) profile.address = addressParts.join(", ");
+  if (!profile.inferredName && looksLikePersonName(senderName)) profile.inferredName = senderName;
+  return profile;
+}
+
+function initialsFromName(name: string): string {
+  const parts = name.split(/\s+/).filter(Boolean);
+  return parts.slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?";
+}
+
+function isPhone(line: string): boolean {
+  const digits = line.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) return false;
+  const folded = line.toLowerCase();
+  if (/(tel|phone|mobile|cell)\b/.test(folded) || folded.startsWith("m:") || folded.startsWith("o:")) return true;
+  return /[()\-+.]/.test(line);
+}
+
+function normalizePhone(line: string): string {
+  return line.replace(/^(tel|phone|mobile|cell|m|o|direct|office)\s*[:.]\s*/i, "").trim();
+}
+
+function isWebsite(line: string): boolean {
+  const folded = line.trim().toLowerCase();
+  if (folded.startsWith("http://") || folded.startsWith("https://") || folded.startsWith("www.")) return true;
+  return /^[a-z0-9.-]+\.(com|org|net|io|co|ai|app|us|biz|edu)(\/[^\s]*)?$/.test(folded);
+}
+
+function normalizeWebsite(line: string): string {
+  const value = line.trim();
+  const match = value.match(/https?:\/\/[^\s]+/i);
+  if (match) return match[0];
+  if (value.toLowerCase().startsWith("www.")) return `https://${value}`;
+  if (!value.includes("://")) return `https://${value}`;
+  return value;
+}
+
+function isEmailLine(line: string, senderEmail: string): boolean {
+  const match = line.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  if (!match) return false;
+  return match[0].toLowerCase() === senderEmail.toLowerCase() || line.split(/\s+/).length <= 3;
+}
+
+function isAddress(line: string): boolean {
+  if (/\d+.+\b(st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|ln|lane|way|suite|ste|fl|floor|apt|unit)\b/i.test(line)) {
+    return true;
+  }
+  return /^[A-Za-z .'-]+,\s*([A-Z]{2}|[A-Za-z .']+)\s+\d{5}(-\d{4})?$/.test(line);
+}
+
+function isTitle(line: string): boolean {
+  const folded = line.toLowerCase();
+  const keywords = [
+    "ceo", "cto", "cfo", "coo", "founder", "co-founder", "president", "director",
+    "manager", "engineer", "designer", "partner", "principal", "counsel", "attorney",
+    "analyst", "specialist", "coordinator", "consultant", "architect", "lead",
+    "head of", "vp ", "vice president", "managing", "officer",
+  ];
+  return keywords.some((word) => folded.includes(word)) && line.length <= 60 && !looksLikeSentence(line);
+}
+
+function looksLikePersonName(line: string): boolean {
+  const words = line.split(/\s+/);
+  if (words.length < 2 || words.length > 4 || line.length > 40 || /\d/.test(line)) return false;
+  if (looksLikeSentence(line)) return false;
+  return words.every((word) => !word[0] || word[0] === word[0].toUpperCase() || word === "&");
+}
+
+function namesMatch(line: string, senderName: string): boolean {
+  const folded = line.toLowerCase();
+  const name = senderName.trim().toLowerCase();
+  if (name.length < 3 || name.includes("@")) return false;
+  return folded === name || (name.includes(" ") && folded.startsWith(name));
+}
+
+function looksLikeCompany(line: string): boolean {
+  const words = line.split(/\s+/);
+  if (words.length < 1 || words.length > 6 || line.length > 48) return false;
+  if (looksLikeSentence(line) || isTitle(line) || isPhone(line) || isWebsite(line)) return false;
+  const small = new Set(["and", "of", "the", "at", "&", "+"]);
+  return words.every((word) => {
+    const token = word.replace(/[.,]/g, "");
+    const first = token[0];
+    return Boolean(first && (first === first.toUpperCase() || small.has(token.toLowerCase())));
+  });
+}
+
+function looksLikeSentence(line: string): boolean {
+  if (line.length > 70) return true;
+  const words = line.split(/\s+/);
+  if (words.length >= 8) return true;
+  if (line.includes("!") && words.length >= 4) return true;
+  if (line.includes("?") && words.length >= 4) return true;
+  return line.endsWith(".") && words.length >= 5;
+}
+
+function isClosing(line: string): boolean {
+  const folded = line.toLowerCase().replace(/[,.!\s]+$/g, "");
+  return [
+    "thanks", "thank you", "thanks!", "best", "best regards", "kind regards",
+    "regards", "cheers", "sincerely", "warmly", "take care", "talk soon",
+  ].includes(folded);
+}
+
+function isDeviceFooter(line: string): boolean {
+  const folded = line.toLowerCase();
+  return folded.startsWith("sent from my ") || folded.startsWith("get outlook for ") || folded === "sent from gmail";
+}

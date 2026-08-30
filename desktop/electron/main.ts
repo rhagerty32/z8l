@@ -2,8 +2,16 @@ import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, type IpcMainInvo
 import path from "node:path";
 import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
 import { googleConfig } from "./config.js";
+import {
+  notificationAccess,
+  primeNotificationCenter,
+  showDesktopNotification,
+  type DesktopNotificationPayload,
+} from "./notifications.js";
 import { draftStatus, generateDraftReply } from "./appleIntelligence.js";
 import { prefsStore } from "./mailStore.js";
+import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
+import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { syncWorker } from "./syncWorker.js";
 import type { DataMode } from "./types.js";
@@ -24,6 +32,14 @@ function chromeBackground() {
 function windowFrom(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender);
 }
+
+const tailscale = createTailscalePresence({
+  onChange: (snapshot) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send("z8l:tailscale", snapshot);
+    }
+  },
+});
 
 function createWindow() {
   const icon = loadAppIcon(prefsStore.load().appIcon);
@@ -125,6 +141,35 @@ function registerIpc() {
     if (process.platform !== "darwin") return;
     windowFrom(event)?.setWindowButtonVisibility(false);
   });
+  ipcMain.handle("z8l:notification-access", () => notificationAccess());
+  ipcMain.handle("z8l:show-notification", (_event, payload: DesktopNotificationPayload) => {
+    if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
+      return { ok: false, reason: "invalid" as const, detail: "Notification is missing a title or body." };
+    }
+    if (!payload.title.trim() && !payload.body.trim()) {
+      return { ok: false, reason: "invalid" as const, detail: "Notification is missing a title or body." };
+    }
+    return showDesktopNotification({
+      title: payload.title,
+      subtitle: typeof payload.subtitle === "string" ? payload.subtitle : undefined,
+      body: payload.body,
+      iconDataURL: typeof payload.iconDataURL === "string" ? payload.iconDataURL : undefined,
+      conversationID: typeof payload.conversationID === "string" ? payload.conversationID : undefined,
+    });
+  });
+  ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
+  ipcMain.handle("z8l:tailscale", () => tailscale.snapshot());
+  ipcMain.handle("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
+    if (!next || typeof next !== "object") return;
+    tailscale.setIdentity({
+      email: typeof next.email === "string" ? next.email : "",
+      name: typeof next.name === "string" ? next.name : "",
+    });
+  });
+  ipcMain.handle("z8l:tailscale-typing", (_event, payload: { ids?: unknown; typing?: unknown }) => {
+    const ids = Array.isArray(payload?.ids) ? payload.ids.filter((id): id is string => typeof id === "string") : [];
+    tailscale.setTyping(ids, payload?.typing === true);
+  });
   ipcMain.handle("z8l:set-badge-count", (_event, count: number) => {
     const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
     if (process.platform === "darwin") {
@@ -185,7 +230,9 @@ app.whenReady().then(() => {
   applyDockIcon();
   installAppMenu();
   registerIpc();
+  primeNotificationCenter();
   syncWorker.restore();
+  tailscale.start();
   createWindow();
   nativeTheme.on("updated", () => {
     const color = chromeBackground();
@@ -194,6 +241,10 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on("before-quit", () => {
+  tailscale.stop();
 });
 
 app.on("window-all-closed", () => {

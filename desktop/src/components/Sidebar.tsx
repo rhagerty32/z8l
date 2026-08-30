@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
-import { Settings } from "lucide-react";
 import { accountPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { useShortcutBindings, type ShortcutBinding, type ShortcutId } from "../shortcuts";
-import { FOLDERS, TABS, actions, unreadCount, type AppState } from "../store";
+import { FOLDERS, TABS, actions, unreadCount, waitingCount, type AppState } from "../store";
 import type { InboxTab } from "../types";
 import { Avatar } from "./Avatar";
 import { LabelTagIcon } from "./LabelTag";
@@ -22,7 +21,6 @@ import {
   SidebarMenuItem,
   SidebarRail,
   SidebarSeparator,
-  SidebarTrigger,
   useSidebar,
 } from "./ui/sidebar";
 
@@ -44,9 +42,9 @@ const FOLDER_SHORTCUT: Partial<Record<(typeof FOLDERS)[number]["id"] | "sent", S
 
 export function Sidebar({ state }: { state: AppState }) {
   const account = state.account;
-  const bindings = useShortcutBindings();
   const { state: sidebarState } = useSidebar();
   const prefs = useAppPrefs();
+  const bindings = useShortcutBindings();
   const folders = prefs.legacySentMailbox ? [{ id: "sent" as const, label: "Sent" }, ...FOLDERS] : FOLDERS;
   const headerName = account?.displayName ?? (state.google?.displayName || "z8l");
   const headerEmail =
@@ -56,36 +54,14 @@ export function Sidebar({ state }: { state: AppState }) {
 
   return (
     <SidebarRoot collapsible="icon">
-      <SidebarHeader className="sidebar-account-header-wrap">
+      <SidebarHeader className="sidebar-chrome-header">
         <TrafficLights compact={sidebarState === "collapsed"} />
-        <div className="sidebar-account-header">
-          {account ? (
-            <ShortcutHint label={account.displayName} placement="right">
-              <Avatar person={accountPerson(account)} size={28} />
-            </ShortcutHint>
-          ) : (
-            <span className="sidebar-account-fallback" aria-hidden>
-              z
-            </span>
-          )}
-          <div className="sidebar-account min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
-            <div className="sidebar-name">{headerName}</div>
-            <div className="sidebar-email">{headerEmail}</div>
-          </div>
-        </div>
+        <InboxPulse state={state} collapsed={sidebarState === "collapsed"} />
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup className="sidebar-nav-group">
           <SidebarGroupContent>
             <SidebarMenu>
-              <NavRow
-                active={state.nav.kind === "unread"}
-                icon="unread"
-                label="Unread"
-                shortcutId="navUnread"
-                count={unreadCount(state, { kind: "unread" })}
-                onClick={() => actions().selectNav({ kind: "unread" })}
-              />
               {TABS.map((tab) => (
                 <NavRow
                   key={tab.id}
@@ -135,32 +111,80 @@ export function Sidebar({ state }: { state: AppState }) {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="sidebar-dock-wrap">
-        <div className="sidebar-dock">
-          <div className="sidebar-dock-leading">
-            <ShortcutHint label="Settings" binding={bindings.openSettings} placement="right">
-              <button
-                className={state.settingsOpen ? "icon-btn is-on" : "icon-btn"}
-                type="button"
-                onClick={() =>
-                  actions().openSettings(state.dataMode === "real" && !state.google ? "accounts" : "general")
-                }
-                aria-label="Settings"
-              >
-                <Settings size={16} strokeWidth={1.75} aria-hidden />
-              </button>
-            </ShortcutHint>
-          </div>
-          <ShortcutHint
-            label={sidebarState === "collapsed" ? "Open sidebar" : "Close sidebar"}
-            binding={bindings.toggleSidebar}
-            placement="right"
+        <ShortcutHint label="Settings" binding={bindings.openSettings} placement="right">
+          <button
+            className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
+            type="button"
+            onClick={() => actions().openSettings("accounts")}
+            aria-label="Settings"
           >
-            <SidebarTrigger className="icon-btn" />
-          </ShortcutHint>
-        </div>
+            {account ? (
+              <Avatar person={accountPerson(account)} size={28} />
+            ) : (
+              <span className="sidebar-account-fallback" aria-hidden>
+                z
+              </span>
+            )}
+            <div className="sidebar-account min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+              <div className="sidebar-name">{headerName}</div>
+              <div className="sidebar-email">{headerEmail}</div>
+            </div>
+          </button>
+        </ShortcutHint>
       </SidebarFooter>
       <SidebarRail />
     </SidebarRoot>
+  );
+}
+
+function InboxPulse({ state, collapsed }: { state: AppState; collapsed: boolean }) {
+  const bindings = useShortcutBindings();
+  const unread = unreadCount(state, { kind: "unread" });
+  const waiting = waitingCount(state);
+  const caughtUp = unread === 0 && waiting === 0;
+  const unreadOn = state.nav.kind === "unread";
+  const waitingOn = state.nav.kind === "waiting";
+
+  if (caughtUp && !collapsed) {
+    return (
+      <div className="sidebar-pulse" role="status">
+        <span className="sidebar-pulse-caught">All caught up</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sidebar-pulse" role="group" aria-label="Inbox pulse">
+      <ShortcutHint label="Unread" binding={bindings.navUnread} placement="right">
+        <button
+          className={unreadOn ? "sidebar-pulse-part is-on" : "sidebar-pulse-part"}
+          type="button"
+          aria-pressed={unreadOn}
+          aria-label={`${unread} unread`}
+          title="Unread"
+          onClick={() => actions().selectNav({ kind: "unread" })}
+        >
+          <span className="sidebar-pulse-num">{unread}</span>
+          <span className="sidebar-pulse-word"> unread</span>
+        </button>
+      </ShortcutHint>
+      <span className="sidebar-pulse-sep" aria-hidden>
+        ·
+      </span>
+      <ShortcutHint label="Waiting" binding={bindings.navWaiting} placement="right">
+        <button
+          className={waitingOn ? "sidebar-pulse-part is-on" : "sidebar-pulse-part"}
+          type="button"
+          aria-pressed={waitingOn}
+          aria-label={`${waiting} waiting`}
+          title="Waiting on a reply"
+          onClick={() => actions().selectNav({ kind: "waiting" })}
+        >
+          <span className="sidebar-pulse-num">{waiting}</span>
+          <span className="sidebar-pulse-word"> waiting</span>
+        </button>
+      </ShortcutHint>
+    </div>
   );
 }
 

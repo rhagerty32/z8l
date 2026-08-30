@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld("z8l", {
   windowZoom: () => ipcRenderer.invoke("z8l:window-zoom"),
   setCustomTrafficLights: (ready) => ipcRenderer.invoke("z8l:set-custom-traffic-lights", ready),
   setBadgeCount: (count) => ipcRenderer.invoke("z8l:set-badge-count", count),
+  notificationAccess: () => ipcRenderer.invoke("z8l:notification-access"),
+  showNotification: (payload) => ipcRenderer.invoke("z8l:show-notification", payload),
+  postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
+  tailscale: () => ipcRenderer.invoke("z8l:tailscale"),
+  setTailscaleIdentity: (identity) => ipcRenderer.invoke("z8l:tailscale-identity", identity),
+  setTailscaleTyping: (payload) => ipcRenderer.invoke("z8l:tailscale-typing", payload),
   onSnapshot: (callback) => {
     const handler = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on("z8l:snapshot", handler);
@@ -41,6 +47,16 @@ contextBridge.exposeInMainWorld("z8l", {
     const handler = (_event, progress) => callback(progress);
     ipcRenderer.on("z8l:sync-progress", handler);
     return () => ipcRenderer.removeListener("z8l:sync-progress", handler);
+  },
+  onOpenConversation: (callback) => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on("z8l:open-conversation", handler);
+    return () => ipcRenderer.removeListener("z8l:open-conversation", handler);
+  },
+  onTailscale: (callback) => {
+    const handler = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("z8l:tailscale", handler);
+    return () => ipcRenderer.removeListener("z8l:tailscale", handler);
   },
 });
 

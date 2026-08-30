@@ -17,11 +17,13 @@ import { ThreadInspector } from "./components/ThreadInspector";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { actions, unreadCount, useAppState } from "./store";
+import { useTailscaleIdentitySync } from "./tailscaleStore";
 
 export function App() {
   const state = useAppState();
   const prefs = useAppPrefs();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
 
   useEffect(() => {
     applyDockBadge(unreadCount(state, { kind: "unread" }));
@@ -108,6 +110,11 @@ export function App() {
       if (eventMatchesShortcut(e, "navUnread")) {
         e.preventDefault();
         actions().selectNav({ kind: "unread" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navWaiting")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "waiting" });
         return;
       }
       if (eventMatchesShortcut(e, "navPrimary")) {

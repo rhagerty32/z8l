@@ -4,7 +4,10 @@ import { emailHtmlForBubble, looksLikeHtml } from "../emailHtml";
 import { editorPlainText } from "../editorSettings";
 import { conversationTitle, dateSeparator, messageTime } from "../format";
 import { Icon } from "../icons";
+import { initialsFrom } from "../person";
 import { useAppPrefs } from "../appPrefs";
+import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
+import { rfcIdsFromMessages } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import {
   eventMatchesShortcut,
@@ -51,11 +54,12 @@ import {
 import type { Conversation, Message, Person } from "../types";
 import { AttachmentList } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
+import { PersonProfilePopover } from "./PersonProfilePopover";
 import { Composer } from "./Composer";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ContextMenu, MenuDivider, MenuSubmenu } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
-import { SuggestedReplyBubble } from "./SuggestedReplyBubble";
 import { ThreadFindBar } from "./ThreadFindBar";
 
 export function Thread({ state, conversation }: { state: AppState; conversation: Conversation }) {
@@ -68,6 +72,8 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     .filter((p): p is Person => Boolean(p));
   const messages = state.messages[conversation.id] ?? [];
   const draft = state.draftByThread[conversation.id] ?? "";
+  const typers = useThreadTypers(messages);
+  const rfcIds = useMemo(() => rfcIdsFromMessages(messages), [messages]);
   const scroller = useRef<HTMLDivElement>(null);
   const [suggestedHTML, setSuggestedHTML] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -104,7 +110,16 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   useEffect(() => {
     const el = scroller.current;
     if (el && !findOpen) el.scrollTop = el.scrollHeight;
-  }, [conversation.id, messages.length, suggestedHTML, suggesting, findOpen]);
+  }, [conversation.id, messages.length, findOpen, typers.length]);
+
+  useEffect(() => {
+    const typing = editorPlainText(draft).length > 0 && rfcIds.length > 0;
+    reportTailscaleTyping(rfcIds, typing);
+  }, [conversation.id, draft, rfcIds]);
+
+  useEffect(() => {
+    return () => reportTailscaleTyping([], false);
+  }, [conversation.id]);
 
   useEffect(() => {
     setSuggestedHTML(null);
@@ -416,6 +431,7 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
               Archive
             </button>
           ) : null}
+          <GrokBotHeaderButton conversation={conversation} />
         </div>
       </header>
       {findOpen ? (
@@ -454,18 +470,14 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
             onViewRaw={(message, section) => setRawView({ message, section })}
           />
         ))}
-        {showsSuggestion ? (
-          <SuggestedReplyBubble
-            html={suggestedHTML}
-            isLoading={suggesting}
-            onAccept={() => {
-              if (!suggestedHTML) return;
-              actions().setThreadDraft(conversation.id, suggestedHTML);
-              setDismissed(true);
-            }}
-            onDismiss={() => setDismissed(true)}
+        {typers.map((typer) => (
+          <TypingBubble
+            key={typer.email}
+            compact={prefs.threadDensity === "compact"}
+            person={personForTyper(state, typer)}
+            label={typerLabel(typer)}
           />
-        ) : null}
+        ))}
       </div>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
       <Composer
@@ -477,6 +489,13 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         isDraftingReply={drafting}
         draftReplyEnabled={state.draftReplyAvailable}
         draftReplyHelp={state.draftReplyHelp}
+        suggestionHtml={showsSuggestion ? suggestedHTML : null}
+        suggestionPending={showsSuggestion && suggesting}
+        onAcceptSuggestion={() => {
+          if (!suggestedHTML) return;
+          actions().setThreadDraft(conversation.id, suggestedHTML);
+          setDismissed(true);
+        }}
         people={Object.values(state.people)}
         labels={state.gmailLabels}
         quotedBody={(email) => quotedBodyFrom(messages, email, state.account?.email)}
@@ -519,6 +538,49 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         />
       ) : null}
     </section>
+  );
+}
+
+function personForTyper(state: AppState, typer: { email: string; name: string }): Person {
+  const email = typer.email.toLowerCase();
+  const known = state.people[email] ?? state.people[typer.email];
+  if (known) return known;
+  const label = typerLabel(typer);
+  return {
+    name: label,
+    email: typer.email,
+    initials: initialsFrom(label),
+    color: "blue",
+  };
+}
+
+function TypingBubble({
+  person,
+  label,
+  compact,
+}: {
+  person: Person;
+  label: string;
+  compact: boolean;
+}) {
+  return (
+    <div className={compact ? "bubble-row is-in is-compact is-typing" : "bubble-row is-in is-typing"}>
+      <div className="bubble-avatar">
+        <Avatar person={person} size={compact ? 22 : 28} title={person.email} />
+      </div>
+      <div className="bubble-col">
+        <div className="bubble-meta">
+          <strong className="bubble-name">{label} is typing…</strong>
+        </div>
+        <div className="bubble is-typing" aria-label={`${label} is typing`}>
+          <span className="imessage-dots" aria-hidden>
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -585,6 +647,7 @@ function TimelineRow({
       <Bubble
         message={item.message}
         person={state.people[item.message.from.toLowerCase()] ?? state.people[item.message.from]}
+        threadMessages={state.messages[item.message.conversationID] ?? []}
         outgoing={item.message.from.toLowerCase() === state.account?.email.toLowerCase()}
         grouped={item.grouped}
         runRole={runRole}
@@ -606,10 +669,11 @@ function TimelineRow({
         {item.cluster.runs.map((run) => {
           const collapsed = run.entries.length >= 3 && !expandedBranchIDs.has(run.id);
           const title =
-            collapsed && run.entries.length >= 3
-              ? `${run.label} · ${run.entries.length} replies`
-              : run.label;
+            run.entries.length >= 3 ? `${run.label} · ${run.entries.length} replies` : run.label;
           const contents = visibleContents(run, collapsed);
+          const branchMessages = contents.flatMap((item) =>
+            item.kind === "message" ? [item.entry.message] : [],
+          );
           return (
             <div key={run.id} className="branch-run">
               <div className="branch-head">
@@ -652,9 +716,13 @@ function TimelineRow({
                     key={message.id}
                     message={message}
                     person={state.people[message.from.toLowerCase()] ?? state.people[message.from]}
+                    threadMessages={state.messages[message.conversationID] ?? []}
                     outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
                     grouped={content.entry.grouped}
-                    runRole={content.entry.grouped ? "middle" : "first"}
+                    runRole={runRoleInSequence(
+                      branchMessages,
+                      branchMessages.findIndex((item) => item.id === message.id),
+                    )}
                     runStyle={runStyle === "digest" ? "spine" : runStyle}
                     quoteStyle={quoteStyle}
                     findQuery={findQuery}
@@ -733,10 +801,11 @@ function SenderDigest({
               key={message.id}
               message={message}
               person={person}
+              threadMessages={item.messages}
               outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
-              grouped={index > 0}
+              grouped
               runRole={item.runRoles[index] ?? (index === 0 ? "first" : index === item.messages.length - 1 ? "last" : "middle")}
-              runStyle={runStyle}
+              runStyle={runStyle === "digest" ? "spine" : runStyle}
               quoteStyle={quoteStyle}
               findQuery={findQuery}
               findHit={findHit}
@@ -749,6 +818,21 @@ function SenderDigest({
         : null}
     </div>
   );
+}
+
+function runRoleInSequence(messages: Message[], index: number): RunRole {
+  if (index < 0 || index >= messages.length) return "solo";
+  const from = messages[index]!.from.toLowerCase();
+  let start = index;
+  while (start > 0 && messages[start - 1]!.from.toLowerCase() === from) start -= 1;
+  let end = index + 1;
+  while (end < messages.length && messages[end]!.from.toLowerCase() === from) end += 1;
+  const count = end - start;
+  const offset = index - start;
+  if (count === 1) return "solo";
+  if (offset === 0) return "first";
+  if (offset === count - 1) return "last";
+  return "middle";
 }
 
 function visibleContents(run: BranchRun, collapsed: boolean) {
@@ -800,6 +884,7 @@ async function generateReply(
 function Bubble({
   message,
   person,
+  threadMessages: _threadMessages,
   outgoing,
   grouped,
   runRole,
@@ -814,6 +899,7 @@ function Bubble({
 }: {
   message: Message;
   person: Person | undefined;
+  threadMessages: Message[];
   outgoing: boolean;
   grouped: boolean;
   runRole: RunRole;
@@ -835,24 +921,30 @@ function Bubble({
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(who.name);
   const [showingQuote, setShowingQuote] = useState(false);
-  const [showingSig, setShowingSig] = useState(false);
+  const [showingProfile, setShowingProfile] = useState(false);
+  const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  const avatarRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const quoted = (message.quotedBody ?? "").trim();
-  const { body: visibleBody, signature } = splitSignature(message.body, message.signatureBody);
+  const { body: visibleBody } = splitSignature(message.body, message.signatureBody);
   const isQuotedHit = findHit?.messageID === message.id && findHit.field === "quoted";
   const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
   const htmlAvailable = Boolean(fullHtmlBody(message));
   const showName = !grouped;
-  const showTime = runStyle !== "overlap" || !grouped;
-  const showRail = runStyle === "spine" && grouped;
+  const showTime = true;
+  const showRail = runStyle === "spine" && (grouped || runRole === "first");
+  const showAvatar = !grouped;
+
+  const openProfile = () => {
+    const rect = avatarRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setProfileAnchor(rect);
+    setShowingProfile(true);
+  };
 
   useEffect(() => {
     if (isQuotedHit) setShowingQuote(true);
   }, [isQuotedHit, findHit?.occurrence]);
-
-  useEffect(() => {
-    if (isSigHit) setShowingSig(true);
-  }, [isSigHit, findHit?.occurrence]);
 
   const close = () => setMenu(null);
 
@@ -870,9 +962,24 @@ function Bubble({
         .join(" ")}
       data-message-id={message.id}
     >
-      <div className="bubble-avatar">
+      <div className="bubble-avatar" ref={avatarRef}>
+        {showAvatar ? (
+          <Avatar
+            person={who}
+            size={compact ? 22 : 28}
+            onClick={openProfile}
+            title={outgoing ? "You" : `Profile · ${who.name}`}
+          />
+        ) : null}
         {showRail ? <div className="bubble-spine" aria-hidden="true" /> : null}
-        {grouped ? null : <Avatar person={who} size={compact ? 22 : 28} />}
+        {showingProfile && profileAnchor ? (
+          <PersonProfilePopover
+            person={who}
+            isSelf={outgoing}
+            anchor={profileAnchor}
+            onClose={() => setShowingProfile(false)}
+          />
+        ) : null}
       </div>
       <div className="bubble-col">
         {showName || showTime ? (
@@ -898,9 +1005,14 @@ function Bubble({
                 />
               ) : (
                 <strong
-                  title={outgoing ? "You" : "Double-click to edit name"}
-                  onDoubleClick={() => {
+                  className="bubble-name"
+                  title={outgoing ? "You" : "Click for profile · Double-click to edit name"}
+                  onClick={openProfile}
+                  onDoubleClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
                     if (outgoing) return;
+                    setShowingProfile(false);
                     setNameDraft(who.name);
                     setRenaming(true);
                   }}
@@ -923,17 +1035,13 @@ function Bubble({
             message={{ ...message, body: visibleBody }}
             findQuery={findQuery}
             findHit={findHit}
-            hideSignature={!showingSig}
+            hideSignature={!isSigHit}
           />
           <QuoteChrome
             quoted={quoted}
-            signature={signature}
-            senderName={who.name}
             style={quoteStyle}
             quoteOpen={showingQuote}
-            sigOpen={showingSig}
             onQuote={() => setShowingQuote((open) => !open)}
-            onSig={() => setShowingSig((open) => !open)}
             message={message}
             findQuery={findQuery}
             findHit={findHit}
@@ -1032,49 +1140,39 @@ function Bubble({
 
 function QuoteChrome({
   quoted,
-  signature,
-  senderName,
   style,
   quoteOpen,
-  sigOpen,
   onQuote,
-  onSig,
   message,
   findQuery,
   findHit,
 }: {
   quoted: string;
-  signature: string;
-  senderName: string;
   style: ThreadQuoteStyle;
   quoteOpen: boolean;
-  sigOpen: boolean;
   onQuote: () => void;
-  onSig: () => void;
   message: Message;
   findQuery: string;
   findHit: ThreadFindHit | null;
 }) {
   const meta = quoteMeta(quoted);
-  if (!quoted && !signature) return null;
+  if (style === "none") {
+    if (findHit?.field === "quoted" && quoted) {
+      return <QuotedBody message={message} findQuery={findQuery} findHit={findHit} />;
+    }
+    return null;
+  }
+  if (!quoted) return null;
 
   if (style === "chips") {
     return (
       <div className="quote-block">
         <div className="quote-chips">
-          {quoted ? (
-            <button type="button" className={quoteOpen ? "quote-chip is-on" : "quote-chip"} onClick={onQuote}>
-              {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
-            </button>
-          ) : null}
-          {signature ? (
-            <button type="button" className={sigOpen ? "quote-chip is-on" : "quote-chip"} onClick={onSig}>
-              {sigOpen ? "Signature" : `Signature · ${senderName}`}
-            </button>
-          ) : null}
+          <button type="button" className={quoteOpen ? "quote-chip is-on" : "quote-chip"} onClick={onQuote}>
+            {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
+          </button>
         </div>
-        {quoteOpen && quoted ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
-        {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+        {quoteOpen ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
       </div>
     );
   }
@@ -1082,39 +1180,22 @@ function QuoteChrome({
   if (style === "peek") {
     return (
       <div className="quote-block">
-        {quoted ? (
-          <button type="button" className="quote-toggle" onClick={onQuote}>
-            <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-            {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
-          </button>
-        ) : null}
-        {quoteOpen && quoted ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
-        {signature ? (
-          <button type="button" className="quote-toggle" onClick={onSig}>
-            <Icon name={sigOpen ? "chevronDown" : "chevronRight"} size={12} />
-            {sigOpen ? "Hide signature" : `Signature · ${senderName}`}
-          </button>
-        ) : null}
-        {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+        <button type="button" className="quote-toggle" onClick={onQuote}>
+          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
+          {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
+        </button>
+        {quoteOpen ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
       </div>
     );
   }
 
   return (
     <div className="quote-block">
-      {quoted ? (
-        <button type="button" className="quote-toggle" onClick={onQuote}>
-          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-          {quoteOpen ? "Hide quoted text" : "Show quoted text"}
-        </button>
-      ) : null}
-      {quoteOpen && quoted ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
-      {signature && sigOpen ? <p className="bubble-quote is-signature">{signature}</p> : null}
-      {signature && !sigOpen ? (
-        <button type="button" className="quote-toggle" onClick={onSig}>
-          Show signature
-        </button>
-      ) : null}
+      <button type="button" className="quote-toggle" onClick={onQuote}>
+        <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
+        {quoteOpen ? "Hide quoted text" : "Show quoted text"}
+      </button>
+      {quoteOpen ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
     </div>
   );
 }

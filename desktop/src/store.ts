@@ -29,14 +29,17 @@ import {
 } from "./labelStorage";
 import { forkBranchState, forkNavDirection, isForkNavigation, unforkState } from "./fork";
 import { loadLockedNames, saveLockedName } from "./lockedNames";
+import { ingestMailSnapshot, resetMailNotifications } from "./mailNotifications";
 import type { BranchRun } from "./timeline";
 import { bindingsEqual, type ShortcutBinding } from "./shortcuts";
 import { initialsFrom } from "./person";
+import { applyingProfile, parseProfile } from "./personProfile";
 import { appendedTo } from "./mailSignature";
 import { getSignature } from "./signatureStore";
 import { editorPlainText } from "./editorSettings";
 import { looksLikeHtml } from "./emailHtml";
 import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
+import { isWaitingConversation, type WaitingContext } from "./waiting";
 
 export type SettingsSection =
   | "general"
@@ -45,7 +48,8 @@ export type SettingsSection =
   | "shortcuts"
   | "labels"
   | "signature"
-  | "slash";
+  | "slash"
+  | "integrations";
 
 export type AppState = {
   account: Account | null;
@@ -190,8 +194,16 @@ function samePendingFile(a: Attachment, b: Attachment): boolean {
   return a.filename === b.filename && a.byteCount === b.byteCount;
 }
 
+function waitingCtx(s: AppState): WaitingContext {
+  return {
+    accountEmail: s.account?.email,
+    googleEmail: s.google?.email,
+    messages: s.messages,
+  };
+}
+
 export function listedConversations(s: AppState = state): Conversation[] {
-  const matches = s.conversations.filter((c) => inNav(c, s.nav));
+  const matches = s.conversations.filter((c) => inNav(c, s.nav, s));
   return matches.sort((a, b) => {
     if (Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
     return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
@@ -205,13 +217,14 @@ export function navForConversation(c: Conversation): Nav {
   return { kind: "mailbox", mailbox: c.mailbox };
 }
 
-function inNav(c: Conversation, nav: Nav): boolean {
+function inNav(c: Conversation, nav: Nav, s: AppState): boolean {
   const foldSent = !getAppPrefs().legacySentMailbox;
   if (nav.kind === "unread") {
     if (!c.unread) return false;
     if (c.mailbox === "inbox") return true;
     return foldSent && c.mailbox === "sent";
   }
+  if (nav.kind === "waiting") return isWaitingConversation(c, waitingCtx(s));
   if (nav.kind === "tab") {
     if (foldSent && nav.tab === "primary" && c.mailbox === "sent") return true;
     return c.mailbox === "inbox" && c.inboxTab === nav.tab;
@@ -221,7 +234,12 @@ function inNav(c: Conversation, nav: Nav): boolean {
 }
 
 export function unreadCount(s: AppState, nav: Nav): number {
-  return s.conversations.filter((c) => c.unread && inNav(c, nav)).length;
+  return s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length;
+}
+
+export function waitingCount(s: AppState): number {
+  const ctx = waitingCtx(s);
+  return s.conversations.filter((c) => isWaitingConversation(c, ctx)).length;
 }
 
 export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = state.gmailLabels): GmailLabel[] {
@@ -245,8 +263,27 @@ function withLockedNames(people: Record<string, Person>): Record<string, Person>
       phone: prev?.phone,
       website: prev?.website,
       address: prev?.address,
+      signatureText: prev?.signatureText,
       nameLocked: true,
     };
+  }
+  return next;
+}
+
+function enrichPeopleFromMessages(
+  people: Record<string, Person>,
+  messages: Record<string, Message[]>,
+): Record<string, Person> {
+  const next = { ...people };
+  for (const list of Object.values(messages)) {
+    for (const message of list) {
+      const signature = (message.signatureBody ?? "").trim();
+      if (!signature) continue;
+      const key = message.from.toLowerCase();
+      const prev = next[key] ?? next[message.from];
+      if (!prev) continue;
+      next[key] = applyingProfile(prev, parseProfile(signature, prev.name, key), signature);
+    }
   }
   return next;
 }
@@ -256,7 +293,7 @@ function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" |
   const selectedID = seed.conversations.find((c) => c.unread)?.id ?? seed.conversations[0]?.id ?? null;
   return {
     account: personal,
-    people: withLockedNames(peopleMap()),
+    people: withLockedNames(enrichPeopleFromMessages(peopleMap(), seed.messages)),
     conversations: overlayConversationLabels(
       seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
     ),
@@ -284,6 +321,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   };
 
   if (boot.dataMode === "dummy") {
+    resetMailNotifications();
     const dummyReady = state.account?.email === personal.email && state.conversations.length > 0;
     if (!dummyReady) {
       set({
@@ -306,10 +344,17 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   set({
     ...flags,
     account: boot.account,
-    people: withLockedNames(boot.people),
+    people: withLockedNames(enrichPeopleFromMessages(boot.people, boot.messages)),
     conversations: overlayConversationLabels(boot.conversations),
     messages: boot.messages,
     selectedID,
+  });
+  ingestMailSnapshot({
+    dataMode: boot.dataMode,
+    accountEmail: boot.account?.email ?? null,
+    people: state.people,
+    conversations: state.conversations,
+    messages: state.messages,
   });
 }
 
@@ -323,6 +368,7 @@ export async function boot() {
   api.onSyncProgress((progress) => {
     set({ syncFraction: progress.fraction, syncLabel: progress.label });
   });
+  api.onOpenConversation?.((id) => actions().openConversation(id));
   try {
     const snapshot = await api.bootstrap();
     applySnapshot(snapshot, true);
@@ -832,6 +878,7 @@ export function actions() {
         phone: prev?.phone,
         website: prev?.website,
         address: prev?.address,
+        signatureText: prev?.signatureText,
         nameLocked: true,
       };
       set({ people: { ...state.people, [key]: person } });

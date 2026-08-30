@@ -5,7 +5,7 @@ import { HEADING_OPTIONS, type HeadingTag } from "../editorSettings";
 
 const PAD = 8;
 
-function placeComposerPopover(trigger: DOMRect, width: number, height: number) {
+export function placeComposerPopover(trigger: DOMRect, width: number, height: number) {
   const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
   const maxTop = Math.max(PAD, window.innerHeight - PAD - height);
   let left = trigger.left;

@@ -25,8 +25,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   return (
     <section className="list-pane">
       <header className="list-header">
-        <div className="list-title">{title}</div>
-        <div className="list-header-actions">
+        <div className="list-header-leading">
+          <div className="list-title">{title}</div>
           <button
             className="icon-btn"
             type="button"
@@ -36,6 +36,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           >
             <Icon name="search" />
           </button>
+        </div>
+        <div className="list-header-actions">
           <button
             className={prefs.inspectorOpen ? "icon-btn is-on" : "icon-btn"}
             type="button"
@@ -308,6 +310,7 @@ function RenameField({
 function listTitle(state: AppState): string {
   const nav = state.nav;
   if (nav.kind === "unread") return "Unread";
+  if (nav.kind === "waiting") return "Waiting";
   if (nav.kind === "tab") return nav.tab[0].toUpperCase() + nav.tab.slice(1);
   if (nav.kind === "label") {
     return state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "Label";
@@ -322,6 +325,7 @@ function emptyCopy(state: AppState): string {
   if (state.dataMode === "real" && state.syncLabel) return state.syncLabel;
   const nav = state.nav;
   if (nav.kind === "unread") return "Nothing unread.";
+  if (nav.kind === "waiting") return "Nobody you’re waiting on.";
   if (nav.kind === "tab") return `Nothing in ${nav.tab}.`;
   if (nav.kind === "label") {
     const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "that label";

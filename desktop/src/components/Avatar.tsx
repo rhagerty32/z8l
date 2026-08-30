@@ -1,20 +1,35 @@
 import { personSwatch } from "../format";
 import type { Person } from "../types";
 
-export function Avatar({ person, size = 28 }: { person: Person; size?: number }) {
+export function Avatar({
+  person,
+  size = 28,
+  onClick,
+  title,
+}: {
+  person: Person;
+  size?: number;
+  onClick?: () => void;
+  title?: string;
+}) {
   const swatch = personSwatch(person.color);
+  const label = title ?? `${person.name} <${person.email}>`;
+  const style = {
+    width: size,
+    height: size,
+    fontSize: Math.max(10, size * 0.36),
+    background: swatch.fill,
+    color: swatch.on,
+  };
+  if (onClick) {
+    return (
+      <button type="button" className="avatar avatar-btn" style={style} title={label} onClick={onClick}>
+        {person.initials}
+      </button>
+    );
+  }
   return (
-    <span
-      className="avatar"
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.max(10, size * 0.36),
-        background: swatch.fill,
-        color: swatch.on,
-      }}
-      title={`${person.name} <${person.email}>`}
-    >
+    <span className="avatar" style={style} title={label}>
       {person.initials}
     </span>
   );

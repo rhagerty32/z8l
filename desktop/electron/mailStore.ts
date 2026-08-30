@@ -132,6 +132,7 @@ export function upsertCache(
       phone: person.phone || prev.phone,
       website: person.website || prev.website,
       address: person.address || prev.address,
+      signatureText: person.signatureText || prev.signatureText,
     };
   }
 

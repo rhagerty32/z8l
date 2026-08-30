@@ -21,7 +21,7 @@
   --selected: rgba(255, 255, 255, 0.08);
   --unread-bg: rgba(213, 120, 120, 0.08);
   --danger: #ff6b6b;
-  --in: rgba(255, 255, 255, 0.06);
+  --in: #2e2e2e;
   --out: var(--accent-soft);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
@@ -68,7 +68,7 @@
     --hover: rgba(0, 0, 0, 0.04);
     --selected: rgba(0, 0, 0, 0.07);
     --unread-bg: rgba(213, 120, 120, 0.1);
-    --in: rgba(0, 0, 0, 0.05);
+    --in: #e6e5e0;
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
     --background: var(--bg);
     --foreground: var(--text);
@@ -111,7 +111,7 @@
   --hover: rgba(0, 0, 0, 0.04);
   --selected: rgba(0, 0, 0, 0.07);
   --unread-bg: rgba(213, 120, 120, 0.1);
-  --in: rgba(0, 0, 0, 0.05);
+  --in: #e6e5e0;
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
   --background: var(--bg);
   --foreground: var(--text);
@@ -156,7 +156,7 @@
   --selected: rgba(255, 255, 255, 0.08);
   --unread-bg: rgba(213, 120, 120, 0.08);
   --danger: #ff6b6b;
-  --in: rgba(255, 255, 255, 0.06);
+  --in: #2e2e2e;
   --out: var(--accent-soft);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
 }
@@ -169,7 +169,15 @@ html,
 body,
 #root {
   height: 100%;
+  max-height: 100dvh;
   margin: 0;
+  overflow: hidden;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 body {
@@ -243,21 +251,39 @@ html.electron .signin-card button {
 }
 
 .shell {
-  height: 100%;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
   background: var(--bg);
 }
 
 .shell.settings-mode {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.shell > [data-slot="sidebar-wrapper"] {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 
 .mail-main {
   display: grid !important;
   grid-template-columns: 292px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
-  height: 100%;
+  max-height: 100%;
+  height: auto;
   overflow: hidden;
   background: var(--bg-thread);
 }
@@ -282,8 +308,10 @@ html.electron .signin-card button {
   flex-direction: column;
   gap: 1px;
   padding: 0 8px;
-  flex: 1;
-  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .nav-gap {
@@ -333,9 +361,49 @@ html.electron .signin-card button {
   border-top: 1px solid var(--border);
 }
 
-[data-slot="sidebar-container"],
+[data-slot="sidebar"] {
+  min-height: 0;
+  height: 100%;
+  align-self: stretch;
+}
+
+[data-slot="sidebar-container"] {
+  overflow: hidden;
+  min-height: 0;
+}
+
 [data-slot="sidebar-inner"] {
-  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+[data-slot="sidebar-content"] {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.list-scroll,
+.thread-scroll,
+.sidebar-nav,
+.settings-body,
+.settings-sidebar-nav,
+[data-slot="sidebar-content"] {
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+
+.list-scroll::-webkit-scrollbar,
+.thread-scroll::-webkit-scrollbar,
+.sidebar-nav::-webkit-scrollbar,
+.settings-body::-webkit-scrollbar,
+.settings-sidebar-nav::-webkit-scrollbar,
+[data-slot="sidebar-content"]::-webkit-scrollbar {
+  display: none;
 }
 
 [data-slot="sidebar-header"].sidebar-account-header-wrap {
@@ -433,6 +501,88 @@ html.electron .signin-card button {
   min-width: 0;
 }
 
+.sidebar-nav-group {
+  padding: 4px 8px;
+}
+
+[data-slot="sidebar-separator"].sidebar-nav-separator {
+  margin: 4px 0;
+  width: 100%;
+}
+
+.sidebar-nav-item {
+  height: 32px;
+}
+
+[data-sidebar="menu-button"].sidebar-nav-btn {
+  display: grid !important;
+  grid-template-columns: 1rem minmax(0, 1fr) 3ch;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  overflow: visible;
+}
+
+.sidebar-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-sidebar="menu-button"].sidebar-nav-btn > .sidebar-nav-count {
+  margin-left: auto;
+  justify-self: end;
+  min-width: 3ch;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: right;
+  color: var(--text-2);
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+[data-collapsible="icon"] .sidebar-nav-group {
+  padding: 4px 0;
+  align-items: center;
+}
+
+[data-collapsible="icon"] .sidebar-nav-separator {
+  display: none;
+}
+
+[data-collapsible="icon"] .sidebar-nav-item {
+  display: flex;
+  justify-content: center;
+  height: 32px;
+}
+
+[data-collapsible="icon"] [data-sidebar="menu-item"] > .shortcut-hint-anchor {
+  width: auto;
+  justify-content: center;
+}
+
+[data-collapsible="icon"] [data-sidebar="menu-button"].sidebar-nav-btn {
+  display: flex !important;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 8px;
+  grid-template-columns: none;
+  overflow: hidden;
+}
+
+[data-collapsible="icon"] .sidebar-nav-label,
+[data-collapsible="icon"] .sidebar-nav-count {
+  display: none;
+}
+
 .sidebar-account {
   min-width: 0;
   flex: 1;
@@ -482,6 +632,7 @@ html.electron .signin-card button {
 }
 
 .shortcut-hint.is-visible {
+  visibility: visible;
   opacity: 1;
 }
 
@@ -497,6 +648,7 @@ html.electron .signin-card button {
   border: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 12px;
   white-space: nowrap;
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s ease;
@@ -548,6 +700,8 @@ html.electron .signin-card button {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--bg-thread);
 }
 
@@ -557,6 +711,8 @@ html.electron .signin-card button {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .settings-back-link {
@@ -583,8 +739,10 @@ html.electron .signin-card button {
   flex-direction: column;
   gap: 2px;
   padding: 0 8px 16px;
-  flex: 1;
-  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .settings-nav-label {
@@ -725,8 +883,10 @@ html.electron .signin-card button {
 }
 
 .settings-body {
-  flex: 1;
-  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 16px 24px 32px;
   display: flex;
   flex-direction: column;
@@ -1099,6 +1259,8 @@ html.electron .signin-card button {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--bg-list);
   border-right: 1px solid var(--border);
 }
@@ -1173,8 +1335,10 @@ html.electron .signin-card button {
 }
 
 .list-scroll {
-  flex: 1;
-  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding-bottom: 12px;
 }
 
@@ -1295,6 +1459,8 @@ html.electron .signin-card button {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
   background: var(--bg-thread);
 }
 
@@ -1344,8 +1510,10 @@ html.electron .signin-card button {
 }
 
 .thread-scroll {
-  flex: 1;
-  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 16px 18px 8px;
 }
 
@@ -1411,14 +1579,19 @@ html.electron .signin-card button {
 
 .bubble {
   background: var(--in);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 10px;
   width: fit-content;
   max-width: 100%;
+  overflow: visible;
+  height: auto;
+  max-height: none;
 }
 
 .bubble-row.is-out .bubble {
   background: var(--out);
+  border-color: transparent;
 }
 
 .attach-list {
@@ -1790,9 +1963,72 @@ html.electron .signin-card button {
 }
 
 .bubble-body {
-  white-space: pre-wrap;
+  overflow: visible;
+  height: auto;
+  max-height: none;
   overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--text);
+}
+
+.bubble-body.is-plain {
+  white-space: pre-wrap;
+}
+
+.bubble-body.is-html {
+  white-space: normal;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.bubble-body.is-html a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.bubble-body.is-html img {
+  display: block;
+  max-width: 100%;
+  height: auto !important;
+  margin: 8px 0;
+  border-radius: 6px;
+}
+
+.bubble-body.is-html ul,
+.bubble-body.is-html ol {
+  margin: 6px 0;
+  padding-left: 1.2em;
+}
+
+.bubble-body.is-html blockquote {
+  margin: 8px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  color: var(--text-2);
+}
+
+.bubble-body.is-html table {
+  width: 100% !important;
+  max-width: 100%;
+  height: auto !important;
+  border-collapse: collapse;
+}
+
+.bubble-body.is-html td,
+.bubble-body.is-html th {
+  height: auto !important;
+  max-height: none !important;
+}
+
+.bubble-body.is-html img,
+.bubble-body.is-html table,
+.bubble-body.is-html td,
+.bubble-body.is-html th,
+.bubble-body.is-html div {
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  float: none !important;
 }
 
 .bubble-body h1,
@@ -2016,6 +2252,10 @@ html.electron .signin-card button {
 .btn-primary.account-connect {
   min-width: 0;
   margin-top: 0;
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
 }
 
 .btn-ghost {

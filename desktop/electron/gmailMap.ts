@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { decodeBase64UrlText } from "./pkce.js";
+import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import type { GmailPayload, GmailThread } from "./gmailApi.js";
 import type {
   Attachment,
@@ -191,15 +191,17 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
   return { visible: plain.slice(0, match).trim(), quoted: plain.slice(match).trim() };
 }
 
+const MAX_INLINE_BYTES = 400_000;
+
 function clipMime(payload?: GmailPayload): { body: string; quoted?: string; htmlBody?: string } {
   const parts = decodeParts(payload);
   if (parts.html) {
     const split = splitHtmlQuote(parts.html);
-    const visible = htmlToText(split.visible) || split.visible;
+    const visibleHtml = split.visible || parts.html;
     return {
-      body: visible.trim() || htmlToText(parts.html),
+      body: htmlToText(split.visible) || htmlToText(parts.html),
       quoted: htmlToText(split.quoted) || undefined,
-      htmlBody: split.visible || parts.html,
+      htmlBody: visibleHtml,
     };
   }
   if (parts.plain) {
@@ -209,10 +211,77 @@ function clipMime(payload?: GmailPayload): { body: string; quoted?: string; html
   return { body: "" };
 }
 
+function headerOf(part: GmailPayload, name: string): string {
+  return headerMap(part)[name] ?? "";
+}
+
+function contentIdOf(part: GmailPayload): string | null {
+  const raw = headerOf(part, "content-id").trim();
+  if (!raw) return null;
+  return raw.replace(/^<|>$/g, "").trim().toLowerCase() || null;
+}
+
+function collectCidData(payload?: GmailPayload): Map<string, { mime: string; base64: string }> {
+  const map = new Map<string, { mime: string; base64: string }>();
+  if (!payload) return map;
+  const walk = (part: GmailPayload) => {
+    const mime = (part.mimeType ?? "application/octet-stream").toLowerCase();
+    if (mime.startsWith("multipart/")) {
+      for (const child of part.parts ?? []) walk(child);
+      return;
+    }
+    const cid = contentIdOf(part);
+    const data = part.body?.data;
+    if (!cid || !data) return;
+    if (!mime.startsWith("image/")) return;
+    const bytes = decodeBase64Url(data);
+    if (bytes.length === 0 || bytes.length > MAX_INLINE_BYTES) return;
+    const dataUrl = { mime: mime.split(";")[0] ?? mime, base64: bytes.toString("base64") };
+    map.set(cid, dataUrl);
+    const local = cid.split("@")[0];
+    if (local && !map.has(local)) map.set(local, dataUrl);
+  };
+  walk(payload);
+  return map;
+}
+
+function normalizeCid(raw: string): string {
+  let cid = raw.replace(/^<|>$/g, "").trim().toLowerCase();
+  try {
+    cid = decodeURIComponent(cid);
+  } catch {
+    /* keep */
+  }
+  return cid;
+}
+
+function rewriteCidImages(
+  html: string,
+  cids: Map<string, { mime: string; base64: string }>,
+): { html: string; inlined: Set<string> } {
+  const inlined = new Set<string>();
+  if (!cids.size) return { html, inlined };
+  const next = html.replace(
+    /\bsrc\s*=\s*(["']?)cid:([^"'>\s]+)\1/gi,
+    (match, quote: string, raw: string) => {
+      const cid = normalizeCid(raw);
+      const part = cids.get(cid) ?? cids.get(cid.split("@")[0] ?? "");
+      if (!part) return match;
+      inlined.add(cid);
+      const local = cid.split("@")[0];
+      if (local) inlined.add(local);
+      const q = quote || '"';
+      return `src=${q}data:${part.mime};base64,${part.base64}${q}`;
+    },
+  );
+  return { html: next, inlined };
+}
+
 function collectAttachments(
   payload: GmailPayload | undefined,
   messageID: string,
   accountEmail: string,
+  inlinedCids: Set<string>,
 ): Attachment[] {
   if (!payload) return [];
   const result: Attachment[] = [];
@@ -222,6 +291,8 @@ function collectAttachments(
       for (const child of part.parts ?? []) walk(child);
       return;
     }
+    const cid = contentIdOf(part);
+    if (cid && (inlinedCids.has(cid) || inlinedCids.has(cid.split("@")[0] ?? ""))) return;
     const filename = part.filename?.trim();
     const attachmentId = part.body?.attachmentId;
     if (!filename && !attachmentId) return;
@@ -326,18 +397,20 @@ function mapThread(
     }
 
     const clipped = clipMime(gmail.payload);
+    const cidData = collectCidData(gmail.payload);
+    const rewritten = clipped.htmlBody ? rewriteCidImages(clipped.htmlBody, cidData) : { html: "", inlined: new Set<string>() };
     mapped.push({
       id: stableUuid("msg", accountEmail, gmail.id),
       conversationID,
       from: fromEmail,
       sentAt,
-      body: clipped.htmlBody || clipped.body,
+      body: clipped.body,
       recipientEmails: recipients,
-      attachments: collectAttachments(gmail.payload, gmail.id, accountEmail),
+      attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, rewritten.inlined),
       gmailMessageID: gmail.id,
       quotedBody: clipped.quoted,
       isPartial: false,
-      htmlBody: clipped.htmlBody,
+      htmlBody: rewritten.html || clipped.htmlBody,
     });
   }
 

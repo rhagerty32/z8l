@@ -81,7 +81,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
                   className="btn-primary account-connect"
                   type="button"
                   onClick={() => void actions().connectGoogle()}
-                  disabled={state.signingIn || (state.electron && !state.oauthConfigured)}
+                  disabled={state.signingIn}
                 >
                   Connect Google
                 </button>
@@ -102,6 +102,12 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             </div>
           ) : null}
           {state.authError ? <p className="settings-error">{state.authError}</p> : null}
+          {!state.authError && state.electron && !state.oauthConfigured ? (
+            <p className="settings-error">
+              Add a Desktop OAuth client ID to desktop/.env (GOOGLE_CLIENT_ID). Copy desktop/.env.example, then
+              restart npm run dev.
+            </p>
+          ) : null}
           {!state.electron ? (
             <p className="settings-hint">OAuth and Gmail sync run in the Electron app (`npm run dev`), not the browser tab.</p>
           ) : null}

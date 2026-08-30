@@ -1,9 +1,16 @@
-import { useState } from "react";
-import { Blocks, Waypoints } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { CircleHelp, Waypoints } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
+import { desktopAPI, type TailscalePeer } from "../desktopApi";
+import {
+  hubspotAddressConfigured,
+  setHubSpotApiConfigured,
+  setHubSpotBccAddress,
+  useHubSpot,
+} from "../hubspotStore";
+import { HubSpotIcon } from "../icons";
 import { grokBotConfigured, patchGrokBot, useIntegrations } from "../integrations";
 import { useTailscale } from "../tailscaleStore";
-import type { TailscalePeer } from "../desktopApi";
 
 const HIDDEN_HOSTS = new Set([
   "spotsentry",
@@ -50,7 +57,7 @@ export function SettingsIntegrations() {
       <header className="settings-header">
         <div>
           <h2>Integrations</h2>
-          <p>Grok Bot, Tailscale teammates, and HubSpot when it lands.</p>
+          <p>Grok Bot, Tailscale teammates, and HubSpot.</p>
         </div>
       </header>
       <div className="settings-body">
@@ -206,19 +213,167 @@ export function SettingsIntegrations() {
           </p>
         </div>
 
-        <div className="integration-card is-soon">
-          <div className="integration-card-head">
-            <div className="integration-mark is-placeholder" aria-hidden>
-              <Blocks size={20} strokeWidth={1.7} />
-            </div>
-            <div className="integration-card-copy">
-              <strong>HubSpot</strong>
-              <span>Coming soon.</span>
-            </div>
-            <span className="integration-soon">Soon</span>
-          </div>
-        </div>
+        <HubSpotCard />
       </div>
     </>
+  );
+}
+
+function FieldHelp({ text }: { text: string }) {
+  return (
+    <span className="settings-help" tabIndex={0} aria-label={text}>
+      <CircleHelp size={13} strokeWidth={1.75} aria-hidden />
+      <span className="settings-help-tip" role="tooltip">
+        {text}
+      </span>
+    </span>
+  );
+}
+
+function HubSpotCard() {
+  const prefs = useHubSpot();
+  const [draft, setDraft] = useState(prefs.bccAddress);
+  const [token, setToken] = useState("");
+  const [tokenSaved, setTokenSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    void desktopAPI()
+      ?.hubspotStatus?.()
+      .then((status) => {
+        setTokenSaved(Boolean(status?.configured));
+        setHubSpotApiConfigured(Boolean(status?.configured));
+      })
+      .catch(() => setTokenSaved(false));
+    return () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    };
+  }, []);
+
+  const unchanged = draft === prefs.bccAddress;
+  const typed = draft.trim();
+
+  const flashSaved = () => {
+    setJustSaved(true);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setJustSaved(false), 1600);
+  };
+
+  const save = () => {
+    if (unchanged) return;
+    if (typed && !hubspotAddressConfigured(draft)) {
+      setError("Enter an address that looks like an email.");
+      setJustSaved(false);
+      return;
+    }
+    setHubSpotBccAddress(typed);
+    setDraft(typed);
+    setError(null);
+    flashSaved();
+  };
+
+  const saveToken = async () => {
+    const api = desktopAPI();
+    if (!api?.hubspotSetToken) {
+      setTokenError("HubSpot needs the Electron app.");
+      return;
+    }
+    setTokenBusy(true);
+    setTokenError(null);
+    try {
+      const status = await api.hubspotSetToken(token);
+      setTokenSaved(status.configured);
+      setHubSpotApiConfigured(status.configured);
+      setToken("");
+    } catch (err) {
+      setTokenError(err instanceof Error ? err.message : "Could not save the token.");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  return (
+    <div className="integration-card">
+      <div className="integration-card-head">
+        <div className="integration-mark is-placeholder" aria-hidden>
+          <HubSpotIcon size={20} />
+        </div>
+        <div className="integration-card-copy">
+          <strong>HubSpot</strong>
+          <span>Track sent mail, and attach contacts, companies, and deals.</span>
+        </div>
+      </div>
+      <div className="settings-field integration-hubspot-fields">
+        <div className="settings-field-label">
+          <strong>
+            BCC address
+            <FieldHelp text="Sent mail is BCC’d when Track with HubSpot is on. Optional if you only attach records." />
+          </strong>
+        </div>
+        <form
+          className="settings-field-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <input
+            className="settings-text-input"
+            type="email"
+            autoComplete="off"
+            spellCheck={false}
+            value={draft}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setError(null);
+              setJustSaved(false);
+            }}
+            placeholder="xxxxxxxx@bcc.hubspot.com"
+            aria-invalid={Boolean(error)}
+          />
+          <button className="settings-save" type="submit" disabled={unchanged}>
+            Save
+          </button>
+          {justSaved ? <span className="settings-save-note">Saved</span> : null}
+        </form>
+        {error ? <p className="settings-error">Enter an address that looks like an email.</p> : null}
+
+        <div className="settings-field-label settings-field-label-sub">
+          <strong>
+            Private app token
+            <FieldHelp text="Create a private app with contacts, companies, and deals (read) plus emails (write). Stored encrypted on this Mac." />
+          </strong>
+        </div>
+        <form
+          className="settings-field-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveToken();
+          }}
+        >
+          <input
+            className="settings-text-input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={token}
+            onChange={(e) => {
+              setToken(e.target.value);
+              setTokenError(null);
+            }}
+            placeholder={tokenSaved ? "Token saved — paste to replace" : "pat-na1-…"}
+            aria-invalid={Boolean(tokenError)}
+          />
+          <button className="settings-save" type="submit" disabled={tokenBusy || (!token.trim() && !tokenSaved)}>
+            {token.trim() ? "Save" : tokenSaved ? "Remove" : "Save"}
+          </button>
+        </form>
+        {tokenError ? <p className="settings-error">{tokenError}</p> : null}
+      </div>
+    </div>
   );
 }

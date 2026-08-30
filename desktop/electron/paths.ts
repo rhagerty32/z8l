@@ -23,3 +23,13 @@ export function mailPath(): string {
 export function tokensPath(): string {
   return path.join(userDataDir(), "google-tokens.bin");
 }
+
+export function hubspotTokenPath(): string {
+  return path.join(userDataDir(), "hubspot-token.bin");
+}
+
+export function avatarsDir(): string {
+  const dir = path.join(userDataDir(), "avatars");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}

@@ -83,6 +83,24 @@ export type TailscaleSnapshot = {
   typers: TailscaleTyper[];
 };
 
+export type HubSpotKind = "contact" | "company" | "deal";
+
+export type HubSpotRecord = {
+  kind: HubSpotKind;
+  id: string;
+  name: string;
+  subtitle: string;
+};
+
+export type HubSpotLogPayload = {
+  subject: string;
+  text: string;
+  html?: string;
+  from: string;
+  to: string[];
+  associations: { kind: HubSpotKind; id: string }[];
+};
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -115,6 +133,11 @@ export type DesktopAPI = {
   renamePerson?: (email: string, name: string) => Promise<Bootstrap>;
   draftStatus?: () => Promise<DraftStatus>;
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
+  hubspotStatus?: () => Promise<{ configured: boolean }>;
+  hubspotSetToken?: (token: string) => Promise<{ configured: boolean }>;
+  hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;
+  hubspotSuggest?: (emails: string[]) => Promise<HubSpotRecord[]>;
+  hubspotLogEmail?: (payload: HubSpotLogPayload) => Promise<void>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   appIcon?: () => Promise<AppIconStyle>;
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;

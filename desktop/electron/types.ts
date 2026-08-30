@@ -28,6 +28,7 @@ export type Person = {
   signatureText?: string;
   /** User set this name in z8l; Gmail sync must not replace it. */
   nameLocked?: boolean;
+  pictureURL?: string;
 };
 
 export type Account = {
@@ -54,6 +55,7 @@ export type Message = {
   sentAt: string;
   body: string;
   recipientEmails: string[];
+  bccEmails?: string[];
   attachments: Attachment[];
   gmailMessageID?: string;
   rfcMessageID?: string;

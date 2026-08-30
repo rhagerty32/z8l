@@ -36,6 +36,8 @@ import { initialsFrom } from "./person";
 import { applyingProfile, parseProfile } from "./personProfile";
 import { appendedTo } from "./mailSignature";
 import { getSignature } from "./signatureStore";
+import { mergeHubSpotBcc } from "./hubspotStore";
+import { takeHubSpotAssociations } from "./hubspotAssociations";
 import { editorPlainText } from "./editorSettings";
 import { looksLikeHtml } from "./emailHtml";
 import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
@@ -265,6 +267,7 @@ function withLockedNames(people: Record<string, Person>): Record<string, Person>
       address: prev?.address,
       signatureText: prev?.signatureText,
       nameLocked: true,
+      pictureURL: prev?.pictureURL,
     };
   }
   return next;
@@ -534,6 +537,7 @@ export function actions() {
         ...(state.replyCcByThread[conversationID] ?? []),
         ...(state.replyBccByThread[conversationID] ?? []),
       ]);
+      const bccEmails = mergeHubSpotBcc();
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID,
@@ -542,11 +546,19 @@ export function actions() {
         body: signed,
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails,
+        bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments: (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment),
       };
       const extraLabels = pendingLabelIDs(state.pendingLabelsByThread[conversationID] ?? []);
       const userLabelIDs = mergeLabelIDs(conversation.userLabelIDs, extraLabels);
       persistConversationLabels(conversationID, userLabelIDs);
+      logHubSpotSend({
+        draftId: conversationID,
+        subject: conversation.subject,
+        html: signed,
+        from: state.account.email,
+        to: uniqueMailAddresses([...toEmails, ...(state.replyCcByThread[conversationID] ?? [])]),
+      });
       const restDrafts = { ...state.draftByThread };
       delete restDrafts[conversationID];
       const restAttach = { ...state.draftAttachmentsByThread };
@@ -674,6 +686,7 @@ export function actions() {
         userLabelIDs,
       };
       const signed = appendedTo(getSignature(), html, false);
+      const bccEmails = mergeHubSpotBcc();
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID: id,
@@ -682,8 +695,16 @@ export function actions() {
         body: signed,
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails: uniqueMailAddresses([...toList, ...cc, ...bcc]),
+        bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
       };
+      logHubSpotSend({
+        draftId: "new",
+        subject: state.compose.subject.trim(),
+        html: signed,
+        from: state.account.email,
+        to: uniqueMailAddresses([...toList, ...cc]),
+      });
       set({
         people: { ...nextPeople, [to]: person },
         conversations: [conversation, ...state.conversations],
@@ -880,6 +901,7 @@ export function actions() {
         address: prev?.address,
         signatureText: prev?.signatureText,
         nameLocked: true,
+        pictureURL: prev?.pictureURL,
       };
       set({ people: { ...state.people, [key]: person } });
       saveLockedName(key, trimmed);
@@ -1081,6 +1103,29 @@ export function actions() {
       set({ replyToEmailsByThread: replyTo, replyCcByThread: replyCc, replyBccByThread: replyBcc });
     },
   };
+}
+
+function logHubSpotSend(args: {
+  draftId: string;
+  subject: string;
+  html: string;
+  from: string;
+  to: string[];
+}) {
+  const associations = takeHubSpotAssociations(args.draftId);
+  if (!associations.length) return;
+  void desktopAPI()
+    ?.hubspotLogEmail?.({
+      subject: args.subject,
+      text: editorPlainText(args.html),
+      html: args.html,
+      from: args.from,
+      to: args.to,
+      associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
+    })
+    .catch((error: unknown) => {
+      console.warn("[z8l] HubSpot log failed", error);
+    });
 }
 
 function uniqueMailAddresses(emails: string[]): string[] {

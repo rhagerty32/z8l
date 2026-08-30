@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { desktopAPI } from "../desktopApi";
 import { emailHtmlForBubble, looksLikeHtml } from "../emailHtml";
 import { editorPlainText } from "../editorSettings";
-import { conversationTitle, dateSeparator, messageTime } from "../format";
+import { conversationTitle, dateSeparator, messageTime, personForEmail } from "../format";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { useAppPrefs } from "../appPrefs";
@@ -68,7 +68,7 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   const title = conversationTitle(conversation, state.people, selfEmails);
   const others = conversation.participantEmails
     .filter((e) => !selfEmails.has(e.toLowerCase()))
-    .map((e) => state.people[e.toLowerCase()] ?? state.people[e])
+    .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
   const messages = state.messages[conversation.id] ?? [];
   const draft = state.draftByThread[conversation.id] ?? "";
@@ -485,6 +485,7 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         value={draft}
         onChange={(value) => actions().setThreadDraft(conversation.id, value)}
         onSend={() => actions().sendReply(conversation.id)}
+        hubspotDraftId={conversation.id}
         onDraftReply={() => void runDraft()}
         isDraftingReply={drafting}
         draftReplyEnabled={state.draftReplyAvailable}
@@ -646,7 +647,7 @@ function TimelineRow({
     return (
       <Bubble
         message={item.message}
-        person={state.people[item.message.from.toLowerCase()] ?? state.people[item.message.from]}
+        person={personForEmail(state.people, item.message.from)}
         threadMessages={state.messages[item.message.conversationID] ?? []}
         outgoing={item.message.from.toLowerCase() === state.account?.email.toLowerCase()}
         grouped={item.grouped}
@@ -715,7 +716,7 @@ function TimelineRow({
                   <Bubble
                     key={message.id}
                     message={message}
-                    person={state.people[message.from.toLowerCase()] ?? state.people[message.from]}
+                    person={personForEmail(state.people, message.from)}
                     threadMessages={state.messages[message.conversationID] ?? []}
                     outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
                     grouped={content.entry.grouped}
@@ -769,7 +770,7 @@ function SenderDigest({
   onForward: (message: Message) => void;
   onViewRaw: (message: Message, section: RawSection) => void;
 }) {
-  const person = state.people[item.from.toLowerCase()] ?? state.people[item.from];
+  const person = personForEmail(state.people, item.from);
   const name = person?.name ?? item.from;
   const first = item.messages[0];
   const last = item.messages.at(-1);

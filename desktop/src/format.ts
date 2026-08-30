@@ -17,13 +17,22 @@ export function personSwatch(color: Person["color"]) {
   return COLORS[color];
 }
 
-export function accountPerson(account: Account): Person {
+export function accountPerson(account: Account, extras?: Partial<Person>): Person {
   return {
     name: account.displayName,
     email: account.email,
     initials: initialsFrom(account.displayName),
     color: account.color,
+    ...extras,
   };
+}
+
+export function personForEmail(
+  people: Record<string, Person>,
+  email: string,
+  fallback?: Person,
+): Person | undefined {
+  return people[email.toLowerCase()] ?? people[email] ?? fallback;
 }
 
 export function initialsFrom(name: string): string {

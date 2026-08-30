@@ -1,0 +1,236 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { PeopleAPIClient } from "./peopleApi.js";
+import { avatarsDir } from "./paths.js";
+
+export const AVATAR_SCHEME = "z8l-avatar";
+
+export type CachedPhoto = {
+  email: string;
+  pictureURL: string;
+  fetchedAt: number;
+};
+
+type AvatarRecord = {
+  fetchedAt: number;
+  remoteURL: string;
+  fileName: string;
+};
+
+const OWN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const OTHER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const FILE_NAME = /^[a-f0-9]{64}\.(jpg|png)$/;
+
+let index: Record<string, AvatarRecord> | null = null;
+let directoryCache: Record<string, string> = {};
+let directoryFetchedAt = 0;
+
+function indexPath(): string {
+  return path.join(avatarsDir(), "index.json");
+}
+
+function loadIndex(): Record<string, AvatarRecord> {
+  if (index) return index;
+  try {
+    index = JSON.parse(fs.readFileSync(indexPath(), "utf8")) as Record<string, AvatarRecord>;
+  } catch {
+    index = {};
+  }
+  return index;
+}
+
+function saveIndex(): void {
+  const current = loadIndex();
+  fs.writeFileSync(indexPath(), JSON.stringify(current), { mode: 0o600 });
+}
+
+function fileStem(email: string): string {
+  return createHash("sha256").update(email.toLowerCase()).digest("hex");
+}
+
+export function avatarPictureURL(fileName: string): string {
+  return `${AVATAR_SCHEME}://local/${fileName}`;
+}
+
+export function isPlaceholderPhoto(url: string): boolean {
+  return url.includes("default-user") || url.includes("/AAAAAAAAAAI/");
+}
+
+export function sizedPhotoURL(raw: string): string {
+  return raw.replace(/=s\d+/, "=s256");
+}
+
+function needsFetch(email: string, maxAge: number): boolean {
+  const key = email.toLowerCase();
+  const record = loadIndex()[key];
+  if (!record) return true;
+  const file = path.join(avatarsDir(), record.fileName);
+  if (!fs.existsSync(file)) return true;
+  return Date.now() - record.fetchedAt >= maxAge;
+}
+
+function savePhoto(email: string, data: Buffer, contentType: string, remoteURL: string): CachedPhoto | null {
+  if (data.length <= 32) return null;
+  const key = email.toLowerCase();
+  const ext = contentType.includes("png") ? "png" : "jpg";
+  const fileName = `${fileStem(key)}.${ext}`;
+  const file = path.join(avatarsDir(), fileName);
+  try {
+    fs.writeFileSync(file, data, { mode: 0o600 });
+  } catch (error) {
+    console.log("[z8l] avatar save failed:", error instanceof Error ? error.message : error);
+    return null;
+  }
+  const fetchedAt = Date.now();
+  loadIndex()[key] = { fetchedAt, remoteURL, fileName };
+  saveIndex();
+  return { email: key, pictureURL: avatarPictureURL(fileName), fetchedAt };
+}
+
+function cachedDirectoryIfFresh(maxAge: number): Record<string, string> | null {
+  if (maxAge === Infinity) {
+    return Object.keys(directoryCache).length ? directoryCache : null;
+  }
+  if (!directoryFetchedAt || Date.now() - directoryFetchedAt >= maxAge) return null;
+  return Object.keys(directoryCache).length ? directoryCache : null;
+}
+
+function storeDirectory(map: Record<string, string>): void {
+  directoryCache = map;
+  directoryFetchedAt = Date.now();
+}
+
+async function listedDirectory(
+  client: PeopleAPIClient,
+): Promise<{ photos: Record<string, string>; names: Record<string, string> }> {
+  const cached = cachedDirectoryIfFresh(OTHER_MAX_AGE_MS);
+  if (cached) return { photos: cached, names: {} };
+  try {
+    const fresh = await client.directory();
+    if (Object.keys(fresh.photos).length > 0) {
+      storeDirectory(fresh.photos);
+      return fresh;
+    }
+    return { photos: cachedDirectoryIfFresh(Infinity) ?? {}, names: fresh.names };
+  } catch (error) {
+    console.log("[z8l] people directory failed:", error instanceof Error ? error.message : error);
+    return { photos: cachedDirectoryIfFresh(Infinity) ?? {}, names: {} };
+  }
+}
+
+async function download(email: string, remoteURL: string): Promise<CachedPhoto | null> {
+  const url = sizedPhotoURL(remoteURL);
+  try {
+    const response = await fetch(url, {
+      headers: { "User-Agent": "z8l/0.1" },
+      redirect: "follow",
+    });
+    if (!response.ok) return null;
+    const type = response.headers.get("content-type") ?? "";
+    const data = Buffer.from(await response.arrayBuffer());
+    return savePhoto(email, data, type, remoteURL);
+  } catch {
+    return null;
+  }
+}
+
+async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+export const ProfilePhotoSync = {
+  hydrate(): CachedPhoto[] {
+    const snapshot = loadIndex();
+    const hits: CachedPhoto[] = [];
+    for (const [email, record] of Object.entries(snapshot)) {
+      const file = path.join(avatarsDir(), record.fileName);
+      if (!fs.existsSync(file)) continue;
+      hits.push({
+        email,
+        pictureURL: avatarPictureURL(record.fileName),
+        fetchedAt: record.fetchedAt,
+      });
+    }
+    return hits;
+  },
+
+  async refresh(args: {
+    accountEmail: string;
+    accessToken: string;
+    pictureURL?: string;
+    emails: string[];
+  }): Promise<{ photos: CachedPhoto[]; names: Record<string, string> }> {
+    const client = new PeopleAPIClient(args.accessToken);
+    const remote: Record<string, string> = {};
+    let names: Record<string, string> = {};
+    const own = args.accountEmail.toLowerCase();
+    const wanted = new Set([...args.emails.map((email) => email.toLowerCase()), own]);
+
+    if (needsFetch(own, OWN_MAX_AGE_MS)) {
+      const sessionPicture = args.pictureURL?.trim();
+      if (sessionPicture && !isPlaceholderPhoto(sessionPicture)) {
+        remote[own] = sessionPicture;
+      }
+      try {
+        const info = await client.userInfo();
+        const picture = info.picture?.trim();
+        if (picture && !isPlaceholderPhoto(picture)) {
+          remote[(info.email ?? own).toLowerCase()] = picture;
+        }
+      } catch (error) {
+        console.log("[z8l] userinfo picture failed:", error instanceof Error ? error.message : error);
+      }
+    }
+
+    const othersNeedFetch = [...wanted].some(
+      (email) => email !== own && needsFetch(email, OTHER_MAX_AGE_MS),
+    );
+    if (othersNeedFetch) {
+      const directory = await listedDirectory(client);
+      names = directory.names;
+      for (const [email, url] of Object.entries(directory.photos)) {
+        if (remote[email] || isPlaceholderPhoto(url)) continue;
+        remote[email] = url;
+      }
+    }
+
+    const jobs = [...wanted]
+      .map((email) => {
+        const remoteURL = remote[email];
+        const maxAge = email === own ? OWN_MAX_AGE_MS : OTHER_MAX_AGE_MS;
+        if (!remoteURL || !needsFetch(email, maxAge)) return null;
+        return { email, remoteURL };
+      })
+      .filter((job): job is { email: string; remoteURL: string } => Boolean(job));
+
+    const downloaded = await mapPool(jobs, 6, (job) => download(job.email, job.remoteURL));
+    return { photos: downloaded.filter((hit): hit is CachedPhoto => Boolean(hit)), names };
+  },
+};
+
+export function avatarFileForRequest(requestURL: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(requestURL);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== `${AVATAR_SCHEME}:`) return null;
+  const fileName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+  if (!FILE_NAME.test(fileName)) return null;
+  const file = path.join(avatarsDir(), fileName);
+  if (!fs.existsSync(file)) return null;
+  return file;
+}

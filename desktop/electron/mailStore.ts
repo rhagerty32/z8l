@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { redistributeForks } from "./forks.js";
+import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { mailPath, prefsPath } from "./paths.js";
-import type { Conversation, DataMode, MailCache, Message } from "./types.js";
+import type { Conversation, DataMode, MailCache, Message, Person } from "./types.js";
 
 export type AppIconStyle = "light" | "dark" | "clear";
 
@@ -133,6 +134,7 @@ export function upsertCache(
       website: person.website || prev.website,
       address: person.address || prev.address,
       signatureText: person.signatureText || prev.signatureText,
+      pictureURL: person.pictureURL || prev.pictureURL,
     };
   }
 
@@ -159,6 +161,63 @@ export function upsertCache(
     pageCursors,
     lastSyncedAt: Date.now(),
   };
+}
+
+export function applyPersonPhotos(
+  cache: MailCache,
+  photos: { email: string; pictureURL: string }[],
+): MailCache {
+  if (photos.length === 0) return cache;
+  const people = { ...cache.people };
+  for (const photo of photos) {
+    const key = photo.email.toLowerCase();
+    const prev = people[key];
+    people[key] = {
+      name: prev?.name || key.split("@")[0] || key,
+      email: key,
+      initials: prev?.initials || initialsFrom(prev?.name || key),
+      color: prev?.color ?? hashedColor(key),
+      title: prev?.title,
+      company: prev?.company,
+      phone: prev?.phone,
+      website: prev?.website,
+      address: prev?.address,
+      nameLocked: prev?.nameLocked,
+      pictureURL: photo.pictureURL,
+    };
+  }
+  return { ...cache, people };
+}
+
+export function applyDirectoryNames(cache: MailCache, names: Record<string, string>): MailCache {
+  const entries = Object.entries(names);
+  if (entries.length === 0) return cache;
+  const people = { ...cache.people };
+  let changed = false;
+  for (const [email, name] of entries) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    const key = email.toLowerCase();
+    const prev = people[key];
+    if (prev?.nameLocked) continue;
+    const nextName = prev ? richerName(prev.name, trimmed, key) : trimmed;
+    const person: Person = {
+      name: nextName,
+      email: key,
+      initials: initialsFrom(nextName),
+      color: prev?.color ?? hashedColor(key),
+      title: prev?.title,
+      company: prev?.company,
+      phone: prev?.phone,
+      website: prev?.website,
+      address: prev?.address,
+      nameLocked: prev?.nameLocked,
+      pictureURL: prev?.pictureURL,
+    };
+    people[key] = person;
+    changed = true;
+  }
+  return changed ? { ...cache, people } : cache;
 }
 
 function richerName(current: string, incoming: string, email: string): string {

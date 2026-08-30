@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, shell, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
 import { googleConfig } from "./config.js";
 import {
@@ -9,7 +10,17 @@ import {
   type DesktopNotificationPayload,
 } from "./notifications.js";
 import { draftStatus, generateDraftReply } from "./appleIntelligence.js";
+import {
+  hubspotConfigured,
+  logHubSpotEmail,
+  searchHubSpot,
+  suggestHubSpot,
+  verifyHubSpotToken,
+  type HubSpotLogPayload,
+} from "./hubspotApi.js";
+import { hubspotTokenStore } from "./hubspotToken.js";
 import { prefsStore } from "./mailStore.js";
+import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
@@ -21,6 +32,20 @@ app.setName(APP_NAME);
 app.setAboutPanelOptions({ applicationName: APP_NAME });
 if (process.platform === "win32") app.setAppUserModelId("app.z8l.desktop");
 process.title = APP_NAME;
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: AVATAR_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+      bypassCSP: true,
+    },
+  },
+]);
 
 const desktopRoot = googleConfig.desktopRoot;
 const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -116,6 +141,21 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
+  ipcMain.handle("z8l:hubspot-status", () => ({ configured: hubspotConfigured() }));
+  ipcMain.handle("z8l:hubspot-set-token", async (_event, token: string) => {
+    const trimmed = String(token ?? "").trim();
+    if (!trimmed) {
+      hubspotTokenStore.clear();
+      return { configured: false };
+    }
+    await verifyHubSpotToken(trimmed);
+    return { configured: true };
+  });
+  ipcMain.handle("z8l:hubspot-search", (_event, query: string) => searchHubSpot(String(query ?? "")));
+  ipcMain.handle("z8l:hubspot-suggest", (_event, emails: string[]) =>
+    suggestHubSpot(Array.isArray(emails) ? emails.map(String) : []),
+  );
+  ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => logHubSpotEmail(payload));
   ipcMain.handle("z8l:set-theme", (event, theme: "system" | "light" | "dark") => {
     nativeTheme.themeSource = theme;
     windowFrom(event)?.setBackgroundColor(chromeBackground());
@@ -228,6 +268,11 @@ function installAppMenu() {
 
 app.whenReady().then(() => {
   applyDockIcon();
+  protocol.handle(AVATAR_SCHEME, (request) => {
+    const file = avatarFileForRequest(request.url);
+    if (!file) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(file).href);
+  });
   installAppMenu();
   registerIpc();
   primeNotificationCenter();

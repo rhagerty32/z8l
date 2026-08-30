@@ -64,6 +64,8 @@ export function ComposeNew({ state }: { state: AppState }) {
           onSend={() => {
             if (canSend) actions().sendNew();
           }}
+          hubspotDraftId="new"
+          addressing={{ to, cc, bcc }}
           people={people}
           labels={state.gmailLabels}
           mergeContext={{

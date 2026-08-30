@@ -1,0 +1,248 @@
+import { hubspotTokenStore } from "./hubspotToken.js";
+
+export type HubSpotKind = "contact" | "company" | "deal";
+
+export type HubSpotRecord = {
+  kind: HubSpotKind;
+  id: string;
+  name: string;
+  subtitle: string;
+};
+
+export type HubSpotLogPayload = {
+  subject: string;
+  text: string;
+  html?: string;
+  from: string;
+  to: string[];
+  associations: { kind: HubSpotKind; id: string }[];
+};
+
+const BASE = "https://api.hubapi.com";
+
+const EMAIL_ASSOC: Record<HubSpotKind, number> = {
+  contact: 198,
+  company: 186,
+  deal: 210,
+};
+
+class HubSpotError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HubSpotError";
+  }
+}
+
+async function hubFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = hubspotTokenStore.load();
+  if (!token) throw new HubSpotError("Add a HubSpot private app token in Settings → HubSpot.");
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  if (res.status === 401) throw new HubSpotError("HubSpot token was rejected. Check the private app token.");
+  return res;
+}
+
+async function hubJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await hubFetch(path, init);
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    let message = body.trim() || `HubSpot request failed (${res.status}).`;
+    try {
+      const parsed = JSON.parse(body) as { message?: string };
+      if (parsed.message) message = parsed.message;
+    } catch {
+      /* keep raw body */
+    }
+    throw new HubSpotError(message);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+type SearchHit = {
+  id: string;
+  properties?: Record<string, string | null>;
+};
+
+function contactName(props: Record<string, string | null> | undefined, fallback: string) {
+  const name = `${props?.firstname ?? ""} ${props?.lastname ?? ""}`.trim();
+  return name || props?.email || fallback;
+}
+
+function asContact(hit: SearchHit): HubSpotRecord {
+  return {
+    kind: "contact",
+    id: hit.id,
+    name: contactName(hit.properties, hit.id),
+    subtitle: hit.properties?.email ?? "",
+  };
+}
+
+function asCompany(hit: SearchHit): HubSpotRecord {
+  return {
+    kind: "company",
+    id: hit.id,
+    name: hit.properties?.name || hit.id,
+    subtitle: hit.properties?.domain ?? "",
+  };
+}
+
+function asDeal(hit: SearchHit): HubSpotRecord {
+  return {
+    kind: "deal",
+    id: hit.id,
+    name: hit.properties?.dealname || hit.id,
+    subtitle: hit.properties?.dealstage ?? "",
+  };
+}
+
+export async function verifyHubSpotToken(token: string): Promise<void> {
+  const previous = hubspotTokenStore.load();
+  hubspotTokenStore.save(token);
+  try {
+    const res = await hubFetch("/crm/v3/objects/contacts?limit=1&properties=email");
+    if (!res.ok) {
+      hubspotTokenStore.save(previous ?? "");
+      throw new HubSpotError("HubSpot token was rejected. Check scopes on the private app.");
+    }
+  } catch (error) {
+    hubspotTokenStore.save(previous ?? "");
+    throw error;
+  }
+}
+
+export function hubspotConfigured(): boolean {
+  return hubspotTokenStore.configured();
+}
+
+export async function searchHubSpot(query: string): Promise<HubSpotRecord[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const body = (properties: string[]) =>
+    JSON.stringify({ query: q, limit: 6, properties });
+  const [contacts, companies, deals] = await Promise.all([
+    hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/contacts/search", {
+      method: "POST",
+      body: body(["email", "firstname", "lastname"]),
+    }).catch(() => ({ results: [] })),
+    hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/companies/search", {
+      method: "POST",
+      body: body(["name", "domain"]),
+    }).catch(() => ({ results: [] })),
+    hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/deals/search", {
+      method: "POST",
+      body: body(["dealname", "dealstage"]),
+    }).catch(() => ({ results: [] })),
+  ]);
+  return [
+    ...(contacts.results ?? []).map(asContact),
+    ...(companies.results ?? []).map(asCompany),
+    ...(deals.results ?? []).map(asDeal),
+  ];
+}
+
+async function associatedIds(fromKind: string, id: string, toKind: string): Promise<string[]> {
+  const res = await hubJson<{ results?: { toObjectId: number | string }[] }>(
+    `/crm/v4/objects/${fromKind}/${id}/associations/${toKind}`,
+  ).catch(() => ({ results: [] }));
+  return (res.results ?? []).map((row) => String(row.toObjectId));
+}
+
+async function fetchByIds(kind: HubSpotKind, ids: string[]): Promise<HubSpotRecord[]> {
+  const unique = [...new Set(ids)].slice(0, 8);
+  if (!unique.length) return [];
+  const properties =
+    kind === "contact"
+      ? ["email", "firstname", "lastname"]
+      : kind === "company"
+        ? ["name", "domain"]
+        : ["dealname", "dealstage"];
+  const path =
+    kind === "contact"
+      ? "/crm/v3/objects/contacts/batch/read"
+      : kind === "company"
+        ? "/crm/v3/objects/companies/batch/read"
+        : "/crm/v3/objects/deals/batch/read";
+  const payload = await hubJson<{ results?: SearchHit[] }>(path, {
+    method: "POST",
+    body: JSON.stringify({ properties, inputs: unique.map((id) => ({ id })) }),
+  }).catch(() => ({ results: [] }));
+  const map = kind === "contact" ? asContact : kind === "company" ? asCompany : asDeal;
+  return (payload.results ?? []).map(map);
+}
+
+export async function suggestHubSpot(emails: string[]): Promise<HubSpotRecord[]> {
+  const unique = [
+    ...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean)),
+  ].slice(0, 8);
+  if (!unique.length) return [];
+  const contacts: HubSpotRecord[] = [];
+  for (const email of unique) {
+    const found = await hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/contacts/search", {
+      method: "POST",
+      body: JSON.stringify({
+        filterGroups: [
+          { filters: [{ propertyName: "email", operator: "EQ", value: email }] },
+        ],
+        properties: ["email", "firstname", "lastname"],
+        limit: 1,
+      }),
+    }).catch(() => ({ results: [] }));
+    const hit = found.results?.[0];
+    if (hit) contacts.push(asContact(hit));
+  }
+  const companyIds: string[] = [];
+  const dealIds: string[] = [];
+  for (const contact of contacts) {
+    const [companies, deals] = await Promise.all([
+      associatedIds("contacts", contact.id, "companies"),
+      associatedIds("contacts", contact.id, "deals"),
+    ]);
+    companyIds.push(...companies);
+    dealIds.push(...deals);
+  }
+  const [companies, deals] = await Promise.all([
+    fetchByIds("company", companyIds),
+    fetchByIds("deal", dealIds),
+  ]);
+  const seen = new Set<string>();
+  const out: HubSpotRecord[] = [];
+  for (const record of [...contacts, ...companies, ...deals]) {
+    const key = `${record.kind}:${record.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(record);
+  }
+  return out;
+}
+
+export async function logHubSpotEmail(payload: HubSpotLogPayload): Promise<void> {
+  if (!payload.associations.length) return;
+  const to = payload.to.filter(Boolean).join(";");
+  await hubJson("/crm/v3/objects/emails", {
+    method: "POST",
+    body: JSON.stringify({
+      properties: {
+        hs_timestamp: Date.now().toString(),
+        hs_email_direction: "EMAIL",
+        hs_email_status: "SENT",
+        hs_email_subject: payload.subject || "(no subject)",
+        hs_email_text: payload.text.slice(0, 65000),
+        ...(payload.html ? { hs_email_html: payload.html.slice(0, 65000) } : {}),
+        hs_email_from_email: payload.from,
+        hs_email_to_email: to,
+      },
+      associations: payload.associations.map((item) => ({
+        to: { id: item.id },
+        types: [
+          {
+            associationCategory: "HUBSPOT_DEFINED",
+            associationTypeId: EMAIL_ASSOC[item.kind],
+          },
+        ],
+      })),
+    }),
+  });
+}

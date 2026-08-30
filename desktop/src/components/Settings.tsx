@@ -1,12 +1,12 @@
 import type { AppState } from "../store";
 import { SettingsAccounts } from "./SettingsAccounts";
 import { SettingsGeneral } from "./SettingsGeneral";
+import { SettingsIntegrations } from "./SettingsIntegrations";
 import { SettingsLabels } from "./SettingsLabels";
 import { SettingsShortcuts } from "./SettingsShortcuts";
 import { SettingsSlash } from "./SettingsSlash";
 import { SettingsSignature } from "./SettingsSignature";
 import { SettingsTheme } from "./SettingsTheme";
-import { SettingsIntegrations } from "./SettingsIntegrations";
 
 export function Settings({ state }: { state: AppState }) {
   return (

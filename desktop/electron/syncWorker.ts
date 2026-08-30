@@ -1,10 +1,12 @@
 import { BrowserWindow } from "electron";
 import { googleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
-import { accountFromProfile, initialsFrom } from "./gmailMap.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
+import { accountFromProfile, hashedColor, initialsFrom } from "./gmailMap.js";
 import { GmailSync, GmailSyncError } from "./gmailSync.js";
 import {
+  applyDirectoryNames,
+  applyPersonPhotos,
   mailStore,
   patchConversation,
   prefsStore,
@@ -13,8 +15,9 @@ import {
   type Prefs,
 } from "./mailStore.js";
 import { cancelGoogleSignIn, signInWithGoogle, validAccessToken } from "./oauth.js";
+import { ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
-import type { Bootstrap, DataMode, MailCache, SyncProgress } from "./types.js";
+import type { Bootstrap, DataMode, GoogleSession, MailCache, SyncProgress } from "./types.js";
 
 type SyncKind = "full" | "automatic";
 
@@ -28,17 +31,24 @@ class SyncWorker {
   private syncing = false;
   private liveTimer: ReturnType<typeof setInterval> | null = null;
   private hydrating = new Set<string>();
+  private photosRefreshing = false;
+  private photosQueued = false;
 
   restore(): void {
     this.prefs = prefsStore.load();
     this.cache = mailStore.load();
     const session = tokenStore.load();
-    if (session && !this.cache.account) {
-      this.cache.account = accountFromProfile(session.email, session.name);
+    if (session) {
+      if (!this.cache.account) {
+        this.cache.account = accountFromProfile(session.email, session.name);
+      }
+      this.ensureAccountPerson(session);
+      this.hydratePhotos();
       this.persist();
     }
     if (this.prefs.dataMode === "real" && session) {
       void this.sync("automatic", Boolean(!this.cache.historyID || this.cache.conversations.length === 0));
+      void this.refreshPhotos();
       this.startLive();
     }
   }
@@ -87,9 +97,11 @@ class SyncWorker {
     try {
       const session = await signInWithGoogle();
       this.cache.account = accountFromProfile(session.email, session.name);
+      this.ensureAccountPerson(session);
       this.persist();
       this.signingIn = false;
       this.push();
+      void this.refreshPhotos();
       await this.sync("full", this.prefs.dataMode === "real");
       if (this.prefs.dataMode === "real") this.startLive();
     } catch (error) {
@@ -292,6 +304,7 @@ class SyncWorker {
           website: prev?.website,
           address: prev?.address,
           nameLocked: true,
+          pictureURL: prev?.pictureURL,
         },
       },
     };
@@ -419,6 +432,7 @@ class SyncWorker {
     this.persist();
     this.push();
     console.log(`[z8l] synced ${mail.conversations.length} threads for ${email}`);
+    await this.refreshPhotos();
   }
 
   private async runIncrementalSync(email: string, token: string): Promise<void> {
@@ -435,6 +449,7 @@ class SyncWorker {
       console.log(
         `[z8l] live ${email}: ${delta.conversations.length} updated, ${delta.removedConversationIDs.length} removed`,
       );
+      await this.refreshPhotos();
     }
   }
 
@@ -448,6 +463,7 @@ class SyncWorker {
     this.persist();
     this.push();
     console.log(`[z8l] peek ${email}: ${mail.conversations.length} new threads`);
+    await this.refreshPhotos();
   }
 
   private async modify(conversationID: string, add: string[], remove: string[]): Promise<void> {
@@ -471,6 +487,76 @@ class SyncWorker {
 
   private persist(): void {
     mailStore.save(this.cache);
+  }
+
+  private ensureAccountPerson(session: GoogleSession): void {
+    const key = session.email.toLowerCase();
+    const prev = this.cache.people[key];
+    const name = prev?.name || session.name || key.split("@")[0] || key;
+    this.cache.people[key] = {
+      name,
+      email: key,
+      initials: prev?.initials || initialsFrom(name),
+      color: prev?.color ?? hashedColor(key),
+      title: prev?.title,
+      company: prev?.company,
+      phone: prev?.phone,
+      website: prev?.website,
+      address: prev?.address,
+      nameLocked: prev?.nameLocked,
+      pictureURL: prev?.pictureURL,
+    };
+  }
+
+  private hydratePhotos(): void {
+    this.cache = applyPersonPhotos(this.cache, ProfilePhotoSync.hydrate());
+  }
+
+  private async refreshPhotos(): Promise<void> {
+    if (this.prefs.dataMode !== "real") return;
+    if (this.photosRefreshing) {
+      this.photosQueued = true;
+      return;
+    }
+    this.photosRefreshing = true;
+    try {
+      do {
+        this.photosQueued = false;
+        await this.runPhotoRefresh();
+      } while (this.photosQueued);
+    } finally {
+      this.photosRefreshing = false;
+    }
+  }
+
+  private async runPhotoRefresh(): Promise<void> {
+    const session = tokenStore.load();
+    if (!session) return;
+    this.ensureAccountPerson(session);
+    try {
+      const token = await validAccessToken();
+      const emails = Object.keys(this.cache.people);
+      const hits = await ProfilePhotoSync.refresh({
+        accountEmail: session.email,
+        accessToken: token,
+        pictureURL: session.pictureURL,
+        emails,
+      });
+      let next: MailCache = this.cache;
+      if (Object.keys(hits.names).length > 0) {
+        next = applyDirectoryNames(next, hits.names);
+      }
+      if (hits.photos.length > 0) {
+        next = applyPersonPhotos(next, hits.photos);
+        console.log(`[z8l] cached ${hits.photos.length} profile photos`);
+      }
+      if (next === this.cache) return;
+      this.cache = next;
+      this.persist();
+      this.push();
+    } catch (error) {
+      console.log("[z8l] profile photo sync failed:", messageOf(error));
+    }
   }
 
   private recordFailure(error: unknown, userVisible: boolean): void {

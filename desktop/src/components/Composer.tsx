@@ -79,10 +79,13 @@ import {
   formatShortcutLabel,
   useShortcutBindings,
 } from "../shortcuts";
+import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { ShortcutHint } from "./ShortcutHint";
+import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
 import { ComposerSizeMenu } from "./ComposerSizeMenu";
 import {
   RecipientHeader,
+  uniquedEmails,
   type AddressBook,
   type ReplyMode,
 } from "./RecipientEditor";
@@ -364,13 +367,14 @@ export function Composer({
   onPendingLabelsChange,
   pendingAttachments = [],
   onPendingAttachmentsChange,
-  replyToEmails: _replyToEmails,
+  replyToEmails = [],
   onSolo,
   onReplyAll,
   addressing,
   onAddressingChange,
   replyMode,
   onReplyModeChange,
+  hubspotDraftId = "compose",
 }: {
   placeholder: string;
   value: string;
@@ -401,6 +405,7 @@ export function Composer({
   onAddressingChange?: (next: AddressBook) => void;
   replyMode?: ReplyMode;
   onReplyModeChange?: (mode: ReplyMode) => void;
+  hubspotDraftId?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
@@ -412,6 +417,13 @@ export function Composer({
   const bindings = useShortcutBindings();
   const editorSettings = useEditorSettings();
   const snippets = useSlashSnippets();
+  const hubspot = useHubSpot();
+  const showHubSpot = hubspotAddressConfigured(hubspot.bccAddress) || hubspot.apiConfigured;
+  const hubspotEmails = uniquedEmails([
+    ...(addressing?.to ?? []),
+    ...(addressing?.cc ?? []),
+    ...(replyToEmails ?? []),
+  ]);
   const sendShortcut = formatShortcutLabel(bindings.send);
   const lastValue = useRef(value);
   const acceptedSuggestion = useRef(false);
@@ -421,6 +433,10 @@ export function Composer({
   const [addressingExpanded, setAddressingExpanded] = useState(false);
   const [markdownPasteOpen, setMarkdownPasteOpen] = useState(false);
   const pendingMarkdown = useRef<string | null>(null);
+
+  useEffect(() => {
+    refreshHubSpotApi();
+  }, []);
 
   const readEditorFormatState = () => {
     const root = ref.current;
@@ -784,6 +800,7 @@ export function Composer({
 
   const hasFormatButtons =
     Boolean(onDraftReply) ||
+    showHubSpot ||
     editorSettings.showBold ||
     editorSettings.showUnderline ||
     editorSettings.showItalic ||
@@ -949,6 +966,9 @@ export function Composer({
           >
             <div className="composer-toolbar">
               <div className="composer-toolbar-buttons">
+                {showHubSpot ? (
+                  <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
+                ) : null}
                 {onDraftReply ? (
                   <button
                     className="composer-tool"
@@ -1251,7 +1271,7 @@ export function Composer({
                 ctrl: e.ctrlKey,
                 alt: e.altKey,
               });
-              if (markdownKey && !e.isComposing) {
+              if (markdownKey && !e.nativeEvent.isComposing) {
                 const editor = ref.current;
                 if (editor && applyMarkdownTrigger(editor, markdownKey)) {
                   e.preventDefault();

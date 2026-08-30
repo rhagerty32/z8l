@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { personSwatch } from "../format";
 import type { Person } from "../types";
 
@@ -13,6 +14,8 @@ export function Avatar({
   title?: string;
 }) {
   const swatch = personSwatch(person.color);
+  const [failed, setFailed] = useState<string | null>(null);
+  const src = person.pictureURL && failed !== person.pictureURL ? person.pictureURL : undefined;
   const label = title ?? `${person.name} <${person.email}>`;
   const style = {
     width: size,
@@ -21,16 +24,21 @@ export function Avatar({
     background: swatch.fill,
     color: swatch.on,
   };
+  const inner = src ? (
+    <img src={src} alt="" referrerPolicy="no-referrer" draggable={false} onError={() => setFailed(src)} />
+  ) : (
+    person.initials
+  );
   if (onClick) {
     return (
       <button type="button" className="avatar avatar-btn" style={style} title={label} onClick={onClick}>
-        {person.initials}
+        {inner}
       </button>
     );
   }
   return (
     <span className="avatar" style={style} title={label}>
-      {person.initials}
+      {inner}
     </span>
   );
 }
@@ -45,6 +53,51 @@ export function AvatarStack({ people, size = 22 }: { people: Person[]; size?: nu
           <Avatar person={person} size={size} />
         </span>
       ))}
+    </span>
+  );
+}
+
+export function PinnedAvatarCluster({
+  people,
+  diameter = 56,
+}: {
+  people: Person[];
+  diameter?: number;
+}) {
+  const shown = people.slice(0, 3);
+  const place = (person: Person, size: number, x: number, y: number, z: number) => (
+    <span
+      key={person.email}
+      className="avatar-cluster-item"
+      style={{
+        left: diameter * 0.5 - size * 0.5 + x,
+        top: diameter * 0.5 - size * 0.5 + y,
+        zIndex: z,
+      }}
+    >
+      <Avatar person={person} size={size} />
+    </span>
+  );
+
+  return (
+    <span
+      className={shown.length > 1 ? "avatar-cluster is-overlap" : "avatar-cluster"}
+      style={{ width: diameter, height: diameter }}
+    >
+      {shown.length === 0 ? null : shown.length === 1 ? (
+        place(shown[0]!, diameter, 0, 0, 1)
+      ) : shown.length === 2 ? (
+        <>
+          {place(shown[0]!, diameter * 0.66, -diameter * 0.18, diameter * 0.16, 1)}
+          {place(shown[1]!, diameter * 0.66, diameter * 0.18, -diameter * 0.16, 2)}
+        </>
+      ) : (
+        <>
+          {place(shown[0]!, diameter * 0.52, 0, -diameter * 0.22, 3)}
+          {place(shown[1]!, diameter * 0.52, -diameter * 0.22, diameter * 0.18, 2)}
+          {place(shown[2]!, diameter * 0.52, diameter * 0.22, diameter * 0.18, 1)}
+        </>
+      )}
     </span>
   );
 }

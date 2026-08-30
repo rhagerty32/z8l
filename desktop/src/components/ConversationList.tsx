@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { toggleInspector, useAppPrefs } from "../appPrefs";
-import { conversationTitle, relativeListTime, snippet } from "../format";
+import { accountPerson, conversationTitle, personForEmail, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
-import type { Conversation } from "../types";
+import type { Conversation, Person } from "../types";
+import { PinnedAvatarCluster } from "./Avatar";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -151,6 +152,7 @@ function PinCell({
       }}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
+      <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={56} />
       <span className="pin-title">
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
         {renaming ? (
@@ -316,6 +318,26 @@ function listTitle(state: AppState): string {
     return state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "Label";
   }
   return nav.mailbox[0].toUpperCase() + nav.mailbox.slice(1);
+}
+
+function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
+  const self = new Set(
+    [state.account?.email, state.google?.email]
+      .filter((email): email is string => Boolean(email))
+      .map((email) => email.toLowerCase()),
+  );
+  const others = conversation.participantEmails
+    .filter((email) => !self.has(email.toLowerCase()))
+    .map((email) => personForEmail(state.people, email))
+    .filter((person): person is Person => Boolean(person));
+  if (others.length > 0) return others;
+  if (state.account) {
+    return [
+      personForEmail(state.people, state.account.email, accountPerson(state.account)) ??
+        accountPerson(state.account),
+    ];
+  }
+  return [];
 }
 
 function emptyCopy(state: AppState): string {

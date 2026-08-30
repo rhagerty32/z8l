@@ -969,6 +969,19 @@ button.sidebar-account-btn.is-on {
   text-align: left;
 }
 
+.settings-nav-row svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+}
+
+.hubspot-sprocket {
+  overflow: visible;
+  fill: currentColor;
+  stroke: currentColor;
+}
+
 .settings-nav-row:hover {
   background: var(--hover);
   color: var(--text);
@@ -1031,16 +1044,83 @@ button.sidebar-account-btn.is-on {
 }
 
 .settings-field-label strong {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 560;
 }
 
-.settings-field-label span {
+.settings-field-label strong.settings-integration-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.settings-integration-title > svg {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.settings-field-label > span {
   display: block;
   margin-top: 2px;
   font-size: 12px;
   color: var(--text-3);
+}
+
+.settings-field-label-sub {
+  margin-top: 16px;
+}
+
+.settings-help {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+  outline: none;
+}
+
+.settings-help:hover,
+.settings-help:focus-visible {
+  color: var(--text-2);
+}
+
+.settings-help-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 8;
+  width: max-content;
+  max-width: 260px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.settings-help:hover .settings-help-tip,
+.settings-help:focus-visible .settings-help-tip {
+  opacity: 1;
+  visibility: visible;
 }
 
 .pref-toggle-row {
@@ -1121,6 +1201,64 @@ button.sidebar-account-btn.is-on {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.settings-text-input {
+  width: 100%;
+  max-width: 520px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  outline: none;
+}
+
+.settings-text-input:focus {
+  border-color: var(--accent);
+}
+
+.settings-text-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.settings-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 520px;
+}
+
+.settings-field-row .settings-text-input {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+}
+
+.settings-save {
+  flex: none;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.settings-save:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settings-save-note {
+  flex: none;
   font-size: 12px;
   color: var(--text-3);
 }
@@ -1738,13 +1876,15 @@ button.sidebar-account-btn.is-on {
   border: 0;
   background: var(--hover);
   border-radius: 10px;
-  padding: 10px 8px;
-  text-align: left;
+  padding: 10px 8px 10px;
+  text-align: center;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   min-height: 64px;
   cursor: pointer;
+  position: relative;
 }
 
 .pin-cell.is-selected {
@@ -1780,6 +1920,12 @@ button.sidebar-account-btn.is-on {
   background: var(--unread-accent, var(--accent));
   opacity: var(--unread-dot-opacity, 1);
   flex: none;
+}
+
+.pin-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 
 .pin-dot.is-off,
@@ -2862,6 +3008,8 @@ a.person-popover-row:hover span {
 .composer-format-anchor {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
   padding-right: 6px;
   min-height: 28px;
   animation: composer-fab-in 0.2s ease 0.16s both;
@@ -2974,6 +3122,10 @@ a.person-popover-row:hover span {
   color: var(--text);
 }
 
+.composer-tool .hubspot-sprocket {
+  overflow: visible;
+}
+
 .composer-size {
   display: inline-flex;
   align-items: center;
@@ -3080,7 +3232,176 @@ a.person-popover-row:hover span {
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
-  color: var(--text-2);
+}
+
+.composer-hubspot-menu {
+  position: relative;
+  flex: none;
+}
+
+.composer-hubspot-menu .composer-tool {
+  position: relative;
+}
+
+.hubspot-assoc-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.hubspot-assoc-hint {
+  margin: 4px 8px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.composer-hubspot-popover {
+  min-width: 280px;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(420px, 70vh);
+  overflow: auto;
+  padding: 8px;
+}
+
+.composer-hubspot-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+  user-select: none;
+}
+
+.composer-hubspot-option:hover {
+  background: var(--hover);
+}
+
+.composer-hubspot-option input {
+  margin: 0;
+}
+
+.hubspot-assoc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 2px 8px;
+}
+
+.hubspot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 8px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.hubspot-chip-kind {
+  color: var(--text-3);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.hubspot-assoc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+}
+
+.hubspot-assoc-label,
+.hubspot-assoc-empty {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.hubspot-assoc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.hubspot-assoc-row:hover {
+  background: var(--hover);
+}
+
+.hubspot-assoc-kind {
+  flex: none;
+  width: 64px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.hubspot-assoc-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hubspot-assoc-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 560;
+  font-size: 13px;
+}
+
+.hubspot-assoc-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.hubspot-assoc-search {
+  width: 100%;
+  margin: 4px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  outline: none;
+}
+
+.hubspot-assoc-search:focus {
+  border-color: var(--accent);
+}
+
+.hubspot-assoc-error {
+  margin: 0 8px 6px;
+  font-size: 12px;
+  color: var(--danger);
 }
 
 .composer-color-menu {
@@ -4047,6 +4368,17 @@ a.person-popover-row:hover span {
   letter-spacing: 0;
   flex: none;
   user-select: none;
+  overflow: hidden;
+  position: relative;
+}
+
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
 }
 
 .avatar-stack {
@@ -4058,6 +4390,25 @@ a.person-popover-row:hover span {
 .avatar-stack > span {
   position: absolute;
   top: 0;
+}
+
+.avatar-cluster {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  align-self: center;
+}
+
+.avatar-cluster-item {
+  position: absolute;
+}
+
+.avatar-cluster.is-overlap .avatar {
+  box-shadow: 0 0 0 2px var(--hover);
+}
+
+.pin-cell.is-selected .avatar-cluster.is-overlap .avatar {
+  box-shadow: 0 0 0 2px var(--selected);
 }
 
 .signin {
@@ -5372,6 +5723,11 @@ a.person-popover-row:hover span {
 
 .integration-fields {
   max-width: none;
+}
+
+.integration-hubspot-fields {
+  max-width: none;
+  gap: 10px;
 }
 
 .integration-key-row {

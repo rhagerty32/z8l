@@ -28,6 +28,7 @@ export type Person = {
   signatureText?: string;
   /** User set this name in z8l; Gmail sync must not replace it. */
   nameLocked?: boolean;
+  pictureURL?: string;
 };
 
 export type Account = {
@@ -55,6 +56,8 @@ export type Message = {
   sentAt: string;
   body: string;
   recipientEmails: string[];
+  /** Hidden send-time BCC (e.g. HubSpot). Not shown in the composer draft. */
+  bccEmails?: string[];
   attachments: Attachment[];
   gmailMessageID?: string;
   /** RFC 5322 Message-ID, used to match the same thread across mailboxes. */

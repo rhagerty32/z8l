@@ -1,16 +1,31 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import {
+  applyDockBadge,
+  setSidebarOpen,
+  toggleConversationList,
+  toggleInspector,
+  useAppPrefs,
+} from "./appPrefs";
 import { ComposeNew } from "./components/ComposeNew";
+import { CommandPalette } from "./components/CommandPalette";
 import { ConversationList } from "./components/ConversationList";
 import { Settings } from "./components/Settings";
 import { SettingsSidebar } from "./components/SettingsSidebar";
 import { Sidebar } from "./components/Sidebar";
 import { Thread } from "./components/Thread";
+import { ThreadInspector } from "./components/ThreadInspector";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
-import { actions, useAppState } from "./store";
+import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
+import { actions, unreadCount, useAppState } from "./store";
 
 export function App() {
   const state = useAppState();
+  const prefs = useAppPrefs();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    applyDockBadge(unreadCount(state, { kind: "unread" }));
+  }, [state.conversations, prefs.dockUnreadBadge]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -18,6 +33,20 @@ export function App() {
 
       const target = e.target as HTMLElement | null;
       const typing = isTypingTarget(target);
+
+      if (eventMatchesShortcut(e, "focusSearch")) {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+
+      if (paletteOpen) {
+        if (eventMatchesShortcut(e, "cancel")) {
+          e.preventDefault();
+          setPaletteOpen(false);
+        }
+        return;
+      }
 
       if (eventMatchesShortcut(e, "openSettings")) {
         e.preventDefault();
@@ -40,6 +69,12 @@ export function App() {
         return;
       }
 
+      if (eventMatchesShortcut(e, "attachFile")) {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>(".composer-attach-input")?.click();
+        return;
+      }
+
       if (typing) return;
 
       if (eventMatchesShortcut(e, "newMessage")) {
@@ -47,13 +82,87 @@ export function App() {
         actions().beginCompose();
         return;
       }
-      if (eventMatchesShortcut(e, "focusSearch")) {
+
+      if (state.settingsOpen) return;
+
+      if (eventMatchesShortcut(e, "toggleInspector")) {
         e.preventDefault();
-        document.querySelector<HTMLInputElement>(".search input")?.focus();
+        toggleInspector();
+        return;
+      }
+      if (eventMatchesShortcut(e, "toggleConversationList")) {
+        e.preventDefault();
+        toggleConversationList();
+        return;
+      }
+      if (eventMatchesShortcut(e, "refresh")) {
+        e.preventDefault();
+        void actions().resync();
+        return;
+      }
+      if (eventMatchesShortcut(e, "goSent") && prefs.legacySentMailbox) {
+        e.preventDefault();
+        actions().selectNav({ kind: "mailbox", mailbox: "sent" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navUnread")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "unread" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navPrimary")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "tab", tab: "primary" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navSocial")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "tab", tab: "social" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navPromotions")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "tab", tab: "promotions" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navUpdates")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "tab", tab: "updates" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navForums")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "tab", tab: "forums" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navDrafts")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "mailbox", mailbox: "drafts" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navSpam")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "mailbox", mailbox: "spam" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navArchive")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "mailbox", mailbox: "archive" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "navTrash")) {
+        e.preventDefault();
+        actions().selectNav({ kind: "mailbox", mailbox: "trash" });
         return;
       }
 
-      if (state.settingsOpen) return;
+      for (const [labelID, binding] of Object.entries(state.labelHotkeys)) {
+        if (eventMatchesBinding(e, binding)) {
+          e.preventDefault();
+          actions().toggleUserLabel(labelID, state.selectedID);
+          return;
+        }
+      }
 
       if (eventMatchesShortcut(e, "nextConversation")) {
         e.preventDefault();
@@ -62,47 +171,87 @@ export function App() {
         e.preventDefault();
         actions().selectRelative(-1);
       } else if (eventMatchesShortcut(e, "archive")) {
-        if (state.selectedID) actions().archive(state.selectedID);
+        if (state.selectedID) {
+          e.preventDefault();
+          actions().archive(state.selectedID);
+        }
+      } else if (eventMatchesShortcut(e, "spam")) {
+        if (state.selectedID) {
+          e.preventDefault();
+          const mailbox = state.conversations.find((c) => c.id === state.selectedID)?.mailbox;
+          if (mailbox === "trash") return;
+          actions().setSpam(state.selectedID, mailbox !== "spam");
+        }
+      } else if (eventMatchesShortcut(e, "markUnread")) {
+        if (state.selectedID) actions().markUnread(state.selectedID);
+      } else if (eventMatchesShortcut(e, "replyAll")) {
+        if (state.selectedID) {
+          e.preventDefault();
+          actions().applyReplyMode(state.selectedID, "replyAll");
+          document.querySelector<HTMLElement>(".composer-editor")?.focus();
+        }
       } else if (eventMatchesShortcut(e, "focusReply")) {
         e.preventDefault();
+        if (state.selectedID) actions().applyReplyMode(state.selectedID, "reply");
         document.querySelector<HTMLElement>(".composer-editor")?.focus();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.account, state.selectedID, state.composing, state.settingsOpen]);
+  }, [
+    state.account,
+    state.selectedID,
+    state.composing,
+    state.settingsOpen,
+    state.labelHotkeys,
+    prefs.legacySentMailbox,
+    paletteOpen,
+  ]);
 
   const conversation = state.conversations.find((c) => c.id === state.selectedID) ?? null;
+  const inspectorOpen = prefs.inspectorOpen && !state.settingsOpen;
+  const listOpen = prefs.conversationListOpen;
+  const mailMainClass = [
+    "mail-main",
+    inspectorOpen ? "is-inspector-open" : "",
+    listOpen ? "" : "is-list-closed",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div className={state.settingsOpen ? "shell settings-mode" : "shell"}>
-      {state.settingsOpen ? (
-        <>
-          <SettingsSidebar state={state} />
-          <Settings state={state} />
-        </>
-      ) : (
-        <SidebarProvider>
-          <Sidebar state={state} />
-          <SidebarInset className="mail-main">
-            <ConversationList state={state} />
-            {state.composing ? (
-              <ComposeNew state={state} />
-            ) : conversation ? (
-              <Thread state={state} conversation={conversation} />
-            ) : (
-              <section className="thread-pane empty-thread">
-                <strong>Select a conversation</strong>
-                <span>
-                  {state.dataMode === "real" && !state.google
-                    ? "Connect Google in Settings → Accounts to load your mail."
-                    : "Pick a thread, or press ⌘N for a new message."}
-                </span>
-              </section>
-            )}
-          </SidebarInset>
-        </SidebarProvider>
-      )}
-    </div>
+    <>
+      <div className={state.settingsOpen ? "shell settings-mode" : "shell"}>
+        {state.settingsOpen ? (
+          <>
+            <SettingsSidebar state={state} />
+            <Settings state={state} />
+          </>
+        ) : (
+          <SidebarProvider open={prefs.sidebarOpen} onOpenChange={setSidebarOpen}>
+            <Sidebar state={state} />
+            <SidebarInset className={mailMainClass}>
+              {listOpen ? <ConversationList state={state} onSearch={() => setPaletteOpen(true)} /> : null}
+              {state.composing ? (
+                <ComposeNew state={state} />
+              ) : conversation ? (
+                <Thread state={state} conversation={conversation} />
+              ) : (
+                <section className="thread-pane empty-thread">
+                  <strong>Select a conversation</strong>
+                  <span>
+                    {state.dataMode === "real" && !state.google
+                      ? "Connect Google in Settings → Accounts to load your mail."
+                      : "Pick a thread, or press ⌘N for a new message."}
+                  </span>
+                </section>
+              )}
+              {inspectorOpen ? <ThreadInspector state={state} conversation={conversation} /> : null}
+            </SidebarInset>
+          </SidebarProvider>
+        )}
+      </div>
+      {paletteOpen ? <CommandPalette state={state} onClose={() => setPaletteOpen(false)} /> : null}
+    </>
   );
 }

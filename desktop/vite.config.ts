@@ -9,10 +9,15 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
+      "@app-icons": path.resolve(import.meta.dirname, "../Resources/AppIcons"),
     },
   },
   server: {
     port: 5173,
     strictPort: true,
+    open: false,
+    fs: {
+      allow: [path.resolve(import.meta.dirname, "..")],
+    },
   },
 });

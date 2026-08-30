@@ -1,0 +1,172 @@
+import { IDs } from "./fixtures";
+import type { ShortcutBinding } from "./shortcuts";
+import { bindingsEqual } from "./shortcuts";
+import type { Conversation, GmailLabel, GmailLabelColor } from "./types";
+
+export const LABEL_HOTKEYS_KEY = "z8l.labelHotkeys";
+export const GMAIL_LABELS_KEY = "z8l.gmailLabels";
+export const CONVERSATION_LABELS_KEY = "z8l.conversationLabels";
+
+export const GMAIL_LABEL_PALETTE: GmailLabelColor[] = [
+  { backgroundColor: "#000000", textColor: "#ffffff" },
+  { backgroundColor: "#434343", textColor: "#ffffff" },
+  { backgroundColor: "#666666", textColor: "#ffffff" },
+  { backgroundColor: "#999999", textColor: "#ffffff" },
+  { backgroundColor: "#cccccc", textColor: "#000000" },
+  { backgroundColor: "#efefef", textColor: "#000000" },
+  { backgroundColor: "#fb4c2f", textColor: "#ffffff" },
+  { backgroundColor: "#ffad47", textColor: "#000000" },
+  { backgroundColor: "#fad165", textColor: "#000000" },
+  { backgroundColor: "#16a766", textColor: "#ffffff" },
+  { backgroundColor: "#43d692", textColor: "#000000" },
+  { backgroundColor: "#4a86e8", textColor: "#ffffff" },
+  { backgroundColor: "#a479e2", textColor: "#ffffff" },
+  { backgroundColor: "#f691b2", textColor: "#000000" },
+  { backgroundColor: "#cc3a21", textColor: "#ffffff" },
+  { backgroundColor: "#eaa041", textColor: "#000000" },
+  { backgroundColor: "#f2c960", textColor: "#000000" },
+  { backgroundColor: "#149e5e", textColor: "#ffffff" },
+  { backgroundColor: "#3c78d8", textColor: "#ffffff" },
+  { backgroundColor: "#8e63ce", textColor: "#ffffff" },
+  { backgroundColor: "#e07798", textColor: "#ffffff" },
+  { backgroundColor: "#ac2b16", textColor: "#ffffff" },
+  { backgroundColor: "#0b804b", textColor: "#ffffff" },
+  { backgroundColor: "#285bac", textColor: "#ffffff" },
+  { backgroundColor: "#653e9b", textColor: "#ffffff" },
+  { backgroundColor: "#b65775", textColor: "#ffffff" },
+];
+
+function seedLabels(): GmailLabel[] {
+  return [
+    {
+      id: "local-invoices",
+      name: "Invoices",
+      type: "user",
+      color: { textColor: "#000000", backgroundColor: "#ffad47" },
+    },
+    {
+      id: "local-work",
+      name: "Work",
+      type: "user",
+      color: { textColor: "#ffffff", backgroundColor: "#4a86e8" },
+    },
+  ];
+}
+
+function seedConversationLabels(): Record<string, string[]> {
+  return {
+    [IDs.promo]: ["local-invoices"],
+    [IDs.offsite]: ["local-work"],
+  };
+}
+
+function readJSON<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJSON(key: string, value: unknown) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function normalizeStoredLabel(raw: unknown): GmailLabel | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as { id?: unknown; name?: unknown; type?: unknown; color?: unknown };
+  if (typeof value.id !== "string" || typeof value.name !== "string") return null;
+  let color: GmailLabelColor | undefined;
+  if (value.color && typeof value.color === "object" && "backgroundColor" in value.color) {
+    const pair = value.color as GmailLabelColor;
+    if (typeof pair.backgroundColor === "string") {
+      color = {
+        backgroundColor: pair.backgroundColor,
+        textColor: typeof pair.textColor === "string" ? pair.textColor : "#ffffff",
+      };
+    }
+  } else if (typeof value.color === "string") {
+    color = { backgroundColor: value.color, textColor: "#ffffff" };
+  }
+  return {
+    id: value.id,
+    name: value.name,
+    type: typeof value.type === "string" ? value.type : "user",
+    color,
+  };
+}
+
+export function loadGmailLabels(): GmailLabel[] {
+  if (localStorage.getItem(GMAIL_LABELS_KEY) == null) {
+    const seeded = seedLabels();
+    writeJSON(GMAIL_LABELS_KEY, seeded);
+    if (localStorage.getItem(CONVERSATION_LABELS_KEY) == null) {
+      writeJSON(CONVERSATION_LABELS_KEY, seedConversationLabels());
+    }
+    return seeded;
+  }
+  const stored = readJSON<unknown[]>(GMAIL_LABELS_KEY, []);
+  return sortLabels(stored.map(normalizeStoredLabel).filter((label): label is GmailLabel => label !== null));
+}
+
+export function saveGmailLabels(labels: GmailLabel[]) {
+  writeJSON(GMAIL_LABELS_KEY, sortLabels(labels));
+}
+
+export function loadConversationLabels(): Record<string, string[]> {
+  const stored = readJSON<Record<string, string[]>>(CONVERSATION_LABELS_KEY, {});
+  return stored && typeof stored === "object" ? stored : {};
+}
+
+export function saveConversationLabels(map: Record<string, string[]>) {
+  writeJSON(CONVERSATION_LABELS_KEY, map);
+}
+
+export function loadLabelHotkeys(): Record<string, ShortcutBinding> {
+  const stored = readJSON<Record<string, ShortcutBinding>>(LABEL_HOTKEYS_KEY, {});
+  const next: Record<string, ShortcutBinding> = {};
+  for (const [id, binding] of Object.entries(stored ?? {})) {
+    if (binding?.key) next[id] = { ...binding };
+  }
+  return next;
+}
+
+export function saveLabelHotkeys(hotkeys: Record<string, ShortcutBinding>) {
+  writeJSON(LABEL_HOTKEYS_KEY, hotkeys);
+}
+
+export function sortLabels(labels: GmailLabel[]): GmailLabel[] {
+  return [...labels].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
+export function newLocalLabelID() {
+  return `local-${crypto.randomUUID()}`;
+}
+
+export function overlayConversationLabels(conversations: Conversation[]): Conversation[] {
+  const map = loadConversationLabels();
+  return conversations.map((conversation) => ({
+    ...conversation,
+    userLabelIDs: map[conversation.id] ?? conversation.userLabelIDs ?? [],
+  }));
+}
+
+export function labelSwatch(label: GmailLabel): string {
+  return label.color?.backgroundColor ?? "var(--text-3)";
+}
+
+export function colorsEqual(a?: GmailLabelColor | null, b?: GmailLabelColor | null): boolean {
+  return (a?.backgroundColor ?? "").toLowerCase() === (b?.backgroundColor ?? "").toLowerCase();
+}
+
+export function findLabelHotkeyID(
+  hotkeys: Record<string, ShortcutBinding>,
+  binding: ShortcutBinding,
+): string | null {
+  for (const [id, stored] of Object.entries(hotkeys)) {
+    if (bindingsEqual(stored, binding)) return id;
+  }
+  return null;
+}

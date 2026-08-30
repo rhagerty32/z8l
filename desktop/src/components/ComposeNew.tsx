@@ -1,9 +1,29 @@
+import { useState } from "react";
 import { editorPlainText } from "../editorSettings";
 import { actions, type AppState } from "../store";
 import { Composer } from "./Composer";
+import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
 
 export function ComposeNew({ state }: { state: AppState }) {
-  const canSend = Boolean(state.compose.to.trim() && editorPlainText(state.compose.body));
+  const [expanded, setExpanded] = useState(true);
+  const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
+  const people = Object.values(state.people);
+  const to = uniquedEmails(
+    state.compose.toEmails?.length ? state.compose.toEmails : [state.compose.to],
+  );
+  const cc = uniquedEmails(state.compose.cc ?? []);
+  const bcc = uniquedEmails(state.compose.bcc ?? []);
+  const canSend = Boolean(to.length && editorPlainText(state.compose.body));
+
+  const patchAddressing = (next: AddressBook) => {
+    actions().patchCompose({
+      to: next.to[0] ?? "",
+      toEmails: next.to,
+      cc: next.cc,
+      bcc: next.bcc,
+    });
+  };
+
   return (
     <section className="thread-pane compose-new">
       <header className="thread-header">
@@ -18,15 +38,15 @@ export function ComposeNew({ state }: { state: AppState }) {
         </button>
       </header>
       <div className="compose-fields">
-        <label>
-          <span>To</span>
-          <input
-            value={state.compose.to}
-            onChange={(e) => actions().patchCompose({ to: e.target.value })}
-            placeholder="maya@northline.co"
-            autoFocus
-          />
-        </label>
+        <RecipientHeader
+          to={to}
+          cc={cc}
+          bcc={bcc}
+          people={people}
+          expanded={expanded}
+          onExpandedChange={setExpanded}
+          onChange={patchAddressing}
+        />
         <label>
           <span>Subject</span>
           <input
@@ -43,6 +63,36 @@ export function ComposeNew({ state }: { state: AppState }) {
           onChange={(body) => actions().patchCompose({ body })}
           onSend={() => {
             if (canSend) actions().sendNew();
+          }}
+          people={people}
+          labels={state.gmailLabels}
+          mergeContext={{
+            recipient: state.people[to[0] ?? ""] ?? null,
+            sender: state.account
+              ? (state.people[state.account.email] ?? {
+                  name: state.account.displayName,
+                  email: state.account.email,
+                  initials: state.account.displayName.slice(0, 1).toUpperCase(),
+                  color: state.account.color,
+                })
+              : null,
+            subject: state.compose.subject,
+          }}
+          pendingLabels={state.compose.pendingLabels ?? []}
+          onPendingLabelsChange={(pendingLabels) => actions().patchCompose({ pendingLabels })}
+          pendingAttachments={state.compose.attachments ?? []}
+          onPendingAttachmentsChange={(attachments) => actions().patchCompose({ attachments })}
+          onSolo={(person) => {
+            if (!beforeSolo) setBeforeSolo({ to, cc, bcc });
+            patchAddressing({ to: [person.email], cc: [], bcc: [] });
+            setExpanded(true);
+          }}
+          onReplyAll={() => {
+            if (beforeSolo) {
+              patchAddressing(beforeSolo);
+              setBeforeSolo(null);
+            }
+            setExpanded(true);
           }}
         />
       </div>

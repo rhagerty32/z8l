@@ -1,166 +1,159 @@
-export type MarkdownFormatOptions = {
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  strikethrough: boolean;
-};
+type LinePoint = { node: Node; offset: number };
 
-type DelimSpec = {
-  open: string;
-  close: string;
-  commands: string[];
-  enabled: (options: MarkdownFormatOptions) => boolean;
-};
+const BLOCK_TAGS = new Set(["P", "DIV", "BLOCKQUOTE", "PRE", "LI", "H1", "H2", "H3", "H4", "H5", "H6"]);
 
-const DELIM_SPECS: DelimSpec[] = [
-  {
-    open: "***",
-    close: "***",
-    commands: ["bold", "italic"],
-    enabled: (o) => o.bold && o.italic,
-  },
-  {
-    open: "**",
-    close: "**",
-    commands: ["bold"],
-    enabled: (o) => o.bold,
-  },
-  {
-    open: "__",
-    close: "__",
-    commands: ["underline"],
-    enabled: (o) => o.underline,
-  },
-  {
-    open: "~~",
-    close: "~~",
-    commands: ["strikeThrough"],
-    enabled: (o) => o.strikethrough,
-  },
-];
-
-const COMMAND_TAG: Record<string, string> = {
-  bold: "b",
-  italic: "i",
-  underline: "u",
-  strikeThrough: "s",
-};
-
-function peelItalicLayer(
-  s: string,
-  options: MarkdownFormatOptions,
-): { rest: string; commands: string[] } | null {
-  if (!options.italic) return null;
-  if (s.length < 3) return null;
-  if (!s.startsWith("*") || s.startsWith("**")) return null;
-  if (!s.endsWith("*") || s.endsWith("**")) return null;
-
-  const middle = s.slice(1, -1);
-  if (!middle || middle.includes("*")) return null;
-
-  return { rest: middle, commands: ["italic"] };
+function isBlockElement(node: Node): node is HTMLElement {
+  return node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName);
 }
 
-function peelDelimiterLayer(
-  s: string,
-  options: MarkdownFormatOptions,
-): { rest: string; commands: string[] } | null {
-  const specs = DELIM_SPECS.filter((spec) => spec.enabled(options)).sort(
-    (a, b) => b.open.length - a.open.length,
-  );
-
-  for (const spec of specs) {
-    if (s.length < spec.open.length + spec.close.length + 1) continue;
-    if (!s.startsWith(spec.open) || !s.endsWith(spec.close)) continue;
-
-    const rest = s.slice(spec.open.length, s.length - spec.close.length);
-    if (!rest) continue;
-
-    return { rest, commands: spec.commands };
+function closestBlock(node: Node, root: HTMLElement): HTMLElement {
+  let current: Node | null = node;
+  while (current && current !== root) {
+    if (isBlockElement(current) && current !== root) return current;
+    current = current.parentNode;
   }
-
-  return peelItalicLayer(s, options);
+  return root;
 }
 
-type ParsedShortcut = {
-  inner: string;
-  commands: string[];
-};
-
-function parseNestedShortcut(
-  s: string,
-  options: MarkdownFormatOptions,
-): ParsedShortcut | null {
-  const layers: string[][] = [];
-  let current = s;
-
-  while (true) {
-    const peeled = peelDelimiterLayer(current, options);
-    if (!peeled) break;
-    layers.push(peeled.commands);
-    current = peeled.rest;
-  }
-
-  if (layers.length === 0 || !current) return null;
-
-  return { inner: current, commands: layers.reverse().flat() };
-}
-
-/** Unclosed opener at the end of prefix — inner pairs must wait. */
-export function hasUnclosedOpener(prefix: string): boolean {
-  return (
-    prefix.endsWith("***") ||
-    prefix.endsWith("**") ||
-    prefix.endsWith("__") ||
-    prefix.endsWith("~~") ||
-    (prefix.endsWith("*") && !prefix.endsWith("**"))
-  );
-}
-
-export function findMarkdownShortcut(
-  before: string,
-  options: MarkdownFormatOptions,
-): (ParsedShortcut & { matchLen: number }) | null {
-  let best: (ParsedShortcut & { matchLen: number }) | null = null;
-
-  for (let start = 0; start < before.length; start++) {
-    const prefix = before.slice(0, start);
-    if (hasUnclosedOpener(prefix)) continue;
-
-    const candidate = before.slice(start);
-    const parsed = parseNestedShortcut(candidate, options);
-    if (!parsed) continue;
-
-    const matchLen = candidate.length;
-    if (!best || matchLen > best.matchLen) {
-      best = { ...parsed, matchLen };
-    }
-  }
-
-  return best;
-}
-
-function textNodeAtCursor(root: HTMLElement): { node: Text; offset: number } | null {
+function collapsedCaret(root: HTMLElement): Range | null {
   const selection = window.getSelection();
   if (!selection?.rangeCount || !selection.isCollapsed) return null;
-
   const range = selection.getRangeAt(0);
   if (!root.contains(range.startContainer)) return null;
-  if (range.startContainer.nodeType !== Node.TEXT_NODE) return null;
-
-  return { node: range.startContainer as Text, offset: range.startOffset };
+  return range;
 }
 
-function wrapWithCommands(text: string, commands: string[]): Node {
-  let node: Node = document.createTextNode(text);
-  for (const command of commands) {
-    const tag = COMMAND_TAG[command];
-    if (!tag) continue;
-    const el = document.createElement(tag);
-    el.appendChild(node);
-    node = el;
+function lastNewlineInText(node: Text, before: number): number {
+  return node.data.lastIndexOf("\n", Math.max(0, before - 1));
+}
+
+function nodeAfter(node: Node): LinePoint {
+  const parent = node.parentNode;
+  if (!parent) return { node, offset: 0 };
+  return { node: parent, offset: [...parent.childNodes].indexOf(node as ChildNode) + 1 };
+}
+
+function startOfLine(root: HTMLElement, caret: Range): LinePoint {
+  const block = closestBlock(caret.startContainer, root);
+  let node: Node | null = caret.startContainer;
+
+  if (node.nodeType === Node.TEXT_NODE) {
+    const nl = lastNewlineInText(node as Text, caret.startOffset);
+    if (nl >= 0) return { node, offset: nl + 1 };
   }
-  return node;
+
+  const visitPrevious = (current: Node): LinePoint | null => {
+    let sibling = current.previousSibling;
+    while (sibling) {
+      const found = lastBoundaryIn(sibling);
+      if (found) return found;
+      sibling = sibling.previousSibling;
+    }
+    return null;
+  };
+
+  const lastBoundaryIn = (current: Node): LinePoint | null => {
+    if (current instanceof HTMLBRElement) return nodeAfter(current);
+    if (isBlockElement(current) && current !== block) return nodeAfter(current);
+    if (current.nodeType === Node.TEXT_NODE) {
+      const text = current as Text;
+      const nl = text.data.lastIndexOf("\n");
+      if (nl >= 0) return { node: current, offset: nl + 1 };
+      return null;
+    }
+    for (let i = current.childNodes.length - 1; i >= 0; i--) {
+      const child = current.childNodes[i];
+      if (!child) continue;
+      const found = lastBoundaryIn(child);
+      if (found) return found;
+    }
+    return null;
+  };
+
+  while (node && node !== block) {
+    const found = visitPrevious(node);
+    if (found) return found;
+    node = node.parentNode;
+  }
+
+  const foundInBlock = node ? visitPrevious(node) : null;
+  if (foundInBlock) return foundInBlock;
+  return { node: block, offset: 0 };
+}
+
+function lineRangeToCaret(root: HTMLElement): Range | null {
+  const caret = collapsedCaret(root);
+  if (!caret) return null;
+  const start = startOfLine(root, caret);
+  const range = document.createRange();
+  try {
+    range.setStart(start.node, start.offset);
+    range.setEnd(caret.startContainer, caret.startOffset);
+  } catch {
+    return null;
+  }
+  return range;
+}
+
+type TextSlice = { node: Text; start: number; end: number };
+
+function textSlicesInRange(range: Range): TextSlice[] {
+  if (
+    range.startContainer === range.endContainer &&
+    range.startContainer.nodeType === Node.TEXT_NODE
+  ) {
+    const node = range.startContainer as Text;
+    const start = Math.min(range.startOffset, range.endOffset);
+    const end = Math.max(range.startOffset, range.endOffset);
+    return end > start ? [{ node, start, end }] : [];
+  }
+
+  const ancestor =
+    range.commonAncestorContainer.nodeType === Node.TEXT_NODE
+      ? range.commonAncestorContainer.parentNode
+      : range.commonAncestorContainer;
+  if (!ancestor) return [];
+
+  const slices: TextSlice[] = [];
+  const walker = document.createTreeWalker(ancestor, NodeFilter.SHOW_TEXT);
+  let current = walker.nextNode();
+  while (current) {
+    const node = current as Text;
+    if (range.intersectsNode(node)) {
+      let start = 0;
+      let end = node.data.length;
+      if (node === range.startContainer) start = range.startOffset;
+      if (node === range.endContainer) end = range.endOffset;
+      if (end > start) slices.push({ node, start, end });
+    }
+    current = walker.nextNode();
+  }
+  return slices;
+}
+
+function rangeFromOffsets(lineRange: Range, from: number, to: number): Range | null {
+  const slices = textSlicesInRange(lineRange);
+  let seen = 0;
+  const result = document.createRange();
+  let started = false;
+  for (const slice of slices) {
+    const len = slice.end - slice.start;
+    if (!started && seen + len > from) {
+      result.setStart(slice.node, slice.start + (from - seen));
+      started = true;
+    }
+    if (started && seen + len >= to) {
+      result.setEnd(slice.node, slice.start + (to - seen));
+      return result;
+    }
+    seen += len;
+  }
+  if (started) {
+    const last = slices[slices.length - 1];
+    if (last) result.setEnd(last.node, last.end);
+    return result;
+  }
+  return null;
 }
 
 function placeCaretAfter(node: Node) {
@@ -173,32 +166,112 @@ function placeCaretAfter(node: Node) {
   selection.addRange(range);
 }
 
-/**
- * Convert a completed delimiter run at the caret into nested semantic tags.
- * Inner pairs inside an unclosed outer pair are left as text until the outer closes.
- */
-export function tryMarkdownShortcut(
-  root: HTMLElement,
-  options: MarkdownFormatOptions,
+function applyWrap(style: "bold" | "italic" | "code", text: string): HTMLElement {
+  if (style === "code") {
+    const el = document.createElement("code");
+    el.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    el.style.fontSize = "0.9em";
+    el.textContent = text;
+    return el;
+  }
+  const el = document.createElement(style === "bold" ? "b" : "i");
+  el.textContent = text;
+  return el;
+}
+
+function closeMarker(
+  lineRange: Range,
+  prefix: string,
+  marker: string,
+  style: "bold" | "italic" | "code",
+  extra = 0,
 ): boolean {
-  const at = textNodeAtCursor(root);
-  if (!at) return false;
-
-  const before = at.node.data.slice(0, at.offset);
-  const match = findMarkdownShortcut(before, options);
-  if (!match) return false;
-
-  const start = at.offset - match.matchLen;
-  const selection = window.getSelection();
-  if (!selection) return false;
-
-  const deleteRange = document.createRange();
-  deleteRange.setStart(at.node, start);
-  deleteRange.setEnd(at.node, at.offset);
-  deleteRange.deleteContents();
-
-  const wrapped = wrapWithCommands(match.inner, match.commands);
-  deleteRange.insertNode(wrapped);
+  const searchEnd = prefix.length;
+  const search = prefix;
+  const open = lastIndexOf(search, marker);
+  if (open < 0) return false;
+  if (style === "italic" && open > 0 && search[open - 1] === "*") return false;
+  const innerStart = open + marker.length;
+  const inner = search.slice(innerStart, searchEnd);
+  if (!inner) return false;
+  const deleteTo = searchEnd + extra;
+  const replace = rangeFromOffsets(lineRange, open, deleteTo);
+  if (!replace) return false;
+  replace.deleteContents();
+  const wrapped = applyWrap(style, inner);
+  replace.insertNode(wrapped);
   placeCaretAfter(wrapped);
   return true;
+}
+
+function lastIndexOf(haystack: string, needle: string): number {
+  let found = -1;
+  let probe = 0;
+  while (probe + needle.length <= haystack.length) {
+    const hit = haystack.indexOf(needle, probe);
+    if (hit < 0) break;
+    found = hit;
+    probe = hit + needle.length;
+  }
+  return found;
+}
+
+function applyBlockTag(tag: string) {
+  document.execCommand("formatBlock", false, tag);
+}
+
+function convertLinePrefix(root: HTMLElement, inserting: " " | "\n"): boolean {
+  const lineRange = lineRangeToCaret(root);
+  if (!lineRange) return false;
+  const prefix = lineRange.toString();
+  let tag: string | null = null;
+  if (inserting === " ") {
+    if (prefix === "#") tag = "h1";
+    else if (prefix === "##") tag = "h2";
+    else if (prefix === "###") tag = "h3";
+    else if (prefix === ">") tag = "blockquote";
+  } else if (prefix === "```" || prefix.startsWith("```")) {
+    tag = "pre";
+  }
+  if (!tag) return false;
+  lineRange.deleteContents();
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(lineRange);
+  applyBlockTag(tag);
+  if (inserting === "\n") document.execCommand("insertLineBreak");
+  return true;
+}
+
+function closeEmphasis(lineRange: Range, prefix: string): boolean {
+  if (prefix.endsWith("*")) {
+    if (closeMarker(lineRange, prefix.slice(0, -1), "**", "bold", 1)) return true;
+  }
+  return closeMarker(lineRange, prefix, "*", "italic");
+}
+
+/**
+ * Convert Swift-style markdown triggers as the closing character is typed.
+ * `replacement` is the character about to be inserted (` `, `\n`, `*`, or `` ` ``).
+ */
+export function tryMarkdownTyping(root: HTMLElement, replacement: string): boolean {
+  if (replacement === " " || replacement === "\n") {
+    return convertLinePrefix(root, replacement);
+  }
+  const lineRange = lineRangeToCaret(root);
+  if (!lineRange) return false;
+  const prefix = lineRange.toString();
+  if (replacement === "`") {
+    return closeMarker(lineRange, prefix, "`", "code");
+  }
+  if (replacement === "*") {
+    return closeEmphasis(lineRange, prefix);
+  }
+  return false;
+}
+
+export function clipboardHasRichText(data: DataTransfer | null): boolean {
+  if (!data) return false;
+  const types = [...data.types];
+  return types.includes("text/html") || types.includes("text/rtf");
 }

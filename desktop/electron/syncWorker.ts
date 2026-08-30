@@ -2,6 +2,7 @@ import { BrowserWindow } from "electron";
 import { googleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { accountFromProfile, initialsFrom } from "./gmailMap.js";
+import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { GmailSync, GmailSyncError } from "./gmailSync.js";
 import {
   mailStore,
@@ -18,7 +19,7 @@ import type { Bootstrap, DataMode, MailCache, SyncProgress } from "./types.js";
 type SyncKind = "full" | "automatic";
 
 class SyncWorker {
-  private prefs: Prefs = { dataMode: "dummy" };
+  private prefs: Prefs = { dataMode: "dummy", appIcon: "light" };
   private cache: MailCache = mailStore.load();
   private signingIn = false;
   private authError: string | null = null;
@@ -65,7 +66,8 @@ class SyncWorker {
 
   async setDataMode(mode: DataMode): Promise<Bootstrap> {
     this.prefs.dataMode = mode;
-    prefsStore.save(this.prefs);
+    prefsStore.save({ dataMode: mode });
+    this.prefs = prefsStore.load();
     if (mode === "real" && tokenStore.load()) {
       this.startLive();
       void this.sync("automatic", !this.cache.historyID);
@@ -124,9 +126,61 @@ class SyncWorker {
     await this.sync("full", true);
   }
 
+  async persistFork(payload: PersistForkPayload): Promise<void> {
+    const next = applyPersistFork(this.cache, payload);
+    this.cache = { ...this.cache, conversations: next.conversations, messages: next.messages };
+    this.persist();
+    this.push();
+  }
+
+  async persistUnfork(payload: PersistUnforkPayload): Promise<void> {
+    const next = applyPersistUnfork(this.cache, payload);
+    this.cache = { ...this.cache, conversations: next.conversations, messages: next.messages };
+    this.persist();
+    this.push();
+  }
+
+  async renameConversation(conversationID: string, localTitle: string | null): Promise<void> {
+    this.cache = patchConversation(this.cache, conversationID, { localTitle });
+    this.persist();
+    this.push();
+  }
+
+  async setSpam(conversationID: string, spam: boolean): Promise<void> {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    this.cache = patchConversation(this.cache, conversationID, {
+      mailbox: spam ? "spam" : "inbox",
+      inboxTab: spam ? null : (conversation?.inboxTab ?? "primary"),
+    });
+    this.persist();
+    this.push();
+    if (conversation?.forkParentID) return;
+    if (spam) await this.modify(conversationID, ["SPAM"], ["INBOX"]);
+    else await this.modify(conversationID, ["INBOX"], ["SPAM"]);
+  }
+
+  async deleteMessage(conversationID: string, messageID: string): Promise<void> {
+    const remaining = (this.cache.messages[conversationID] ?? []).filter((message) => message.id !== messageID);
+    if (remaining.length === 0) {
+      await this.trash(conversationID);
+      return;
+    }
+    const last = remaining.at(-1);
+    this.cache = {
+      ...this.cache,
+      messages: { ...this.cache.messages, [conversationID]: remaining },
+      conversations: this.cache.conversations.map((c) =>
+        c.id === conversationID && last ? { ...c, lastMessageAt: last.sentAt } : c,
+      ),
+    };
+    this.persist();
+    this.push();
+  }
+
   async hydrateThread(conversationID: string): Promise<void> {
     if (this.prefs.dataMode !== "real") return;
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (conversation?.forkParentID) return;
     const threadID = conversation?.gmailThreadID;
     const email = conversation?.accountID;
     if (!conversation || !threadID || !email) return;
@@ -149,10 +203,25 @@ class SyncWorker {
   }
 
   async archive(conversationID: string): Promise<void> {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     this.cache = patchConversation(this.cache, conversationID, { mailbox: "archive", inboxTab: null });
     this.persist();
     this.push();
+    if (conversation?.forkParentID) return;
     await this.modify(conversationID, [], ["INBOX"]);
+  }
+
+  async unarchive(conversationID: string): Promise<void> {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation || conversation.mailbox !== "archive") return;
+    this.cache = patchConversation(this.cache, conversationID, {
+      mailbox: "inbox",
+      inboxTab: conversation.inboxTab ?? "primary",
+    });
+    this.persist();
+    this.push();
+    if (conversation.forkParentID) return;
+    await this.modify(conversationID, ["INBOX"], []);
   }
 
   async trash(conversationID: string): Promise<void> {
@@ -162,16 +231,19 @@ class SyncWorker {
       this.cache = removeConversations(this.cache, [conversationID]);
       this.persist();
       this.push();
-      await this.withClient(async (client) => {
-        if (conversation.gmailThreadID) {
-          await client.trashThread(conversation.gmailThreadID);
-        }
-      });
+      if (!conversation.forkParentID) {
+        await this.withClient(async (client) => {
+          if (conversation.gmailThreadID) {
+            await client.trashThread(conversation.gmailThreadID);
+          }
+        });
+      }
       return;
     }
     this.cache = patchConversation(this.cache, conversationID, { mailbox: "trash", inboxTab: null });
     this.persist();
     this.push();
+    if (conversation.forkParentID) return;
     await this.withClient(async (client) => {
       if (conversation.gmailThreadID) await client.trashThread(conversation.gmailThreadID);
     });

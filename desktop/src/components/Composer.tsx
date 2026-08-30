@@ -1,6 +1,45 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Bold, ChevronDown, Italic, Send, Sparkles, Strikethrough, Underline } from "lucide-react";
-import { tryMarkdownShortcut } from "../composerMarkdown";
+import {
+  AlignLeft,
+  Bold,
+  ChevronDown,
+  ChevronsUpDown,
+  Italic,
+  Minus,
+  Paperclip,
+  Plus,
+  Quote,
+  Send,
+  Sparkles,
+  Strikethrough,
+  Tag,
+  Underline,
+  User,
+  Users,
+} from "lucide-react";
+import {
+  canCommitSlash,
+  expandSnippet,
+  getSlashSnippets,
+  quoteAsHtml,
+  rangeFromTextOffsets,
+  slashMenuItems,
+  slashQueryAtCaret,
+  SNIPPET_INSERT_TOKENS,
+  stripQuoteBlocks,
+  subscribeSlashSnippets,
+  type SlashLabel,
+  type SlashMenuItem,
+  type SnippetMergeContext,
+} from "../slashCommands";
+import type { Attachment, Person } from "../types";
+import { LabelTagIcon } from "./LabelTag";
+import { clipboardHasRichText, tryMarkdownTyping } from "../composerMarkdown";
+import {
+  looksLikeMarkdown,
+  markdownToHtml,
+  normalizeMarkdown,
+} from "../composerPasteMarkdown";
 import {
   caretAnchor,
   emptyInlineFlags,
@@ -27,6 +66,11 @@ import {
 } from "../shortcuts";
 import { ShortcutHint } from "./ShortcutHint";
 import { ComposerSizeMenu } from "./ComposerSizeMenu";
+import {
+  RecipientHeader,
+  type AddressBook,
+  type ReplyMode,
+} from "./RecipientEditor";
 
 const maxComposerHeight = 160;
 
@@ -106,6 +150,55 @@ function useEditorSettings() {
   return useSyncExternalStore(subscribeEditorSettings, getEditorSettings, getEditorSettings);
 }
 
+function useSlashSnippets() {
+  return useSyncExternalStore(subscribeSlashSnippets, getSlashSnippets, getSlashSnippets);
+}
+
+function slashIcon(icon: SlashMenuItem["icon"]) {
+  const props = { size: 14, strokeWidth: 1.75, "aria-hidden": true as const };
+  switch (icon) {
+    case "quote":
+      return <Quote {...props} />;
+    case "unquote":
+      return <Minus {...props} />;
+    case "solo":
+      return <User {...props} />;
+    case "all":
+      return <Users {...props} />;
+    case "label":
+      return <Tag {...props} />;
+    case "draft":
+      return <Sparkles {...props} />;
+    case "plus":
+      return <Plus {...props} />;
+    default:
+      return <AlignLeft {...props} />;
+  }
+}
+
+function insertHtmlAtRange(root: HTMLElement, range: Range, html: string) {
+  range.deleteContents();
+  if (!html) return;
+  const temp = document.createElement("div");
+  temp.innerHTML = html;
+  const frag = document.createDocumentFragment();
+  let last: Node | null = null;
+  while (temp.firstChild) {
+    last = temp.firstChild;
+    frag.appendChild(temp.firstChild);
+  }
+  range.insertNode(frag);
+  if (last) {
+    const after = document.createRange();
+    after.setStartAfter(last);
+    after.collapse(true);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(after);
+  }
+  root.normalize();
+}
+
 function isEmptyHtml(html: string) {
   return editorPlainText(html).length === 0;
 }
@@ -114,6 +207,91 @@ function normalizeHtml(html: string) {
   const trimmed = html.trim();
   if (!trimmed || trimmed === "<br>") return "";
   return html;
+}
+
+function isBlockElement(node: Node): node is HTMLElement {
+  if (!(node instanceof HTMLElement)) return false;
+  const tag = node.tagName.toLowerCase();
+  return tag === "p" || tag === "div" || tag === "blockquote" || tag === "pre" || tag === "li" || /^h[1-6]$/.test(tag);
+}
+
+function lineContainer(root: HTMLElement): HTMLElement {
+  const elements = [...root.children].filter((el) => el.tagName !== "BR");
+  if (elements.length === 1 && root.firstElementChild && !hasDirectLineBreak(root)) {
+    return root.firstElementChild as HTMLElement;
+  }
+  return root;
+}
+
+function hasDirectLineBreak(root: HTMLElement) {
+  return [...root.childNodes].some((node) => node instanceof HTMLBRElement);
+}
+
+function linesOf(container: HTMLElement): Node[][] {
+  const lines: Node[][] = [];
+  let current: Node[] = [];
+  const flush = () => {
+    lines.push(current);
+    current = [];
+  };
+  for (const node of [...container.childNodes]) {
+    if (node instanceof HTMLBRElement) {
+      current.push(node);
+      flush();
+    } else if (isBlockElement(node) && current.length === 0) {
+      current.push(node);
+      flush();
+    } else {
+      current.push(node);
+    }
+  }
+  if (current.length) flush();
+  return lines.filter((line) => line.length > 0);
+}
+
+function lineIndexFor(lines: Node[][], node: Node, container: HTMLElement): number {
+  let current: Node | null = node;
+  while (current && current !== container) {
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].includes(current) || lines[i].some((item) => item.contains?.(current as Node))) {
+        return i;
+      }
+    }
+    current = current.parentNode;
+  }
+  return 0;
+}
+
+function moveComposerLines(root: HTMLElement, offset: -1 | 1): boolean {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return false;
+  const container = lineContainer(root);
+  const lines = linesOf(container);
+  if (lines.length < 2) return true;
+  const start = lineIndexFor(lines, range.startContainer, container);
+  const end = range.collapsed ? start : lineIndexFor(lines, range.endContainer, container);
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  const group = lines.slice(lo, hi + 1).flat();
+  const saved = range.cloneRange();
+  if (offset < 0) {
+    if (lo === 0) return true;
+    const neighbor = lines[lo - 1][0];
+    if (!neighbor) return true;
+    for (const node of group) container.insertBefore(node, neighbor);
+  } else {
+    if (hi === lines.length - 1) return true;
+    const neighborLine = lines[hi + 1];
+    const last = neighborLine[neighborLine.length - 1];
+    if (!last) return true;
+    const after = last.nextSibling;
+    for (const node of group) container.insertBefore(node, after);
+  }
+  selection.removeAllRanges();
+  selection.addRange(saved);
+  return true;
 }
 
 function placeCaretAtStart(root: HTMLElement) {
@@ -135,6 +313,24 @@ export function Composer({
   isDraftingReply = false,
   draftReplyEnabled = false,
   draftReplyHelp = "",
+  slashEnabled = true,
+  showsSend = true,
+  showsMergeTagBar = false,
+  people = [],
+  labels = [],
+  quotedBody,
+  mergeContext,
+  pendingLabels = [],
+  onPendingLabelsChange,
+  pendingAttachments = [],
+  onPendingAttachmentsChange,
+  replyToEmails: _replyToEmails,
+  onSolo,
+  onReplyAll,
+  addressing,
+  onAddressingChange,
+  replyMode,
+  onReplyModeChange,
 }: {
   placeholder: string;
   value: string;
@@ -144,17 +340,42 @@ export function Composer({
   isDraftingReply?: boolean;
   draftReplyEnabled?: boolean;
   draftReplyHelp?: string;
+  slashEnabled?: boolean;
+  showsSend?: boolean;
+  showsMergeTagBar?: boolean;
+  people?: Person[];
+  labels?: SlashLabel[];
+  quotedBody?: (email: string | null) => string | null;
+  mergeContext?: SnippetMergeContext;
+  pendingLabels?: SlashLabel[];
+  onPendingLabelsChange?: (labels: SlashLabel[]) => void;
+  pendingAttachments?: Attachment[];
+  onPendingAttachmentsChange?: (files: Attachment[]) => void;
+  replyToEmails?: string[];
+  onSolo?: (person: Person) => void;
+  onReplyAll?: () => void;
+  addressing?: AddressBook;
+  onAddressingChange?: (next: AddressBook) => void;
+  replyMode?: ReplyMode;
+  onReplyModeChange?: (mode: ReplyMode) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const savedSelection = useRef<Range | null>(null);
   const syncRaf = useRef<number | undefined>(undefined);
   const typingFormats = useRef<InlineFlags>({ ...emptyInlineFlags });
   const typingAnchor = useRef<{ node: Node; offset: number } | null>(null);
   const bindings = useShortcutBindings();
   const editorSettings = useEditorSettings();
+  const snippets = useSlashSnippets();
   const sendShortcut = formatShortcutLabel(bindings.send);
   const lastValue = useRef(value);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
+  const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
+  const [slashHighlight, setSlashHighlight] = useState(0);
+  const [addressingExpanded, setAddressingExpanded] = useState(false);
+  const [markdownPasteOpen, setMarkdownPasteOpen] = useState(false);
+  const pendingMarkdown = useRef<string | null>(null);
 
   const readEditorFormatState = () => {
     const root = ref.current;
@@ -186,17 +407,23 @@ export function Composer({
     typingAnchor.current = range.collapsed ? caretAnchor(range) : null;
   };
 
-  const markdownOptions = () => ({
-    bold: editorSettings.showBold,
-    italic: editorSettings.showItalic,
-    underline: editorSettings.showUnderline,
-    strikethrough: editorSettings.showStrikethrough,
-  });
-
-  const tryApplyMarkdown = () => {
+  const commitMarkdownPaste = (parse: boolean) => {
     const root = ref.current;
-    if (!root) return false;
-    return tryMarkdownShortcut(root, markdownOptions());
+    const pending = pendingMarkdown.current;
+    pendingMarkdown.current = null;
+    setMarkdownPasteOpen(false);
+    if (!root || !pending) return;
+    root.focus();
+    restoreSelection();
+    const selection = window.getSelection();
+    if (!selection?.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!root.contains(range.commonAncestorContainer)) return;
+    if (parse) insertHtmlAtRange(root, range, markdownToHtml(pending));
+    else document.execCommand("insertText", false, pending);
+    emitHtmlChange();
+    syncFormatStateNow();
+    refreshSlash();
   };
 
   const syncFormatState = () => {
@@ -277,9 +504,105 @@ export function Composer({
     };
   }, []);
 
+  useEffect(() => {
+    const onSel = () => {
+      if (!slashEnabled) return;
+      const root = ref.current;
+      if (!root) return;
+      const selection = window.getSelection();
+      if (!selection?.rangeCount) return;
+      if (!root.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+      const found = slashQueryAtCaret(root);
+      setSlashQueryText(found?.query ?? null);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+  }, [slashEnabled]);
+
   const emitChange = () => {
     emitHtmlChange();
     syncFormatState();
+    refreshSlash();
+  };
+
+  const slashItems = slashEnabled && slashQueryText != null
+    ? slashMenuItems({
+        query: slashQueryText,
+        people,
+        labels,
+        snippets,
+        quoteAvailable: Boolean(quotedBody),
+        draftReplyAvailable: Boolean(onDraftReply) && draftReplyEnabled,
+      })
+    : [];
+  const slashOpen = slashItems.length > 0;
+
+  const refreshSlash = () => {
+    if (!slashEnabled) {
+      setSlashQueryText(null);
+      return;
+    }
+    const root = ref.current;
+    if (!root) {
+      setSlashQueryText(null);
+      return;
+    }
+    const found = slashQueryAtCaret(root);
+    setSlashQueryText(found?.query ?? null);
+    setSlashHighlight(0);
+  };
+
+  const applySlashItem = (item: SlashMenuItem) => {
+    const root = ref.current;
+    if (!root || !canCommitSlash(item)) return;
+    const found = slashQueryAtCaret(root);
+    if (!found) return;
+    const range = rangeFromTextOffsets(root, found.start, found.end);
+    if (!range) return;
+
+    let insert: string | null = null;
+    if (item.payload.kind === "quoteLast") {
+      insert = quoteAsHtml(quotedBody?.(null) ?? "");
+    } else if (item.payload.kind === "quote") {
+      insert = quoteAsHtml(quotedBody?.(item.payload.email) ?? "");
+    } else if (item.payload.kind === "snippet") {
+      insert = expandSnippet(item.payload.html, mergeContext ?? {});
+    }
+
+    insertHtmlAtRange(root, range, insert ?? "");
+
+    if (item.payload.kind === "unquote") {
+      root.innerHTML = stripQuoteBlocks(root.innerHTML);
+    }
+
+    setSlashQueryText(null);
+    emitHtmlChange();
+    syncFormatStateNow();
+
+    if (item.payload.kind === "solo") {
+      onSolo?.(item.payload.person);
+      setAddressingExpanded(true);
+    }
+    if (item.payload.kind === "all") {
+      onReplyAll?.();
+      setAddressingExpanded(true);
+    }
+    if (item.payload.kind === "label") {
+      const name = item.payload.label.name.trim();
+      if (!name) return;
+      const exists = pendingLabels.some((label) => label.name.toLowerCase() === name.toLowerCase());
+      if (!exists) onPendingLabelsChange?.([...pendingLabels, item.payload.label]);
+    }
+    if (item.payload.kind === "draftReply") onDraftReply?.();
+  };
+
+  const insertMergeTag = (token: string) => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    restoreSelection();
+    document.execCommand("insertText", false, `{{${token}}}`);
+    emitChange();
   };
 
   const applyInlineKind = (kind: InlineFormatId) => {
@@ -341,6 +664,22 @@ export function Composer({
     setEditorSettings({ toolbarCollapsed: true });
   };
 
+  const addFiles = async (fileList: FileList | null) => {
+    if (!fileList || !onPendingAttachmentsChange) return;
+    const added: Attachment[] = [];
+    for (const file of Array.from(fileList)) {
+      const dataURL = await readFileAsDataURL(file);
+      added.push({
+        id: crypto.randomUUID(),
+        filename: file.name,
+        byteCount: file.size,
+        kind: file.type.startsWith("image/") ? "image" : "file",
+        dataURL,
+      });
+    }
+    onPendingAttachmentsChange([...pendingAttachments, ...added]);
+  };
+
   return (
     <div
       className={
@@ -349,6 +688,99 @@ export function Composer({
           : "composer-wrap"
       }
     >
+      <input
+        ref={attachInputRef}
+        className="composer-attach-input"
+        type="file"
+        multiple
+        hidden
+        onChange={(e) => {
+          void addFiles(e.target.files);
+          e.target.value = "";
+        }}
+      />
+      {addressing && onAddressingChange ? (
+        <div className="composer-addressing">
+          <RecipientHeader
+            to={addressing.to}
+            cc={addressing.cc}
+            bcc={addressing.bcc}
+            people={people}
+            expanded={addressingExpanded}
+            onExpandedChange={setAddressingExpanded}
+            onChange={onAddressingChange}
+          />
+          {onReplyModeChange ? (
+            <label className="reply-mode">
+              <span className="reply-mode-label">
+                {replyMode === "reply" ? "Reply" : "Reply All"}
+                <ChevronsUpDown size={12} strokeWidth={2} aria-hidden />
+              </span>
+              <select
+                aria-label="Choose Reply or Reply All"
+                value={replyMode ?? "replyAll"}
+                onChange={(event) => onReplyModeChange(event.target.value as ReplyMode)}
+              >
+                <option value="replyAll">Reply All</option>
+                <option value="reply">Reply</option>
+              </select>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+      {pendingLabels.length > 0 ||
+      pendingAttachments.length > 0 ||
+      (addressing &&
+        addressing.to.length === 1 &&
+        addressing.cc.length === 0 &&
+        addressing.bcc.length === 0) ? (
+        <div className="slash-chips">
+          {addressing &&
+          addressing.to.length === 1 &&
+          addressing.cc.length === 0 &&
+          addressing.bcc.length === 0 ? (
+            <span className="slash-chip">
+              To {addressing.to[0]} only
+              {onReplyAll ? (
+                <button type="button" aria-label="Reply all" onClick={() => onReplyAll()}>
+                  ×
+                </button>
+              ) : null}
+            </span>
+          ) : null}
+          {pendingLabels.map((label) => (
+            <span key={`${label.id}-${label.name}`} className="slash-chip">
+              <LabelTagIcon label={label} size={9} />
+              {label.name}
+              <button
+                type="button"
+                aria-label={`Remove ${label.name}`}
+                onClick={() =>
+                  onPendingLabelsChange?.(
+                    pendingLabels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase()),
+                  )
+                }
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {pendingAttachments.map((file) => (
+            <span key={file.id} className="slash-chip">
+              {file.filename}
+              <button
+                type="button"
+                aria-label={`Remove ${file.filename}`}
+                onClick={() =>
+                  onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
+                }
+              >
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       {hasFormatButtons && toolbarHidden ? (
         <div className="composer-format-anchor">
           <button
@@ -382,6 +814,16 @@ export function Composer({
                     onClick={onDraftReply}
                   >
                     <Sparkles size={15} strokeWidth={1.75} aria-hidden />
+                  </button>
+                ) : null}
+                {onPendingAttachmentsChange ? (
+                  <button
+                    className="composer-tool"
+                    type="button"
+                    title={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
+                    onClick={() => attachInputRef.current?.click()}
+                  >
+                    <Paperclip size={15} strokeWidth={1.75} aria-hidden />
                   </button>
                 ) : null}
                 {editorSettings.showBold ? (
@@ -444,7 +886,7 @@ export function Composer({
                     <Strikethrough size={15} strokeWidth={1.75} aria-hidden />
                   </button>
                 ) : null}
-                {editorSettings.showSize ? (
+                    {editorSettings.showSize ? (
                   <ComposerSizeMenu
                     value={formatState.block}
                     onChange={applyHeading}
@@ -471,20 +913,77 @@ export function Composer({
             if (!isEmptyHtml(value)) onSend();
           }}
         >
+          <div className="composer-editor-stack">
+          {markdownPasteOpen ? (
+            <div className="markdown-paste-prompt" role="dialog" aria-label="Parse markdown?">
+              <strong>Parse markdown?</strong>
+              <p>The pasted text looks like markdown.</p>
+              <div className="markdown-paste-actions">
+                <button type="button" className="markdown-paste-parse" onClick={() => commitMarkdownPaste(true)}>
+                  Parse
+                </button>
+                <button type="button" onClick={() => commitMarkdownPaste(false)}>
+                  Paste as text
+                </button>
+              </div>
+              <em>↩ Parse · Esc Paste as text</em>
+            </div>
+          ) : null}
+          {slashOpen ? (
+            <div className="slash-menu" role="listbox">
+              {slashItems.map((item, index) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === slashHighlight}
+                  className={index === slashHighlight ? "slash-menu-item is-active" : "slash-menu-item"}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applySlashItem(item)}
+                >
+                  <span className="slash-menu-icon">{slashIcon(item.icon)}</span>
+                  <span>
+                    <strong>{item.title}</strong>
+                    <em>{item.subtitle}</em>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div
             ref={ref}
             className="composer-editor"
             contentEditable
+            spellCheck
+            lang="en"
             role="textbox"
             aria-multiline="true"
             data-placeholder={placeholder}
             suppressContentEditableWarning
             onBeforeInput={(e) => {
-              if (e.nativeEvent.inputType !== "insertText" || e.data == null) return;
               const root = ref.current;
               const selection = window.getSelection();
               if (!root || !selection?.rangeCount) return;
               if (!root.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+
+              const inputType = e.nativeEvent.inputType;
+              const markdownChar =
+                inputType === "insertText" && (e.data === " " || e.data === "*" || e.data === "`")
+                  ? e.data
+                  : inputType === "insertParagraph" || inputType === "insertLineBreak"
+                    ? "\n"
+                    : null;
+              if (markdownChar && tryMarkdownTyping(root, markdownChar)) {
+                e.preventDefault();
+                const sel = window.getSelection();
+                if (sel?.rangeCount) rememberTyping(flagsAtNode(sel.getRangeAt(0).startContainer, root));
+                emitHtmlChange();
+                syncFormatStateNow();
+                refreshSlash();
+                return;
+              }
+
+              if (e.nativeEvent.inputType !== "insertText" || e.data == null) return;
 
               if (isEmptyHtml(root.innerHTML)) {
                 root.innerHTML = "";
@@ -501,6 +1000,16 @@ export function Composer({
               rememberTyping(wanted);
               emitHtmlChange();
               syncFormatStateNow();
+              refreshSlash();
+            }}
+            onPaste={(e) => {
+              if (clipboardHasRichText(e.clipboardData)) return;
+              const plain = normalizeMarkdown(e.clipboardData?.getData("text/plain") ?? "");
+              if (!plain || !looksLikeMarkdown(plain)) return;
+              e.preventDefault();
+              captureSelection();
+              pendingMarkdown.current = plain;
+              setMarkdownPasteOpen(true);
             }}
             onInput={() => {
               const root = ref.current;
@@ -510,16 +1019,7 @@ export function Composer({
                 placeCaretAtStart(root);
                 emitHtmlChange();
                 syncFormatStateNow();
-                return;
-              }
-              if (tryApplyMarkdown()) {
-                const root = ref.current;
-                const selection = window.getSelection();
-                if (root && selection?.rangeCount) {
-                  rememberTyping(flagsAtNode(selection.getRangeAt(0).startContainer, root));
-                }
-                emitHtmlChange();
-                syncFormatState();
+                refreshSlash();
                 return;
               }
               emitChange();
@@ -538,6 +1038,49 @@ export function Composer({
               syncFormatState();
             }}
             onKeyDown={(e) => {
+              if (markdownPasteOpen) {
+                if (e.key === "Enter" || e.key === "Tab") {
+                  e.preventDefault();
+                  commitMarkdownPaste(true);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  commitMarkdownPaste(false);
+                  return;
+                }
+              }
+              if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                e.preventDefault();
+                const root = ref.current;
+                if (root && moveComposerLines(root, e.key === "ArrowUp" ? -1 : 1)) emitChange();
+                return;
+              }
+              if (slashOpen) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashHighlight((i) => Math.min(slashItems.length - 1, i + 1));
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashHighlight((i) => Math.max(0, i - 1));
+                  return;
+                }
+                if (e.key === "Enter" || e.key === "Tab") {
+                  const item = slashItems[slashHighlight];
+                  if (item && canCommitSlash(item)) {
+                    e.preventDefault();
+                    applySlashItem(item);
+                    return;
+                  }
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setSlashQueryText(null);
+                  return;
+                }
+              }
               if ((e.metaKey || e.ctrlKey) && !e.altKey) {
                 const kind = inlineFormatFromKey(e.key.toLowerCase());
               if (kind) {
@@ -547,9 +1090,14 @@ export function Composer({
                 return;
               }
               }
-              if (eventMatchesShortcut(e, "send")) {
+              if (eventMatchesShortcut(e, "send") || eventMatchesShortcut(e, "sendAlternate")) {
                 e.preventDefault();
                 if (!isEmptyHtml(value)) onSend();
+                return;
+              }
+              if (eventMatchesShortcut(e, "attachFile")) {
+                e.preventDefault();
+                attachInputRef.current?.click();
                 return;
               }
               if (eventMatchesShortcut(e, "newLine")) {
@@ -560,6 +1108,8 @@ export function Composer({
               }
             }}
           />
+          </div>
+          {showsSend ? (
           <ShortcutHint label="Send" binding={bindings.send}>
             <button
               className="send"
@@ -570,8 +1120,36 @@ export function Composer({
               <Send size={18} strokeWidth={1.75} aria-hidden />
             </button>
           </ShortcutHint>
+          ) : null}
         </form>
+        {showsMergeTagBar ? (
+          <div className="slash-merge-bar">
+            {SNIPPET_INSERT_TOKENS.map((item) => (
+              <button
+                key={item.token}
+                className="slash-merge-chip"
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  captureSelection();
+                }}
+                onClick={() => insertMergeTag(item.token)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );
+}
+
+function readFileAsDataURL(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }

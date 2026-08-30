@@ -781,6 +781,46 @@ function imageURI(data: string) {
   return `data:image/jpeg;base64,${trimmed}`;
 }
 
+export function setColumnCount(block: SignatureBlock, count: number): SignatureBlock {
+  const columns = Math.min(4, Math.max(2, Math.round(count)));
+  const cells = [...block.cells];
+  while (cells.length < columns) cells.push(cell());
+  return { ...block, columns, cells };
+}
+
+export const TEXT_ROLE_TITLES: Record<SignatureTextRole, string> = {
+  name: "Name",
+  title: "Title",
+  company: "Company",
+  email: "Email",
+  custom: "Custom",
+};
+
+export const CONTACT_KIND_TITLES: Record<SignatureContactKind, string> = {
+  phone: "Phone",
+  email: "Email",
+  website: "Website",
+  address: "Address",
+  custom: "Custom",
+};
+
+export const CONTACT_LAYOUT_TITLES: Record<SignatureContactLayout, string> = {
+  stacked: "Stacked",
+  inline: "Inline",
+};
+
+export const ALIGN_TITLES: Record<SignatureAlign, string> = {
+  left: "Left",
+  center: "Center",
+  right: "Right",
+};
+
+export const DIVIDER_STYLE_TITLES: Record<SignatureDividerStyle, string> = {
+  solid: "Solid",
+  dashed: "Dashed",
+  dotted: "Dotted",
+};
+
 export function canvasTitle(block: SignatureBlock): string {
   switch (block.kind) {
     case "text": {

@@ -1,15 +1,29 @@
-import { spawn, execSync } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { resolveElectronBinary } from "./electronBin.mjs";
 
 const require = createRequire(import.meta.url);
-const electronPath = require("electron");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const electronPath = resolveElectronBinary(root, require("electron"));
+const tsc = path.join(root, "node_modules/typescript/bin/tsc");
 const url = "http://localhost:5173";
 
-execSync("npx tsc -p tsconfig.electron.json", { cwd: root, stdio: "inherit" });
+let electron = null;
+let stopping = false;
+let restarting = false;
+
+function compileElectron() {
+  execFileSync(process.execPath, [tsc, "-p", "tsconfig.electron.json"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+}
+
+compileElectron();
 
 const vite = spawn(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js")], {
   cwd: root,
@@ -17,6 +31,9 @@ const vite = spawn(process.execPath, [path.join(root, "node_modules/vite/bin/vit
 });
 
 vite.on("exit", (code) => {
+  if (stopping) return;
+  stopping = true;
+  electron?.kill();
   if (code && code !== 0) process.exit(code);
 });
 
@@ -34,27 +51,76 @@ async function waitForVite() {
 
 await waitForVite();
 
-const electron = spawn(electronPath, ["."], {
-  cwd: root,
-  stdio: "inherit",
-  env: {
-    ...process.env,
-    VITE_DEV_SERVER_URL: url,
-  },
+function startElectron() {
+  electron = spawn(electronPath, ["."], {
+    cwd: root,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      VITE_DEV_SERVER_URL: url,
+    },
+  });
+  electron.on("exit", (code) => {
+    electron = null;
+    if (stopping || restarting) return;
+    stopping = true;
+    vite.kill();
+    process.exit(code ?? 0);
+  });
+}
+
+function restartElectron() {
+  if (stopping || restarting) return;
+  restarting = true;
+  try {
+    compileElectron();
+  } catch {
+    restarting = false;
+    console.error("[dev] electron compile failed; keeping the current window");
+    return;
+  }
+  const proc = electron;
+  if (!proc) {
+    restarting = false;
+    startElectron();
+    return;
+  }
+  proc.once("exit", () => {
+    restarting = false;
+    if (stopping) return;
+    startElectron();
+  });
+  proc.kill();
+}
+
+function debounce(fn, ms) {
+  let timer;
+  return () => {
+    clearTimeout(timer);
+    timer = setTimeout(fn, ms);
+  };
+}
+
+const onElectronChange = debounce(() => {
+  console.log("[dev] electron source changed — rebuilding and relaunching");
+  restartElectron();
+}, 400);
+
+fs.watch(path.join(root, "electron"), { recursive: true }, (_event, filename) => {
+  if (!filename) return;
+  if (!/\.(ts|cjs|mjs)$/.test(filename)) return;
+  onElectronChange();
 });
 
-electron.on("exit", (code) => {
-  vite.kill();
-  process.exit(code ?? 0);
-});
+startElectron();
 
-process.on("SIGINT", () => {
-  electron.kill();
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  electron?.kill();
   vite.kill();
   process.exit(0);
-});
-process.on("SIGTERM", () => {
-  electron.kill();
-  vite.kill();
-  process.exit(0);
-});
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

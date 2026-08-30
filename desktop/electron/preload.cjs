@@ -10,18 +10,28 @@ contextBridge.exposeInMainWorld("z8l", {
   resync: () => ipcRenderer.invoke("z8l:resync"),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   archive: (id) => ipcRenderer.invoke("z8l:archive", id),
+  unarchive: (id) => ipcRenderer.invoke("z8l:unarchive", id),
   trash: (id) => ipcRenderer.invoke("z8l:trash", id),
   markRead: (id) => ipcRenderer.invoke("z8l:mark-read", id),
   markUnread: (id) => ipcRenderer.invoke("z8l:mark-unread", id),
   pin: (id, pinned) => ipcRenderer.invoke("z8l:pin", id, pinned),
+  persistFork: (payload) => ipcRenderer.invoke("z8l:persist-fork", payload),
+  persistUnfork: (payload) => ipcRenderer.invoke("z8l:persist-unfork", payload),
+  renameConversation: (id, localTitle) => ipcRenderer.invoke("z8l:rename-conversation", id, localTitle),
+  setSpam: (id, spam) => ipcRenderer.invoke("z8l:set-spam", id, spam),
+  deleteMessage: (conversationID, messageID) =>
+    ipcRenderer.invoke("z8l:delete-message", conversationID, messageID),
   renamePerson: (email, name) => ipcRenderer.invoke("z8l:rename-person", email, name),
   draftStatus: () => ipcRenderer.invoke("z8l:draft-status"),
   draftReply: (prompt) => ipcRenderer.invoke("z8l:draft-reply", prompt),
   setTheme: (theme) => ipcRenderer.invoke("z8l:set-theme", theme),
+  appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
+  setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
   windowClose: () => ipcRenderer.invoke("z8l:window-close"),
   windowMinimize: () => ipcRenderer.invoke("z8l:window-minimize"),
   windowZoom: () => ipcRenderer.invoke("z8l:window-zoom"),
   setCustomTrafficLights: (ready) => ipcRenderer.invoke("z8l:set-custom-traffic-lights", ready),
+  setBadgeCount: (count) => ipcRenderer.invoke("z8l:set-badge-count", count),
   onSnapshot: (callback) => {
     const handler = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on("z8l:snapshot", handler);

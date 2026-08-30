@@ -1,10 +1,18 @@
 import fs from "node:fs";
+import { redistributeForks } from "./forks.js";
 import { mailPath, prefsPath } from "./paths.js";
 import type { Conversation, DataMode, MailCache, Message } from "./types.js";
 
+export type AppIconStyle = "light" | "dark" | "clear";
+
 export type Prefs = {
   dataMode: DataMode;
+  appIcon: AppIconStyle;
 };
+
+function parseAppIcon(value: unknown): AppIconStyle {
+  return value === "dark" || value === "clear" ? value : "light";
+}
 
 const emptyMail = (): MailCache => ({
   account: null,
@@ -20,13 +28,17 @@ export const prefsStore = {
   load(): Prefs {
     try {
       const raw = JSON.parse(fs.readFileSync(prefsPath(), "utf8")) as Partial<Prefs>;
-      return { dataMode: raw.dataMode === "real" ? "real" : "dummy" };
+      return {
+        dataMode: raw.dataMode === "real" ? "real" : "dummy",
+        appIcon: parseAppIcon(raw.appIcon),
+      };
     } catch {
-      return { dataMode: "dummy" };
+      return { dataMode: "dummy", appIcon: "light" };
     }
   },
-  save(prefs: Prefs): void {
-    fs.writeFileSync(prefsPath(), JSON.stringify(prefs, null, 2), { mode: 0o600 });
+  save(patch: Partial<Prefs>): void {
+    const next: Prefs = { ...this.load(), ...patch };
+    fs.writeFileSync(prefsPath(), JSON.stringify(next, null, 2), { mode: 0o600 });
   },
 };
 
@@ -90,6 +102,8 @@ export function upsertCache(
       ...next,
       localTitle: next.localTitle ?? prev?.localTitle ?? null,
       pinnedAt: next.pinnedAt ?? prev?.pinnedAt ?? null,
+      forkParentID: next.forkParentID ?? prev?.forkParentID,
+      forkMessageIDs: next.forkMessageIDs ?? prev?.forkMessageIDs,
     });
   }
 
@@ -130,10 +144,15 @@ export function upsertCache(
     pageCursors = { ...next, ...incoming.pageCursors };
   }
 
-  return {
-    ...cache,
+  const forked = redistributeForks({
     conversations: [...convMap.values()],
     messages,
+  });
+
+  return {
+    ...cache,
+    conversations: forked.conversations,
+    messages: forked.messages,
     people,
     historyID: incoming.historyID && incoming.historyID.length > 0 ? incoming.historyID : cache.historyID,
     pageCursors,

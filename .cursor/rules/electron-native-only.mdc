@@ -1,0 +1,14 @@
+---
+description: z8l desktop is Electron-only — never open Chrome or the IDE browser
+alwaysApply: true
+---
+
+# Native Electron only
+
+This repo’s UI is an **Electron** app (`cd desktop && npm run dev`). Vite on `:5173` is only the renderer for that window.
+
+**Do not** open Chrome, the Cursor IDE browser, Playwright, or `npm run web` to view or verify the UI. Those show the same page in a browser tab and are not the product.
+
+Verify in the **z8l Electron window**. If you need to check UI after a change, assume that window is already running from `npm run dev`; do not launch a browser against localhost.
+
+`npm run web` is a manual fallback for the user only — agents must not run it.

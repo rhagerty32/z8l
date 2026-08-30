@@ -1,0 +1,562 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { ChevronDown, X } from "lucide-react";
+import { givenNameFrom, initialsFrom } from "../person";
+import type { Person } from "../types";
+import { Avatar } from "./Avatar";
+
+export type RecipientLane = "to" | "cc" | "bcc";
+
+export type AddressBook = {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+};
+
+export type ReplyMode = "reply" | "replyAll";
+
+const DRAG_TYPE = "text/plain";
+const DRAG_THRESHOLD = 5;
+
+export function recipientLaneFromPoint(x: number, y: number): RecipientLane | null {
+  const node = document.elementFromPoint(x, y)?.closest("[data-recipient-lane]");
+  const lane = node?.getAttribute("data-recipient-lane");
+  if (lane === "to" || lane === "cc" || lane === "bcc") return lane;
+  return null;
+}
+
+export function uniquedEmails(emails: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of emails) {
+    const key = raw.trim().toLowerCase();
+    if (!key.includes("@") || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+export function applyRecipientMove(email: string, lane: RecipientLane, book: AddressBook): AddressBook {
+  const key = email.trim().toLowerCase();
+  if (!key.includes("@")) return book;
+  const stripped = {
+    to: book.to.filter((item) => item.toLowerCase() !== key),
+    cc: book.cc.filter((item) => item.toLowerCase() !== key),
+    bcc: book.bcc.filter((item) => item.toLowerCase() !== key),
+  };
+  stripped[lane] = [...stripped[lane], key];
+  return stripped;
+}
+
+export function replyAddressing(opts: {
+  mode: ReplyMode;
+  room: string[];
+  primary?: string | null;
+}): AddressBook {
+  const room = uniquedEmails(opts.room);
+  const primary = opts.primary?.trim().toLowerCase();
+  const primaryInRoom = primary && room.includes(primary) ? primary : null;
+  if (opts.mode === "reply") {
+    if (primaryInRoom) return { to: [primaryInRoom], cc: [], bcc: [] };
+    return { to: room, cc: [], bcc: [] };
+  }
+  if (primaryInRoom) {
+    return { to: [primaryInRoom], cc: room.filter((email) => email !== primaryInRoom), bcc: [] };
+  }
+  return { to: room, cc: [], bcc: [] };
+}
+
+export function inferReplyMode(book: AddressBook, room: string[]): ReplyMode {
+  if (book.to.length === 1 && book.cc.length === 0 && book.bcc.length === 0 && room.length > 1) {
+    return "reply";
+  }
+  return "replyAll";
+}
+
+export function personForEmail(email: string, people: Record<string, Person> | Person[]): Person {
+  const key = email.trim().toLowerCase();
+  const list = Array.isArray(people) ? people : Object.values(people);
+  const found = list.find((person) => person.email.toLowerCase() === key);
+  if (found) return found;
+  const local = key.split("@")[0] ?? key;
+  return {
+    name: email.trim() || key,
+    email: key,
+    initials: initialsFrom(local),
+    color: "gray",
+  };
+}
+
+export function rankedPeople(query: string, people: Person[], excluding: Set<string>): Person[] {
+  const skipped = new Set([...excluding].map((item) => item.toLowerCase()));
+  const candidates = people.filter((person) => !skipped.has(person.email.toLowerCase()));
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return [...candidates].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })).slice(0, 8);
+  }
+  const tokens = q.split(/\s+/).filter(Boolean);
+  return candidates
+    .map((person) => {
+      const rank = rankPerson(person, tokens);
+      return rank == null ? null : { rank, person };
+    })
+    .filter((item): item is { rank: number; person: Person } => Boolean(item))
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      return a.person.name.localeCompare(b.person.name, undefined, { sensitivity: "base" });
+    })
+    .slice(0, 8)
+    .map((item) => item.person);
+}
+
+function rankPerson(person: Person, tokens: string[]): number | null {
+  let worst = 0;
+  for (const token of tokens) {
+    const score = tokenRank(token, person.name.toLowerCase(), person.email.toLowerCase());
+    if (score == null) return null;
+    worst = Math.max(worst, score);
+  }
+  return worst;
+}
+
+function tokenRank(token: string, name: string, email: string): number | null {
+  if (email === token) return 0;
+  if (name === token) return 1;
+  if (email.startsWith(token)) return 2;
+  if (name.startsWith(token)) return 3;
+  if (name.split(/\s+/).some((part) => part.startsWith(token))) return 4;
+  if (email.includes(token)) return 5;
+  if (name.includes(token)) return 6;
+  return null;
+}
+
+function looksLikeEmail(query: string): boolean {
+  const parts = query.split("@");
+  return parts.length === 2 && Boolean(parts[0]) && (parts[1]?.includes(".") ?? false);
+}
+
+function displayNames(emails: string[], people: Person[], everyone: string[]): string {
+  const firsts = everyone.map((email) => givenNameFrom(personForEmail(email, people).name));
+  const useFirst = new Set(firsts).size === firsts.length;
+  return emails
+    .map((email) => {
+      const name = personForEmail(email, people).name;
+      return useFirst ? givenNameFrom(name) : name;
+    })
+    .join(", ");
+}
+
+export function RecipientHeader({
+  to,
+  cc,
+  bcc,
+  people,
+  expanded,
+  onExpandedChange,
+  onChange,
+}: {
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  people: Person[];
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  onChange: (next: AddressBook) => void;
+}) {
+  const [draggingEmail, setDraggingEmail] = useState<string | null>(null);
+  const [hoverLane, setHoverLane] = useState<RecipientLane | null>(null);
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
+  const bookRef = useRef(book);
+  bookRef.current = book;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const sessionRef = useRef<{
+    email: string;
+    startX: number;
+    startY: number;
+    active: boolean;
+    dropped: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (draggingEmail) onExpandedChange(true);
+  }, [draggingEmail, onExpandedChange]);
+
+  const receive = (email: string, lane: RecipientLane) => {
+    onChange(applyRecipientMove(email, lane, bookRef.current));
+    setDraggingEmail(null);
+    setHoverLane(null);
+    setGhost(null);
+  };
+
+  useEffect(() => {
+    const onMove = (event: PointerEvent) => {
+      const session = sessionRef.current;
+      if (!session) return;
+      if (!session.active) {
+        if (Math.hypot(event.clientX - session.startX, event.clientY - session.startY) < DRAG_THRESHOLD) return;
+        session.active = true;
+        setDraggingEmail(session.email);
+      }
+      setHoverLane(recipientLaneFromPoint(event.clientX, event.clientY));
+      setGhost({ x: event.clientX, y: event.clientY });
+    };
+    const onUp = (event: PointerEvent) => {
+      const session = sessionRef.current;
+      if (!session) return;
+      if (session.active && !session.dropped) {
+        const lane = recipientLaneFromPoint(event.clientX, event.clientY);
+        if (lane) {
+          session.dropped = true;
+          onChangeRef.current(applyRecipientMove(session.email, lane, bookRef.current));
+        }
+      }
+      sessionRef.current = null;
+      setDraggingEmail(null);
+      setHoverLane(null);
+      setGhost(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, []);
+
+  const beginChipPointer = (email: string, event: ReactPointerEvent) => {
+    if (event.button !== 0) return;
+    sessionRef.current = {
+      email,
+      startX: event.clientX,
+      startY: event.clientY,
+      active: false,
+      dropped: false,
+    };
+  };
+
+  const dropOnLane = (email: string, lane: RecipientLane) => {
+    const session = sessionRef.current;
+    if (session) session.dropped = true;
+    receive(email, lane);
+    sessionRef.current = null;
+  };
+
+  const summaryLabel = (() => {
+    const parts: string[] = [];
+    if (book.to.length) parts.push(`To ${displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc])}`);
+    if (book.cc.length) parts.push(`Cc ${displayNames(book.cc, people, [...book.to, ...book.cc, ...book.bcc])}`);
+    if (book.bcc.length) parts.push(`Bcc ${displayNames(book.bcc, people, [...book.to, ...book.cc, ...book.bcc])}`);
+    return parts.length ? parts.join(", ") : "Add recipients";
+  })();
+
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        className="recipient-summary"
+        onClick={() => onExpandedChange(true)}
+        aria-label={summaryLabel}
+        title="Edit recipients"
+      >
+        <span className="recipient-segment">
+          <em>To</em>
+          <span>{book.to.length ? displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc]) : "Recipients"}</span>
+        </span>
+        {book.cc.length ? (
+          <span className="recipient-segment">
+            <em>Cc</em>
+            <span>{displayNames(book.cc, people, [...book.to, ...book.cc, ...book.bcc])}</span>
+          </span>
+        ) : null}
+        {book.bcc.length ? (
+          <span className="recipient-segment">
+            <em>Bcc</em>
+            <span>{displayNames(book.bcc, people, [...book.to, ...book.cc, ...book.bcc])}</span>
+          </span>
+        ) : null}
+        <ChevronDown size={12} strokeWidth={2} className="recipient-summary-chevron" aria-hidden />
+      </button>
+    );
+  }
+
+  const ghostName = draggingEmail ? personForEmail(draggingEmail, people).name : "";
+
+  return (
+    <div className="recipient-header">
+      <div className="recipient-row">
+        <RecipientEditor
+          lane="to"
+          label="To"
+          emails={book.to}
+          people={people}
+          excluding={[...book.cc, ...book.bcc]}
+          draggingEmail={draggingEmail}
+          dropTargeted={hoverLane === "to"}
+          onChipPointerDown={beginChipPointer}
+          onReceive={(email) => dropOnLane(email, "to")}
+          onChange={(emails) => onChange({ ...book, to: emails })}
+        />
+        <button type="button" className="recipient-done" onClick={() => onExpandedChange(false)}>
+          Done
+        </button>
+      </div>
+      <RecipientEditor
+        lane="cc"
+        label="Cc"
+        emails={book.cc}
+        people={people}
+        excluding={[...book.to, ...book.bcc]}
+        draggingEmail={draggingEmail}
+        dropTargeted={hoverLane === "cc"}
+        onChipPointerDown={beginChipPointer}
+        onReceive={(email) => dropOnLane(email, "cc")}
+        onChange={(emails) => onChange({ ...book, cc: emails })}
+      />
+      <RecipientEditor
+        lane="bcc"
+        label="Bcc"
+        emails={book.bcc}
+        placeholder="Hidden from other recipients"
+        people={people}
+        excluding={[...book.to, ...book.cc]}
+        draggingEmail={draggingEmail}
+        dropTargeted={hoverLane === "bcc"}
+        onChipPointerDown={beginChipPointer}
+        onReceive={(email) => dropOnLane(email, "bcc")}
+        onChange={(emails) => onChange({ ...book, bcc: emails })}
+      />
+      {ghost && draggingEmail ? (
+        <div className="recipient-drag-ghost" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>
+          {ghostName}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function RecipientEditor({
+  lane,
+  label,
+  emails,
+  placeholder = "Name or email",
+  people,
+  excluding,
+  draggingEmail,
+  dropTargeted,
+  onChipPointerDown,
+  onReceive,
+  onChange,
+}: {
+  lane: RecipientLane;
+  label: string;
+  emails: string[];
+  placeholder?: string;
+  people: Person[];
+  excluding: string[];
+  draggingEmail: string | null;
+  dropTargeted: boolean;
+  onChipPointerDown: (email: string, event: ReactPointerEvent) => void;
+  onReceive: (email: string) => void;
+  onChange: (emails: string[]) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const [focused, setFocused] = useState(false);
+  const dragEnterCount = useRef(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const blocked = useMemo(
+    () => new Set([...excluding, ...emails].map((item) => item.toLowerCase())),
+    [excluding, emails],
+  );
+  const matches = useMemo(() => {
+    let ranked = rankedPeople(query, people, blocked);
+    const trimmed = query.trim();
+    const key = trimmed.toLowerCase();
+    if (looksLikeEmail(trimmed) && !ranked.some((person) => person.email.toLowerCase() === key)) {
+      ranked = [personForEmail(trimmed, people), ...ranked];
+    }
+    return ranked;
+  }, [query, people, blocked]);
+
+  const sourceKey = draggingEmail?.toLowerCase() ?? null;
+  const showPicker = focused && query.trim().length > 0 && matches.length > 0;
+
+  const commitPerson = (person: Person) => {
+    const email = person.email.toLowerCase();
+    if (!blocked.has(email)) onChange([...emails, email]);
+    setQuery("");
+    setHighlight(0);
+  };
+
+  const commitRaw = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const q = trimmed.toLowerCase();
+    const person =
+      people.find((item) => item.email.toLowerCase() === q) ??
+      people.find((item) => item.name.toLowerCase() === q) ??
+      matches[0];
+    if (person) {
+      commitPerson(person);
+      return;
+    }
+    if (trimmed.includes("@") && !blocked.has(q)) onChange([...emails, q]);
+    setQuery("");
+    setHighlight(0);
+  };
+
+  const commitHighlighted = () => {
+    if (matches[highlight]) commitPerson(matches[highlight]);
+    else commitRaw(query);
+  };
+
+  const acceptDrop = (event: DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dragEnterCount.current = 0;
+    const transferred = event.dataTransfer.getData(DRAG_TYPE) || event.dataTransfer.getData("text/plain");
+    const email = (draggingEmail || transferred).trim();
+    if (email) onReceive(email);
+  };
+
+  const laneClass = dropTargeted ? "recipient-lane is-drop" : "recipient-lane";
+
+  return (
+    <div
+      className={laneClass}
+      data-recipient-lane={lane}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        dragEnterCount.current += 1;
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+      }}
+      onDragLeave={() => {
+        dragEnterCount.current -= 1;
+        if (dragEnterCount.current < 0) dragEnterCount.current = 0;
+      }}
+      onDrop={acceptDrop}
+    >
+      <span className="recipient-label">{label}</span>
+      <div className="recipient-field" onClick={() => inputRef.current?.focus()}>
+        <div className="recipient-chips">
+          {emails.map((email) => {
+            const isSource = sourceKey === email.toLowerCase();
+            return (
+              <span
+                key={email}
+                className={isSource ? "recipient-chip is-source" : "recipient-chip"}
+                draggable
+                title={`${email}\nDrag to To, Cc, or Bcc`}
+                onPointerDown={(event) => {
+                  if ((event.target as HTMLElement).closest("button")) return;
+                  event.preventDefault();
+                  try {
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  } catch {
+                    /* synthetic / non-capturing pointers */
+                  }
+                  onChipPointerDown(email, event);
+                }}
+                onDragStart={(event) => {
+                  // Keep pointer events in control — HTML5 drag is cancelled by
+                  // Electron/contentEditable. Drop uses the pointer session instead.
+                  event.preventDefault();
+                }}
+              >
+                {personForEmail(email, people).name}
+                <button
+                  type="button"
+                  draggable={false}
+                  aria-label={`Remove ${email}`}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onChange(emails.filter((item) => item !== email));
+                  }}
+                >
+                  <X size={10} strokeWidth={2.5} />
+                </button>
+              </span>
+            );
+          })}
+          <input
+            ref={inputRef}
+            className="recipient-input"
+            value={query}
+            placeholder={emails.length ? "" : placeholder}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (next.includes(",")) {
+                const parts = next.split(",");
+                const last = parts.pop() ?? "";
+                for (const part of parts) commitRaw(part);
+                setQuery(last);
+              } else {
+                setQuery(next);
+              }
+              setHighlight(0);
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              window.setTimeout(() => setFocused(false), 120);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowUp" && matches.length) {
+                event.preventDefault();
+                setHighlight((index) => Math.max(0, index - 1));
+                return;
+              }
+              if (event.key === "ArrowDown" && matches.length) {
+                event.preventDefault();
+                setHighlight((index) => Math.min(matches.length - 1, index + 1));
+                return;
+              }
+              if (event.key === "Enter" || event.key === "Tab") {
+                if (query.trim()) {
+                  event.preventDefault();
+                  commitHighlighted();
+                }
+                return;
+              }
+              if (event.key === "Backspace" && !query && emails.length) {
+                event.preventDefault();
+                const last = emails[emails.length - 1];
+                onChange(emails.filter((item) => item !== last));
+              }
+            }}
+          />
+        </div>
+        {showPicker ? (
+          <div className="recipient-typeahead" role="listbox">
+            {matches.map((person, index) => (
+              <button
+                key={person.email}
+                type="button"
+                role="option"
+                aria-selected={index === highlight}
+                className={index === highlight ? "recipient-typeahead-item is-active" : "recipient-typeahead-item"}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => commitPerson(person)}
+              >
+                <Avatar person={person} size={22} />
+                <span>
+                  <strong>{person.name}</strong>
+                  <em>{person.email}</em>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

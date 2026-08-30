@@ -12,7 +12,7 @@ npm install
 npm run dev
 ```
 
-That compiles the Electron main process, starts Vite, and opens a real **Electron** window. The app boots into the mailbox (no splash). Sample mail is on by default; switch to Gmail in **Settings → Accounts**.
+That compiles the Electron main process, starts Vite, and opens a real **Electron** window. UI changes hot-reload in place. Edits under `electron/` rebuild and relaunch the window automatically. The app boots into the mailbox (no splash). Sample mail is on by default; switch to Gmail in **Settings → Accounts**.
 
 `npm run web` serves the same UI in a normal browser tab at http://localhost:5173. Sample mail works there; Google OAuth does not (it needs Electron).
 

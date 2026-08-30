@@ -40,6 +40,11 @@ export type Attachment = {
   filename: string;
   byteCount: number;
   kind: AttachmentKind;
+  gmailAttachmentID?: string;
+  gmailMessageID?: string;
+  /** Local sample / fixture preview. Never populated from a Gmail download. */
+  dataURL?: string;
+  fileURL?: string;
 };
 
 export type Message = {
@@ -52,6 +57,7 @@ export type Message = {
   attachments: Attachment[];
   gmailMessageID?: string;
   quotedBody?: string;
+  signatureBody?: string;
   isPartial?: boolean;
   htmlBody?: string;
 };
@@ -69,15 +75,35 @@ export type Conversation = {
   pinnedAt: string | null;
   gmailThreadID?: string;
   userLabelIDs?: string[];
+  forkParentID?: string;
+  forkMessageIDs?: string[];
 };
 
 export type Nav =
   | { kind: "unread" }
   | { kind: "tab"; tab: InboxTab }
-  | { kind: "mailbox"; mailbox: Mailbox };
+  | { kind: "mailbox"; mailbox: Mailbox }
+  | { kind: "label"; id: string };
+
+export type GmailLabelColor = {
+  textColor: string;
+  backgroundColor: string;
+};
+
+export type GmailLabel = {
+  id: string;
+  name: string;
+  type: string;
+  color?: GmailLabelColor;
+};
 
 export type ComposeDraft = {
   to: string;
+  toEmails?: string[];
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   body: string;
+  pendingLabels?: GmailLabel[];
+  attachments?: Attachment[];
 };

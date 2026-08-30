@@ -1,24 +1,51 @@
 import { useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile } from "./desktopApi";
+import { getAppPrefs } from "./appPrefs";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
-import { conversationTitle, snippet } from "./format";
 import type {
   Account,
+  Attachment,
   ComposeDraft,
   Conversation,
+  GmailLabel,
+  GmailLabelColor,
   InboxTab,
   Mailbox,
   Message,
   Nav,
   Person,
 } from "./types";
+import {
+  loadConversationLabels,
+  loadGmailLabels,
+  loadLabelHotkeys,
+  newLocalLabelID,
+  overlayConversationLabels,
+  saveConversationLabels,
+  saveGmailLabels,
+  saveLabelHotkeys,
+  sortLabels,
+} from "./labelStorage";
+import { forkBranchState, forkNavDirection, isForkNavigation, unforkState } from "./fork";
 import { loadLockedNames, saveLockedName } from "./lockedNames";
+import type { BranchRun } from "./timeline";
+import { bindingsEqual, type ShortcutBinding } from "./shortcuts";
 import { initialsFrom } from "./person";
 import { appendedTo } from "./mailSignature";
 import { getSignature } from "./signatureStore";
 import { editorPlainText } from "./editorSettings";
+import { looksLikeHtml } from "./emailHtml";
+import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
 
-export type SettingsSection = "accounts" | "theme" | "shortcuts" | "signature";
+export type SettingsSection =
+  | "general"
+  | "accounts"
+  | "theme"
+  | "shortcuts"
+  | "labels"
+  | "signature"
+  | "slash";
 
 export type AppState = {
   account: Account | null;
@@ -31,6 +58,11 @@ export type AppState = {
   composing: boolean;
   compose: ComposeDraft;
   draftByThread: Record<string, string>;
+  draftAttachmentsByThread: Record<string, Attachment[]>;
+  pendingLabelsByThread: Record<string, SlashLabel[]>;
+  replyToEmailsByThread: Record<string, string[]>;
+  replyCcByThread: Record<string, string[]>;
+  replyBccByThread: Record<string, string[]>;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
   dataMode: DataMode;
@@ -43,9 +75,20 @@ export type AppState = {
   syncLabel: string;
   draftReplyAvailable: boolean;
   draftReplyHelp: string;
+  gmailLabels: GmailLabel[];
+  labelHotkeys: Record<string, ShortcutBinding>;
 };
 
-const emptyCompose: ComposeDraft = { to: "", subject: "", body: "" };
+const emptyCompose: ComposeDraft = {
+  to: "",
+  toEmails: [],
+  cc: [],
+  bcc: [],
+  subject: "",
+  body: "",
+  pendingLabels: [],
+  attachments: [],
+};
 
 let state: AppState = {
   account: null,
@@ -58,8 +101,13 @@ let state: AppState = {
   composing: false,
   compose: emptyCompose,
   draftByThread: {},
+  draftAttachmentsByThread: {},
+  pendingLabelsByThread: {},
+  replyToEmailsByThread: {},
+  replyCcByThread: {},
+  replyBccByThread: {},
   settingsOpen: false,
-  settingsSection: "theme",
+  settingsSection: "general",
   dataMode: "dummy",
   oauthConfigured: false,
   electron: false,
@@ -70,6 +118,8 @@ let state: AppState = {
   syncLabel: "",
   draftReplyAvailable: false,
   draftReplyHelp: "Draft a reply with Apple Intelligence",
+  gmailLabels: loadGmailLabels(),
+  labelHotkeys: loadLabelHotkeys(),
 };
 
 const listeners = new Set<() => void>();
@@ -81,6 +131,36 @@ function emit() {
 function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   state = typeof patch === "function" ? patch(state) : { ...state, ...patch };
   emit();
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function runWithForkTransition(
+  from: Conversation | undefined,
+  to: Conversation | undefined,
+  apply: () => void,
+) {
+  const canAnimate =
+    !prefersReducedMotion() &&
+    typeof document !== "undefined" &&
+    typeof document.startViewTransition === "function" &&
+    isForkNavigation(from, to);
+  if (!canAnimate || !from || !to) {
+    apply();
+    return;
+  }
+  const dir = forkNavDirection(from, to);
+  document.documentElement.dataset.forkDir = dir;
+  const transition = document.startViewTransition(() => {
+    flushSync(apply);
+  });
+  void transition.finished.finally(() => {
+    if (document.documentElement.dataset.forkDir === dir) {
+      delete document.documentElement.dataset.forkDir;
+    }
+  });
 }
 
 export function getState() {
@@ -96,39 +176,58 @@ export function useAppState() {
   return useSyncExternalStore(subscribe, getState, getState);
 }
 
-function selfEmails(account: Account | null) {
-  return new Set(account ? [account.email] : []);
+function copyAttachment(file: Attachment): Attachment {
+  return { ...file, id: crypto.randomUUID() };
+}
+
+function samePendingFile(a: Attachment, b: Attachment): boolean {
+  if (a.id === b.id) return true;
+  if (a.dataURL && b.dataURL) return a.dataURL === b.dataURL && a.filename === b.filename;
+  if (a.fileURL && b.fileURL) return a.fileURL === b.fileURL && a.filename === b.filename;
+  if (a.gmailAttachmentID && b.gmailAttachmentID) {
+    return a.gmailAttachmentID === b.gmailAttachmentID && a.filename === b.filename;
+  }
+  return a.filename === b.filename && a.byteCount === b.byteCount;
 }
 
 export function listedConversations(s: AppState = state): Conversation[] {
-  const q = s.search.trim().toLowerCase();
-  const matches = s.conversations.filter((c) => {
-    if (!inNav(c, s.nav)) return false;
-    if (!q) return true;
-    const people = s.people;
-    const self = selfEmails(s.account);
-    const title = conversationTitle(c, people, self).toLowerCase();
-    const preview = snippet(s.messages[c.id] ?? []).toLowerCase();
-    const names = c.participantEmails.map((e) => people[e]?.name ?? e).join(" ").toLowerCase();
-    return title.includes(q) || preview.includes(q) || names.includes(q);
-  });
+  const matches = s.conversations.filter((c) => inNav(c, s.nav));
   return matches.sort((a, b) => {
     if (Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
     return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
   });
 }
 
+export function navForConversation(c: Conversation): Nav {
+  const foldSent = !getAppPrefs().legacySentMailbox;
+  if (c.mailbox === "inbox") return { kind: "tab", tab: c.inboxTab ?? "primary" };
+  if (c.mailbox === "sent" && foldSent) return { kind: "tab", tab: "primary" };
+  return { kind: "mailbox", mailbox: c.mailbox };
+}
+
 function inNav(c: Conversation, nav: Nav): boolean {
-  if (nav.kind === "unread") return c.unread && (c.mailbox === "inbox" || c.mailbox === "sent");
+  const foldSent = !getAppPrefs().legacySentMailbox;
+  if (nav.kind === "unread") {
+    if (!c.unread) return false;
+    if (c.mailbox === "inbox") return true;
+    return foldSent && c.mailbox === "sent";
+  }
   if (nav.kind === "tab") {
-    if (nav.tab === "primary" && c.mailbox === "sent") return true;
+    if (foldSent && nav.tab === "primary" && c.mailbox === "sent") return true;
     return c.mailbox === "inbox" && c.inboxTab === nav.tab;
   }
+  if (nav.kind === "label") return (c.userLabelIDs ?? []).includes(nav.id);
   return c.mailbox === nav.mailbox;
 }
 
 export function unreadCount(s: AppState, nav: Nav): number {
   return s.conversations.filter((c) => c.unread && inNav(c, nav)).length;
+}
+
+export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = state.gmailLabels): GmailLabel[] {
+  return (conversation.userLabelIDs ?? []).map(
+    (id) => labels.find((label) => label.id === id) ?? { id, name: id, type: "user" },
+  );
 }
 
 function withLockedNames(people: Record<string, Person>): Record<string, Person> {
@@ -158,7 +257,9 @@ function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" |
   return {
     account: personal,
     people: withLockedNames(peopleMap()),
-    conversations: seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
+    conversations: overlayConversationLabels(
+      seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
+    ),
     messages: seed.messages,
     selectedID,
   };
@@ -206,7 +307,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     ...flags,
     account: boot.account,
     people: withLockedNames(boot.people),
-    conversations: boot.conversations,
+    conversations: overlayConversationLabels(boot.conversations),
     messages: boot.messages,
     selectedID,
   });
@@ -334,16 +435,31 @@ export function actions() {
     },
 
     selectConversation(id: string) {
-      set((prev) => ({
-        ...prev,
-        selectedID: id,
-        composing: false,
-        conversations: prev.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-      }));
+      const from = state.conversations.find((c) => c.id === state.selectedID);
+      const to = state.conversations.find((c) => c.id === id);
+      runWithForkTransition(from, to, () => {
+        set((prev) => ({
+          ...prev,
+          selectedID: id,
+          composing: false,
+          conversations: prev.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+        }));
+      });
       if (state.dataMode === "real") {
         void desktopAPI()?.markRead(id);
         void desktopAPI()?.hydrateThread(id);
       }
+    },
+
+    openConversation(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      set({
+        nav: navForConversation(conversation),
+        composing: false,
+        settingsOpen: false,
+      });
+      actions().selectConversation(id);
     },
 
     setSearch(search: string) {
@@ -362,35 +478,105 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = appendedTo(getSignature(), html, true);
+      const toEmails = recipientsForSend({
+        participantEmails: conversation.participantEmails,
+        selfEmail: state.account.email,
+        replyToEmails: state.replyToEmailsByThread[conversationID],
+      });
+      const recipientEmails = uniqueMailAddresses([
+        ...toEmails,
+        ...(state.replyCcByThread[conversationID] ?? []),
+        ...(state.replyBccByThread[conversationID] ?? []),
+      ]);
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID,
         from: state.account.email,
         sentAt: now,
         body: signed,
-        recipientEmails: conversation.participantEmails.filter((e) => e !== state.account?.email),
-        attachments: [],
+        htmlBody: looksLikeHtml(signed) ? signed : undefined,
+        recipientEmails,
+        attachments: (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment),
       };
+      const extraLabels = pendingLabelIDs(state.pendingLabelsByThread[conversationID] ?? []);
+      const userLabelIDs = mergeLabelIDs(conversation.userLabelIDs, extraLabels);
+      persistConversationLabels(conversationID, userLabelIDs);
       const restDrafts = { ...state.draftByThread };
       delete restDrafts[conversationID];
+      const restAttach = { ...state.draftAttachmentsByThread };
+      delete restAttach[conversationID];
+      const restLabels = { ...state.pendingLabelsByThread };
+      delete restLabels[conversationID];
+      const restReply = { ...state.replyToEmailsByThread };
+      delete restReply[conversationID];
+      const restCc = { ...state.replyCcByThread };
+      delete restCc[conversationID];
+      const restBcc = { ...state.replyBccByThread };
+      delete restBcc[conversationID];
       set({
         messages: {
           ...state.messages,
           [conversationID]: [...(state.messages[conversationID] ?? []), message],
         },
         conversations: state.conversations.map((c) =>
-          c.id === conversationID ? { ...c, lastMessageAt: now, unread: false } : c,
+          c.id === conversationID
+            ? { ...c, lastMessageAt: now, unread: false, userLabelIDs }
+            : c,
         ),
         draftByThread: restDrafts,
+        draftAttachmentsByThread: restAttach,
+        pendingLabelsByThread: restLabels,
+        replyToEmailsByThread: restReply,
+        replyCcByThread: restCc,
+        replyBccByThread: restBcc,
       });
     },
 
-    beginCompose() {
+    setDraftAttachments(threadID: string, files: Attachment[]) {
+      const next = { ...state.draftAttachmentsByThread };
+      if (files.length === 0) delete next[threadID];
+      else next[threadID] = files;
+      set({ draftAttachmentsByThread: next });
+    },
+
+    addDraftAttachment(threadID: string, file: Attachment) {
+      const current = state.draftAttachmentsByThread[threadID] ?? [];
+      if (current.some((item) => samePendingFile(item, file))) return;
+      set({
+        draftAttachmentsByThread: {
+          ...state.draftAttachmentsByThread,
+          [threadID]: [...current, copyAttachment(file)],
+        },
+      });
+    },
+
+    setPendingLabels(threadID: string, labels: SlashLabel[]) {
+      set({ pendingLabelsByThread: { ...state.pendingLabelsByThread, [threadID]: labels } });
+    },
+
+    setReplyToEmails(threadID: string, emails: string[] | null) {
+      const next = { ...state.replyToEmailsByThread };
+      if (!emails || emails.length === 0) delete next[threadID];
+      else next[threadID] = emails;
+      set({ replyToEmailsByThread: next });
+    },
+
+    beginCompose(seed?: Partial<ComposeDraft>) {
       if (state.dataMode === "real" && !state.account) {
         set({ settingsOpen: true, settingsSection: "accounts" });
         return;
       }
-      set({ composing: true, selectedID: null, compose: emptyCompose, settingsOpen: false });
+      set({
+        composing: true,
+        selectedID: null,
+        compose: {
+          ...emptyCompose,
+          ...seed,
+          attachments: (seed?.attachments ?? []).map(copyAttachment),
+          pendingLabels: seed?.pendingLabels ?? [],
+        },
+        settingsOpen: false,
+      });
     },
 
     cancelCompose() {
@@ -402,29 +588,44 @@ export function actions() {
     },
 
     sendNew() {
-      const to = state.compose.to.trim().toLowerCase();
+      const toList = uniqueMailAddresses(
+        state.compose.toEmails?.length
+          ? state.compose.toEmails
+          : [state.compose.to.trim().toLowerCase()],
+      );
+      const cc = uniqueMailAddresses(state.compose.cc ?? []);
+      const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
+      const to = toList[0] ?? "";
       const html = state.compose.body;
       const body = editorPlainText(html);
       if (!state.account || !to || !body) return;
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
-      const person = state.people[to] ?? {
-        name: to.split("@")[0] ?? to,
-        email: to,
-        initials: (to[0] ?? "?").toUpperCase(),
-        color: "gray",
-      };
+      const nextPeople = { ...state.people };
+      for (const email of toList) {
+        if (nextPeople[email]) continue;
+        nextPeople[email] = {
+          name: email.split("@")[0] ?? email,
+          email,
+          initials: initialsFrom(email.split("@")[0] ?? email),
+          color: "gray",
+        };
+      }
+      const person = nextPeople[to]!;
+      const userLabelIDs = pendingLabelIDs(state.compose.pendingLabels ?? []);
+      persistConversationLabels(id, userLabelIDs);
       const conversation: Conversation = {
         id,
         accountID: state.account.email,
         mailbox: "inbox",
         inboxTab: "primary",
         subject: state.compose.subject.trim(),
-        participantEmails: [to, state.account.email],
+        participantEmails: uniqueMailAddresses([...toList, ...cc, state.account.email]),
         lastMessageAt: now,
         unread: false,
         localTitle: null,
         pinnedAt: null,
+        userLabelIDs,
       };
       const signed = appendedTo(getSignature(), html, false);
       const message: Message = {
@@ -433,11 +634,12 @@ export function actions() {
         from: state.account.email,
         sentAt: now,
         body: signed,
-        recipientEmails: [to],
-        attachments: [],
+        htmlBody: looksLikeHtml(signed) ? signed : undefined,
+        recipientEmails: uniqueMailAddresses([...toList, ...cc, ...bcc]),
+        attachments: (state.compose.attachments ?? []).map(copyAttachment),
       };
       set({
-        people: { ...state.people, [to]: person },
+        people: { ...nextPeople, [to]: person },
         conversations: [conversation, ...state.conversations],
         messages: { ...state.messages, [id]: [message] },
         composing: false,
@@ -448,6 +650,16 @@ export function actions() {
     },
 
     archive(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation || conversation.mailbox === "trash") return;
+      if (conversation.mailbox === "spam") {
+        actions().setSpam(id, false);
+        return;
+      }
+      if (conversation.mailbox === "archive") {
+        actions().unarchive(id);
+        return;
+      }
       if (state.dataMode === "real") {
         void desktopAPI()?.archive(id);
         return;
@@ -455,12 +667,107 @@ export function actions() {
       moveMailbox(id, "archive");
     },
 
+    unarchive(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation || conversation.mailbox !== "archive") return;
+      if (state.dataMode === "real") {
+        void desktopAPI()?.unarchive?.(id);
+        return;
+      }
+      moveMailbox(id, "inbox");
+    },
+
     trash(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
       if (state.dataMode === "real") {
         void desktopAPI()?.trash(id);
         return;
       }
+      if (conversation.mailbox === "trash") {
+        removeConversation(id);
+        return;
+      }
       moveMailbox(id, "trash");
+    },
+
+    setSpam(id: string, spam: boolean) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      if (state.dataMode === "real") {
+        void desktopAPI()?.setSpam?.(id, spam);
+        return;
+      }
+      if (spam) {
+        moveMailbox(id, "spam");
+        return;
+      }
+      set((prev) => {
+        const updated: AppState = {
+          ...prev,
+          composing: false,
+          conversations: prev.conversations.map((c) =>
+            c.id === id ? { ...c, mailbox: "inbox", inboxTab: c.inboxTab ?? "primary" } : c,
+          ),
+        };
+        const still = listedConversations(updated);
+        return {
+          ...updated,
+          selectedID: still.some((c) => c.id === id) ? id : (still[0]?.id ?? null),
+        };
+      });
+    },
+
+    renameConversation(id: string, title: string | null) {
+      const trimmed = title?.trim() ?? "";
+      const localTitle = trimmed ? trimmed : null;
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, localTitle } : c)),
+      });
+      if (state.dataMode === "real") void desktopAPI()?.renameConversation?.(id, localTitle);
+    },
+
+    unforkConversation(id: string) {
+      const next = unforkState(id, state.conversations, state.messages);
+      if (!next) return;
+      const from = state.conversations.find((c) => c.id === state.selectedID);
+      const nextSelected = state.selectedID === id ? next.parentID : state.selectedID;
+      const to = next.conversations.find((c) => c.id === nextSelected);
+      runWithForkTransition(from, to, () => {
+        set({
+          conversations: next.conversations,
+          messages: next.messages,
+          selectedID: nextSelected,
+          composing: state.selectedID === id ? false : state.composing,
+        });
+      });
+      if (state.dataMode === "real") {
+        const parent = next.conversations.find((c) => c.id === next.parentID);
+        if (parent) {
+          void desktopAPI()?.persistUnfork?.({
+            forkID: id,
+            parent,
+            parentMessages: next.messages[next.parentID] ?? [],
+          });
+        }
+      }
+    },
+
+    deleteMessage(message: Message) {
+      const threadID = message.conversationID;
+      const remaining = (state.messages[threadID] ?? []).filter((item) => item.id !== message.id);
+      if (remaining.length === 0) {
+        actions().trash(threadID);
+        return;
+      }
+      const last = remaining.at(-1);
+      set({
+        messages: { ...state.messages, [threadID]: remaining },
+        conversations: state.conversations.map((c) =>
+          c.id === threadID && last ? { ...c, lastMessageAt: last.sentAt } : c,
+        ),
+      });
+      if (state.dataMode === "real") void desktopAPI()?.deleteMessage?.(threadID, message.id);
     },
 
     markUnread(id: string) {
@@ -468,6 +775,34 @@ export function actions() {
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: true } : c)),
       });
       if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
+    },
+
+    forkBranch(run: BranchRun, parentID: string) {
+      const parent = state.conversations.find((c) => c.id === parentID);
+      if (!parent || parent.forkParentID) return;
+      const next = forkBranchState(run, parent, state.conversations, state.messages);
+      if (!next) return;
+      const fork = next.conversations.find((c) => c.id === next.forkID);
+      runWithForkTransition(parent, fork, () => {
+        set({
+          conversations: next.conversations,
+          messages: next.messages,
+          selectedID: next.forkID,
+          composing: false,
+        });
+      });
+      if (state.dataMode === "real") {
+        const fork = next.conversations.find((c) => c.id === next.forkID);
+        const updatedParent = next.conversations.find((c) => c.id === parentID);
+        if (fork && updatedParent) {
+          void desktopAPI()?.persistFork?.({
+            fork,
+            parent: updatedParent,
+            forkMessages: next.messages[next.forkID] ?? [],
+            parentMessages: next.messages[parentID] ?? [],
+          });
+        }
+      }
     },
 
     togglePin(id: string) {
@@ -512,7 +847,14 @@ export function actions() {
       if (next) actions().selectConversation(next.id);
     },
 
-    openSettings(section: SettingsSection = "theme") {
+    setConversationLabels(id: string, userLabelIDs: string[]) {
+      persistConversationLabels(id, userLabelIDs);
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
+      });
+    },
+
+    openSettings(section: SettingsSection = "general") {
       set({ settingsOpen: true, composing: false, settingsSection: section });
     },
 
@@ -523,7 +865,218 @@ export function actions() {
     closeSettings() {
       set({ settingsOpen: false });
     },
+
+    async createUserLabel(name: string) {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error("Enter a label name.");
+      if (state.gmailLabels.some((label) => label.name.toLowerCase() === trimmed.toLowerCase())) {
+        throw new Error(`A label named “${trimmed}” already exists.`);
+      }
+      const label: GmailLabel = {
+        id: newLocalLabelID(),
+        name: trimmed,
+        type: "user",
+      };
+      const gmailLabels = sortLabels([...state.gmailLabels, label]);
+      saveGmailLabels(gmailLabels);
+      set({ gmailLabels });
+      return label;
+    },
+
+    async renameUserLabel(id: string, name: string) {
+      const trimmed = name.trim();
+      if (!trimmed) throw new Error("Enter a label name.");
+      if (
+        state.gmailLabels.some(
+          (label) => label.id !== id && label.name.toLowerCase() === trimmed.toLowerCase(),
+        )
+      ) {
+        throw new Error(`A label named “${trimmed}” already exists.`);
+      }
+      const gmailLabels = sortLabels(
+        state.gmailLabels.map((label) => (label.id === id ? { ...label, name: trimmed } : label)),
+      );
+      saveGmailLabels(gmailLabels);
+      set({ gmailLabels });
+    },
+
+    async setUserLabelColor(id: string, color: GmailLabelColor | null) {
+      const gmailLabels = state.gmailLabels.map((label) =>
+        label.id === id ? { ...label, color: color ?? undefined } : label,
+      );
+      saveGmailLabels(gmailLabels);
+      set({ gmailLabels });
+    },
+
+    async deleteUserLabel(id: string) {
+      const gmailLabels = state.gmailLabels.filter((label) => label.id !== id);
+      saveGmailLabels(gmailLabels);
+      const map = loadConversationLabels();
+      const nextMap: Record<string, string[]> = {};
+      for (const [conversationID, ids] of Object.entries(map)) {
+        const next = ids.filter((labelID) => labelID !== id);
+        if (next.length) nextMap[conversationID] = next;
+      }
+      saveConversationLabels(nextMap);
+      const { [id]: _removed, ...labelHotkeys } = state.labelHotkeys;
+      saveLabelHotkeys(labelHotkeys);
+      const nav =
+        state.nav.kind === "label" && state.nav.id === id ? ({ kind: "tab", tab: "primary" } as Nav) : state.nav;
+      set({
+        gmailLabels,
+        labelHotkeys,
+        nav,
+        conversations: overlayConversationLabels(
+          state.conversations.map((c) => ({
+            ...c,
+            userLabelIDs: (c.userLabelIDs ?? []).filter((labelID) => labelID !== id),
+          })),
+        ),
+      });
+    },
+
+    toggleUserLabel(labelID: string, conversationID?: string | null) {
+      const id = conversationID ?? state.selectedID;
+      if (!id) return;
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const current = conversation.userLabelIDs ?? [];
+      const userLabelIDs = current.includes(labelID)
+        ? current.filter((existing) => existing !== labelID)
+        : [...current, labelID];
+      persistConversationLabels(id, userLabelIDs);
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
+      });
+    },
+
+    assignLabelHotkey(labelID: string, binding: ShortcutBinding): string | null {
+      const next = { ...state.labelHotkeys };
+      let displaced: string | null = null;
+      for (const [otherID, other] of Object.entries(next)) {
+        if (otherID !== labelID && bindingsEqual(other, binding)) {
+          displaced = state.gmailLabels.find((label) => label.id === otherID)?.name ?? otherID;
+          delete next[otherID];
+        }
+      }
+      next[labelID] = binding;
+      saveLabelHotkeys(next);
+      set({ labelHotkeys: next });
+      return displaced;
+    },
+
+    clearLabelHotkey(labelID: string) {
+      const { [labelID]: _removed, ...labelHotkeys } = state.labelHotkeys;
+      saveLabelHotkeys(labelHotkeys);
+      set({ labelHotkeys });
+    },
+
+    setReplyCc(threadID: string, emails: string[]) {
+      const next = { ...state.replyCcByThread };
+      const list = uniqueMailAddresses(emails);
+      if (list.length === 0) delete next[threadID];
+      else next[threadID] = list;
+      set({ replyCcByThread: next });
+    },
+
+    setReplyBcc(threadID: string, emails: string[]) {
+      const next = { ...state.replyBccByThread };
+      const list = uniqueMailAddresses(emails);
+      if (list.length === 0) delete next[threadID];
+      else next[threadID] = list;
+      set({ replyBccByThread: next });
+    },
+
+    setReplyAddressing(threadID: string, book: { to: string[]; cc: string[]; bcc: string[] }) {
+      const to = uniqueMailAddresses(book.to);
+      const cc = uniqueMailAddresses(book.cc);
+      const bcc = uniqueMailAddresses(book.bcc);
+      const replyTo = { ...state.replyToEmailsByThread };
+      const replyCc = { ...state.replyCcByThread };
+      const replyBcc = { ...state.replyBccByThread };
+      replyTo[threadID] = to;
+      if (cc.length === 0) delete replyCc[threadID];
+      else replyCc[threadID] = cc;
+      if (bcc.length === 0) delete replyBcc[threadID];
+      else replyBcc[threadID] = bcc;
+      set({ replyToEmailsByThread: replyTo, replyCcByThread: replyCc, replyBccByThread: replyBcc });
+    },
+
+    applyReplyMode(threadID: string, mode: "reply" | "replyAll") {
+      const conversation = state.conversations.find((item) => item.id === threadID);
+      if (!conversation) return;
+      const self = state.account?.email.toLowerCase();
+      const room = uniqueMailAddresses(
+        conversation.participantEmails.filter((email) => email.toLowerCase() !== self),
+      );
+      const lastOther = [...(state.messages[threadID] ?? [])]
+        .reverse()
+        .find((message) => message.from.toLowerCase() !== self);
+      const primary = (lastOther?.from ?? room[0] ?? "").toLowerCase();
+      let to: string[];
+      let cc: string[] = [];
+      if (mode === "reply") {
+        to = primary && room.includes(primary) ? [primary] : room;
+      } else if (primary && room.includes(primary)) {
+        to = [primary];
+        cc = room.filter((email) => email !== primary);
+      } else {
+        to = room;
+      }
+      const replyTo = { ...state.replyToEmailsByThread };
+      const replyCc = { ...state.replyCcByThread };
+      const replyBcc = { ...state.replyBccByThread };
+      if (to.length === 0) delete replyTo[threadID];
+      else replyTo[threadID] = to;
+      if (cc.length === 0) delete replyCc[threadID];
+      else replyCc[threadID] = cc;
+      delete replyBcc[threadID];
+      set({ replyToEmailsByThread: replyTo, replyCcByThread: replyCc, replyBccByThread: replyBcc });
+    },
   };
+}
+
+function uniqueMailAddresses(emails: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of emails) {
+    const key = raw.trim().toLowerCase();
+    if (!key.includes("@") || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+function mergeLabelIDs(current: string[] | undefined, extra: string[]): string[] {
+  const next = [...(current ?? [])];
+  for (const id of extra) {
+    if (!next.includes(id)) next.push(id);
+  }
+  return next;
+}
+
+function persistConversationLabels(id: string, userLabelIDs: string[]) {
+  const map = loadConversationLabels();
+  if (userLabelIDs.length) map[id] = userLabelIDs;
+  else delete map[id];
+  saveConversationLabels(map);
+}
+
+function removeConversation(id: string) {
+  set((prev) => {
+    const conversations = prev.conversations.filter((c) => c.id !== id);
+    const messages = { ...prev.messages };
+    delete messages[id];
+    const listed = listedConversations({ ...prev, conversations, messages });
+    return {
+      ...prev,
+      conversations,
+      messages,
+      composing: false,
+      selectedID: prev.selectedID === id ? (listed[0]?.id ?? null) : prev.selectedID,
+    };
+  });
 }
 
 function moveMailbox(id: string, mailbox: Mailbox) {
@@ -533,7 +1086,9 @@ function moveMailbox(id: string, mailbox: Mailbox) {
       ...prev,
       composing: false,
       conversations: prev.conversations.map((c) =>
-        c.id === id ? { ...c, mailbox, inboxTab: mailbox === "inbox" ? c.inboxTab : null } : c,
+        c.id === id
+          ? { ...c, mailbox, inboxTab: mailbox === "inbox" ? (c.inboxTab ?? "primary") : null }
+          : c,
       ),
     };
     const still = listedAfter(updated);
@@ -552,8 +1107,9 @@ export const TABS: { id: InboxTab; label: string }[] = [
   { id: "forums", label: "Forums" },
 ];
 
-export const FOLDERS: { id: "drafts" | "spam" | "trash"; label: string }[] = [
+export const FOLDERS: { id: "drafts" | "spam" | "trash" | "archive"; label: string }[] = [
   { id: "drafts", label: "Drafts" },
+  { id: "archive", label: "Archive" },
   { id: "spam", label: "Spam" },
   { id: "trash", label: "Trash" },
 ];

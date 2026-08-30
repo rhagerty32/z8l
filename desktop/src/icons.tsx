@@ -9,6 +9,7 @@ export function Icon({
     | "promotions"
     | "updates"
     | "forums"
+    | "sent"
     | "drafts"
     | "spam"
     | "trash"
@@ -16,7 +17,14 @@ export function Icon({
     | "pin"
     | "compose"
     | "search"
-    | "paperclip";
+    | "paperclip"
+    | "inspector"
+    | "tag"
+    | "fork"
+    | "close"
+    | "chevronUp"
+    | "chevronDown"
+    | "chevronRight";
   size?: number;
 }) {
   const props = {
@@ -75,6 +83,12 @@ export function Icon({
           <path d="M10 11h9v7l-3-3H10z" />
         </svg>
       );
+    case "sent":
+      return (
+        <svg {...props}>
+          <path d="m4 12 16-7-7 16-2-7z" />
+        </svg>
+      );
     case "drafts":
       return (
         <svg {...props}>
@@ -130,6 +144,55 @@ export function Icon({
       return (
         <svg {...props}>
           <path d="m8 13 6-6a3 3 0 1 1 4 4l-8 8a4.2 4.2 0 0 1-6-6l8-8" />
+        </svg>
+      );
+    case "inspector":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+          <path d="M15.5 4.5v15" />
+        </svg>
+      );
+    case "tag":
+      return (
+        <svg {...props}>
+          <path d="M3 3h6.2l7.3 7.3v.1a2.1 2.1 0 0 1 0 3L12 18.9a2.1 2.1 0 0 1-3 0L3 12.8V3Z" />
+          <circle cx="7" cy="7" r="1.1" />
+        </svg>
+      );
+    case "fork":
+      return (
+        <svg {...props}>
+          <circle cx="6" cy="6" r="2.2" />
+          <circle cx="18" cy="6" r="2.2" />
+          <circle cx="12" cy="18" r="2.2" />
+          <path d="M6 8.2v2.3a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V8.2" />
+          <path d="M12 14.5V15.8" />
+        </svg>
+      );
+    case "close":
+      return (
+        <svg {...props}>
+          <path d="m6 6 12 12" />
+          <path d="m18 6-12 12" />
+        </svg>
+      );
+    case "chevronUp":
+      return (
+        <svg {...props}>
+          <path d="m6 14 6-6 6 6" />
+        </svg>
+      );
+    case "chevronDown":
+      return (
+        <svg {...props}>
+          <path d="m6 10 6 6 6-6" />
+        </svg>
+      );
+    case "chevronRight":
+      return (
+        <svg {...props}>
+          <path d="m10 6 6 6-6 6" />
         </svg>
       );
   }

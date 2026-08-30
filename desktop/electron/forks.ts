@@ -1,0 +1,127 @@
+import type { Conversation, Message } from "./types.js";
+
+export function messageFitsFork(message: Message, audience: Set<string>): boolean {
+  const involved = new Set([message.from, ...message.recipientEmails].map((email) => email.toLowerCase()));
+  if (involved.size === 0) return false;
+  for (const email of involved) {
+    if (!audience.has(email)) return false;
+  }
+  return true;
+}
+
+export function uniqueEmails(emails: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const email of emails) {
+    const key = email.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push(key);
+  }
+  return result;
+}
+
+export function redistributeForks(cache: {
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+}): { conversations: Conversation[]; messages: Record<string, Message[]> } {
+  const forks = cache.conversations.filter((conversation) => conversation.forkParentID);
+  if (forks.length === 0) return { conversations: cache.conversations, messages: cache.messages };
+
+  let conversations = [...cache.conversations];
+  const messages = { ...cache.messages };
+
+  for (const fork of forks) {
+    const parentID = fork.forkParentID;
+    if (!parentID) continue;
+    const audience = new Set(fork.participantEmails.map((email) => email.toLowerCase()));
+    const claimed = new Set(fork.forkMessageIDs ?? []);
+    for (const message of messages[fork.id] ?? []) claimed.add(message.id);
+    for (const message of messages[parentID] ?? []) {
+      if (messageFitsFork(message, audience)) claimed.add(message.id);
+    }
+
+    const byID = new Map<string, Message>();
+    for (const message of [...(messages[parentID] ?? []), ...(messages[fork.id] ?? [])]) {
+      byID.set(message.id, message);
+    }
+
+    const forkMessages: Message[] = [];
+    for (const id of claimed) {
+      const message = byID.get(id);
+      if (!message) continue;
+      forkMessages.push({ ...message, conversationID: fork.id });
+    }
+    forkMessages.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
+
+    const nextParent = (messages[parentID] ?? [])
+      .filter((message) => !claimed.has(message.id))
+      .map((message) => ({ ...message, conversationID: parentID }));
+
+    messages[fork.id] = forkMessages;
+    messages[parentID] = nextParent;
+
+    conversations = conversations.map((conversation) => {
+      if (conversation.id === fork.id) {
+        return {
+          ...conversation,
+          forkMessageIDs: forkMessages.map((message) => message.id),
+          lastMessageAt: forkMessages.at(-1)?.sentAt ?? conversation.lastMessageAt,
+          participantEmails: uniqueEmails(
+            forkMessages.flatMap((message) => [message.from, ...message.recipientEmails]),
+          ),
+        };
+      }
+      if (conversation.id === parentID && nextParent.at(-1)) {
+        return { ...conversation, lastMessageAt: nextParent.at(-1)!.sentAt };
+      }
+      return conversation;
+    });
+  }
+
+  return { conversations, messages };
+}
+
+export type PersistForkPayload = {
+  fork: Conversation;
+  parent: Conversation;
+  forkMessages: Message[];
+  parentMessages: Message[];
+};
+
+export type PersistUnforkPayload = {
+  forkID: string;
+  parent: Conversation;
+  parentMessages: Message[];
+};
+
+export function applyPersistUnfork(
+  cache: { conversations: Conversation[]; messages: Record<string, Message[]> },
+  payload: PersistUnforkPayload,
+): { conversations: Conversation[]; messages: Record<string, Message[]> } {
+  const conversations = cache.conversations
+    .filter((conversation) => conversation.id !== payload.forkID)
+    .map((conversation) => (conversation.id === payload.parent.id ? payload.parent : conversation));
+  const messages = { ...cache.messages, [payload.parent.id]: payload.parentMessages };
+  delete messages[payload.forkID];
+  return { conversations, messages };
+}
+
+export function applyPersistFork(
+  cache: { conversations: Conversation[]; messages: Record<string, Message[]> },
+  payload: PersistForkPayload,
+): { conversations: Conversation[]; messages: Record<string, Message[]> } {
+  const withoutFork = cache.conversations.filter((conversation) => conversation.id !== payload.fork.id);
+  const conversations = withoutFork.map((conversation) =>
+    conversation.id === payload.parent.id ? payload.parent : conversation,
+  );
+  conversations.push(payload.fork);
+  return redistributeForks({
+    conversations,
+    messages: {
+      ...cache.messages,
+      [payload.parent.id]: payload.parentMessages,
+      [payload.fork.id]: payload.forkMessages,
+    },
+  });
+}

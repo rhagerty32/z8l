@@ -1,20 +1,33 @@
 import { PenLine } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
+  ALIGN_TITLES,
   BLOCK_TITLES,
+  CONTACT_KIND_TITLES,
+  CONTACT_LAYOUT_TITLES,
+  DIVIDER_STYLE_TITLES,
   FONT_TITLES,
+  SOCIAL_META,
   TEMPLATE_TITLES,
+  TEXT_ROLE_TITLES,
   applyingPerson,
   applyTemplate,
   canvasTitle,
   compiledHTML,
   emptyBlock,
+  setColumnCount,
   wrappedHTML,
   type MailSignature,
+  type SignatureAlign,
   type SignatureBlock,
   type SignatureBlockKind,
+  type SignatureContactKind,
+  type SignatureContactLayout,
+  type SignatureDividerStyle,
   type SignatureFont,
+  type SignatureSocialNetwork,
   type SignatureTemplate,
+  type SignatureTextRole,
 } from "../mailSignature";
 import { setSignature, useSignature } from "../signatureStore";
 import type { AppState } from "../store";
@@ -264,6 +277,20 @@ export function SettingsSignature({ state }: { state: AppState }) {
                     type="button"
                     className="sig-tiny"
                     onClick={() => {
+                      const copy = { ...block, id: crypto.randomUUID() };
+                      const next = [...signature.blocks];
+                      next.splice(index + 1, 0, copy);
+                      patch({ ...signature, blocks: next });
+                      setSelectedID(copy.id);
+                    }}
+                    title="Duplicate"
+                  >
+                    ⧉
+                  </button>
+                  <button
+                    type="button"
+                    className="sig-tiny"
+                    onClick={() => {
                       const next = signature.blocks.filter((item) => item.id !== block.id);
                       patch({ ...signature, blocks: next });
                       if (selectedID === block.id) setSelectedID(next[0]?.id ?? "");
@@ -276,12 +303,57 @@ export function SettingsSignature({ state }: { state: AppState }) {
             </div>
             <div className="sig-inspector">
               <div className="settings-nav-label">Inspector</div>
+              <div className="sig-fields">
+                <label>
+                  Font
+                  <select
+                    value={signature.font}
+                    onChange={(e) => patch({ ...signature, font: e.target.value as SignatureFont })}
+                  >
+                    {FONTS.map((font) => (
+                      <option key={font} value={font}>
+                        {FONT_TITLES[font]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Base size {signature.fontSize}px
+                  <input
+                    type="number"
+                    min={10}
+                    max={22}
+                    value={signature.fontSize}
+                    onChange={(e) => patch({ ...signature, fontSize: Number(e.target.value) })}
+                  />
+                </label>
+                <label>
+                  Text
+                  <input
+                    value={signature.textColor}
+                    onChange={(e) => patch({ ...signature, textColor: e.target.value })}
+                    spellCheck={false}
+                  />
+                </label>
+                <label>
+                  Accent
+                  <input
+                    value={signature.accentHex}
+                    onChange={(e) => patch({ ...signature, accentHex: e.target.value })}
+                    spellCheck={false}
+                  />
+                </label>
+              </div>
               {selected ? (
                 <BlockInspector
-                  signature={signature}
                   block={selected}
                   onChange={updateSelected}
-                  onTheme={(partial) => patch({ ...signature, ...partial })}
+                  onReplace={(nextBlock) =>
+                    patch({
+                      ...signature,
+                      blocks: signature.blocks.map((item) => (item.id === nextBlock.id ? nextBlock : item)),
+                    })
+                  }
                 />
               ) : (
                 <p className="sig-note">Select a block to edit it.</p>
@@ -291,7 +363,8 @@ export function SettingsSignature({ state }: { state: AppState }) {
         )}
 
         <div className="sig-preview">
-          <div className="settings-nav-label">Preview</div>
+          <div className="settings-nav-label">Inbox preview</div>
+          <p className="sig-note">Recipients see this. Your bubbles do not.</p>
           <iframe title="Signature preview" className="sig-frame" srcDoc={preview || "<p></p>"} />
         </div>
       </div>
@@ -300,64 +373,53 @@ export function SettingsSignature({ state }: { state: AppState }) {
 }
 
 function BlockInspector({
-  signature,
   block,
   onChange,
-  onTheme,
+  onReplace,
 }: {
-  signature: MailSignature;
   block: SignatureBlock;
   onChange: (partial: Partial<SignatureBlock>) => void;
-  onTheme: (partial: Partial<MailSignature>) => void;
+  onReplace: (block: SignatureBlock) => void;
 }) {
+  const pickImage = (apply: (dataURL: string) => void) => (
+    <input
+      type="file"
+      accept="image/*"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => apply(String(reader.result ?? ""));
+        reader.readAsDataURL(file);
+      }}
+    />
+  );
+
   return (
     <div className="sig-fields">
-      <label>
-        Font
-        <select
-          value={signature.font}
-          onChange={(e) => onTheme({ font: e.target.value as SignatureFont })}
-        >
-          {FONTS.map((font) => (
-            <option key={font} value={font}>
-              {FONT_TITLES[font]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Base size
-        <input
-          type="number"
-          min={10}
-          max={22}
-          value={signature.fontSize}
-          onChange={(e) => onTheme({ fontSize: Number(e.target.value) })}
-        />
-      </label>
-      {block.kind === "text" || block.kind === "disclaimer" || block.kind === "html" ? (
-        <label>
-          {block.kind === "html" ? "HTML" : "Text"}
-          <textarea
-            value={block.kind === "html" ? block.html : block.text}
-            onChange={(e) =>
-              onChange(block.kind === "html" ? { html: e.target.value } : { text: e.target.value })
-            }
-          />
-        </label>
-      ) : null}
+      <p className="settings-nav-label">{BLOCK_TITLES[block.kind]}</p>
       {block.kind === "text" ? (
         <>
-          <label className="sig-toggle">
-            <input
-              type="checkbox"
-              checked={block.bold}
-              onChange={(e) => onChange({ bold: e.target.checked })}
-            />
-            Bold
+          <label>
+            Role
+            <select
+              value={block.role}
+              onChange={(e) => onChange({ role: e.target.value as SignatureTextRole })}
+            >
+              {(Object.keys(TEXT_ROLE_TITLES) as SignatureTextRole[]).map((role) => (
+                <option key={role} value={role}>
+                  {TEXT_ROLE_TITLES[role]}
+                </option>
+              ))}
+            </select>
           </label>
           <label>
-            Link
+            Text
+            <textarea value={block.text} onChange={(e) => onChange({ text: e.target.value })} />
+          </label>
+          <TextStyleControls block={block} onChange={onChange} />
+          <label>
+            Link URL
             <input value={block.link} onChange={(e) => onChange({ link: e.target.value })} />
           </label>
         </>
@@ -365,46 +427,321 @@ function BlockInspector({
       {block.kind === "image" ? (
         <>
           <label>
-            Image
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = () => onChange({ imageData: String(reader.result ?? "") });
-                reader.readAsDataURL(file);
-              }}
-            />
+            Choose image
+            {pickImage((imageData) => onChange({ imageData }))}
           </label>
           <label>
-            Width
+            Width {block.imageWidth}px
             <input
               type="number"
               min={32}
               max={640}
+              step={8}
               value={block.imageWidth}
               onChange={(e) => onChange({ imageWidth: Number(e.target.value) })}
             />
           </label>
+          <label>
+            Radius {block.imageRadius}px
+            <input
+              type="number"
+              min={0}
+              max={80}
+              value={block.imageRadius}
+              onChange={(e) => onChange({ imageRadius: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            Alt text
+            <input value={block.imageAlt} onChange={(e) => onChange({ imageAlt: e.target.value })} />
+          </label>
+          <label>
+            Link URL
+            <input value={block.imageLink} onChange={(e) => onChange({ imageLink: e.target.value })} />
+          </label>
+          <AlignPicker value={block.align} onChange={(align) => onChange({ align })} />
         </>
       ) : null}
       {block.kind === "contact" ? (
-        block.contactFields.map((item, index) => (
-          <label key={item.id}>
-            {item.kind}
+        <>
+          <label>
+            Layout
+            <select
+              value={block.contactLayout}
+              onChange={(e) => onChange({ contactLayout: e.target.value as SignatureContactLayout })}
+            >
+              {(Object.keys(CONTACT_LAYOUT_TITLES) as SignatureContactLayout[]).map((layout) => (
+                <option key={layout} value={layout}>
+                  {CONTACT_LAYOUT_TITLES[layout]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="sig-toggle">
             <input
-              value={item.value}
-              onChange={(e) => {
-                const contactFields = block.contactFields.map((field, i) =>
-                  i === index ? { ...field, value: e.target.value, enabled: Boolean(e.target.value) } : field,
-                );
-                onChange({ contactFields });
-              }}
+              type="checkbox"
+              checked={block.contactShowLabels}
+              onChange={(e) => onChange({ contactShowLabels: e.target.checked })}
+            />
+            Field labels
+          </label>
+          <label>
+            Inline separator
+            <input
+              value={block.contactSeparator}
+              onChange={(e) => onChange({ contactSeparator: e.target.value })}
             />
           </label>
-        ))
+          {block.contactFields.map((item, index) => (
+            <div key={item.id} className="sig-subcard">
+              <label className="sig-toggle">
+                <input
+                  type="checkbox"
+                  checked={item.enabled}
+                  onChange={(e) => {
+                    const contactFields = block.contactFields.map((field, i) =>
+                      i === index ? { ...field, enabled: e.target.checked } : field,
+                    );
+                    onChange({ contactFields });
+                  }}
+                />
+                {CONTACT_KIND_TITLES[item.kind]}
+              </label>
+              <input
+                value={item.value}
+                placeholder={CONTACT_KIND_TITLES[item.kind]}
+                onChange={(e) => {
+                  const contactFields = block.contactFields.map((field, i) =>
+                    i === index ? { ...field, value: e.target.value } : field,
+                  );
+                  onChange({ contactFields });
+                }}
+              />
+            </div>
+          ))}
+          <button
+            className="ghost-chip"
+            type="button"
+            onClick={() =>
+              onChange({
+                contactFields: [
+                  ...block.contactFields,
+                  { id: crypto.randomUUID(), kind: "custom" as SignatureContactKind, value: "", enabled: true },
+                ],
+              })
+            }
+          >
+            Add custom field
+          </button>
+        </>
+      ) : null}
+      {block.kind === "grid" ? (
+        <>
+          <label>
+            Columns {block.columns}
+            <input
+              type="number"
+              min={2}
+              max={4}
+              value={block.columns}
+              onChange={(e) => onReplace(setColumnCount(block, Number(e.target.value)))}
+            />
+          </label>
+          <label>
+            Gap {block.gridGap}px
+            <input
+              type="number"
+              min={4}
+              max={40}
+              value={block.gridGap}
+              onChange={(e) => onChange({ gridGap: Number(e.target.value) })}
+            />
+          </label>
+          {block.cells.map((cell, index) => (
+            <div key={cell.id} className="sig-subcard">
+              <strong>Column {index + 1}</strong>
+              <label>
+                Image
+                {pickImage((imageData) => {
+                  const cells = block.cells.map((item, i) => (i === index ? { ...item, imageData } : item));
+                  onChange({ cells });
+                })}
+              </label>
+              <label>
+                Image width {cell.imageWidth}px
+                <input
+                  type="number"
+                  min={24}
+                  max={240}
+                  step={4}
+                  value={cell.imageWidth}
+                  onChange={(e) => {
+                    const cells = block.cells.map((item, i) =>
+                      i === index ? { ...item, imageWidth: Number(e.target.value) } : item,
+                    );
+                    onChange({ cells });
+                  }}
+                />
+              </label>
+              <label>
+                Title
+                <input
+                  value={cell.title}
+                  onChange={(e) => {
+                    const cells = block.cells.map((item, i) =>
+                      i === index ? { ...item, title: e.target.value } : item,
+                    );
+                    onChange({ cells });
+                  }}
+                />
+              </label>
+              <label>
+                Subtitle
+                <input
+                  value={cell.subtitle}
+                  onChange={(e) => {
+                    const cells = block.cells.map((item, i) =>
+                      i === index ? { ...item, subtitle: e.target.value } : item,
+                    );
+                    onChange({ cells });
+                  }}
+                />
+              </label>
+              <label>
+                Detail
+                <input
+                  value={cell.detail}
+                  onChange={(e) => {
+                    const cells = block.cells.map((item, i) =>
+                      i === index ? { ...item, detail: e.target.value } : item,
+                    );
+                    onChange({ cells });
+                  }}
+                />
+              </label>
+              <label>
+                Link
+                <input
+                  value={cell.link}
+                  onChange={(e) => {
+                    const cells = block.cells.map((item, i) =>
+                      i === index ? { ...item, link: e.target.value } : item,
+                    );
+                    onChange({ cells });
+                  }}
+                />
+              </label>
+            </div>
+          ))}
+        </>
+      ) : null}
+      {block.kind === "divider" ? (
+        <>
+          <label>
+            Color
+            <input
+              value={block.dividerColor}
+              onChange={(e) => onChange({ dividerColor: e.target.value })}
+              spellCheck={false}
+            />
+          </label>
+          <label>
+            Thickness {block.dividerThickness}px
+            <input
+              type="number"
+              min={1}
+              max={8}
+              value={block.dividerThickness}
+              onChange={(e) => onChange({ dividerThickness: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            Width {block.dividerWidthPercent}%
+            <input
+              type="number"
+              min={10}
+              max={100}
+              step={5}
+              value={block.dividerWidthPercent}
+              onChange={(e) => onChange({ dividerWidthPercent: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            Style
+            <select
+              value={block.dividerStyle}
+              onChange={(e) => onChange({ dividerStyle: e.target.value as SignatureDividerStyle })}
+            >
+              {(Object.keys(DIVIDER_STYLE_TITLES) as SignatureDividerStyle[]).map((style) => (
+                <option key={style} value={style}>
+                  {DIVIDER_STYLE_TITLES[style]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : null}
+      {block.kind === "spacer" ? (
+        <label>
+          Height {block.spacerHeight}px
+          <input
+            type="number"
+            min={4}
+            max={64}
+            value={block.spacerHeight}
+            onChange={(e) => onChange({ spacerHeight: Number(e.target.value) })}
+          />
+        </label>
+      ) : null}
+      {block.kind === "social" ? (
+        <>
+          {block.socialLinks.map((link, index) => (
+            <div key={link.id} className="sig-subcard">
+              <label>
+                Network
+                <select
+                  value={link.network}
+                  onChange={(e) => {
+                    const socialLinks = block.socialLinks.map((item, i) =>
+                      i === index ? { ...item, network: e.target.value as SignatureSocialNetwork } : item,
+                    );
+                    onChange({ socialLinks });
+                  }}
+                >
+                  {(Object.keys(SOCIAL_META) as SignatureSocialNetwork[]).map((network) => (
+                    <option key={network} value={network}>
+                      {SOCIAL_META[network].title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                URL
+                <input
+                  value={link.url}
+                  placeholder="https://"
+                  onChange={(e) => {
+                    const socialLinks = block.socialLinks.map((item, i) =>
+                      i === index ? { ...item, url: e.target.value } : item,
+                    );
+                    onChange({ socialLinks });
+                  }}
+                />
+              </label>
+            </div>
+          ))}
+          <button
+            className="ghost-chip"
+            type="button"
+            onClick={() =>
+              onChange({
+                socialLinks: [...block.socialLinks, { id: crypto.randomUUID(), network: "website", url: "" }],
+              })
+            }
+          >
+            Add link
+          </button>
+        </>
       ) : null}
       {block.kind === "button" ? (
         <>
@@ -416,53 +753,158 @@ function BlockInspector({
             URL
             <input value={block.buttonURL} onChange={(e) => onChange({ buttonURL: e.target.value })} />
           </label>
+          <label>
+            Fill
+            <input
+              value={block.buttonFill}
+              onChange={(e) => onChange({ buttonFill: e.target.value })}
+              spellCheck={false}
+            />
+          </label>
+          <label>
+            Text
+            <input
+              value={block.buttonTextColor}
+              onChange={(e) => onChange({ buttonTextColor: e.target.value })}
+              spellCheck={false}
+            />
+          </label>
+          <label>
+            Radius {block.buttonRadius}px
+            <input
+              type="number"
+              min={0}
+              max={24}
+              value={block.buttonRadius}
+              onChange={(e) => onChange({ buttonRadius: Number(e.target.value) })}
+            />
+          </label>
+          <label className="sig-toggle">
+            <input
+              type="checkbox"
+              checked={block.bold}
+              onChange={(e) => onChange({ bold: e.target.checked })}
+            />
+            Bold
+          </label>
         </>
       ) : null}
-      {block.kind === "social"
-        ? block.socialLinks.map((link, index) => (
-            <label key={link.id}>
-              {link.network}
-              <input
-                value={link.url}
-                onChange={(e) => {
-                  const socialLinks = block.socialLinks.map((item, i) =>
-                    i === index ? { ...item, url: e.target.value } : item,
-                  );
-                  onChange({ socialLinks });
-                }}
-              />
-            </label>
-          ))
-        : null}
-      {block.kind === "spacer" ? (
+      {block.kind === "disclaimer" ? (
+        <>
+          <label>
+            Disclaimer
+            <textarea value={block.text} onChange={(e) => onChange({ text: e.target.value })} />
+          </label>
+          <label>
+            Size {block.fontSize}px
+            <input
+              type="number"
+              min={9}
+              max={14}
+              value={block.fontSize}
+              onChange={(e) => onChange({ fontSize: Number(e.target.value) })}
+            />
+          </label>
+          <label>
+            Color
+            <input
+              value={block.colorHex}
+              onChange={(e) => onChange({ colorHex: e.target.value })}
+              spellCheck={false}
+            />
+          </label>
+        </>
+      ) : null}
+      {block.kind === "html" ? (
         <label>
-          Height
-          <input
-            type="number"
-            min={4}
-            max={64}
-            value={block.spacerHeight}
-            onChange={(e) => onChange({ spacerHeight: Number(e.target.value) })}
-          />
+          HTML
+          <textarea value={block.html} onChange={(e) => onChange({ html: e.target.value })} spellCheck={false} />
         </label>
       ) : null}
-      {block.kind === "grid"
-        ? block.cells.map((cell, index) => (
-            <label key={cell.id}>
-              Cell {index + 1}
-              <input
-                value={cell.title}
-                placeholder="Title"
-                onChange={(e) => {
-                  const cells = block.cells.map((item, i) =>
-                    i === index ? { ...item, title: e.target.value } : item,
-                  );
-                  onChange({ cells });
-                }}
-              />
-            </label>
-          ))
-        : null}
     </div>
+  );
+}
+
+function TextStyleControls({
+  block,
+  onChange,
+}: {
+  block: SignatureBlock;
+  onChange: (partial: Partial<SignatureBlock>) => void;
+}) {
+  return (
+    <>
+      <label>
+        Size {block.fontSize}px
+        <input
+          type="number"
+          min={10}
+          max={32}
+          value={block.fontSize}
+          onChange={(e) => onChange({ fontSize: Number(e.target.value) })}
+        />
+      </label>
+      <label>
+        Color
+        <input
+          value={block.colorHex}
+          onChange={(e) => onChange({ colorHex: e.target.value })}
+          spellCheck={false}
+        />
+      </label>
+      <div className="sig-toggle-row">
+        <label className="sig-toggle">
+          <input
+            type="checkbox"
+            checked={block.bold}
+            onChange={(e) => onChange({ bold: e.target.checked })}
+          />
+          Bold
+        </label>
+        <label className="sig-toggle">
+          <input
+            type="checkbox"
+            checked={block.italic}
+            onChange={(e) => onChange({ italic: e.target.checked })}
+          />
+          Italic
+        </label>
+        <label className="sig-toggle">
+          <input
+            type="checkbox"
+            checked={block.underline}
+            onChange={(e) => onChange({ underline: e.target.checked })}
+          />
+          Underline
+        </label>
+      </div>
+      <AlignPicker value={block.align} onChange={(align) => onChange({ align })} />
+    </>
+  );
+}
+
+function AlignPicker({
+  value,
+  onChange,
+}: {
+  value: SignatureAlign;
+  onChange: (align: SignatureAlign) => void;
+}) {
+  return (
+    <label>
+      Align
+      <div className="theme-picker">
+        {(Object.keys(ALIGN_TITLES) as SignatureAlign[]).map((align) => (
+          <button
+            key={align}
+            className={value === align ? "theme-option is-active" : "theme-option"}
+            type="button"
+            onClick={() => onChange(align)}
+          >
+            {ALIGN_TITLES[align]}
+          </button>
+        ))}
+      </div>
+    </label>
   );
 }

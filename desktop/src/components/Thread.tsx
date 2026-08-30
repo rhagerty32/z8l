@@ -1,22 +1,70 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { desktopAPI } from "../desktopApi";
 import { emailHtmlForBubble, looksLikeHtml } from "../emailHtml";
 import { editorPlainText } from "../editorSettings";
-import { bytes, conversationTitle, dateSeparator, messageTime } from "../format";
+import { conversationTitle, dateSeparator, messageTime } from "../format";
 import { Icon } from "../icons";
+import { useAppPrefs } from "../appPrefs";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
+import {
+  eventMatchesShortcut,
+  formatShortcutLabel,
+  getBinding,
+  isRecordingShortcut,
+  isTypingTarget,
+} from "../shortcuts";
+import {
+  formatCopiedMessage,
+  formatCopiedTranscript,
+  messageIdsTouchingSelection,
+  selectNodeContents,
+  selectionIsInsideMessageText,
+  selectionTouchesNode,
+} from "../threadCopy";
 import { actions, type AppState } from "../store";
+import {
+  findHits,
+  highlightHtmlRoot,
+  highlightPlain,
+  type ThreadFindHit,
+} from "../threadFind";
+import {
+  namesFromPeople,
+  runContaining,
+  timelineItems,
+  type BranchRun,
+  type TimelineItem,
+} from "../timeline";
+import {
+  digestContaining,
+  digestMinCount,
+  peelHtmlSignature,
+  presentTimeline,
+  quoteMeta,
+  splitSignature,
+  type PresentedItem,
+  type RunRole,
+  type SenderDigestItem,
+  type ThreadQuoteStyle,
+  type ThreadRunStyle,
+} from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
+import { AttachmentList } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
 import { Composer } from "./Composer";
+import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { ContextMenu, MenuDivider, MenuSubmenu } from "./ContextMenu";
+import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { SuggestedReplyBubble } from "./SuggestedReplyBubble";
+import { ThreadFindBar } from "./ThreadFindBar";
 
 export function Thread({ state, conversation }: { state: AppState; conversation: Conversation }) {
+  const prefs = useAppPrefs();
   const selfEmails = new Set(state.account ? [state.account.email.toLowerCase()] : []);
   const title = conversationTitle(conversation, state.people, selfEmails);
   const others = conversation.participantEmails
-    .filter((e) => !selfEmails.has(e))
-    .map((e) => state.people[e])
+    .filter((e) => !selfEmails.has(e.toLowerCase()))
+    .map((e) => state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
   const messages = state.messages[conversation.id] ?? [];
   const draft = state.draftByThread[conversation.id] ?? "";
@@ -26,18 +74,161 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   const [dismissed, setDismissed] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [findNonce, setFindNonce] = useState(0);
+  const [expandedBranchIDs, setExpandedBranchIDs] = useState<Set<string>>(new Set());
+  const [expandedDigestIDs, setExpandedDigestIDs] = useState<Set<string>>(new Set());
+  const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
+  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [rawView, setRawView] = useState<{ message: Message; section: RawSection } | null>(null);
+
+  const names = useMemo(
+    () => namesFromPeople(state.people, selfEmails),
+    [state.people, state.account?.email],
+  );
+  const items = useMemo(() => timelineItems(messages, names), [messages, names]);
+  const presented = useMemo(
+    () => presentTimeline(items, digestMinCount(prefs.threadRunStyle, prefs.threadAutoDigest)),
+    [items, prefs.threadRunStyle, prefs.threadAutoDigest],
+  );
+  const hits = useMemo(
+    () => (findOpen ? findHits(messages, findQuery) : []),
+    [findOpen, messages, findQuery],
+  );
+  const currentHit = hits[findIndex] ?? null;
+  const hitsRef = useRef(hits);
+  hitsRef.current = hits;
 
   useEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [conversation.id, messages.length, suggestedHTML, suggesting]);
+    if (el && !findOpen) el.scrollTop = el.scrollHeight;
+  }, [conversation.id, messages.length, suggestedHTML, suggesting, findOpen]);
 
   useEffect(() => {
     setSuggestedHTML(null);
     setSuggesting(false);
     setDismissed(false);
     setDraftError(null);
+    setFindOpen(false);
+    setFindQuery("");
+    setFindIndex(0);
+    setExpandedBranchIDs(new Set());
+    setExpandedDigestIDs(new Set());
+    setRenamingTitle(false);
+    setRawView(null);
   }, [conversation.id]);
+
+  useEffect(() => {
+    if (hits.length === 0) {
+      if (findIndex !== 0) setFindIndex(0);
+      return;
+    }
+    if (findIndex >= hits.length) setFindIndex(0);
+  }, [hits.length, findIndex]);
+
+  useEffect(() => {
+    if (!currentHit) return;
+    const digest = digestContaining(currentHit.messageID, presented);
+    if (digest) {
+      setExpandedDigestIDs((prev) => {
+        if (prev.has(digest.id)) return prev;
+        const next = new Set(prev);
+        next.add(digest.id);
+        return next;
+      });
+    }
+    const run = runContaining(currentHit.messageID, items);
+    if (run && run.entries.length >= 3) {
+      setExpandedBranchIDs((prev) => {
+        if (prev.has(run.id)) return prev;
+        const next = new Set(prev);
+        next.add(run.id);
+        return next;
+      });
+    }
+    const mark = scroller.current?.querySelector("mark.thread-find.is-current");
+    const target = mark ?? scroller.current?.querySelector(`[data-message-id="${currentHit.messageID}"]`);
+    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [currentHit?.messageID, currentHit?.field, currentHit?.occurrence, items, presented]);
+
+  useEffect(() => {
+    const onCopy = (e: ClipboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const root = scroller.current;
+      const sel = document.getSelection();
+      if (!root || !sel || sel.isCollapsed) return;
+      if (!selectionTouchesNode(sel, root)) return;
+      const raw = document.querySelector(".raw-sheet");
+      if (raw && sel.anchorNode && raw.contains(sel.anchorNode)) return;
+
+      const ids = messageIdsTouchingSelection(root, sel);
+      if (ids.length === 0) return;
+      if (ids.length === 1 && selectionIsInsideMessageText(root, sel, ids[0]!)) return;
+
+      const byID = new Map(messages.map((message) => [message.id, message]));
+      const entries = ids.flatMap((id) => {
+        const message = byID.get(id);
+        if (!message) return [];
+        return [
+          {
+            name: copySenderName(state, message),
+            sentAt: message.sentAt,
+            body: copyVisibleBody(message),
+          },
+        ];
+      });
+      if (entries.length === 0) return;
+      e.preventDefault();
+      e.clipboardData?.setData("text/plain", formatCopiedTranscript(entries));
+    };
+    document.addEventListener("copy", onCopy);
+    return () => document.removeEventListener("copy", onCopy);
+  }, [messages, state.people, state.account]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isRecordingShortcut()) return;
+      if (eventMatchesShortcut(e, "findInThread")) {
+        e.preventDefault();
+        setFindOpen(true);
+        setFindNonce((n) => n + 1);
+        return;
+      }
+      if (eventMatchesShortcut(e, "findNext")) {
+        e.preventDefault();
+        if (findOpen) moveFind(1);
+        else setFindOpen(true);
+        return;
+      }
+      if (eventMatchesShortcut(e, "findPrevious")) {
+        e.preventDefault();
+        if (findOpen) moveFind(-1);
+        else setFindOpen(true);
+        return;
+      }
+      if (findOpen && eventMatchesShortcut(e, "cancel")) {
+        e.preventDefault();
+        closeFind();
+        return;
+      }
+      if (
+        (e.key === "a" || e.key === "A") &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !isTypingTarget(e.target) &&
+        !document.querySelector(".command-palette") &&
+        scroller.current
+      ) {
+        e.preventDefault();
+        selectNodeContents(scroller.current);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [findOpen, hits.length, findIndex]);
 
   useEffect(() => {
     if (!state.draftReplyAvailable || dismissed) return;
@@ -96,17 +287,99 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     }
   };
 
+  const moveFind = (delta: number) => {
+    const list = hitsRef.current;
+    if (list.length === 0) return;
+    setFindIndex((index) => (index + delta + list.length) % list.length);
+  };
+
+  const closeFind = () => {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindIndex(0);
+  };
+
+  const toggleBranch = (run: BranchRun) => {
+    if (run.entries.length < 3) return;
+    setExpandedBranchIDs((prev) => {
+      const next = new Set(prev);
+      if (next.has(run.id)) next.delete(run.id);
+      else next.add(run.id);
+      return next;
+    });
+  };
+
+  const toggleDigest = (id: string) => {
+    setExpandedDigestIDs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const findQueryActive = findOpen ? findQuery : "";
+  const room = uniquedEmails(others.map((person) => person.email));
+  const lastOther = [...messages].reverse().find((message) => !selfEmails.has(message.from.toLowerCase()));
+  const storedTo = state.replyToEmailsByThread[conversation.id];
+  const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
+  const addressing = addressingCustomized
+    ? {
+        to: uniquedEmails(storedTo ?? []),
+        cc: uniquedEmails(state.replyCcByThread?.[conversation.id] ?? []),
+        bcc: uniquedEmails(state.replyBccByThread?.[conversation.id] ?? []),
+      }
+    : replyAddressing({ mode: "replyAll", room, primary: lastOther?.from ?? room[0] });
+  const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
+
   return (
-    <section className="thread-pane">
-      <header className="thread-header">
+    <section
+      className="thread-pane"
+      data-thread-run={prefs.threadRunStyle}
+      data-thread-density={prefs.threadDensity}
+      data-msg-preview={prefs.messagePreviewLength}
+    >
+      <header
+        className="thread-header"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setHeaderMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <div className="thread-heading">
-          <h2>{title}</h2>
+          <h2>
+            {conversation.forkParentID ? <Icon name="fork" size={14} /> : null}
+            {renamingTitle ? (
+              <ThreadTitleRename conversation={conversation} displayTitle={title} onDone={() => setRenamingTitle(false)} />
+            ) : (
+              <span
+                title="Double-click to rename"
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setRenamingTitle(true);
+                }}
+              >
+                {title}
+              </span>
+            )}
+          </h2>
           <div className="thread-people">
             <AvatarStack people={others} />
             <span>{others.map((p) => p.name).join(", ") || "Just you"}</span>
           </div>
         </div>
         <div className="thread-actions">
+          <button
+            className="icon-btn"
+            type="button"
+            title="Find in thread"
+            onClick={() => {
+              setFindOpen(true);
+              setFindNonce((n) => n + 1);
+            }}
+          >
+            <Icon name="search" />
+          </button>
           <button
             className={conversation.pinnedAt ? "icon-btn is-on" : "icon-btn"}
             type="button"
@@ -115,33 +388,72 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
           >
             <Icon name="pin" />
           </button>
-          <button className="ghost-chip" type="button" onClick={() => actions().archive(conversation.id)}>
-            Archive
-          </button>
+          {conversation.mailbox === "spam" ? (
+            <button
+              className="ghost-chip"
+              type="button"
+              title={formatShortcutLabel(getBinding("archive"))}
+              onClick={() => actions().setSpam(conversation.id, false)}
+            >
+              Not Spam
+            </button>
+          ) : conversation.mailbox === "archive" ? (
+            <button
+              className="ghost-chip"
+              type="button"
+              title={formatShortcutLabel(getBinding("archive"))}
+              onClick={() => actions().unarchive(conversation.id)}
+            >
+              Unarchive
+            </button>
+          ) : conversation.mailbox !== "trash" ? (
+            <button
+              className="ghost-chip"
+              type="button"
+              title={formatShortcutLabel(getBinding("archive"))}
+              onClick={() => actions().archive(conversation.id)}
+            >
+              Archive
+            </button>
+          ) : null}
         </div>
       </header>
+      {findOpen ? (
+        <ThreadFindBar
+          query={findQuery}
+          currentIndex={findIndex}
+          total={hits.length}
+          focusNonce={findNonce}
+          onQuery={(value) => {
+            setFindQuery(value);
+            setFindIndex(0);
+          }}
+          onNext={() => moveFind(1)}
+          onPrevious={() => moveFind(-1)}
+          onClose={closeFind}
+        />
+      ) : null}
       <div ref={scroller} className="thread-scroll">
-        {messages.map((message, i) => {
-          const prev = messages[i - 1];
-          const showDate = !prev || !sameDay(prev.sentAt, message.sentAt);
-          const grouped = Boolean(
-            prev &&
-              prev.from === message.from &&
-              !showDate &&
-              new Date(message.sentAt).getTime() - new Date(prev.sentAt).getTime() < 5 * 60 * 1000,
-          );
-          return (
-            <div key={message.id}>
-              {showDate ? <div className="date-sep">{dateSeparator(message.sentAt)}</div> : null}
-              <Bubble
-                message={message}
-                person={state.people[message.from.toLowerCase()] ?? state.people[message.from]}
-                outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
-                grouped={grouped}
-              />
-            </div>
-          );
-        })}
+        {presented.map((item) => (
+          <TimelineRow
+            key={item.id}
+            item={item}
+            state={state}
+            expandedBranchIDs={expandedBranchIDs}
+            expandedDigestIDs={expandedDigestIDs}
+            findQuery={findQueryActive}
+            findHit={findOpen ? currentHit : null}
+            runStyle={prefs.threadRunStyle}
+            quoteStyle={prefs.threadQuoteStyle}
+            compact={prefs.threadDensity === "compact"}
+            onToggle={toggleBranch}
+            onToggleDigest={toggleDigest}
+            onFork={conversation.forkParentID ? undefined : (run) => actions().forkBranch(run, conversation.id)}
+            onReply={(message, mode) => replyAround(state, conversation, message, mode, items)}
+            onForward={(message) => forwardMessage(state, conversation, message)}
+            onViewRaw={(message, section) => setRawView({ message, section })}
+          />
+        ))}
         {showsSuggestion ? (
           <SuggestedReplyBubble
             html={suggestedHTML}
@@ -165,9 +477,302 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         isDraftingReply={drafting}
         draftReplyEnabled={state.draftReplyAvailable}
         draftReplyHelp={state.draftReplyHelp}
+        people={Object.values(state.people)}
+        labels={state.gmailLabels}
+        quotedBody={(email) => quotedBodyFrom(messages, email, state.account?.email)}
+        mergeContext={{
+          recipient: state.people[addressing.to[0] ?? ""] ?? others[0] ?? null,
+          sender: senderPerson(state),
+          subject: conversation.subject,
+        }}
+        pendingLabels={state.pendingLabelsByThread[conversation.id] ?? []}
+        onPendingLabelsChange={(labels) => actions().setPendingLabels(conversation.id, labels)}
+        pendingAttachments={state.draftAttachmentsByThread[conversation.id] ?? []}
+        onPendingAttachmentsChange={(files) => actions().setDraftAttachments(conversation.id, files)}
+        replyToEmails={state.replyToEmailsByThread[conversation.id]}
+        onSolo={(person) =>
+          actions().setReplyAddressing(conversation.id, { to: [person.email], cc: [], bcc: [] })
+        }
+        onReplyAll={() => actions().applyReplyMode(conversation.id, "replyAll")}
+        addressing={addressing}
+        onAddressingChange={(next) => actions().setReplyAddressing(conversation.id, next)}
+        replyMode={replyMode}
+        onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
       />
+      {headerMenu ? (
+        <ContextMenu x={headerMenu.x} y={headerMenu.y} onClose={() => setHeaderMenu(null)}>
+          <ConversationActionsMenu
+            state={state}
+            conversation={conversation}
+            onClose={() => setHeaderMenu(null)}
+            onRename={() => setRenamingTitle(true)}
+          />
+        </ContextMenu>
+      ) : null}
+      {rawView ? (
+        <RawMessageSheet
+          state={state}
+          conversation={conversation}
+          message={rawView.message}
+          section={rawView.section}
+          onClose={() => setRawView(null)}
+        />
+      ) : null}
     </section>
   );
+}
+
+function TimelineRow({
+  item,
+  state,
+  expandedBranchIDs,
+  expandedDigestIDs,
+  findQuery,
+  findHit,
+  runStyle,
+  quoteStyle,
+  compact,
+  onToggle,
+  onToggleDigest,
+  onFork,
+  onReply,
+  onForward,
+  onViewRaw,
+}: {
+  item: PresentedItem;
+  state: AppState;
+  expandedBranchIDs: Set<string>;
+  expandedDigestIDs: Set<string>;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+  runStyle: ThreadRunStyle;
+  quoteStyle: ThreadQuoteStyle;
+  compact: boolean;
+  onToggle: (run: BranchRun) => void;
+  onToggleDigest: (id: string) => void;
+  onFork?: (run: BranchRun) => void;
+  onReply: (message: Message, mode: "reply" | "replyAll") => void;
+  onForward: (message: Message) => void;
+  onViewRaw: (message: Message, section: RawSection) => void;
+}) {
+  if (item.kind === "date") {
+    return <div className="date-sep">{dateSeparator(item.date)}</div>;
+  }
+  if (item.kind === "event") {
+    return <SystemEvent email={item.event.personEmail} people={state.people} compact={compact} />;
+  }
+  if (item.kind === "senderDigest") {
+    return (
+      <SenderDigest
+        item={item}
+        state={state}
+        expanded={expandedDigestIDs.has(item.id)}
+        findQuery={findQuery}
+        findHit={findHit}
+        runStyle={runStyle === "digest" ? "spine" : runStyle}
+        quoteStyle={quoteStyle}
+        compact={compact}
+        onToggle={() => onToggleDigest(item.id)}
+        onReply={onReply}
+        onForward={onForward}
+        onViewRaw={onViewRaw}
+      />
+    );
+  }
+  if (item.kind === "message") {
+    const runRole = "runRole" in item && item.runRole ? item.runRole : "solo";
+    return (
+      <Bubble
+        message={item.message}
+        person={state.people[item.message.from.toLowerCase()] ?? state.people[item.message.from]}
+        outgoing={item.message.from.toLowerCase() === state.account?.email.toLowerCase()}
+        grouped={item.grouped}
+        runRole={runRole}
+        runStyle={runStyle}
+        quoteStyle={quoteStyle}
+        findQuery={findQuery}
+        findHit={findHit}
+        compact={compact}
+        onReply={onReply}
+        onForward={onForward}
+        onViewRaw={onViewRaw}
+      />
+    );
+  }
+  return (
+    <div className="branch-cluster">
+      <div className="branch-rail" aria-hidden="true" />
+      <div className="branch-runs">
+        {item.cluster.runs.map((run) => {
+          const collapsed = run.entries.length >= 3 && !expandedBranchIDs.has(run.id);
+          const title =
+            collapsed && run.entries.length >= 3
+              ? `${run.label} · ${run.entries.length} replies`
+              : run.label;
+          const contents = visibleContents(run, collapsed);
+          return (
+            <div key={run.id} className="branch-run">
+              <div className="branch-head">
+                <button
+                  type="button"
+                  className="branch-toggle"
+                  onClick={() => onToggle(run)}
+                  disabled={run.entries.length < 3}
+                >
+                  <span>{title}</span>
+                  {run.entries.length >= 3 ? (
+                    <Icon name={collapsed ? "chevronRight" : "chevronDown"} size={12} />
+                  ) : null}
+                </button>
+                {onFork ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Split into its own thread"
+                    onClick={() => onFork(run)}
+                  >
+                    <Icon name="fork" size={13} />
+                  </button>
+                ) : null}
+              </div>
+              {contents.map((content) => {
+                if (content.kind === "event") {
+                  return (
+                    <SystemEvent
+                      key={content.event.id}
+                      email={content.event.personEmail}
+                      people={state.people}
+                      compact
+                    />
+                  );
+                }
+                const message = content.entry.message;
+                return (
+                  <Bubble
+                    key={message.id}
+                    message={message}
+                    person={state.people[message.from.toLowerCase()] ?? state.people[message.from]}
+                    outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
+                    grouped={content.entry.grouped}
+                    runRole={content.entry.grouped ? "middle" : "first"}
+                    runStyle={runStyle === "digest" ? "spine" : runStyle}
+                    quoteStyle={quoteStyle}
+                    findQuery={findQuery}
+                    findHit={findHit}
+                    compact
+                    onReply={onReply}
+                    onForward={onForward}
+                    onViewRaw={onViewRaw}
+                  />
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SenderDigest({
+  item,
+  state,
+  expanded,
+  findQuery,
+  findHit,
+  runStyle,
+  quoteStyle,
+  compact,
+  onToggle,
+  onReply,
+  onForward,
+  onViewRaw,
+}: {
+  item: SenderDigestItem;
+  state: AppState;
+  expanded: boolean;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+  runStyle: ThreadRunStyle;
+  quoteStyle: ThreadQuoteStyle;
+  compact: boolean;
+  onToggle: () => void;
+  onReply: (message: Message, mode: "reply" | "replyAll") => void;
+  onForward: (message: Message) => void;
+  onViewRaw: (message: Message, section: RawSection) => void;
+}) {
+  const person = state.people[item.from.toLowerCase()] ?? state.people[item.from];
+  const name = person?.name ?? item.from;
+  const first = item.messages[0];
+  const last = item.messages.at(-1);
+  const range =
+    first && last
+      ? first.sentAt === last.sentAt
+        ? messageTime(first.sentAt)
+        : `${messageTime(first.sentAt)} – ${messageTime(last.sentAt)}`
+      : "";
+  const previews = item.messages
+    .map((message) => splitSignature(plainBody(message), message.signatureBody).body.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(" · ");
+  return (
+    <div className="sender-digest">
+      <button type="button" className="sender-digest-head" onClick={onToggle}>
+        <Avatar person={person ?? { name, email: item.from, initials: name.slice(0, 1).toUpperCase(), color: "gray" }} size={22} />
+        <span className="sender-digest-title">
+          {name} · {item.messages.length} messages
+        </span>
+        <span className="sender-digest-time">{range}</span>
+        <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />
+      </button>
+      {!expanded && previews ? <p className="sender-digest-peek">{previews}</p> : null}
+      {expanded
+        ? item.messages.map((message, index) => (
+            <Bubble
+              key={message.id}
+              message={message}
+              person={person}
+              outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
+              grouped={index > 0}
+              runRole={item.runRoles[index] ?? (index === 0 ? "first" : index === item.messages.length - 1 ? "last" : "middle")}
+              runStyle={runStyle}
+              quoteStyle={quoteStyle}
+              findQuery={findQuery}
+              findHit={findHit}
+              compact={compact}
+              onReply={onReply}
+              onForward={onForward}
+              onViewRaw={onViewRaw}
+            />
+          ))
+        : null}
+    </div>
+  );
+}
+
+function visibleContents(run: BranchRun, collapsed: boolean) {
+  const contents =
+    run.contents.length > 0
+      ? run.contents
+      : run.entries.map((entry) => ({ kind: "message" as const, entry }));
+  if (!collapsed) return contents;
+  const last = run.entries.at(-1);
+  if (!last) return contents;
+  return [{ kind: "message" as const, entry: { message: last.message, grouped: false } }];
+}
+
+function SystemEvent({
+  email,
+  people,
+  compact,
+}: {
+  email: string;
+  people: Record<string, Person>;
+  compact?: boolean;
+}) {
+  const name = people[email.toLowerCase()]?.name ?? people[email]?.name ?? email;
+  return <div className={compact ? "system-event is-compact" : "system-event"}>{name} was added</div>;
 }
 
 async function generateReply(
@@ -197,11 +802,29 @@ function Bubble({
   person,
   outgoing,
   grouped,
+  runRole,
+  runStyle,
+  quoteStyle,
+  findQuery,
+  findHit,
+  compact,
+  onReply,
+  onForward,
+  onViewRaw,
 }: {
   message: Message;
   person: Person | undefined;
   outgoing: boolean;
   grouped: boolean;
+  runRole: RunRole;
+  runStyle: ThreadRunStyle;
+  quoteStyle: ThreadQuoteStyle;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+  compact?: boolean;
+  onReply: (message: Message, mode: "reply" | "replyAll") => void;
+  onForward: (message: Message) => void;
+  onViewRaw: (message: Message, section: RawSection) => void;
 }) {
   const who: Person = person ?? {
     name: message.from,
@@ -211,79 +834,338 @@ function Bubble({
   };
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(who.name);
+  const [showingQuote, setShowingQuote] = useState(false);
+  const [showingSig, setShowingSig] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const quoted = (message.quotedBody ?? "").trim();
+  const { body: visibleBody, signature } = splitSignature(message.body, message.signatureBody);
+  const isQuotedHit = findHit?.messageID === message.id && findHit.field === "quoted";
+  const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
+  const htmlAvailable = Boolean(fullHtmlBody(message));
+  const showName = !grouped;
+  const showTime = runStyle !== "overlap" || !grouped;
+  const showRail = runStyle === "spine" && grouped;
+
+  useEffect(() => {
+    if (isQuotedHit) setShowingQuote(true);
+  }, [isQuotedHit, findHit?.occurrence]);
+
+  useEffect(() => {
+    if (isSigHit) setShowingSig(true);
+  }, [isSigHit, findHit?.occurrence]);
+
+  const close = () => setMenu(null);
 
   return (
-    <div className={["bubble-row", outgoing ? "is-out" : "is-in", grouped ? "is-grouped" : ""].join(" ")}>
-      <div className="bubble-avatar">{grouped ? null : <Avatar person={who} size={28} />}</div>
+    <div
+      className={[
+        "bubble-row",
+        outgoing ? "is-out" : "is-in",
+        grouped ? "is-grouped" : "",
+        compact ? "is-compact" : "",
+        `is-run-${runStyle}`,
+        `is-role-${runRole}`,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-message-id={message.id}
+    >
+      <div className="bubble-avatar">
+        {showRail ? <div className="bubble-spine" aria-hidden="true" /> : null}
+        {grouped ? null : <Avatar person={who} size={compact ? 22 : 28} />}
+      </div>
       <div className="bubble-col">
-        {grouped ? null : (
+        {showName || showTime ? (
           <div className="bubble-meta">
-            {renaming && !outgoing ? (
-              <input
-                className="name-rename"
-                value={nameDraft}
-                autoFocus
-                onChange={(e) => setNameDraft(e.target.value)}
-                onBlur={() => {
-                  actions().renamePerson(message.from, nameDraft);
-                  setRenaming(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+            {showName ? (
+              renaming && !outgoing ? (
+                <input
+                  className="name-rename"
+                  value={nameDraft}
+                  autoFocus
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => {
                     actions().renamePerson(message.from, nameDraft);
                     setRenaming(false);
-                  }
-                  if (e.key === "Escape") setRenaming(false);
-                }}
-              />
-            ) : (
-              <strong
-                title={outgoing ? "You" : "Double-click to edit name"}
-                onDoubleClick={() => {
-                  if (outgoing) return;
-                  setNameDraft(who.name);
-                  setRenaming(true);
-                }}
-              >
-                {who.name}
-              </strong>
-            )}
-            <time>{messageTime(message.sentAt)}</time>
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      actions().renamePerson(message.from, nameDraft);
+                      setRenaming(false);
+                    }
+                    if (e.key === "Escape") setRenaming(false);
+                  }}
+                />
+              ) : (
+                <strong
+                  title={outgoing ? "You" : "Double-click to edit name"}
+                  onDoubleClick={() => {
+                    if (outgoing) return;
+                    setNameDraft(who.name);
+                    setRenaming(true);
+                  }}
+                >
+                  {who.name}
+                </strong>
+              )
+            ) : null}
+            {showTime ? <time>{messageTime(message.sentAt)}</time> : null}
           </div>
-        )}
-        <div className="bubble">
-          <MessageBody message={message} />
-          {message.attachments.length > 0 ? (
-            <div className="attach-list">
-              {message.attachments.map((file) => (
-                <span key={file.id} className="attach">
-                  <Icon name="paperclip" size={13} />
-                  {file.filename}
-                  <em>{bytes(file.byteCount)}</em>
-                </span>
-              ))}
-            </div>
-          ) : null}
+        ) : null}
+        <div
+          className="bubble"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu({ x: e.clientX, y: e.clientY });
+          }}
+        >
+          <MessageBody
+            message={{ ...message, body: visibleBody }}
+            findQuery={findQuery}
+            findHit={findHit}
+            hideSignature={!showingSig}
+          />
+          <QuoteChrome
+            quoted={quoted}
+            signature={signature}
+            senderName={who.name}
+            style={quoteStyle}
+            quoteOpen={showingQuote}
+            sigOpen={showingSig}
+            onQuote={() => setShowingQuote((open) => !open)}
+            onSig={() => setShowingSig((open) => !open)}
+            message={message}
+            findQuery={findQuery}
+            findHit={findHit}
+          />
+          <AttachmentList message={message} />
         </div>
       </div>
+      {menu ? (
+        <ContextMenu x={menu.x} y={menu.y} onClose={close}>
+          <button
+            type="button"
+            onClick={() => {
+              onReply(message, "reply");
+              close();
+            }}
+          >
+            Reply
+            <span className="menu-hint">{formatShortcutLabel(getBinding("focusReply"))}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onReply(message, "replyAll");
+              close();
+            }}
+          >
+            Reply All
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onForward(message);
+              close();
+            }}
+          >
+            Forward
+          </button>
+          <MenuDivider />
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(copyMessageText(who.name, message));
+              close();
+            }}
+          >
+            Copy Message
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(quotedLines(plainBody(message)));
+              close();
+            }}
+          >
+            Copy as Quote
+          </button>
+          <MenuDivider />
+          <MenuSubmenu label="View Raw">
+            <button type="button" onClick={() => { onViewRaw(message, "headers"); close(); }}>
+              Headers
+            </button>
+            <button type="button" onClick={() => { onViewRaw(message, "plain"); close(); }}>
+              Plain body
+            </button>
+            <button type="button" onClick={() => { onViewRaw(message, "mime"); close(); }}>
+              Full MIME
+            </button>
+            <button
+              type="button"
+              disabled={!htmlAvailable}
+              onClick={() => {
+                if (!htmlAvailable) return;
+                onViewRaw(message, "html");
+                close();
+              }}
+            >
+              Rendered HTML
+            </button>
+          </MenuSubmenu>
+          <MenuDivider />
+          <button
+            className="danger"
+            type="button"
+            onClick={() => {
+              actions().deleteMessage(message);
+              close();
+            }}
+          >
+            Delete Message
+          </button>
+        </ContextMenu>
+      ) : null}
     </div>
   );
 }
 
-function MessageBody({ message }: { message: Message }) {
-  const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+function QuoteChrome({
+  quoted,
+  signature,
+  senderName,
+  style,
+  quoteOpen,
+  sigOpen,
+  onQuote,
+  onSig,
+  message,
+  findQuery,
+  findHit,
+}: {
+  quoted: string;
+  signature: string;
+  senderName: string;
+  style: ThreadQuoteStyle;
+  quoteOpen: boolean;
+  sigOpen: boolean;
+  onQuote: () => void;
+  onSig: () => void;
+  message: Message;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+}) {
+  const meta = quoteMeta(quoted);
+  if (!quoted && !signature) return null;
+
+  if (style === "chips") {
+    return (
+      <div className="quote-block">
+        <div className="quote-chips">
+          {quoted ? (
+            <button type="button" className={quoteOpen ? "quote-chip is-on" : "quote-chip"} onClick={onQuote}>
+              {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
+            </button>
+          ) : null}
+          {signature ? (
+            <button type="button" className={sigOpen ? "quote-chip is-on" : "quote-chip"} onClick={onSig}>
+              {sigOpen ? "Signature" : `Signature · ${senderName}`}
+            </button>
+          ) : null}
+        </div>
+        {quoteOpen && quoted ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
+        {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+      </div>
+    );
+  }
+
+  if (style === "peek") {
+    return (
+      <div className="quote-block">
+        {quoted ? (
+          <button type="button" className="quote-toggle" onClick={onQuote}>
+            <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
+            {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
+          </button>
+        ) : null}
+        {quoteOpen && quoted ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
+        {signature ? (
+          <button type="button" className="quote-toggle" onClick={onSig}>
+            <Icon name={sigOpen ? "chevronDown" : "chevronRight"} size={12} />
+            {sigOpen ? "Hide signature" : `Signature · ${senderName}`}
+          </button>
+        ) : null}
+        {sigOpen && signature ? <p className="bubble-quote is-signature">{signature}</p> : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="quote-block">
+      {quoted ? (
+        <button type="button" className="quote-toggle" onClick={onQuote}>
+          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
+          {quoteOpen ? "Hide quoted text" : "Show quoted text"}
+        </button>
+      ) : null}
+      {quoteOpen && quoted ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
+      {signature && sigOpen ? <p className="bubble-quote is-signature">{signature}</p> : null}
+      {signature && !sigOpen ? (
+        <button type="button" className="quote-toggle" onClick={onSig}>
+          Show signature
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function MessageBody({
+  message,
+  findQuery,
+  findHit,
+  hideSignature,
+}: {
+  message: Message;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+  hideSignature?: boolean;
+}) {
+  let rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  if (rawHtml && hideSignature) rawHtml = peelHtmlSignature(rawHtml).visible;
   const safe = rawHtml ? emailHtmlForBubble(rawHtml) : "";
-  if (safe) return <HtmlBody html={safe} />;
+  if (safe) return <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} />;
   const plain = (looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body).trim();
   if (!plain) return null;
+  const bodyHit = findHit?.field === "body" && findHit.messageID === message.id ? findHit : null;
+  const parts = highlightPlain(plain, findQuery, bodyHit, "body", message.id);
   return (
     <div className="bubble-body is-plain">
-      <p>{plain}</p>
+      <p>
+        {parts.map((part, i) =>
+          part.kind === "mark" ? (
+            <mark key={i} className={part.current ? "thread-find is-current" : "thread-find"}>
+              {part.value}
+            </mark>
+          ) : (
+            <span key={i}>{part.value}</span>
+          ),
+        )}
+      </p>
     </div>
   );
 }
 
-function HtmlBody({ html }: { html: string }) {
+function HtmlBody({
+  html,
+  findQuery,
+  findHit,
+  messageID,
+}: {
+  html: string;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+  messageID: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const root = ref.current;
@@ -293,8 +1175,70 @@ function HtmlBody({ html }: { html: string }) {
       img.addEventListener("error", drop);
       if (img.complete && img.naturalWidth === 0) drop();
     }
-  }, [html]);
+    const hit = findHit?.field === "body" && findHit.messageID === messageID ? findHit : null;
+    highlightHtmlRoot(root, findQuery, hit, "body", messageID);
+  }, [html, findQuery, findHit, messageID]);
   return <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function QuotedBody({
+  message,
+  findQuery,
+  findHit,
+}: {
+  message: Message;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+}) {
+  const quoted = (message.quotedBody ?? "").trim();
+  if (!quoted) return null;
+  const quotedHit = findHit?.field === "quoted" && findHit.messageID === message.id ? findHit : null;
+  const parts = highlightPlain(quoted, findQuery, quotedHit, "quoted", message.id);
+  return (
+    <div className="bubble-quote">
+      <p>
+        {parts.map((part, i) =>
+          part.kind === "mark" ? (
+            <mark key={i} className={part.current ? "thread-find is-current" : "thread-find"}>
+              {part.value}
+            </mark>
+          ) : (
+            <span key={i}>{part.value}</span>
+          ),
+        )}
+      </p>
+    </div>
+  );
+}
+
+function plainBody(message: Message): string {
+  const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  if (rawHtml) return editorPlainText(emailHtmlForBubble(rawHtml));
+  return message.body.trim();
+}
+
+function quotedBodyFrom(messages: Message[], email: string | null, selfEmail?: string): string | null {
+  const self = selfEmail?.toLowerCase();
+  const message = email
+    ? [...messages].reverse().find((item) => item.from.toLowerCase() === email.toLowerCase())
+    : [...messages].reverse().find((item) => item.from.toLowerCase() !== self);
+  if (!message) return null;
+  const html = message.htmlBody?.trim();
+  if (html) return html;
+  const plain = message.body.trim();
+  return plain || null;
+}
+
+function senderPerson(state: AppState): Person | null {
+  if (!state.account) return null;
+  return (
+    state.people[state.account.email] ?? {
+      name: state.account.displayName,
+      email: state.account.email,
+      initials: state.account.displayName.slice(0, 1).toUpperCase(),
+      color: state.account.color,
+    }
+  );
 }
 
 function replyPlaceholder(others: Person[]): string {
@@ -303,8 +1247,205 @@ function replyPlaceholder(others: Person[]): string {
   return `Reply to ${others[0].name} and ${others.length - 1} other${others.length === 2 ? "" : "s"}…`;
 }
 
-function sameDay(a: string, b: string): boolean {
-  const da = new Date(a);
-  const db = new Date(b);
-  return da.getFullYear() === db.getFullYear() && da.getMonth() === db.getMonth() && da.getDate() === db.getDate();
+type RawSection = "headers" | "plain" | "mime" | "html";
+
+function replyAround(
+  state: AppState,
+  conversation: Conversation,
+  message: Message,
+  mode: "reply" | "replyAll",
+  items: TimelineItem[],
+) {
+  const self = state.account?.email.toLowerCase();
+  const isSelf = (email: string) => email.toLowerCase() === self;
+  const messagePeople = uniquedEmails([message.from, ...message.recipientEmails]);
+  const run = runContaining(message.id, items);
+  const branchRoom = run ? [...run.key.emails] : [];
+  const roomSource = branchRoom.length === 0 ? [...conversation.participantEmails, ...messagePeople] : branchRoom;
+  const room = uniquedEmails(roomSource).filter((email) => !isSelf(email));
+  const messageOthers = messagePeople.filter((email) => !isSelf(email));
+  const primary = !isSelf(message.from) ? message.from.toLowerCase() : (messageOthers[0] ?? room[0]);
+  let to: string[];
+  let cc: string[] = [];
+  if (mode === "reply") {
+    const targets = messageOthers.length ? messageOthers : room;
+    to = primary && targets.includes(primary) ? [primary] : targets;
+  } else if (primary) {
+    to = [primary];
+    cc = room.filter((email) => email !== primary);
+  } else {
+    to = room;
+  }
+  actions().setReplyAddressing(conversation.id, { to, cc, bcc: [] });
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
+}
+
+function forwardMessage(state: AppState, conversation: Conversation, message: Message) {
+  const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
+  const date = new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
+  const to = message.recipientEmails.join(", ");
+  const bodyText = plainBody(message);
+  const html = [
+    "<p></p>",
+    "<p>---------- Forwarded message ---------</p>",
+    `<p>From: ${escapeHtml(`${name} <${message.from}>`)}</p>`,
+    `<p>Date: ${escapeHtml(date)}</p>`,
+    `<p>Subject: ${escapeHtml(conversation.subject)}</p>`,
+    `<p>To: ${escapeHtml(to)}</p>`,
+    "<p></p>",
+    `<p>${escapeHtml(bodyText).replaceAll("\n", "<br>")}</p>`,
+  ].join("");
+  actions().beginCompose({
+    subject: forwardSubject(conversation.subject),
+    body: html,
+    attachments: message.attachments.map((file) => ({ ...file })),
+    to: "",
+    toEmails: [],
+    cc: [],
+    bcc: [],
+  });
+}
+
+function forwardSubject(subject: string) {
+  const trimmed = subject.trim();
+  if (!trimmed) return "";
+  const folded = trimmed.toLowerCase();
+  if (folded.startsWith("fwd:") || folded.startsWith("fw:")) return trimmed;
+  return `Fwd: ${trimmed}`;
+}
+
+function copySenderName(state: AppState, message: Message): string {
+  const person = state.people[message.from.toLowerCase()] ?? state.people[message.from];
+  if (person?.name.trim()) return person.name.trim();
+  if (state.account && message.from.toLowerCase() === state.account.email.toLowerCase()) {
+    return state.account.displayName;
+  }
+  return message.from;
+}
+
+function copyVisibleBody(message: Message): string {
+  return splitSignature(plainBody(message), message.signatureBody).body.trim();
+}
+
+function copyMessageText(name: string, message: Message) {
+  return formatCopiedMessage(name, message.sentAt, copyVisibleBody(message));
+}
+
+function quotedLines(text: string) {
+  return text
+    .split("\n")
+    .map((line) => (line.startsWith(">") ? line : `> ${line}`))
+    .join("\n");
+}
+
+function fullHtmlBody(message: Message) {
+  const html = message.htmlBody?.trim();
+  if (html) return html;
+  if (looksLikeHtml(message.body)) return message.body;
+  return "";
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function ThreadTitleRename({
+  conversation,
+  displayTitle,
+  onDone,
+}: {
+  conversation: Conversation;
+  displayTitle: string;
+  onDone: () => void;
+}) {
+  const [draft, setDraft] = useState(conversation.localTitle?.trim() || displayTitle);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, []);
+  const commit = () => {
+    actions().renameConversation(conversation.id, draft);
+    onDone();
+  };
+  return (
+    <input
+      ref={ref}
+      className="name-rename"
+      value={draft}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") onDone();
+      }}
+    />
+  );
+}
+
+function RawMessageSheet({
+  state,
+  conversation,
+  message,
+  section,
+  onClose,
+}: {
+  state: AppState;
+  conversation: Conversation;
+  message: Message;
+  section: RawSection;
+  onClose: () => void;
+}) {
+  const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
+  const headers = [
+    ["From", `${name} <${message.from}>`],
+    ["To", message.recipientEmails.join(", ")],
+    ["Date", new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "medium" })],
+    ["Subject", conversation.subject],
+    ["Message-ID", message.gmailMessageID ?? ""],
+  ].filter((row) => row[1].trim());
+  const plain = [message.body, (message.quotedBody ?? "").trim()].filter(Boolean).join("\n\n");
+  const html = fullHtmlBody(message);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="raw-sheet" role="dialog" aria-label="View Raw">
+      <div className="raw-sheet-bar">
+        <strong>View Raw</strong>
+        <button className="ghost-chip" type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <div className="raw-sheet-body">
+        {section === "headers" ? (
+          <dl className="raw-headers">
+            {headers.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        {section === "plain" ? <pre>{plain}</pre> : null}
+        {section === "mime" ? <pre>{message.body}</pre> : null}
+        {section === "html" && html ? (
+          <div className="raw-html" dangerouslySetInnerHTML={{ __html: emailHtmlForBubble(html) }} />
+        ) : null}
+      </div>
+    </div>
+  );
 }

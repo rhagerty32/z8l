@@ -1,0 +1,69 @@
+import { Component, type ErrorInfo, type ReactNode } from "react";
+
+type Props = { children: ReactNode };
+type State = { error: Error | null };
+
+function errorText(error: Error) {
+  const parts = [`${error.name}: ${error.message}`];
+  if (error.stack) parts.push(error.stack);
+  return parts.join("\n\n");
+}
+
+function CrashScreen({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const details = errorText(error);
+
+  return (
+    <div className="crash-screen" role="alert">
+      <div className="crash-card">
+        <p className="crash-kicker">Something broke</p>
+        <h1>The app hit an error and stopped rendering.</h1>
+        <p className="crash-lead">
+          Mail is still on disk. Retry the last screen, or reload if it keeps happening.
+        </p>
+        <pre className="crash-message">{error.message || error.name}</pre>
+        <div className="crash-actions">
+          <button type="button" className="crash-btn crash-btn-primary" onClick={onRetry}>
+            Try again
+          </button>
+          <button type="button" className="crash-btn" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+          <button
+            type="button"
+            className="crash-btn"
+            onClick={() => void navigator.clipboard.writeText(details)}
+          >
+            Copy details
+          </button>
+        </div>
+        <details className="crash-details">
+          <summary>Technical details</summary>
+          <pre>{details}</pre>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+export class ErrorBoundary extends Component<Props, State> {
+  state: State = { error: null };
+
+  static getDerivedStateFromError(error: Error): State {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("App crashed", error, info.componentStack);
+  }
+
+  private retry = () => {
+    this.setState({ error: null });
+  };
+
+  render() {
+    if (this.state.error) {
+      return <CrashScreen error={this.state.error} onRetry={this.retry} />;
+    }
+    return this.props.children;
+  }
+}

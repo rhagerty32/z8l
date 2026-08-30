@@ -25,6 +25,7 @@ export type Person = {
   phone?: string;
   website?: string;
   address?: string;
+  /** User set this name in z8l; Gmail sync must not replace it. */
   nameLocked?: boolean;
 };
 
@@ -41,6 +42,8 @@ export type Attachment = {
   kind: AttachmentKind;
   gmailAttachmentID?: string;
   gmailMessageID?: string;
+  dataURL?: string;
+  fileURL?: string;
 };
 
 export type Message = {
@@ -53,6 +56,7 @@ export type Message = {
   attachments: Attachment[];
   gmailMessageID?: string;
   quotedBody?: string;
+  signatureBody?: string;
   isPartial?: boolean;
   htmlBody?: string;
 };
@@ -70,6 +74,20 @@ export type Conversation = {
   pinnedAt: string | null;
   gmailThreadID?: string;
   userLabelIDs?: string[];
+  forkParentID?: string;
+  forkMessageIDs?: string[];
+};
+
+export type GmailLabelColor = {
+  textColor: string;
+  backgroundColor: string;
+};
+
+export type GmailLabel = {
+  id: string;
+  name: string;
+  type: string;
+  color?: GmailLabelColor;
 };
 
 export type DataMode = "dummy" | "real";

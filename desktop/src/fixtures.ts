@@ -7,6 +7,8 @@ export const IDs = {
   standup: "44444444-4444-4444-4444-444444444444",
   linkedin: "55555555-5555-5555-5555-555555555555",
   promo: "66666666-6666-6666-6666-666666666666",
+  spam: "77777777-7777-7777-7777-777777777777",
+  archive: "88888888-8888-8888-8888-888888888888",
 };
 
 export const personal: Account = {
@@ -82,8 +84,20 @@ function at(daysAgo: number, hour: number, minute: number): string {
   return day.toISOString();
 }
 
-function file(id: string, filename: string, byteCount: number, kind: Attachment["kind"] = "file"): Attachment {
-  return { id, filename, byteCount, kind };
+/** Solid sample stills — local preview only, not Gmail bytes. */
+const lodgePhoto =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAAsUlEQVR42u3RAQkAAAgEsc9pJuMY0Boig0twS/XocbEAsAALsAALsAALMGABFmABFmABFmDAAizAAizAAizAAgxYgAVYgAVYgAUYsAALsAALsAALMGABFmABFmABFmABBizAAizAAizAAgxYgAVYgAVYgAUYsAuABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAQuwAOteC4N+Ht04G0arAAAAAElFTkSuQmCC";
+const cafePhoto =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAAsUlEQVR42u3RAQkAAAgEsc9pMIOZyBoig0twy3TpcbEAsAALsAALsAALMGABFmABFmABFmDAAizAAizAAizAAgxYgAVYgAVYgAUYsAALsAALsAALMGABFmABFmABFmABBizAAizAAizAAgxYgAVYgAVYgAUYsAuABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAQuwAOteC9gm42TTs6Q1AAAAAElFTkSuQmCC";
+
+function file(
+  id: string,
+  filename: string,
+  byteCount: number,
+  kind: Attachment["kind"] = "file",
+  extra: Partial<Attachment> = {},
+): Attachment {
+  return { id, filename, byteCount, kind, ...extra };
 }
 
 function msg(
@@ -94,8 +108,9 @@ function msg(
   body: string,
   recipientEmails: string[],
   attachments: Attachment[] = [],
+  extra: Partial<Message> = {},
 ): Message {
-  return { id, conversationID, from, sentAt, body, recipientEmails, attachments };
+  return { id, conversationID, from, sentAt, body, recipientEmails, attachments, ...extra };
 }
 
 export function seedPersonal(): { conversations: Conversation[]; messages: Record<string, Message[]> } {
@@ -105,7 +120,9 @@ export function seedPersonal(): { conversations: Conversation[]; messages: Recor
   const social = linkedinThread();
   const updates = linearThread();
   const promotions = promoThread();
-  const threads = [offsite, mayaThread, standup, social, updates, promotions];
+  const spam = spamThread();
+  const archived = archiveThread();
+  const threads = [offsite, mayaThread, standup, social, updates, promotions, spam, archived];
   return {
     conversations: threads.map((t) => t.conversation),
     messages: Object.fromEntries(threads.map((t) => [t.conversation.id, t.messages])),
@@ -116,7 +133,19 @@ function offsiteThread() {
   const id = IDs.offsite;
   const messages = [
     msg("o1", id, maya.email, at(1, 11, 2), "Can we lock the offsite to Oct 3–5? The lodge still has space if we confirm today.", [personal.email]),
-    msg("o2", id, personal.email, at(1, 11, 18), "Works for me. I’ll check the budget and reply here.", [maya.email]),
+    msg(
+      "o2",
+      id,
+      personal.email,
+      at(1, 11, 18),
+      "Works for me. I’ll check the budget and reply here.",
+      [maya.email],
+      [],
+      {
+        quotedBody:
+          "On Fri, Maya wrote:\n> Can we lock the offsite to Oct 3–5? The lodge still has space if we confirm today.",
+      },
+    ),
     msg(
       "o3",
       id,
@@ -134,7 +163,10 @@ function offsiteThread() {
       at(0, 9, 22),
       "Got it. Dietary notes in the sheet. Lodge photo for the invite.",
       [maya.email, jordan.email, personal.email],
-      [file("oa2", "dietary.xlsx", 84_000), file("oa3", "lodge.jpg", 1_200_000, "image")],
+      [
+        file("oa2", "dietary.xlsx", 84_000),
+        file("oa3", "lodge.jpg", 1_200_000, "image", { dataURL: lodgePhoto }),
+      ],
     ),
     msg("o6", id, maya.email, at(0, 14, 14), "Can you actually make Friday? Don’t want to put Jordan on the spot in the thread.", [personal.email]),
     msg("o7", id, personal.email, at(0, 14, 19), "I can do Friday. Keep it between us.", [maya.email]),
@@ -151,8 +183,34 @@ function mayaDm() {
   const id = IDs.maya;
   const messages = [
     msg("m1", id, maya.email, at(1, 18, 2), "Running 10 late — grab a table if you get there first?", [personal.email]),
-    msg("m2", id, maya.email, at(1, 18, 3), "This is the place.", [personal.email], [file("ma1", "cafe.jpg", 640_000, "image")]),
-    msg("m3", id, personal.email, at(1, 18, 5), "On my way, 10 min.", [maya.email]),
+    msg("m1b", id, maya.email, at(1, 18, 3), "Place is packed. I put our name in.", [personal.email]),
+    msg("m1c", id, maya.email, at(1, 18, 4), "They said 15. I’ll text if it slips.", [personal.email]),
+    msg(
+      "m1d",
+      id,
+      maya.email,
+      at(1, 18, 5),
+      "We’re seated in the back. Ask for Chen.\n\n-- \nMaya Chen\nDirector, Ops",
+      [personal.email],
+      [],
+      {
+        quotedBody: "On Fri, Ryan wrote:\n> Grab a table if you get there first?",
+        signatureBody: "Maya Chen\nDirector, Ops",
+      },
+    ),
+    msg(
+      "m2",
+      id,
+      maya.email,
+      at(1, 18, 6),
+      "This is the place.",
+      [personal.email],
+      [file("ma1", "cafe.jpg", 640_000, "image")],
+      {
+        htmlBody: `<p>This is the place.</p><img src="${cafePhoto}" alt="cafe.jpg" />`,
+      },
+    ),
+    msg("m3", id, personal.email, at(1, 18, 8), "On my way, 10 min.", [maya.email]),
   ];
   return {
     conversation: conv(id, "", [maya.email, personal.email], messages, false, "primary"),
@@ -207,6 +265,29 @@ function promoThread() {
   };
 }
 
+function spamThread() {
+  const id = IDs.spam;
+  const messages = [
+    msg("sp1", id, billing.email, at(5, 16, 8), "Claim your prize — confirm your password at this link.", [personal.email]),
+  ];
+  return {
+    conversation: conv(id, "Urgent account notice", [billing.email, personal.email], messages, true, null, "spam"),
+    messages,
+  };
+}
+
+function archiveThread() {
+  const id = IDs.archive;
+  const messages = [
+    msg("ar1", id, jordan.email, at(12, 10, 20), "Parking notes from last quarter are in the shared folder.", [personal.email]),
+    msg("ar2", id, personal.email, at(12, 10, 44), "Got it — filing this away.", [jordan.email]),
+  ];
+  return {
+    conversation: conv(id, "Q1 parking notes", [jordan.email, personal.email], messages, false, null, "archive"),
+    messages,
+  };
+}
+
 function conv(
   id: string,
   subject: string,
@@ -214,11 +295,12 @@ function conv(
   messages: Message[],
   unread: boolean,
   inboxTab: Conversation["inboxTab"],
+  mailbox: Conversation["mailbox"] = "inbox",
 ): Conversation {
   return {
     id,
     accountID: personal.email,
-    mailbox: "inbox",
+    mailbox,
     inboxTab,
     subject,
     participantEmails,

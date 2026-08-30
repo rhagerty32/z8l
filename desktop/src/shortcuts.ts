@@ -1,36 +1,61 @@
 import { useSyncExternalStore } from "react";
 
+export type ShortcutSection = "composer" | "message" | "conversation" | "go" | "view";
+
+export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
+  { id: "composer", title: "Composer" },
+  { id: "message", title: "Message" },
+  { id: "conversation", title: "Conversation" },
+  { id: "go", title: "Go" },
+  { id: "view", title: "View" },
+];
+
 export type ShortcutId =
   | "send"
+  | "sendAlternate"
   | "newLine"
+  | "attachFile"
   | "newMessage"
-  | "focusSearch"
+  | "cancel"
   | "focusReply"
-  | "archive"
+  | "replyAll"
   | "nextConversation"
   | "previousConversation"
-  | "cancel"
-  | "openSettings"
-  | "toggleSidebar"
+  | "markUnread"
+  | "archive"
+  | "spam"
+  | "focusSearch"
+  | "findInThread"
+  | "findNext"
+  | "findPrevious"
   | "navUnread"
   | "navPrimary"
   | "navSocial"
   | "navPromotions"
   | "navUpdates"
   | "navForums"
+  | "goSent"
   | "navDrafts"
   | "navSpam"
-  | "navTrash";
+  | "navArchive"
+  | "navTrash"
+  | "toggleSidebar"
+  | "toggleConversationList"
+  | "toggleInspector"
+  | "openSettings"
+  | "refresh";
 
 export type ShortcutBinding = {
   key: string;
   meta?: boolean;
+  ctrl?: boolean;
   shift?: boolean;
   alt?: boolean;
 };
 
 export type ShortcutDefinition = {
   id: ShortcutId;
+  section: ShortcutSection;
   label: string;
   description: string;
   default: ShortcutBinding;
@@ -39,123 +64,234 @@ export type ShortcutDefinition = {
 export const SHORTCUTS: ShortcutDefinition[] = [
   {
     id: "send",
-    label: "Send message",
-    description: "Send the draft in the composer",
+    section: "composer",
+    label: "Send",
+    description: "Send the draft from the composer.",
+    default: { key: "enter" },
+  },
+  {
+    id: "sendAlternate",
+    section: "composer",
+    label: "Send (alternate)",
+    description: "A second send shortcut, typically ⌘Return.",
     default: { key: "enter", meta: true },
   },
   {
     id: "newLine",
-    label: "New line",
-    description: "Insert a line break in the composer",
-    default: { key: "enter" },
+    section: "composer",
+    label: "Insert newline",
+    description: "Insert a line break without sending.",
+    default: { key: "enter", shift: true },
+  },
+  {
+    id: "attachFile",
+    section: "composer",
+    label: "Attach file",
+    description: "Attach files to the current draft.",
+    default: { key: "a", meta: true, shift: true },
   },
   {
     id: "newMessage",
+    section: "composer",
     label: "New message",
-    description: "Start composing a new message",
+    description: "Start a new message.",
     default: { key: "n", meta: true },
   },
   {
-    id: "focusSearch",
-    label: "Search",
-    description: "Focus the conversation search field",
-    default: { key: "k", meta: true },
+    id: "cancel",
+    section: "composer",
+    label: "Cancel compose",
+    description: "Close the new-message composer.",
+    default: { key: "escape" },
   },
   {
     id: "focusReply",
+    section: "message",
     label: "Reply",
-    description: "Focus the reply composer",
-    default: { key: "r" },
+    description: "Reply to the last sender.",
+    default: { key: "r", meta: true },
   },
   {
-    id: "archive",
-    label: "Archive",
-    description: "Archive the selected conversation",
-    default: { key: "e" },
+    id: "replyAll",
+    section: "message",
+    label: "Reply all",
+    description: "Reply to everyone on the thread.",
+    default: { key: "r", meta: true, shift: true },
   },
   {
     id: "nextConversation",
+    section: "conversation",
     label: "Next conversation",
-    description: "Select the next conversation in the list",
+    description: "Open the next thread in the list.",
     default: { key: "j" },
   },
   {
     id: "previousConversation",
+    section: "conversation",
     label: "Previous conversation",
-    description: "Select the previous conversation in the list",
+    description: "Open the previous thread in the list.",
     default: { key: "k" },
   },
   {
-    id: "cancel",
-    label: "Cancel",
-    description: "Cancel compose or blur the focused field",
-    default: { key: "escape" },
+    id: "markUnread",
+    section: "conversation",
+    label: "Mark as unread",
+    description: "Keep the current thread unread.",
+    default: { key: "u", meta: true, shift: true },
   },
   {
-    id: "openSettings",
-    label: "Settings",
-    description: "Open settings",
-    default: { key: ",", meta: true },
+    id: "archive",
+    section: "conversation",
+    label: "Archive / Restore",
+    description: "Archive, or restore from Archive or Spam.",
+    default: { key: "e" },
   },
   {
-    id: "toggleSidebar",
-    label: "Toggle sidebar",
-    description: "Collapse or expand the mail sidebar",
-    default: { key: "[", meta: true },
+    id: "spam",
+    section: "conversation",
+    label: "Spam",
+    description: "Move the selected conversation to Spam, or mark it Not Spam.",
+    default: { key: "!", shift: true },
+  },
+  {
+    id: "focusSearch",
+    section: "conversation",
+    label: "Command bar",
+    description: "Open the command bar to search mail and run commands.",
+    default: { key: "k", meta: true },
+  },
+  {
+    id: "findInThread",
+    section: "conversation",
+    label: "Find in thread",
+    description: "Search within the selected thread.",
+    default: { key: "f", meta: true },
+  },
+  {
+    id: "findNext",
+    section: "conversation",
+    label: "Find next",
+    description: "Jump to the next match in the thread.",
+    default: { key: "g", meta: true },
+  },
+  {
+    id: "findPrevious",
+    section: "conversation",
+    label: "Find previous",
+    description: "Jump to the previous match in the thread.",
+    default: { key: "g", meta: true, shift: true },
   },
   {
     id: "navUnread",
+    section: "go",
     label: "Unread",
-    description: "Open the unread mailbox",
+    description: "Show Unread.",
     default: { key: "1", meta: true },
   },
   {
     id: "navPrimary",
-    label: "Primary",
-    description: "Open the primary inbox",
+    section: "go",
+    label: "Inbox",
+    description: "Show the primary inbox.",
     default: { key: "2", meta: true },
   },
   {
     id: "navSocial",
+    section: "go",
     label: "Social",
-    description: "Open the social inbox",
-    default: { key: "3", meta: true },
+    description: "Show Social.",
+    default: { key: "3", meta: true, shift: true },
   },
   {
     id: "navPromotions",
+    section: "go",
     label: "Promotions",
-    description: "Open the promotions inbox",
-    default: { key: "4", meta: true },
+    description: "Show Promotions.",
+    default: { key: "4", meta: true, shift: true },
   },
   {
     id: "navUpdates",
+    section: "go",
     label: "Updates",
-    description: "Open the updates inbox",
+    description: "Show Updates.",
     default: { key: "5", meta: true },
   },
   {
     id: "navForums",
+    section: "go",
     label: "Forums",
-    description: "Open the forums inbox",
+    description: "Show Forums.",
     default: { key: "6", meta: true },
   },
   {
+    id: "goSent",
+    section: "go",
+    label: "Sent",
+    description: "Show Sent when the legacy Sent mailbox is on.",
+    default: { key: "2", meta: true, shift: true },
+  },
+  {
     id: "navDrafts",
+    section: "go",
     label: "Drafts",
-    description: "Open drafts",
-    default: { key: "7", meta: true },
+    description: "Show Drafts.",
+    default: { key: "3", meta: true },
   },
   {
     id: "navSpam",
+    section: "go",
     label: "Spam",
-    description: "Open spam",
+    description: "Show Spam.",
     default: { key: "8", meta: true },
   },
   {
+    id: "navArchive",
+    section: "go",
+    label: "Archive",
+    description: "Show Archive.",
+    default: { key: "7", meta: true },
+  },
+  {
     id: "navTrash",
+    section: "go",
     label: "Trash",
-    description: "Open trash",
-    default: { key: "9", meta: true },
+    description: "Show Trash.",
+    default: { key: "4", meta: true },
+  },
+  {
+    id: "toggleSidebar",
+    section: "view",
+    label: "Toggle sidebar",
+    description: "Show or hide the mailbox sidebar.",
+    default: { key: "s", meta: true, ctrl: true },
+  },
+  {
+    id: "toggleConversationList",
+    section: "view",
+    label: "Toggle conversation list",
+    description: "Show or hide the conversation list.",
+    default: { key: "l", meta: true, ctrl: true },
+  },
+  {
+    id: "toggleInspector",
+    section: "view",
+    label: "Toggle inspector",
+    description: "Show or hide the inspector.",
+    default: { key: "i", meta: true, shift: true },
+  },
+  {
+    id: "openSettings",
+    section: "view",
+    label: "Settings",
+    description: "Open settings.",
+    default: { key: ",", meta: true },
+  },
+  {
+    id: "refresh",
+    section: "view",
+    label: "Refresh",
+    description: "Resync the current account.",
+    default: { key: "r", meta: true, alt: true },
   },
 ];
 
@@ -175,6 +311,7 @@ function defaultBindings(): Record<ShortcutId, ShortcutBinding> {
 
 let bindings: Record<ShortcutId, ShortcutBinding> = loadBindings();
 let recordingShortcut: ShortcutId | null = null;
+let recordingLabelHotkey = false;
 
 function loadBindings(): Record<ShortcutId, ShortcutBinding> {
   const defaults = defaultBindings();
@@ -185,7 +322,7 @@ function loadBindings(): Record<ShortcutId, ShortcutBinding> {
     const next = { ...defaults };
     for (const def of SHORTCUTS) {
       const stored = parsed[def.id];
-      if (stored?.key) next[def.id] = { ...stored };
+      if (stored && typeof stored.key === "string") next[def.id] = { ...stored };
     }
     return next;
   } catch {
@@ -211,11 +348,15 @@ export function getBinding(id: ShortcutId): ShortcutBinding {
 }
 
 export function isRecordingShortcut() {
-  return recordingShortcut !== null;
+  return recordingShortcut !== null || recordingLabelHotkey;
 }
 
 export function setShortcutRecording(id: ShortcutId | null) {
   recordingShortcut = id;
+}
+
+export function setLabelHotkeyRecording(active: boolean) {
+  recordingLabelHotkey = active;
 }
 
 export function useShortcutBindings() {
@@ -223,9 +364,27 @@ export function useShortcutBindings() {
 }
 
 export function setBinding(id: ShortcutId, binding: ShortcutBinding) {
-  bindings = { ...bindings, [id]: binding };
+  assignBinding(id, binding);
+}
+
+/** Assign a chord, unbinding any other action that used it. Returns the displaced action. */
+export function assignBinding(id: ShortcutId, binding: ShortcutBinding): ShortcutDefinition | null {
+  let displaced: ShortcutDefinition | null = null;
+  const next = { ...bindings };
+  if (binding.key) {
+    for (const def of SHORTCUTS) {
+      if (def.id === id) continue;
+      if (bindingsEqual(next[def.id], binding)) {
+        next[def.id] = { key: "" };
+        displaced = def;
+      }
+    }
+  }
+  next[id] = { ...binding };
+  bindings = next;
   persist();
   emit();
+  return displaced;
 }
 
 export function resetBindings() {
@@ -246,6 +405,7 @@ export function findShortcutConflict(
   id: ShortcutId,
   binding: ShortcutBinding,
 ): ShortcutDefinition | null {
+  if (!binding.key) return null;
   for (const def of SHORTCUTS) {
     if (def.id === id) continue;
     if (bindingsEqual(bindings[def.id], binding)) return def;
@@ -257,30 +417,49 @@ function normalizeKey(key: string): string {
   return key.length === 1 ? key.toLowerCase() : key.toLowerCase();
 }
 
+function isMacPlatform() {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPod|iPad/i.test(navigator.platform);
+}
+
 export function bindingFromEvent(e: KeyboardEvent): ShortcutBinding | null {
   const key = normalizeKey(e.key);
   if (key === "shift" || key === "control" || key === "alt" || key === "meta") return null;
-  const meta = e.metaKey || e.ctrlKey;
+  const mac = isMacPlatform();
+  if (mac) {
+    return {
+      key,
+      meta: e.metaKey || undefined,
+      ctrl: e.ctrlKey || undefined,
+      shift: e.shiftKey || undefined,
+      alt: e.altKey || undefined,
+    };
+  }
   return {
     key,
-    meta: meta || undefined,
+    meta: e.ctrlKey || e.metaKey || undefined,
+    ctrl: undefined,
     shift: e.shiftKey || undefined,
     alt: e.altKey || undefined,
   };
 }
 
 export function eventMatchesBinding(e: KeyboardEvent, binding: ShortcutBinding): boolean {
+  if (!binding.key) return false;
   const key = normalizeKey(e.key);
   if (key !== binding.key) return false;
 
+  const mac = isMacPlatform();
   const wantsMeta = binding.meta ?? false;
+  const wantsCtrl = binding.ctrl ?? false;
   const wantsShift = binding.shift ?? false;
   const wantsAlt = binding.alt ?? false;
-  const hasMeta = e.metaKey || e.ctrlKey;
+  const hasMeta = mac ? e.metaKey : e.ctrlKey || e.metaKey;
+  const hasCtrl = mac ? e.ctrlKey : false;
   const hasShift = e.shiftKey;
   const hasAlt = e.altKey;
 
   if (wantsMeta !== hasMeta) return false;
+  if (wantsCtrl !== hasCtrl) return false;
   if (wantsShift !== hasShift) return false;
   if (wantsAlt !== hasAlt) return false;
   return true;
@@ -312,10 +491,11 @@ export function eventMatchesShortcut(
   return eventMatchesBinding(event, bindings[id]);
 }
 
-function bindingsEqual(a: ShortcutBinding, b: ShortcutBinding): boolean {
+export function bindingsEqual(a: ShortcutBinding, b: ShortcutBinding): boolean {
   return (
     a.key === b.key &&
     Boolean(a.meta) === Boolean(b.meta) &&
+    Boolean(a.ctrl) === Boolean(b.ctrl) &&
     Boolean(a.shift) === Boolean(b.shift) &&
     Boolean(a.alt) === Boolean(b.alt)
   );
@@ -341,11 +521,13 @@ function formatKey(key: string): string {
 }
 
 export function formatShortcut(binding: ShortcutBinding): string {
-  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPod|iPad/i.test(navigator.platform);
+  if (!binding.key) return "None";
+  const mac = isMacPlatform();
   const parts: string[] = [];
-  if (binding.meta) parts.push(mac ? "⌘" : "Ctrl");
+  if (binding.ctrl) parts.push(mac ? "⌃" : "Ctrl");
   if (binding.alt) parts.push(mac ? "⌥" : "Alt");
   if (binding.shift) parts.push(mac ? "⇧" : "Shift");
+  if (binding.meta) parts.push(mac ? "⌘" : "Ctrl");
   parts.push(formatKey(binding.key));
   return parts.join(mac ? "" : "+");
 }
@@ -355,11 +537,13 @@ export function formatShortcutLabel(binding: ShortcutBinding): string {
 }
 
 export function shortcutKeyParts(binding: ShortcutBinding): string[] {
-  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPod|iPad/i.test(navigator.platform);
+  if (!binding.key) return ["None"];
+  const mac = isMacPlatform();
   const parts: string[] = [];
-  if (binding.meta) parts.push(mac ? "⌘" : "Ctrl");
+  if (binding.ctrl) parts.push(mac ? "⌃" : "Ctrl");
   if (binding.alt) parts.push(mac ? "⌥" : "Alt");
   if (binding.shift) parts.push(mac ? "⇧" : "Shift");
+  if (binding.meta) parts.push(mac ? "⌘" : "Ctrl");
   parts.push(formatKey(binding.key));
   return parts;
 }

@@ -15,5 +15,6 @@ desktop/dist/
 desktop/dist-electron/
 desktop/electron-dist/
 desktop/release/
+desktop/.cache/
 desktop/.env
 desktop/helpers/z8l-reply-draft

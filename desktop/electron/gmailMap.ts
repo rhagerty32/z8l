@@ -193,22 +193,66 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
 
 const MAX_INLINE_BYTES = 400_000;
 
-function clipMime(payload?: GmailPayload): { body: string; quoted?: string; htmlBody?: string } {
+function clipMime(payload?: GmailPayload): { body: string; quoted?: string; htmlBody?: string; signatureBody?: string } {
   const parts = decodeParts(payload);
   if (parts.html) {
     const split = splitHtmlQuote(parts.html);
-    const visibleHtml = split.visible || parts.html;
+    const peeled = peelHtmlSignature(split.visible || parts.html);
+    const plainPeeled = peelPlainSignature(htmlToText(peeled.visible));
+    const signature = [htmlToText(peeled.signature), plainPeeled.signature].filter(Boolean).join("\n").trim();
     return {
-      body: htmlToText(split.visible) || htmlToText(parts.html),
+      body: plainPeeled.body || htmlToText(peeled.visible) || htmlToText(parts.html),
       quoted: htmlToText(split.quoted) || undefined,
-      htmlBody: visibleHtml,
+      htmlBody: peeled.visible,
+      signatureBody: signature || undefined,
     };
   }
   if (parts.plain) {
     const split = splitPlainQuote(parts.plain);
-    return { body: split.visible, quoted: split.quoted || undefined };
+    const peeled = peelPlainSignature(split.visible);
+    return {
+      body: peeled.body,
+      quoted: split.quoted || undefined,
+      signatureBody: peeled.signature || undefined,
+    };
   }
   return { body: "" };
+}
+
+function peelHtmlSignature(html: string): { visible: string; signature: string } {
+  const markers = ["z8l-signature", "gmail_signature", "moz-signature", "apple-mail-signature"];
+  let earliest = -1;
+  const lower = html.toLowerCase();
+  for (const marker of markers) {
+    const idx = lower.indexOf(marker);
+    if (idx < 0) continue;
+    const open = html.lastIndexOf("<", idx);
+    const start = open >= 0 ? open : idx;
+    if (earliest < 0 || start < earliest) earliest = start;
+  }
+  if (earliest < 0) return { visible: html, signature: "" };
+  const visible = html.slice(0, earliest);
+  const signature = html.slice(earliest);
+  if (visible.replace(/<[^>]+>/g, "").trim().length < 8 && !/z8l-signature/i.test(signature)) {
+    return { visible: html, signature: "" };
+  }
+  return { visible, signature };
+}
+
+function peelPlainSignature(text: string): { body: string; signature: string } {
+  const lines = text.split("\n");
+  let sig = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i] === "-- " || lines[i] === "--") {
+      sig = i;
+      break;
+    }
+  }
+  if (sig <= 0 || sig < (lines.length * 2) / 3) return { body: text.trim(), signature: "" };
+  const body = lines.slice(0, sig).join("\n").trim();
+  const signature = lines.slice(sig + 1).join("\n").trim();
+  if (body.length < 8) return { body: text.trim(), signature: "" };
+  return { body, signature };
 }
 
 function headerOf(part: GmailPayload, name: string): string {
@@ -409,6 +453,7 @@ function mapThread(
       attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, rewritten.inlined),
       gmailMessageID: gmail.id,
       quotedBody: clipped.quoted,
+      signatureBody: clipped.signatureBody,
       isPartial: false,
       htmlBody: rewritten.html || clipped.htmlBody,
     });

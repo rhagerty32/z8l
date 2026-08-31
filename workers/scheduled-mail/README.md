@@ -28,7 +28,7 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET   # if your Desktop client has one
 npm run deploy
 ```
 
-The worker exposes `POST /schedule` (ingest key required) and runs a `* * * * *` UTC cron to send due drafts via `users/me/drafts/send`.
+The worker exposes `POST /schedule` (ingest key required) and runs a `*/2 * * * *` UTC cron to send due drafts via `users/me/drafts/send`.
 
 ## Electron wiring
 

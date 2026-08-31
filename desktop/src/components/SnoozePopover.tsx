@@ -1,15 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { formatSnoozeWhen, getSnoozedUntil, isSnoozed } from "../snooze";
 import { placeAnchoredPopover } from "./ContextMenu";
-import {
-  formatSnoozeWhen,
-  fromDatetimeLocalValue,
-  getSnoozedUntil,
-  isSnoozed,
-  snoozePresets,
-  toDatetimeLocalValue,
-  tomorrowMorning,
-} from "../snooze";
+import { LaterPicker, type LaterPickerHandle } from "./LaterPicker";
 
 export function SnoozePopover({
   conversationID,
@@ -25,11 +18,10 @@ export function SnoozePopover({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const presets = useMemo(() => snoozePresets(), []);
+  const pickerRef = useRef<LaterPickerHandle>(null);
   const snoozed = isSnoozed(conversationID);
   const until = getSnoozedUntil(conversationID);
-  const [custom, setCustom] = useState(() => toDatetimeLocalValue(tomorrowMorning()));
-  const [pos, setPos] = useState(() => placeAnchoredPopover(anchor, 240, 280, "end"));
+  const [pos, setPos] = useState(() => placeAnchoredPopover(anchor, 352, 420, "end"));
 
   const fit = useCallback(() => {
     const el = ref.current;
@@ -56,7 +48,15 @@ export function SnoozePopover({
       onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (pickerRef.current?.handleEscape()) return;
+        onClose();
+      }
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if ((e.target as HTMLElement | null)?.closest(".send-later-add-form")) return;
+        e.preventDefault();
+        pickerRef.current?.submitCustom();
+      }
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -66,16 +66,11 @@ export function SnoozePopover({
     };
   }, [onClose]);
 
-  const applyCustom = () => {
-    const date = fromDatetimeLocalValue(custom);
-    if (!date || date.getTime() <= Date.now()) return;
-    onPick(date);
-  };
-
   return createPortal(
     <div
       ref={ref}
-      className="snooze-popover"
+      className="menu send-later-menu"
+      data-z8l-menu=""
       data-z8l-snooze=""
       role="dialog"
       aria-label="Remind me later"
@@ -83,34 +78,22 @@ export function SnoozePopover({
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <div className="snooze-popover-title">Remind me later</div>
-      {snoozed && until ? (
-        <p className="snooze-popover-current">Snoozed until {formatSnoozeWhen(new Date(until))}</p>
-      ) : null}
-      {snoozed ? (
-        <button type="button" onClick={onWake}>
-          Wake now
-        </button>
-      ) : null}
-      {presets.map((preset) => (
-        <button key={preset.id} type="button" onClick={() => onPick(preset.until)}>
-          {preset.label}
-          <span className="snooze-when">{formatSnoozeWhen(preset.until)}</span>
-        </button>
-      ))}
-      <div className="snooze-custom">
-        <input
-          type="datetime-local"
-          aria-label="Pick date and time"
-          min={toDatetimeLocalValue(new Date())}
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          onClick={(e) => e.stopPropagation()}
-        />
-        <button type="button" className="snooze-custom-apply" onClick={applyCustom}>
-          Set
-        </button>
-      </div>
+      <LaterPicker
+        ref={pickerRef}
+        heading="Remind me later"
+        confirmLabel="Remind"
+        aroundLabel="Reminds around"
+        currentNote={snoozed && until ? `Snoozed until ${formatSnoozeWhen(new Date(until))}` : null}
+        extra={
+          snoozed ? (
+            <button type="button" className="send-later-add" onClick={onWake}>
+              Wake now
+            </button>
+          ) : null
+        }
+        onConfirm={(iso) => onPick(new Date(iso))}
+        onCancel={onClose}
+      />
     </div>,
     document.body,
   );

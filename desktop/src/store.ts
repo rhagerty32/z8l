@@ -69,6 +69,17 @@ import {
   subscribeSnoozes,
   takeDueSnoozes,
 } from "./snooze";
+import {
+  conversationHasScheduled,
+  conversationIsOnlyScheduled,
+  listScheduledSends,
+  patchScheduledSend,
+  removeScheduledSend,
+  scheduleSnippet,
+  scheduledSendForMessage,
+  soonestScheduledAt,
+  upsertScheduledSend,
+} from "./scheduledSends";
 
 export type SettingsSection =
   | "general"
@@ -302,16 +313,25 @@ function conversationSortTime(c: Conversation): number {
 export function listedConversations(s: AppState = state): Conversation[] {
   const matches = s.conversations.filter((c) => inNav(c, s.nav, s));
   const snoozedNav = s.nav.kind === "snoozed";
+  const scheduledNav = s.nav.kind === "scheduled";
   return matches.sort((a, b) => {
-    if (!snoozedNav && Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
+    if (!snoozedNav && !scheduledNav && Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) {
+      return a.pinnedAt ? -1 : 1;
+    }
     if (snoozedNav) {
       return (getSnoozedUntil(a.id) ?? "").localeCompare(getSnoozedUntil(b.id) ?? "");
+    }
+    if (scheduledNav) {
+      return (soonestScheduledAt(a.id, s.messages[a.id] ?? []) ?? "").localeCompare(
+        soonestScheduledAt(b.id, s.messages[b.id] ?? []) ?? "",
+      );
     }
     return conversationSortTime(b) - conversationSortTime(a);
   });
 }
 
 export function navForConversation(c: Conversation): Nav {
+  if (conversationIsOnlyScheduled(state.messages[c.id] ?? [])) return { kind: "scheduled" };
   if (isSnoozed(c.id)) return { kind: "snoozed" };
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
@@ -329,8 +349,10 @@ function inNav(c: Conversation, nav: Nav, s: AppState): boolean {
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
   const resolved = resolveNav(nav, prefs.inboxSortMode);
+  if (resolved.kind === "scheduled") return conversationHasScheduled(c.id, s.messages[c.id] ?? []);
   if (resolved.kind === "snoozed") return isSnoozed(c.id);
   if (isSnoozed(c.id)) return false;
+  if (conversationIsOnlyScheduled(s.messages[c.id] ?? [])) return false;
   if (resolved.kind === "unread") {
     if (!c.unread) return false;
     if (c.mailbox === "inbox") {
@@ -363,6 +385,10 @@ export function waitingCount(s: AppState): number {
   if (!getAppPrefs().waitingEnabled) return 0;
   const ctx = waitingCtx(s);
   return s.conversations.filter((c) => !isSnoozed(c.id) && isWaitingConversation(c, ctx)).length;
+}
+
+export function scheduledCount(s: AppState = state): number {
+  return s.conversations.filter((c) => conversationHasScheduled(c.id, s.messages[c.id] ?? [])).length;
 }
 
 export function conversationWaitingStatus(c: Conversation, s: AppState = state): WaitingStatus | null {
@@ -478,7 +504,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     return;
   }
 
-  const mail = overlayPendingSends(boot);
+  const mail = overlayScheduledSends(overlayPendingSends(boot));
   const selectedID = boot.focusConversationID && mail.conversations.some((c) => c.id === boot.focusConversationID)
     ? boot.focusConversationID
     : resetSelection
@@ -1080,6 +1106,7 @@ export function actions() {
       if (!body || !state.account) return;
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
+      const now = new Date().toISOString();
       const signed = appendedTo(getSignature(), html, true);
       const toEmails = recipientsForSend({
         participantEmails: conversation.participantEmails,
@@ -1088,11 +1115,28 @@ export function actions() {
       });
       const ccEmails = state.replyCcByThread[conversationID] ?? [];
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
+      const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
       const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
       const existingMessages = state.messages[conversationID] ?? [];
       const threading = threadingHeaders(existingMessages);
       const attachments = (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
       const pendingLabels = state.pendingLabelsByThread[conversationID] ?? [];
+      const extraLabels = pendingLabelIDs(pendingLabels);
+      const userLabelIDs = mergeLabelIDs(conversation.userLabelIDs, extraLabels);
+      persistConversationLabels(conversationID, userLabelIDs);
+      const message: Message = {
+        id: crypto.randomUUID(),
+        conversationID,
+        from: state.account.email,
+        sentAt: now,
+        body: signed,
+        htmlBody: looksLikeHtml(signed) ? signed : undefined,
+        recipientEmails,
+        bccEmails: bccEmails.length ? bccEmails : undefined,
+        attachments,
+        isDraft: true,
+        scheduledAt: sendAt,
+      };
       const restDrafts = { ...state.draftByThread };
       delete restDrafts[conversationID];
       const restAttach = { ...state.draftAttachmentsByThread };
@@ -1106,6 +1150,15 @@ export function actions() {
       const restBcc = { ...state.replyBccByThread };
       delete restBcc[conversationID];
       set({
+        messages: {
+          ...state.messages,
+          [conversationID]: [...existingMessages, message],
+        },
+        conversations: state.conversations.map((c) =>
+          c.id === conversationID
+            ? { ...c, lastMessageAt: now, unread: false, userLabelIDs }
+            : c,
+        ),
         draftByThread: restDrafts,
         draftAttachmentsByThread: restAttach,
         pendingLabelsByThread: restLabels,
@@ -1113,6 +1166,36 @@ export function actions() {
         replyCcByThread: restCc,
         replyBccByThread: restBcc,
       });
+      upsertScheduledSend({
+        messageID: message.id,
+        conversationID,
+        sendAt,
+        snippet: scheduleSnippet(signed),
+        createdConversation: false,
+      });
+      const restoreReply = () => {
+        removeScheduledSend(message.id);
+        dropQueuedMessage(conversationID, message.id, false);
+        set((prev) => ({
+          ...prev,
+          draftByThread: { ...prev.draftByThread, [conversationID]: html },
+          draftAttachmentsByThread: attachments.length
+            ? { ...prev.draftAttachmentsByThread, [conversationID]: attachments }
+            : prev.draftAttachmentsByThread,
+          pendingLabelsByThread: pendingLabels.length
+            ? { ...prev.pendingLabelsByThread, [conversationID]: pendingLabels }
+            : prev.pendingLabelsByThread,
+          replyToEmailsByThread: toEmails.length
+            ? { ...prev.replyToEmailsByThread, [conversationID]: toEmails }
+            : prev.replyToEmailsByThread,
+          replyCcByThread: ccEmails.length
+            ? { ...prev.replyCcByThread, [conversationID]: ccEmails }
+            : prev.replyCcByThread,
+          replyBccByThread: composerBcc.length
+            ? { ...prev.replyBccByThread, [conversationID]: composerBcc }
+            : prev.replyBccByThread,
+        }));
+      };
       if (state.dataMode !== "real") return;
       const parent = conversation.forkParentID
         ? state.conversations.find((c) => c.id === conversation.forkParentID)
@@ -1121,15 +1204,7 @@ export function actions() {
         {
           kind: "reply",
           optimisticConversationID: conversationID,
-          optimisticMessage: {
-            id: crypto.randomUUID(),
-            conversationID,
-            from: state.account.email,
-            sentAt: new Date().toISOString(),
-            body: signed,
-            recipientEmails: [],
-            attachments: [],
-          },
+          optimisticMessage: slimOutgoingMessage(message),
           to: toEmails,
           cc: ccEmails,
           bcc: bccEmails,
@@ -1143,27 +1218,18 @@ export function actions() {
           sendAt,
         },
         {
-          onFail: () => {
-            set((prev) => ({
-              ...prev,
-              draftByThread: { ...prev.draftByThread, [conversationID]: html },
-              draftAttachmentsByThread: attachments.length
-                ? { ...prev.draftAttachmentsByThread, [conversationID]: attachments }
-                : prev.draftAttachmentsByThread,
-              pendingLabelsByThread: pendingLabels.length
-                ? { ...prev.pendingLabelsByThread, [conversationID]: pendingLabels }
-                : prev.pendingLabelsByThread,
-              replyToEmailsByThread: toEmails.length
-                ? { ...prev.replyToEmailsByThread, [conversationID]: toEmails }
-                : prev.replyToEmailsByThread,
-              replyCcByThread: ccEmails.length
-                ? { ...prev.replyCcByThread, [conversationID]: ccEmails }
-                : prev.replyCcByThread,
-              replyBccByThread: composerBcc.length
-                ? { ...prev.replyBccByThread, [conversationID]: composerBcc }
-                : prev.replyBccByThread,
-            }));
+          onSuccess: (result) => {
+            patchScheduledSend(message.id, {
+              scheduleId: result.scheduleId,
+              draftId: result.draftId,
+              sendAt: result.sendAt,
+            });
+            patchLocalMessage(conversationID, message.id, {
+              scheduleId: result.scheduleId,
+              scheduledAt: result.sendAt,
+            });
           },
+          onFail: restoreReply,
         },
       );
     },
@@ -1185,43 +1251,110 @@ export function actions() {
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
         pendingLabels: state.compose.pendingLabels ?? [],
       };
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const nextPeople = { ...state.people };
+      for (const email of toList) {
+        if (nextPeople[email]) continue;
+        nextPeople[email] = {
+          name: email.split("@")[0] ?? email,
+          email,
+          initials: initialsFrom(email.split("@")[0] ?? email),
+          color: "gray",
+        };
+      }
+      const person = nextPeople[to]!;
+      const userLabelIDs = pendingLabelIDs(state.compose.pendingLabels ?? []);
+      persistConversationLabels(id, userLabelIDs);
+      const conversation: Conversation = {
+        id,
+        accountID: state.account.email,
+        mailbox: "inbox",
+        inboxTab: "primary",
+        subject: state.compose.subject.trim(),
+        participantEmails: uniqueMailAddresses([...toList, ...cc, state.account.email]),
+        lastMessageAt: now,
+        unread: false,
+        localTitle: null,
+        pinnedAt: null,
+        userLabelIDs,
+      };
       const signed = appendedTo(getSignature(), html, false);
       const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
       const attachments = (state.compose.attachments ?? []).map(copyAttachment);
-      const subject = state.compose.subject.trim();
-      set({ composing: false, compose: emptyCompose, selectedID: null });
+      const message: Message = {
+        id: crypto.randomUUID(),
+        conversationID: id,
+        from: state.account.email,
+        sentAt: now,
+        body: signed,
+        htmlBody: looksLikeHtml(signed) ? signed : undefined,
+        recipientEmails: uniqueMailAddresses([...toList, ...cc, ...bcc]),
+        bccEmails: bccEmails.length ? bccEmails : undefined,
+        attachments,
+        isDraft: true,
+        scheduledAt: sendAt,
+      };
+      const peoplePatch = Object.fromEntries(
+        toList.filter((email) => !state.people[email]).map((email) => [email, nextPeople[email]!]),
+      );
+      set({
+        people: { ...nextPeople, [to]: person },
+        conversations: [conversation, ...state.conversations],
+        messages: { ...state.messages, [id]: [message] },
+        composing: false,
+        compose: emptyCompose,
+        selectedID: id,
+        nav: { kind: "scheduled" },
+      });
+      upsertScheduledSend({
+        messageID: message.id,
+        conversationID: id,
+        sendAt,
+        snippet: scheduleSnippet(signed),
+        createdConversation: true,
+      });
+      const restoreNew = () => {
+        persistConversationLabels(id, []);
+        removeScheduledSend(message.id);
+        dropQueuedMessage(id, message.id, true);
+        set((prev) => ({
+          ...prev,
+          composing: true,
+          compose: composeSnapshot,
+          selectedID: null,
+        }));
+      };
       if (state.dataMode !== "real") return;
-      const id = crypto.randomUUID();
       fireGmailSchedule(
         {
           kind: "new",
           optimisticConversationID: id,
-          optimisticMessage: {
-            id: crypto.randomUUID(),
-            conversationID: id,
-            from: state.account.email,
-            sentAt: new Date().toISOString(),
-            body: signed,
-            recipientEmails: [],
-            attachments: [],
-          },
+          optimisticMessage: slimOutgoingMessage(message),
+          conversation,
+          people: Object.values(peoplePatch),
           to: toList,
           cc,
           bcc: bccEmails,
-          subject,
+          subject: conversation.subject,
           text: editorPlainText(signed),
           html: looksLikeHtml(signed) ? signed : undefined,
           attachments: outgoingAttachments(attachments),
           sendAt,
         },
         {
-          onFail: () => {
-            set({
-              composing: true,
-              compose: composeSnapshot,
-              selectedID: null,
+          onSuccess: (result) => {
+            patchScheduledSend(message.id, {
+              scheduleId: result.scheduleId,
+              draftId: result.draftId,
+              sendAt: result.sendAt,
+            });
+            patchLocalMessage(id, message.id, {
+              scheduleId: result.scheduleId,
+              scheduledAt: result.sendAt,
             });
           },
+          onFail: restoreNew,
         },
       );
     },
@@ -1340,9 +1473,38 @@ export function actions() {
       job.restore();
     },
 
+    cancelScheduled(messageID: string) {
+      const record = scheduledSendForMessage(messageID);
+      const found = findLocalMessage(messageID);
+      if (!found && !record) return;
+      const conversationID = record?.conversationID ?? found?.conversationID;
+      if (!conversationID) return;
+      const created = record?.createdConversation ?? false;
+      const scheduleId = record?.scheduleId ?? found?.message.scheduleId;
+      const draftId = record?.draftId;
+      removeScheduledSend(messageID);
+      dropQueuedMessage(conversationID, messageID, created);
+      if (state.dataMode !== "real") return;
+      if (scheduleId) {
+        void desktopAPI()
+          ?.cancelScheduledMail?.({ scheduleId, draftId })
+          .catch((error: unknown) => {
+            console.warn("[z8l] cancel schedule failed", error);
+          });
+        return;
+      }
+      if (found?.message.gmailMessageID) {
+        void desktopAPI()?.deleteMessage?.(conversationID, found.message.id);
+      }
+    },
+
     deleteMessage(message: Message) {
       if (queuedSends.has(message.id)) {
         actions().unsend(message.id);
+        return;
+      }
+      if (message.scheduledAt || message.isDraft || scheduledSendForMessage(message.id)) {
+        actions().cancelScheduled(message.id);
         return;
       }
       const threadID = message.conversationID;
@@ -1714,7 +1876,7 @@ function logHubSpotSend(args: {
 
 function fireGmailSchedule(
   payload: ScheduleMailPayload,
-  hooks: { onSuccess?: (result: { scheduleId: string; sendAt: string }) => void; onFail: () => void },
+  hooks: { onSuccess?: (result: { scheduleId: string; sendAt: string; draftId?: string }) => void; onFail: () => void },
 ) {
   const api = desktopAPI();
   if (!api?.scheduleMail) {
@@ -1795,6 +1957,106 @@ function overlayPendingSends(boot: Bootstrap): {
     }
   }
   return { conversations, messages };
+}
+
+function overlayScheduledSends(boot: {
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+}): { conversations: Conversation[]; messages: Record<string, Message[]> } {
+  const pending = listScheduledSends();
+  if (pending.length === 0) return boot;
+
+  let conversations = boot.conversations;
+  const messages = { ...boot.messages };
+  const now = Date.now();
+
+  for (const record of pending) {
+    const sendAtMs = Date.parse(record.sendAt);
+    const due = Number.isFinite(sendAtMs) && sendAtMs <= now;
+    const match = findMatchingDraft(messages, record);
+
+    if (match) {
+      if (match.message.id !== record.messageID || match.conversationID !== record.conversationID) {
+        removeScheduledSend(record.messageID);
+        upsertScheduledSend({
+          ...record,
+          messageID: match.message.id,
+          conversationID: match.conversationID,
+        });
+      }
+      messages[match.conversationID] = (messages[match.conversationID] ?? []).map((item) =>
+        item.id === match.message.id ? stampScheduled(item, record) : item,
+      );
+      continue;
+    }
+
+    if (due) {
+      removeScheduledSend(record.messageID);
+      continue;
+    }
+
+    const localConversation = state.conversations.find((item) => item.id === record.conversationID);
+    const localMessage = (state.messages[record.conversationID] ?? []).find((item) => item.id === record.messageID);
+    if (!localConversation || !localMessage) continue;
+
+    if (record.createdConversation && !conversations.some((item) => item.id === record.conversationID)) {
+      conversations = [localConversation, ...conversations];
+    }
+    const incoming = messages[record.conversationID] ?? [];
+    if (!incoming.some((item) => item.id === record.messageID)) {
+      messages[record.conversationID] = [...incoming, stampScheduled(localMessage, record)];
+    }
+  }
+
+  return { conversations, messages };
+}
+
+function stampScheduled(
+  message: Message,
+  record: { sendAt: string; scheduleId?: string },
+): Message {
+  return {
+    ...message,
+    isDraft: true,
+    scheduledAt: record.sendAt,
+    scheduleId: record.scheduleId ?? message.scheduleId,
+  };
+}
+
+function findMatchingDraft(
+  messages: Record<string, Message[]>,
+  record: { conversationID: string; snippet: string },
+): { conversationID: string; message: Message } | null {
+  const preferred = (messages[record.conversationID] ?? []).filter((item) => item.isDraft);
+  const exact = preferred.find((item) => scheduleSnippet(item.body) === record.snippet);
+  if (exact) return { conversationID: record.conversationID, message: exact };
+  if (preferred.length === 1) return { conversationID: record.conversationID, message: preferred[0]! };
+
+  for (const [conversationID, list] of Object.entries(messages)) {
+    if (conversationID === record.conversationID) continue;
+    const match = list.find((item) => item.isDraft && scheduleSnippet(item.body) === record.snippet);
+    if (match) return { conversationID, message: match };
+  }
+  return null;
+}
+
+function patchLocalMessage(conversationID: string, messageID: string, patch: Partial<Message>) {
+  const list = state.messages[conversationID];
+  if (!list?.some((item) => item.id === messageID)) return;
+  set({
+    messages: {
+      ...state.messages,
+      [conversationID]: list.map((item) => (item.id === messageID ? { ...item, ...patch } : item)),
+    },
+  });
+}
+
+function findLocalMessage(messageID: string): { conversationID: string; message: Message } | null {
+  for (const [conversationID, list] of Object.entries(state.messages)) {
+    const message = list.find((item) => item.id === messageID);
+    if (message) return { conversationID, message };
+  }
+  return null;
 }
 
 function threadingHeaders(messages: Message[]): { inReplyTo?: string; references?: string } {

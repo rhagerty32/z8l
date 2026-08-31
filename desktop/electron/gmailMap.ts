@@ -78,9 +78,9 @@ export function parseMailbox(raw: string): MailboxAddr | null {
 export function mailboxFromLabels(labels: Set<string>): Mailbox | null {
   if (labels.has("TRASH")) return "trash";
   if (labels.has("SPAM")) return "spam";
-  if (labels.has("DRAFT")) return "drafts";
   if (labels.has("INBOX")) return "inbox";
   if (labels.has("SENT")) return "sent";
+  if (labels.has("DRAFT")) return "drafts";
   return "archive";
 }
 
@@ -706,6 +706,7 @@ function mapThread(
     const sentAt = gmail.internalDate
       ? new Date(Number(gmail.internalDate)).toISOString()
       : new Date().toISOString();
+    const isDraft = labels.has("DRAFT");
 
     if (isPartial) {
       const snippet = (gmail.snippet ?? "").replaceAll("\n", " ").trim();
@@ -720,6 +721,7 @@ function mapThread(
         gmailMessageID: gmail.id,
         rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
         isPartial: true,
+        isDraft: isDraft || undefined,
       });
       continue;
     }
@@ -748,6 +750,7 @@ function mapThread(
       isPartial: false,
       htmlBody: bubbleRewritten.html || clipped.htmlBody,
       rawHtmlBody: rawRewritten.html || clipped.rawHtml,
+      isDraft: isDraft || undefined,
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);

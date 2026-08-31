@@ -1,6 +1,7 @@
 import { isThreadMuted, setThreadMuted } from "../appPrefs";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
-import { formatSnoozeWhen, isSnoozed, snoozePresets } from "../snooze";
+import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
+import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation } from "../types";
@@ -65,16 +66,19 @@ export function ConversationActionsMenu({
               Wake now
             </button>
           ) : null}
-          {snoozePresets().map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => run(() => actions().snooze(conversation.id, preset.until))}
-            >
-              {preset.label}
-              <span className="menu-hint">{formatSnoozeWhen(preset.until)}</span>
-            </button>
-          ))}
+          {listSchedulePresets().map((preset) => {
+            const until = resolveSchedulePreset(preset);
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => run(() => actions().snooze(conversation.id, until))}
+              >
+                {preset.label}
+                <span className="menu-hint">{formatSnoozeWhen(until)}</span>
+              </button>
+            );
+          })}
         </MenuSubmenu>
       ) : null}
       <button type="button" onClick={() => run(onRename)}>

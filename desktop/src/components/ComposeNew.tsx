@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { editorPlainText } from "../editorSettings";
 import { actions, type AppState } from "../store";
-import { Composer } from "./Composer";
+import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
 
 export function ComposeNew({ state }: { state: AppState }) {
@@ -64,7 +64,7 @@ export function ComposeNew({ state }: { state: AppState }) {
           onSend={() => {
             if (canSend) actions().sendNew();
           }}
-          scheduleEnabled={state.scheduleConfigured && state.dataMode === "real"}
+          scheduleHelp={scheduleHelpFor(state)}
           onScheduleLater={(sendAt) => {
             if (canSend) actions().scheduleNew(sendAt);
           }}

@@ -81,6 +81,12 @@ export type ScheduleMailPayload = SendMailPayload & {
 export type ScheduleMailResult = {
   scheduleId: string;
   sendAt: string;
+  draftId?: string;
+};
+
+export type CancelScheduledMailPayload = {
+  scheduleId: string;
+  draftId?: string;
 };
 
 export type DraftStatus = {
@@ -177,6 +183,7 @@ export type DesktopAPI = {
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
+  cancelScheduledMail?: (payload: CancelScheduledMailPayload) => Promise<void>;
   archive: (id: string) => Promise<void>;
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;

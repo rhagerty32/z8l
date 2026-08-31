@@ -4,7 +4,7 @@ import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../em
 import { peelEmail } from "../emailPeel";
 import { HtmlPreviewModal, RawHtmlViewer } from "./RawHtmlViewer";
 import { editorPlainText } from "../editorSettings";
-import { conversationTitle, dateSeparator, messageTime, personForEmail } from "../format";
+import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel } from "../format";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { useAppPrefs } from "../appPrefs";
@@ -58,8 +58,10 @@ import type { Conversation, Message, Person } from "../types";
 import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
-import { Composer } from "./Composer";
+import { Composer, scheduleHelpFor } from "./Composer";
+import { isSnoozed } from "../snooze";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { SnoozePopover } from "./SnoozePopover";
 import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ContextMenu, MenuDivider, MenuSubmenu } from "./ContextMenu";
@@ -97,6 +99,11 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [rawView, setRawView] = useState<{ message: Message; section: RawSection } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const snoozeBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setSnoozeOpen(false);
+  }, [conversation.id]);
   const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
   const waiting = conversationWaitingStatus(conversation, state);
 
@@ -453,6 +460,21 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
           >
             <Icon name="pin" />
           </button>
+          {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
+            <button
+              ref={snoozeBtnRef}
+              className={snoozeOpen || isSnoozed(conversation.id) ? "icon-btn is-on" : "icon-btn"}
+              type="button"
+              title="Remind me later"
+              aria-label="Remind me later"
+              aria-haspopup="dialog"
+              aria-expanded={snoozeOpen}
+              data-z8l-snooze=""
+              onClick={() => setSnoozeOpen((open) => !open)}
+            >
+              <Icon name="snooze" />
+            </button>
+          ) : null}
           {conversation.mailbox === "spam" ? (
             <button
               className="ghost-chip"
@@ -568,7 +590,7 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         value={draft}
         onChange={(value) => actions().setThreadDraft(conversation.id, value)}
         onSend={() => actions().sendReply(conversation.id)}
-        scheduleEnabled={state.scheduleConfigured && state.dataMode === "real"}
+        scheduleHelp={scheduleHelpFor(state)}
         onScheduleLater={(sendAt) => actions().scheduleReply(conversation.id, sendAt)}
         hubspotDraftId={conversation.id}
         onDraftReply={() => void runDraft()}
@@ -604,6 +626,21 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
         replyMode={replyMode}
         onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
       />
+      {snoozeOpen && snoozeBtnRef.current ? (
+        <SnoozePopover
+          conversationID={conversation.id}
+          anchor={snoozeBtnRef.current.getBoundingClientRect()}
+          onPick={(until) => {
+            actions().snooze(conversation.id, until);
+            setSnoozeOpen(false);
+          }}
+          onWake={() => {
+            actions().unsnooze(conversation.id);
+            setSnoozeOpen(false);
+          }}
+          onClose={() => setSnoozeOpen(false)}
+        />
+      ) : null}
       {headerMenu ? (
         <ContextMenu x={headerMenu.x} y={headerMenu.y} onClose={() => setHeaderMenu(null)}>
           <ConversationActionsMenu
@@ -1049,6 +1086,7 @@ function Bubble({
   const richLayout = useMemo(() => messageUsesRichPreview(message, subject), [message, subject]);
   const showName = !grouped;
   const showTime = true;
+  const scheduled = Boolean(message.scheduledAt || message.isDraft);
   const showRail = runStyle === "spine" && (grouped || runRole === "first");
   const showAvatar = !grouped;
 
@@ -1070,6 +1108,7 @@ function Bubble({
       className={[
         "bubble-row",
         outgoing ? "is-out" : "is-in",
+        scheduled ? "is-scheduled" : "",
         grouped ? "is-grouped" : "",
         compact ? "is-compact" : "",
         `is-run-${runStyle}`,
@@ -1144,7 +1183,16 @@ function Bubble({
                 </strong>
               )
             ) : null}
-            {showTime ? <time>{messageTime(message.sentAt)}</time> : null}
+            {showTime ? (
+              scheduled ? (
+                <time className="bubble-scheduled-time" dateTime={message.scheduledAt ?? message.sentAt}>
+                  <Icon name="snooze" size={11} />
+                  {message.scheduledAt ? scheduledSendLabel(message.scheduledAt) : "Scheduled · not sent yet"}
+                </time>
+              ) : (
+                <time>{messageTime(message.sentAt)}</time>
+              )
+            ) : null}
           </div>
         ) : null}
         <div
@@ -1190,6 +1238,15 @@ function Bubble({
         {queued ? (
           <button type="button" className="bubble-unsend" onClick={() => actions().unsend(message.id)}>
             Unsend
+          </button>
+        ) : null}
+        {scheduled && !queued ? (
+          <button
+            type="button"
+            className="bubble-unsend"
+            onClick={() => actions().cancelScheduled(message.id)}
+          >
+            Cancel send
           </button>
         ) : null}
         {htmlPreviewOpen && richLayout && fullHtml ? (
@@ -1269,6 +1326,17 @@ function Bubble({
             </button>
           </MenuSubmenu>
           <MenuDivider />
+          {scheduled ? (
+            <button
+              type="button"
+              onClick={() => {
+                actions().cancelScheduled(message.id);
+                close();
+              }}
+            >
+              Cancel scheduled send
+            </button>
+          ) : null}
           <button
             className="danger"
             type="button"

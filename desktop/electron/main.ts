@@ -33,6 +33,7 @@ import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
+import { broadcastToWindows } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
 import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
 
@@ -69,9 +70,7 @@ function windowFrom(event: IpcMainInvokeEvent) {
 
 const tailscale = createTailscalePresence({
   onChange: (snapshot) => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send("z8l:tailscale", snapshot);
-    }
+    broadcastToWindows("z8l:tailscale", snapshot);
   },
 });
 
@@ -140,6 +139,9 @@ function registerIpc() {
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
   ipcMain.handle("z8l:schedule-mail", (_event, payload: ScheduleMailPayload) =>
     syncWorker.scheduleMail(payload),
+  );
+  ipcMain.handle("z8l:cancel-scheduled-mail", (_event, payload: { scheduleId: string; draftId?: string }) =>
+    syncWorker.cancelScheduledMail(payload),
   );
   ipcMain.handle("z8l:archive", (_event, id: string) => syncWorker.archive(id));
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));

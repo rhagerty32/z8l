@@ -78,7 +78,6 @@ import {
   useShortcutBindings,
 } from "../shortcuts";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
-import { ShortcutHint } from "./ShortcutHint";
 import { SendLaterMenu } from "./SendLaterMenu";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
 import { ComposerSizeMenu } from "./ComposerSizeMenu";
@@ -344,13 +343,21 @@ function placeCaretAtEnd(root: HTMLElement) {
   selection.addRange(range);
 }
 
+export function scheduleHelpFor(state: { dataMode: string; scheduleConfigured: boolean }): string | null {
+  if (state.dataMode !== "real") return "Sign in with Google to schedule a send.";
+  if (!state.scheduleConfigured) {
+    return "Add SCHEDULE_WORKER_URL and SCHEDULE_INGEST_KEY to desktop/.env, then restart.";
+  }
+  return null;
+}
+
 export function Composer({
   placeholder,
   value,
   onChange,
   onSend,
   onScheduleLater,
-  scheduleEnabled = false,
+  scheduleHelp = null,
   onDraftReply,
   isDraftingReply = false,
   draftReplyEnabled = false,
@@ -383,7 +390,7 @@ export function Composer({
   onChange: (value: string) => void;
   onSend: () => void;
   onScheduleLater?: (sendAt: string) => void;
-  scheduleEnabled?: boolean;
+  scheduleHelp?: string | null;
   onDraftReply?: () => void;
   isDraftingReply?: boolean;
   draftReplyEnabled?: boolean;
@@ -1286,6 +1293,10 @@ export function Composer({
                 return;
               }
               }
+              if (eventMatchesShortcut(e, "scheduleSend")) {
+                e.preventDefault();
+                return;
+              }
               if (eventMatchesShortcut(e, "send") || eventMatchesShortcut(e, "sendAlternate")) {
                 e.preventDefault();
                 trySend();
@@ -1307,19 +1318,19 @@ export function Composer({
           </div>
           {showsSend ? (
           <div className="send-controls">
-            <ShortcutHint label="Send" binding={bindings.send}>
-              <button
-                className="send send-primary"
-                type="submit"
-                disabled={isEmptyHtml(value)}
-                aria-label={`Send (${sendShortcut})`}
-              >
-                <Send size={18} strokeWidth={1.75} aria-hidden />
-              </button>
-            </ShortcutHint>
-            {scheduleEnabled && onScheduleLater ? (
+            <button
+              className="send send-primary"
+              type="submit"
+              disabled={isEmptyHtml(value)}
+              aria-label={`Send (${sendShortcut})`}
+              title={`Send (${sendShortcut})`}
+            >
+              <Send size={18} strokeWidth={1.75} aria-hidden />
+            </button>
+            {onScheduleLater ? (
               <SendLaterMenu
                 disabled={isEmptyHtml(value)}
+                unavailable={scheduleHelp}
                 onSchedule={onScheduleLater}
               />
             ) : null}

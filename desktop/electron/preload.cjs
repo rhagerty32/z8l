@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("z8l", {
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
   scheduleMail: (payload) => ipcRenderer.invoke("z8l:schedule-mail", payload),
+  cancelScheduledMail: (payload) => ipcRenderer.invoke("z8l:cancel-scheduled-mail", payload),
   archive: (id) => ipcRenderer.invoke("z8l:archive", id),
   unarchive: (id) => ipcRenderer.invoke("z8l:unarchive", id),
   trash: (id) => ipcRenderer.invoke("z8l:trash", id),

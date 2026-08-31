@@ -230,6 +230,12 @@ export class GmailAPIClient {
     return this.post<GmailDraft>("users/me/drafts", { message });
   }
 
+  deleteDraft(draftId: string): Promise<void> {
+    const id = draftId.trim();
+    if (!id) return Promise.resolve();
+    return this.del(`users/me/drafts/${encodeURIComponent(id)}`);
+  }
+
   private async get<T>(path: string, items?: URLSearchParams): Promise<T> {
     const url = new URL(`https://gmail.googleapis.com/gmail/v1/${path}`);
     if (items) url.search = items.toString();
@@ -241,6 +247,18 @@ export class GmailAPIClient {
     });
     const data = await this.send(request);
     return JSON.parse(data) as T;
+  }
+
+  private async del(path: string): Promise<void> {
+    const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
+    const request = new Request(url, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+        "User-Agent": UA,
+      },
+    });
+    await this.send(request);
   }
 
   private async post<T = void>(path: string, body: unknown): Promise<T> {

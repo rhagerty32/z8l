@@ -23,6 +23,8 @@
   --danger: #ff6b6b;
   --in: #2e2e2e;
   --out: var(--accent-soft);
+  --sched: #e8b84a;
+  --sched-soft: rgba(232, 184, 74, 0.18);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -69,6 +71,8 @@
     --selected: rgba(0, 0, 0, 0.07);
     --unread-bg: rgba(213, 120, 120, 0.1);
     --in: #e6e5e0;
+    --sched: #b8860b;
+    --sched-soft: rgba(200, 150, 40, 0.16);
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
     --background: var(--bg);
     --foreground: var(--text);
@@ -112,6 +116,8 @@
   --selected: rgba(0, 0, 0, 0.07);
   --unread-bg: rgba(213, 120, 120, 0.1);
   --in: #e6e5e0;
+  --sched: #b8860b;
+  --sched-soft: rgba(200, 150, 40, 0.16);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
   --background: var(--bg);
   --foreground: var(--text);
@@ -158,6 +164,8 @@
   --danger: #ff6b6b;
   --in: #2e2e2e;
   --out: var(--accent-soft);
+  --sched: #e8b84a;
+  --sched-soft: rgba(232, 184, 74, 0.18);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
 }
 
@@ -3126,6 +3134,31 @@ a.person-popover-row:hover span {
   text-decoration: underline;
 }
 
+.bubble-row.is-scheduled .bubble {
+  background: var(--sched-soft);
+  border: 1px dashed color-mix(in srgb, var(--sched) 55%, transparent);
+}
+
+.bubble-row.is-out.is-scheduled .bubble {
+  background: var(--sched-soft);
+  border-color: color-mix(in srgb, var(--sched) 55%, transparent);
+}
+
+.bubble-scheduled-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--sched);
+  font-size: 11px;
+}
+
+.conv-time.is-scheduled {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--sched);
+}
+
 .bubble-meta {
   display: flex;
   gap: 8px;
@@ -4397,7 +4430,7 @@ a.person-popover-row:hover span {
 }
 
 .send-later-menu {
-  width: min(18rem, calc(100vw - 24px));
+  width: min(22rem, calc(100vw - 24px));
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -4421,13 +4454,69 @@ a.person-popover-row:hover span {
   color: var(--text-2);
 }
 
-.send-later-field input {
+.send-later-field input,
+.send-later-field select {
   font: inherit;
   color: var(--text-1);
-  background: var(--surface-2);
+  background: var(--surface-2, var(--bg));
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 8px 10px;
+}
+
+.send-later-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.send-later-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.send-later-menu .send-later-preset {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+}
+
+.send-later-preset-when {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.send-later-menu .send-later-preset-remove {
+  width: 28px;
+  flex: none;
+  justify-content: center;
+  padding: 7px 0;
+  color: var(--text-3);
+}
+
+.send-later-menu .send-later-add {
+  width: 100%;
+  justify-content: center;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.send-later-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.send-later-add-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 .send-later-hint {
@@ -4446,6 +4535,18 @@ a.person-popover-row:hover span {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.send-later-actions button {
+  width: auto;
+  flex: 1;
+  justify-content: center;
+  text-align: center;
+}
+
+.send-later-actions .primary-chip {
+  background: var(--hover);
+  color: var(--text);
 }
 
 .send:not(:disabled):hover {

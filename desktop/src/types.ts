@@ -72,6 +72,11 @@ export type Message = {
   htmlBody?: string;
   /** Original MIME HTML (tables, styles, images) for View Raw. */
   rawHtmlBody?: string;
+  /** Gmail DRAFT — not sent yet (scheduled send or leftover compose). */
+  isDraft?: boolean;
+  /** ISO time the message is queued to send. */
+  scheduledAt?: string;
+  scheduleId?: string;
 };
 
 export type Conversation = {
@@ -95,6 +100,7 @@ export type Nav =
   | { kind: "unread" }
   | { kind: "waiting" }
   | { kind: "snoozed" }
+  | { kind: "scheduled" }
   | { kind: "tab"; tab: InboxTab }
   | { kind: "z8l"; bucket: Z8lBucket }
   | { kind: "mailbox"; mailbox: Mailbox }

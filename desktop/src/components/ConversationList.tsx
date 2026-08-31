@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { toggleInspector, useAppPrefs } from "../appPrefs";
-import { accountPerson, conversationTitle, personForEmail, relativeListTime, snippet } from "../format";
+import {
+  accountPerson,
+  conversationTitle,
+  messageTime,
+  personForEmail,
+  relativeListTime,
+  snippet,
+} from "../format";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { resolveNav, z8lBucketLabel } from "../inboxSort";
@@ -231,7 +238,30 @@ function ConversationRow({
           <span className="conv-title">{title}</span>
         )}
         <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} />
-        <span className="conv-time">{relativeListTime(conversation.lastMessageAt)}</span>
+        <span
+          className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
+          title={
+            last?.scheduledAt
+              ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
+              : last?.isDraft
+                ? "Scheduled · not sent yet"
+                : undefined
+          }
+        >
+          {last?.scheduledAt ? (
+            <>
+              <Icon name="snooze" size={11} />
+              {messageTime(last.scheduledAt)}
+            </>
+          ) : last?.isDraft ? (
+            <>
+              <Icon name="snooze" size={11} />
+              Scheduled
+            </>
+          ) : (
+            relativeListTime(conversation.lastMessageAt)
+          )}
+        </span>
         <span className="conv-dir" title={outgoing ? "You sent the last reply" : "Waiting for a response"}>
           {outgoing ? "↗" : "↙"}
         </span>
@@ -403,6 +433,7 @@ function listTitle(state: AppState, mode: InboxSortMode): string {
   if (nav.kind === "unread") return "Unread";
   if (nav.kind === "waiting") return "Waiting";
   if (nav.kind === "snoozed") return "Snoozed";
+  if (nav.kind === "scheduled") return "Scheduled";
   if (nav.kind === "z8l") return z8lBucketLabel(nav.bucket);
   if (nav.kind === "tab") return nav.tab[0].toUpperCase() + nav.tab.slice(1);
   if (nav.kind === "label") {
@@ -440,6 +471,7 @@ function emptyCopy(state: AppState, mode: InboxSortMode): string {
   if (nav.kind === "unread") return "Nothing unread.";
   if (nav.kind === "waiting") return "Nobody you’re waiting on.";
   if (nav.kind === "snoozed") return "Nothing snoozed.";
+  if (nav.kind === "scheduled") return "Nothing scheduled to send.";
   if (nav.kind === "z8l") {
     if (nav.bucket === "imbox") return "No conversations in Inbox.";
     if (nav.bucket === "feed") return "Feed is empty.";

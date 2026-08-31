@@ -64,6 +64,9 @@ export type Message = {
   isPartial?: boolean;
   htmlBody?: string;
   rawHtmlBody?: string;
+  isDraft?: boolean;
+  scheduledAt?: string;
+  scheduleId?: string;
 };
 
 export type Conversation = {
@@ -201,6 +204,7 @@ export type ScheduleMailPayload = SendMailPayload & {
 export type ScheduleMailResult = {
   scheduleId: string;
   sendAt: string;
+  draftId?: string;
 };
 
 export type GoogleSession = {

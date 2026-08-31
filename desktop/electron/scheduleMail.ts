@@ -69,3 +69,35 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
     clearTimeout(timer);
   }
 }
+
+export async function deleteScheduleIngest(scheduleId: string): Promise<ScheduleIngestResult> {
+  const base = scheduleConfig.workerURL();
+  const key = scheduleConfig.ingestKey();
+  if (!base || !key) {
+    return { ok: false, error: "Scheduled send is not configured." };
+  }
+  const id = scheduleId.trim();
+  if (!id) return { ok: false, error: "Missing schedule id." };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetch(`${base}/schedule/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${key}` },
+      signal: controller.signal,
+      redirect: "error",
+    });
+    if (!response.ok && response.status !== 404) {
+      return { ok: false, status: response.status, error: `Scheduler returned ${response.status}.` };
+    }
+    return { ok: true, id, status: response.status };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      return { ok: false, error: "Scheduler did not respond in time." };
+    }
+    return { ok: false, error: "Could not reach the schedule worker." };
+  } finally {
+    clearTimeout(timer);
+  }
+}

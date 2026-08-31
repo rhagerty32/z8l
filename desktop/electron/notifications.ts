@@ -1,4 +1,5 @@
 import { app, BrowserWindow, Notification, nativeImage, type NativeImage } from "electron";
+import { broadcastToWindows } from "./ipcSend.js";
 
 export type DesktopNotificationPayload = {
   title: string;
@@ -43,9 +44,7 @@ export function deliverConversationOpen(conversationID: string) {
   if (!win) return false;
   focusMainWindow();
   const send = () => {
-    for (const next of BrowserWindow.getAllWindows()) {
-      next.webContents.send("z8l:open-conversation", conversationID);
-    }
+    broadcastToWindows("z8l:open-conversation", conversationID);
   };
   if (win.webContents.isLoadingMainFrame()) {
     win.webContents.once("did-finish-load", send);

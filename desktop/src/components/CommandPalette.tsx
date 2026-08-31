@@ -316,6 +316,14 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       pinned: false,
       run: () => actions().selectNav({ kind: "snoozed" }),
     },
+    {
+      id: "nav-scheduled",
+      title: "Scheduled",
+      subtitle: "Messages waiting to send",
+      icon: <Icon name="schedule" size={15} />,
+      pinned: false,
+      run: () => actions().selectNav({ kind: "scheduled" }),
+    },
     ...state.gmailLabels.map((label) => ({
       id: `label-${label.id}`,
       title: label.name,

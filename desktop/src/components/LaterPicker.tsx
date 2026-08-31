@@ -1,0 +1,330 @@
+import { Clock } from "lucide-react";
+import {
+  forwardRef,
+  useImperativeHandle,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { Icon } from "../icons";
+import {
+  addSchedulePreset,
+  listCustomSchedulePresets,
+  listSchedulePresets,
+  removeSchedulePreset,
+  resolveSchedulePreset,
+  subscribeSchedulePresets,
+  suggestedPresetLabel,
+  type CustomSchedulePreset,
+  type RelativeUnit,
+  type SchedulePreset,
+} from "../schedulePresets";
+import { formatSnoozeWhen, toDatetimeLocalValue } from "../snooze";
+
+function defaultLocalDatetime(): string {
+  const date = new Date();
+  date.setMinutes(date.getMinutes() + 15, 0, 0);
+  return toDatetimeLocalValue(date);
+}
+
+function localInputToIso(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const ms = new Date(trimmed).getTime();
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
+function formatScheduledLocal(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+function parseTimeInput(value: string): { hour: number; minute: number } {
+  const [hour = "9", minute = "0"] = value.split(":");
+  return { hour: Number(hour) || 0, minute: Number(minute) || 0 };
+}
+
+function timeInputValue(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+const emptyDraft = {
+  kind: "timeOfDay" as CustomSchedulePreset["kind"],
+  label: "",
+  hour: 9,
+  minute: 0,
+  days: 2,
+  amount: 2,
+  unit: "hours" as RelativeUnit,
+};
+
+export type LaterPickerHandle = {
+  submitCustom: () => void;
+  handleEscape: () => boolean;
+};
+
+export const LaterPicker = forwardRef<
+  LaterPickerHandle,
+  {
+    heading: string;
+    confirmLabel: string;
+    confirmTitle?: string;
+    aroundLabel: string;
+    currentNote?: string | null;
+    extra?: ReactNode;
+    unavailable?: string | null;
+    disabled?: boolean;
+    onConfirm: (iso: string) => void;
+    onCancel: () => void;
+  }
+>(function LaterPicker(
+  {
+    heading,
+    confirmLabel,
+    confirmTitle,
+    aroundLabel,
+    currentNote,
+    extra,
+    unavailable,
+    disabled,
+    onConfirm,
+    onCancel,
+  },
+  ref,
+) {
+  const [when, setWhen] = useState(defaultLocalDatetime);
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState(emptyDraft);
+  const customPresets = useSyncExternalStore(
+    subscribeSchedulePresets,
+    listCustomSchedulePresets,
+    listCustomSchedulePresets,
+  );
+  const presets = listSchedulePresets();
+  const whenRef = useRef(when);
+  whenRef.current = when;
+  const unavailableRef = useRef(unavailable);
+  unavailableRef.current = unavailable;
+  const addingRef = useRef(adding);
+  addingRef.current = adding;
+
+  const confirmIso = (iso: string) => {
+    if (unavailableRef.current) {
+      setError(unavailableRef.current);
+      return false;
+    }
+    if (Date.parse(iso) <= Date.now()) {
+      setError("Choose a time in the future.");
+      return false;
+    }
+    setError(null);
+    onConfirm(iso);
+    return true;
+  };
+
+  const submitCustom = () => {
+    const iso = localInputToIso(whenRef.current);
+    if (!iso) {
+      setError("Choose a date and time.");
+      return;
+    }
+    confirmIso(iso);
+  };
+
+  useImperativeHandle(ref, () => ({
+    submitCustom,
+    handleEscape: () => {
+      if (!addingRef.current) return false;
+      setAdding(false);
+      return true;
+    },
+  }));
+
+  const pickPreset = (preset: SchedulePreset) => {
+    confirmIso(resolveSchedulePreset(preset).toISOString());
+  };
+
+  const savePreset = () => {
+    const base =
+      draft.kind === "timeOfDay"
+        ? { kind: "timeOfDay" as const, hour: draft.hour, minute: draft.minute }
+        : draft.kind === "inDays"
+          ? { kind: "inDays" as const, days: Math.max(1, Math.round(draft.days)), hour: draft.hour, minute: draft.minute }
+          : { kind: "relative" as const, amount: Math.max(1, Math.round(draft.amount)), unit: draft.unit };
+    const label = draft.label.trim() || suggestedPresetLabel(base);
+    addSchedulePreset({ ...base, label });
+    setDraft(emptyDraft);
+    setAdding(false);
+  };
+
+  return (
+    <>
+      <div className="send-later-heading">
+        <Clock size={14} strokeWidth={1.75} aria-hidden />
+        <span>{heading}</span>
+      </div>
+      {currentNote ? <p className="send-later-hint">{currentNote}</p> : null}
+      {extra}
+      <div className="send-later-presets">
+        {presets.map((preset) => {
+          const whenDate = resolveSchedulePreset(preset);
+          const custom = customPresets.some((item) => item.id === preset.id);
+          return (
+            <div key={preset.id} className="send-later-preset-row">
+              <button
+                type="button"
+                className="send-later-preset"
+                disabled={disabled || Boolean(unavailable)}
+                onClick={() => pickPreset(preset)}
+              >
+                <span>{preset.label}</span>
+                <span className="send-later-preset-when">{formatSnoozeWhen(whenDate)}</span>
+              </button>
+              {custom ? (
+                <button
+                  type="button"
+                  className="send-later-preset-remove"
+                  aria-label={`Remove ${preset.label}`}
+                  onClick={() => removeSchedulePreset(preset.id)}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      {adding ? (
+        <form
+          className="send-later-add-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            savePreset();
+          }}
+        >
+          <label className="send-later-field">
+            <span>Kind</span>
+            <select
+              value={draft.kind}
+              onChange={(event) =>
+                setDraft((prev) => ({ ...prev, kind: event.target.value as CustomSchedulePreset["kind"] }))
+              }
+            >
+              <option value="timeOfDay">Time of day</option>
+              <option value="inDays">In a number of days</option>
+              <option value="relative">From now</option>
+            </select>
+          </label>
+          {draft.kind === "relative" ? (
+            <div className="send-later-add-split">
+              <label className="send-later-field">
+                <span>Amount</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={draft.amount}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, amount: Number(event.target.value) || 1 }))}
+                />
+              </label>
+              <label className="send-later-field">
+                <span>Unit</span>
+                <select
+                  value={draft.unit}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, unit: event.target.value as RelativeUnit }))}
+                >
+                  <option value="minutes">Minutes</option>
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </label>
+            </div>
+          ) : null}
+          {draft.kind === "inDays" ? (
+            <label className="send-later-field">
+              <span>Days from now</span>
+              <input
+                type="number"
+                min={1}
+                value={draft.days}
+                onChange={(event) => setDraft((prev) => ({ ...prev, days: Number(event.target.value) || 1 }))}
+              />
+            </label>
+          ) : null}
+          {draft.kind !== "relative" ? (
+            <label className="send-later-field">
+              <span>Time</span>
+              <input
+                type="time"
+                value={timeInputValue(draft.hour, draft.minute)}
+                onChange={(event) => setDraft((prev) => ({ ...prev, ...parseTimeInput(event.target.value) }))}
+              />
+            </label>
+          ) : null}
+          <label className="send-later-field">
+            <span>Name</span>
+            <input
+              type="text"
+              value={draft.label}
+              placeholder={suggestedPresetLabel(draft)}
+              onChange={(event) => setDraft((prev) => ({ ...prev, label: event.target.value }))}
+            />
+          </label>
+          <div className="send-later-actions">
+            <button type="button" className="ghost-chip" onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="primary-chip">
+              Save preset
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="send-later-add" onClick={() => setAdding(true)}>
+          Add preset
+        </button>
+      )}
+      <label className="send-later-field">
+        <span>Date and time</span>
+        <input
+          type="datetime-local"
+          value={when}
+          min={defaultLocalDatetime()}
+          onChange={(event) => {
+            setWhen(event.target.value);
+            setError(null);
+          }}
+        />
+      </label>
+      {unavailable ? <p className="send-later-hint">{unavailable}</p> : null}
+      {when && !unavailable ? (
+        <p className="send-later-hint">
+          {aroundLabel} {formatScheduledLocal(localInputToIso(when) ?? when)}
+        </p>
+      ) : null}
+      {error ? <p className="send-later-error">{error}</p> : null}
+      <div className="send-later-actions">
+        <button type="button" className="ghost-chip" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="primary-chip"
+          disabled={disabled || Boolean(unavailable)}
+          title={confirmTitle}
+          onClick={submitCustom}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </>
+  );
+});

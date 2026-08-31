@@ -13,6 +13,7 @@ export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
 export type ShortcutId =
   | "send"
   | "sendAlternate"
+  | "scheduleSend"
   | "newLine"
   | "attachFile"
   | "newMessage"
@@ -75,7 +76,14 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "sendAlternate",
     section: "composer",
     label: "Send (alternate)",
-    description: "A second send shortcut, typically ⌘Return.",
+    description: "A second send shortcut, typically ⌘⇧Return.",
+    default: { key: "enter", meta: true, shift: true },
+  },
+  {
+    id: "scheduleSend",
+    section: "composer",
+    label: "Schedule send",
+    description: "Open Send later to pick a time.",
     default: { key: "enter", meta: true },
   },
   {
@@ -339,6 +347,10 @@ function loadBindings(): Record<ShortcutId, ShortcutBinding> {
     for (const def of SHORTCUTS) {
       const stored = parsed[def.id];
       if (stored && typeof stored.key === "string") next[def.id] = { ...stored };
+    }
+    if (!parsed.scheduleSend && parsed.sendAlternate && bindingsEqual(parsed.sendAlternate, { key: "enter", meta: true })) {
+      next.sendAlternate = { ...defaults.sendAlternate };
+      next.scheduleSend = { key: "enter", meta: true };
     }
     return next;
   } catch {

@@ -1,5 +1,5 @@
-import { BrowserWindow } from "electron";
 import { googleConfig, scheduleConfig } from "./config.js";
+import { broadcastToWindows } from "./ipcSend.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { decodeBase64Url } from "./pkce.js";
@@ -28,7 +28,7 @@ import {
   type Prefs,
 } from "./mailStore.js";
 import { cancelGoogleSignIn, signInWithGoogle, validAccessToken } from "./oauth.js";
-import { postScheduleIngest } from "./scheduleMail.js";
+import { deleteScheduleIngest, postScheduleIngest } from "./scheduleMail.js";
 import { ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
 import type {
@@ -344,7 +344,23 @@ class SyncWorker {
     }
 
     console.log(`[z8l] scheduled draft ${draftId} for ${ingest.sendAt ?? payload.sendAt}`);
-    return { scheduleId: ingest.id ?? draftId, sendAt: ingest.sendAt ?? payload.sendAt };
+    return { scheduleId: ingest.id ?? draftId, sendAt: ingest.sendAt ?? payload.sendAt, draftId };
+  }
+
+  async cancelScheduledMail(payload: { scheduleId: string; draftId?: string }): Promise<void> {
+    const scheduleId = payload.scheduleId.trim();
+    if (scheduleId) {
+      const result = await deleteScheduleIngest(scheduleId);
+      if (!result.ok) throw new Error(result.error || "Could not cancel the scheduled send.");
+    }
+    const draftId = payload.draftId?.trim();
+    if (!draftId) return;
+    try {
+      await this.withSendClient((client) => client.deleteDraft(draftId));
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) return;
+      throw error;
+    }
   }
 
   async hydrateThread(conversationID: string): Promise<void> {
@@ -859,16 +875,12 @@ class SyncWorker {
   private push(focusConversationID?: string): void {
     const payload = this.bootstrap();
     if (focusConversationID) payload.focusConversationID = focusConversationID;
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send("z8l:snapshot", payload);
-    }
+    broadcastToWindows("z8l:snapshot", payload);
   }
 
   private pushProgress(): void {
     const payload: SyncProgress = { fraction: this.syncFraction, label: this.syncLabel };
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send("z8l:sync-progress", payload);
-    }
+    broadcastToWindows("z8l:sync-progress", payload);
   }
 }
 

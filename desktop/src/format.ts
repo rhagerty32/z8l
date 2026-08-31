@@ -67,6 +67,17 @@ export function messageTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
+export function scheduledSendLabel(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "Scheduled";
+  const now = new Date();
+  if (sameDay(date, now)) return `Sends ${messageTime(iso)}`;
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  if (sameDay(date, tomorrow)) return `Sends tomorrow ${messageTime(iso)}`;
+  return `Sends ${date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+}
+
 export function relativeListTime(iso: string): string {
   const date = new Date(iso);
   const now = new Date();

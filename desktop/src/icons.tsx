@@ -31,6 +31,7 @@ export function Icon({
     | "chevronRight"
     | "mailOpen"
     | "snooze"
+    | "schedule"
     | "noReply";
   size?: number;
 }) {
@@ -242,6 +243,15 @@ export function Icon({
         <svg {...props}>
           <circle cx="12" cy="12" r="8" />
           <path d="M12 8v4l3 2" />
+        </svg>
+      );
+    case "schedule":
+      return (
+        <svg {...props}>
+          <path d="M7 4v3" />
+          <path d="M17 4v3" />
+          <path d="M5 8h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+          <path d="M4 12h16" />
         </svg>
       );
     case "noReply":

@@ -8,5 +8,5 @@ binding = "SCHEDULED_MAIL"
 id = "00000000000000000000000000000000"
 
 [triggers]
-# One of five free cron triggers on Workers free tier (~1,440 runs/day, UTC).
-crons = ["* * * * *"]
+# One of five free cron triggers on Workers free tier (~720 runs/day, UTC).
+crons = ["*/2 * * * *"]

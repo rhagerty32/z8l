@@ -9,12 +9,11 @@ import {
   Quote,
   Send,
   Sparkles,
-  Strikethrough,
   Tag,
-  Underline,
   User,
   Users,
 } from "lucide-react";
+import { ComposerAttachmentChip } from "./AttachmentViews";
 import { ComposerColorMenus } from "./ComposerColorMenus";
 import { ReplyModeMenu } from "./ReplyModeMenu";
 import { presetPaint, type ComposeColorPresetId } from "../composeColors";
@@ -812,12 +811,11 @@ export function Composer({
   };
 
   const hasFormatButtons =
+    Boolean(onPendingAttachmentsChange) ||
     Boolean(onDraftReply) ||
     showHubSpot ||
     editorSettings.showBold ||
-    editorSettings.showUnderline ||
     editorSettings.showItalic ||
-    editorSettings.showStrikethrough ||
     editorSettings.showSize;
 
   const addFiles = async (fileList: FileList | null) => {
@@ -920,18 +918,13 @@ export function Composer({
             </span>
           ))}
           {pendingAttachments.map((file) => (
-            <span key={file.id} className="slash-chip">
-              {file.filename}
-              <button
-                type="button"
-                aria-label={`Remove ${file.filename}`}
-                onClick={() =>
-                  onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
-                }
-              >
-                ×
-              </button>
-            </span>
+            <ComposerAttachmentChip
+              key={file.id}
+              file={file}
+              onRemove={() =>
+                onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
+              }
+            />
           ))}
         </div>
       ) : null}
@@ -939,107 +932,96 @@ export function Composer({
         {hasFormatButtons ? (
           <div className="composer-toolbar-frame">
             <div className="composer-toolbar">
-              <div className="composer-toolbar-buttons">
-                {showHubSpot ? (
-                  <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
+              <div className="composer-toolbar-groups">
+                <div className="composer-toolbar-group">
+                  {onPendingAttachmentsChange ? (
+                    <button
+                      className="composer-tool"
+                      type="button"
+                      title={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
+                      onClick={() => attachInputRef.current?.click()}
+                    >
+                      <Paperclip size={15} strokeWidth={1.75} aria-hidden />
+                    </button>
+                  ) : null}
+                  {onDraftReply ? (
+                    <button
+                      className="composer-tool"
+                      type="button"
+                      title={draftReplyHelp}
+                      disabled={isDraftingReply || !draftReplyEnabled}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={onDraftReply}
+                    >
+                      <Sparkles size={15} strokeWidth={1.75} aria-hidden />
+                    </button>
+                  ) : null}
+                  {showHubSpot ? (
+                    <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
+                  ) : null}
+                </div>
+                {editorSettings.showBold || editorSettings.showItalic ? (
+                  <>
+                    <span className="composer-toolbar-sep" aria-hidden />
+                    <div className="composer-toolbar-group">
+                      {editorSettings.showBold ? (
+                        <button
+                          className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
+                          type="button"
+                          title="Bold"
+                          aria-pressed={formatState.bold}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            captureSelection();
+                          }}
+                          onClick={() => runFormat("bold")}
+                        >
+                          <Bold size={15} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      ) : null}
+                      {editorSettings.showItalic ? (
+                        <button
+                          className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
+                          type="button"
+                          title="Italic"
+                          aria-pressed={formatState.italic}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            captureSelection();
+                          }}
+                          onClick={() => runFormat("italic")}
+                        >
+                          <Italic size={15} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
                 ) : null}
-                {onDraftReply ? (
-                  <button
-                    className="composer-tool"
-                    type="button"
-                    title={draftReplyHelp}
-                    disabled={isDraftingReply || !draftReplyEnabled}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={onDraftReply}
-                  >
-                    <Sparkles size={15} strokeWidth={1.75} aria-hidden />
-                  </button>
+                {editorSettings.showSize ? (
+                  <>
+                    <span className="composer-toolbar-sep" aria-hidden />
+                    <div className="composer-toolbar-group">
+                      <ComposerSizeMenu
+                        value={formatState.block}
+                        onChange={applyHeading}
+                        onMouseDown={captureSelection}
+                      />
+                    </div>
+                  </>
                 ) : null}
-                {onPendingAttachmentsChange ? (
-                  <button
-                    className="composer-tool"
-                    type="button"
-                    title={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
-                    onClick={() => attachInputRef.current?.click()}
-                  >
-                    <Paperclip size={15} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-                {editorSettings.showBold ? (
-                  <button
-                    className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
-                    type="button"
-                    title="Bold"
-                    aria-pressed={formatState.bold}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      captureSelection();
-                    }}
-                    onClick={() => runFormat("bold")}
-                  >
-                    <Bold size={15} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-                {editorSettings.showItalic ? (
-                  <button
-                    className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
-                    type="button"
-                    title="Italic"
-                    aria-pressed={formatState.italic}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      captureSelection();
-                    }}
-                    onClick={() => runFormat("italic")}
-                  >
-                    <Italic size={15} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-                {editorSettings.showUnderline ? (
-                  <button
-                    className={formatState.underline ? "composer-tool is-active" : "composer-tool"}
-                    type="button"
-                    title="Underline"
-                    aria-pressed={formatState.underline}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      captureSelection();
-                    }}
-                    onClick={() => runFormat("underline")}
-                  >
-                    <Underline size={15} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-                {editorSettings.showStrikethrough ? (
-                  <button
-                    className={formatState.strikethrough ? "composer-tool is-active" : "composer-tool"}
-                    type="button"
-                    title="Strikethrough"
-                    aria-pressed={formatState.strikethrough}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      captureSelection();
-                    }}
-                    onClick={() => runFormat("strikeThrough")}
-                  >
-                    <Strikethrough size={15} strokeWidth={1.75} aria-hidden />
-                  </button>
-                ) : null}
-                    {editorSettings.showSize ? (
-                  <ComposerSizeMenu
-                    value={formatState.block}
-                    onChange={applyHeading}
-                    onMouseDown={captureSelection}
-                  />
-                ) : null}
-                <ComposerColorMenus
-                  color={formatState.color}
-                  background={formatState.background}
-                  onForeground={setForeground}
-                  onBackground={setBackground}
-                  onPreset={applyColorPreset}
-                  onMouseDown={captureSelection}
-                />
+                <>
+                  <span className="composer-toolbar-sep" aria-hidden />
+                  <div className="composer-toolbar-group">
+                    <ComposerColorMenus
+                      color={formatState.color}
+                      background={formatState.background}
+                      onForeground={setForeground}
+                      onBackground={setBackground}
+                      onPreset={applyColorPreset}
+                      onMouseDown={captureSelection}
+                    />
+                  </div>
+                </>
               </div>
             </div>
           </div>

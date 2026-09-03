@@ -1,5 +1,5 @@
 import { Baseline, CircleSlash, Highlighter, Palette } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   COMPOSE_COLOR_PRESETS,
@@ -8,120 +8,6 @@ import {
   type ComposeColorPresetId,
 } from "../composeColors";
 import { placeComposerPopover } from "./ComposerSizeMenu";
-
-function ComposerPopover({
-  open,
-  onOpenChange,
-  label,
-  active,
-  icon,
-  onMouseDown,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  label: string;
-  active: boolean;
-  icon: ReactNode;
-  onMouseDown?: () => void;
-  children: ReactNode;
-}) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: 0, top: 0, width: 160, placed: false });
-
-  const updatePosition = () => {
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) return;
-    const rect = trigger.getBoundingClientRect();
-    const next = placeComposerPopover(rect, popover.offsetWidth, popover.offsetHeight);
-    setPosition((prev) =>
-      prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.placed
-        ? prev
-        : { ...next, placed: true },
-    );
-  };
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPosition((prev) => (prev.placed ? { ...prev, placed: false } : prev));
-      return;
-    }
-    updatePosition();
-    const popover = popoverRef.current;
-    const ro = new ResizeObserver(updatePosition);
-    if (popover) ro.observe(popover);
-    const raf = window.requestAnimationFrame(updatePosition);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      ro.disconnect();
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      onOpenChange(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onOpenChange(false);
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-    };
-  }, [open, onOpenChange]);
-
-  return (
-    <div className={open ? "composer-color-menu is-open" : "composer-color-menu"} ref={rootRef}>
-      <button
-        ref={triggerRef}
-        className={active || open ? "composer-tool is-active" : "composer-tool"}
-        type="button"
-        title={label}
-        aria-label={label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onMouseDown={(e) => {
-          e.preventDefault();
-          onMouseDown?.();
-        }}
-        onClick={() => onOpenChange(!open)}
-      >
-        {icon}
-      </button>
-      {open
-        ? createPortal(
-            <div
-              ref={popoverRef}
-              className="composer-color-popover"
-              role="dialog"
-              aria-label={label}
-              style={{
-                position: "fixed",
-                top: position.top,
-                left: position.left,
-                visibility: position.placed ? "visible" : "hidden",
-              }}
-            >
-              {children}
-            </div>,
-            document.body,
-          )
-        : null}
-    </div>
-  );
-}
 
 function SwatchRow({
   colors,
@@ -173,69 +59,143 @@ export function ComposerColorMenus({
   onPreset: (id: ComposeColorPresetId) => void;
   onMouseDown?: () => void;
 }) {
-  const [open, setOpen] = useState<"color" | "fill" | "preset" | null>(null);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState({ left: 0, top: 0, placed: false });
+  const active = Boolean(color || background);
+
+  const updatePosition = () => {
+    const trigger = triggerRef.current;
+    const popover = popoverRef.current;
+    if (!trigger || !popover) return;
+    const rect = trigger.getBoundingClientRect();
+    const next = placeComposerPopover(rect, popover.offsetWidth, popover.offsetHeight);
+    setPosition((prev) =>
+      prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true },
+    );
+  };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPosition((prev) => (prev.placed ? { ...prev, placed: false } : prev));
+      return;
+    }
+    updatePosition();
+    const popover = popoverRef.current;
+    const ro = new ResizeObserver(updatePosition);
+    if (popover) ro.observe(popover);
+    const raf = window.requestAnimationFrame(updatePosition);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open]);
 
   return (
-    <>
-      <ComposerPopover
-        open={open === "color"}
-        onOpenChange={(next) => setOpen(next ? "color" : null)}
-        label="Text color"
-        active={Boolean(color)}
-        icon={<Baseline size={15} strokeWidth={1.75} aria-hidden />}
-        onMouseDown={onMouseDown}
+    <div className={open ? "composer-color-menu is-open" : "composer-color-menu"} ref={rootRef}>
+      <button
+        ref={triggerRef}
+        className={active || open ? "composer-tool is-active" : "composer-tool"}
+        type="button"
+        title="Text color"
+        aria-label="Text color"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          onMouseDown?.();
+        }}
+        onClick={() => setOpen(!open)}
       >
-        <SwatchRow
-          colors={TEXT_SWATCHES}
-          value={color}
-          onPick={(hex) => {
-            onForeground(hex);
-            setOpen(null);
-          }}
-        />
-      </ComposerPopover>
-      <ComposerPopover
-        open={open === "fill"}
-        onOpenChange={(next) => setOpen(next ? "fill" : null)}
-        label="Highlight"
-        active={Boolean(background)}
-        icon={<Highlighter size={15} strokeWidth={1.75} aria-hidden />}
-        onMouseDown={onMouseDown}
-      >
-        <SwatchRow
-          colors={FILL_SWATCHES}
-          value={background}
-          onPick={(hex) => {
-            onBackground(hex);
-            setOpen(null);
-          }}
-        />
-      </ComposerPopover>
-      <ComposerPopover
-        open={open === "preset"}
-        onOpenChange={(next) => setOpen(next ? "preset" : null)}
-        label="Presets"
-        active={false}
-        icon={<Palette size={15} strokeWidth={1.75} aria-hidden />}
-        onMouseDown={onMouseDown}
-      >
-        <div className="composer-preset-list">
-          {COMPOSE_COLOR_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              className="composer-size-option"
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                onPreset(preset.id);
-                setOpen(null);
+        <Palette size={15} strokeWidth={1.75} aria-hidden />
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              className="composer-color-popover composer-color-popover-combined"
+              role="dialog"
+              aria-label="Text color"
+              style={{
+                position: "fixed",
+                top: position.top,
+                left: position.left,
+                visibility: position.placed ? "visible" : "hidden",
               }}
             >
-              {preset.title}
-            </button>
-          ))}
-        </div>
-      </ComposerPopover>
-    </>
+              <div className="composer-color-section">
+                <span className="composer-color-section-label">
+                  <Baseline size={12} strokeWidth={2} aria-hidden />
+                  Text
+                </span>
+                <SwatchRow
+                  colors={TEXT_SWATCHES}
+                  value={color}
+                  onPick={(hex) => {
+                    onForeground(hex);
+                  }}
+                />
+              </div>
+              <div className="composer-color-section">
+                <span className="composer-color-section-label">
+                  <Highlighter size={12} strokeWidth={2} aria-hidden />
+                  Highlight
+                </span>
+                <SwatchRow
+                  colors={FILL_SWATCHES}
+                  value={background}
+                  onPick={(hex) => {
+                    onBackground(hex);
+                  }}
+                />
+              </div>
+              <div className="composer-color-section composer-color-section-presets">
+                <span className="composer-color-section-label">Presets</span>
+                <div className="composer-preset-list">
+                  {COMPOSE_COLOR_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      className="composer-size-option"
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        onPreset(preset.id);
+                        setOpen(false);
+                      }}
+                    >
+                      {preset.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
   );
 }

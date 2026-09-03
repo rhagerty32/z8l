@@ -1,6 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Building2, Globe, Mail, MapPin, Phone } from "lucide-react";
+import {
+  addMutedSender,
+  isSenderMuted,
+  removeMutedSender,
+  useAppPrefs,
+} from "../appPrefs";
+import { normalizeEmail } from "../teamAlignment";
 import { hasSignatureDetails } from "../personProfile";
 import type { Person } from "../types";
 import { AttachmentView, type ThreadFile } from "./AttachmentViews";
@@ -32,6 +39,9 @@ export function PersonProfilePopover({
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: 0, top: 0 });
   const [placed, setPlaced] = useState(false);
+  const prefs = useAppPrefs();
+  const exactMuted = prefs.mutedSenders.includes(normalizeEmail(person.email));
+  const senderMuted = isSenderMuted(person.email);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -70,6 +80,12 @@ export function PersonProfilePopover({
   }
   if (person.address) rows.push({ icon: <MapPin size={13} strokeWidth={1.75} />, text: person.address });
 
+  const toggleMute = () => {
+    const key = normalizeEmail(person.email);
+    if (exactMuted) removeMutedSender(key);
+    else addMutedSender(person.email);
+  };
+
   return createPortal(
     <div
       ref={ref}
@@ -101,6 +117,19 @@ export function PersonProfilePopover({
         )}
         {!hasSignatureDetails(person) ? <p className="person-popover-empty">No signature details yet</p> : null}
       </div>
+      {!isSelf ? (
+        <div className="person-popover-actions">
+          <button
+            className="inspector-text-btn"
+            type="button"
+            disabled={senderMuted && !exactMuted}
+            title={senderMuted && !exactMuted ? "Muted by a domain rule in Settings" : undefined}
+            onClick={toggleMute}
+          >
+            {exactMuted ? "Unmute sender" : "Mute sender"}
+          </button>
+        </div>
+      ) : null}
       {files.length > 0 ? (
         <div className="person-popover-files">
           <strong>Files</strong>

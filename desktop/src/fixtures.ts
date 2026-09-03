@@ -105,10 +105,32 @@ function at(daysAgo: number, hour: number, minute: number): string {
 }
 
 /** Solid sample stills — local preview only, not Gmail bytes. */
-const lodgePhoto =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAAsUlEQVR42u3RAQkAAAgEsc9pJuMY0Boig0twS/XocbEAsAALsAALsAALMGABFmABFmABFmDAAizAAizAAizAAgxYgAVYgAVYgAUYsAALsAALsAALMGABFmABFmABFmABBizAAizAAizAAgxYgAVYgAVYgAUYsAuABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAQuwAOteC4N+Ht04G0arAAAAAElFTkSuQmCC";
-const cafePhoto =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAAsUlEQVR42u3RAQkAAAgEsc9pMIOZyBoig0twy3TpcbEAsAALsAALsAALMGABFmABFmABFmDAAizAAizAAizAAgxYgAVYgAVYgAUYsAALsAALsAALMGABFmABFmABFmABBizAAizAAizAAgxYgAVYgAVYgAUYsAuABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAQuwAOteC9gm42TTs6Q1AAAAAElFTkSuQmCC";
+function previewImageDataUrl(kind: "lodge" | "cafe"): string {
+  const lodgeSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100">
+  <rect width="160" height="100" fill="#111111"/>
+  <path d="M0 72 L48 38 L88 58 L128 28 L160 48 L160 100 L0 100 Z" fill="#1a1a1a"/>
+  <path d="M52 44 L80 20 L108 44 L108 76 L52 76 Z" fill="#222018" stroke="#d57878" stroke-width="1.2"/>
+  <rect x="64" y="50" width="12" height="10" fill="#d57878" opacity="0.75"/>
+  <rect x="84" y="50" width="12" height="10" fill="#d57878" opacity="0.45"/>
+  <path d="M68 44 L80 32 L92 44" fill="none" stroke="#d57878" stroke-width="1.2"/>
+</svg>`;
+  const cafeSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100" viewBox="0 0 160 100">
+  <rect width="160" height="100" fill="#111111"/>
+  <rect x="0" y="62" width="160" height="38" fill="#1a1a1a"/>
+  <rect x="28" y="24" width="96" height="52" rx="4" fill="#1c1c1c" stroke="#d57878" stroke-width="1.2"/>
+  <rect x="36" y="32" width="28" height="20" fill="#d57878" opacity="0.35"/>
+  <rect x="68" y="32" width="28" height="20" fill="#d57878" opacity="0.25"/>
+  <rect x="100" y="32" width="16" height="36" fill="#2a2222"/>
+  <circle cx="48" cy="78" r="6" fill="#d57878" opacity="0.5"/>
+  <circle cx="80" cy="78" r="6" fill="#d57878" opacity="0.35"/>
+  <circle cx="112" cy="78" r="6" fill="#d57878" opacity="0.25"/>
+</svg>`;
+  const raw = kind === "lodge" ? lodgeSvg : cafeSvg;
+  return `data:image/svg+xml,${encodeURIComponent(raw)}`;
+}
+
+const lodgePhoto = previewImageDataUrl("lodge");
+const cafePhoto = previewImageDataUrl("cafe");
 
 function file(
   id: string,

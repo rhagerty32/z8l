@@ -157,7 +157,13 @@ export function formatClock(hour: number, minute: number): string {
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-export function suggestedPresetLabel(preset: Omit<CustomSchedulePreset, "id" | "label"> & { label?: string }): string {
+export function suggestedPresetLabel(
+  preset: { label?: string } & (
+    | { kind: "timeOfDay"; hour: number; minute: number }
+    | { kind: "inDays"; days: number; hour: number; minute: number }
+    | { kind: "relative"; amount: number; unit: RelativeUnit }
+  ),
+): string {
   if (preset.kind === "timeOfDay") return formatClock(preset.hour, preset.minute);
   if (preset.kind === "inDays") {
     const time = formatClock(preset.hour, preset.minute);

@@ -1,11 +1,7 @@
 import { useRef, useState } from "react";
 import {
-  addMutedSender,
-  isSenderMuted,
   isThreadMuted,
-  removeMutedSender,
   setThreadMuted,
-  useAppPrefs,
 } from "../appPrefs";
 import { labelSwatch } from "../labelStorage";
 import { initialsFrom } from "../person";
@@ -56,50 +52,58 @@ export function ThreadInspector({
             files={files.filter(({ message }) => normalizeEmail(message.from) === normalizeEmail(person.email))}
           />
         ))}
-        <button
-          className="inspector-text-btn"
-          type="button"
-          onClick={() => setThreadMuted(conversation.id, !muted)}
-        >
-          {muted ? "Unmute thread" : "Mute thread"}
-        </button>
-        {waiting ? (
-          <button
-            className="inspector-text-btn"
-            type="button"
-            onClick={() => actions().toggleWaitingDismiss(conversation.id)}
-          >
-            {waitingDismissLabel(waiting)}
-          </button>
+        {muted || waiting ? (
+          <div className="inspector-actions">
+            <button
+              className="inspector-text-btn"
+              type="button"
+              onClick={() => setThreadMuted(conversation.id, !muted)}
+            >
+              {muted ? "Unmute thread" : "Mute thread"}
+            </button>
+            {waiting ? (
+              <button
+                className="inspector-text-btn"
+                type="button"
+                onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+              >
+                {waitingDismissLabel(waiting)}
+              </button>
+            ) : null}
+          </div>
         ) : null}
         {labels.length > 0 ? (
           <>
             <div className="inspector-section-label">Labels</div>
-            {labels.map((label) => (
-              <label key={label.id} className="inspector-label-row">
-                <input
-                  type="checkbox"
-                  checked={applied.has(label.id)}
-                  onChange={() => actions().toggleUserLabel(label.id, conversation.id)}
-                />
-                <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
-                <span>{label.name}</span>
-              </label>
-            ))}
+            <div className="inspector-label-list">
+              {labels.map((label) => (
+                <label key={label.id} className="inspector-label-row">
+                  <input
+                    type="checkbox"
+                    checked={applied.has(label.id)}
+                    onChange={() => actions().toggleUserLabel(label.id, conversation.id)}
+                  />
+                  <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
+                  <span>{label.name}</span>
+                </label>
+              ))}
+            </div>
           </>
         ) : null}
         <div className="inspector-section-label">Files</div>
         {files.length === 0 ? (
           <p className="inspector-empty">No files in this thread.</p>
         ) : (
-          files.map(({ file, message }) => (
-            <InspectorFileRow
-              key={file.id}
-              file={file}
-              message={message}
-              senderName={personFor(state, message.from).name}
-            />
-          ))
+          <div className="inspector-file-list">
+            {files.map(({ file, message }) => (
+              <InspectorFileRow
+                key={file.id}
+                file={file}
+                message={message}
+                senderName={personFor(state, message.from).name}
+              />
+            ))}
+          </div>
         )}
       </div>
     </aside>
@@ -115,14 +119,11 @@ function InspectorPersonRow({
   isSelf: boolean;
   files: { file: Attachment; message: Message }[];
 }) {
-  const prefs = useAppPrefs();
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(person.name);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
-  const exact = prefs.mutedSenders.includes(normalizeEmail(person.email));
-  const muted = isSenderMuted(person.email);
 
   const openProfile = () => {
     const rect = profileAnchorRect(avatarRef.current);
@@ -136,7 +137,7 @@ function InspectorPersonRow({
       <div ref={avatarRef}>
         <Avatar
           person={person}
-          size={28}
+          size={26}
           onClick={openProfile}
           title={isSelf ? "You" : `Profile · ${person.name}`}
         />
@@ -192,20 +193,6 @@ function InspectorPersonRow({
           <span className="inspector-meta">{[person.title, person.company].filter(Boolean).join(" · ")}</span>
         ) : null}
       </div>
-      {isSelf ? null : (
-        <button
-          className="inspector-text-btn"
-          type="button"
-          disabled={muted && !exact}
-          title={muted && !exact ? "Muted by a domain rule in Settings" : "Mute notifications from this sender"}
-          onClick={() => {
-            if (exact) removeMutedSender(normalizeEmail(person.email));
-            else addMutedSender(person.email);
-          }}
-        >
-          {exact ? "Unmute" : "Mute"}
-        </button>
-      )}
     </div>
   );
 }
@@ -220,14 +207,12 @@ function InspectorFileRow({
   senderName: string;
 }) {
   return (
-    <div className="inspector-file">
-      <AttachmentView
-        attachment={file}
-        message={message}
-        layout="rail"
-        senderName={senderName}
-      />
-    </div>
+    <AttachmentView
+      attachment={file}
+      message={message}
+      layout="rail"
+      senderName={senderName}
+    />
   );
 }
 

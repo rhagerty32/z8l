@@ -122,6 +122,81 @@ function typeLabel(file: Attachment, src: string | null): string {
   return file.kind === "image" ? "Image" : "File";
 }
 
+function attachmentMetaLine(
+  file: Attachment,
+  extras: (string | null | undefined)[] = [],
+): string {
+  const parts = [
+    attachmentTypeLabel(file),
+    file.byteCount > 0 ? bytes(file.byteCount) : null,
+    ...extras,
+  ].filter(Boolean);
+  return parts.join(" · ");
+}
+
+function AttachmentThumb({
+  file,
+  src,
+  compact = false,
+}: {
+  file: Attachment;
+  src: string | null;
+  compact?: boolean;
+}) {
+  const type = attachmentTypeLabel(file);
+  const image = Boolean(src) && (file.kind === "image" || Boolean(mimeFromSrc(src)?.startsWith("image/")));
+  return (
+    <div className={compact ? "attach-card-thumb is-compact" : "attach-card-thumb"}>
+      {image && src ? (
+        <img src={src} alt="" />
+      ) : (
+        <span className="attach-card-type" aria-hidden>{type}</span>
+      )}
+    </div>
+  );
+}
+
+function AttachmentCardBody({
+  file,
+  meta,
+  compact = false,
+}: {
+  file: Attachment;
+  meta?: string;
+  compact?: boolean;
+}) {
+  return (
+    <div className={compact ? "attach-card-copy is-compact" : "attach-card-copy"}>
+      <strong title={file.filename}>{file.filename}</strong>
+      <span>{meta ?? attachmentMetaLine(file)}</span>
+    </div>
+  );
+}
+
+export function ComposerAttachmentChip({
+  file,
+  onRemove,
+}: {
+  file: Attachment;
+  onRemove: () => void;
+}) {
+  const src = attachmentPreviewSrc(file);
+  return (
+    <div className="attach-card is-mini">
+      <AttachmentThumb file={file} src={src} compact />
+      <AttachmentCardBody file={file} meta={attachmentMetaLine(file)} compact />
+      <button
+        type="button"
+        className="attach-card-remove"
+        aria-label={`Remove ${file.filename}`}
+        onClick={onRemove}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 export function AttachmentList({ message }: { message: Message }) {
   const files = message.attachments.filter((file) => !isHiddenAttachmentChip(file, message));
   if (files.length === 0) return null;
@@ -147,41 +222,35 @@ export function AttachmentView({
 }) {
   const [open, setOpen] = useState(false);
   const src = attachmentPreviewSrc(attachment, message);
+  const meta =
+    layout === "rail"
+      ? attachmentMetaLine(attachment, [
+          senderName,
+          message ? relativeListTime(message.sentAt) : null,
+        ])
+      : attachmentMetaLine(attachment);
 
   return (
     <>
       {layout === "rail" ? (
         <button
           type="button"
-          className="thread-file-row"
+          className="attach-card is-rail"
           onClick={() => setOpen(true)}
           title={attachment.filename}
         >
-          <Icon name="paperclip" size={15} />
-          <span className="thread-file-copy">
-            <strong>{attachment.filename}</strong>
-            <em>
-              {[
-                attachmentTypeLabel(attachment),
-                attachment.byteCount > 0 ? bytes(attachment.byteCount) : null,
-                senderName,
-                message ? relativeListTime(message.sentAt) : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </em>
-          </span>
-        </button>
-      ) : attachment.kind === "image" && src ? (
-        <button type="button" className="attach-image" onClick={() => setOpen(true)} title={attachment.filename}>
-          <img src={src} alt={attachment.filename} />
-          <span>{attachment.filename}</span>
+          <AttachmentThumb file={attachment} src={src} />
+          <AttachmentCardBody file={attachment} meta={meta} />
         </button>
       ) : (
-        <button type="button" className="attach is-button" onClick={() => setOpen(true)} title={attachment.filename}>
-          <Icon name="paperclip" size={13} />
-          <span className="attach-name">{attachment.filename}</span>
-          {attachment.byteCount > 0 ? <em>{bytes(attachment.byteCount)}</em> : null}
+        <button
+          type="button"
+          className="attach-card"
+          onClick={() => setOpen(true)}
+          title={attachment.filename}
+        >
+          <AttachmentThumb file={attachment} src={src} />
+          <AttachmentCardBody file={attachment} meta={meta} />
         </button>
       )}
       {open ? (

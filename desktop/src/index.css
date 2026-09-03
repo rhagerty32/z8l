@@ -2116,6 +2116,21 @@ button.sidebar-account-btn.is-on {
   color: var(--text-3);
   text-align: center;
   opacity: 0.7;
+  flex: none;
+}
+
+.conv-top-end {
+  position: relative;
+  flex: none;
+  min-width: 112px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.conv-top-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .conv-row-actions {
@@ -2126,15 +2141,23 @@ button.sidebar-account-btn.is-on {
 
 .conv-hover-actions {
   display: none;
-  flex: none;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
   align-items: center;
   gap: 0;
   padding: 1px 2px;
-  margin-left: 2px;
   background: color-mix(in srgb, var(--bg-list) 92%, transparent);
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: none;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.conv-hover-actions :is(button, a, [role="button"]) {
+  pointer-events: auto;
 }
 
 .conv-row:hover .conv-hover-actions,
@@ -2147,13 +2170,10 @@ button.sidebar-account-btn.is-on {
   background: var(--hover);
 }
 
-.conv-row:hover .conv-time,
-.conv-row:hover .conv-dir,
-.conv-row:focus-within .conv-time,
-.conv-row:focus-within .conv-dir,
-.conv-row.is-actions-open .conv-time,
-.conv-row.is-actions-open .conv-dir {
-  display: none;
+.conv-row:hover .conv-top-meta,
+.conv-row:focus-within .conv-top-meta,
+.conv-row.is-actions-open .conv-top-meta {
+  visibility: hidden;
 }
 
 .conv-hover-btn {

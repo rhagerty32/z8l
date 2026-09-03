@@ -247,40 +247,44 @@ function ConversationRow({
           <span className="conv-title">{title}</span>
         )}
         <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} />
-        <span
-          className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
-          title={
-            last?.scheduledAt
-              ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
-              : last?.isDraft
-                ? "Scheduled · not sent yet"
-                : undefined
-          }
-        >
-          {last?.scheduledAt ? (
-            <>
-              <Icon name="snooze" size={11} />
-              {messageTime(last.scheduledAt)}
-            </>
-          ) : last?.isDraft ? (
-            <>
-              <Icon name="snooze" size={11} />
-              Scheduled
-            </>
-          ) : (
-            relativeListTime(conversation.lastMessageAt)
-          )}
+        <span className="conv-top-end">
+          <span className="conv-top-meta">
+            <span
+              className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
+              title={
+                last?.scheduledAt
+                  ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
+                  : last?.isDraft
+                    ? "Scheduled · not sent yet"
+                    : undefined
+              }
+            >
+              {last?.scheduledAt ? (
+                <>
+                  <Icon name="snooze" size={11} />
+                  {messageTime(last.scheduledAt)}
+                </>
+              ) : last?.isDraft ? (
+                <>
+                  <Icon name="snooze" size={11} />
+                  Scheduled
+                </>
+              ) : (
+                relativeListTime(conversation.lastMessageAt)
+              )}
+            </span>
+            <span className="conv-dir" title={outgoing ? "You sent the last reply" : "Waiting for a response"}>
+              {outgoing ? "↗" : "↙"}
+            </span>
+          </span>
+          <RowHoverActions
+            state={state}
+            conversation={conversation}
+            snoozeOpen={snoozeOpen}
+            snoozeBtnRef={snoozeBtnRef}
+            onToggleSnooze={() => setSnoozeOpen((open) => !open)}
+          />
         </span>
-        <span className="conv-dir" title={outgoing ? "You sent the last reply" : "Waiting for a response"}>
-          {outgoing ? "↗" : "↙"}
-        </span>
-        <RowHoverActions
-          state={state}
-          conversation={conversation}
-          snoozeOpen={snoozeOpen}
-          snoozeBtnRef={snoozeBtnRef}
-          onToggleSnooze={() => setSnoozeOpen((open) => !open)}
-        />
       </div>
       <div className="conv-snippet">{preview}</div>
       {snoozeOpen && snoozeBtnRef.current ? (

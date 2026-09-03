@@ -47,7 +47,7 @@ function readValue(...keys: string[]): string | null {
   for (const key of keys) {
     const raw = process.env[key]?.trim();
     if (!raw) continue;
-    if (raw.includes("YOUR_CLIENT_ID") || raw.includes("REPLACE")) continue;
+    if (raw.includes("YOUR_CLIENT_ID") || raw.includes("YOUR_SLACK") || raw.includes("REPLACE")) continue;
     return raw;
   }
   return null;

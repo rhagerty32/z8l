@@ -76,11 +76,11 @@ Inspired by Slack for Gmail: connect once in **Settings → Plugins**, then use 
 1. Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps).
 2. **OAuth & Permissions** → **User Token Scopes**: `chat:write`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `files:write`.
 3. **Redirect URLs** → add exactly `http://127.0.0.1:53821/slack/oauth` (fixed loopback port — register this URL on your Slack app).
-4. Copy **Client ID** and **Client Secret** into `desktop/.env`:
+4. Copy **Client ID** and **Client Secret** into `desktop/.env` (same file as `GOOGLE_CLIENT_ID`; do not commit `.env`):
 
 ```
-SLACK_CLIENT_ID=1234567890.1234567890
-SLACK_CLIENT_SECRET=abcdef1234567890abcdef1234567890
+SLACK_CLIENT_ID=YOUR_SLACK_CLIENT_ID
+SLACK_CLIENT_SECRET=YOUR_SLACK_CLIENT_SECRET
 ```
 
 Then **Settings → Plugins → Slack → Connect**. Sign-in opens your browser and returns over the local loopback URL. The user token is stored encrypted in `~/Library/Application Support/z8l-desktop/slack-token.bin`.

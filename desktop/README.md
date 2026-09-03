@@ -36,6 +36,12 @@ npm run preview:ui
 
 `npm run web` with the same env flag serves the renderer in a browser tab at http://localhost:5173 (no Electron shell).
 
+### Tonight's polish (bot/nightly-ui)
+
+- Denser list rows: compact header, title + snippet hierarchy, clay left-bar selection
+- Charcoal `#111` / clay `#d57878` tokens tightened; quieter hover/transition motion
+- Thread header + bubble spacing pulled in; subtler list/thread chrome separation
+
 ## Google OAuth (live Gmail)
 
 The Swift app uses an **iOS** OAuth client (`Config/Google.xcconfig`). Electron needs a **Desktop** client — they are not interchangeable.

@@ -463,6 +463,24 @@ function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
 }
 
 function emptyCopy(state: AppState, mode: InboxSortMode): string {
+  if (state.uiPreview) {
+    const nav = resolveNav(state.nav, mode);
+    if (nav.kind === "unread") return "Nothing unread.";
+    if (nav.kind === "waiting") return "Nobody you're waiting on.";
+    if (nav.kind === "snoozed") return "Nothing snoozed.";
+    if (nav.kind === "scheduled") return "Nothing scheduled to send.";
+    if (nav.kind === "z8l") {
+      if (nav.bucket === "imbox") return "No conversations in Inbox.";
+      if (nav.bucket === "feed") return "Feed is empty.";
+      return "Paper Trail is empty.";
+    }
+    if (nav.kind === "tab") return `Nothing in ${nav.tab}.`;
+    if (nav.kind === "label") {
+      const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "that label";
+      return `Nothing labeled ${name}.`;
+    }
+    return `Nothing in ${nav.mailbox}.`;
+  }
   if (state.dataMode === "real" && !state.google) {
     return "Connect Google in Settings → Accounts to see your mail.";
   }

@@ -1,4 +1,4 @@
-import { googleConfig, scheduleConfig } from "./config.js";
+import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
@@ -62,8 +62,23 @@ class SyncWorker {
   private photosQueued = false;
   private labelsFetchedAt = 0;
 
+  private get uiPreview(): boolean {
+    return uiPreviewConfig.isEnabled();
+  }
+
   restore(): void {
     this.prefs = prefsStore.load();
+    if (this.uiPreview) {
+      if (this.prefs.dataMode !== "dummy") {
+        this.prefs.dataMode = "dummy";
+        prefsStore.save({ dataMode: "dummy" });
+      }
+      this.stopLive();
+      this.syncFraction = 0;
+      this.syncLabel = "";
+      this.authError = null;
+      return;
+    }
     this.cache = mailStore.load();
     const session = tokenStore.load();
     if (session) {
@@ -83,20 +98,23 @@ class SyncWorker {
   }
 
   bootstrap(): Bootstrap {
-    const session = tokenStore.load();
-    const real = this.prefs.dataMode === "real";
+    const uiPreview = this.uiPreview;
+    const dataMode: DataMode = uiPreview ? "dummy" : this.prefs.dataMode;
+    const session = uiPreview ? null : tokenStore.load();
+    const real = dataMode === "real";
     return {
-      dataMode: this.prefs.dataMode,
-      oauthConfigured: googleConfig.isConfigured(),
-      scheduleConfigured: googleConfig.isConfigured() && scheduleConfig.isConfigured(),
+      dataMode,
+      uiPreview,
+      oauthConfigured: uiPreview ? false : googleConfig.isConfigured(),
+      scheduleConfigured: uiPreview ? false : googleConfig.isConfigured() && scheduleConfig.isConfigured(),
       electron: true,
       google: session
         ? { email: session.email, displayName: session.name, pictureURL: session.pictureURL }
         : null,
-      signingIn: this.signingIn,
-      authError: this.authError,
-      syncFraction: this.syncFraction,
-      syncLabel: this.syncLabel,
+      signingIn: uiPreview ? false : this.signingIn,
+      authError: uiPreview ? null : this.authError,
+      syncFraction: uiPreview ? 0 : this.syncFraction,
+      syncLabel: uiPreview ? "" : this.syncLabel,
       account: real ? this.cache.account : null,
       people: real ? this.cache.people : {},
       conversations: real ? this.cache.conversations : [],
@@ -106,6 +124,21 @@ class SyncWorker {
   }
 
   async setDataMode(mode: DataMode): Promise<Bootstrap> {
+    if (this.uiPreview) {
+      if (mode === "real") {
+        this.authError = "UI preview mode — sample mail only.";
+        this.push();
+        return this.bootstrap();
+      }
+      this.prefs.dataMode = "dummy";
+      prefsStore.save({ dataMode: "dummy" });
+      this.prefs = prefsStore.load();
+      this.stopLive();
+      this.syncFraction = 0;
+      this.syncLabel = "";
+      this.push();
+      return this.bootstrap();
+    }
     this.prefs.dataMode = mode;
     prefsStore.save({ dataMode: mode });
     this.prefs = prefsStore.load();
@@ -122,6 +155,12 @@ class SyncWorker {
   }
 
   async signIn(): Promise<Bootstrap> {
+    if (this.uiPreview) {
+      this.authError = "UI preview mode — Google sign-in is disabled.";
+      this.signingIn = false;
+      this.push();
+      return this.bootstrap();
+    }
     this.authError = null;
     this.signingIn = true;
     this.push();
@@ -165,6 +204,7 @@ class SyncWorker {
   }
 
   async resync(): Promise<void> {
+    if (this.uiPreview) return;
     this.authError = null;
     await this.sync("full", true);
   }

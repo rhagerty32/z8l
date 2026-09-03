@@ -4,6 +4,7 @@ import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type Sch
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { conversationTitle, snippet } from "./format";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
+import { isUiPreviewEnv } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -110,6 +111,7 @@ export type AppState = {
   settingsOpen: boolean;
   settingsSection: SettingsSection;
   dataMode: DataMode;
+  uiPreview: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
   electron: boolean;
@@ -155,6 +157,7 @@ let state: AppState = {
   settingsOpen: false,
   settingsSection: "general",
   dataMode: "dummy",
+  uiPreview: false,
   oauthConfigured: false,
   scheduleConfigured: false,
   electron: false,
@@ -476,6 +479,7 @@ function pickSelected(conversations: Conversation[], nav: Nav, current: string |
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
   const flags: Partial<AppState> = {
     dataMode: boot.dataMode,
+    uiPreview: Boolean(boot.uiPreview),
     oauthConfigured: boot.oauthConfigured,
     scheduleConfigured: boot.scheduleConfigured,
     electron: boot.electron,
@@ -606,7 +610,7 @@ function startSnoozeClock() {
 export async function boot() {
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
-    set({ electron: false, dataMode: "dummy", ...dummyMailbox() });
+    set({ electron: false, dataMode: "dummy", uiPreview: isUiPreviewEnv(), ...dummyMailbox() });
     applyDueSnoozes();
     startSnoozeClock();
     syncAllSnoozeNotifications();
@@ -646,6 +650,7 @@ export async function boot() {
 export function actions() {
   return {
     async setDataMode(mode: DataMode) {
+      if (state.uiPreview && mode === "real") return;
       const api = desktopAPI();
       if (!api) {
         applySnapshot(
@@ -673,6 +678,14 @@ export function actions() {
     },
 
     async connectGoogle() {
+      if (state.uiPreview) {
+        set({
+          authError: "UI preview mode — Google sign-in is disabled.",
+          settingsOpen: true,
+          settingsSection: "accounts",
+        });
+        return;
+      }
       const api = desktopAPI();
       if (!api || typeof api.googleSignIn !== "function") {
         set({

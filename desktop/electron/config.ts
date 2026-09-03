@@ -67,6 +67,18 @@ export const googleConfig = {
   },
 };
 
+function envTruthy(key: string): boolean {
+  const raw = process.env[key]?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "yes";
+}
+
+/** Login-free sample mailbox for nightly UI polish. No OAuth or Gmail traffic. */
+export const uiPreviewConfig = {
+  isEnabled(): boolean {
+    return envTruthy("Z8L_UI_PREVIEW");
+  },
+};
+
 export const scheduleConfig = {
   workerURL(): string | null {
     const raw = readValue("SCHEDULE_WORKER_URL", "Z8L_SCHEDULE_WORKER_URL");

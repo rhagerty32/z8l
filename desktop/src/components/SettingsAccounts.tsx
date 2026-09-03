@@ -4,16 +4,34 @@ import { actions, type AppState } from "../store";
 export function SettingsAccounts({ state }: { state: AppState }) {
   const dummy = state.dataMode === "dummy";
   const google = state.google;
+  const preview = state.uiPreview;
 
   return (
     <>
       <header className="settings-header">
         <div>
           <h2>Accounts</h2>
-          <p>One Google account for now. Dummy mail is local sample data.</p>
+          <p>
+            {preview
+              ? "UI preview mode — sample mail only. Google sign-in and Gmail sync are disabled."
+              : "One Google account for now. Dummy mail is local sample data."}
+          </p>
         </div>
       </header>
       <div className="settings-body">
+        {preview ? (
+          <div className="settings-field">
+            <div className="account-card">
+              <div className="account-card-copy">
+                <strong>UI preview</strong>
+                <span>
+                  Seeded threads for inbox, thread, compose, settings, and empty states. Nothing leaves this
+                  machine.
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Google</strong>
@@ -89,6 +107,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             <p className="settings-hint">OAuth and Gmail sync run in the Electron app (`npm run dev`), not the browser tab.</p>
           ) : null}
         </div>
+        )}
       </div>
     </>
   );

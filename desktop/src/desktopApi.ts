@@ -17,6 +17,7 @@ export type SyncProgress = {
 
 export type Bootstrap = {
   dataMode: DataMode;
+  uiPreview?: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
   electron: boolean;

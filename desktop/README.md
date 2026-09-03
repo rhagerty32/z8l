@@ -14,9 +14,27 @@ npm run dev
 
 That compiles the Electron main process, starts Vite, and opens a real **Electron** window. UI changes hot-reload in place. Edits under `electron/` rebuild and relaunch the window automatically. The app boots into the mailbox (no splash). Sample mail is on by default; switch to Gmail in **Settings → Accounts**.
 
-`npm run web` serves the same UI in a normal browser tab at http://localhost:5173. Sample mail works there; Google OAuth does not (it needs Electron).
-
 `npm start` builds the UI and opens Electron against the production files (no Vite).
+
+## UI preview (nightly polish)
+
+For login-free UI work — inbox, thread, compose, settings, and empty states — without Google OAuth or Gmail traffic:
+
+```bash
+cd desktop
+npm install
+Z8L_UI_PREVIEW=1 npm run dev
+```
+
+Or use the shortcut:
+
+```bash
+npm run preview:ui
+```
+
+`Z8L_UI_PREVIEW=1` loads seeded sample threads (fixtures in `src/fixtures.ts`). Google sign-in, OAuth, and Gmail sync are disabled. Sends stay local in the UI.
+
+`npm run web` with the same env flag serves the renderer in a browser tab at http://localhost:5173 (no Electron shell).
 
 ## Google OAuth (live Gmail)
 

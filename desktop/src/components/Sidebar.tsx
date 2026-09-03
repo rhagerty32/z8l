@@ -35,7 +35,7 @@ export function Sidebar({ state }: { state: AppState }) {
   const headerEmail =
     state.syncLabel ||
     account?.email ||
-    (state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
+    (state.uiPreview ? "UI preview" : state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
 
   return (
     <SidebarRoot collapsible="icon">

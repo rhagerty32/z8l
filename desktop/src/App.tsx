@@ -237,6 +237,11 @@ export function App() {
 
   return (
     <>
+      {state.uiPreview ? (
+        <div className="ui-preview-banner" role="status">
+          UI preview — sample mail only. No Google sign-in or Gmail traffic.
+        </div>
+      ) : null}
       <div className={state.settingsOpen ? "shell settings-mode" : "shell"}>
         {state.settingsOpen ? (
           <>
@@ -260,9 +265,11 @@ export function App() {
                 <section className="thread-pane empty-thread">
                   <strong>Select a conversation</strong>
                   <span>
-                    {state.dataMode === "real" && !state.google
-                      ? "Connect Google in Settings → Accounts to load your mail."
-                      : "Pick a thread, or press ⌘N for a new message."}
+                    {state.uiPreview
+                      ? "Pick a thread, or press ⌘N for a new message."
+                      : state.dataMode === "real" && !state.google
+                        ? "Connect Google in Settings → Accounts to load your mail."
+                        : "Pick a thread, or press ⌘N for a new message."}
                   </span>
                 </section>
               )}

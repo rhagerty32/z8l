@@ -9,6 +9,7 @@
   "main": "electron-dist/main.js",
   "scripts": {
     "dev": "node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && node scripts/dev.mjs",
+    "preview:ui": "Z8L_UI_PREVIEW=1 npm run dev",
     "build:reply-draft": "node scripts/build-reply-draft.mjs",
     "build:snooze-notify": "node scripts/build-snooze-notify.mjs",
     "web": "vite",

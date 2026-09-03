@@ -271,6 +271,19 @@ html.electron .signin-card button {
   -webkit-app-region: no-drag;
 }
 
+.ui-preview-banner {
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-align: center;
+  color: var(--accent);
+  background: rgba(17, 17, 17, 0.96);
+  border-bottom: 1px solid rgba(213, 120, 120, 0.28);
+  -webkit-app-region: drag;
+}
+
 .shell {
   display: flex;
   flex-direction: column;

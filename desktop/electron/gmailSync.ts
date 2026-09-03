@@ -260,12 +260,19 @@ async function fetchThreads(
 async function mapPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
   if (items.length === 0) return;
   let next = 0;
+  let failed: unknown;
   const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-    while (next < items.length) {
+    while (next < items.length && !failed) {
       const index = next;
       next += 1;
-      await fn(items[index]!);
+      try {
+        await fn(items[index]!);
+      } catch (error) {
+        failed = error;
+        return;
+      }
     }
   });
   await Promise.all(workers);
+  if (failed) throw failed;
 }

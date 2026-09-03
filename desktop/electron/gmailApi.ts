@@ -1,12 +1,19 @@
 import type { GmailLabel } from "./types.js";
 
+const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
+const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit/i;
+
 export class GmailAPIError extends Error {
   readonly status: number;
+  readonly retryAfterMs?: number;
+  readonly reason?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, extras: { retryAfterMs?: number; reason?: string } = {}) {
     super(status ? `Gmail API error (${status}): ${message}` : message);
     this.name = "GmailAPIError";
     this.status = status;
+    this.retryAfterMs = extras.retryAfterMs;
+    this.reason = extras.reason;
   }
 
   get isNotFound(): boolean {
@@ -16,6 +23,17 @@ export class GmailAPIError extends Error {
   get isUnauthorized(): boolean {
     return this.status === 401;
   }
+
+  get isQuotaExceeded(): boolean {
+    if (this.status === 429) return true;
+    if (this.status !== 403) return false;
+    if (this.reason && QUOTA_REASONS.has(this.reason)) return true;
+    return QUOTA_MESSAGE.test(this.message);
+  }
+}
+
+export function isGmailQuotaError(error: unknown): error is GmailAPIError {
+  return error instanceof GmailAPIError && error.isQuotaExceeded;
 }
 
 export type GmailThreadDetail = "metadata" | "full";
@@ -283,25 +301,58 @@ export class GmailAPIClient {
       const response = await fetch(request.clone());
       const text = await response.text();
       if (response.ok) return text;
-      if ((response.status === 429 || response.status === 503) && attempt < 4) {
+      const retryAfterMs = parseRetryAfterMs(response);
+      const longBackoff = retryAfterMs !== undefined && retryAfterMs >= 10_000;
+      if ((response.status === 429 || response.status === 503) && attempt < 4 && !longBackoff) {
         attempt += 1;
-        await sleep(400 * attempt);
+        await sleep(retryAfterMs ?? 400 * attempt);
         continue;
       }
-      let message = text || `HTTP ${response.status}`;
-      try {
-        const envelope = JSON.parse(text) as { error?: { message?: string } };
-        if (envelope.error?.message) message = envelope.error.message;
-      } catch {
-        /* keep text */
-      }
-      throw new GmailAPIError(response.status, message);
+      const parsed = parseGoogleError(text, response.status);
+      throw new GmailAPIError(response.status, parsed.message, {
+        retryAfterMs,
+        reason: parsed.reason,
+      });
     }
   }
 }
 
 function encodeBase64Url(buffer: Buffer): string {
   return buffer.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+type GoogleErrorEnvelope = {
+  error?: {
+    message?: string;
+    status?: string;
+    errors?: { reason?: string; message?: string }[];
+  };
+};
+
+function parseGoogleError(text: string, status: number): { message: string; reason?: string } {
+  let message = text || `HTTP ${status}`;
+  let reason: string | undefined;
+  try {
+    const envelope = JSON.parse(text) as GoogleErrorEnvelope;
+    if (envelope.error?.message) message = envelope.error.message;
+    reason = envelope.error?.errors?.find((entry) => entry.reason)?.reason;
+    if (!reason && envelope.error?.status === "RESOURCE_EXHAUSTED") {
+      reason = "rateLimitExceeded";
+    }
+  } catch {
+    /* keep text */
+  }
+  return { message, reason };
+}
+
+function parseRetryAfterMs(response: Response): number | undefined {
+  const raw = response.headers.get("retry-after")?.trim();
+  if (!raw) return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const when = Date.parse(raw);
+  if (Number.isFinite(when)) return Math.max(0, when - Date.now());
+  return undefined;
 }
 
 function sleep(ms: number): Promise<void> {

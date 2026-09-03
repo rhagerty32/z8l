@@ -172,6 +172,44 @@ export type HubSpotLogPayload = {
   associations: { kind: HubSpotKind; id: string }[];
 };
 
+export type SlackConversation = {
+  id: string;
+  kind: "channel" | "dm" | "group";
+  name: string;
+  subtitle: string;
+  isPrivate: boolean;
+};
+
+export type SlackEmailMessage = {
+  from: string;
+  sentAt: string;
+  body: string;
+};
+
+export type SlackAttachmentPayload = {
+  filename: string;
+  mimeType?: string;
+  data: string;
+};
+
+export type SlackSendPayload = {
+  channelId: string;
+  userMessage?: string;
+  includeAttachments: boolean;
+  subject: string;
+  from: string;
+  to: string[];
+  messages: SlackEmailMessage[];
+  attachments: SlackAttachmentPayload[];
+};
+
+export type SlackStatus = {
+  configured: boolean;
+  oauthConfigured: boolean;
+  teamName?: string;
+  userName?: string;
+};
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -213,6 +251,12 @@ export type DesktopAPI = {
   hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;
   hubspotSuggest?: (emails: string[]) => Promise<HubSpotRecord[]>;
   hubspotLogEmail?: (payload: HubSpotLogPayload) => Promise<void>;
+  slackStatus?: () => Promise<SlackStatus>;
+  slackConnect?: () => Promise<SlackStatus>;
+  slackDisconnect?: () => Promise<SlackStatus>;
+  slackCancel?: () => Promise<void>;
+  slackListConversations?: (query: string) => Promise<SlackConversation[]>;
+  slackSend?: (payload: SlackSendPayload) => Promise<void>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   appIcon?: () => Promise<AppIconStyle>;
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;

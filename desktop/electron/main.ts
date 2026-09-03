@@ -28,6 +28,14 @@ import {
   type HubSpotLogPayload,
 } from "./hubspotApi.js";
 import { hubspotTokenStore } from "./hubspotToken.js";
+import {
+  disconnectSlack,
+  listSlackConversations,
+  sendEmailToSlack,
+  slackStatus,
+  type SlackSendPayload,
+} from "./slackApi.js";
+import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slackOAuth.js";
 import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
@@ -178,6 +186,19 @@ function registerIpc() {
     suggestHubSpot(Array.isArray(emails) ? emails.map(String) : []),
   );
   ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => logHubSpotEmail(payload));
+  ipcMain.handle("z8l:slack-status", () => slackStatus(slackOAuthConfigured()));
+  ipcMain.handle("z8l:slack-connect", async () => {
+    await signInWithSlack();
+    return slackStatus(slackOAuthConfigured());
+  });
+  ipcMain.handle("z8l:slack-disconnect", () => disconnectSlack());
+  ipcMain.handle("z8l:slack-cancel", () => {
+    cancelSlackSignIn();
+  });
+  ipcMain.handle("z8l:slack-list-conversations", (_event, query: string) =>
+    listSlackConversations(String(query ?? "")),
+  );
+  ipcMain.handle("z8l:slack-send", (_event, payload: SlackSendPayload) => sendEmailToSlack(payload));
   ipcMain.handle("z8l:set-theme", (event, theme: "system" | "light" | "dark") => {
     nativeTheme.themeSource = theme;
     windowFrom(event)?.setBackgroundColor(chromeBackground());

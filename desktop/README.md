@@ -69,6 +69,24 @@ Then **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your 
 
 Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is cached as JSON in that same folder. The native app’s Postgres at `~/Library/Application Support/z8l/` is left alone.
 
+## Slack (send email to Slack)
+
+Inspired by Slack for Gmail: connect once in **Settings → Plugins**, then use the Slack button in the thread header to share the current email.
+
+1. Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps).
+2. **OAuth & Permissions** → **User Token Scopes**: `chat:write`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `files:write`.
+3. **Redirect URLs** → add exactly `http://127.0.0.1:53821/slack/oauth` (fixed loopback port — register this URL on your Slack app).
+4. Copy **Client ID** and **Client Secret** into `desktop/.env`:
+
+```
+SLACK_CLIENT_ID=1234567890.1234567890
+SLACK_CLIENT_SECRET=abcdef1234567890abcdef1234567890
+```
+
+Then **Settings → Plugins → Slack → Connect**. Sign-in opens your browser and returns over the local loopback URL. The user token is stored encrypted in `~/Library/Application Support/z8l-desktop/slack-token.bin`.
+
+Sending uses Slack Web API `chat.postMessage` for the email summary and `files.getUploadURLExternal` / `files.completeUploadExternal` when attachments are included.
+
 ## Dummy vs real mail
 
 | | |

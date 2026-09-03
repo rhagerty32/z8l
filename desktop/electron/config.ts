@@ -99,3 +99,15 @@ export const scheduleConfig = {
     return Boolean(this.workerURL() && this.ingestKey());
   },
 };
+
+export const slackConfig = {
+  clientID(): string | null {
+    return readValue("SLACK_CLIENT_ID", "Z8L_SLACK_CLIENT_ID");
+  },
+  clientSecret(): string | null {
+    return readValue("SLACK_CLIENT_SECRET", "Z8L_SLACK_CLIENT_SECRET");
+  },
+  isConfigured(): boolean {
+    return Boolean(this.clientID() && this.clientSecret());
+  },
+};

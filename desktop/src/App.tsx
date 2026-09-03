@@ -18,6 +18,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
+import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 
 export function App() {
@@ -25,6 +26,10 @@ export function App() {
   const prefs = useAppPrefs();
   const [paletteOpen, setPaletteOpen] = useState(false);
   useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
+
+  useEffect(() => {
+    void refreshSlackStatus();
+  }, []);
 
   useEffect(() => {
     applyDockBadge(unreadCount(state, { kind: "unread" }));

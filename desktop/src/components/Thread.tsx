@@ -64,6 +64,7 @@ import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { SnoozePopover } from "./SnoozePopover";
 import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
+import { SlackHeaderButton } from "./SlackSend";
 import { ContextMenu, MenuDivider, MenuSubmenu } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -504,6 +505,7 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
             </button>
           ) : null}
           <GrokBotHeaderButton conversation={conversation} />
+          <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
         </div>
       </header>
       <div className="thread-subnav" role="tablist" aria-label="Thread view">

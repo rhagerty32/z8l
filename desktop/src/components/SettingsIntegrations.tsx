@@ -12,6 +12,7 @@ import {
 } from "../hubspotStore";
 import { grokBotConfigured, patchGrokBot, useIntegrations } from "../integrations";
 import { formatLastSeen, useTailscale } from "../tailscaleStore";
+import { SlackCard } from "./SlackSend";
 
 export function SettingsIntegrations() {
   const { grokBot } = useIntegrations();
@@ -32,7 +33,7 @@ export function SettingsIntegrations() {
       <header className="settings-header">
         <div>
           <h2>Plugins</h2>
-          <p>Grok Bot, Tailscale teammates, and HubSpot.</p>
+          <p>Grok Bot, Tailscale teammates, HubSpot, and Slack.</p>
         </div>
       </header>
       <div className="settings-body">
@@ -175,6 +176,7 @@ export function SettingsIntegrations() {
         </div>
 
         <HubSpotCard />
+        <SlackCard />
       </div>
     </>
   );

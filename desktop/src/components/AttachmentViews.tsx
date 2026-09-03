@@ -95,6 +95,30 @@ function fetchGmailAttachment(file: Attachment, message?: Message): Promise<Fetc
   return pending;
 }
 
+/** Load attachment bytes as a data URL for outbound integrations (e.g. Slack). */
+export async function loadAttachmentDataURL(
+  file: Attachment,
+  message?: Message,
+): Promise<string | null> {
+  if (file.dataURL) return file.dataURL;
+  if (file.fileURL) {
+    try {
+      const response = await fetch(file.fileURL);
+      const blob = await response.blob();
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return null;
+    }
+  }
+  const remote = await fetchGmailAttachment(file, message);
+  return remote?.dataURL ?? null;
+}
+
 function downloadLocal(src: string, filename: string) {
   const a = document.createElement("a");
   a.href = src;

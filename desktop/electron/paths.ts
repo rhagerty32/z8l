@@ -28,6 +28,10 @@ export function hubspotTokenPath(): string {
   return path.join(userDataDir(), "hubspot-token.bin");
 }
 
+export function slackTokenPath(): string {
+  return path.join(userDataDir(), "slack-token.bin");
+}
+
 export function avatarsDir(): string {
   const dir = path.join(userDataDir(), "avatars");
   fs.mkdirSync(dir, { recursive: true });

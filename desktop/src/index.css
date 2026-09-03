@@ -2126,18 +2126,15 @@ button.sidebar-account-btn.is-on {
 
 .conv-hover-actions {
   display: none;
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  flex: none;
   align-items: center;
   gap: 0;
   padding: 1px 2px;
+  margin-left: 2px;
   background: color-mix(in srgb, var(--bg-list) 92%, transparent);
   border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: none;
-  z-index: 1;
 }
 
 .conv-row:hover .conv-hover-actions,
@@ -2156,7 +2153,7 @@ button.sidebar-account-btn.is-on {
 .conv-row:focus-within .conv-dir,
 .conv-row.is-actions-open .conv-time,
 .conv-row.is-actions-open .conv-dir {
-  visibility: hidden;
+  display: none;
 }
 
 .conv-hover-btn {

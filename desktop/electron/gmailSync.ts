@@ -166,14 +166,13 @@ export const GmailSync = {
 
     const found: GmailThread[] = [];
     const missing: string[] = [];
-    await mapPool(orderedIDs, 5, async (id) => {
-      const thread = await client.threadIfExists(id);
+    await mapPool(orderedIDs, 4, async (id) => {
+      const thread = await client.threadIfExists(id, "metadata");
       if (thread) found.push(thread);
       else missing.push(id);
     });
 
-    const mapped = mapThreads(found, email, false);
-    await inlineCidAttachments(client, found, mapped);
+    const mapped = mapThreads(found, email, true);
     const removedIDs = [
       ...missing.map((id) => stableUuid("thread", email, id)),
       ...mapped.droppedConversationIDs,
@@ -247,7 +246,7 @@ async function fetchThreads(
   detail: GmailThreadDetail,
   progress?: (done: number) => Promise<void> | void,
 ): Promise<GmailThread[]> {
-  const parallelism = detail === "metadata" ? 10 : 5;
+  const parallelism = detail === "metadata" ? 6 : 3;
   const threads: GmailThread[] = [];
   await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
     const thread = await client.thread(id, detail);

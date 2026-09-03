@@ -2,6 +2,75 @@ import type { GmailLabel } from "./types.js";
 
 const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
 const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit/i;
+const MAX_SEND_ATTEMPTS = 5;
+const MIN_REQUEST_GAP_MS = 80;
+const tokenQueues = new Map<string, TokenRequestQueue>();
+
+export function isGmailQuotaStatus(
+  status: number,
+  parsed: { message: string; reason?: string },
+): boolean {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  if (parsed.reason && QUOTA_REASONS.has(parsed.reason)) return true;
+  return QUOTA_MESSAGE.test(parsed.message);
+}
+
+export function shouldRetryGmailRequest(
+  status: number,
+  parsed: { message: string; reason?: string },
+  attempt: number,
+  retryAfterMs?: number,
+): boolean {
+  if (attempt >= MAX_SEND_ATTEMPTS) return false;
+  if (status === 429 || status === 503) {
+    const longBackoff = retryAfterMs !== undefined && retryAfterMs >= 10_000;
+    return !longBackoff;
+  }
+  if (status === 403 && isGmailQuotaStatus(status, parsed)) return true;
+  return false;
+}
+
+export function gmailRetryBackoffMs(attempt: number, retryAfterMs?: number): number {
+  if (retryAfterMs !== undefined && retryAfterMs > 0) {
+    return retryAfterMs + jitterMs(Math.min(500, retryAfterMs * 0.1));
+  }
+  const base = 1000 * 2 ** Math.max(0, attempt - 1);
+  return base + jitterMs(base * 0.25);
+}
+
+class TokenRequestQueue {
+  private tail: Promise<void> = Promise.resolve();
+  private lastAt = 0;
+
+  constructor(private readonly minGapMs: number) {}
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    const prior = this.tail;
+    let release!: () => void;
+    this.tail = new Promise((resolve) => {
+      release = resolve;
+    });
+    await prior;
+    const wait = this.lastAt + this.minGapMs - Date.now();
+    if (wait > 0) await sleep(wait);
+    try {
+      return await fn();
+    } finally {
+      this.lastAt = Date.now();
+      release();
+    }
+  }
+}
+
+function queueForToken(token: string): TokenRequestQueue {
+  let queue = tokenQueues.get(token);
+  if (!queue) {
+    queue = new TokenRequestQueue(MIN_REQUEST_GAP_MS);
+    tokenQueues.set(token, queue);
+  }
+  return queue;
+}
 
 export class GmailAPIError extends Error {
   readonly status: number;
@@ -296,24 +365,25 @@ export class GmailAPIClient {
   }
 
   private async send(request: Request): Promise<string> {
-    let attempt = 0;
-    while (true) {
-      const response = await fetch(request.clone());
-      const text = await response.text();
-      if (response.ok) return text;
-      const retryAfterMs = parseRetryAfterMs(response);
-      const longBackoff = retryAfterMs !== undefined && retryAfterMs >= 10_000;
-      if ((response.status === 429 || response.status === 503) && attempt < 4 && !longBackoff) {
-        attempt += 1;
-        await sleep(retryAfterMs ?? 400 * attempt);
-        continue;
+    return queueForToken(this.accessToken).run(async () => {
+      let attempt = 0;
+      while (true) {
+        const response = await fetch(request.clone());
+        const text = await response.text();
+        if (response.ok) return text;
+        const retryAfterMs = parseRetryAfterMs(response);
+        const parsed = parseGoogleError(text, response.status);
+        if (shouldRetryGmailRequest(response.status, parsed, attempt, retryAfterMs)) {
+          attempt += 1;
+          await sleep(gmailRetryBackoffMs(attempt, retryAfterMs));
+          continue;
+        }
+        throw new GmailAPIError(response.status, parsed.message, {
+          retryAfterMs,
+          reason: parsed.reason,
+        });
       }
-      const parsed = parseGoogleError(text, response.status);
-      throw new GmailAPIError(response.status, parsed.message, {
-        retryAfterMs,
-        reason: parsed.reason,
-      });
-    }
+    });
   }
 }
 
@@ -357,4 +427,9 @@ function parseRetryAfterMs(response: Response): number | undefined {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function jitterMs(max: number): number {
+  if (max <= 0) return 0;
+  return Math.floor(Math.random() * max);
 }

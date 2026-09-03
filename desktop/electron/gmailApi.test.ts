@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  GmailAPIError,
+  gmailRetryBackoffMs,
+  isGmailQuotaStatus,
+  shouldRetryGmailRequest,
+} from "./gmailApi.js";
+
+test("isGmailQuotaStatus recognizes quota 403 reasons", () => {
+  assert.equal(
+    isGmailQuotaStatus(403, {
+      message: "Quota exceeded for quota metric 'Total Query Cost'",
+      reason: "quotaExceeded",
+    }),
+    true,
+  );
+  assert.equal(
+    isGmailQuotaStatus(403, {
+      message: "User-rate limit exceeded.",
+      reason: "userRateLimitExceeded",
+    }),
+    true,
+  );
+  assert.equal(isGmailQuotaStatus(429, { message: "Too many requests" }), true);
+});
+
+test("isGmailQuotaStatus rejects permission 403s", () => {
+  assert.equal(
+    isGmailQuotaStatus(403, {
+      message: "Insufficient Permission",
+      reason: "insufficientPermissions",
+    }),
+    false,
+  );
+});
+
+test("shouldRetryGmailRequest retries quota 403 but not permission 403", () => {
+  const quota = {
+    message: "Quota exceeded for quota metric 'Total Query Cost'",
+    reason: "quotaExceeded",
+  };
+  assert.equal(shouldRetryGmailRequest(403, quota, 0), true);
+  assert.equal(shouldRetryGmailRequest(403, quota, 4), true);
+  assert.equal(shouldRetryGmailRequest(403, quota, 5), false);
+
+  const denied = { message: "Insufficient Permission", reason: "insufficientPermissions" };
+  assert.equal(shouldRetryGmailRequest(403, denied, 0), false);
+});
+
+test("shouldRetryGmailRequest keeps 429/503 retry behavior", () => {
+  assert.equal(shouldRetryGmailRequest(429, { message: "rate" }, 0), true);
+  assert.equal(shouldRetryGmailRequest(503, { message: "unavailable" }, 2), true);
+  assert.equal(shouldRetryGmailRequest(429, { message: "rate" }, 0, 15_000), false);
+});
+
+test("gmailRetryBackoffMs grows exponentially and honors Retry-After", () => {
+  const withHeader = gmailRetryBackoffMs(1, 5000);
+  assert.ok(withHeader >= 5000 && withHeader <= 5500);
+  const first = gmailRetryBackoffMs(1);
+  const second = gmailRetryBackoffMs(2);
+  assert.ok(first >= 1000 && first < 1250);
+  assert.ok(second >= 2000 && second < 2500);
+});
+
+test("GmailAPIError.isQuotaExceeded matches classification helpers", () => {
+  const quota = new GmailAPIError(403, "Quota exceeded for quota metric", {
+    reason: "quotaExceeded",
+  });
+  assert.equal(quota.isQuotaExceeded, true);
+
+  const denied = new GmailAPIError(403, "Insufficient Permission", {
+    reason: "insufficientPermissions",
+  });
+  assert.equal(denied.isQuotaExceeded, false);
+});

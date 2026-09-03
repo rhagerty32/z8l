@@ -16,7 +16,8 @@
     "build": "node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "start": "npm run build && node scripts/run-electron.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:electron": "tsc -p tsconfig.electron.json && node --test electron-dist/gmailApi.test.js"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

@@ -130,7 +130,14 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
         </div>
         <div className="command-palette-list" role="listbox">
           {rows.length === 0 ? (
-            <div className="command-palette-empty">Nothing matches “{query.trim()}”.</div>
+            <div className="command-palette-empty">
+              <span className="command-palette-empty-title">No matches</span>
+              <span className="command-palette-empty-detail">
+                {query.trim()
+                  ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
+                  : "No commands available right now."}
+              </span>
+            </div>
           ) : (
             rows.map((row, index) => {
               const selected = index === active;
@@ -170,6 +177,7 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
           )}
         </div>
         <div className="command-palette-footer">
+          {query.trim() ? null : <span>Type to search mail</span>}
           <span>↑↓ to move</span>
           <span>↵ to open</span>
           <span>esc to close</span>

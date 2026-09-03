@@ -86,10 +86,9 @@ export function SettingsAccounts({ state }: { state: AppState }) {
           {google && !dummy ? (
             <div className="account-sync-row">
               <button
-                className="ghost-chip"
+                className="ghost-chip account-resync"
                 type="button"
                 onClick={() => void actions().resync()}
-                disabled={Boolean(state.syncLabel)}
               >
                 {state.syncLabel ? "Syncing…" : "Resync"}
               </button>

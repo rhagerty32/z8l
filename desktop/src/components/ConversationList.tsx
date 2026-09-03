@@ -76,6 +76,15 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                 Open Accounts
               </button>
             ) : null}
+            {state.dataMode === "real" && state.google ? (
+              <button
+                className="ghost-chip empty-connect"
+                type="button"
+                onClick={() => void actions().resync()}
+              >
+                {state.syncLabel ? "Syncing…" : "Resync"}
+              </button>
+            ) : null}
           </div>
         ) : (
           <>
@@ -485,6 +494,7 @@ function emptyCopy(state: AppState, mode: InboxSortMode): string {
     return "Connect Google in Settings → Accounts to see your mail.";
   }
   if (state.dataMode === "real" && state.syncLabel) return state.syncLabel;
+  if (state.dataMode === "real" && state.authError) return state.authError;
   const nav = resolveNav(state.nav, mode);
   if (nav.kind === "unread") return "Nothing unread.";
   if (nav.kind === "waiting") return "Nobody you’re waiting on.";

@@ -1,6 +1,6 @@
 import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
-import { GmailAPIClient, GmailAPIError, isGmailQuotaError } from "./gmailApi.js";
+import { formatGmailQuotaWait, GmailAPIClient, GmailAPIError, isGmailQuotaError } from "./gmailApi.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { decodeBase64Url } from "./pkce.js";
 import {
@@ -16,7 +16,7 @@ import {
   replySubject,
   uniquedEmails,
 } from "./gmailOutgoing.js";
-import { GmailSync, GmailSyncError } from "./gmailSync.js";
+import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
 import {
   applyDirectoryNames,
   applyPersonPhotos,
@@ -71,6 +71,7 @@ class SyncWorker {
   private quotaQuietUntil = 0;
   private quotaStrikes = 0;
   private quotaLogged = false;
+  private syncChain: Promise<void> = Promise.resolve();
 
   private get uiPreview(): boolean {
     return uiPreviewConfig.isEnabled();
@@ -100,7 +101,7 @@ class SyncWorker {
       this.persist();
     }
     if (this.prefs.dataMode === "real" && session) {
-      void this.sync("automatic", Boolean(!this.cache.historyID || this.cache.conversations.length === 0));
+      void this.queueSync("automatic", Boolean(!this.cache.historyID || this.cache.conversations.length === 0));
       void this.refreshPhotos();
       void this.refreshUserLabelsEarly();
       this.startLive();
@@ -154,7 +155,7 @@ class SyncWorker {
     this.prefs = prefsStore.load();
     if (mode === "real" && tokenStore.load()) {
       this.startLive();
-      void this.sync("automatic", !this.cache.historyID);
+      void this.queueSync("automatic", !this.cache.historyID);
     } else {
       this.stopLive();
       this.syncFraction = 0;
@@ -182,7 +183,7 @@ class SyncWorker {
       this.signingIn = false;
       this.push();
       void this.refreshPhotos();
-      await this.sync("full", this.prefs.dataMode === "real");
+      await this.queueSync("full", this.prefs.dataMode === "real");
       if (this.prefs.dataMode === "real") this.startLive();
     } catch (error) {
       this.signingIn = false;
@@ -216,7 +217,14 @@ class SyncWorker {
   async resync(): Promise<void> {
     if (this.uiPreview) return;
     this.authError = null;
-    await this.sync("full", true);
+    this.clearQuotaBackoff();
+    if (this.syncing) {
+      this.syncFraction = Math.max(this.syncFraction, 0.02);
+      this.syncLabel = this.syncLabel || "Resync queued…";
+      this.pushProgress();
+      this.push();
+    }
+    await this.queueSync("full", true);
   }
 
   async persistFork(payload: PersistForkPayload): Promise<void> {
@@ -584,7 +592,8 @@ class SyncWorker {
     if (this.prefs.dataMode !== "real") return;
     if (!tokenStore.load()) return;
     if (this.inQuotaBackoff()) return;
-    await this.sync("automatic", false);
+    if (this.syncing) return;
+    await this.queueSync("automatic", false);
   }
 
   private startLive(): void {
@@ -599,6 +608,18 @@ class SyncWorker {
       clearInterval(this.liveTimer);
       this.liveTimer = null;
     }
+  }
+
+  private queueSync(kind: SyncKind, userVisible: boolean): Promise<boolean> {
+    const run = this.syncChain.then(
+      () => this.sync(kind, userVisible),
+      () => this.sync(kind, userVisible),
+    );
+    this.syncChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   private async sync(kind: SyncKind, userVisible: boolean): Promise<boolean> {
@@ -945,25 +966,29 @@ class SyncWorker {
 
   private noteQuota(error: GmailAPIError): void {
     const now = Date.now();
-    this.authError = messageOf(error);
-    if (now < this.quotaQuietUntil && this.quotaLogged) return;
+    if (now < this.quotaQuietUntil && this.quotaLogged) {
+      this.authError = formatGmailQuotaWait(this.quotaQuietUntil - now);
+      return;
+    }
     this.quotaStrikes += 1;
     const waitMs = quotaBackoffMs(error, this.quotaStrikes);
     this.quotaQuietUntil = now + waitMs;
+    this.authError = formatGmailQuotaWait(waitMs);
     const seconds = Math.max(1, Math.round(waitMs / 1000));
     console.log(`[z8l] Gmail quota exceeded; backing off ${seconds}s`);
     this.quotaLogged = true;
   }
 
   private recordFailure(error: unknown, userVisible: boolean): void {
-    if (isGmailQuotaError(error)) {
-      this.noteQuota(error);
+    const root = error instanceof GmailPartialFetchError ? error.failure : error;
+    if (isGmailQuotaError(root)) {
+      this.noteQuota(root);
       return;
     }
     const authFailure =
-      error instanceof GmailAPIError && (error.isUnauthorized || error.status === 403);
-    if (userVisible || authFailure) this.authError = messageOf(error);
-    console.log("[z8l] sync failed:", messageOf(error));
+      root instanceof GmailAPIError && (root.isUnauthorized || root.status === 403);
+    if (userVisible || authFailure) this.authError = messageOf(root);
+    console.log("[z8l] sync failed:", messageOf(root));
   }
 
   private push(focusConversationID?: string): void {

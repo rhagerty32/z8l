@@ -27,7 +27,9 @@ export function shouldRetryGmailRequest(
     const longBackoff = retryAfterMs !== undefined && retryAfterMs >= 10_000;
     return !longBackoff;
   }
-  if (status === 403 && isGmailQuotaStatus(status, parsed)) return true;
+  // Quota 403s are handled by SyncWorker backoff. Retrying here holds the
+  // request lock for ~15s, burns more quota, and makes Resync look dead.
+  if (status === 403 && isGmailQuotaStatus(status, parsed)) return false;
   return false;
 }
 
@@ -103,6 +105,15 @@ export class GmailAPIError extends Error {
 
 export function isGmailQuotaError(error: unknown): error is GmailAPIError {
   return error instanceof GmailAPIError && error.isQuotaExceeded;
+}
+
+export function formatGmailQuotaWait(waitMs: number): string {
+  const seconds = Math.max(1, Math.round(waitMs / 1000));
+  if (seconds < 90) {
+    return `Gmail’s rate limit is exhausted. Wait ${seconds} seconds, then click Resync.`;
+  }
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `Gmail’s rate limit is exhausted. Wait about ${minutes} minutes, then click Resync.`;
 }
 
 export type GmailThreadDetail = "metadata" | "full";

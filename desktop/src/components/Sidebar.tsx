@@ -157,9 +157,14 @@ function InboxPulse({ state, collapsed }: { state: AppState; collapsed: boolean 
   const waitingOn = state.nav.kind === "waiting";
 
   if (caughtUp && !collapsed) {
+    const pulse = state.syncLabel
+      ? "Syncing…"
+      : state.authError
+        ? "Sync paused"
+        : "All caught up";
     return (
       <div className="sidebar-pulse" role="status">
-        <span className="sidebar-pulse-caught">All caught up</span>
+        <span className="sidebar-pulse-caught">{pulse}</span>
       </div>
     );
   }

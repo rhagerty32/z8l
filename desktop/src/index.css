@@ -1539,6 +1539,17 @@ button.sidebar-account-btn.is-on {
   gap: 10px;
 }
 
+.ghost-chip.account-resync {
+  border: 1px solid var(--border);
+  background: var(--bg, #fff);
+  color: var(--text);
+  font-weight: 620;
+}
+
+.ghost-chip.account-resync:hover {
+  background: var(--hover);
+}
+
 .account-status,
 .settings-hint,
 .settings-error {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   GmailAPIError,
+  formatGmailQuotaWait,
   gmailRetryBackoffMs,
   isGmailQuotaStatus,
   shouldRetryGmailRequest,
@@ -35,17 +36,21 @@ test("isGmailQuotaStatus rejects permission 403s", () => {
   );
 });
 
-test("shouldRetryGmailRequest retries quota 403 but not permission 403", () => {
+test("shouldRetryGmailRequest does not retry quota or permission 403s", () => {
   const quota = {
     message: "Quota exceeded for quota metric 'Total Query Cost'",
     reason: "quotaExceeded",
   };
-  assert.equal(shouldRetryGmailRequest(403, quota, 0), true);
-  assert.equal(shouldRetryGmailRequest(403, quota, 4), true);
-  assert.equal(shouldRetryGmailRequest(403, quota, 5), false);
+  assert.equal(shouldRetryGmailRequest(403, quota, 0), false);
+  assert.equal(shouldRetryGmailRequest(403, quota, 4), false);
 
   const denied = { message: "Insufficient Permission", reason: "insufficientPermissions" };
   assert.equal(shouldRetryGmailRequest(403, denied, 0), false);
+});
+
+test("formatGmailQuotaWait uses seconds under 90s and minutes after", () => {
+  assert.match(formatGmailQuotaWait(45_000), /Wait 45 seconds/);
+  assert.match(formatGmailQuotaWait(120_000), /Wait about 2 minutes/);
 });
 
 test("shouldRetryGmailRequest keeps 429/503 retry behavior", () => {

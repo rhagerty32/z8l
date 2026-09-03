@@ -18,6 +18,24 @@ export class GmailSyncError extends Error {
   }
 }
 
+export class GmailPartialFetchError extends Error {
+  constructor(
+    readonly failure: unknown,
+    readonly threads: GmailThread[],
+  ) {
+    super(failure instanceof Error ? failure.message : String(failure));
+    this.name = "GmailPartialFetchError";
+  }
+}
+
+function failureOf(error: unknown): unknown {
+  return error instanceof GmailPartialFetchError ? error.failure : error;
+}
+
+function threadsOf(error: unknown): GmailThread[] {
+  return error instanceof GmailPartialFetchError ? error.threads : [];
+}
+
 export const GmailSync = {
   inboxLimit: 50,
   sentLimit: 25,
@@ -35,7 +53,13 @@ export const GmailSync = {
       return { conversations: [], messages: {}, people: [] };
     }
     const client = new GmailAPIClient(accessToken);
-    const threads = await fetchThreads(client, threadIDs, detail);
+    let threads: GmailThread[];
+    try {
+      threads = await fetchThreads(client, threadIDs, detail);
+    } catch (error) {
+      threads = threadsOf(error);
+      if (threads.length === 0) throw failureOf(error);
+    }
     const mapped = mapThreads(threads, email, detail === "metadata");
     if (detail === "full") await inlineCidAttachments(client, threads, mapped);
     return {
@@ -81,10 +105,23 @@ export const GmailSync = {
     if (inboxIDs.length > 0) {
       await progress(0.12, "Loading inbox…");
       const inboxCount = inboxIDs.length;
-      inboxThreads = await fetchThreads(client, inboxIDs, "metadata", async (done) => {
-        const fraction = 0.12 + 0.38 * (done / Math.max(inboxCount, 1));
-        await progress(fraction, `Loading inbox ${done} of ${inboxCount}…`);
-      });
+      try {
+        inboxThreads = await fetchThreads(client, inboxIDs, "metadata", async (done) => {
+          const fraction = 0.12 + 0.38 * (done / Math.max(inboxCount, 1));
+          await progress(fraction, `Loading inbox ${done} of ${inboxCount}…`);
+        });
+      } catch (error) {
+        inboxThreads = threadsOf(error);
+        if (onInbox && inboxThreads.length > 0) {
+          const mapped = mapThreads(inboxThreads, email, true);
+          await onInbox({
+            conversations: mapped.conversations,
+            messages: mapped.messages,
+            people: mapped.people,
+          });
+        }
+        throw failureOf(error);
+      }
       if (onInbox) {
         const mapped = mapThreads(inboxThreads, email, true);
         await onInbox({
@@ -106,10 +143,23 @@ export const GmailSync = {
     if (restIDs.length > 0) {
       await progress(0.52, `Fetching ${restIDs.length} more threads…`);
       const restCount = restIDs.length;
-      restThreads = await fetchThreads(client, restIDs, "metadata", async (done) => {
-        const fraction = 0.52 + 0.44 * (done / Math.max(restCount, 1));
-        await progress(fraction, `Fetching ${done} of ${restCount}…`);
-      });
+      try {
+        restThreads = await fetchThreads(client, restIDs, "metadata", async (done) => {
+          const fraction = 0.52 + 0.44 * (done / Math.max(restCount, 1));
+          await progress(fraction, `Fetching ${done} of ${restCount}…`);
+        });
+      } catch (error) {
+        restThreads = threadsOf(error);
+        if (onInbox && (inboxThreads.length > 0 || restThreads.length > 0)) {
+          const mapped = mapThreads([...inboxThreads, ...restThreads], email, true);
+          await onInbox({
+            conversations: mapped.conversations,
+            messages: mapped.messages,
+            people: mapped.people,
+          });
+        }
+        throw failureOf(error);
+      }
     }
 
     const mapped = mapThreads([...inboxThreads, ...restThreads], email, true);
@@ -173,10 +223,7 @@ export const GmailSync = {
     });
 
     const mapped = mapThreads(found, email, true);
-    const removedIDs = [
-      ...missing.map((id) => stableUuid("thread", email, id)),
-      ...mapped.droppedConversationIDs,
-    ];
+    const removedIDs = missing.map((id) => stableUuid("thread", email, id));
     return {
       conversations: mapped.conversations,
       messages: mapped.messages,
@@ -248,11 +295,16 @@ async function fetchThreads(
 ): Promise<GmailThread[]> {
   const parallelism = detail === "metadata" ? 6 : 3;
   const threads: GmailThread[] = [];
-  await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
-    const thread = await client.thread(id, detail);
-    threads.push(thread);
-    if (progress) await progress(threads.length);
-  });
+  try {
+    await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
+      const thread = await client.thread(id, detail);
+      threads.push(thread);
+      if (progress) await progress(threads.length);
+    });
+  } catch (error) {
+    if (threads.length > 0) throw new GmailPartialFetchError(error, threads);
+    throw error;
+  }
   return threads;
 }
 

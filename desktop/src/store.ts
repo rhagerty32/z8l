@@ -729,7 +729,16 @@ export function actions() {
     },
 
     async resync() {
-      await desktopAPI()?.resync();
+      set({ syncLabel: state.syncLabel || "Starting resync…", syncFraction: Math.max(state.syncFraction, 0.02), authError: null });
+      try {
+        await desktopAPI()?.resync();
+      } catch (error) {
+        set({
+          syncLabel: "",
+          syncFraction: 0,
+          authError: error instanceof Error ? error.message : String(error),
+        });
+      }
     },
 
     selectNav(nav: Nav) {

@@ -17,13 +17,20 @@ import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover"
 export function ThreadInspector({
   state,
   conversation,
+  open,
 }: {
   state: AppState;
   conversation: Conversation | null;
+  open: boolean;
 }) {
+  const paneProps = {
+    "aria-hidden": !open,
+    inert: !open || undefined,
+  } as const;
+
   if (!conversation || state.composing) {
     return (
-      <aside className="inspector-pane empty-thread">
+      <aside className="inspector-pane empty-thread" {...paneProps}>
         <PanelResizeHandle panel="inspector" edge="start" />
         <strong>No conversation</strong>
         <span>People and files for the open thread show up here.</span>
@@ -40,7 +47,7 @@ export function ThreadInspector({
   const waiting = conversationWaitingStatus(conversation, state);
 
   return (
-    <aside className="inspector-pane">
+    <aside className="inspector-pane" {...paneProps}>
       <PanelResizeHandle panel="inspector" edge="start" />
       <div className="inspector-scroll">
         <div className="inspector-section-label">People</div>

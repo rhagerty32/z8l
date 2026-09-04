@@ -36,6 +36,16 @@ import {
 import { forkBranchState, forkNavDirection, isForkNavigation, unforkState } from "./fork";
 import { loadLockedNames, saveLockedName } from "./lockedNames";
 import { ingestMailSnapshot, resetMailNotifications } from "./mailNotifications";
+import {
+  ejectPane,
+  isMultiLayout,
+  layoutHasID,
+  placePane,
+  replaceFocused,
+  retainLayout,
+  type PlaceZone,
+  type ThreadLayout,
+} from "./threadLayout";
 import type { BranchRun } from "./timeline";
 import { bindingsEqual, type ShortcutBinding } from "./shortcuts";
 import { initialsFrom } from "./person";
@@ -81,6 +91,7 @@ import {
   soonestScheduledAt,
   upsertScheduledSend,
 } from "./scheduledSends";
+import { createUndoStack, type UndoEntry } from "./undoStack";
 
 export type SettingsSection =
   | "general"
@@ -99,6 +110,7 @@ export type AppState = {
   messages: Record<string, Message[]>;
   nav: Nav;
   selectedID: string | null;
+  threadLayout: ThreadLayout | null;
   search: string;
   composing: boolean;
   compose: ComposeDraft;
@@ -145,6 +157,7 @@ let state: AppState = {
   messages: {},
   nav: defaultInboxNav(getAppPrefs().inboxSortMode),
   selectedID: null,
+  threadLayout: null,
   search: "",
   composing: false,
   compose: emptyCompose,
@@ -177,6 +190,18 @@ const listeners = new Set<() => void>();
 const pendingSends = new Map<string, { kind: "reply" | "new"; messageID: string }>();
 const queuedSends = new Map<string, QueuedSend>();
 const SEND_UNDO_MS = 5000;
+const mailboxUndo = createUndoStack();
+let skipMailboxUndo = false;
+
+function recordMailboxUndo(entry: UndoEntry) {
+  if (skipMailboxUndo) return;
+  mailboxUndo.push(entry);
+}
+
+function forgetMailboxUndo(key: string) {
+  if (skipMailboxUndo) return;
+  mailboxUndo.drop(key);
+}
 
 type QueuedSend = {
   messageID: string;
@@ -204,10 +229,66 @@ function enqueueSend(job: Omit<QueuedSend, "timer">) {
     if (!current) return;
     queuedSends.delete(job.messageID);
     syncQueuedSendIDs();
+    mailboxUndo.drop(`send:${job.messageID}`);
     current.flush();
   }, SEND_UNDO_MS);
   queuedSends.set(job.messageID, { ...job, timer });
   syncQueuedSendIDs();
+}
+
+function recordSendUndo(messageID: string) {
+  recordMailboxUndo({
+    key: `send:${messageID}`,
+    label: "Send",
+    undo: () => actions().unsend(messageID),
+    redo: () => {},
+  });
+}
+
+function recordScheduleUndo(messageID: string) {
+  recordMailboxUndo({
+    key: `schedule:${messageID}`,
+    label: "Schedule send",
+    undo: () => actions().cancelScheduled(messageID),
+    redo: () => {},
+  });
+}
+
+function applyArchiveMove(id: string) {
+  if (state.dataMode === "real") void desktopAPI()?.archive(id);
+  moveMailbox(id, "archive");
+}
+
+function applyUnarchiveMove(id: string) {
+  if (state.dataMode === "real") void desktopAPI()?.unarchive?.(id);
+  const conversation = state.conversations.find((c) => c.id === id);
+  if (!conversation || conversation.mailbox !== "archive") return;
+  moveMailbox(id, "inbox");
+}
+
+function applySetSpamMove(id: string, spam: boolean) {
+  if (state.dataMode === "real") {
+    void desktopAPI()?.setSpam?.(id, spam);
+    return;
+  }
+  if (spam) {
+    moveMailbox(id, "spam");
+    return;
+  }
+  set((prev) => {
+    const updated: AppState = {
+      ...prev,
+      composing: false,
+      conversations: prev.conversations.map((c) =>
+        c.id === id ? { ...c, mailbox: "inbox", inboxTab: c.inboxTab ?? "primary" } : c,
+      ),
+    };
+    const still = listedConversations(updated);
+    return {
+      ...updated,
+      selectedID: still.some((c) => c.id === id) ? id : (still[0]?.id ?? null),
+    };
+  });
 }
 
 function dropQueuedMessage(conversationID: string, messageID: string, createdConversation: boolean) {
@@ -217,7 +298,11 @@ function dropQueuedMessage(conversationID: string, messageID: string, createdCon
     set({
       conversations: state.conversations.filter((item) => item.id !== conversationID),
       messages,
-      selectedID: state.selectedID === conversationID ? null : state.selectedID,
+      selectedID:
+        state.selectedID === conversationID
+          ? (state.threadLayout?.ids.find((id) => id !== conversationID) ?? null)
+          : state.selectedID,
+      threadLayout: ejectPane(state.threadLayout, conversationID),
     });
     persistConversationLabels(conversationID, []);
     return;
@@ -241,6 +326,24 @@ function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   emit();
 }
 
+function applyPaneRemoval(prev: AppState, id: string): AppState {
+  if (!layoutHasID(prev.threadLayout, id) && prev.selectedID !== id) return prev;
+  const nextLayout = ejectPane(prev.threadLayout, id);
+  const selectedID =
+    prev.selectedID === id
+      ? (nextLayout?.ids[0] ?? prev.threadLayout?.ids.find((item) => item !== id) ?? null)
+      : prev.selectedID;
+  return { ...prev, threadLayout: nextLayout, selectedID };
+}
+
+function markThreadOpened(id: string) {
+  dismissSnoozeUnread(id);
+  if (state.dataMode === "real") {
+    void desktopAPI()?.markRead(id);
+    void desktopAPI()?.hydrateThread(id);
+  }
+}
+
 function prefersReducedMotion() {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -251,6 +354,7 @@ function runWithForkTransition(
   apply: () => void,
 ) {
   const canAnimate =
+    !isMultiLayout(state.threadLayout) &&
     !prefersReducedMotion() &&
     typeof document !== "undefined" &&
     typeof document.startViewTransition === "function" &&
@@ -471,12 +575,13 @@ function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" |
 }
 
 function pickSelected(conversations: Conversation[], nav: Nav, current: string | null): string | null {
-  if (current && conversations.some((c) => c.id === current)) return current;
   const listed = listedConversations({ ...state, conversations, nav });
-  return listed[0]?.id ?? conversations[0]?.id ?? null;
+  if (current && listed.some((c) => c.id === current)) return current;
+  return listed[0]?.id ?? null;
 }
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
+  if (resetSelection) mailboxUndo.clear();
   const flags: Partial<AppState> = {
     dataMode: boot.dataMode,
     uiPreview: Boolean(boot.uiPreview),
@@ -530,6 +635,10 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     conversations,
     messages: mail.messages,
     selectedID,
+    threadLayout:
+      !resetSelection && !boot.focusConversationID
+        ? retainLayout(state.threadLayout, (id) => conversations.some((item) => item.id === id))
+        : null,
     gmailLabels: remoteLabels.labels,
   });
   ingestMailSnapshot({
@@ -747,9 +856,11 @@ export function actions() {
       }
       const next = { ...state, nav, composing: false, settingsOpen: false };
       const listed = listedConversations(next);
-      const selectedID = listed.some((c) => c.id === state.selectedID)
+      const selectedID = isMultiLayout(state.threadLayout)
         ? state.selectedID
-        : (listed[0]?.id ?? null);
+        : listed.some((c) => c.id === state.selectedID)
+          ? state.selectedID
+          : (listed[0]?.id ?? null);
       if (selectedID) dismissSnoozeUnread(selectedID);
       set({
         nav,
@@ -766,6 +877,10 @@ export function actions() {
     },
 
     selectConversation(id: string) {
+      if (isMultiLayout(state.threadLayout)) {
+        actions().focusPane(id);
+        return;
+      }
       dismissSnoozeUnread(id);
       const from = state.conversations.find((c) => c.id === state.selectedID);
       const to = state.conversations.find((c) => c.id === id);
@@ -781,6 +896,62 @@ export function actions() {
         void desktopAPI()?.markRead(id);
         void desktopAPI()?.hydrateThread(id);
       }
+    },
+
+    placeThread(id: string, zone: PlaceZone) {
+      if (!state.conversations.some((c) => c.id === id)) return;
+      const result = placePane(state.threadLayout, state.selectedID, id, zone);
+      if (!result) return;
+      set({
+        threadLayout: result.layout,
+        selectedID: result.selectedID,
+        composing: false,
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+      });
+      markThreadOpened(id);
+    },
+
+    focusPane(id: string) {
+      if (!state.conversations.some((c) => c.id === id)) return;
+      if (layoutHasID(state.threadLayout, id)) {
+        if (id === state.selectedID) {
+          markThreadOpened(id);
+          return;
+        }
+        set({
+          selectedID: id,
+          composing: false,
+          conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+        });
+        markThreadOpened(id);
+        return;
+      }
+      if (isMultiLayout(state.threadLayout) && state.selectedID) {
+        set({
+          threadLayout: replaceFocused(state.threadLayout, state.selectedID, id),
+          selectedID: id,
+          composing: false,
+          conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+        });
+        markThreadOpened(id);
+        return;
+      }
+      set({
+        selectedID: id,
+        composing: false,
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+      });
+      markThreadOpened(id);
+    },
+
+    unsplit() {
+      if (!state.threadLayout) return;
+      set({ threadLayout: null });
+    },
+
+    removeFromSplit(id: string) {
+      if (!layoutHasID(state.threadLayout, id) && state.selectedID !== id) return;
+      set((prev) => applyPaneRemoval(prev, id));
     },
 
     openConversation(id: string) {
@@ -933,6 +1104,7 @@ export function actions() {
           );
         },
       });
+      recordSendUndo(message.id);
     },
 
     setDraftAttachments(threadID: string, files: Attachment[]) {
@@ -972,6 +1144,7 @@ export function actions() {
       set({
         composing: true,
         selectedID: null,
+        threadLayout: null,
         compose: {
           ...emptyCompose,
           ...seed,
@@ -1120,6 +1293,7 @@ export function actions() {
           );
         },
       });
+      recordSendUndo(message.id);
     },
 
     scheduleReply(conversationID: string, sendAt: string) {
@@ -1218,6 +1392,7 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
+      recordScheduleUndo(message.id);
       if (state.dataMode !== "real") return;
       const parent = conversation.forkParentID
         ? state.conversations.find((c) => c.id === conversation.forkParentID)
@@ -1347,6 +1522,7 @@ export function actions() {
           selectedID: null,
         }));
       };
+      recordScheduleUndo(message.id);
       if (state.dataMode !== "real") return;
       fireGmailSchedule(
         {
@@ -1381,6 +1557,26 @@ export function actions() {
       );
     },
 
+    undoMailbox() {
+      if (!mailboxUndo.peekUndo()) return;
+      skipMailboxUndo = true;
+      try {
+        mailboxUndo.undo();
+      } finally {
+        skipMailboxUndo = false;
+      }
+    },
+
+    redoMailbox() {
+      if (!mailboxUndo.peekRedo()) return;
+      skipMailboxUndo = true;
+      try {
+        mailboxUndo.redo();
+      } finally {
+        skipMailboxUndo = false;
+      }
+    },
+
     archive(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || conversation.mailbox === "trash") return;
@@ -1392,62 +1588,55 @@ export function actions() {
         actions().unarchive(id);
         return;
       }
-      if (state.dataMode === "real") {
-        void desktopAPI()?.archive(id);
-        return;
-      }
-      moveMailbox(id, "archive");
+      applyArchiveMove(id);
+      recordMailboxUndo({
+        label: "Archive",
+        undo: () => applyUnarchiveMove(id),
+        redo: () => applyArchiveMove(id),
+      });
     },
 
     unarchive(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || conversation.mailbox !== "archive") return;
-      if (state.dataMode === "real") {
-        void desktopAPI()?.unarchive?.(id);
-        return;
-      }
-      moveMailbox(id, "inbox");
+      applyUnarchiveMove(id);
+      recordMailboxUndo({
+        label: "Unarchive",
+        undo: () => applyArchiveMove(id),
+        redo: () => applyUnarchiveMove(id),
+      });
     },
 
     trash(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
+      const prevMailbox = conversation.mailbox;
       clearSnoozeUntil(id);
       if (state.dataMode === "real") {
         void desktopAPI()?.trash(id);
         return;
       }
-      if (conversation.mailbox === "trash") {
+      if (prevMailbox === "trash") {
         removeConversation(id);
         return;
       }
       moveMailbox(id, "trash");
+      recordMailboxUndo({
+        label: "Trash",
+        undo: () => moveMailbox(id, prevMailbox),
+        redo: () => actions().trash(id),
+      });
     },
 
     setSpam(id: string, spam: boolean) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
-      if (state.dataMode === "real") {
-        void desktopAPI()?.setSpam?.(id, spam);
-        return;
-      }
-      if (spam) {
-        moveMailbox(id, "spam");
-        return;
-      }
-      set((prev) => {
-        const updated: AppState = {
-          ...prev,
-          composing: false,
-          conversations: prev.conversations.map((c) =>
-            c.id === id ? { ...c, mailbox: "inbox", inboxTab: c.inboxTab ?? "primary" } : c,
-          ),
-        };
-        const still = listedConversations(updated);
-        return {
-          ...updated,
-          selectedID: still.some((c) => c.id === id) ? id : (still[0]?.id ?? null),
-        };
+      if (spam ? conversation.mailbox === "spam" : conversation.mailbox !== "spam") return;
+      applySetSpamMove(id, spam);
+      recordMailboxUndo({
+        label: spam ? "Spam" : "Not spam",
+        undo: () => applySetSpamMove(id, !spam),
+        redo: () => applySetSpamMove(id, spam),
       });
     },
 
@@ -1471,6 +1660,7 @@ export function actions() {
           conversations: next.conversations,
           messages: next.messages,
           selectedID: nextSelected,
+          threadLayout: null,
           composing: state.selectedID === id ? false : state.composing,
         });
       });
@@ -1493,6 +1683,7 @@ export function actions() {
       queuedSends.delete(messageID);
       syncQueuedSendIDs();
       job.restore();
+      forgetMailboxUndo(`send:${messageID}`);
     },
 
     cancelScheduled(messageID: string) {
@@ -1506,6 +1697,7 @@ export function actions() {
       const draftId = record?.draftId;
       removeScheduledSend(messageID);
       dropQueuedMessage(conversationID, messageID, created);
+      forgetMailboxUndo(`schedule:${messageID}`);
       if (state.dataMode !== "real") return;
       if (scheduleId) {
         void desktopAPI()
@@ -1546,37 +1738,75 @@ export function actions() {
     },
 
     markUnread(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation || conversation.unread) return;
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: true } : c)),
       });
       if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
+      recordMailboxUndo({
+        label: "Mark unread",
+        undo: () => actions().markRead(id),
+        redo: () => actions().markUnread(id),
+      });
     },
 
     markRead(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation || !conversation.unread) return;
       dismissSnoozeUnread(id);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
       });
       if (state.dataMode === "real") void desktopAPI()?.markRead(id);
+      recordMailboxUndo({
+        label: "Mark read",
+        undo: () => actions().markUnread(id),
+        redo: () => actions().markRead(id),
+      });
     },
 
     snooze(id: string, until: Date) {
       if (until.getTime() <= Date.now()) return;
+      const previous = getSnoozedUntil(id);
       setSnoozeUntil(id, until);
       pushSnoozeNotification(id);
-      if (state.selectedID !== id) return;
-      const listed = listedConversations();
-      set({ selectedID: listed[0]?.id ?? null, composing: false });
+      if (state.selectedID === id || layoutHasID(state.threadLayout, id)) {
+        set((prev) => {
+          const next = applyPaneRemoval({ ...prev, composing: false }, id);
+          if (next.selectedID) return next;
+          return { ...next, selectedID: listedConversations(next)[0]?.id ?? null };
+        });
+      }
+      recordMailboxUndo({
+        label: "Snooze",
+        undo: () => {
+          if (previous && new Date(previous).getTime() > Date.now()) {
+            actions().snooze(id, new Date(previous));
+          } else {
+            actions().unsnooze(id);
+          }
+        },
+        redo: () => actions().snooze(id, until),
+      });
     },
 
     unsnooze(id: string) {
-      if (!isSnoozed(id)) return;
+      const previous = getSnoozedUntil(id);
+      if (!isSnoozed(id) || !previous) return;
       clearSnoozeUntil(id);
       void desktopAPI()?.cancelSnoozeNotification?.(id);
-      if (state.selectedID !== id) return;
-      const listed = listedConversations();
-      if (listed.some((c) => c.id === id)) return;
-      set({ selectedID: listed[0]?.id ?? null, composing: false });
+      if (state.selectedID === id) {
+        const listed = listedConversations();
+        if (!listed.some((c) => c.id === id)) {
+          set({ selectedID: listed[0]?.id ?? null, composing: false });
+        }
+      }
+      recordMailboxUndo({
+        label: "Unsnooze",
+        undo: () => actions().snooze(id, new Date(previous)),
+        redo: () => actions().unsnooze(id),
+      });
     },
 
     toggleWaitingDismiss(id: string) {
@@ -1585,15 +1815,29 @@ export function actions() {
       if (!conversation) return;
       const status = waitingStatus(conversation, waitingCtx(state));
       if (!status) return;
+      const last = state.messages[id]?.at(-1);
       if (status === "dismissed") {
         clearWaitingDismiss(id);
+        recordMailboxUndo({
+          label: "Waiting",
+          undo: () => dismissWaiting(id, last?.sentAt),
+          redo: () => clearWaitingDismiss(id),
+        });
         return;
       }
-      const last = state.messages[id]?.at(-1);
       dismissWaiting(id, last?.sentAt);
-      if (state.nav.kind !== "waiting" || state.selectedID !== id) return;
-      const listed = listedConversations();
-      set({ selectedID: listed[0]?.id ?? null, composing: false });
+      if (state.nav.kind === "waiting" && (state.selectedID === id || layoutHasID(state.threadLayout, id))) {
+        set((prev) => {
+          const next = applyPaneRemoval({ ...prev, composing: false }, id);
+          if (next.selectedID && (isMultiLayout(next.threadLayout) || next.selectedID !== id)) return next;
+          return { ...next, selectedID: listedConversations(next)[0]?.id ?? null };
+        });
+      }
+      recordMailboxUndo({
+        label: "Done",
+        undo: () => clearWaitingDismiss(id),
+        redo: () => dismissWaiting(id, last?.sentAt),
+      });
     },
 
     resurfaceSnoozed(ids: string[]) {
@@ -1622,6 +1866,7 @@ export function actions() {
           conversations: next.conversations,
           messages: next.messages,
           selectedID: next.forkID,
+          threadLayout: null,
           composing: false,
         });
       });
@@ -1684,9 +1929,17 @@ export function actions() {
     },
 
     setConversationLabels(id: string, userLabelIDs: string[]) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const previous = conversation.userLabelIDs ?? [];
       persistConversationLabels(id, userLabelIDs);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
+      });
+      recordMailboxUndo({
+        label: "Labels",
+        undo: () => actions().setConversationLabels(id, previous),
+        redo: () => actions().setConversationLabels(id, userLabelIDs),
       });
     },
 
@@ -1777,12 +2030,19 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
       const current = conversation.userLabelIDs ?? [];
-      const userLabelIDs = current.includes(labelID)
-        ? current.filter((existing) => existing !== labelID)
-        : [...current, labelID];
+      const adding = !current.includes(labelID);
+      const userLabelIDs = adding
+        ? [...current, labelID]
+        : current.filter((existing) => existing !== labelID);
       persistConversationLabels(id, userLabelIDs);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
+      });
+      const name = state.gmailLabels.find((label) => label.id === labelID)?.name ?? "label";
+      recordMailboxUndo({
+        label: adding ? `Label ${name}` : `Unlabel ${name}`,
+        undo: () => actions().toggleUserLabel(labelID, id),
+        redo: () => actions().toggleUserLabel(labelID, id),
       });
     },
 
@@ -2146,19 +2406,25 @@ function removeConversation(id: string) {
     const conversations = prev.conversations.filter((c) => c.id !== id);
     const messages = { ...prev.messages };
     delete messages[id];
-    const listed = listedConversations({ ...prev, conversations, messages });
-    return {
-      ...prev,
-      conversations,
-      messages,
-      composing: false,
-      selectedID: prev.selectedID === id ? (listed[0]?.id ?? null) : prev.selectedID,
-    };
+    const next = applyPaneRemoval({ ...prev, conversations, messages, composing: false }, id);
+    const listed = listedConversations(next);
+    if (next.selectedID && !listed.some((c) => c.id === next.selectedID) && !isMultiLayout(next.threadLayout)) {
+      return { ...next, selectedID: listed[0]?.id ?? null };
+    }
+    return next;
   });
 }
 
+function neighborAfter(listed: Conversation[], id: string): string | null {
+  const index = listed.findIndex((item) => item.id === id);
+  if (index < 0) return listed[0]?.id ?? null;
+  return listed[index + 1]?.id ?? listed[index - 1]?.id ?? null;
+}
+
 function moveMailbox(id: string, mailbox: Mailbox) {
-  const listedAfter = (next: AppState) => listedConversations(next);
+  const listed = listedConversations(state);
+  const neighbor = neighborAfter(listed, id);
+  const previousSelected = state.selectedID;
   set((prev) => {
     const updated: AppState = {
       ...prev,
@@ -2169,12 +2435,16 @@ function moveMailbox(id: string, mailbox: Mailbox) {
           : c,
       ),
     };
-    const still = listedAfter(updated);
-    return {
-      ...updated,
-      selectedID: still.some((c) => c.id === id) ? id : (still[0]?.id ?? null),
-    };
+    const afterRemoval = applyPaneRemoval(updated, id);
+    const still = listedConversations(afterRemoval);
+    if (still.some((c) => c.id === id)) return afterRemoval;
+    if (afterRemoval.selectedID && still.some((c) => c.id === afterRemoval.selectedID)) {
+      return afterRemoval;
+    }
+    const selectedID = (neighbor && still.some((c) => c.id === neighbor) ? neighbor : still[0]?.id) ?? null;
+    return { ...afterRemoval, selectedID };
   });
+  if (state.selectedID && state.selectedID !== previousSelected) markThreadOpened(state.selectedID);
 }
 
 export const TABS: { id: InboxTab; label: string }[] = [

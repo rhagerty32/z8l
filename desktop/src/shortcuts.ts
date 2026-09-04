@@ -23,6 +23,8 @@ export type ShortcutId =
   | "nextConversation"
   | "previousConversation"
   | "markUnread"
+  | "undo"
+  | "redo"
   | "archive"
   | "dismissWaiting"
   | "spam"
@@ -150,6 +152,20 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "u", meta: true, shift: true },
   },
   {
+    id: "undo",
+    section: "conversation",
+    label: "Undo",
+    description: "Undo the last mailbox action (archive, label, send, and similar).",
+    default: { key: "z", meta: true },
+  },
+  {
+    id: "redo",
+    section: "conversation",
+    label: "Redo",
+    description: "Redo the last undone mailbox action.",
+    default: { key: "z", meta: true, shift: true },
+  },
+  {
     id: "archive",
     section: "conversation",
     label: "Archive / Restore",
@@ -180,22 +196,22 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   {
     id: "findInThread",
     section: "conversation",
-    label: "Find in thread",
-    description: "Search within the selected thread.",
+    label: "Find in threads",
+    description: "Search every thread visible in the reading pane, including a split.",
     default: { key: "f", meta: true },
   },
   {
     id: "findNext",
     section: "conversation",
     label: "Find next",
-    description: "Jump to the next match in the thread.",
+    description: "Jump to the next match across visible threads.",
     default: { key: "g", meta: true },
   },
   {
     id: "findPrevious",
     section: "conversation",
     label: "Find previous",
-    description: "Jump to the previous match in the thread.",
+    description: "Jump to the previous match across visible threads.",
     default: { key: "g", meta: true, shift: true },
   },
   {

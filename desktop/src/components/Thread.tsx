@@ -4,7 +4,8 @@ import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../em
 import { peelEmail } from "../emailPeel";
 import { HtmlPreviewModal, RawHtmlViewer } from "./RawHtmlViewer";
 import { editorPlainText } from "../editorSettings";
-import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel } from "../format";
+import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
+import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { useAppPrefs } from "../appPrefs";
@@ -12,7 +13,6 @@ import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscale
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import {
-  eventMatchesShortcut,
   formatShortcutLabel,
   getBinding,
   isRecordingShortcut,
@@ -28,7 +28,6 @@ import {
 } from "../threadCopy";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import {
-  findHits,
   highlightHtmlRoot,
   highlightPlain,
   type ThreadFindHit,
@@ -67,10 +66,30 @@ import { GrokBotHeaderButton } from "./GrokBotSend";
 import { SlackHeaderButton } from "./SlackSend";
 import { ContextMenu, MenuDivider, MenuSubmenu } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
-import { ThreadFindBar } from "./ThreadFindBar";
+import { useWorkspaceFind } from "../workspaceFind";
 
-export function Thread({ state, conversation }: { state: AppState; conversation: Conversation }) {
+export function Thread({
+  state,
+  conversation,
+  active = true,
+  onActivate,
+  canDragPane = false,
+  dataPaneId,
+  slot,
+  restIndex,
+}: {
+  state: AppState;
+  conversation: Conversation;
+  active?: boolean;
+  onActivate?: () => void;
+  canDragPane?: boolean;
+  dataPaneId?: string;
+  slot?: string;
+  restIndex?: number;
+}) {
   const prefs = useAppPrefs();
+  const splitDrag = useSplitDrag();
+  const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = new Set(state.account ? [state.account.email.toLowerCase()] : []);
   const title = conversationTitle(conversation, state.people, selfEmails);
   const others = conversation.participantEmails
@@ -90,10 +109,9 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   const [dismissed, setDismissed] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [findOpen, setFindOpen] = useState(false);
-  const [findQuery, setFindQuery] = useState("");
-  const [findIndex, setFindIndex] = useState(0);
-  const [findNonce, setFindNonce] = useState(0);
+  const workspaceFind = useWorkspaceFind(state);
+  const findOpen = workspaceFind.open;
+  const findQuery = workspaceFind.query;
   const [expandedBranchIDs, setExpandedBranchIDs] = useState<Set<string>>(new Set());
   const [expandedDigestIDs, setExpandedDigestIDs] = useState<Set<string>>(new Set());
   const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
@@ -117,13 +135,8 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     () => presentTimeline(items, digestMinCount(prefs.threadRunStyle, prefs.threadAutoDigest)),
     [items, prefs.threadRunStyle, prefs.threadAutoDigest],
   );
-  const hits = useMemo(
-    () => (findOpen ? findHits(messages, findQuery) : []),
-    [findOpen, messages, findQuery],
-  );
-  const currentHit = hits[findIndex] ?? null;
-  const hitsRef = useRef(hits);
-  hitsRef.current = hits;
+  const currentHit =
+    workspaceFind.current?.conversationID === conversation.id ? workspaceFind.current : null;
   const stickToBottom = useRef(true);
   const openedThreadID = useRef(conversation.id);
   const findOpenRef = useRef(findOpen);
@@ -164,9 +177,13 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   }, [conversation.id]);
 
   useEffect(() => {
+    if (!active) {
+      reportTailscaleTyping([], false);
+      return;
+    }
     const typing = editorPlainText(draft).length > 0 && typingKeys.length > 0;
     reportTailscaleTyping(typingKeys, typing);
-  }, [conversation.id, draft, typingKeys]);
+  }, [active, conversation.id, draft, typingKeys]);
 
   useEffect(() => {
     return () => reportTailscaleTyping([], false);
@@ -177,9 +194,6 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     setSuggesting(false);
     setDismissed(false);
     setDraftError(null);
-    setFindOpen(false);
-    setFindQuery("");
-    setFindIndex(0);
     setExpandedBranchIDs(new Set());
     setExpandedDigestIDs(new Set());
     setRenamingTitle(false);
@@ -188,12 +202,9 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   }, [conversation.id]);
 
   useEffect(() => {
-    if (hits.length === 0) {
-      if (findIndex !== 0) setFindIndex(0);
-      return;
-    }
-    if (findIndex >= hits.length) setFindIndex(0);
-  }, [hits.length, findIndex]);
+    if (workspaceFind.current?.conversationID !== conversation.id) return;
+    if (threadView === "files") setThreadView("messages");
+  }, [workspaceFind.current?.conversationID, workspaceFind.index, conversation.id, threadView]);
 
   useEffect(() => {
     if (!currentHit) return;
@@ -255,31 +266,9 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
   }, [messages, state.people, state.account]);
 
   useEffect(() => {
+    if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
-      if (eventMatchesShortcut(e, "findInThread")) {
-        e.preventDefault();
-        setFindOpen(true);
-        setFindNonce((n) => n + 1);
-        return;
-      }
-      if (eventMatchesShortcut(e, "findNext")) {
-        e.preventDefault();
-        if (findOpen) moveFind(1);
-        else setFindOpen(true);
-        return;
-      }
-      if (eventMatchesShortcut(e, "findPrevious")) {
-        e.preventDefault();
-        if (findOpen) moveFind(-1);
-        else setFindOpen(true);
-        return;
-      }
-      if (findOpen && eventMatchesShortcut(e, "cancel")) {
-        e.preventDefault();
-        closeFind();
-        return;
-      }
       if (
         (e.key === "a" || e.key === "A") &&
         (e.metaKey || e.ctrlKey) &&
@@ -295,10 +284,10 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [findOpen, hits.length, findIndex]);
+  }, [active, messages, state.people, state.account]);
 
   useEffect(() => {
-    if (!state.draftReplyAvailable || dismissed) return;
+    if (!active || !state.draftReplyAvailable || dismissed) return;
     if (editorPlainText(draft)) return;
     const last = messages.at(-1);
     if (!last || selfEmails.has(last.from.toLowerCase())) {
@@ -330,9 +319,11 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     messages.at(-1)?.id,
     state.draftReplyAvailable,
     dismissed,
+    active,
   ]);
 
   const showsSuggestion =
+    active &&
     state.draftReplyAvailable &&
     !dismissed &&
     !editorPlainText(draft) &&
@@ -352,18 +343,6 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
     } finally {
       setDrafting(false);
     }
-  };
-
-  const moveFind = (delta: number) => {
-    const list = hitsRef.current;
-    if (list.length === 0) return;
-    setFindIndex((index) => (index + delta + list.length) % list.length);
-  };
-
-  const closeFind = () => {
-    setFindOpen(false);
-    setFindQuery("");
-    setFindIndex(0);
   };
 
   const toggleBranch = (run: BranchRun) => {
@@ -401,10 +380,19 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
 
   return (
     <section
-      className="thread-pane"
+      className={[
+        active ? "thread-pane" : "thread-pane is-inactive",
+        splitSource ? "is-split-source" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-thread-run={prefs.threadRunStyle}
       data-thread-density={prefs.threadDensity}
       data-msg-preview={prefs.messagePreviewLength}
+      data-pane-id={dataPaneId ?? conversation.id}
+      data-slot={slot}
+      {...(restIndex != null && restIndex >= 0 ? { "data-rest": restIndex } : {})}
+      onPointerDown={() => onActivate?.()}
     >
       <header
         className="thread-header"
@@ -420,7 +408,27 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
               <ThreadTitleRename conversation={conversation} displayTitle={title} onDone={() => setRenamingTitle(false)} />
             ) : (
               <span
-                title="Double-click to rename"
+                className={canDragPane ? "thread-subject-handle" : undefined}
+                title={canDragPane ? "Drag to move this pane. Double-click to rename." : "Double-click to rename"}
+                onPointerDown={(event) => {
+                  if (!canDragPane || event.button !== 0) return;
+                  const handle = event.currentTarget.getBoundingClientRect();
+                  const card = listCardRect(conversation.id);
+                  const width = Math.round(card?.width ?? Math.max(handle.width, 160));
+                  const height = Math.round(card?.height ?? Math.max(handle.height, 28));
+                  beginSplitDrag(
+                    {
+                      conversationID: conversation.id,
+                      title,
+                      snippet: snippet(messages),
+                      width,
+                      height,
+                      offsetX: Math.min(Math.max(event.clientX - handle.left, 12), width - 12),
+                      offsetY: Math.min(Math.max(height / 2, 8), height - 6),
+                    },
+                    event.nativeEvent,
+                  );
+                }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   setRenamingTitle(true);
@@ -443,23 +451,21 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
             />
           ) : null}
           <button
-            className="icon-btn"
-            type="button"
-            title="Find in thread"
-            onClick={() => {
-              setFindOpen(true);
-              setFindNonce((n) => n + 1);
-            }}
-          >
-            <Icon name="search" />
-          </button>
-          <button
             className={conversation.pinnedAt ? "icon-btn is-on" : "icon-btn"}
             type="button"
             title={conversation.pinnedAt ? "Unpin" : "Pin"}
             onClick={() => actions().togglePin(conversation.id)}
           >
             <Icon name="pin" />
+          </button>
+          <button
+            className={threadView === "files" ? "icon-btn is-on" : "icon-btn"}
+            type="button"
+            title={threadView === "files" ? "Show messages" : "Show attachments"}
+            aria-pressed={threadView === "files"}
+            onClick={() => setThreadView((view) => (view === "files" ? "messages" : "files"))}
+          >
+            <Icon name="frame" />
           </button>
           {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
             <button
@@ -487,62 +493,29 @@ export function Thread({ state, conversation }: { state: AppState; conversation:
             </button>
           ) : conversation.mailbox === "archive" ? (
             <button
-              className="ghost-chip"
+              className="icon-btn"
               type="button"
-              title={formatShortcutLabel(getBinding("archive"))}
+              title="Unarchive"
+              aria-label="Unarchive"
               onClick={() => actions().unarchive(conversation.id)}
             >
-              Unarchive
+              <Icon name="archive" />
             </button>
           ) : conversation.mailbox !== "trash" ? (
             <button
-              className="ghost-chip"
+              className="icon-btn"
               type="button"
-              title={formatShortcutLabel(getBinding("archive"))}
+              title={formatShortcutLabel(getBinding("archive")) ? `Archive (${formatShortcutLabel(getBinding("archive"))})` : "Archive"}
+              aria-label="Archive"
               onClick={() => actions().archive(conversation.id)}
             >
-              Archive
+              <Icon name="archive" />
             </button>
           ) : null}
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
         </div>
       </header>
-      <div className="thread-subnav" role="tablist" aria-label="Thread view">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={threadView === "messages"}
-          className={threadView === "messages" ? "thread-subnav-tab is-on" : "thread-subnav-tab"}
-          onClick={() => setThreadView("messages")}
-        >
-          Messages
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={threadView === "files"}
-          className={threadView === "files" ? "thread-subnav-tab is-on" : "thread-subnav-tab"}
-          onClick={() => setThreadView("files")}
-        >
-          Attachments{threadFiles.length > 0 ? ` · ${threadFiles.length}` : ""}
-        </button>
-      </div>
-      {findOpen ? (
-        <ThreadFindBar
-          query={findQuery}
-          currentIndex={findIndex}
-          total={hits.length}
-          focusNonce={findNonce}
-          onQuery={(value) => {
-            setFindQuery(value);
-            setFindIndex(0);
-          }}
-          onNext={() => moveFind(1)}
-          onPrevious={() => moveFind(-1)}
-          onClose={closeFind}
-        />
-      ) : null}
       <div ref={scroller} className="thread-scroll">
         <div className="thread-scroll-inner">
           {threadView === "files" ? (

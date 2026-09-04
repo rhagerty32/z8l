@@ -6,6 +6,7 @@ import {
   PANEL_LAYOUT,
   type ResizablePanel,
 } from "../panelLayout";
+import { getState } from "../store";
 
 const PREF_KEY: Record<ResizablePanel, "sidebarWidth" | "conversationListWidth" | "inspectorWidth"> = {
   sidebar: "sidebarWidth",
@@ -44,6 +45,7 @@ export function PanelResizeHandle({ panel, edge }: Props) {
         listOpen: live.conversationListOpen,
         inspectorWidth: live.inspectorWidth,
         inspectorOpen: live.inspectorOpen,
+        paneCount: getState().threadLayout?.ids.length ?? 1,
       });
     },
     [panel],

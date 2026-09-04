@@ -14,7 +14,11 @@ const SCROLLER_SELECTOR = [
   ".attach-preview-body",
   ".command-palette-list",
   ".composer-editor",
+  ".composer-toolbar-groups",
+  ".composer-toolbar-buttons",
 ].join(",");
+
+const HORIZONTAL_SELECTOR = ".composer-toolbar-groups, .composer-toolbar-buttons";
 
 const EDGE = 1;
 
@@ -24,6 +28,12 @@ function setVar(el: HTMLElement, name: string, on: boolean) {
 }
 
 function updateScroller(el: HTMLElement) {
+  if (el.matches(HORIZONTAL_SELECTOR)) {
+    const xOverflow = el.scrollWidth - el.clientWidth > EDGE;
+    setVar(el, "--scroll-fade-left", xOverflow && el.scrollLeft > EDGE);
+    setVar(el, "--scroll-fade-right", xOverflow && el.scrollLeft + el.clientWidth < el.scrollWidth - EDGE);
+    return;
+  }
   const yOverflow = el.scrollHeight - el.clientHeight > EDGE;
   setVar(el, "--scroll-fade-top", yOverflow && el.scrollTop > EDGE);
   setVar(el, "--scroll-fade-bottom", yOverflow && el.scrollTop + el.clientHeight < el.scrollHeight - EDGE);

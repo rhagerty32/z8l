@@ -1,15 +1,33 @@
-import { Monitor, Moon, Sun } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   OUTGOING_ACCENTS,
   PREVIEW_LENGTHS,
-  UNREAD_ACCENTS,
   patchAppPrefs,
   useAppPrefs,
   type MessagePreviewLength,
   type OutgoingAccent,
-  type UnreadAccent,
 } from "../appPrefs";
+import {
+  COLOR_PRESETS,
+  COLOR_TOKENS,
+  applyImportedColors,
+  formatThemeExport,
+  getColorTheme,
+  parseHex,
+  parseThemeExport,
+  resolveColors,
+  schemeFromMode,
+  setColorPreset,
+  setColorToken,
+  setWindowGradient,
+  subscribeColorTheme,
+  surpriseColors,
+  tintedFieldBackground,
+  type ColorScheme,
+  type ColorToken,
+  type ThemeColors,
+} from "../colorTheme";
 import {
   getShowTrafficLights,
   setShowTrafficLights,
@@ -31,9 +49,9 @@ const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
 ];
 
 const OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
-  { id: "system", label: "System", icon: Monitor },
   { id: "light", label: "Light", icon: Sun },
   { id: "dark", label: "Dark", icon: Moon },
+  { id: "system", label: "System", icon: Monitor },
 ];
 
 export function SettingsTheme() {
@@ -50,16 +68,16 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Theme, thread look, message color, and window chrome on this device.</p>
+          <p>Color mode, sidebar theme, thread look, and window chrome on this device.</p>
         </div>
       </header>
       <div className="settings-body">
         <div className="settings-field">
           <div className="settings-field-label">
-            <strong>Theme</strong>
-            <span>Match your system or pick a fixed look.</span>
+            <strong>Color Mode</strong>
+            <span>Choose if z8l’s appearance should be light or dark, or follow your computer’s settings.</span>
           </div>
-          <div className="theme-picker">
+          <div className="color-mode-picker">
             {OPTIONS.map((option) => {
               const Icon = option.icon;
               const active = theme === option.id;
@@ -77,6 +95,8 @@ export function SettingsTheme() {
             })}
           </div>
         </div>
+
+        <ColorThemeStudio />
 
         <AppIconPicker />
 
@@ -106,7 +126,7 @@ export function SettingsTheme() {
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Thread list</strong>
-            <span>Unread threads can use a dot, a light background, bold text, or any mix. The accent colors the dot and the background.</span>
+            <span>Unread threads can use a dot, a light background, bold text, or any mix. Presence from your theme colors the dot and the wash.</span>
           </div>
           <ToggleRow
             label="Unread dot"
@@ -123,22 +143,6 @@ export function SettingsTheme() {
             on={prefs.unreadBold}
             onChange={(on) => patchAppPrefs({ unreadBold: on })}
           />
-          <div className="pref-accent-row">
-            <span>Accent</span>
-            <div className="pref-accents">
-              {UNREAD_ACCENTS.map((accent) => (
-                <button
-                  key={accent.id}
-                  className={prefs.unreadAccent === accent.id ? "pref-accent is-active" : "pref-accent"}
-                  type="button"
-                  title={accent.title}
-                  aria-label={accent.title}
-                  style={{ background: `#${accent.hex}` }}
-                  onClick={() => patchAppPrefs({ unreadAccent: accent.id as UnreadAccent })}
-                />
-              ))}
-            </div>
-          </div>
           <UnreadPreview prefs={prefs} />
         </div>
 
@@ -196,7 +200,7 @@ export function SettingsTheme() {
             <div className="settings-field">
               <div className="settings-field-label">
                 <strong>Quotes and signatures</strong>
-                <span>Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find in thread still expands a hit.</span>
+                <span>Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find still expands a hit.</span>
               </div>
               <div className="theme-picker pref-choice-grid">
                 {THREAD_QUOTE_STYLES.map((option) => (
@@ -283,6 +287,261 @@ export function SettingsTheme() {
   );
 }
 
+function useResolvedScheme(): ColorScheme {
+  const mode = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
+  const systemLight = useSyncExternalStore(
+    (listener) => {
+      const media = window.matchMedia("(prefers-color-scheme: light)");
+      media.addEventListener("change", listener);
+      return () => media.removeEventListener("change", listener);
+    },
+    () => window.matchMedia("(prefers-color-scheme: light)").matches,
+    () => false,
+  );
+  return mode === "system" ? (systemLight ? "light" : "dark") : schemeFromMode(mode);
+}
+
+function ColorThemeStudio() {
+  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
+  const scheme = useResolvedScheme();
+  const colors = resolveColors(colorTheme, scheme);
+  const [tab, setTab] = useState<"presets" | "custom">(colorTheme.presetId === "custom" ? "custom" : "presets");
+  const [shareNote, setShareNote] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importValue, setImportValue] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const share = async () => {
+    const payload = formatThemeExport(colors);
+    try {
+      await navigator.clipboard.writeText(payload);
+      setShareNote("Copied");
+    } catch {
+      setShareNote(payload);
+    }
+    window.setTimeout(() => setShareNote(null), 2400);
+  };
+
+  const applyImport = () => {
+    const parsed = parseThemeExport(importValue);
+    if (!parsed) {
+      setImportError("Use four hex colors, like #111111,#2A2A2A,#5B9CFF,#A3A3A3");
+      return;
+    }
+    applyImportedColors(parsed);
+    setImportError(null);
+    setImportOpen(false);
+    setImportValue("");
+    setTab("custom");
+  };
+
+  return (
+    <div className="settings-field color-theme-studio">
+      <div className="theme-tabs" role="tablist" aria-label="Theme source">
+        <button
+          className={tab === "presets" ? "theme-tab is-active" : "theme-tab"}
+          type="button"
+          role="tab"
+          aria-selected={tab === "presets"}
+          onClick={() => setTab("presets")}
+        >
+          z8l themes
+        </button>
+        <button
+          className={tab === "custom" ? "theme-tab is-active" : "theme-tab"}
+          type="button"
+          role="tab"
+          aria-selected={tab === "custom"}
+          onClick={() => setTab("custom")}
+        >
+          Custom theme
+        </button>
+      </div>
+
+      {tab === "presets" ? (
+        <div className="theme-preset-grid">
+          {COLOR_PRESETS.map((preset) => {
+            const active = colorTheme.presetId === preset.id;
+            const swatches = colorsForPreview(preset, scheme);
+            return (
+              <button
+                key={preset.id}
+                className={active ? "theme-preset is-active" : "theme-preset"}
+                type="button"
+                onClick={() => setColorPreset(preset.id)}
+              >
+                <span className="theme-preset-swatches" aria-hidden>
+                  <i style={{ background: swatches[0] }} />
+                  <i style={{ background: swatches[1] }} />
+                  <i style={{ background: swatches[2] }} />
+                  <i style={{ background: swatches[3] }} />
+                </span>
+                <strong>{preset.name}</strong>
+                <em>{preset.purpose}</em>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <>
+          <div className="settings-field-label">
+            <strong>Theme colors</strong>
+            <span>These follow Color Mode. Edit the light set in Light, the dark set in Dark.</span>
+          </div>
+          <div className="theme-color-actions">
+            <button type="button" onClick={() => void share()}>
+              <Share size={14} strokeWidth={1.75} aria-hidden />
+              Share
+            </button>
+            <button type="button" onClick={() => setImportOpen((open) => !open)}>
+              <Upload size={14} strokeWidth={1.75} aria-hidden />
+              Import
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                surpriseColors();
+                setTab("custom");
+              }}
+            >
+              <Sparkles size={14} strokeWidth={1.75} aria-hidden />
+              Surprise me
+            </button>
+            {shareNote ? <span className="theme-color-note">{shareNote}</span> : null}
+          </div>
+          {importOpen ? (
+            <div className="theme-import-row">
+              <input
+                className="settings-text-input"
+                value={importValue}
+                placeholder="#111111,#2A2A2A,#5B9CFF,#A3A3A3"
+                onChange={(event) => setImportValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") applyImport();
+                }}
+              />
+              <button className="settings-save" type="button" onClick={applyImport}>
+                Apply
+              </button>
+              {importError ? <span className="theme-color-note is-error">{importError}</span> : null}
+            </div>
+          ) : null}
+          <div className="theme-color-grid">
+            {COLOR_TOKENS.map((token) => (
+              <ColorField
+                key={`${scheme}-${token.id}`}
+                token={token.id}
+                label={token.label}
+                detail={token.detail}
+                value={colors[token.id]}
+                scheme={scheme}
+              />
+            ))}
+          </div>
+          <button
+            className={colorTheme.windowGradient ? "theme-gradient-row is-on" : "theme-gradient-row"}
+            type="button"
+            role="switch"
+            aria-checked={colorTheme.windowGradient}
+            onClick={() => setWindowGradient(!colorTheme.windowGradient)}
+          >
+            <span className={colorTheme.windowGradient ? "theme-check is-on" : "theme-check"} aria-hidden>
+              {colorTheme.windowGradient ? <Check size={12} strokeWidth={2.5} /> : null}
+            </span>
+            <span className="theme-gradient-copy">
+              <strong>
+                Window gradient
+                <i className="theme-gradient-swatch" aria-hidden />
+              </strong>
+              <em>Blend System navigation and Selected items in the window chrome.</em>
+            </span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function colorsForPreview(
+  preset: { light: ThemeColors; dark: ThemeColors },
+  scheme: ColorScheme,
+): string[] {
+  const colors = preset[scheme];
+  return [colors.navigation, colors.selected, colors.presence, colors.notifications];
+}
+
+function ColorField({
+  token,
+  label,
+  detail,
+  value,
+  scheme,
+}: {
+  token: ColorToken;
+  label: string;
+  detail: string;
+  value: string;
+  scheme: ColorScheme;
+}) {
+  const pickerRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(value);
+  const [editing, setEditing] = useState(false);
+
+  const shown = editing ? draft : value;
+
+  const commit = (raw: string) => {
+    const parsed = parseHex(raw);
+    if (parsed) setColorToken(token, parsed, scheme);
+    else setDraft(value);
+  };
+
+  return (
+    <div className="theme-color-item">
+      <span className="theme-color-label">
+        {label}
+        <em>{detail}</em>
+      </span>
+      <div className="theme-color-field" style={{ background: tintedFieldBackground(value) }}>
+        <input
+          ref={pickerRef}
+          className="theme-color-native"
+          type="color"
+          value={value.toLowerCase()}
+          aria-label={`${label} color`}
+          onChange={(event) => setColorToken(token, event.target.value, scheme)}
+        />
+        <span className="theme-color-swatch" style={{ background: value }} onClick={() => pickerRef.current?.click()} />
+        <input
+          className="theme-color-hex"
+          value={shown}
+          spellCheck={false}
+          aria-label={`${label} hex`}
+          onFocus={() => {
+            setDraft(value);
+            setEditing(true);
+          }}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => {
+            setEditing(false);
+            commit(draft);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commit(draft);
+          }}
+        />
+        <button
+          className="theme-color-edit"
+          type="button"
+          aria-label={`Pick ${label}`}
+          onClick={() => pickerRef.current?.click()}
+        >
+          <Pencil size={14} strokeWidth={1.75} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AppIconPicker() {
   const [appIcon, setAppIcon] = useState<AppIconStyle>("light");
   const api = desktopAPI();
@@ -357,21 +616,21 @@ function UnreadPreview({
     unreadShowDot: boolean;
     unreadShowBackground: boolean;
     unreadBold: boolean;
-    unreadAccent: UnreadAccent;
   };
 }) {
-  const hex = UNREAD_ACCENTS.find((item) => item.id === prefs.unreadAccent)?.hex ?? "5B9CFF";
+  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
+  const hex = resolveColors(colorTheme).presence;
   return (
     <div
       className="unread-preview"
       style={{
-        background: prefs.unreadShowBackground ? `#${hex}38` : "var(--hover)",
+        background: prefs.unreadShowBackground ? `${hex}38` : "var(--hover)",
         fontWeight: prefs.unreadBold ? 620 : 400,
       }}
       aria-label="Unread thread preview"
     >
       <div className="conv-top">
-        {prefs.unreadShowDot ? <span className="unread-dot" style={{ background: `#${hex}`, opacity: 1 }} /> : null}
+        {prefs.unreadShowDot ? <span className="unread-dot" style={{ background: hex, opacity: 1 }} /> : null}
         <span className="conv-title">Revenue share split</span>
         <span className="conv-time">12:24 PM</span>
       </div>

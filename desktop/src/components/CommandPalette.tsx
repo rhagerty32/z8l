@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { RefreshCw, Settings } from "lucide-react";
-import { getAppPrefs, setSidebarOpen, toggleConversationList, toggleInspector } from "../appPrefs";
+import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding, type ShortcutId } from "../shortcuts";
@@ -389,9 +389,9 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       title: prefs.sidebarOpen ? "Hide sidebar" : "Show sidebar",
       subtitle: "Toggle the mailbox sidebar",
       hint: hint("toggleSidebar"),
-      icon: <Icon name="primary" size={15} />,
+      icon: <Icon name="sidebar" size={15} />,
       pinned: false,
-      run: () => setSidebarOpen(!prefs.sidebarOpen),
+      run: () => toggleSidebar(),
     },
   ];
 }

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { toggleInspector, useAppPrefs } from "../appPrefs";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
   conversationTitle,
@@ -8,7 +8,7 @@ import {
   relativeListTime,
   snippet,
 } from "../format";
-import { Icon } from "../icons";
+import { Icon, SplitSlotIcon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
@@ -20,6 +20,8 @@ import { ConversationLabelMarks } from "./LabelTag";
 import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { WaitingDismissControl } from "./WaitingDismissControl";
+import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
+import { splitSlotFor } from "../threadLayout";
 
 type Menu = { id: string; x: number; y: number };
 
@@ -31,11 +33,20 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const title = listTitle(state, prefs.inboxSortMode);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renamingID, setRenamingID] = useState<string | null>(null);
-  const inspectorShortcut = formatShortcutLabel(getBinding("toggleInspector"));
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
+  const listRef = useRef<HTMLElement>(null);
+  const drag = useSplitDrag();
+
+  useEffect(() => {
+    setSplitListTarget(listRef.current);
+    return () => setSplitListTarget(null);
+  }, []);
 
   return (
-    <section className="list-pane">
+    <section
+      ref={listRef}
+      className={drag.zone?.type === "eject" ? "list-pane is-eject-target" : "list-pane"}
+    >
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
         <div className="list-header-leading">
@@ -51,16 +62,6 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           </button>
         </div>
         <div className="list-header-actions">
-          <button
-            className="icon-btn"
-            type="button"
-            title={prefs.inspectorOpen ? `Hide inspector (${inspectorShortcut})` : `Show inspector (${inspectorShortcut})`}
-            aria-label={prefs.inspectorOpen ? "Hide inspector" : "Show inspector"}
-            aria-pressed={prefs.inspectorOpen}
-            onClick={() => toggleInspector()}
-          >
-            <Icon name="inspector" />
-          </button>
           <button className="icon-btn" type="button" title="New message (⌘N)" onClick={() => actions().beginCompose()}>
             <Icon name="compose" />
           </button>
@@ -156,13 +157,27 @@ function PinCell({
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
   const selected = state.selectedID === conversation.id;
+  const drag = useSplitDrag();
+  const source = drag.active && drag.conversationID === conversation.id;
+  const slot = splitSlotFor(state.threadLayout, conversation.id);
+  const splitOpen = Boolean(slot);
   return (
     <div
-      className={selected ? "pin-cell is-selected" : "pin-cell"}
+      className={[
+        "pin-cell",
+        selected || splitOpen ? "is-selected" : "",
+        splitOpen ? "is-split" : "",
+        source ? "is-split-source" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-conversation-id={conversation.id}
       role="button"
       tabIndex={0}
+      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, "")}
       onClick={() => {
-        if (!renaming) actions().selectConversation(conversation.id);
+        if (renaming || consumeSplitDragClick()) return;
+        actions().selectConversation(conversation.id);
       }}
       onDoubleClick={() => onBeginRename()}
       onContextMenu={(e) => {
@@ -174,6 +189,11 @@ function PinCell({
       }}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
+      {slot ? (
+        <span className="pin-split-slot" title={slot.label} aria-label={slot.label}>
+          <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} size={13} />
+        </span>
+      ) : null}
       <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={56} />
       <span className="pin-title">
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
@@ -206,6 +226,10 @@ function ConversationRow({
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
   const selected = state.selectedID === conversation.id;
+  const drag = useSplitDrag();
+  const source = drag.active && drag.conversationID === conversation.id;
+  const slot = splitSlotFor(state.threadLayout, conversation.id);
+  const splitOpen = Boolean(slot);
   const preview = snippet(state.messages[conversation.id] ?? []);
   const last = state.messages[conversation.id]?.at(-1);
   const outgoing = last ? last.from === state.account?.email : false;
@@ -216,14 +240,19 @@ function ConversationRow({
     <div
       className={[
         "conv-row",
-        selected ? "is-selected" : "",
+        selected || splitOpen ? "is-selected" : "",
+        splitOpen ? "is-split" : "",
+        source ? "is-split-source" : "",
         conversation.unread ? "is-unread" : "",
         snoozeOpen ? "is-actions-open" : "",
       ].join(" ")}
+      data-conversation-id={conversation.id}
       role="button"
       tabIndex={0}
+      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, preview)}
       onClick={() => {
-        if (!renaming) actions().selectConversation(conversation.id);
+        if (renaming || consumeSplitDragClick()) return;
+        actions().selectConversation(conversation.id);
       }}
       onDoubleClick={() => onBeginRename()}
       onContextMenu={(e) => {
@@ -246,6 +275,11 @@ function ConversationRow({
         ) : (
           <span className="conv-title">{title}</span>
         )}
+        {slot ? (
+          <span className="conv-split-slot" title={slot.label} aria-label={slot.label}>
+            <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
+          </span>
+        ) : null}
         <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} />
         <span className="conv-top-end">
           <span className="conv-top-meta">
@@ -329,7 +363,12 @@ function RowHoverActions({
   const readLabel = unread ? "Mark as read" : "Mark as unread";
 
   return (
-    <span className="conv-hover-actions" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+    <span
+      className="conv-hover-actions"
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
       {waiting ? (
         <WaitingDismissControl
           status={waiting}
@@ -403,6 +442,32 @@ function ListRestoreActions({ conversation }: { conversation: Conversation }) {
     );
   }
   return null;
+}
+
+function beginRowSplitDrag(
+  event: ReactPointerEvent,
+  state: AppState,
+  conversation: Conversation,
+  renaming: boolean,
+  preview: string,
+) {
+  if (renaming || event.button !== 0) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, .conv-hover-actions, .name-rename")) return;
+  const rect = event.currentTarget.getBoundingClientRect();
+  const self = new Set(state.account ? [state.account.email] : []);
+  beginSplitDrag(
+    {
+      conversationID: conversation.id,
+      title: conversationTitle(conversation, state.people, self),
+      snippet: preview,
+      width: rect.width,
+      height: rect.height,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+    },
+    event.nativeEvent,
+  );
 }
 
 function RenameField({

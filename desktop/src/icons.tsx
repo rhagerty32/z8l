@@ -21,7 +21,11 @@ export function Icon({
     | "compose"
     | "search"
     | "paperclip"
+    | "frame"
     | "inspector"
+    | "sidebar"
+    | "columns"
+    | "unsplit"
     | "tag"
     | "fork"
     | "close"
@@ -172,9 +176,51 @@ export function Icon({
           <path d="m8 13 6-6a3 3 0 1 1 4 4l-8 8a4.2 4.2 0 0 1-6-6l8-8" />
         </svg>
       );
+    case "frame":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="5" width="17" height="14" rx="1.75" />
+          <circle cx="8.6" cy="9.4" r="1.15" />
+          <path d="m4 16.2 5.1-5 3.2 3.2 2.3-2.3L20.5 16" />
+        </svg>
+      );
+    case "columns":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15" />
+        </svg>
+      );
+    case "unsplit":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+          <path d="M12 4.5v15" />
+          <path d="M8 12h8" />
+        </svg>
+      );
     case "inspector":
       return (
         <svg {...props}>
+          <path
+            className="inspector-icon-fill"
+            fill="none"
+            stroke="none"
+            d="M15.5 4.5H19a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-3.5z"
+          />
+          <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+          <path d="M15.5 4.5v15" />
+        </svg>
+      );
+    case "sidebar":
+      return (
+        <svg {...props} style={{ transform: "scaleX(-1)" }}>
+          <path
+            className="inspector-icon-fill"
+            fill="none"
+            stroke="none"
+            d="M15.5 4.5H19a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-3.5z"
+          />
           <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
           <path d="M15.5 4.5v15" />
         </svg>
@@ -263,6 +309,85 @@ export function Icon({
         </svg>
       );
   }
+}
+
+export function SplitSlotIcon({
+  kind,
+  index,
+  stack,
+  size = 12,
+}: {
+  kind: "row" | "row3" | "stack" | "grid";
+  index: number;
+  stack?: "top" | "bottom";
+  size?: number;
+}) {
+  const props = {
+    width: size,
+    height: size,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.4,
+    "aria-hidden": true as const,
+  };
+  const fill = (active: boolean) => (active ? "currentColor" : "none");
+  if (kind === "row") {
+    return (
+      <svg {...props}>
+        <rect x="1.5" y="3.5" width="13" height="9" rx="1.4" />
+        <path d="M8 3.5v9" />
+        <rect x="2.4" y="4.4" width="4.8" height="7.2" rx="0.6" fill={fill(index === 0)} stroke="none" />
+        <rect x="8.8" y="4.4" width="4.8" height="7.2" rx="0.6" fill={fill(index === 1)} stroke="none" />
+      </svg>
+    );
+  }
+  if (kind === "row3") {
+    return (
+      <svg {...props}>
+        <rect x="1.5" y="3.5" width="13" height="9" rx="1.4" />
+        <path d="M6 3.5v9" />
+        <path d="M10 3.5v9" />
+        <rect x="2.3" y="4.4" width="3" height="7.2" rx="0.5" fill={fill(index === 0)} stroke="none" />
+        <rect x="6.5" y="4.4" width="3" height="7.2" rx="0.5" fill={fill(index === 1)} stroke="none" />
+        <rect x="10.7" y="4.4" width="3" height="7.2" rx="0.5" fill={fill(index === 2)} stroke="none" />
+      </svg>
+    );
+  }
+  if (kind === "stack") {
+    const top = stack !== "bottom";
+    return (
+      <svg {...props}>
+        <rect x="1.5" y="2.5" width="13" height="11" rx="1.4" />
+        <path d="M1.5 8h13" />
+        {top ? <path d="M8 8v5.5" /> : <path d="M8 2.5v5.5" />}
+        {top ? (
+          <>
+            <rect x="2.4" y="3.4" width="11.2" height="3.8" rx="0.5" fill={fill(index === 0)} stroke="none" />
+            <rect x="2.4" y="8.8" width="4.8" height="3.8" rx="0.5" fill={fill(index === 1)} stroke="none" />
+            <rect x="8.8" y="8.8" width="4.8" height="3.8" rx="0.5" fill={fill(index === 2)} stroke="none" />
+          </>
+        ) : (
+          <>
+            <rect x="2.4" y="3.4" width="4.8" height="3.8" rx="0.5" fill={fill(index === 1)} stroke="none" />
+            <rect x="8.8" y="3.4" width="4.8" height="3.8" rx="0.5" fill={fill(index === 2)} stroke="none" />
+            <rect x="2.4" y="8.8" width="11.2" height="3.8" rx="0.5" fill={fill(index === 0)} stroke="none" />
+          </>
+        )}
+      </svg>
+    );
+  }
+  return (
+    <svg {...props}>
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.4" />
+      <path d="M8 2.5v11" />
+      <path d="M1.5 8h13" />
+      <rect x="2.4" y="3.4" width="4.8" height="3.8" rx="0.5" fill={fill(index === 0)} stroke="none" />
+      <rect x="8.8" y="3.4" width="4.8" height="3.8" rx="0.5" fill={fill(index === 1)} stroke="none" />
+      <rect x="2.4" y="8.8" width="4.8" height="3.8" rx="0.5" fill={fill(index === 2)} stroke="none" />
+      <rect x="8.8" y="8.8" width="4.8" height="3.8" rx="0.5" fill={fill(index === 3)} stroke="none" />
+    </svg>
+  );
 }
 
 /** Sprocket from repo-root HUBS.svg; orange fill swapped for currentColor. */

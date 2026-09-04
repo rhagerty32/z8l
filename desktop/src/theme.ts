@@ -45,6 +45,7 @@ export function applyTheme(next: Theme = theme) {
   if (next === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", next);
   syncNativeChrome(next);
+  window.dispatchEvent(new Event("z8l-theme-change"));
 }
 
 applyTheme(theme);

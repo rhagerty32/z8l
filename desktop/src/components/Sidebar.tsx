@@ -1,13 +1,13 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { accountPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
-import { FOLDERS, TABS, actions, scheduledCount, unreadCount, waitingCount, type AppState } from "../store";
+import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
 import { Avatar } from "./Avatar";
 import { LabelTagIcon } from "./LabelTag";
-import { TrafficLights } from "./TrafficLights";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import {
   Sidebar as SidebarRoot,
@@ -15,18 +15,16 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarRail,
   SidebarSeparator,
   useSidebar,
 } from "./ui/sidebar";
 
 export function Sidebar({ state }: { state: AppState }) {
   const account = state.account;
-  const { state: sidebarState, isMobile } = useSidebar();
+  const { open, isMobile } = useSidebar();
   const prefs = useAppPrefs();
   const folders = prefs.legacySentMailbox ? [{ id: "sent" as const, label: "Sent" }, ...FOLDERS] : FOLDERS;
   const resolved = resolveNav(state.nav, prefs.inboxSortMode);
@@ -36,13 +34,94 @@ export function Sidebar({ state }: { state: AppState }) {
     state.syncLabel ||
     account?.email ||
     (state.uiPreview ? "UI preview" : state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
+  const [peeking, setPeeking] = useState(false);
+  const [hoverHost, setHoverHost] = useState<Element | null>(null);
+  const peekingRef = useRef(false);
+  const peekLeave = useRef(0);
+  const peekExit = useRef(0);
+  const sidebarWidth = prefs.sidebarWidth;
+
+  const peekWrap = () => document.querySelector("[data-slot='sidebar-wrapper']");
+
+  const startPeek = () => {
+    window.clearTimeout(peekLeave.current);
+    window.clearTimeout(peekExit.current);
+    peekLeave.current = 0;
+    peekExit.current = 0;
+    const wrap = peekWrap();
+    wrap?.classList.remove("is-sidebar-peek-leaving");
+    if (peekingRef.current) {
+      wrap?.classList.add("is-sidebar-peek");
+      return;
+    }
+    peekingRef.current = true;
+    wrap?.classList.add("is-sidebar-peek");
+    setPeeking(true);
+  };
+
+  const endPeek = () => {
+    if (peekLeave.current || peekExit.current) return;
+    peekLeave.current = window.setTimeout(() => {
+      peekLeave.current = 0;
+      peekingRef.current = false;
+      setPeeking(false);
+      const wrap = peekWrap();
+      wrap?.classList.add("is-sidebar-peek-leaving");
+      wrap?.classList.remove("is-sidebar-peek");
+      peekExit.current = window.setTimeout(() => {
+        peekExit.current = 0;
+        wrap?.classList.remove("is-sidebar-peek-leaving");
+      }, 160);
+    }, 40);
+  };
+
+  useEffect(() => {
+    setHoverHost(document.querySelector("[data-slot='sidebar-wrapper']"));
+    return () => {
+      window.clearTimeout(peekLeave.current);
+      window.clearTimeout(peekExit.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      peekingRef.current = false;
+      window.clearTimeout(peekLeave.current);
+      window.clearTimeout(peekExit.current);
+      peekLeave.current = 0;
+      peekExit.current = 0;
+      const wrap = peekWrap();
+      wrap?.classList.remove("is-sidebar-peek", "is-sidebar-peek-leaving");
+      setPeeking(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (open) return;
+    const onMove = (event: PointerEvent) => {
+      const wrap = document.querySelector("[data-slot='sidebar-wrapper']");
+      const sidebar = document.querySelector("[data-slot='sidebar-container']");
+      const target = event.target as Node | null;
+      const rect = wrap?.getBoundingClientRect();
+      const holdWidth = sidebarWidth + 16;
+      const inZone =
+        !!rect &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom &&
+        event.clientX <= rect.left + (peekingRef.current ? holdWidth : 28);
+      if (inZone || (target && sidebar?.contains(target))) {
+        startPeek();
+        return;
+      }
+      if (peekingRef.current) endPeek();
+    };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    return () => document.removeEventListener("pointermove", onMove);
+  }, [open, sidebarWidth]);
 
   return (
-    <SidebarRoot collapsible="icon">
-      <SidebarHeader className="sidebar-chrome-header">
-        <TrafficLights compact={sidebarState === "collapsed"} />
-        <InboxPulse state={state} collapsed={sidebarState === "collapsed"} />
-      </SidebarHeader>
+    <>
+    <SidebarRoot collapsible="offcanvas">
       <SidebarContent>
         <SidebarGroup className="sidebar-nav-group">
           <SidebarGroupContent>
@@ -132,75 +211,25 @@ export function Sidebar({ state }: { state: AppState }) {
               z
             </span>
           )}
-          <div className="sidebar-account min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+          <div className="sidebar-account min-w-0 flex-1">
             <div className="sidebar-name">{headerName}</div>
             <div className="sidebar-email">{headerEmail}</div>
           </div>
         </button>
       </SidebarFooter>
-      {isMobile ? null : sidebarState === "collapsed" ? (
-        <SidebarRail />
-      ) : (
-        <PanelResizeHandle panel="sidebar" edge="end" />
-      )}
+      {isMobile || !open ? null : <PanelResizeHandle panel="sidebar" edge="end" />}
     </SidebarRoot>
-  );
-}
-
-function InboxPulse({ state, collapsed }: { state: AppState; collapsed: boolean }) {
-  const prefs = useAppPrefs();
-  const unread = unreadCount(state, { kind: "unread" });
-  const waiting = waitingCount(state);
-  const showWaiting = prefs.waitingEnabled;
-  const caughtUp = unread === 0 && (!showWaiting || waiting === 0);
-  const unreadOn = state.nav.kind === "unread";
-  const waitingOn = state.nav.kind === "waiting";
-
-  if (caughtUp && !collapsed) {
-    const pulse = state.syncLabel
-      ? "Syncing…"
-      : state.authError
-        ? "Sync paused"
-        : "All caught up";
-    return (
-      <div className="sidebar-pulse" role="status">
-        <span className="sidebar-pulse-caught">{pulse}</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="sidebar-pulse" role="group" aria-label="Inbox pulse">
-      <button
-        className={unreadOn ? "sidebar-pulse-part is-on" : "sidebar-pulse-part"}
-        type="button"
-        aria-pressed={unreadOn}
-        aria-label={`${unread} unread`}
-        title="Unread"
-        onClick={() => actions().selectNav({ kind: "unread" })}
-      >
-        <span className="sidebar-pulse-num">{unread}</span>
-        <span className="sidebar-pulse-word"> unread</span>
-      </button>
-      {showWaiting ? (
-        <>
-          <span className="sidebar-pulse-sep" aria-hidden>
-            ·
-          </span>
-          <button
-            className={waitingOn ? "sidebar-pulse-part is-on" : "sidebar-pulse-part"}
-            type="button"
-            aria-pressed={waitingOn}
-            aria-label={`${waiting} waiting`}
-            title="Waiting on a reply"
-            onClick={() => actions().selectNav({ kind: "waiting" })}
-          >
-            <span className="sidebar-pulse-num">{waiting}</span>
-            <span className="sidebar-pulse-word"> waiting</span>
-          </button>
-        </>
-      ) : null}
-    </div>
+    {isMobile || open || !hoverHost
+      ? null
+      : createPortal(
+          <div
+            className={peeking ? "sidebar-hover-edge is-holding" : "sidebar-hover-edge"}
+            onPointerEnter={startPeek}
+            aria-hidden
+          />,
+          hoverHost,
+        )}
+    </>
   );
 }
 

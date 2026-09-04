@@ -69,7 +69,7 @@ const desktopRoot = googleConfig.desktopRoot;
 const devUrl = process.env.VITE_DEV_SERVER_URL;
 
 function chromeBackground() {
-  return nativeTheme.shouldUseDarkColors ? "#111111" : "#f6f6f4";
+  return nativeTheme.shouldUseDarkColors ? "#111111" : "#ececee";
 }
 
 function windowFrom(event: IpcMainInvokeEvent) {
@@ -315,8 +315,8 @@ function installAppMenu() {
     {
       label: "Edit",
       submenu: [
-        { role: "undo" },
-        { role: "redo" },
+        { role: "undo", registerAccelerator: false },
+        { role: "redo", registerAccelerator: false },
         { type: "separator" },
         { role: "cut" },
         { role: "copy" },

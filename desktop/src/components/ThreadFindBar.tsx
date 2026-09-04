@@ -10,6 +10,7 @@ export function ThreadFindBar({
   onPrevious,
   onClose,
   focusNonce,
+  compact = false,
 }: {
   query: string;
   currentIndex: number;
@@ -19,6 +20,7 @@ export function ThreadFindBar({
   onPrevious: () => void;
   onClose: () => void;
   focusNonce: number;
+  compact?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
 
@@ -31,7 +33,7 @@ export function ThreadFindBar({
   const countLabel = !trimmed ? "" : total === 0 ? "No results" : `${currentIndex + 1} of ${total}`;
 
   return (
-    <div className="thread-find-bar">
+    <div className={compact ? "thread-find-bar is-chrome" : "thread-find-bar"}>
       <Icon name="search" size={14} />
       <input
         ref={input}
@@ -48,9 +50,9 @@ export function ThreadFindBar({
             onClose();
           }
         }}
-        placeholder="Find in thread"
+        placeholder={compact ? "Find" : "Find in thread"}
         spellCheck={false}
-        aria-label="Find in thread"
+        aria-label="Find in threads"
       />
       <span className="thread-find-count">{countLabel}</span>
       <button type="button" className="icon-btn" title="Find Previous" onClick={onPrevious} disabled={total === 0}>

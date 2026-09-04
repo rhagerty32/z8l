@@ -6,25 +6,32 @@ import {
   toggleInspector,
   useAppPrefs,
 } from "./appPrefs";
-import { ComposeNew } from "./components/ComposeNew";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConversationList } from "./components/ConversationList";
-import { Settings } from "./components/Settings";
-import { SettingsSidebar } from "./components/SettingsSidebar";
+import { SettingsModal } from "./components/SettingsModal";
+import { ShellChrome } from "./components/ShellChrome";
 import { Sidebar } from "./components/Sidebar";
-import { Thread } from "./components/Thread";
 import { ThreadInspector } from "./components/ThreadInspector";
+import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
+import {
+  closeWorkspaceFind,
+  getWorkspaceFind,
+  openWorkspaceFind,
+  stepWorkspaceFind,
+  useWorkspaceFind,
+} from "./workspaceFind";
 
 export function App() {
   const state = useAppState();
   const prefs = useAppPrefs();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const find = useWorkspaceFind(state);
   useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
 
   useEffect(() => {
@@ -42,6 +49,19 @@ export function App() {
       const target = e.target as HTMLElement | null;
       const typing = isTypingTarget(target);
 
+      if (eventMatchesShortcut(e, "undo")) {
+        if (typing) return;
+        e.preventDefault();
+        actions().undoMailbox();
+        return;
+      }
+      if (eventMatchesShortcut(e, "redo")) {
+        if (typing) return;
+        e.preventDefault();
+        actions().redoMailbox();
+        return;
+      }
+
       if (eventMatchesShortcut(e, "focusSearch")) {
         e.preventDefault();
         setPaletteOpen((open) => !open);
@@ -56,6 +76,25 @@ export function App() {
         return;
       }
 
+      if (eventMatchesShortcut(e, "findInThread")) {
+        if (state.settingsOpen) return;
+        e.preventDefault();
+        openWorkspaceFind();
+        return;
+      }
+      if (eventMatchesShortcut(e, "findNext")) {
+        if (state.settingsOpen) return;
+        e.preventDefault();
+        stepWorkspaceFind(1, find.hits.length);
+        return;
+      }
+      if (eventMatchesShortcut(e, "findPrevious")) {
+        if (state.settingsOpen) return;
+        e.preventDefault();
+        stepWorkspaceFind(-1, find.hits.length);
+        return;
+      }
+
       if (eventMatchesShortcut(e, "openSettings")) {
         e.preventDefault();
         actions().openSettings();
@@ -63,6 +102,11 @@ export function App() {
       }
 
       if (eventMatchesShortcut(e, "cancel")) {
+        if (getWorkspaceFind().open) {
+          e.preventDefault();
+          closeWorkspaceFind();
+          return;
+        }
         if (state.settingsOpen) {
           e.preventDefault();
           actions().closeSettings();
@@ -227,10 +271,11 @@ export function App() {
     prefs.inboxSortMode,
     prefs.waitingEnabled,
     paletteOpen,
+    find.hits.length,
   ]);
 
   const conversation = state.conversations.find((c) => c.id === state.selectedID) ?? null;
-  const inspectorOpen = prefs.inspectorOpen && !state.settingsOpen;
+  const inspectorOpen = prefs.inspectorOpen;
   const listOpen = prefs.conversationListOpen;
   const mailMainClass = [
     "mail-main",
@@ -247,42 +292,22 @@ export function App() {
           UI preview — sample mail only. No Google sign-in or Gmail traffic.
         </div>
       ) : null}
-      <div className={state.settingsOpen ? "shell settings-mode" : "shell"}>
-        {state.settingsOpen ? (
-          <>
-            <SettingsSidebar state={state} />
-            <Settings state={state} />
-          </>
-        ) : (
-          <SidebarProvider
-            open={prefs.sidebarOpen}
-            onOpenChange={setSidebarOpen}
-            style={{ "--sidebar-width": `${prefs.sidebarWidth}px` } as CSSProperties}
-          >
-            <Sidebar state={state} />
-            <SidebarInset className={mailMainClass}>
-              {listOpen ? <ConversationList state={state} onSearch={() => setPaletteOpen(true)} /> : null}
-              {state.composing ? (
-                <ComposeNew state={state} />
-              ) : conversation ? (
-                <Thread key={conversation.id} state={state} conversation={conversation} />
-              ) : (
-                <section className="thread-pane empty-thread">
-                  <strong>Select a conversation</strong>
-                  <span>
-                    {state.uiPreview
-                      ? "Pick a thread, or press ⌘N for a new message."
-                      : state.dataMode === "real" && !state.google
-                        ? "Connect Google in Settings → Accounts to load your mail."
-                        : "Pick a thread, or press ⌘N for a new message."}
-                  </span>
-                </section>
-              )}
-              {inspectorOpen ? <ThreadInspector state={state} conversation={conversation} /> : null}
-            </SidebarInset>
-          </SidebarProvider>
-        )}
+      <div className="shell">
+        <ShellChrome state={state} />
+        <SidebarProvider
+          open={prefs.sidebarOpen}
+          onOpenChange={setSidebarOpen}
+          style={{ "--sidebar-width": `${prefs.sidebarWidth}px` } as CSSProperties}
+        >
+          <Sidebar state={state} />
+          <SidebarInset className={mailMainClass}>
+            {listOpen ? <ConversationList state={state} onSearch={() => setPaletteOpen(true)} /> : null}
+            <ThreadWorkspace state={state} />
+            <ThreadInspector state={state} conversation={conversation} open={inspectorOpen} />
+          </SidebarInset>
+        </SidebarProvider>
       </div>
+      {state.settingsOpen ? <SettingsModal state={state} /> : null}
       {paletteOpen ? <CommandPalette state={state} onClose={() => setPaletteOpen(false)} /> : null}
     </>
   );

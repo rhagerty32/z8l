@@ -36,17 +36,21 @@ export function clampPanelWidth(
     listOpen: boolean;
     inspectorWidth: number;
     inspectorOpen: boolean;
+    paneCount?: number;
   },
 ) {
   const spec = PANEL_LAYOUT[panel];
-  const sidebarTaken = ctx.sidebarOpen ? ctx.sidebarWidth : PANEL_LAYOUT.sidebarIconWidth;
+  const sidebarTaken = ctx.sidebarOpen ? ctx.sidebarWidth : 0;
   const listTaken = ctx.listOpen ? ctx.listWidth : 0;
   const inspectorTaken = ctx.inspectorOpen ? ctx.inspectorWidth : 0;
   const others =
     (panel === "sidebar" ? 0 : sidebarTaken) +
     (panel === "conversationList" ? 0 : listTaken) +
     (panel === "inspector" ? 0 : inspectorTaken);
-  const maxByWindow = ctx.windowWidth - others - PANEL_LAYOUT.threadMin;
+  const panes = Math.max(1, Math.min(4, ctx.paneCount ?? 1));
+  const cols = panes >= 3 ? (panes === 3 ? 3 : 2) : panes === 2 ? 2 : 1;
+  const threadReserve = PANEL_LAYOUT.threadMin * cols + 8 * Math.max(0, cols - 1);
+  const maxByWindow = ctx.windowWidth - others - threadReserve;
   return Math.round(clamp(next, spec.min, Math.max(spec.min, Math.min(spec.max, maxByWindow))));
 }
 

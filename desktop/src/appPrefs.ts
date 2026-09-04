@@ -10,6 +10,8 @@ import {
   type ThreadRunStyle,
 } from "./threadDisplay";
 import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
+import { applyColorTheme } from "./colorTheme";
+import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import type { InboxSortMode } from "./types";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
@@ -58,6 +60,9 @@ export type AppPrefs = {
   inboxSortMode: InboxSortMode;
   waitingEnabled: boolean;
   waitingDismissControl: WaitingDismissControl;
+  threadSplitRatio: number;
+  threadSplitCol1: number;
+  threadSplitRow: number;
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -87,6 +92,9 @@ export const PREF_KEYS = {
   inboxSortMode: "z8l.inboxSortMode",
   waitingEnabled: "z8l.waitingEnabled",
   waitingDismissControl: "z8l.waitingDismissControl",
+  threadSplitRatio: "z8l.threadSplitRatio",
+  threadSplitCol1: "z8l.threadSplitCol1",
+  threadSplitRow: "z8l.threadSplitRow",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -145,6 +153,9 @@ const DEFAULTS: AppPrefs = {
   inboxSortMode: "z8l",
   waitingEnabled: true,
   waitingDismissControl: "done",
+  threadSplitRatio: 0.5,
+  threadSplitCol1: 1 / 3,
+  threadSplitRow: 0.5,
 };
 
 const listeners = new Set<() => void>();
@@ -272,7 +283,20 @@ function loadPrefs(): AppPrefs {
       WAITING_DISMISS_CONTROLS.map((item) => item.id),
       DEFAULTS.waitingDismissControl,
     ),
+    threadSplitRatio: readStoredRatio(PREF_KEYS.threadSplitRatio, DEFAULTS.threadSplitRatio),
+    threadSplitCol1: readStoredRatio(PREF_KEYS.threadSplitCol1, DEFAULTS.threadSplitCol1),
+    threadSplitRow: readStoredRatio(PREF_KEYS.threadSplitRow, DEFAULTS.threadSplitRow),
   };
+}
+
+function readStoredRatio(key: string, fallback: number): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null) return fallback;
+    return readSplitRatio(raw);
+  } catch {
+    return fallback;
+  }
 }
 
 function persistBool(key: string, value: boolean) {
@@ -307,6 +331,14 @@ function persistNumber(key: string, value: number) {
   }
 }
 
+function persistFloat(key: string, value: number) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch {
+    /* ignore */
+  }
+}
+
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const value = Number.parseInt(hex, 16);
   return { r: (value >> 16) & 0xff, g: (value >> 8) & 0xff, b: value & 0xff };
@@ -322,11 +354,9 @@ export function outgoingAccentHex(accent: OutgoingAccent): string {
 
 export function applyListChrome(next: AppPrefs = prefs) {
   const root = document.documentElement;
-  const hex = accentHex(next.unreadAccent);
-  const { r, g, b } = hexToRgb(hex);
-  root.style.setProperty("--unread-accent", `#${hex}`);
-  root.style.setProperty("--unread-accent-bg", `rgba(${r}, ${g}, ${b}, 0.22)`);
-  root.style.setProperty("--unread-row-bg", next.unreadShowBackground ? `rgba(${r}, ${g}, ${b}, 0.22)` : "transparent");
+  if (next.unreadShowBackground) root.dataset.unreadBg = "1";
+  else delete root.dataset.unreadBg;
+  applyColorTheme();
   root.style.setProperty("--unread-weight", next.unreadBold ? "620" : "400");
   root.style.setProperty("--unread-dot-opacity", next.unreadShowDot ? "1" : "0");
   const outHex = outgoingAccentHex(next.outgoingAccent);
@@ -337,6 +367,11 @@ export function applyListChrome(next: AppPrefs = prefs) {
   root.style.setProperty(PANEL_CSS_VARS.sidebar, `${next.sidebarWidth}px`);
   root.style.setProperty(PANEL_CSS_VARS.conversationList, `${next.conversationListWidth}px`);
   root.style.setProperty(PANEL_CSS_VARS.inspector, `${next.inspectorWidth}px`);
+  applyStoredLayoutVars({
+    col0: next.threadSplitRatio,
+    col1: next.threadSplitCol1,
+    row: next.threadSplitRow,
+  });
 }
 
 function commit(next: AppPrefs) {
@@ -345,6 +380,9 @@ function commit(next: AppPrefs) {
     sidebarWidth: readPanelWidth(next.sidebarWidth, "sidebar"),
     conversationListWidth: readPanelWidth(next.conversationListWidth, "conversationList"),
     inspectorWidth: readPanelWidth(next.inspectorWidth, "inspector"),
+    threadSplitRatio: readSplitRatio(next.threadSplitRatio),
+    threadSplitCol1: readSplitRatio(next.threadSplitCol1),
+    threadSplitRow: readSplitRatio(next.threadSplitRow),
   };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
@@ -372,6 +410,9 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.inboxSortMode, next.inboxSortMode);
   persistBool(PREF_KEYS.waitingEnabled, next.waitingEnabled);
   persistString(PREF_KEYS.waitingDismissControl, next.waitingDismissControl);
+  persistFloat(PREF_KEYS.threadSplitRatio, next.threadSplitRatio);
+  persistFloat(PREF_KEYS.threadSplitCol1, next.threadSplitCol1);
+  persistFloat(PREF_KEYS.threadSplitRow, next.threadSplitRow);
   applyListChrome(next);
   emit();
 }
@@ -396,6 +437,10 @@ export function patchAppPrefs(patch: Partial<AppPrefs> | ((prev: AppPrefs) => Ap
 
 export function setSidebarOpen(open: boolean) {
   patchAppPrefs({ sidebarOpen: open });
+}
+
+export function toggleSidebar() {
+  patchAppPrefs({ sidebarOpen: !prefs.sidebarOpen });
 }
 
 export function setInspectorOpen(open: boolean) {

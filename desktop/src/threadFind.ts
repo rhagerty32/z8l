@@ -11,6 +11,8 @@ export type ThreadFindHit = {
   occurrence: number;
 };
 
+export type WorkspaceFindHit = ThreadFindHit & { conversationID: string };
+
 export function findHits(messages: Message[], query: string): ThreadFindHit[] {
   const needle = query.trim();
   if (!needle) return [];
@@ -33,6 +35,15 @@ export function findHits(messages: Message[], query: string): ThreadFindHit[] {
     }
   }
   return result;
+}
+
+export function findHitsInThreads(
+  threads: { conversationID: string; messages: Message[] }[],
+  query: string,
+): WorkspaceFindHit[] {
+  return threads.flatMap((thread) =>
+    findHits(thread.messages, query).map((hit) => ({ ...hit, conversationID: thread.conversationID })),
+  );
 }
 
 export function rangesOf(query: string, text: string): { start: number; length: number }[] {

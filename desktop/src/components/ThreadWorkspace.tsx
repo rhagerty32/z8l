@@ -5,6 +5,7 @@ import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../t
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { useWorkspaceFind } from "../workspaceFind";
 import { ComposeNew } from "./ComposeNew";
+import { EmptyState } from "./EmptyState";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
@@ -59,14 +60,20 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
 
   const empty = (
     <section className="thread-pane empty-thread">
-      <strong>Select a conversation</strong>
-      <span>
-        {state.uiPreview
-          ? "Pick a thread, or press ⌘N for a new message."
-          : state.dataMode === "real" && !state.google
+      <EmptyState
+        icon="mailOpen"
+        title="Select a conversation"
+        detail={
+          state.dataMode === "real" && !state.google && !state.uiPreview
             ? "Connect Google in Settings → Accounts to load your mail."
-            : "Pick a thread, or press ⌘N for a new message."}
-      </span>
+            : "Pick a thread, or press ⌘N for a new message."
+        }
+        action={
+          <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
+            New message
+          </button>
+        }
+      />
     </section>
   );
 

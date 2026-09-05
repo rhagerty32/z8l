@@ -5,6 +5,7 @@ import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } f
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding, type ShortcutId } from "../shortcuts";
+import { EmptyState } from "./EmptyState";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
 import {
@@ -130,14 +131,16 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
         </div>
         <div className="command-palette-list" role="listbox">
           {rows.length === 0 ? (
-            <div className="command-palette-empty">
-              <span className="command-palette-empty-title">No matches</span>
-              <span className="command-palette-empty-detail">
-                {query.trim()
+            <EmptyState
+              compact
+              icon="search"
+              title="No matches"
+              detail={
+                query.trim()
                   ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
-                  : "No commands available right now."}
-              </span>
-            </div>
+                  : "No commands available right now."
+              }
+            />
           ) : (
             rows.map((row, index) => {
               const selected = index === active;

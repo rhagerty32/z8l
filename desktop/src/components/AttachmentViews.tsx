@@ -4,6 +4,7 @@ import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
 import { bytes, relativeListTime } from "../format";
 import { Icon } from "../icons";
 import { actions } from "../store";
+import { EmptyState } from "./EmptyState";
 import type { Attachment, Message } from "../types";
 
 export type ThreadFile = { file: Attachment; message: Message };
@@ -299,8 +300,7 @@ export function ThreadAttachmentRail({
   if (files.length === 0) {
     return (
       <div className="thread-files-empty">
-        <strong>No attachments</strong>
-        <span>Files in this conversation show up here.</span>
+        <EmptyState compact icon="paperclip" title="No attachments" detail="Files in this conversation show up here." />
       </div>
     );
   }

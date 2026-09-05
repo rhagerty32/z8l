@@ -11,6 +11,7 @@ import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Conversation, Message, Person } from "../types";
 import { AttachmentView, filesInMessages } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
+import { EmptyState } from "./EmptyState";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 
@@ -32,8 +33,11 @@ export function ThreadInspector({
     return (
       <aside className="inspector-pane empty-thread" {...paneProps}>
         <PanelResizeHandle panel="inspector" edge="start" />
-        <strong>No conversation</strong>
-        <span>People and files for the open thread show up here.</span>
+        <EmptyState
+          icon="inspector"
+          title="No conversation"
+          detail="People, labels, and files for the open thread show up here."
+        />
       </aside>
     );
   }
@@ -99,7 +103,7 @@ export function ThreadInspector({
         ) : null}
         <div className="inspector-section-label">Files</div>
         {files.length === 0 ? (
-          <p className="inspector-empty">No files in this thread.</p>
+          <EmptyState compact icon="paperclip" title="No files" detail="Attachments in this thread show up here." />
         ) : (
           <div className="inspector-file-list">
             {files.map(({ file, message }) => (

@@ -22,6 +22,9 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         {preview ? (
           <div className="settings-field">
             <div className="account-card">
+              <div className="account-card-icon" aria-hidden>
+                <CircleUser size={22} strokeWidth={1.6} />
+              </div>
               <div className="account-card-copy">
                 <strong>UI preview</strong>
                 <span>
@@ -56,6 +59,9 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             </div>
           ) : (
             <div className="account-card">
+              <div className="account-card-icon" aria-hidden>
+                <CircleUser size={22} strokeWidth={1.6} />
+              </div>
               <div className="account-card-copy">
                 <strong>No Google account</strong>
                 <span>
@@ -95,15 +101,21 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               {state.syncLabel ? <span className="account-status">{state.syncLabel}</span> : null}
             </div>
           ) : null}
-          {state.authError ? <p className="settings-error">{state.authError}</p> : null}
+          {state.authError ? (
+            <p className="status-callout is-danger" role="alert">
+              {state.authError}
+            </p>
+          ) : null}
           {!state.authError && state.electron && !state.oauthConfigured ? (
-            <p className="settings-error">
+            <p className="status-callout is-danger" role="alert">
               Add a Desktop OAuth client ID to desktop/.env (GOOGLE_CLIENT_ID). Copy desktop/.env.example, then
               restart npm run dev.
             </p>
           ) : null}
           {!state.electron ? (
-            <p className="settings-hint">OAuth and Gmail sync run in the Electron app (`npm run dev`), not the browser tab.</p>
+            <p className="status-callout">
+              OAuth and Gmail sync run in the Electron app (`npm run dev`), not the browser tab.
+            </p>
           ) : null}
         </div>
         )}

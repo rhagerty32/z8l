@@ -207,9 +207,9 @@ export function ComposerHubSpotMenu({
               {query.trim().length >= 2 ? (
                 <div className="hubspot-assoc-section">
                   {searching && unusedHits.length === 0 ? (
-                    <div className="hubspot-assoc-empty">Searching…</div>
+                    <div className="hubspot-assoc-empty is-loading">Searching…</div>
                   ) : unusedHits.length === 0 ? (
-                    <div className="hubspot-assoc-empty">No matches</div>
+                    <div className="hubspot-assoc-empty">No matching records.</div>
                   ) : (
                     unusedHits.map((item) => (
                       <button

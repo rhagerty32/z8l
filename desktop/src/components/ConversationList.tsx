@@ -20,6 +20,7 @@ import { ConversationLabelMarks } from "./LabelTag";
 import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { WaitingDismissControl } from "./WaitingDismissControl";
+import { EmptyState, type EmptyTone } from "./EmptyState";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
 import { splitSlotFor } from "../threadLayout";
 
@@ -31,6 +32,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const pinned = listed.filter((c) => c.pinnedAt);
   const rest = listed.filter((c) => !c.pinnedAt);
   const title = listTitle(state, prefs.inboxSortMode);
+  const vacant = emptyView(state, prefs.inboxSortMode);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renamingID, setRenamingID] = useState<string | null>(null);
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
@@ -70,22 +72,32 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       <div className="list-scroll">
         {listed.length === 0 ? (
           <div className="empty">
-            <strong>No conversations</strong>
-            <span>{emptyCopy(state, prefs.inboxSortMode)}</span>
-            {state.dataMode === "real" && !state.google ? (
-              <button className="ghost-chip empty-connect" type="button" onClick={() => actions().openSettings("accounts")}>
-                Open Accounts
-              </button>
-            ) : null}
-            {state.dataMode === "real" && state.google ? (
-              <button
-                className="ghost-chip empty-connect"
-                type="button"
-                onClick={() => void actions().resync()}
-              >
-                {state.syncLabel ? "Syncing…" : "Resync"}
-              </button>
-            ) : null}
+            <EmptyState
+              icon={vacant.icon}
+              tone={vacant.tone}
+              title={vacant.title}
+              detail={vacant.detail}
+              action={
+                state.dataMode === "real" && !state.google ? (
+                  <button
+                    className="ghost-chip empty-connect"
+                    type="button"
+                    onClick={() => actions().openSettings("accounts")}
+                  >
+                    Open Accounts
+                  </button>
+                ) : state.dataMode === "real" && state.google ? (
+                  <button
+                    className="ghost-chip empty-connect"
+                    type="button"
+                    onClick={() => void actions().resync()}
+                    disabled={Boolean(state.syncLabel)}
+                  >
+                    {state.syncLabel ? "Syncing…" : "Resync"}
+                  </button>
+                ) : null
+              }
+            />
           </div>
         ) : (
           <>
@@ -540,44 +552,73 @@ function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
   return [];
 }
 
-function emptyCopy(state: AppState, mode: InboxSortMode): string {
-  if (state.uiPreview) {
-    const nav = resolveNav(state.nav, mode);
-    if (nav.kind === "unread") return "Nothing unread.";
-    if (nav.kind === "waiting") return "Nobody you're waiting on.";
-    if (nav.kind === "snoozed") return "Nothing snoozed.";
-    if (nav.kind === "scheduled") return "Nothing scheduled to send.";
-    if (nav.kind === "z8l") {
-      if (nav.bucket === "imbox") return "No conversations in Inbox.";
-      if (nav.bucket === "feed") return "Feed is empty.";
-      return "Paper Trail is empty.";
-    }
-    if (nav.kind === "tab") return `Nothing in ${nav.tab}.`;
-    if (nav.kind === "label") {
-      const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "that label";
-      return `Nothing labeled ${name}.`;
-    }
-    return `Nothing in ${nav.mailbox}.`;
+function emptyView(
+  state: AppState,
+  mode: InboxSortMode,
+): {
+  title: string;
+  detail: string;
+  tone: EmptyTone;
+  icon: Parameters<typeof EmptyState>[0]["icon"];
+} {
+  if (state.dataMode === "real" && !state.uiPreview && !state.google) {
+    return {
+      title: "Connect Google",
+      detail: "Load your mailbox from Settings → Accounts.",
+      tone: "default",
+      icon: "imbox",
+    };
   }
-  if (state.dataMode === "real" && !state.google) {
-    return "Connect Google in Settings → Accounts to see your mail.";
+  if (state.dataMode === "real" && !state.uiPreview && state.authError) {
+    return {
+      title: "Sync paused",
+      detail: state.authError,
+      tone: "error",
+      icon: "noReply",
+    };
   }
-  if (state.dataMode === "real" && state.syncLabel) return state.syncLabel;
-  if (state.dataMode === "real" && state.authError) return state.authError;
+  if (state.dataMode === "real" && !state.uiPreview && state.syncLabel) {
+    return {
+      title: "Syncing mail",
+      detail: state.syncLabel,
+      tone: "loading",
+      icon: "unread",
+    };
+  }
+
   const nav = resolveNav(state.nav, mode);
-  if (nav.kind === "unread") return "Nothing unread.";
-  if (nav.kind === "waiting") return "Nobody you’re waiting on.";
-  if (nav.kind === "snoozed") return "Nothing snoozed.";
-  if (nav.kind === "scheduled") return "Nothing scheduled to send.";
-  if (nav.kind === "z8l") {
-    if (nav.bucket === "imbox") return "No conversations in Inbox.";
-    if (nav.bucket === "feed") return "Feed is empty.";
-    return "Paper Trail is empty.";
+  if (nav.kind === "unread") {
+    return { title: "You’re caught up", detail: "Nothing unread right now.", tone: "default", icon: "unread" };
   }
-  if (nav.kind === "tab") return `Nothing in ${nav.tab}.`;
+  if (nav.kind === "waiting") {
+    return { title: "Nothing waiting", detail: "Nobody you’re waiting on.", tone: "default", icon: "noReply" };
+  }
+  if (nav.kind === "snoozed") {
+    return { title: "Nothing snoozed", detail: "Snoozed threads will return here.", tone: "default", icon: "snooze" };
+  }
+  if (nav.kind === "scheduled") {
+    return { title: "Nothing scheduled", detail: "Scheduled sends will show up here.", tone: "default", icon: "schedule" };
+  }
+  if (nav.kind === "z8l") {
+    if (nav.bucket === "imbox") {
+      return { title: "Inbox is empty", detail: "New mail will show up here.", tone: "default", icon: "imbox" };
+    }
+    if (nav.bucket === "feed") {
+      return { title: "Feed is empty", detail: "Newsletters and updates land here.", tone: "default", icon: "feed" };
+    }
+    return { title: "Paper Trail is empty", detail: "Receipts and records land here.", tone: "default", icon: "paperTrail" };
+  }
+  if (nav.kind === "tab") {
+    return { title: `Nothing in ${nav.tab}`, detail: "This tab is caught up.", tone: "default", icon: nav.tab };
+  }
   if (nav.kind === "label") {
     const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "that label";
-    return `Nothing labeled ${name}.`;
+    return { title: `Nothing labeled ${name}`, detail: "Labeled threads will show up here.", tone: "default", icon: "tag" };
   }
-  return `Nothing in ${nav.mailbox}.`;
+  return {
+    title: `Nothing in ${nav.mailbox}`,
+    detail: "This mailbox is empty.",
+    tone: "default",
+    icon: nav.mailbox === "inbox" ? "imbox" : nav.mailbox,
+  };
 }

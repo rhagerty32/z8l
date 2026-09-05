@@ -307,14 +307,20 @@ function SlackSendPopover({
           onChange={(e) => setQuery(e.target.value)}
         />
 
-        {error ? <p className="slack-send-error">{error}</p> : null}
-        {success ? <p className="slack-send-success">{success}</p> : null}
+        {error ? (
+          <p className="status-callout is-danger" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {success ? <p className="status-callout is-success">{success}</p> : null}
 
         <div className="slack-send-list">
           {loading && conversations.length === 0 ? (
-            <div className="slack-send-empty">Loading…</div>
+            <div className="slack-send-empty is-loading">Loading conversations…</div>
           ) : conversations.length === 0 ? (
-            <div className="slack-send-empty">No conversations</div>
+            <div className="slack-send-empty">
+              {query.trim() ? "No matching channels or DMs." : "No recent Slack conversations."}
+            </div>
           ) : (
             conversations.map((channel) => (
               <div key={channel.id} className="slack-send-row">
@@ -331,7 +337,7 @@ function SlackSendPopover({
                   disabled={Boolean(sendingId)}
                   onClick={() => void send(channel)}
                 >
-                  {sendingId === channel.id ? "…" : "SEND"}
+                  {sendingId === channel.id ? "Sending…" : "Send"}
                 </button>
               </div>
             ))

@@ -38,9 +38,11 @@ npm run preview:ui
 
 ### Tonight's polish (bot/nightly-ui)
 
-- Denser list rows: compact header, title + snippet hierarchy, clay left-bar selection
-- Charcoal `#111` / clay `#d57878` tokens tightened; quieter hover/transition motion
-- Thread header + bubble spacing pulled in; subtler list/thread chrome separation
+- Shared empty / loading / error surfaces with a quiet mark, title, and real actions
+- Settings callouts and empty wells instead of leftover one-liners
+- List titles, preview banner, and chrome pulse read as product chrome, not stamps
+- Focus rings and form inputs share one clay accent treatment
+- Slack Send and command-palette empties match the same hierarchy
 
 ## Google OAuth (live Gmail)
 

@@ -18,7 +18,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
           </p>
         </div>
       </header>
-      <div className="settings-body">
+      <div className="settings-body settings-accounts-body">
         {preview ? (
           <div className="settings-field">
             <div className="account-card">

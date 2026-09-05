@@ -2147,6 +2147,15 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   background: color-mix(in srgb, var(--bg-elev) 42%, var(--bg-card));
 }
 
+/* Accounts: one pane surface — no field card wrapping an identity card. */
+.settings-accounts-body > .settings-field {
+  max-width: 560px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .account-card {
   display: flex;
   align-items: center;
@@ -2156,6 +2165,14 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-elev);
+}
+
+.settings-accounts-body .account-card {
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .account-card-icon {

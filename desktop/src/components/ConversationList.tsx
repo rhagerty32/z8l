@@ -52,7 +52,10 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
         <div className="list-header-leading">
-          <div className="list-title">{title}</div>
+          <div className="list-title-block">
+            <div className="list-title">{title}</div>
+            {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
+          </div>
           <button
             className="icon-btn"
             type="button"

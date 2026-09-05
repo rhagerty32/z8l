@@ -18,7 +18,6 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarSeparator,
   useSidebar,
 } from "./ui/sidebar";
 
@@ -149,7 +148,7 @@ export function Sidebar({ state }: { state: AppState }) {
                     />
                   ))}
             </SidebarMenu>
-            <SidebarSeparator className="sidebar-nav-separator" />
+            <NavSection label="Mailboxes" />
             <SidebarMenu>
               {folders.map((folder) => (
                 <NavRow
@@ -178,7 +177,7 @@ export function Sidebar({ state }: { state: AppState }) {
             </SidebarMenu>
             {state.gmailLabels.length > 0 ? (
               <>
-                <SidebarSeparator className="sidebar-nav-separator" />
+                <NavSection label="Labels" />
                 <SidebarMenu>
                   {state.gmailLabels.map((label) => (
                     <NavRow
@@ -215,6 +214,9 @@ export function Sidebar({ state }: { state: AppState }) {
             <div className="sidebar-name">{headerName}</div>
             <div className="sidebar-email">{headerEmail}</div>
           </div>
+          <span className="sidebar-account-caret" aria-hidden>
+            <Icon name="chevronRight" size={14} />
+          </span>
         </button>
       </SidebarFooter>
       {isMobile || !open ? null : <PanelResizeHandle panel="sidebar" edge="end" />}
@@ -230,6 +232,14 @@ export function Sidebar({ state }: { state: AppState }) {
           hoverHost,
         )}
     </>
+  );
+}
+
+function NavSection({ label }: { label: string }) {
+  return (
+    <div className="sidebar-nav-section" role="presentation">
+      {label}
+    </div>
   );
 }
 

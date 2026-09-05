@@ -43,6 +43,9 @@ npm run preview:ui
 - List titles, preview banner, and chrome pulse read as product chrome, not stamps
 - Focus rings and form inputs share one clay accent treatment
 - Slack Send and command-palette empties match the same hierarchy
+- Nav section labels, account dock, and clay selected marks
+- Thread list timestamps, hover fade, and header counts
+- Composer clay send + focus ring; settings and command palette type/chrome aligned to the same scale
 
 ## Google OAuth (live Gmail)
 

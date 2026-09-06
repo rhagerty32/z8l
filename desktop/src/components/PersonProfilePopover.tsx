@@ -115,7 +115,7 @@ export function PersonProfilePopover({
             </div>
           ),
         )}
-        {!hasSignatureDetails(person) ? <p className="person-popover-empty">No signature details yet</p> : null}
+        {!hasSignatureDetails(person) ? <p className="person-popover-empty">No extra contact details</p> : null}
       </div>
       {!isSelf ? (
         <div className="person-popover-actions">

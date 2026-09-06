@@ -169,7 +169,7 @@ export const LaterPicker = forwardRef<
   return (
     <>
       <div className="send-later-heading">
-        <Clock size={14} strokeWidth={1.75} aria-hidden />
+        <Clock size={13} strokeWidth={1.75} aria-hidden />
         <span>{heading}</span>
       </div>
       {currentNote ? <p className="send-later-hint">{currentNote}</p> : null}

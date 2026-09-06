@@ -171,7 +171,7 @@ function AttachmentThumb({
   const type = attachmentTypeLabel(file);
   const image = Boolean(src) && (file.kind === "image" || Boolean(mimeFromSrc(src)?.startsWith("image/")));
   return (
-    <div className={compact ? "attach-card-thumb is-compact" : "attach-card-thumb"}>
+    <div className={compact ? "attach-card-thumb is-compact" : "attach-card-thumb"} data-ext={type.toLowerCase()}>
       {image && src ? (
         <img src={src} alt="" />
       ) : (
@@ -207,7 +207,7 @@ export function ComposerAttachmentChip({
 }) {
   const src = attachmentPreviewSrc(file);
   return (
-    <div className="attach-card is-mini">
+    <div className="attach-card is-mini" data-ext={attachmentTypeLabel(file).toLowerCase()}>
       <AttachmentThumb file={file} src={src} compact />
       <AttachmentCardBody file={file} meta={attachmentMetaLine(file)} compact />
       <button
@@ -261,6 +261,7 @@ export function AttachmentView({
         <button
           type="button"
           className="attach-card is-rail"
+          data-ext={attachmentTypeLabel(attachment).toLowerCase()}
           onClick={() => setOpen(true)}
           title={attachment.filename}
         >
@@ -271,6 +272,7 @@ export function AttachmentView({
         <button
           type="button"
           className="attach-card"
+          data-ext={attachmentTypeLabel(attachment).toLowerCase()}
           onClick={() => setOpen(true)}
           title={attachment.filename}
         >

@@ -3671,30 +3671,37 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 12px 18px;
+  padding: 10px 10px 18px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .inspector-section-label {
-  font-size: var(--type-kicker);
-  font-weight: 620;
-  color: var(--text-3);
-  letter-spacing: 0.06em;
+  font-size: 10px;
+  font-weight: 640;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  padding: 8px 0 4px;
+  padding: 10px 6px 5px;
 }
 
 .inspector-section-label:not(:first-child) {
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .inspector-person {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 2px 0;
+  padding: 6px;
+  margin: 0;
+  border-radius: 8px;
+  transition: background var(--motion-fast) ease;
+}
+
+.inspector-person:hover {
+  background: var(--hover);
 }
 
 .inspector-actions {
@@ -3707,13 +3714,13 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-label-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 
 .inspector-file-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 1px;
 }
 
 .inspector-person-copy {
@@ -3726,10 +3733,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .inspector-person-copy strong,
 .inspector-person-copy .name-rename {
-  font-size: 13px;
-  font-weight: 560;
+  font-size: var(--type-body);
+  font-weight: 580;
   line-height: 1.3;
-  letter-spacing: inherit;
+  letter-spacing: -0.015em;
   color: inherit;
 }
 
@@ -3740,7 +3747,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-email,
 .inspector-meta {
   font-size: 11px;
-  color: var(--text-3);
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 90%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3768,8 +3776,14 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  padding: 2px 0;
+  font-size: var(--type-caption);
+  padding: 5px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.inspector-label-row:hover {
+  background: var(--hover);
 }
 
 .inspector-label-swatch {
@@ -3819,10 +3833,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .thread-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 7px 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  min-height: 42px;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   background: var(--bg-list);
 }
 
@@ -3864,9 +3878,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 2px;
-  color: var(--text-3);
-  font-size: var(--type-caption);
+  margin-top: 1px;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+  font-size: var(--type-kicker);
+  letter-spacing: 0.01em;
 }
 
 .thread-people span {
@@ -3919,8 +3934,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   align-items: center;
   gap: 6px;
   padding: 5px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-  background: color-mix(in srgb, var(--bg-list) 92%, var(--bg-thread));
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-list) 94%, var(--bg-thread));
   color: var(--text-3);
 }
 
@@ -3930,7 +3945,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   background: transparent;
   outline: none;
-  font-size: 13px;
+  font-size: var(--type-body);
   letter-spacing: -0.01em;
   color: var(--text);
 }
@@ -3940,23 +3955,38 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .thread-find-count {
-  font-size: var(--type-kicker);
+  font-size: 10px;
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  min-width: 64px;
-  text-align: right;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-3) 10%, transparent);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.thread-find-count:empty {
+  display: none;
 }
 
 .thread-find-bar.is-chrome {
-  flex: 0 1 200px;
-  width: 200px;
-  max-width: min(200px, 38vw);
-  height: 24px;
-  padding: 0 2px 0 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  flex: 0 1 228px;
+  width: 228px;
+  max-width: min(228px, 42vw);
+  height: 26px;
+  padding: 0 3px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg-elev) 42%, transparent);
   -webkit-app-region: no-drag;
+}
+
+.thread-find-bar.is-chrome:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .thread-find-bar.is-chrome input {
@@ -3988,11 +4018,12 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 6px 0 8px;
+  margin: 10px 0 12px;
   font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: color-mix(in srgb, var(--text-3) 82%, transparent);
+  font-weight: 560;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
 }
 
 .date-sep::before,
@@ -4006,10 +4037,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .system-event {
   text-align: center;
   font-size: 10px;
-  font-weight: 450;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 72%, transparent);
-  margin: 3px 0 6px;
+  font-weight: 480;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--text-3) 68%, transparent);
+  margin: 4px 0 8px;
 }
 
 .system-event.is-compact {
@@ -4095,8 +4126,8 @@ mark.thread-find.is-current {
 .bubble-row {
   display: flex;
   align-items: stretch;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 9px;
+  margin-bottom: 10px;
   max-width: 760px;
   overflow: visible;
 }
@@ -4188,10 +4219,11 @@ mark.thread-find.is-current {
 }
 
 .quote-chip {
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-2);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  color: var(--text-3);
   font-size: 11px;
+  font-weight: 520;
   padding: 2px 8px;
   border-radius: 999px;
   cursor: pointer;
@@ -4216,10 +4248,10 @@ mark.thread-find.is-current {
   align-items: center;
   gap: 6px;
   width: 100%;
-  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-  background: transparent;
-  border-radius: 7px;
-  padding: 5px 8px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--hover) 55%, transparent);
+  border-radius: 8px;
+  padding: 6px 8px;
   color: inherit;
   cursor: pointer;
   text-align: left;
@@ -4283,9 +4315,9 @@ mark.thread-find.is-current {
   right: 1px;
   bottom: 1px;
   height: 28px;
-  background: var(--in);
-  opacity: 0.72;
-  border-radius: 0 0 7px 7px;
+  background: color-mix(in srgb, var(--bg-elev) 48%, var(--bg-thread));
+  opacity: 0.78;
+  border-radius: 0 0 9px 9px;
 }
 
 .bubble-row.is-out .bubble-clamp-fade {
@@ -4445,31 +4477,31 @@ mark.thread-find.is-current {
 .person-popover {
   position: fixed;
   z-index: 90;
-  width: min(260px, calc(100vw - 24px));
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, var(--accent) 8%);
+  width: min(276px, calc(100vw - 24px));
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, var(--accent) 10%);
   background: var(--bg-elev);
   box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.22),
-    0 10px 28px rgba(0, 0, 0, 0.38);
+    0 0 0 1px rgba(0, 0, 0, 0.18),
+    0 14px 36px rgba(0, 0, 0, 0.42);
   color: var(--text);
 }
 
 .person-popover-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding-bottom: 8px;
+  gap: 10px;
+  padding-bottom: 9px;
   margin-bottom: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
 
 .person-popover-head strong {
   display: block;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: var(--type-title);
+  font-weight: 620;
+  letter-spacing: -0.02em;
 }
 
 .person-popover-head .person-popover-meta {
@@ -4479,26 +4511,28 @@ mark.thread-find.is-current {
 .person-popover-head .person-popover-meta span {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-2);
+  font-size: var(--type-kicker);
+  font-weight: 520;
+  letter-spacing: 0.01em;
+  color: var(--text-3);
 }
 
 .person-popover-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 
 .person-popover-row {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  color: var(--text);
+  gap: 8px;
+  color: var(--text-2);
   text-decoration: none;
-  font-size: 12.5px;
-  line-height: 1.35;
-  padding: 3px 4px;
-  border-radius: 5px;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  padding: 5px 6px;
+  border-radius: 6px;
 }
 .person-popover-row:hover {
   background: var(--hover);
@@ -4516,8 +4550,8 @@ a.person-popover-row:hover span {
 
 .person-popover-empty {
   margin: 0;
-  padding: 8px 0 2px;
-  font-size: var(--type-caption);
+  padding: 6px 6px 2px;
+  font-size: var(--type-kicker);
   line-height: 1.45;
   color: var(--text-3);
 }
@@ -4525,11 +4559,15 @@ a.person-popover-row:hover span {
 .person-popover-files {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
   min-width: 0;
+}
+
+.person-popover-files .attach-card {
+  max-width: 100%;
 }
 
 .person-popover-files > strong {
@@ -4596,11 +4634,11 @@ a.person-popover-row:hover span {
 
 .bubble-meta {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: baseline;
-  margin-bottom: 2px;
-  font-size: 12px;
-  line-height: 1.2;
+  margin-bottom: 3px;
+  font-size: var(--type-caption);
+  line-height: 1.25;
 }
 
 .bubble-row.is-out .bubble-meta {
@@ -4614,16 +4652,17 @@ a.person-popover-row:hover span {
 }
 
 .bubble-meta time {
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: 10px;
+  color: color-mix(in srgb, var(--text-3) 80%, transparent);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
 }
 
 .bubble {
-  background: color-mix(in srgb, var(--in) 94%, var(--bg-thread));
-  border: 1px solid color-mix(in srgb, var(--border) 100%, transparent);
-  border-radius: 8px;
-  padding: 7px 9px;
+  background: color-mix(in srgb, var(--bg-elev) 48%, var(--bg-thread));
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 10px;
+  padding: 7px 11px;
   width: fit-content;
   max-width: 100%;
   min-width: 0;
@@ -4635,16 +4674,18 @@ a.person-popover-row:hover span {
 }
 
 .bubble-row.is-in:hover .bubble {
-  border-color: color-mix(in srgb, var(--text-3) 22%, var(--border));
+  border-color: color-mix(in srgb, var(--text-3) 16%, var(--border));
+  background: color-mix(in srgb, var(--bg-elev) 62%, var(--bg-thread));
 }
 
 .bubble-row.is-out .bubble {
-  background: color-mix(in srgb, var(--accent) 13%, var(--bg-thread));
-  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-thread));
+  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .bubble-row.is-out:hover .bubble {
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-thread));
 }
 
 .bubble.is-rich-mail {
@@ -4684,8 +4725,8 @@ a.person-popover-row:hover span {
 .attach-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 6px;
+  margin-top: 7px;
   max-width: 100%;
   min-width: 0;
 }
@@ -4693,43 +4734,54 @@ a.person-popover-row:hover span {
 .attach-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
+  gap: 8px;
+  padding: 5px 8px 5px 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   border-radius: 8px;
-  background: #111111;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  max-width: min(280px, 100%);
+  max-width: min(232px, 100%);
   min-width: 0;
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 .attach-card:hover {
-  background: var(--bg-elev);
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  background: color-mix(in srgb, var(--bg-elev) 82%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 18%, var(--border));
 }
 
 .attach-card.is-rail {
   width: 100%;
   max-width: 100%;
+  padding: 5px 6px;
+  gap: 8px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: 7px;
+}
+
+.attach-card.is-rail:hover {
+  background: var(--hover);
+  border-color: transparent;
 }
 
 .attach-card.is-mini {
   cursor: default;
-  max-width: min(240px, 100%);
-  padding: 6px 8px;
-  gap: 8px;
+  max-width: min(220px, 100%);
+  padding: 4px 7px 4px 4px;
+  gap: 7px;
 }
 
 .attach-card-thumb {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: 30px;
+  height: 30px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
-  background: #141414;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--hover) 80%, var(--bg));
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -4737,8 +4789,8 @@ a.person-popover-row:hover span {
 }
 
 .attach-card-thumb.is-compact {
-  width: 36px;
-  height: 36px;
+  width: 26px;
+  height: 26px;
 }
 
 .attach-card-thumb img {
@@ -4749,10 +4801,10 @@ a.person-popover-row:hover span {
 }
 
 .attach-card-type {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--accent);
+  font-size: 8px;
+  font-weight: 680;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
   text-transform: uppercase;
 }
 
@@ -4761,20 +4813,22 @@ a.person-popover-row:hover span {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .attach-card-copy strong {
-  font-size: 12.5px;
+  font-size: var(--type-caption);
   font-weight: 560;
+  letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .attach-card-copy span {
-  font-size: 11px;
-  color: var(--text-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5330,18 +5384,21 @@ a.person-popover-row:hover span {
 }
 
 .person-popover-actions {
-  padding: 4px 0 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  margin-top: 6px;
+  padding: 6px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  margin-top: 8px;
 }
 .person-popover-actions button {
-  font-size: 12px;
-  padding: 5px 6px;
-  border-radius: 5px;
+  width: 100%;
+  justify-content: flex-start;
+  font-size: var(--type-caption);
+  font-weight: 520;
+  padding: 6px 7px;
+  border-radius: 6px;
 }
 .person-popover-actions button:hover {
   background: var(--hover);
-  color: var(--text-2);
+  color: var(--text);
 }
 
 .composer-editor .composer-type-default {
@@ -5835,6 +5892,9 @@ a.person-popover-row:hover span {
   overflow-wrap: anywhere;
   word-break: break-word;
   color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+  letter-spacing: -0.011em;
 }
 
 .bubble-body.is-plain {
@@ -6044,40 +6104,49 @@ a.person-popover-row:hover span {
 }
 
 .send-later-menu {
-  width: min(20rem, calc(100vw - 24px));
-  padding: 8px;
+  width: min(19.5rem, calc(100vw - 24px));
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .send-later-heading {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 90%, transparent);
+}
+
+.send-later-heading svg {
+  color: var(--text-3);
 }
 
 .send-later-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-2);
+  gap: 5px;
+  font-size: var(--type-kicker);
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
 }
 
 .send-later-field input,
 .send-later-field select {
   font: inherit;
+  font-weight: 450;
+  letter-spacing: -0.01em;
   color: var(--text-1);
-  background: var(--surface-2, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 72%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
   padding: 6px 8px;
-  font-size: 12.5px;
+  font-size: var(--type-caption);
 }
 
 .send-later-presets {
@@ -6100,8 +6169,10 @@ a.person-popover-row:hover span {
 
 .send-later-preset-when {
   margin-left: auto;
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
 }
 
 .send-later-menu .send-later-preset-remove {
@@ -6123,10 +6194,10 @@ a.person-popover-row:hover span {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
-  border-radius: 6px;
-  background: var(--bg);
+  padding: 4px 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .send-later-add-split {
@@ -6137,7 +6208,8 @@ a.person-popover-row:hover span {
 
 .send-later-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--type-kicker);
+  line-height: 1.4;
   color: var(--text-3);
 }
 
@@ -6152,6 +6224,12 @@ a.person-popover-row:hover span {
   justify-content: flex-end;
   gap: 6px;
   margin-top: 2px;
+}
+
+.send-later-menu > .send-later-actions {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .send-later-actions button {

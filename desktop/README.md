@@ -46,6 +46,9 @@ npm run preview:ui
 - Nav section labels, account dock, and clay selected marks
 - Thread list timestamps, hover fade, and header counts
 - Composer clay send + focus ring; settings and command palette type/chrome aligned to the same scale
+- Thread reading pane: quieter bubbles/timestamps, tokenized attachment chips, and date kickers
+- Person cards and inspector people/files rows (hover, type, flattened file tiles)
+- Remind-later dialog and chrome find bar density/hierarchy
 
 ## Google OAuth (live Gmail)
 

@@ -1633,7 +1633,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .pref-switch.is-on {
-  background: var(--accent);
+  background: color-mix(in srgb, var(--accent) 88%, #fff 8%);
 }
 
 .pref-switch.is-on::after {
@@ -7762,8 +7762,8 @@ a.person-popover-row:hover span {
 }
 
 .label-delete-cancel {
-  background: var(--bg-card);
-  color: var(--text-2);
+  background: color-mix(in srgb, var(--hover) 90%, var(--bg-elev));
+  color: var(--text);
 }
 
 .label-delete-cancel:hover {

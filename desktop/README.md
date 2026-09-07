@@ -49,6 +49,8 @@ npm run preview:ui
 - Thread reading pane: quieter bubbles/timestamps, tokenized attachment chips, and date kickers
 - Person cards and inspector people/files rows (hover, type, flattened file tiles)
 - Remind-later dialog and chrome find bar density/hierarchy
+- General preferences: Slack-grade switches, quieter empties, denser lists/add-rows
+- Labels list grouping and a finished delete confirm
 
 ## Google OAuth (live Gmail)
 

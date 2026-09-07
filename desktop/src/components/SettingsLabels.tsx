@@ -46,6 +46,17 @@ export function SettingsLabels({ state }: { state: AppState }) {
   };
 
   useEffect(() => {
+    if (!pendingDelete) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setPendingDelete(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDelete]);
+
+  useEffect(() => {
     if (!recordingID) {
       setLabelHotkeyRecording(false);
       return;
@@ -287,7 +298,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
             placeholder="New label"
             disabled={busy}
           />
-          <button className="text-btn" type="submit" disabled={!draft.trim() || busy}>
+          <button className="ghost-chip pref-add-action" type="submit" disabled={!draft.trim() || busy}>
             Add
           </button>
         </form>
@@ -295,15 +306,23 @@ export function SettingsLabels({ state }: { state: AppState }) {
       </div>
 
       {pendingDelete ? (
-        <div className="label-delete-dialog" role="dialog" aria-modal="true">
+        <div
+          className="label-delete-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="label-delete-title"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPendingDelete(null);
+          }}
+        >
           <div className="label-delete-card">
-            <strong>Delete “{pendingDelete.name}”?</strong>
+            <strong id="label-delete-title">Delete “{pendingDelete.name}”?</strong>
             <p>The label is removed from every conversation that has it. The mail itself stays.</p>
             <div className="label-delete-actions">
-              <button className="text-btn" type="button" onClick={() => setPendingDelete(null)}>
+              <button className="label-delete-cancel" type="button" onClick={() => setPendingDelete(null)}>
                 Cancel
               </button>
-              <button className="text-btn label-delete" type="button" onClick={() => void confirmDelete()}>
+              <button className="label-delete-confirm" type="button" onClick={() => void confirmDelete()}>
                 Delete label
               </button>
             </div>

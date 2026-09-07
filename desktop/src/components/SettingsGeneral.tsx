@@ -75,29 +75,31 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           <p>Inbox sort, notifications, mutes, mailboxes, and who counts as your team.</p>
         </div>
       </header>
-      <div className="settings-body">
+      <div className="settings-body settings-general-body">
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Notifications</strong>
             <span>Your own sends are skipped. Remind me later can still banner after you quit. Send a test banner here. The first run should prompt for permission in System Settings.</span>
           </div>
-          <ToggleRow
-            label="Desktop notifications"
-            on={prefs.desktopNotificationsEnabled}
-            onChange={async (on) => {
-              patchAppPrefs({ desktopNotificationsEnabled: on });
-              if (on) {
-                setNotifyError(null);
-                const permission = await requestDesktopNotifications();
-                setNotifyPermission(permission);
-              }
-            }}
-          />
-          <ToggleRow
-            label="Unread count on Dock"
-            on={prefs.dockUnreadBadge}
-            onChange={(on) => patchAppPrefs({ dockUnreadBadge: on })}
-          />
+          <div className="pref-control-stack">
+            <ToggleRow
+              label="Desktop notifications"
+              on={prefs.desktopNotificationsEnabled}
+              onChange={async (on) => {
+                patchAppPrefs({ desktopNotificationsEnabled: on });
+                if (on) {
+                  setNotifyError(null);
+                  const permission = await requestDesktopNotifications();
+                  setNotifyPermission(permission);
+                }
+              }}
+            />
+            <ToggleRow
+              label="Unread count on Dock"
+              on={prefs.dockUnreadBadge}
+              onChange={(on) => patchAppPrefs({ dockUnreadBadge: on })}
+            />
+          </div>
           {prefs.desktopNotificationsEnabled ? (
             <button
               className="ghost-chip pref-action"
@@ -141,23 +143,25 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         </div>
 
         <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Waiting</strong>
-            <span>
-              Threads where you sent last and a reply would still be useful. Turn this off to hide the Waiting list and
-              Done.
-            </span>
+          <div className="pref-section-head">
+            <div className="settings-field-label">
+              <strong>Waiting</strong>
+              <span>
+                Threads where you sent last and a reply would still be useful. Turn this off to hide the Waiting list and
+                Done.
+              </span>
+            </div>
+            <PrefSwitch
+              label="Waiting list"
+              on={prefs.waitingEnabled}
+              onChange={(on) => {
+                patchAppPrefs({ waitingEnabled: on });
+                if (!on && state.nav.kind === "waiting") {
+                  actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
+                }
+              }}
+            />
           </div>
-          <ToggleRow
-            label="Waiting list"
-            on={prefs.waitingEnabled}
-            onChange={(on) => {
-              patchAppPrefs({ waitingEnabled: on });
-              if (!on && state.nav.kind === "waiting") {
-                actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
-              }
-            }}
-          />
           {prefs.waitingEnabled ? (
             <>
               <div className="settings-field-label settings-field-label-sub">
@@ -231,7 +235,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
               spellCheck={false}
             />
             <button
-              className="ghost-chip"
+              className="ghost-chip pref-add-action"
               type="button"
               disabled={normalizedMuteRule(muteDraft) == null}
               onClick={() => {
@@ -269,20 +273,22 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         </div>
 
         <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Mailboxes</strong>
-            <span>Sent mail stays in the inbox by default, like a chat. Turn this on for a separate Sent folder.</span>
+          <div className="pref-section-head">
+            <div className="settings-field-label">
+              <strong>Sent mailbox</strong>
+              <span>Sent mail stays in the inbox by default, like a chat. Turn this on for a separate Sent folder.</span>
+            </div>
+            <PrefSwitch
+              label="Sent mailbox (legacy)"
+              on={prefs.legacySentMailbox}
+              onChange={(on) => {
+                patchAppPrefs({ legacySentMailbox: on });
+                if (!on && state.nav.kind === "mailbox" && state.nav.mailbox === "sent") {
+                  actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
+                }
+              }}
+            />
           </div>
-          <ToggleRow
-            label="Sent mailbox (legacy)"
-            on={prefs.legacySentMailbox}
-            onChange={(on) => {
-              patchAppPrefs({ legacySentMailbox: on });
-              if (!on && state.nav.kind === "mailbox" && state.nav.mailbox === "sent") {
-                actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
-              }
-            }}
-          />
         </div>
 
         <div className="settings-field">
@@ -325,7 +331,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
               spellCheck={false}
             />
             <button
-              className="ghost-chip"
+              className="ghost-chip pref-add-action"
               type="button"
               disabled={!isValidEmail(teamDraft)}
               onClick={() => {
@@ -381,6 +387,27 @@ function applyInboxSort(mode: InboxSortMode, nav: Nav) {
   }
 }
 
+function PrefSwitch({
+  label,
+  on,
+  onChange,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      className={on ? "pref-switch is-on" : "pref-switch"}
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
+
 function ToggleRow({
   label,
   on,
@@ -393,14 +420,7 @@ function ToggleRow({
   return (
     <div className="pref-toggle-row">
       <span>{label}</span>
-      <div className="theme-picker">
-        <button className={on ? "theme-option is-active" : "theme-option"} type="button" onClick={() => onChange(true)}>
-          On
-        </button>
-        <button className={!on ? "theme-option is-active" : "theme-option"} type="button" onClick={() => onChange(false)}>
-          Off
-        </button>
-      </div>
+      <PrefSwitch label={label} on={on} onChange={onChange} />
     </div>
   );
 }

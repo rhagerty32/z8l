@@ -1580,27 +1580,97 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
+  min-height: 28px;
+  font-size: var(--type-body);
+}
+
+.pref-control-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pref-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pref-section-head .settings-field-label {
+  min-width: 0;
+  flex: 1;
+}
+
+.pref-section-head .pref-switch {
+  margin-top: 1px;
+}
+
+.pref-switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 20%, var(--bg-elev));
+  cursor: pointer;
+  transition: background var(--motion-med) var(--ease-out);
+}
+
+.pref-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
+  transition: transform var(--motion-med) var(--ease-out);
+}
+
+.pref-switch.is-on {
+  background: var(--accent);
+}
+
+.pref-switch.is-on::after {
+  transform: translateX(14px);
+}
+
+.pref-switch:hover {
+  background: color-mix(in srgb, var(--text) 28%, var(--bg-elev));
+}
+
+.pref-switch.is-on:hover {
+  background: color-mix(in srgb, var(--accent) 86%, #fff);
 }
 
 .pref-action {
   align-self: flex-start;
 }
 
-.pref-empty,
-.pref-note {
+.pref-empty {
   margin: 0;
-  padding: 10px 12px;
-  border: 1px dashed color-mix(in srgb, var(--border) 70%, var(--text-3) 22%);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--hover) 55%, transparent);
+  padding: 2px 0 0;
+  border: 0;
+  background: transparent;
   font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text-3);
 }
 
 .pref-note {
-  border-style: solid;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-2);
 }
 
 .pref-list,
@@ -1610,7 +1680,11 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
 }
 
 .pref-list li,
@@ -1618,7 +1692,20 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: var(--type-body);
+  border-bottom: 1px solid var(--border);
+}
+
+.pref-list li:last-child,
+.pref-people li:last-child {
+  border-bottom: 0;
+}
+
+.pref-list li:hover,
+.pref-people li:hover {
+  background: var(--hover);
 }
 
 .pref-list li span,
@@ -1637,25 +1724,61 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .pref-people li span {
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-3);
 }
 
 .pref-add-row {
   display: flex;
-  gap: 8px;
+  align-items: stretch;
+  gap: 0;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+
+.pref-add-row:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .pref-add-row input {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 100%;
   padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-body);
+  outline: none;
+}
+
+.pref-add-row .pref-add-action,
+.label-add-row .pref-add-action {
+  height: auto;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.pref-add-row .pref-add-action:hover:not(:disabled),
+.label-add-row .pref-add-action:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pref-add-row .pref-add-action:disabled,
+.label-add-row .pref-add-action:disabled {
+  opacity: 0.4;
 }
 
 .pref-accent-row {
@@ -2154,6 +2277,25 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.settings-general-body {
+  gap: 10px;
+}
+
+.settings-general-body > .settings-field {
+  gap: 8px;
+  padding: 12px 14px 13px;
+}
+
+.settings-general-body .settings-field-label-sub {
+  margin-top: 8px;
+}
+
+.settings-general-body .theme-option.pref-choice {
+  min-height: 0;
+  gap: 2px;
+  padding: 8px 10px;
 }
 
 .account-card {
@@ -2679,6 +2821,9 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .crash-btn:focus-visible,
 .theme-option:focus-visible,
 .text-btn:focus-visible,
+.pref-switch:focus-visible,
+.label-delete-cancel:focus-visible,
+.label-delete-confirm:focus-visible,
 button.sidebar-account-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
@@ -7384,6 +7529,7 @@ a.person-popover-row:hover span {
 }
 
 .settings-labels {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -7397,16 +7543,29 @@ a.person-popover-row:hover span {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   max-width: 640px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-elev) 42%, var(--bg-card));
 }
 
 .label-settings-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  padding: 4px 0;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.label-settings-row:last-child {
+  border-bottom: 0;
+}
+
+.label-settings-row:hover {
+  background: var(--hover);
 }
 
 .label-settings-name {
@@ -7480,23 +7639,41 @@ a.person-popover-row:hover span {
 
 .label-add-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: stretch;
+  gap: 0;
   max-width: 640px;
+  height: 32px;
+  margin-top: 2px;
   color: var(--text-3);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+
+.label-add-row:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.label-add-row svg {
+  flex: none;
+  align-self: center;
+  margin-left: 10px;
 }
 
 .label-add-row input {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--hover);
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   padding: 0 8px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-body);
+  outline: none;
 }
 
 .label-color-picker {
@@ -7532,39 +7709,76 @@ a.person-popover-row:hover span {
 }
 
 .label-delete-dialog {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 40;
+  z-index: 8;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.4);
+  padding: 20px;
+  background: rgb(0 0 0 / 0.46);
+  backdrop-filter: blur(8px);
 }
 
 .label-delete-card {
-  width: min(360px, calc(100vw - 32px));
-  padding: 16px;
-  border: 1px solid var(--border);
+  width: min(380px, calc(100vw - 48px));
+  padding: 16px 16px 14px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   border-radius: 12px;
   background: var(--bg-elev);
-  box-shadow: var(--shadow);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.04) inset,
+    0 18px 50px rgb(0 0 0 / 0.28);
 }
 
 .label-delete-card strong {
   display: block;
-  font-size: 14px;
+  font-size: var(--type-title);
+  font-weight: 620;
+  letter-spacing: -0.02em;
 }
 
 .label-delete-card p {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--text-3);
+  margin: 6px 0 0;
+  font-size: var(--type-body);
+  line-height: 1.45;
+  color: var(--text-2);
 }
 
 .label-delete-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 16px;
+}
+
+.label-delete-cancel,
+.label-delete-confirm {
+  min-width: 0;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: var(--type-body);
+  font-weight: 560;
+}
+
+.label-delete-cancel {
+  background: var(--bg-card);
+  color: var(--text-2);
+}
+
+.label-delete-cancel:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.label-delete-confirm {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 82%, var(--text));
+}
+
+.label-delete-confirm:hover {
+  background: color-mix(in srgb, var(--danger) 24%, var(--bg-elev));
 }
 
 .attach-preview-overlay {

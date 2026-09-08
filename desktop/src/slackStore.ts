@@ -128,8 +128,8 @@ export function useSlack() {
 }
 
 export const SLACK_PREVIEW_CONVERSATIONS = [
-  { id: "C001", kind: "dm" as const, name: "Alex Saunders (you)", subtitle: "@alex", isPrivate: true },
-  { id: "C002", kind: "channel" as const, name: "# sales-leads", subtitle: "Channel", isPrivate: false },
-  { id: "C003", kind: "channel" as const, name: "# product", subtitle: "Channel", isPrivate: false },
-  { id: "C004", kind: "dm" as const, name: "Jordan Lee", subtitle: "@jordan", isPrivate: true },
+  { id: "C001", kind: "dm" as const, name: "Alex Saunders (you)", subtitle: "Direct message", isPrivate: true },
+  { id: "C002", kind: "channel" as const, name: "sales-leads", subtitle: "Channel", isPrivate: false },
+  { id: "C003", kind: "channel" as const, name: "product", subtitle: "Channel", isPrivate: false },
+  { id: "C004", kind: "dm" as const, name: "Jordan Lee", subtitle: "Direct message", isPrivate: true },
 ];

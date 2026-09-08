@@ -36,10 +36,10 @@ export function SettingsIntegrations() {
           <p>Grok Bot, Tailscale teammates, HubSpot, and Slack.</p>
         </div>
       </header>
-      <div className="settings-body">
+      <div className="settings-body settings-integrations-body">
         <div className="integration-card">
           <div className="integration-card-head">
-            <img className="integration-mark" src={tailscaleIcon} alt="" width={40} height={40} />
+            <img className="integration-mark" src={tailscaleIcon} alt="" width={36} height={36} />
             <div className="integration-card-copy">
               <strong>Tailscale</strong>
               <span>{tailscale.help}</span>
@@ -102,7 +102,7 @@ export function SettingsIntegrations() {
 
         <div className="integration-card">
           <div className="integration-card-head">
-            <img className="integration-mark" src={grokBotIcon} alt="" width={40} height={40} />
+            <img className="integration-mark" src={grokBotIcon} alt="" width={36} height={36} />
             <div className="integration-card-copy">
               <strong>Grok Bot</strong>
               <span>
@@ -111,28 +111,21 @@ export function SettingsIntegrations() {
                   : "POST a Gmail thread id and prompt. Grok Bot fetches the mail and replies in chat."}
               </span>
             </div>
-            <div className="theme-picker">
-              <button
-                className={grokBot.enabled ? "theme-option is-active" : "theme-option"}
-                type="button"
-                onClick={() => patchGrokBot({ enabled: true })}
-              >
-                On
-              </button>
-              <button
-                className={!grokBot.enabled ? "theme-option is-active" : "theme-option"}
-                type="button"
-                onClick={() => patchGrokBot({ enabled: false })}
-              >
-                Off
-              </button>
-            </div>
+            <button
+              className={grokBot.enabled ? "pref-switch is-on" : "pref-switch"}
+              type="button"
+              role="switch"
+              aria-checked={grokBot.enabled}
+              aria-label="Grok Bot"
+              onClick={() => patchGrokBot({ enabled: !grokBot.enabled })}
+            />
           </div>
 
-          <div className="sig-fields integration-fields">
-            <label>
-              POST to
+          <div className="integration-fields">
+            <label className="integration-field">
+              <span>POST to</span>
               <input
+                className="settings-text-input"
                 value={grokBot.postUrl}
                 onChange={(e) => patchGrokBot({ postUrl: e.target.value })}
                 placeholder="https://…"
@@ -140,9 +133,10 @@ export function SettingsIntegrations() {
                 autoComplete="off"
               />
             </label>
-            <label>
-              Header
+            <label className="integration-field">
+              <span>Header</span>
               <input
+                className="settings-text-input"
                 value={grokBot.header}
                 onChange={(e) => patchGrokBot({ header: e.target.value })}
                 placeholder="Authorization"
@@ -150,10 +144,11 @@ export function SettingsIntegrations() {
                 autoComplete="off"
               />
             </label>
-            <label>
-              Key
+            <label className="integration-field">
+              <span>Key</span>
               <div className="integration-key-row">
                 <input
+                  className="settings-text-input"
                   type={showKey ? "text" : "password"}
                   value={grokBot.key}
                   onChange={(e) => patchGrokBot({ key: e.target.value })}
@@ -168,10 +163,8 @@ export function SettingsIntegrations() {
             </label>
           </div>
           <p className="pref-note">
-            z8l POSTs JSON <code>{`{ "threadId", "prompt" }`}</code>. Cursor / Agent Hub webhook URLs always send{" "}
-            <code>Authorization: Bearer</code> — Header can stay blank or leftover <code>X-Api-Key</code>; paste only
-            the <code>crsr_…</code> secret in Key. Other hosts use the Header name you type (blank →{" "}
-            <code>X-Api-Key</code>). Empty prompts fall back to “summarize this and draft a reply”.
+            POSTs JSON <code>{`{ "threadId", "prompt" }`}</code>. Cursor / Agent Hub: paste the <code>crsr_…</code>{" "}
+            secret in Key; Header can stay blank. Empty prompts fall back to summarize and draft a reply.
           </p>
         </div>
 
@@ -262,11 +255,14 @@ function HubSpotCard() {
   return (
     <div className="integration-card">
       <div className="integration-card-head">
-        <img className="integration-mark" src={hubspotIcon} alt="" width={40} height={40} />
+        <img className="integration-mark" src={hubspotIcon} alt="" width={36} height={36} />
         <div className="integration-card-copy">
           <strong>HubSpot</strong>
           <span>Track sent mail, and attach contacts, companies, and deals.</span>
         </div>
+        <span className={`integration-status is-${tokenSaved || hubspotAddressConfigured(prefs.bccAddress) ? "connected" : "off"}`}>
+          {tokenSaved ? "Connected" : hubspotAddressConfigured(prefs.bccAddress) ? "BCC only" : "Off"}
+        </span>
       </div>
       <div className="settings-field integration-hubspot-fields">
         <div className="settings-field-label">
@@ -296,7 +292,7 @@ function HubSpotCard() {
             placeholder="xxxxxxxx@bcc.hubspot.com"
             aria-invalid={Boolean(error)}
           />
-          <button className="settings-save" type="submit" disabled={unchanged}>
+          <button className={unchanged ? "settings-save" : "primary-chip"} type="submit" disabled={unchanged}>
             Save
           </button>
           {justSaved ? <span className="settings-save-note">Saved</span> : null}
@@ -329,7 +325,11 @@ function HubSpotCard() {
             placeholder={tokenSaved ? "Token saved — paste to replace" : "pat-na1-…"}
             aria-invalid={Boolean(tokenError)}
           />
-          <button className="settings-save" type="submit" disabled={tokenBusy || (!token.trim() && !tokenSaved)}>
+          <button
+            className={token.trim() ? "primary-chip" : "settings-save"}
+            type="submit"
+            disabled={tokenBusy || (!token.trim() && !tokenSaved)}
+          >
             {token.trim() ? "Save" : tokenSaved ? "Remove" : "Save"}
           </button>
         </form>

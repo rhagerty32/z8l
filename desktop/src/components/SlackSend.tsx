@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Search, X } from "lucide-react";
 import slackIcon from "../assets/slack.png";
 import { desktopAPI, type SlackConversation, type SlackSendPayload } from "../desktopApi";
 import { personForEmail } from "../format";
@@ -159,7 +160,17 @@ function SlackSendPopover({
   }, [onClose]);
 
   useEffect(() => {
-    if (preview) return;
+    const q = query.trim().toLowerCase();
+    if (preview) {
+      setConversations(
+        SLACK_PREVIEW_CONVERSATIONS.filter(
+          (channel) =>
+            !q || channel.name.toLowerCase().includes(q) || channel.subtitle.toLowerCase().includes(q),
+        ),
+      );
+      setLoading(false);
+      return;
+    }
     const api = desktopAPI();
     const list = api?.slackListConversations;
     if (!list) return;
@@ -175,7 +186,7 @@ function SlackSendPopover({
           setError(err instanceof Error ? err.message : "Could not load Slack conversations.");
         })
         .finally(() => setLoading(false));
-    }, query.trim() ? 220 : 0);
+    }, q ? 220 : 0);
     return () => window.clearTimeout(timer);
   }, [preview, query]);
 
@@ -265,19 +276,20 @@ function SlackSendPopover({
         style={{ left: pos.left, top: pos.top }}
       >
         <header className="slack-send-head">
-          <img src={slackIcon} alt="" width={24} height={24} />
+          <img src={slackIcon} alt="" width={22} height={22} />
           <div>
-            <h2 id="slack-send-title">Slack</h2>
+            <h2 id="slack-send-title">Send to Slack</h2>
             <p className="slack-send-subject">{conversation.subject || "(no subject)"}</p>
           </div>
           <button className="icon-btn slack-send-close" type="button" aria-label="Close" onClick={onClose}>
-            ×
+            <X size={16} strokeWidth={1.75} />
           </button>
         </header>
 
         <label className="slack-send-message">
           <textarea
             ref={fieldRef}
+            className="settings-text-input"
             value={message}
             disabled={Boolean(sendingId)}
             placeholder="Add a message (optional)"
@@ -292,20 +304,29 @@ function SlackSendPopover({
             disabled={Boolean(sendingId) || threadAttachments.length === 0}
             onChange={(e) => setIncludeAttachments(e.target.checked)}
           />
-          Include email attachments
-          {threadAttachments.length === 0 ? (
-            <span className="slack-send-option-note"> — none in this thread</span>
-          ) : null}
+          <span>
+            Include email attachments
+            {threadAttachments.length === 0 ? (
+              <span className="slack-send-option-note">None in this thread</span>
+            ) : (
+              <span className="slack-send-option-note">
+                {threadAttachments.length} file{threadAttachments.length === 1 ? "" : "s"}
+              </span>
+            )}
+          </span>
         </label>
 
-        <div className="slack-send-section-label">Send to a recent conversation:</div>
-        <input
-          className="slack-send-search"
-          value={query}
-          disabled={Boolean(sendingId)}
-          placeholder="Search channels and DMs"
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="slack-send-section-label">Recent conversations</div>
+        <label className="slack-send-search">
+          <Search size={14} strokeWidth={1.75} aria-hidden />
+          <input
+            type="search"
+            value={query}
+            disabled={Boolean(sendingId)}
+            placeholder="Search channels and DMs"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
 
         {error ? (
           <p className="status-callout is-danger" role="alert">
@@ -332,7 +353,7 @@ function SlackSendPopover({
                   <span>{channel.subtitle}</span>
                 </div>
                 <button
-                  className="slack-send-btn"
+                  className="primary-chip slack-send-btn"
                   type="button"
                   disabled={Boolean(sendingId)}
                   onClick={() => void send(channel)}
@@ -379,50 +400,53 @@ export function SlackCard() {
   return (
     <div className="integration-card">
       <div className="integration-card-head">
-        <img className="integration-mark" src={slackIcon} alt="" width={40} height={40} />
+        <img className="integration-mark" src={slackIcon} alt="" width={36} height={36} />
         <div className="integration-card-copy">
           <strong>Slack</strong>
-          <span>Send emails into Slack</span>
+          <span>Send a thread into a channel or DM from the header.</span>
         </div>
-        <span className={`integration-status is-${slack.configured ? "connected" : "off"}`}>
-          {slack.configured ? "Connected" : "Off"}
+        <span className={`integration-status is-${slack.configured ? "connected" : slack.connecting ? "partial" : "off"}`}>
+          {slack.configured ? "Connected" : slack.connecting ? "Connecting" : "Off"}
         </span>
       </div>
-      {slack.configured && (slack.teamName || slack.userName) ? (
-        <p className="pref-note">
-          Signed in as {slack.userName || "you"}
-          {slack.teamName ? ` on ${slack.teamName}` : ""}.
-        </p>
-      ) : null}
       {!slack.oauthConfigured && !preview ? (
         <p className="pref-note">
           Add <code>SLACK_CLIENT_ID</code> and <code>SLACK_CLIENT_SECRET</code> to <code>desktop/.env</code>. Register
           redirect URL <code>http://127.0.0.1:53821/slack/oauth</code> on your Slack app.
         </p>
       ) : null}
-      <div className="integration-actions">
-        {slack.connecting ? (
-          <>
-            <span className="account-status">Finish connecting in your browser…</span>
-            <button className="ghost-chip" type="button" onClick={() => cancelSlackConnect()}>
-              Cancel
-            </button>
-          </>
-        ) : slack.configured ? (
+      {slack.connecting ? (
+        <div className="integration-identity">
+          <div>
+            <strong>Finish connecting in your browser</strong>
+            <span>z8l is waiting for Slack OAuth to complete.</span>
+          </div>
+          <button className="ghost-chip" type="button" onClick={() => cancelSlackConnect()}>
+            Cancel
+          </button>
+        </div>
+      ) : slack.configured ? (
+        <div className="integration-identity">
+          <div>
+            <strong>{slack.userName || "Signed in"}</strong>
+            <span>{slack.teamName ? `${slack.teamName} workspace` : "Slack workspace"}</span>
+          </div>
           <button className="ghost-chip" type="button" onClick={() => void disconnect()}>
             Disconnect
           </button>
-        ) : (
+        </div>
+      ) : (
+        <div className="integration-actions">
           <button
-            className="btn-primary"
+            className="primary-chip"
             type="button"
             disabled={!slack.oauthConfigured && !preview}
             onClick={() => void connect()}
           >
-            Connect
+            Connect Slack
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {error ? <p className="settings-error">{error}</p> : null}
     </div>
   );

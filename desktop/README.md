@@ -51,6 +51,7 @@ npm run preview:ui
 - Remind-later dialog and chrome find bar density/hierarchy
 - General preferences: Slack-grade switches, quieter empties, denser lists/add-rows
 - Labels list grouping and a finished delete confirm
+- Appearance: Slack-grade switches, color-mode preview cards, segmented density, denser thread studio
 
 ## Google OAuth (live Gmail)
 

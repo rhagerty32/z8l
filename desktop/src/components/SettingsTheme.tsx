@@ -71,25 +71,31 @@ export function SettingsTheme() {
           <p>Color mode, sidebar theme, thread look, and window chrome on this device.</p>
         </div>
       </header>
-      <div className="settings-body">
+      <div className="settings-body settings-theme-body">
         <div className="settings-field">
           <div className="settings-field-label">
-            <strong>Color Mode</strong>
-            <span>Choose if z8l’s appearance should be light or dark, or follow your computer’s settings.</span>
+            <strong>Color mode</strong>
+            <span>Light, dark, or follow this computer. Sidebar theme still lives in the presets below.</span>
           </div>
-          <div className="color-mode-picker">
+          <div className="color-mode-picker" role="radiogroup" aria-label="Color mode">
             {OPTIONS.map((option) => {
               const Icon = option.icon;
               const active = theme === option.id;
               return (
                 <button
                   key={option.id}
-                  className={active ? "theme-option is-active" : "theme-option"}
+                  className={active ? "color-mode-card is-active" : "color-mode-card"}
                   type="button"
+                  role="radio"
+                  aria-checked={active}
                   onClick={() => setTheme(option.id)}
                 >
-                  <Icon size={16} strokeWidth={1.75} aria-hidden />
-                  {option.label}
+                  <ColorModeThumb mode={option.id} />
+                  <span className="color-mode-meta">
+                    <Icon size={14} strokeWidth={1.75} aria-hidden />
+                    {option.label}
+                    {active ? <Check size={12} strokeWidth={2.4} aria-hidden /> : null}
+                  </span>
                 </button>
               );
             })}
@@ -101,25 +107,12 @@ export function SettingsTheme() {
         <AppIconPicker />
 
         <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Window traffic lights</strong>
-            <span>Show close, minimize, and zoom in the sidebar. Off hides all window buttons; quit with ⌘Q.</span>
-          </div>
-          <div className="theme-picker">
-            <button
-              className={trafficLights ? "theme-option is-active" : "theme-option"}
-              type="button"
-              onClick={() => setShowTrafficLights(true)}
-            >
-              On
-            </button>
-            <button
-              className={!trafficLights ? "theme-option is-active" : "theme-option"}
-              type="button"
-              onClick={() => setShowTrafficLights(false)}
-            >
-              Off
-            </button>
+          <div className="pref-section-head">
+            <div className="settings-field-label">
+              <strong>Window traffic lights</strong>
+              <span>Show close, minimize, and zoom in the sidebar. Off hides all window buttons; quit with ⌘Q.</span>
+            </div>
+            <PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />
           </div>
         </div>
 
@@ -128,21 +121,23 @@ export function SettingsTheme() {
             <strong>Thread list</strong>
             <span>Unread threads can use a dot, a light background, bold text, or any mix. Presence from your theme colors the dot and the wash.</span>
           </div>
-          <ToggleRow
-            label="Unread dot"
-            on={prefs.unreadShowDot}
-            onChange={(on) => patchAppPrefs({ unreadShowDot: on })}
-          />
-          <ToggleRow
-            label="Unread background"
-            on={prefs.unreadShowBackground}
-            onChange={(on) => patchAppPrefs({ unreadShowBackground: on })}
-          />
-          <ToggleRow
-            label="Bold unread text"
-            on={prefs.unreadBold}
-            onChange={(on) => patchAppPrefs({ unreadBold: on })}
-          />
+          <div className="pref-control-stack">
+            <ToggleRow
+              label="Unread dot"
+              on={prefs.unreadShowDot}
+              onChange={(on) => patchAppPrefs({ unreadShowDot: on })}
+            />
+            <ToggleRow
+              label="Unread background"
+              on={prefs.unreadShowBackground}
+              onChange={(on) => patchAppPrefs({ unreadShowBackground: on })}
+            />
+            <ToggleRow
+              label="Bold unread text"
+              on={prefs.unreadBold}
+              onChange={(on) => patchAppPrefs({ unreadBold: on })}
+            />
+          </div>
           <UnreadPreview prefs={prefs} />
         </div>
 
@@ -175,7 +170,7 @@ export function SettingsTheme() {
                 <strong>Thread layout</strong>
                 <span>How consecutive messages from the same person sit in the chat.</span>
               </div>
-              <div className="theme-picker pref-choice-grid">
+              <div className="pref-choice-grid is-triple">
                 {THREAD_RUN_STYLES.map((option) => (
                   <button
                     key={option.id}
@@ -202,7 +197,7 @@ export function SettingsTheme() {
                 <strong>Quotes and signatures</strong>
                 <span>Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find still expands a hit.</span>
               </div>
-              <div className="theme-picker pref-choice-grid">
+              <div className="pref-choice-grid is-triple">
                 {THREAD_QUOTE_STYLES.map((option) => (
                   <button
                     key={option.id}
@@ -222,12 +217,14 @@ export function SettingsTheme() {
                 <strong>Thread density</strong>
                 <span>Padding between bubbles. Compact is the default for mail bursts.</span>
               </div>
-              <div className="theme-picker pref-chip-row">
+              <div className="pref-segment" role="radiogroup" aria-label="Thread density">
                 {THREAD_DENSITIES.map((option) => (
                   <button
                     key={option.id}
-                    className={prefs.threadDensity === option.id ? "theme-option is-active" : "theme-option"}
+                    className={prefs.threadDensity === option.id ? "is-active" : undefined}
                     type="button"
+                    role="radio"
+                    aria-checked={prefs.threadDensity === option.id}
                     onClick={() => patchAppPrefs({ threadDensity: option.id })}
                   >
                     {option.title}
@@ -241,12 +238,14 @@ export function SettingsTheme() {
                 <strong>Messages</strong>
                 <span>Long messages collapse in the thread. Click a collapsed message to open the full thing.</span>
               </div>
-              <div className="theme-picker pref-chip-row">
+              <div className="pref-segment" role="radiogroup" aria-label="Message preview length">
                 {PREVIEW_LENGTHS.map((option) => (
                   <button
                     key={option.id}
-                    className={prefs.messagePreviewLength === option.id ? "theme-option is-active" : "theme-option"}
+                    className={prefs.messagePreviewLength === option.id ? "is-active" : undefined}
                     type="button"
+                    role="radio"
+                    aria-checked={prefs.messagePreviewLength === option.id}
                     onClick={() => patchAppPrefs({ messagePreviewLength: option.id as MessagePreviewLength })}
                   >
                     {option.title}
@@ -266,21 +265,23 @@ export function SettingsTheme() {
               {formatShortcutLabel(getBinding("toggleInspector"))}.
             </span>
           </div>
-          <ToggleRow
-            label="Sidebar"
-            on={prefs.sidebarOpen}
-            onChange={(on) => patchAppPrefs({ sidebarOpen: on })}
-          />
-          <ToggleRow
-            label="Conversation list"
-            on={prefs.conversationListOpen}
-            onChange={(on) => patchAppPrefs({ conversationListOpen: on })}
-          />
-          <ToggleRow
-            label="Inspector"
-            on={prefs.inspectorOpen}
-            onChange={(on) => patchAppPrefs({ inspectorOpen: on })}
-          />
+          <div className="pref-control-stack">
+            <ToggleRow
+              label="Sidebar"
+              on={prefs.sidebarOpen}
+              onChange={(on) => patchAppPrefs({ sidebarOpen: on })}
+            />
+            <ToggleRow
+              label="Conversation list"
+              on={prefs.conversationListOpen}
+              onChange={(on) => patchAppPrefs({ conversationListOpen: on })}
+            />
+            <ToggleRow
+              label="Inspector"
+              on={prefs.inspectorOpen}
+              onChange={(on) => patchAppPrefs({ inspectorOpen: on })}
+            />
+          </div>
         </div>
       </div>
     </>
@@ -389,22 +390,23 @@ function ColorThemeStudio() {
             <span>These follow Color Mode. Edit the light set in Light, the dark set in Dark.</span>
           </div>
           <div className="theme-color-actions">
-            <button type="button" onClick={() => void share()}>
-              <Share size={14} strokeWidth={1.75} aria-hidden />
+            <button className="ghost-chip" type="button" onClick={() => void share()}>
+              <Share size={13} strokeWidth={1.75} aria-hidden />
               Share
             </button>
-            <button type="button" onClick={() => setImportOpen((open) => !open)}>
-              <Upload size={14} strokeWidth={1.75} aria-hidden />
+            <button className="ghost-chip" type="button" onClick={() => setImportOpen((open) => !open)}>
+              <Upload size={13} strokeWidth={1.75} aria-hidden />
               Import
             </button>
             <button
+              className="ghost-chip"
               type="button"
               onClick={() => {
                 surpriseColors();
                 setTab("custom");
               }}
             >
-              <Sparkles size={14} strokeWidth={1.75} aria-hidden />
+              <Sparkles size={13} strokeWidth={1.75} aria-hidden />
               Surprise me
             </button>
             {shareNote ? <span className="theme-color-note">{shareNote}</span> : null}
@@ -438,24 +440,20 @@ function ColorThemeStudio() {
               />
             ))}
           </div>
-          <button
-            className={colorTheme.windowGradient ? "theme-gradient-row is-on" : "theme-gradient-row"}
-            type="button"
-            role="switch"
-            aria-checked={colorTheme.windowGradient}
-            onClick={() => setWindowGradient(!colorTheme.windowGradient)}
-          >
-            <span className={colorTheme.windowGradient ? "theme-check is-on" : "theme-check"} aria-hidden>
-              {colorTheme.windowGradient ? <Check size={12} strokeWidth={2.5} /> : null}
-            </span>
-            <span className="theme-gradient-copy">
+          <div className="pref-section-head theme-gradient-head">
+            <div className="settings-field-label">
               <strong>
                 Window gradient
                 <i className="theme-gradient-swatch" aria-hidden />
               </strong>
-              <em>Blend System navigation and Selected items in the window chrome.</em>
-            </span>
-          </button>
+              <span>Blend System navigation and Selected items in the window chrome.</span>
+            </div>
+            <PrefSwitch
+              label="Window gradient"
+              on={colorTheme.windowGradient}
+              onChange={setWindowGradient}
+            />
+          </div>
         </>
       )}
     </div>
@@ -585,6 +583,44 @@ function AppIconPicker() {
   );
 }
 
+function ColorModeThumb({ mode }: { mode: Theme }) {
+  return (
+    <span className={`color-mode-thumb is-${mode}`} aria-hidden>
+      <span className="color-mode-thumb-bar">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="color-mode-thumb-panes">
+        <i className="is-nav" />
+        <i className="is-list" />
+        <i className="is-thread" />
+      </span>
+    </span>
+  );
+}
+
+function PrefSwitch({
+  label,
+  on,
+  onChange,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      className={on ? "pref-switch is-on" : "pref-switch"}
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
+
 function ToggleRow({
   label,
   on,
@@ -597,14 +633,7 @@ function ToggleRow({
   return (
     <div className="pref-toggle-row">
       <span>{label}</span>
-      <div className="theme-picker">
-        <button className={on ? "theme-option is-active" : "theme-option"} type="button" onClick={() => onChange(true)}>
-          On
-        </button>
-        <button className={!on ? "theme-option is-active" : "theme-option"} type="button" onClick={() => onChange(false)}>
-          Off
-        </button>
-      </div>
+      <PrefSwitch label={label} on={on} onChange={onChange} />
     </div>
   );
 }
@@ -621,20 +650,28 @@ function UnreadPreview({
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const hex = resolveColors(colorTheme).presence;
   return (
-    <div
-      className="unread-preview"
-      style={{
-        background: prefs.unreadShowBackground ? `${hex}38` : "var(--hover)",
-        fontWeight: prefs.unreadBold ? 620 : 400,
-      }}
-      aria-label="Unread thread preview"
-    >
-      <div className="conv-top">
-        {prefs.unreadShowDot ? <span className="unread-dot" style={{ background: hex, opacity: 1 }} /> : null}
-        <span className="conv-title">Revenue share split</span>
-        <span className="conv-time">12:24 PM</span>
+    <div className="unread-preview-well" aria-label="Unread thread preview">
+      <div
+        className="unread-preview"
+        style={{
+          background: prefs.unreadShowBackground ? `${hex}38` : "transparent",
+          fontWeight: prefs.unreadBold ? 620 : 400,
+        }}
+      >
+        <div className="conv-top">
+          {prefs.unreadShowDot ? <span className="unread-dot" style={{ background: hex, opacity: 1 }} /> : null}
+          <span className="conv-title">Revenue share split</span>
+          <span className="conv-time">12:24 PM</span>
+        </div>
+        <div className="conv-snippet">Ashley Foggett: Thank you for the quick response.</div>
       </div>
-      <div className="conv-snippet">Ashley Foggett: Thank you for the quick response.</div>
+      <div className="unread-preview is-read">
+        <div className="conv-top">
+          <span className="conv-title">Q4 offsite rooms</span>
+          <span className="conv-time">11:02 AM</span>
+        </div>
+        <div className="conv-snippet">Maya Chen: Can we lock the rooms by Friday?</div>
+      </div>
     </div>
   );
 }

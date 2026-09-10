@@ -98,48 +98,52 @@ export function SettingsSignature({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Signature</h2>
-          <p>Visual blocks or raw HTML. Appended when you send a new message or reply.</p>
+          <p>Blocks or HTML, appended when you send a new message or reply.</p>
         </div>
       </header>
       <div className="settings-body signature-settings">
-        <div className="signature-toolbar">
-          <label className="sig-toggle">
-            <input
-              type="checkbox"
-              checked={signature.enabled}
-              onChange={(e) => patch({ ...signature, enabled: e.target.checked })}
+        <div className="signature-toolbar is-switches">
+          <div className="sig-switch-pair">
+            <span>Use signature</span>
+            <PrefSwitch
+              label="Use signature"
+              on={signature.enabled}
+              onChange={(on) => patch({ ...signature, enabled: on })}
             />
-            Use signature
-          </label>
-          <label className="sig-toggle">
-            <input
-              type="checkbox"
-              checked={signature.onNewMessages}
+          </div>
+          <div className="sig-switch-pair">
+            <span>New messages</span>
+            <PrefSwitch
+              label="New messages"
+              on={signature.onNewMessages}
               disabled={!signature.enabled}
-              onChange={(e) => patch({ ...signature, onNewMessages: e.target.checked })}
+              onChange={(on) => patch({ ...signature, onNewMessages: on })}
             />
-            New messages
-          </label>
-          <label className="sig-toggle">
-            <input
-              type="checkbox"
-              checked={signature.onReplies}
+          </div>
+          <div className="sig-switch-pair">
+            <span>Replies</span>
+            <PrefSwitch
+              label="Replies"
+              on={signature.onReplies}
               disabled={!signature.enabled}
-              onChange={(e) => patch({ ...signature, onReplies: e.target.checked })}
+              onChange={(on) => patch({ ...signature, onReplies: on })}
             />
-            Replies
-          </label>
-          <div className="theme-picker sig-mode">
+          </div>
+          <div className="pref-segment sig-mode" role="radiogroup" aria-label="Signature editor">
             <button
-              className={signature.mode === "visual" ? "theme-option is-active" : "theme-option"}
+              className={signature.mode === "visual" ? "is-active" : undefined}
               type="button"
+              role="radio"
+              aria-checked={signature.mode === "visual"}
               onClick={() => patch({ ...signature, mode: "visual" })}
             >
               Visual
             </button>
             <button
-              className={signature.mode === "html" ? "theme-option is-active" : "theme-option"}
+              className={signature.mode === "html" ? "is-active" : undefined}
               type="button"
+              role="radio"
+              aria-checked={signature.mode === "html"}
               onClick={() =>
                 patch({
                   ...signature,
@@ -153,8 +157,9 @@ export function SettingsSignature({ state }: { state: AppState }) {
           </div>
         </div>
 
-        <div className="signature-toolbar">
+        <div className="signature-toolbar is-actions">
           <select
+            className="sig-template-select"
             value=""
             onChange={(e) => {
               const template = e.target.value as SignatureTemplate;
@@ -222,7 +227,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
         ) : (
           <div className="signature-visual">
             <div className="sig-palette">
-              <div className="settings-nav-label">Blocks</div>
+              <div className="sig-pane-label">Blocks</div>
               {KINDS.map((kind) => (
                 <button
                   key={kind}
@@ -239,7 +244,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
               ))}
             </div>
             <div className="sig-canvas">
-              <div className="settings-nav-label">Layout</div>
+              <div className="sig-pane-label">Layout</div>
               {signature.blocks.map((block, index) => (
                 <div
                   key={block.id}
@@ -302,7 +307,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
               ))}
             </div>
             <div className="sig-inspector">
-              <div className="settings-nav-label">Inspector</div>
+              <div className="sig-pane-label">Inspector</div>
               <div className="sig-fields">
                 <label>
                   Font
@@ -356,15 +361,17 @@ export function SettingsSignature({ state }: { state: AppState }) {
                   }
                 />
               ) : (
-                <p className="sig-note">Select a block to edit it.</p>
+                <p className="pref-empty">Select a block to edit it.</p>
               )}
             </div>
           </div>
         )}
 
         <div className="sig-preview">
-          <div className="settings-nav-label">Inbox preview</div>
-          <p className="sig-note">Recipients see this. Your bubbles do not.</p>
+          <div className="sig-preview-head">
+            <strong>Inbox preview</strong>
+            <span>Recipients see this. Your bubbles do not.</span>
+          </div>
           <iframe title="Signature preview" className="sig-frame" srcDoc={preview || "<p></p>"} />
         </div>
       </div>
@@ -397,7 +404,7 @@ function BlockInspector({
 
   return (
     <div className="sig-fields">
-      <p className="settings-nav-label">{BLOCK_TITLES[block.kind]}</p>
+      <p className="sig-pane-label">{BLOCK_TITLES[block.kind]}</p>
       {block.kind === "text" ? (
         <>
           <label>
@@ -477,14 +484,14 @@ function BlockInspector({
               ))}
             </select>
           </label>
-          <label className="sig-toggle">
-            <input
-              type="checkbox"
-              checked={block.contactShowLabels}
-              onChange={(e) => onChange({ contactShowLabels: e.target.checked })}
+          <div className="sig-switch-pair">
+            <span>Field labels</span>
+            <PrefSwitch
+              label="Field labels"
+              on={block.contactShowLabels}
+              onChange={(on) => onChange({ contactShowLabels: on })}
             />
-            Field labels
-          </label>
+          </div>
           <label>
             Inline separator
             <input
@@ -494,19 +501,19 @@ function BlockInspector({
           </label>
           {block.contactFields.map((item, index) => (
             <div key={item.id} className="sig-subcard">
-              <label className="sig-toggle">
-                <input
-                  type="checkbox"
-                  checked={item.enabled}
-                  onChange={(e) => {
+              <div className="sig-switch-pair">
+                <span>{CONTACT_KIND_TITLES[item.kind]}</span>
+                <PrefSwitch
+                  label={CONTACT_KIND_TITLES[item.kind]}
+                  on={item.enabled}
+                  onChange={(on) => {
                     const contactFields = block.contactFields.map((field, i) =>
-                      i === index ? { ...field, enabled: e.target.checked } : field,
+                      i === index ? { ...field, enabled: on } : field,
                     );
                     onChange({ contactFields });
                   }}
                 />
-                {CONTACT_KIND_TITLES[item.kind]}
-              </label>
+              </div>
               <input
                 value={item.value}
                 placeholder={CONTACT_KIND_TITLES[item.kind]}
@@ -779,14 +786,10 @@ function BlockInspector({
               onChange={(e) => onChange({ buttonRadius: Number(e.target.value) })}
             />
           </label>
-          <label className="sig-toggle">
-            <input
-              type="checkbox"
-              checked={block.bold}
-              onChange={(e) => onChange({ bold: e.target.checked })}
-            />
-            Bold
-          </label>
+          <div className="sig-switch-pair">
+            <span>Bold</span>
+            <PrefSwitch label="Bold" on={block.bold} onChange={(on) => onChange({ bold: on })} />
+          </div>
         </>
       ) : null}
       {block.kind === "disclaimer" ? (
@@ -853,30 +856,18 @@ function TextStyleControls({
         />
       </label>
       <div className="sig-toggle-row">
-        <label className="sig-toggle">
-          <input
-            type="checkbox"
-            checked={block.bold}
-            onChange={(e) => onChange({ bold: e.target.checked })}
-          />
-          Bold
-        </label>
-        <label className="sig-toggle">
-          <input
-            type="checkbox"
-            checked={block.italic}
-            onChange={(e) => onChange({ italic: e.target.checked })}
-          />
-          Italic
-        </label>
-        <label className="sig-toggle">
-          <input
-            type="checkbox"
-            checked={block.underline}
-            onChange={(e) => onChange({ underline: e.target.checked })}
-          />
-          Underline
-        </label>
+        <div className="sig-switch-pair">
+          <span>Bold</span>
+          <PrefSwitch label="Bold" on={block.bold} onChange={(on) => onChange({ bold: on })} />
+        </div>
+        <div className="sig-switch-pair">
+          <span>Italic</span>
+          <PrefSwitch label="Italic" on={block.italic} onChange={(on) => onChange({ italic: on })} />
+        </div>
+        <div className="sig-switch-pair">
+          <span>Underline</span>
+          <PrefSwitch label="Underline" on={block.underline} onChange={(on) => onChange({ underline: on })} />
+        </div>
       </div>
       <AlignPicker value={block.align} onChange={(align) => onChange({ align })} />
     </>
@@ -891,20 +882,46 @@ function AlignPicker({
   onChange: (align: SignatureAlign) => void;
 }) {
   return (
-    <label>
-      Align
-      <div className="theme-picker">
+    <div className="sig-align">
+      <span className="sig-align-label">Align</span>
+      <div className="pref-segment" role="radiogroup" aria-label="Align">
         {(Object.keys(ALIGN_TITLES) as SignatureAlign[]).map((align) => (
           <button
             key={align}
-            className={value === align ? "theme-option is-active" : "theme-option"}
+            className={value === align ? "is-active" : undefined}
             type="button"
+            role="radio"
+            aria-checked={value === align}
             onClick={() => onChange(align)}
           >
             {ALIGN_TITLES[align]}
           </button>
         ))}
       </div>
-    </label>
+    </div>
+  );
+}
+
+function PrefSwitch({
+  label,
+  on,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      className={on ? "pref-switch is-on" : "pref-switch"}
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+    />
   );
 }

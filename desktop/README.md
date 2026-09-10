@@ -52,6 +52,7 @@ npm run preview:ui
 - General preferences: Slack-grade switches, quieter empties, denser lists/add-rows
 - Labels list grouping and a finished delete confirm
 - Appearance: Slack-grade switches, color-mode preview cards, segmented density, denser thread studio
+- Keyboard shortcuts, Signature, and Slash commands: Slack-grade switches/segments, grouped lists, listening pill, clay primary Add
 
 ## Google OAuth (live Gmail)
 

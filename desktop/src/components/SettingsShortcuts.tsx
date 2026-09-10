@@ -91,12 +91,23 @@ export function SettingsShortcuts() {
     return label.toLowerCase().includes(q) || description.toLowerCase().includes(q) || bindingLabel.includes(q);
   };
 
+  const sections = SHORTCUT_SECTIONS.map((section) => {
+    const actions = SHORTCUTS.filter((shortcut) => {
+      if (!prefs.waitingEnabled && (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting")) {
+        return false;
+      }
+      const label = shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label;
+      return shortcut.section === section.id && matchesQuery(shortcut.id, label, shortcut.description);
+    });
+    return { section, actions };
+  }).filter((item) => item.actions.length > 0);
+
   return (
     <div className="settings-shortcuts">
       <header className="settings-header">
         <div>
           <h2>Keyboard shortcuts</h2>
-          <p>Click a shortcut to record a new one. Escape cancels. Delete restores the default.</p>
+          <p>Click a row to rebind. Esc cancels. Delete restores the default.</p>
         </div>
         <div className="settings-header-actions">
           <button
@@ -108,39 +119,30 @@ export function SettingsShortcuts() {
               setRecording(null);
             }}
           >
-            Restore Defaults
+            Restore defaults
           </button>
           <label className="settings-search">
             <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
               type="search"
               value={query}
-              placeholder="Filter hotkeys"
+              placeholder="Filter shortcuts"
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
         </div>
       </header>
 
-      <div className="settings-body">
-        {SHORTCUT_SECTIONS.map((section) => {
-          const actions = SHORTCUTS.filter((shortcut) => {
-            if (!prefs.waitingEnabled && (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting")) {
-              return false;
-            }
-            const label = shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label;
-            return shortcut.section === section.id && matchesQuery(shortcut.id, label, shortcut.description);
-          });
-          if (actions.length === 0) return null;
-          return (
+      <div className="settings-body settings-shortcuts-body">
+        {sections.length === 0 ? (
+          <p className="pref-empty">No shortcuts match that filter.</p>
+        ) : (
+          sections.map(({ section, actions }) => (
             <div key={section.id} className="settings-field shortcut-section">
               <div className="settings-field-label">
                 <strong>{section.title}</strong>
                 {section.id === "composer" ? (
-                  <span>
-                    Return sends from the composer; Shift+Return inserts a newline unless you change those
-                    bindings.
-                  </span>
+                  <span>Return sends; Shift+Return inserts a newline, unless you rebind them.</span>
                 ) : null}
               </div>
               <ul className="shortcut-list">
@@ -149,6 +151,7 @@ export function SettingsShortcuts() {
                   const isDefault = bindingsEqual(binding, shortcut.default);
                   const isListening = recording === shortcut.id;
                   const conflict = findShortcutConflict(shortcut.id, binding);
+                  const custom = !isDefault && Boolean(binding.key);
                   const rowClass = [
                     "shortcut-row",
                     isListening ? "is-listening" : "",
@@ -161,17 +164,21 @@ export function SettingsShortcuts() {
                     <li key={shortcut.id} className="shortcut-row-wrap">
                       <button className={rowClass} type="button" onClick={() => startRecording(shortcut.id)}>
                         <div className="shortcut-info">
-                          <strong>{shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label}</strong>
-                          <span>{shortcut.description}</span>
-                          {conflict ? (
-                            <span className="shortcut-conflict">Conflicts with {conflict.label}</span>
-                          ) : !isDefault && binding.key ? (
-                            <span className="shortcut-custom">Custom</span>
-                          ) : null}
+                          <div className="shortcut-title">
+                            <strong>{shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label}</strong>
+                            {conflict ? (
+                              <span className="shortcut-badge is-conflict">
+                                Conflicts with {conflict.label}
+                              </span>
+                            ) : custom ? (
+                              <span className="shortcut-badge">Custom</span>
+                            ) : null}
+                          </div>
+                          <span className="shortcut-desc">{shortcut.description}</span>
                         </div>
                         <div className="shortcut-actions">
                           {isListening ? (
-                            <span className="shortcut-key-recording">Type shortcut</span>
+                            <span className="shortcut-listening-pill">Listening</span>
                           ) : (
                             <ShortcutKeys binding={binding} />
                           )}
@@ -195,8 +202,8 @@ export function SettingsShortcuts() {
                 })}
               </ul>
             </div>
-          );
-        })}
+          ))
+        )}
         {note ? <p className="pref-note">{note}</p> : null}
       </div>
     </div>

@@ -60,14 +60,14 @@ export function SettingsSlash() {
       <header className="settings-header">
         <div>
           <h2>Slash commands</h2>
-          <p>Type / in the composer, then a command. Same idea as @mentions.</p>
+          <p>Type / in the composer. Built-ins stay reserved; snippets insert custom HTML.</p>
         </div>
       </header>
-      <div className="settings-body slash-settings">
+      <div className="settings-body slash-settings settings-slash-body">
         <div className="settings-field">
           <div className="settings-field-label">
             <strong>Built-in</strong>
-            <span>These triggers are reserved and can’t be used for snippets.</span>
+            <span>These triggers can’t be used for snippets.</span>
           </div>
           <div className="slash-builtin-list">
             {BUILTINS.map((item) => (
@@ -85,7 +85,9 @@ export function SettingsSlash() {
             <span>Custom HTML inserted when you type the trigger.</span>
           </div>
           {snippets.length === 0 ? (
-            <p className="settings-hint">No custom snippets yet.</p>
+            <div className="slash-empty-well">
+              <p className="pref-empty">No custom snippets.</p>
+            </div>
           ) : (
             <div className="slash-snippet-list">
               {snippets.map((snippet) => (
@@ -131,20 +133,24 @@ export function SettingsSlash() {
           <div className="settings-field-label">
             <strong>{editingID ? "Edit snippet" : "New snippet"}</strong>
             <span>
-              The trigger is the word after /. Use merge tags like {"{{First Name}}"} for the To
-              person. Missing values turn into a warn highlight when you run the snippet.
+              The word after /. Merge tags like {"{{First Name}}"} fill from the To person. Missing values highlight
+              when the snippet runs.
             </span>
           </div>
           <label className="slash-trigger-field">
             Trigger
-            <input
-              value={trigger}
-              onChange={(e) => setTrigger(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") save();
-              }}
-              placeholder="intro"
-            />
+            <span className="slash-trigger-input">
+              <span aria-hidden>/</span>
+              <input
+                className="settings-text-input"
+                value={trigger}
+                onChange={(e) => setTrigger(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") save();
+                }}
+                placeholder="intro"
+              />
+            </span>
           </label>
           <Composer
             placeholder="Snippet body…"
@@ -156,7 +162,7 @@ export function SettingsSlash() {
             showsMergeTagBar
           />
           <div className="slash-editor-actions">
-            <button className="ghost-chip" type="button" disabled={!canSave} onClick={save}>
+            <button className="primary-chip" type="button" disabled={!canSave} onClick={save}>
               {editingID ? "Save snippet" : "Add snippet"}
             </button>
             {editingID ? (

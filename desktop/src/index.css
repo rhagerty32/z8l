@@ -8542,6 +8542,7 @@ a.person-popover-row:hover span {
   z-index: 80;
   display: flex;
   justify-content: center;
+  align-items: flex-start;
   padding: 12vh 16px 24px;
   pointer-events: none;
 }

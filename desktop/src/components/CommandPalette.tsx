@@ -4,9 +4,9 @@ import { RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { formatShortcutLabel, getBinding, type ShortcutId } from "../shortcuts";
-import { EmptyState } from "./EmptyState";
+import { getBinding, type ShortcutId, useShortcutBindings } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
+import { ShortcutKeys } from "./ShortcutHint";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
 import {
   actions,
@@ -18,13 +18,16 @@ import {
 } from "../store";
 import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
+type PaletteGroup = "suggested" | "navigate" | "mailbox" | "labels" | "view" | "settings" | "mail";
+
 type PaletteCommand = {
   id: string;
   title: string;
   subtitle: string;
-  hint?: string;
+  shortcut?: ShortcutId;
   icon: ReactNode;
   pinned?: boolean;
+  group: Exclude<PaletteGroup, "mail">;
   run: () => void;
 };
 
@@ -32,12 +35,48 @@ type PaletteMail = {
   id: string;
   title: string;
   subtitle: string;
+  when: string;
   conversation: Conversation;
 };
 
 type PaletteRow = { kind: "command"; item: PaletteCommand } | { kind: "mail"; item: PaletteMail };
 
 const MAIL_LIMIT = 20;
+
+const GROUP_ORDER: PaletteGroup[] = ["suggested", "navigate", "mailbox", "labels", "view", "settings", "mail"];
+
+const GROUP_LABEL: Record<PaletteGroup, string> = {
+  suggested: "Suggested",
+  navigate: "Go to",
+  mailbox: "Mailboxes",
+  labels: "Labels",
+  view: "View",
+  settings: "Preferences",
+  mail: "Mail",
+};
+
+const PIN_RANK: Record<string, number> = {
+  compose: 0,
+  "nav-unread": 1,
+  "nav-waiting": 2,
+  "dismiss-waiting": 3,
+  refresh: 4,
+  "nav-z8l-imbox": 0,
+  "nav-tab-primary": 0,
+  "nav-z8l-feed": 1,
+  "nav-tab-social": 1,
+  "nav-z8l-paperTrail": 2,
+  settings: 0,
+  "nav-archive": 0,
+  "nav-spam": 1,
+  "nav-drafts": 2,
+  "nav-trash": 3,
+  "nav-snoozed": 4,
+  "nav-scheduled": 5,
+  "toggle-inspector": 0,
+  "toggle-list": 1,
+  "toggle-sidebar": 2,
+};
 
 const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
   primary: "navPrimary",
@@ -65,7 +104,9 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+  useShortcutBindings();
   const rows = useMemo(() => buildRows(state, query), [state, query]);
+  const searching = Boolean(query.trim());
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -119,7 +160,7 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
         }}
       >
         <div className="command-palette-search">
-          <Icon name="search" size={16} />
+          <Icon name="search" size={15} />
           <input
             ref={inputRef}
             value={query}
@@ -131,26 +172,20 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
         </div>
         <div className="command-palette-list" role="listbox">
           {rows.length === 0 ? (
-            <EmptyState
-              compact
-              icon="search"
-              title="No matches"
-              detail={
-                query.trim()
+            <div className="command-palette-empty">
+              <strong className="command-palette-empty-title">No matches</strong>
+              <span className="command-palette-empty-detail">
+                {searching
                   ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
-                  : "No commands available right now."
-              }
-            />
+                  : "No commands available right now."}
+              </span>
+            </div>
           ) : (
             rows.map((row, index) => {
               const selected = index === active;
-              const prev = rows[index - 1];
-              const section =
-                row.kind === "command" && prev?.kind !== "command"
-                  ? "Commands"
-                  : row.kind === "mail" && prev?.kind !== "mail"
-                    ? "Mail"
-                    : null;
+              const group = groupOf(row);
+              const prev = index > 0 ? groupOf(rows[index - 1]) : null;
+              const section = group !== prev ? GROUP_LABEL[group] : null;
               return (
                 <div key={row.kind === "command" ? row.item.id : row.item.id}>
                   {section ? <div className="command-palette-section">{section}</div> : null}
@@ -164,15 +199,18 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
                     onClick={() => run(index)}
                   >
                     <span className="command-palette-icon">
-                      {row.kind === "command" ? row.item.icon : <Icon name="primary" size={15} />}
+                      {row.kind === "command" ? row.item.icon : <Icon name="mailOpen" size={14} />}
                     </span>
                     <span className="command-palette-copy">
                       <strong>{row.item.title}</strong>
                       <em>{row.item.subtitle}</em>
                     </span>
-                    {row.kind === "command" && row.item.hint ? (
-                      <span className="command-palette-hint">{row.item.hint}</span>
+                    {row.kind === "command" && row.item.shortcut ? (
+                      <span className="command-palette-hint">
+                        <ShortcutKeys binding={getBinding(row.item.shortcut)} />
+                      </span>
                     ) : null}
+                    {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
                   </button>
                 </div>
               );
@@ -180,10 +218,22 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
           )}
         </div>
         <div className="command-palette-footer">
-          {query.trim() ? null : <span>Type to search mail</span>}
-          <span>↑↓ to move</span>
-          <span>↵ to open</span>
-          <span>esc to close</span>
+          <span className="command-palette-footer-lead">{searching ? "Mail and commands" : "Type to search mail"}</span>
+          <span className="command-palette-footer-hints">
+            <span>
+              <kbd className="shortcut-keycap">↑</kbd>
+              <kbd className="shortcut-keycap">↓</kbd>
+              move
+            </span>
+            <span>
+              <kbd className="shortcut-keycap">Enter</kbd>
+              open
+            </span>
+            <span>
+              <kbd className="shortcut-keycap">Esc</kbd>
+              close
+            </span>
+          </span>
         </div>
       </div>
     </div>,
@@ -191,40 +241,67 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
   );
 }
 
+function groupOf(row: PaletteRow): PaletteGroup {
+  return row.kind === "mail" ? "mail" : row.item.group;
+}
+
+function groupRank(group: PaletteGroup): number {
+  const index = GROUP_ORDER.indexOf(group);
+  return index < 0 ? GROUP_ORDER.length : index;
+}
+
+function pinRank(id: string): number {
+  return PIN_RANK[id] ?? 40;
+}
+
 function buildRows(state: AppState, rawQuery: string): PaletteRow[] {
   const query = rawQuery.trim();
   const commands = paletteCommands(state)
     .map((item) => ({
+      kind: "command" as const,
       item,
       score: Math.max(matchScore(item.title, query), matchScore(item.subtitle, query)),
     }))
-    .filter((entry) => (query ? entry.score > 0 : entry.item.pinned))
-    .sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
+    .filter((entry) => (query ? entry.score > 0 : entry.item.pinned));
 
   const mail = query
     ? searchMail(state, query)
         .slice(0, MAIL_LIMIT)
-        .map((item) => ({ kind: "mail" as const, item }))
+        .map((entry) => ({ kind: "mail" as const, item: entry.item, score: entry.score }))
     : [];
 
-  return [...commands.map((entry) => ({ kind: "command" as const, item: entry.item })), ...mail];
+  return [...commands, ...mail].sort((a, b) => {
+    const groupA = groupOf(a);
+    const groupB = groupOf(b);
+    const byGroup = groupRank(groupA) - groupRank(groupB);
+    if (byGroup) return byGroup;
+    if (b.score !== a.score) return b.score - a.score;
+    if (a.kind === "command" && b.kind === "command") {
+      const byPin = pinRank(a.item.id) - pinRank(b.item.id);
+      if (byPin) return byPin;
+    }
+    if (a.kind === "mail" && b.kind === "mail") {
+      return (
+        new Date(b.item.conversation.lastMessageAt).getTime() - new Date(a.item.conversation.lastMessageAt).getTime()
+      );
+    }
+    return a.item.title.localeCompare(b.item.title);
+  });
 }
 
 function paletteCommands(state: AppState): PaletteCommand[] {
   const prefs = getAppPrefs();
-  const hint = (id: ShortcutId) => formatShortcutLabel(getBinding(id));
-  const settingsHint = hint("openSettings");
   const selected = state.conversations.find((c) => c.id === state.selectedID) ?? null;
   const selectedWaiting = selected ? conversationWaitingStatus(selected, state) : null;
 
   const settingsSections: { id: SettingsSection; title: string }[] = [
-    { id: "general", title: "General" },
     { id: "accounts", title: "Accounts" },
+    { id: "general", title: "General" },
     { id: "theme", title: "Appearance" },
-    { id: "shortcuts", title: "Shortcuts" },
+    { id: "shortcuts", title: "Keyboard shortcuts" },
     { id: "labels", title: "Labels" },
-    { id: "signature", title: "Signature" },
     { id: "slash", title: "Slash commands" },
+    { id: "signature", title: "Signature" },
     { id: "integrations", title: "Plugins" },
   ];
 
@@ -233,18 +310,20 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       id: "compose",
       title: "New message",
       subtitle: "Start a new email",
-      hint: hint("newMessage"),
-      icon: <Icon name="compose" size={15} />,
+      shortcut: "newMessage",
+      icon: <Icon name="compose" size={14} />,
       pinned: true,
+      group: "suggested",
       run: () => actions().beginCompose(),
     },
     {
       id: "nav-unread",
       title: "Unread",
       subtitle: "Show unread mail",
-      hint: hint("navUnread"),
-      icon: <Icon name="unread" size={15} />,
+      shortcut: "navUnread",
+      icon: <Icon name="unread" size={14} />,
       pinned: true,
+      group: "suggested",
       run: () => actions().selectNav({ kind: "unread" }),
     },
     ...(prefs.waitingEnabled
@@ -253,9 +332,10 @@ function paletteCommands(state: AppState): PaletteCommand[] {
             id: "nav-waiting",
             title: "Waiting",
             subtitle: "Threads waiting on a reply",
-            hint: hint("navWaiting"),
-            icon: <Icon name="sent" size={15} />,
+            shortcut: "navWaiting" as const,
+            icon: <Icon name="sent" size={14} />,
             pinned: true,
+            group: "suggested" as const,
             run: () => actions().selectNav({ kind: "waiting" }),
           },
         ]
@@ -269,32 +349,45 @@ function paletteCommands(state: AppState): PaletteCommand[] {
               selectedWaiting === "dismissed"
                 ? "Put this thread back in Waiting"
                 : "Drop this thread from Waiting until you send again",
-            hint: hint("dismissWaiting"),
-            icon: <Icon name="noReply" size={15} />,
+            shortcut: "dismissWaiting" as const,
+            icon: <Icon name="noReply" size={14} />,
             pinned: true,
+            group: "suggested" as const,
             run: () => {
               if (state.selectedID) actions().toggleWaitingDismiss(state.selectedID);
             },
           },
         ]
       : []),
+    {
+      id: "refresh",
+      title: "Refresh",
+      subtitle: "Resync this account",
+      shortcut: "refresh",
+      icon: <RefreshCw size={14} strokeWidth={1.75} />,
+      pinned: true,
+      group: "suggested",
+      run: () => void actions().resync(),
+    },
     ...(prefs.inboxSortMode === "z8l"
       ? Z8L_BUCKETS.map((bucket) => ({
           id: `nav-z8l-${bucket.id}`,
           title: bucket.label,
           subtitle: bucket.detail,
-          hint: hint(Z8L_SHORTCUT[bucket.id]),
-          icon: <Icon name={bucket.id} size={15} />,
+          shortcut: Z8L_SHORTCUT[bucket.id],
+          icon: <Icon name={bucket.id} size={14} />,
           pinned: bucket.id === "imbox",
+          group: "navigate" as const,
           run: () => actions().selectNav({ kind: "z8l", bucket: bucket.id }),
         }))
       : TABS.map((tab) => ({
           id: `nav-tab-${tab.id}`,
           title: shortcutNavLabel(TAB_SHORTCUT[tab.id], "gmail") ?? tab.label,
           subtitle: `Go to ${tab.label}`,
-          hint: hint(TAB_SHORTCUT[tab.id]),
-          icon: <Icon name={tab.id} size={15} />,
+          shortcut: TAB_SHORTCUT[tab.id],
+          icon: <Icon name={tab.id} size={14} />,
           pinned: tab.id === "primary",
+          group: "navigate" as const,
           run: () => actions().selectNav({ kind: "tab", tab: tab.id }),
         }))),
     ...(prefs.legacySentMailbox
@@ -303,9 +396,10 @@ function paletteCommands(state: AppState): PaletteCommand[] {
             id: "nav-sent",
             title: "Sent",
             subtitle: "Go to Sent",
-            hint: hint("goSent"),
-            icon: <Icon name="sent" size={15} />,
+            shortcut: "goSent" as const,
+            icon: <Icon name="sent" size={14} />,
             pinned: false,
+            group: "mailbox" as const,
             run: () => actions().selectNav({ kind: "mailbox", mailbox: "sent" }),
           },
         ]
@@ -314,92 +408,95 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       id: `nav-${folder.id}`,
       title: folder.label,
       subtitle: `Go to ${folder.label}`,
-      hint: hint(FOLDER_SHORTCUT[folder.id]),
-      icon: <Icon name={folder.id} size={15} />,
+      shortcut: FOLDER_SHORTCUT[folder.id],
+      icon: <Icon name={folder.id} size={14} />,
       pinned: folder.id === "archive" || folder.id === "spam",
+      group: "mailbox" as const,
       run: () => actions().selectNav({ kind: "mailbox", mailbox: folder.id }),
     })),
     {
       id: "nav-snoozed",
       title: "Snoozed",
       subtitle: "Threads coming back later",
-      icon: <Icon name="snooze" size={15} />,
+      icon: <Icon name="snooze" size={14} />,
       pinned: false,
+      group: "mailbox",
       run: () => actions().selectNav({ kind: "snoozed" }),
     },
     {
       id: "nav-scheduled",
       title: "Scheduled",
       subtitle: "Messages waiting to send",
-      icon: <Icon name="schedule" size={15} />,
+      icon: <Icon name="schedule" size={14} />,
       pinned: false,
+      group: "mailbox",
       run: () => actions().selectNav({ kind: "scheduled" }),
     },
     ...state.gmailLabels.map((label) => ({
       id: `label-${label.id}`,
       title: label.name,
       subtitle: "Go to label",
-      icon: <Icon name="tag" size={15} />,
+      icon: <Icon name="tag" size={14} />,
       pinned: false,
+      group: "labels" as const,
       run: () => actions().selectNav({ kind: "label", id: label.id }),
     })),
     {
       id: "settings",
-      title: "Settings",
-      subtitle: "Open settings",
-      hint: settingsHint,
-      icon: <Settings size={15} strokeWidth={1.75} />,
+      title: "Preferences",
+      subtitle: "Open preferences",
+      shortcut: "openSettings",
+      icon: <Settings size={14} strokeWidth={1.75} />,
       pinned: true,
+      group: "settings",
       run: () => actions().openSettings(),
     },
     ...settingsSections.map((section) => ({
       id: `settings-${section.id}`,
       title: section.title,
-      subtitle: "Open settings",
-      icon: <Settings size={15} strokeWidth={1.75} />,
+      subtitle: "Preferences",
+      icon: <Settings size={14} strokeWidth={1.75} />,
       pinned: false,
+      group: "settings" as const,
       run: () => actions().openSettings(section.id),
     })),
-    {
-      id: "refresh",
-      title: "Refresh",
-      subtitle: "Resync this account",
-      hint: hint("refresh"),
-      icon: <RefreshCw size={15} strokeWidth={1.75} />,
-      pinned: true,
-      run: () => void actions().resync(),
-    },
     {
       id: "toggle-inspector",
       title: prefs.inspectorOpen ? "Hide inspector" : "Show inspector",
       subtitle: "People and files for the open thread",
-      hint: hint("toggleInspector"),
-      icon: <Icon name="inspector" size={15} />,
+      shortcut: "toggleInspector",
+      icon: <Icon name="inspector" size={14} />,
       pinned: false,
+      group: "view",
       run: () => toggleInspector(),
     },
     {
       id: "toggle-list",
       title: prefs.conversationListOpen ? "Hide conversation list" : "Show conversation list",
       subtitle: "Toggle the thread list",
-      hint: hint("toggleConversationList"),
-      icon: <Icon name="unread" size={15} />,
+      shortcut: "toggleConversationList",
+      icon: <Icon name="unread" size={14} />,
       pinned: false,
+      group: "view",
       run: () => toggleConversationList(),
     },
     {
       id: "toggle-sidebar",
       title: prefs.sidebarOpen ? "Hide sidebar" : "Show sidebar",
       subtitle: "Toggle the mailbox sidebar",
-      hint: hint("toggleSidebar"),
-      icon: <Icon name="sidebar" size={15} />,
+      shortcut: "toggleSidebar",
+      icon: <Icon name="sidebar" size={14} />,
       pinned: false,
+      group: "view",
       run: () => toggleSidebar(),
     },
   ];
 }
 
-function searchMail(state: AppState, query: string): PaletteMail[] {
+function searchMail(
+  state: AppState,
+  query: string,
+): { score: number; item: PaletteMail }[] {
   const self = new Set(state.account ? [state.account.email] : []);
   const mode = getAppPrefs().inboxSortMode;
   return state.conversations
@@ -416,9 +513,8 @@ function searchMail(state: AppState, query: string): PaletteMail[] {
         item: {
           id: conversation.id,
           title,
-          subtitle: [names || "Just you", mailboxLabel(conversation, state.messages, mode), relativeListTime(conversation.lastMessageAt)].join(
-            " · ",
-          ),
+          subtitle: [names || "Just you", mailboxLabel(conversation, state.messages, mode)].join(" · "),
+          when: relativeListTime(conversation.lastMessageAt),
           conversation,
         } satisfies PaletteMail,
       };
@@ -428,11 +524,14 @@ function searchMail(state: AppState, query: string): PaletteMail[] {
       (a, b) =>
         b.score - a.score ||
         new Date(b.item.conversation.lastMessageAt).getTime() - new Date(a.item.conversation.lastMessageAt).getTime(),
-    )
-    .map((entry) => entry.item);
+    );
 }
 
-function mailboxLabel(conversation: Conversation, messages: AppState["messages"], mode: ReturnType<typeof getAppPrefs>["inboxSortMode"]): string {
+function mailboxLabel(
+  conversation: Conversation,
+  messages: AppState["messages"],
+  mode: ReturnType<typeof getAppPrefs>["inboxSortMode"],
+): string {
   if (conversation.mailbox === "inbox") {
     if (mode === "z8l") return z8lBucketLabel(z8lBucketFor(conversation, messages[conversation.id] ?? []));
     const tab = conversation.inboxTab ?? "primary";

@@ -26,81 +26,83 @@ export function ComposeNew({ state }: { state: AppState }) {
 
   return (
     <section className="thread-pane compose-new">
-      <header className="thread-header">
+      <header className="thread-header compose-new-header">
         <div className="thread-heading">
           <h2>New message</h2>
           <div className="thread-people">
-            <span>Sends locally in this demo — no Gmail yet.</span>
+            <span>Local preview · stays on this device</span>
           </div>
         </div>
-        <button className="ghost-chip" type="button" onClick={() => actions().cancelCompose()}>
+        <button className="compose-cancel" type="button" onClick={() => actions().cancelCompose()}>
           Cancel
         </button>
       </header>
-      <div className="compose-fields">
-        <RecipientHeader
-          to={to}
-          cc={cc}
-          bcc={bcc}
-          people={people}
-          expanded={expanded}
-          onExpandedChange={setExpanded}
-          onChange={patchAddressing}
-        />
-        <label>
-          <span>Subject</span>
-          <input
-            value={state.compose.subject}
-            onChange={(e) => actions().patchCompose({ subject: e.target.value })}
-            placeholder="Optional — leave blank for a DM-style thread"
+      <div className="compose-sheet">
+        <div className="compose-fields">
+          <RecipientHeader
+            to={to}
+            cc={cc}
+            bcc={bcc}
+            people={people}
+            expanded={expanded}
+            onExpandedChange={setExpanded}
+            onChange={patchAddressing}
           />
-        </label>
-      </div>
-      <div className="compose-body">
-        <Composer
-          placeholder="Write the first message…"
-          value={state.compose.body}
-          onChange={(body) => actions().patchCompose({ body })}
-          onSend={() => {
-            if (canSend) actions().sendNew();
-          }}
-          scheduleHelp={scheduleHelpFor(state)}
-          onScheduleLater={(sendAt) => {
-            if (canSend) actions().scheduleNew(sendAt);
-          }}
-          hubspotDraftId="new"
-          addressing={{ to, cc, bcc }}
-          people={people}
-          labels={state.gmailLabels}
-          mergeContext={{
-            recipient: state.people[to[0] ?? ""] ?? null,
-            sender: state.account
-              ? (state.people[state.account.email] ?? {
-                  name: state.account.displayName,
-                  email: state.account.email,
-                  initials: state.account.displayName.slice(0, 1).toUpperCase(),
-                  color: state.account.color,
-                })
-              : null,
-            subject: state.compose.subject,
-          }}
-          pendingLabels={state.compose.pendingLabels ?? []}
-          onPendingLabelsChange={(pendingLabels) => actions().patchCompose({ pendingLabels })}
-          pendingAttachments={state.compose.attachments ?? []}
-          onPendingAttachmentsChange={(attachments) => actions().patchCompose({ attachments })}
-          onSolo={(person) => {
-            if (!beforeSolo) setBeforeSolo({ to, cc, bcc });
-            patchAddressing({ to: [person.email], cc: [], bcc: [] });
-            setExpanded(true);
-          }}
-          onReplyAll={() => {
-            if (beforeSolo) {
-              patchAddressing(beforeSolo);
-              setBeforeSolo(null);
-            }
-            setExpanded(true);
-          }}
-        />
+          <label className="compose-subject">
+            <span>Subject</span>
+            <input
+              value={state.compose.subject}
+              onChange={(e) => actions().patchCompose({ subject: e.target.value })}
+              placeholder="Optional — leave blank for a DM-style thread"
+            />
+          </label>
+        </div>
+        <div className="compose-body">
+          <Composer
+            placeholder="Write the first message…"
+            value={state.compose.body}
+            onChange={(body) => actions().patchCompose({ body })}
+            onSend={() => {
+              if (canSend) actions().sendNew();
+            }}
+            scheduleHelp={scheduleHelpFor(state)}
+            onScheduleLater={(sendAt) => {
+              if (canSend) actions().scheduleNew(sendAt);
+            }}
+            hubspotDraftId="new"
+            addressing={{ to, cc, bcc }}
+            people={people}
+            labels={state.gmailLabels}
+            mergeContext={{
+              recipient: state.people[to[0] ?? ""] ?? null,
+              sender: state.account
+                ? (state.people[state.account.email] ?? {
+                    name: state.account.displayName,
+                    email: state.account.email,
+                    initials: state.account.displayName.slice(0, 1).toUpperCase(),
+                    color: state.account.color,
+                  })
+                : null,
+              subject: state.compose.subject,
+            }}
+            pendingLabels={state.compose.pendingLabels ?? []}
+            onPendingLabelsChange={(pendingLabels) => actions().patchCompose({ pendingLabels })}
+            pendingAttachments={state.compose.attachments ?? []}
+            onPendingAttachmentsChange={(attachments) => actions().patchCompose({ attachments })}
+            onSolo={(person) => {
+              if (!beforeSolo) setBeforeSolo({ to, cc, bcc });
+              patchAddressing({ to: [person.email], cc: [], bcc: [] });
+              setExpanded(true);
+            }}
+            onReplyAll={() => {
+              if (beforeSolo) {
+                patchAddressing(beforeSolo);
+                setBeforeSolo(null);
+              }
+              setExpanded(true);
+            }}
+          />
+        </div>
       </div>
     </section>
   );

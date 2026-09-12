@@ -53,6 +53,7 @@ npm run preview:ui
 - Labels list grouping and a finished delete confirm
 - Appearance: Slack-grade switches, color-mode preview cards, segmented density, denser thread studio
 - Keyboard shortcuts, Signature, and Slash commands: Slack-grade switches/segments, grouped lists, listening pill, clay primary Add
+- Composer: new-message sheet (fields + body, no empty void), kicker labels, avatar chips, compact typeahead, clay Send, pending attach strip, quieter prompts
 
 ## Google OAuth (live Gmail)
 

@@ -449,6 +449,7 @@ export function RecipientEditor({
         <div className="recipient-chips">
           {emails.map((email) => {
             const isSource = sourceKey === email.toLowerCase();
+            const person = personForEmail(email, people);
             return (
               <span
                 key={email}
@@ -471,7 +472,8 @@ export function RecipientEditor({
                   event.preventDefault();
                 }}
               >
-                {personForEmail(email, people).name}
+                <Avatar person={person} size={16} />
+                <span className="recipient-chip-name">{person.name}</span>
                 <button
                   type="button"
                   draggable={false}

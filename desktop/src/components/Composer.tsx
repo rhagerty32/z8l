@@ -560,6 +560,11 @@ export function Composer({
   const resize = () => {
     const el = ref.current;
     if (!el) return;
+    if (el.closest(".compose-new")) {
+      el.style.height = "";
+      el.style.overflowY = "auto";
+      return;
+    }
     el.style.overflowY = "hidden";
     el.style.height = "0px";
     const next = Math.min(Math.max(el.scrollHeight, 36), maxComposerHeight);
@@ -899,33 +904,41 @@ export function Composer({
         </div>
       ) : null}
       {pendingLabels.length > 0 || pendingAttachments.length > 0 ? (
-        <div className="slash-chips">
-          {pendingLabels.map((label) => (
-            <span key={`${label.id}-${label.name}`} className="slash-chip">
-              <LabelTagIcon label={label} size={9} />
-              {label.name}
-              <button
-                type="button"
-                aria-label={`Remove ${label.name}`}
-                onClick={() =>
-                  onPendingLabelsChange?.(
-                    pendingLabels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase()),
-                  )
-                }
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {pendingAttachments.map((file) => (
-            <ComposerAttachmentChip
-              key={file.id}
-              file={file}
-              onRemove={() =>
-                onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
-              }
-            />
-          ))}
+        <div className="composer-pending">
+          {pendingLabels.length > 0 ? (
+            <div className="composer-pending-labels">
+              {pendingLabels.map((label) => (
+                <span key={`${label.id}-${label.name}`} className="composer-pending-label">
+                  <LabelTagIcon label={label} size={9} />
+                  {label.name}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${label.name}`}
+                    onClick={() =>
+                      onPendingLabelsChange?.(
+                        pendingLabels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase()),
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {pendingAttachments.length > 0 ? (
+            <div className="composer-pending-files">
+              {pendingAttachments.map((file) => (
+                <ComposerAttachmentChip
+                  key={file.id}
+                  file={file}
+                  onRemove={() =>
+                    onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
       <div className="composer-card">
@@ -1036,15 +1049,16 @@ export function Composer({
         >
           <div className="composer-editor-stack">
           {attachWarn ? (
-            <div className="composer-attach-warn" role="status">
+            <div className="composer-prompt composer-attach-warn" role="status">
               <strong>No file attached</strong>
               <p>This draft mentions an attachment, but nothing is attached.</p>
-              <div className="markdown-paste-actions">
-                <button type="button" className="markdown-paste-parse" onClick={sendAnyway}>
+              <div className="composer-prompt-actions">
+                <button type="button" className="composer-prompt-primary" onClick={sendAnyway}>
                   Send anyway
                 </button>
                 <button
                   type="button"
+                  className="composer-prompt-secondary"
                   onClick={() => {
                     setAttachWarn(false);
                     attachInputRef.current?.click();
@@ -1056,14 +1070,14 @@ export function Composer({
             </div>
           ) : null}
           {markdownPasteOpen ? (
-            <div className="markdown-paste-prompt" role="dialog" aria-label="Parse markdown?">
+            <div className="composer-prompt markdown-paste-prompt" role="dialog" aria-label="Parse markdown?">
               <strong>Parse markdown?</strong>
               <p>The pasted text looks like markdown.</p>
-              <div className="markdown-paste-actions">
-                <button type="button" className="markdown-paste-parse" onClick={() => commitMarkdownPaste(true)}>
+              <div className="composer-prompt-actions">
+                <button type="button" className="composer-prompt-primary" onClick={() => commitMarkdownPaste(true)}>
                   Parse
                 </button>
-                <button type="button" onClick={() => commitMarkdownPaste(false)}>
+                <button type="button" className="composer-prompt-secondary" onClick={() => commitMarkdownPaste(false)}>
                   Paste as text
                 </button>
               </div>
@@ -1307,7 +1321,8 @@ export function Composer({
               aria-label={`Send (${sendShortcut})`}
               title={`Send (${sendShortcut})`}
             >
-              <Send size={18} strokeWidth={1.75} aria-hidden />
+              <Send size={14} strokeWidth={1.9} aria-hidden />
+              <span>Send</span>
             </button>
             {onScheduleLater ? (
               <SendLaterMenu

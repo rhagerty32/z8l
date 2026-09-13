@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -8,6 +9,9 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { Icon } from "../icons";
+import type { ShortcutBinding } from "../shortcuts";
+import { ShortcutKeys } from "./ShortcutHint";
 
 const MENU_PAD = 8;
 const SUBMENU_OVERLAP = 4;
@@ -176,7 +180,67 @@ export function MenuDivider() {
   return <div className="menu-sep" role="separator" />;
 }
 
-export function MenuSubmenu({ label, children }: { label: string; children: ReactNode }) {
+export function MenuEmpty({ title, detail }: { title: string; detail?: string }) {
+  return (
+    <div className="menu-empty">
+      <strong className="menu-empty-title">{title}</strong>
+      {detail ? <span className="menu-empty-detail">{detail}</span> : null}
+    </div>
+  );
+}
+
+export function MenuItem({
+  icon,
+  hint,
+  shortcut,
+  checked,
+  danger,
+  disabled,
+  children,
+  onClick,
+  className,
+}: {
+  icon?: ReactNode;
+  hint?: ReactNode;
+  shortcut?: ShortcutBinding;
+  checked?: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  children: ReactNode;
+  onClick?: () => void;
+  className?: string;
+}) {
+  const keys = shortcut?.key ? <ShortcutKeys binding={shortcut} /> : null;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      aria-checked={checked || undefined}
+      className={[danger ? "danger" : "", checked ? "is-checked" : "", className].filter(Boolean).join(" ") || undefined}
+      onClick={onClick}
+    >
+      {icon ? <span className="menu-icon">{icon}</span> : null}
+      <span className="menu-label">{children}</span>
+      {keys ?? (hint != null && hint !== "" ? <span className="menu-hint">{hint}</span> : null)}
+      {checked ? (
+        <span className="menu-check">
+          <Check size={13} strokeWidth={2.25} aria-hidden />
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+export function MenuSubmenu({
+  label,
+  icon,
+  children,
+}: {
+  label: string;
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -223,8 +287,11 @@ export function MenuSubmenu({ label, children }: { label: string; children: Reac
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        {label}
-        <span className="menu-caret">›</span>
+        {icon ? <span className="menu-icon">{icon}</span> : null}
+        <span className="menu-label">{label}</span>
+        <span className="menu-caret">
+          <Icon name="chevronRight" size={12} />
+        </span>
       </button>
       {open
         ? createPortal(

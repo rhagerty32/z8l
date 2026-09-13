@@ -1,4 +1,4 @@
-import { Clock } from "lucide-react";
+import { Clock, Plus } from "lucide-react";
 import {
   forwardRef,
   useImperativeHandle,
@@ -172,37 +172,43 @@ export const LaterPicker = forwardRef<
         <Clock size={13} strokeWidth={1.75} aria-hidden />
         <span>{heading}</span>
       </div>
-      {currentNote ? <p className="send-later-hint">{currentNote}</p> : null}
+      {currentNote ? <p className="send-later-note">{currentNote}</p> : null}
       {extra}
-      <div className="send-later-presets">
-        {presets.map((preset) => {
-          const whenDate = resolveSchedulePreset(preset);
-          const custom = customPresets.some((item) => item.id === preset.id);
-          return (
-            <div key={preset.id} className="send-later-preset-row">
-              <button
-                type="button"
-                className="send-later-preset"
-                disabled={disabled || Boolean(unavailable)}
-                onClick={() => pickPreset(preset)}
-              >
-                <span>{preset.label}</span>
-                <span className="send-later-preset-when">{formatSnoozeWhen(whenDate)}</span>
-              </button>
-              {custom ? (
-                <button
-                  type="button"
-                  className="send-later-preset-remove"
-                  aria-label={`Remove ${preset.label}`}
-                  onClick={() => removeSchedulePreset(preset.id)}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+      <div className="send-later-section">
+        <div className="send-later-kicker">Presets</div>
+        {presets.length === 0 ? (
+          <p className="send-later-empty">No presets yet. Add one for the times you use most.</p>
+        ) : (
+          <div className="send-later-presets">
+            {presets.map((preset) => {
+              const whenDate = resolveSchedulePreset(preset);
+              const custom = customPresets.some((item) => item.id === preset.id);
+              return (
+                <div key={preset.id} className="send-later-preset-row">
+                  <button
+                    type="button"
+                    className="send-later-preset"
+                    disabled={disabled || Boolean(unavailable)}
+                    onClick={() => pickPreset(preset)}
+                  >
+                    <span>{preset.label}</span>
+                    <span className="send-later-preset-when">{formatSnoozeWhen(whenDate)}</span>
+                  </button>
+                  {custom ? (
+                    <button
+                      type="button"
+                      className="send-later-preset-remove"
+                      aria-label={`Remove ${preset.label}`}
+                      onClick={() => removeSchedulePreset(preset.id)}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
       {adding ? (
         <form
           className="send-later-add-form"
@@ -289,9 +295,13 @@ export const LaterPicker = forwardRef<
         </form>
       ) : (
         <button type="button" className="send-later-add" onClick={() => setAdding(true)}>
+          <Plus size={12} strokeWidth={2} aria-hidden />
           Add preset
         </button>
       )}
+      </div>
+      <div className="send-later-section">
+        <div className="send-later-kicker">Custom time</div>
       <label className="send-later-field">
         <span>Date and time</span>
         <input
@@ -311,6 +321,7 @@ export const LaterPicker = forwardRef<
         </p>
       ) : null}
       {error ? <p className="send-later-error">{error}</p> : null}
+      </div>
       <div className="send-later-actions">
         <button type="button" className="ghost-chip" onClick={onCancel}>
           Cancel

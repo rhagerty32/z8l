@@ -36,7 +36,8 @@ export function Icon({
     | "mailOpen"
     | "snooze"
     | "schedule"
-    | "noReply";
+    | "noReply"
+    | "more";
   size?: number;
 }) {
   const props = {
@@ -306,6 +307,14 @@ export function Icon({
           <path d="M9 17 4 12l5-5" />
           <path d="M4 12h10a4 4 0 0 1 4 4v2" />
           <path d="M19 5 5 19" />
+        </svg>
+      );
+    case "more":
+      return (
+        <svg {...props}>
+          <circle cx="5" cy="12" r="1.35" fill="currentColor" stroke="none" />
+          <circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none" />
+          <circle cx="19" cy="12" r="1.35" fill="currentColor" stroke="none" />
         </svg>
       );
   }

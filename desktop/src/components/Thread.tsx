@@ -13,6 +13,14 @@ import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscale
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import {
+  Copy,
+  FileCode,
+  Forward,
+  Quote,
+  Reply,
+  ReplyAll,
+} from "lucide-react";
+import {
   formatShortcutLabel,
   getBinding,
   isRecordingShortcut,
@@ -64,7 +72,7 @@ import { SnoozePopover } from "./SnoozePopover";
 import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { SlackHeaderButton } from "./SlackSend";
-import { ContextMenu, MenuDivider, MenuSubmenu } from "./ContextMenu";
+import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
@@ -120,6 +128,7 @@ export function Thread({
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const snoozeBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setSnoozeOpen(false);
   }, [conversation.id]);
@@ -514,6 +523,23 @@ export function Thread({
           ) : null}
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
+          <button
+            ref={moreBtnRef}
+            className={headerMenu ? "icon-btn is-on" : "icon-btn"}
+            type="button"
+            title="Thread actions"
+            aria-label="Thread actions"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(headerMenu)}
+            onClick={(event) => {
+              event.stopPropagation();
+              const rect = moreBtnRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              setHeaderMenu((open) => (open ? null : { x: rect.right, y: rect.bottom + 4 }));
+            }}
+          >
+            <Icon name="more" />
+          </button>
         </div>
       </header>
       <div ref={scroller} className="thread-scroll">
@@ -1230,66 +1256,65 @@ function Bubble({
       </div>
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} onClose={close}>
-          <button
-            type="button"
+          <MenuItem
+            icon={<Reply size={14} strokeWidth={1.75} />}
+            shortcut={getBinding("focusReply")}
             onClick={() => {
               onReply(message, "reply");
               close();
             }}
           >
             Reply
-            <span className="menu-hint">{formatShortcutLabel(getBinding("focusReply"))}</span>
-          </button>
-          <button
-            type="button"
+          </MenuItem>
+          <MenuItem
+            icon={<ReplyAll size={14} strokeWidth={1.75} />}
             onClick={() => {
               onReply(message, "replyAll");
               close();
             }}
           >
-            Reply All
-          </button>
-          <button
-            type="button"
+            Reply all
+          </MenuItem>
+          <MenuItem
+            icon={<Forward size={14} strokeWidth={1.75} />}
             onClick={() => {
               onForward(message);
               close();
             }}
           >
             Forward
-          </button>
+          </MenuItem>
           <MenuDivider />
-          <button
-            type="button"
+          <MenuItem
+            icon={<Copy size={14} strokeWidth={1.75} />}
             onClick={() => {
               void navigator.clipboard.writeText(copyMessageText(who.name, message));
               close();
             }}
           >
-            Copy Message
-          </button>
-          <button
-            type="button"
+            Copy message
+          </MenuItem>
+          <MenuItem
+            icon={<Quote size={14} strokeWidth={1.75} />}
             onClick={() => {
               void navigator.clipboard.writeText(quotedLines(plainBody(message)));
               close();
             }}
           >
-            Copy as Quote
-          </button>
+            Copy as quote
+          </MenuItem>
           <MenuDivider />
-          <MenuSubmenu label="View Raw">
-            <button type="button" onClick={() => { onViewRaw(message, "headers"); close(); }}>
+          <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
+            <MenuItem onClick={() => { onViewRaw(message, "headers"); close(); }}>
               Headers
-            </button>
-            <button type="button" onClick={() => { onViewRaw(message, "plain"); close(); }}>
+            </MenuItem>
+            <MenuItem onClick={() => { onViewRaw(message, "plain"); close(); }}>
               Plain body
-            </button>
-            <button type="button" onClick={() => { onViewRaw(message, "mime"); close(); }}>
+            </MenuItem>
+            <MenuItem onClick={() => { onViewRaw(message, "mime"); close(); }}>
               Full MIME
-            </button>
-            <button
-              type="button"
+            </MenuItem>
+            <MenuItem
               disabled={!htmlAvailable}
               onClick={() => {
                 if (!htmlAvailable) return;
@@ -1298,30 +1323,30 @@ function Bubble({
               }}
             >
               Rendered HTML
-            </button>
+            </MenuItem>
           </MenuSubmenu>
           <MenuDivider />
           {scheduled ? (
-            <button
-              type="button"
+            <MenuItem
+              icon={<Icon name="snooze" size={14} />}
               onClick={() => {
                 actions().cancelScheduled(message.id);
                 close();
               }}
             >
               Cancel scheduled send
-            </button>
+            </MenuItem>
           ) : null}
-          <button
-            className="danger"
-            type="button"
+          <MenuItem
+            danger
+            icon={<Icon name="trash" size={14} />}
             onClick={() => {
               actions().deleteMessage(message);
               close();
             }}
           >
-            Delete Message
-          </button>
+            Delete message
+          </MenuItem>
         </ContextMenu>
       ) : null}
     </div>

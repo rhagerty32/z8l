@@ -86,7 +86,7 @@ export function SnoozePopover({
         currentNote={snoozed && until ? `Snoozed until ${formatSnoozeWhen(new Date(until))}` : null}
         extra={
           snoozed ? (
-            <button type="button" className="send-later-add" onClick={onWake}>
+            <button type="button" className="send-later-wake" onClick={onWake}>
               Wake now
             </button>
           ) : null

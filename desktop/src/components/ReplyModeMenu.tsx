@@ -1,12 +1,12 @@
-import { ChevronsUpDown } from "lucide-react";
+import { ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { placeContextMenu } from "./ContextMenu";
+import { MenuItem, placeContextMenu } from "./ContextMenu";
 import type { ReplyMode } from "./RecipientEditor";
 
-const OPTIONS: { value: ReplyMode; label: string }[] = [
-  { value: "replyAll", label: "Reply All" },
-  { value: "reply", label: "Reply" },
+const OPTIONS: { value: ReplyMode; label: string; icon: typeof Reply }[] = [
+  { value: "replyAll", label: "Reply all", icon: ReplyAll },
+  { value: "reply", label: "Reply", icon: Reply },
 ];
 
 export function ReplyModeMenu({
@@ -21,7 +21,7 @@ export function ReplyModeMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
-  const current = value === "reply" ? "Reply" : "Reply All";
+  const current = value === "reply" ? "Reply" : "Reply all";
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
@@ -95,28 +95,26 @@ export function ReplyModeMenu({
         ? createPortal(
             <div
               ref={menuRef}
-              className="menu"
+              className="menu menu-compact"
               data-z8l-menu=""
               role="menu"
               aria-label="Choose Reply or Reply All"
               style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
             >
               {OPTIONS.map((option) => {
-                const checked = value === option.value;
+                const Icon = option.icon;
                 return (
-                  <button
+                  <MenuItem
                     key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={checked}
+                    icon={<Icon size={14} strokeWidth={1.75} />}
+                    checked={value === option.value}
                     onClick={() => {
                       onChange(option.value);
                       setOpen(false);
                     }}
                   >
                     {option.label}
-                    {checked ? <span className="menu-check">✓</span> : null}
-                  </button>
+                  </MenuItem>
                 );
               })}
             </div>,

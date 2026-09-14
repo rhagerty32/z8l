@@ -10,7 +10,6 @@ import {
 } from "../format";
 import { Icon, SplitSlotIcon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
-import { ShortcutKeys } from "./ShortcutHint";
 import { resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
 import type { Conversation, InboxSortMode, Person } from "../types";
@@ -563,7 +562,6 @@ function emptyAction(state: AppState, compose?: boolean) {
   return (
     <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
       New message
-      <ShortcutKeys binding={getBinding("newMessage")} />
     </button>
   );
 }
@@ -629,7 +627,7 @@ function emptyView(
   if (nav.kind === "snoozed") {
     return {
       kicker: "Snoozed",
-      title: "Nothing coming back",
+      title: "Nothing due",
       detail: "Remind-later threads return here when they’re due.",
       tone: "default",
       icon: "snooze",
@@ -638,8 +636,8 @@ function emptyView(
   if (nav.kind === "scheduled") {
     return {
       kicker: "Scheduled",
-      title: "No pending sends",
-      detail: "Messages set to send later wait here until they go out.",
+      title: "None queued",
+      detail: "Later sends wait here until they go out.",
       tone: "default",
       icon: "schedule",
     };

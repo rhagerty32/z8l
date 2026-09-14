@@ -7551,6 +7551,7 @@ a.person-popover-row:hover span {
   font-weight: 620;
   letter-spacing: -0.025em;
   color: var(--text);
+  text-wrap: balance;
 }
 
 .empty-state-detail {
@@ -7558,6 +7559,7 @@ a.person-popover-row:hover span {
   line-height: 1.45;
   max-width: 240px;
   color: color-mix(in srgb, var(--text-3) 94%, transparent);
+  text-wrap: pretty;
 }
 
 .list-pane .empty .empty-state-detail,

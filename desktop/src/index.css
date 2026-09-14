@@ -7668,6 +7668,10 @@ a.person-popover-row:hover span {
   background: var(--hover);
 }
 
+.list-pane .empty-state-actions .ghost-chip {
+  white-space: nowrap;
+}
+
 .empty-state-actions .shortcut-keycap,
 .empty-state-hint .shortcut-keycap {
   min-width: 18px;

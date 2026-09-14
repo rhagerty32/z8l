@@ -142,7 +142,7 @@ export function SettingsShortcuts() {
               <div className="settings-field-label">
                 <strong>{section.title}</strong>
                 {section.id === "composer" ? (
-                  <span>Return sends; Shift+Return inserts a newline, unless you rebind them.</span>
+                  <span>Return sends; ⇧Return inserts a newline, unless you rebind them.</span>
                 ) : null}
               </div>
               <ul className="shortcut-list">

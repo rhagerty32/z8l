@@ -465,6 +465,16 @@ function isMacPlatform() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPod|iPad/i.test(navigator.platform);
 }
 
+/** Z8L is a Mac app — keycaps always use Mac glyphs, including Linux Vite preview. */
+function macModifierParts(binding: ShortcutBinding): string[] {
+  const parts: string[] = [];
+  if (binding.ctrl) parts.push("⌃");
+  if (binding.alt) parts.push("⌥");
+  if (binding.shift) parts.push("⇧");
+  if (binding.meta) parts.push("⌘");
+  return parts;
+}
+
 export function bindingFromEvent(e: KeyboardEvent): ShortcutBinding | null {
   const key = normalizeKey(e.key);
   if (key === "shift" || key === "control" || key === "alt" || key === "meta") return null;
@@ -566,14 +576,7 @@ function formatKey(key: string): string {
 
 export function formatShortcut(binding: ShortcutBinding): string {
   if (!binding.key) return "None";
-  const mac = isMacPlatform();
-  const parts: string[] = [];
-  if (binding.ctrl) parts.push(mac ? "⌃" : "Ctrl");
-  if (binding.alt) parts.push(mac ? "⌥" : "Alt");
-  if (binding.shift) parts.push(mac ? "⇧" : "Shift");
-  if (binding.meta) parts.push(mac ? "⌘" : "Ctrl");
-  parts.push(formatKey(binding.key));
-  return parts.join(mac ? "" : "+");
+  return [...macModifierParts(binding), formatKey(binding.key)].join("");
 }
 
 export function formatShortcutLabel(binding: ShortcutBinding): string {
@@ -582,12 +585,5 @@ export function formatShortcutLabel(binding: ShortcutBinding): string {
 
 export function shortcutKeyParts(binding: ShortcutBinding): string[] {
   if (!binding.key) return ["None"];
-  const mac = isMacPlatform();
-  const parts: string[] = [];
-  if (binding.ctrl) parts.push(mac ? "⌃" : "Ctrl");
-  if (binding.alt) parts.push(mac ? "⌥" : "Alt");
-  if (binding.shift) parts.push(mac ? "⇧" : "Shift");
-  if (binding.meta) parts.push(mac ? "⌘" : "Ctrl");
-  parts.push(formatKey(binding.key));
-  return parts;
+  return [...macModifierParts(binding), formatKey(binding.key)];
 }

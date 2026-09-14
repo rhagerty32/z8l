@@ -31,12 +31,15 @@ export function ThreadInspector({
 
   if (!conversation || state.composing) {
     return (
-      <aside className="inspector-pane empty-thread" {...paneProps}>
+      <aside className="inspector-pane inspector-vacant" {...paneProps}>
         <PanelResizeHandle panel="inspector" edge="start" />
         <EmptyState
+          well
+          align="start"
           icon="inspector"
-          title="No conversation"
-          detail="People, labels, and files for the open thread show up here."
+          kicker="Inspector"
+          title="Nothing to inspect"
+          detail="Open a thread to see people, labels, and files."
         />
       </aside>
     );
@@ -103,7 +106,14 @@ export function ThreadInspector({
         ) : null}
         <div className="inspector-section-label">Files</div>
         {files.length === 0 ? (
-          <EmptyState compact icon="paperclip" title="No files" detail="Attachments in this thread show up here." />
+          <EmptyState
+            compact
+            well
+            align="start"
+            icon="paperclip"
+            title="No files"
+            detail="Attachments in this thread appear here."
+          />
         ) : (
           <div className="inspector-file-list">
             {files.map(({ file, message }) => (

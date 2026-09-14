@@ -302,7 +302,13 @@ export function ThreadAttachmentRail({
   if (files.length === 0) {
     return (
       <div className="thread-files-empty">
-        <EmptyState compact icon="paperclip" title="No attachments" detail="Files in this conversation show up here." />
+        <EmptyState
+          well
+          icon="paperclip"
+          kicker="Files"
+          title="No attachments"
+          detail="Files shared in this conversation appear here."
+        />
       </div>
     );
   }

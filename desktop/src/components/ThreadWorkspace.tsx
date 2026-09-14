@@ -3,9 +3,11 @@ import { useAppPrefs } from "../appPrefs";
 import { actions, type AppState } from "../store";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
+import { getBinding } from "../shortcuts";
 import { useWorkspaceFind } from "../workspaceFind";
 import { ComposeNew } from "./ComposeNew";
 import { EmptyState } from "./EmptyState";
+import { ShortcutKeys } from "./ShortcutHint";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
@@ -61,17 +63,26 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
   const empty = (
     <section className="thread-pane empty-thread">
       <EmptyState
+        well
         icon="mailOpen"
-        title="Select a conversation"
+        kicker="Reading pane"
+        title="Nothing selected"
         detail={
           state.dataMode === "real" && !state.google && !state.uiPreview
             ? "Connect Google in Settings → Accounts to load your mail."
-            : "Pick a thread, or press ⌘N for a new message."
+            : "Choose a thread from the list, or start a new message."
         }
         action={
           <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
             New message
+            <ShortcutKeys binding={getBinding("newMessage")} />
           </button>
+        }
+        hint={
+          <span>
+            <ShortcutKeys binding={getBinding("focusSearch")} />
+            search mail
+          </span>
         }
       />
     </section>

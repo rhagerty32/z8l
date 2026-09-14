@@ -55,6 +55,7 @@ npm run preview:ui
 - Keyboard shortcuts, Signature, and Slash commands: Slack-grade switches/segments, grouped lists, listening pill, clay primary Add
 - Composer: new-message sheet (fields + body, no empty void), kicker labels, avatar chips, compact typeahead, clay Send, pending attach strip, quieter prompts
 - Action chrome: context menus with icons/keycaps/clay checks, later pickers with sectioned presets, waiting Done chip, thread overflow
+- Vacant workspace: mailbox / reading-pane / inspector empties as clay wells with kickers, stronger titles, and ⌘ keycaps on compose
 
 ## Google OAuth (live Gmail)
 

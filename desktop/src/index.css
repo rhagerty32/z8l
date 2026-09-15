@@ -985,7 +985,7 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
 .sidebar-account-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   overflow: visible;
   min-height: 28px;
 }
@@ -993,7 +993,7 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
 button.sidebar-account-btn {
   width: 100%;
   margin: 0;
-  padding: 8px 8px 8px 9px;
+  padding: 7px 6px 7px 8px;
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 10px;
   background:
@@ -1025,18 +1025,16 @@ button.sidebar-account-btn.is-on {
   display: grid;
   place-items: center;
   flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--hover) 80%, transparent);
+  width: 16px;
+  height: 16px;
   color: var(--text-3);
-  opacity: 1;
+  opacity: 0.9;
 }
 
 button.sidebar-account-btn:hover .sidebar-account-caret,
 button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-2);
-  background: color-mix(in srgb, var(--hover) 100%, var(--bg-elev));
+  opacity: 1;
 }
 
 [data-collapsible="icon"] .sidebar-account-caret {

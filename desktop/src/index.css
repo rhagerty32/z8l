@@ -985,7 +985,7 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
 .sidebar-account-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   overflow: visible;
   min-height: 28px;
 }
@@ -993,41 +993,64 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
 button.sidebar-account-btn {
   width: 100%;
   margin: 0;
-  padding: 7px 6px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
+  padding: 8px 8px 8px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 10px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 62%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 55%, transparent) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: inherit;
   text-align: left;
   cursor: pointer;
   font: inherit;
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 button.sidebar-account-btn:hover,
 button.sidebar-account-btn.is-on {
-  background: var(--hover);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 78%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 70%, var(--bg-elev)) 100%
+    );
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .sidebar-account-caret {
   display: grid;
   place-items: center;
   flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--hover) 80%, transparent);
   color: var(--text-3);
-  opacity: 0.7;
+  opacity: 1;
 }
 
 button.sidebar-account-btn:hover .sidebar-account-caret,
 button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-2);
-  opacity: 1;
+  background: color-mix(in srgb, var(--hover) 100%, var(--bg-elev));
 }
 
 [data-collapsible="icon"] .sidebar-account-caret {
   display: none;
 }
 
+[data-collapsible="icon"] .sidebar-account {
+  display: none;
+}
+
 .sidebar-dock-wrap {
   overflow: visible;
+  padding: 8px 8px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 
 .sidebar-dock-wrap > .shortcut-hint-anchor {
@@ -1089,6 +1112,14 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 [data-collapsible="icon"] button.sidebar-account-btn {
   justify-content: center;
   padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-collapsible="icon"] .sidebar-dock-wrap {
+  padding: 6px 0 8px;
+  border-top-color: transparent;
 }
 
 [data-collapsible="icon"] .sidebar-dock {
@@ -1137,16 +1168,17 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-nav-group {
-  padding: 4px 8px 8px;
+  padding: 2px 8px 6px;
 }
 
 .sidebar-nav-section {
-  padding: 12px 10px 5px;
-  font-size: var(--type-kicker);
-  font-weight: 620;
-  letter-spacing: 0.06em;
+  padding: 8px 8px 3px;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 78%, transparent);
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 58%, transparent);
 }
 
 [data-collapsible="icon"] .sidebar-nav-section {
@@ -1159,25 +1191,33 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-nav-item {
-  height: 30px;
+  height: 26px;
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn {
   display: grid !important;
-  grid-template-columns: 1rem minmax(0, 1fr) minmax(3ch, auto);
+  grid-template-columns: 1rem minmax(0, 1fr) minmax(2.5ch, auto);
   align-items: center;
   column-gap: 8px;
   width: 100%;
-  height: 30px;
+  height: 26px;
   padding: 0 8px;
   overflow: visible;
+  border-radius: 7px;
   font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+[data-sidebar="menu-button"].sidebar-nav-btn:hover {
+  color: var(--text);
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active],
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] {
-  background: var(--theme-selected, var(--sidebar-accent));
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 72%, var(--accent-soft));
   color: var(--theme-selected-fg, var(--sidebar-accent-foreground));
+  font-weight: 560;
   box-shadow: inset 2px 0 0 var(--accent, #d57878);
 }
 
@@ -1191,24 +1231,30 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 [data-sidebar="menu-button"].sidebar-nav-btn > .sidebar-nav-count {
   margin-left: auto;
   justify-self: end;
-  min-width: 3ch;
+  min-width: 2.5ch;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1;
   text-align: right;
-  color: var(--theme-notify, var(--text-2));
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 82%, transparent);
   overflow: visible;
   text-overflow: clip;
   white-space: nowrap;
 }
 
+[data-sidebar="menu-button"].sidebar-nav-btn[data-active] > .sidebar-nav-count,
+[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] > .sidebar-nav-count {
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-2)) 78%, transparent);
+}
+
 [data-sidebar="menu-button"].sidebar-nav-btn > .sidebar-nav-count.is-quiet {
-  min-width: 3.2ch;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-3);
+  min-width: 2.8ch;
+  font-size: 10px;
+  font-weight: 520;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 70%, transparent);
   text-transform: lowercase;
 }
 
@@ -1260,13 +1306,16 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-name {
-  font-size: var(--type-caption);
-  font-weight: 600;
-  letter-spacing: -0.015em;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .sidebar-email {
+  margin-top: 1px;
   font-size: var(--type-kicker);
+  line-height: 1.25;
   color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3022,8 +3071,9 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 40px;
-  padding: 7px 10px 7px 12px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px 8px 14px;
   border-bottom: 1px solid var(--border);
   border-radius: var(--well-radius) var(--well-radius) 0 0;
   overflow: hidden;
@@ -3038,32 +3088,63 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .list-title-block {
   display: flex;
-  align-items: baseline;
-  gap: 7px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
 .list-count {
   flex: none;
-  font-size: var(--type-kicker);
-  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
+  line-height: 1;
   color: var(--text-3);
 }
 
 .list-header-actions {
   display: flex;
   align-items: center;
-  gap: 0;
+  gap: 4px;
   flex: none;
 }
 
 .list-title {
-  font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.025em;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
   color: var(--text);
+}
+
+.icon-btn.list-header-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+}
+
+.icon-btn.list-header-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .icon-btn,
@@ -3211,28 +3292,29 @@ button.sidebar-account-btn:focus-visible {
 .pin-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 5px;
-  padding: 6px 8px 8px;
+  gap: 4px;
+  padding: 8px 10px 8px;
   border-bottom: 1px solid var(--border);
 }
 
 .pin-cell {
-  border: 0;
-  background: var(--hover);
-  border-radius: 8px;
-  padding: 10px 8px 10px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
+  border-radius: 9px;
+  padding: 8px 6px 7px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  min-height: 64px;
+  gap: 6px;
+  min-height: 58px;
   cursor: pointer;
   position: relative;
 }
 
 .pin-cell.is-selected {
   background: var(--selected);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .pin-title {
@@ -3396,16 +3478,21 @@ button.sidebar-account-btn:focus-visible {
 .conv-hover-actions {
   display: none;
   position: absolute;
-  right: 0;
+  right: -2px;
   top: 50%;
   transform: translateY(-50%);
   align-items: center;
-  gap: 0;
-  padding: 1px 0 1px 18px;
-  background: linear-gradient(to left, var(--bg-list) 62%, transparent);
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+  gap: 1px;
+  padding: 2px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 94%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-elev)) 100%
+    );
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   z-index: 1;
   pointer-events: none;
 }
@@ -3417,25 +3504,18 @@ button.sidebar-account-btn:focus-visible {
 .conv-row:hover .conv-hover-actions,
 .conv-row.is-actions-open .conv-hover-actions {
   display: flex;
-  background: linear-gradient(to left, color-mix(in srgb, var(--hover) 72%, var(--bg-list)) 68%, transparent);
 }
 
-.conv-row.is-unread .conv-hover-actions {
-  background: linear-gradient(
-    to left,
-    color-mix(in srgb, var(--unread-row-bg, var(--unread-bg)) 88%, var(--bg-list)) 62%,
-    transparent
-  );
-}
-
+.conv-row.is-unread .conv-hover-actions,
 .conv-row.is-selected .conv-hover-actions,
 .conv-row.is-selected:hover .conv-hover-actions,
 .conv-row.is-selected.is-actions-open .conv-hover-actions {
-  background: linear-gradient(
-    to left,
-    color-mix(in srgb, var(--theme-selected, var(--selected)) 50%, var(--bg-list)) 68%,
-    transparent
-  );
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 94%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-elev)) 100%
+    );
 }
 
 .conv-hover-actions .icon-btn:hover {
@@ -3448,8 +3528,9 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-hover-btn {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
 }
 
 .ghost-chip.conv-restore {

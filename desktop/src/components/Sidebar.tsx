@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { accountPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
+import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
@@ -33,6 +34,7 @@ export function Sidebar({ state }: { state: AppState }) {
     state.syncLabel ||
     account?.email ||
     (state.uiPreview ? "UI preview" : state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
+  const accountsShortcut = formatShortcutLabel(getBinding("openSettings"));
   const [peeking, setPeeking] = useState(false);
   const [hoverHost, setHoverHost] = useState<Element | null>(null);
   const peekingRef = useRef(false);
@@ -201,7 +203,8 @@ export function Sidebar({ state }: { state: AppState }) {
           className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
           type="button"
           onClick={() => actions().openSettings("accounts")}
-          aria-label="Settings"
+          aria-label="Accounts"
+          title={accountsShortcut ? `Accounts (${accountsShortcut})` : "Accounts"}
         >
           {account ? (
             <Avatar person={accountPerson(account)} size={28} />

@@ -36,6 +36,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renamingID, setRenamingID] = useState<string | null>(null);
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
+  const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
   const drag = useSplitDrag();
 
@@ -51,13 +52,13 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
-        <div className="list-header-leading">
-          <div className="list-title-block">
-            <div className="list-title">{title}</div>
-            {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
-          </div>
+        <div className="list-title-block">
+          <div className="list-title">{title}</div>
+          {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
+        </div>
+        <div className="list-header-actions">
           <button
-            className="icon-btn"
+            className="icon-btn list-header-btn"
             type="button"
             title={searchShortcut ? `Search (${searchShortcut})` : "Search"}
             aria-label="Search"
@@ -65,9 +66,13 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           >
             <Icon name="search" />
           </button>
-        </div>
-        <div className="list-header-actions">
-          <button className="icon-btn" type="button" title="New message (⌘N)" onClick={() => actions().beginCompose()}>
+          <button
+            className="icon-btn list-header-btn"
+            type="button"
+            title={composeShortcut ? `New message (${composeShortcut})` : "New message"}
+            aria-label="New message"
+            onClick={() => actions().beginCompose()}
+          >
             <Icon name="compose" />
           </button>
         </div>

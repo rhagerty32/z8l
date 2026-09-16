@@ -4263,7 +4263,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 10px 8px 8px;
+  padding: 8px 6px 6px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 10px;
   background:
@@ -4799,10 +4799,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .system-event {
   text-align: center;
   font-size: 10px;
-  font-weight: 620;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+  font-weight: 520;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--text-3) 72%, transparent);
   margin: 4px 0 8px;
 }
 
@@ -4848,10 +4847,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   background: transparent;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: 10px;
-  font-weight: 620;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
   padding: 0;
   transition: color var(--motion-fast) ease;
 }

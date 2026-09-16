@@ -4111,11 +4111,12 @@ html.is-thread-splitting iframe {
 }
 
 .thread-workspace.is-split .thread-header {
-  min-height: 32px;
+  min-height: 36px;
   padding: 4px 10px;
   gap: 8px;
 }
 
+.thread-workspace.is-split .thread-kicker,
 .thread-workspace.is-split .thread-people {
   display: none;
 }
@@ -4127,6 +4128,7 @@ html.is-thread-splitting iframe {
 .thread-workspace.is-split .thread-actions .icon-btn {
   width: 22px;
   height: 22px;
+  border-radius: 6px;
 }
 
 .thread-workspace.is-split .thread-heading h2 {
@@ -4251,19 +4253,36 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 10px 18px;
+  padding: 10px 10px 16px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
+.inspector-well {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 10px 8px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 10px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.inspector-kicker,
 .inspector-section-label {
-  font-size: 10px;
-  font-weight: 640;
-  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  font-size: var(--type-kicker);
+  font-weight: 620;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  padding: 10px 6px 5px;
+  padding: 0 6px 6px;
 }
 
 .inspector-section-label:not(:first-child) {
@@ -4281,14 +4300,14 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .inspector-person:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--hover) 88%, transparent);
 }
 
 .inspector-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  padding: 2px 0 4px;
+  gap: 6px;
+  padding: 6px 4px 2px;
 }
 
 .inspector-label-list {
@@ -4314,9 +4333,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-person-copy strong,
 .inspector-person-copy .name-rename {
   font-size: var(--type-body);
-  font-weight: 580;
+  font-weight: 620;
   line-height: 1.3;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   color: inherit;
 }
 
@@ -4350,6 +4369,41 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-text-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.ghost-chip.inspector-chip {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
+}
+
+.ghost-chip.inspector-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.inspector-well .empty-state {
+  align-self: stretch;
+  width: 100%;
+  max-width: none;
+  padding: 4px 6px 6px;
+}
+
+.inspector-well .empty-state-detail {
+  max-width: none;
 }
 
 .inspector-label-row {
@@ -4423,8 +4477,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 42px;
-  padding: 6px 14px;
+  min-height: 52px;
+  padding: 8px 12px 8px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   background: var(--bg-list);
 }
@@ -4432,13 +4486,25 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .thread-heading {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.thread-kicker {
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
 }
 
 .thread-heading h2 {
   margin: 0;
-  font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.025em;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4468,8 +4534,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   align-items: center;
   gap: 6px;
   margin-top: 1px;
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: var(--type-kicker);
+  color: color-mix(in srgb, var(--text-3) 82%, transparent);
+  font-size: 11px;
+  font-weight: 520;
   letter-spacing: 0.01em;
 }
 
@@ -4483,7 +4550,54 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: none;
   -webkit-app-region: no-drag;
+}
+
+.thread-actions > .shortcut-hint-anchor {
+  display: grid;
+}
+
+.thread-actions .icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+}
+
+.thread-actions .icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.thread-actions .icon-btn.is-on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+
+.thread-actions .ghost-chip {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  font-weight: 560;
 }
 
 .thread-file-rail {
@@ -4527,9 +4641,27 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   background: color-mix(in srgb, var(--bg-list) 94%, var(--bg-thread));
+  color: var(--text-3);
+}
+
+.thread-find-kicker {
+  flex: none;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.thread-find-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
   color: var(--text-3);
 }
 
@@ -4549,54 +4681,90 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .thread-find-count {
-  font-size: 10px;
-  font-weight: 550;
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+  letter-spacing: 0.01em;
+  color: var(--text-3);
   min-width: 0;
-  padding: 1px 6px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text-3) 10%, transparent);
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   white-space: nowrap;
+  line-height: 1;
 }
 
 .thread-find-count:empty {
   display: none;
 }
 
+.thread-find-hints {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+}
+
 .thread-find-bar.is-chrome {
-  flex: 0 1 228px;
-  width: 228px;
-  max-width: min(228px, 42vw);
-  height: 26px;
+  flex: 0 1 268px;
+  width: 268px;
+  max-width: min(268px, 48vw);
+  height: 28px;
   padding: 0 3px 0 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg-elev) 42%, transparent);
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   -webkit-app-region: no-drag;
 }
 
 .thread-find-bar.is-chrome:focus-within {
   border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .thread-find-bar.is-chrome input {
   font-size: 12px;
+  letter-spacing: -0.015em;
 }
 
 .thread-find-bar.is-chrome .thread-find-count {
   min-width: 0;
   white-space: nowrap;
   font-size: 10px;
-  color: color-mix(in srgb, var(--text-3) 80%, transparent);
+  height: 16px;
+  padding: 0 5px;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
+.thread-find-bar.is-chrome .thread-find-mark {
+  display: none;
+}
+
+.thread-find-bar .thread-find-btn,
 .shell-chrome-end .thread-find-bar.is-chrome .icon-btn {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.thread-find-bar .thread-find-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .thread-scroll {
@@ -4605,19 +4773,19 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   overflow-x: hidden;
   overflow-y: auto;
   overflow-anchor: none;
-  padding: 12px 16px 8px;
+  padding: 10px 16px 8px;
 }
 
 .date-sep {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 10px 0 12px;
-  font-size: 10px;
-  font-weight: 560;
-  letter-spacing: 0.06em;
+  margin: 8px 0 10px;
+  font-size: var(--type-kicker);
+  font-weight: 620;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
 }
 
 .date-sep::before,
@@ -4631,9 +4799,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .system-event {
   text-align: center;
   font-size: 10px;
-  font-weight: 480;
-  letter-spacing: 0.02em;
-  color: color-mix(in srgb, var(--text-3) 68%, transparent);
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
   margin: 4px 0 8px;
 }
 
@@ -4679,8 +4848,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   background: transparent;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: 11.5px;
-  font-weight: 520;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   padding: 0;
   transition: color var(--motion-fast) ease;
 }
@@ -4721,7 +4892,7 @@ mark.thread-find.is-current {
   display: flex;
   align-items: stretch;
   gap: 9px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   max-width: 760px;
   overflow: visible;
 }
@@ -4813,19 +4984,31 @@ mark.thread-find.is-current {
 }
 
 .quote-chip {
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--hover) 70%, transparent);
-  color: var(--text-3);
-  font-size: 11px;
-  font-weight: 520;
-  padding: 2px 8px;
+  height: 18px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 70%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 55%, var(--bg-thread)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0 8px;
   border-radius: 999px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
 }
 
 .quote-chip.is-on {
-  background: var(--hover);
-  color: var(--text);
+  background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
+  color: var(--text-2);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .bubble-quote.is-signature {
@@ -4842,9 +5025,15 @@ mark.thread-find.is-current {
   align-items: center;
   gap: 6px;
   width: 100%;
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--hover) 55%, transparent);
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-thread)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  border-radius: 10px;
   padding: 6px 8px;
   color: inherit;
   cursor: pointer;
@@ -4859,8 +5048,8 @@ mark.thread-find.is-current {
 
 .sender-digest-title {
   font-size: 12px;
-  font-weight: 560;
-  letter-spacing: -0.01em;
+  font-weight: 620;
+  letter-spacing: -0.015em;
   flex: 1;
   min-width: 0;
 }
@@ -5240,7 +5429,7 @@ a.person-popover-row:hover span {
 
 .bubble-meta {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   align-items: baseline;
   margin-bottom: 3px;
   font-size: var(--type-caption);
@@ -5253,21 +5442,29 @@ a.person-popover-row:hover span {
 
 .bubble-meta strong,
 .bubble-meta .name-rename {
-  font-weight: 560;
-  letter-spacing: -0.01em;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  font-size: 12px;
 }
 
 .bubble-meta time {
-  color: color-mix(in srgb, var(--text-3) 80%, transparent);
-  font-size: 11px;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+  font-size: 10px;
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
 }
 
 .bubble {
-  background: color-mix(in srgb, var(--bg-elev) 48%, var(--bg-thread));
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 62%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 38%, var(--bg-thread)) 100%
+    );
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 10px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
   padding: 7px 11px;
   width: fit-content;
   max-width: 100%;
@@ -5280,18 +5477,34 @@ a.person-popover-row:hover span {
 }
 
 .bubble-row.is-in:hover .bubble {
-  border-color: color-mix(in srgb, var(--text-3) 16%, var(--border));
-  background: color-mix(in srgb, var(--bg-elev) 62%, var(--bg-thread));
+  border-color: color-mix(in srgb, var(--text-3) 18%, var(--border));
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-thread)) 100%
+    );
 }
 
 .bubble-row.is-out .bubble {
-  background: color-mix(in srgb, var(--accent) 11%, var(--bg-thread));
-  border-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--accent) 14%, var(--bg-thread)) 0%,
+      color-mix(in srgb, var(--accent) 8%, var(--bg-thread)) 100%
+    );
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .bubble-row.is-out:hover .bubble {
-  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-thread));
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--accent) 17%, var(--bg-thread)) 0%,
+      color-mix(in srgb, var(--accent) 11%, var(--bg-thread)) 100%
+    );
 }
 
 .bubble.is-rich-mail {
@@ -5301,6 +5514,7 @@ a.person-popover-row:hover span {
   overflow: hidden;
   background: #fff;
   border: 1px solid var(--border);
+  box-shadow: none;
 }
 
 .bubble-row.is-out .bubble.is-rich-mail {
@@ -5474,16 +5688,19 @@ a.person-popover-row:hover span {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
   cursor: pointer;
 }
 
 .bubble-quote {
   margin-top: 6px;
   padding: 8px 8px 6px;
-  border-radius: 6px;
-  background: var(--hover);
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-thread));
   color: var(--text-2);
   font-size: 12.5px;
   max-width: 100%;

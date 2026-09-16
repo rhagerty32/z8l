@@ -57,38 +57,40 @@ export function ThreadInspector({
     <aside className="inspector-pane" {...paneProps}>
       <PanelResizeHandle panel="inspector" edge="start" />
       <div className="inspector-scroll">
-        <div className="inspector-section-label">People</div>
-        {people.map((person) => (
-          <InspectorPersonRow
-            key={person.email}
-            person={person}
-            isSelf={normalizeEmail(person.email) === normalizeEmail(state.account?.email ?? "")}
-            files={files.filter(({ message }) => normalizeEmail(message.from) === normalizeEmail(person.email))}
-          />
-        ))}
-        {muted || waiting ? (
-          <div className="inspector-actions">
-            <button
-              className="inspector-text-btn"
-              type="button"
-              onClick={() => setThreadMuted(conversation.id, !muted)}
-            >
-              {muted ? "Unmute thread" : "Mute thread"}
-            </button>
-            {waiting ? (
+        <section className="inspector-well">
+          <div className="inspector-kicker">People</div>
+          {people.map((person) => (
+            <InspectorPersonRow
+              key={person.email}
+              person={person}
+              isSelf={normalizeEmail(person.email) === normalizeEmail(state.account?.email ?? "")}
+              files={files.filter(({ message }) => normalizeEmail(message.from) === normalizeEmail(person.email))}
+            />
+          ))}
+          {muted || waiting ? (
+            <div className="inspector-actions">
               <button
-                className="inspector-text-btn"
+                className="ghost-chip inspector-chip"
                 type="button"
-                onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+                onClick={() => setThreadMuted(conversation.id, !muted)}
               >
-                {waitingDismissLabel(waiting)}
+                {muted ? "Unmute thread" : "Mute thread"}
               </button>
-            ) : null}
-          </div>
-        ) : null}
+              {waiting ? (
+                <button
+                  className="ghost-chip inspector-chip"
+                  type="button"
+                  onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+                >
+                  {waitingDismissLabel(waiting)}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
         {labels.length > 0 ? (
-          <>
-            <div className="inspector-section-label">Labels</div>
+          <section className="inspector-well">
+            <div className="inspector-kicker">Labels</div>
             <div className="inspector-label-list">
               {labels.map((label) => (
                 <label key={label.id} className="inspector-label-row">
@@ -102,30 +104,31 @@ export function ThreadInspector({
                 </label>
               ))}
             </div>
-          </>
+          </section>
         ) : null}
-        <div className="inspector-section-label">Files</div>
-        {files.length === 0 ? (
-          <EmptyState
-            compact
-            well
-            align="start"
-            icon="paperclip"
-            title="No files"
-            detail="Attachments in this thread appear here."
-          />
-        ) : (
-          <div className="inspector-file-list">
-            {files.map(({ file, message }) => (
-              <InspectorFileRow
-                key={file.id}
-                file={file}
-                message={message}
-                senderName={personFor(state, message.from).name}
-              />
-            ))}
-          </div>
-        )}
+        <section className="inspector-well">
+          <div className="inspector-kicker">Files</div>
+          {files.length === 0 ? (
+            <EmptyState
+              compact
+              align="start"
+              icon="paperclip"
+              title="No files"
+              detail="Attachments in this thread appear here."
+            />
+          ) : (
+            <div className="inspector-file-list">
+              {files.map(({ file, message }) => (
+                <InspectorFileRow
+                  key={file.id}
+                  file={file}
+                  message={message}
+                  senderName={personFor(state, message.from).name}
+                />
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </aside>
   );

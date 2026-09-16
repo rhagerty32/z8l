@@ -68,6 +68,7 @@ import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover"
 import { Composer, scheduleHelpFor } from "./Composer";
 import { isSnoozed } from "../snooze";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { ShortcutHint } from "./ShortcutHint";
 import { SnoozePopover } from "./SnoozePopover";
 import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
@@ -411,6 +412,7 @@ export function Thread({
         }}
       >
         <div className="thread-heading">
+          <span className="thread-kicker">Conversation</span>
           <h2>
             {conversation.forkParentID ? <Icon name="fork" size={14} /> : null}
             {renamingTitle ? (
@@ -511,15 +513,17 @@ export function Thread({
               <Icon name="archive" />
             </button>
           ) : conversation.mailbox !== "trash" ? (
-            <button
-              className="icon-btn"
-              type="button"
-              title={formatShortcutLabel(getBinding("archive")) ? `Archive (${formatShortcutLabel(getBinding("archive"))})` : "Archive"}
-              aria-label="Archive"
-              onClick={() => actions().archive(conversation.id)}
-            >
-              <Icon name="archive" />
-            </button>
+            <ShortcutHint label="Archive" binding={getBinding("archive")} placement="bottom">
+              <button
+                className="icon-btn"
+                type="button"
+                title={formatShortcutLabel(getBinding("archive")) ? `Archive (${formatShortcutLabel(getBinding("archive"))})` : "Archive"}
+                aria-label="Archive"
+                onClick={() => actions().archive(conversation.id)}
+              >
+                <Icon name="archive" />
+              </button>
+            </ShortcutHint>
           ) : null}
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />

@@ -56,6 +56,7 @@ npm run preview:ui
 - Composer: new-message sheet (fields + body, no empty void), kicker labels, avatar chips, compact typeahead, clay Send, pending attach strip, quieter prompts
 - Action chrome: context menus with icons/keycaps/clay checks, later pickers with sectioned presets, waiting Done chip, thread overflow
 - Vacant workspace: mailbox / reading-pane / inspector empties as clay wells with kickers, stronger titles, and ⌘ keycaps on compose
+- Open thread: conversation kicker + clay header actions, well-style bubbles/timestamps, find bar kicker/count, populated inspector wells
 
 ## Google OAuth (live Gmail)
 

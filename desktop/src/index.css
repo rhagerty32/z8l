@@ -1955,6 +1955,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   font-weight: 400;
 }
 
+.unread-preview:not(.is-read) .conv-title {
+  color: var(--text);
+}
+
 .unread-preview .conv-snippet {
   margin-left: 0;
   -webkit-line-clamp: 1;
@@ -3283,45 +3287,69 @@ button.sidebar-account-btn:focus-visible {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding-bottom: 8px;
+  padding: 4px 0 8px;
   border-radius: 0 0 var(--well-radius) var(--well-radius);
 }
 
 .pin-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 8px 10px 8px;
+  gap: 6px;
+  padding: 8px 8px 10px;
   border-bottom: 1px solid var(--border);
 }
 
 .pin-cell {
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
-  border-radius: 9px;
-  padding: 8px 6px 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 55%, var(--bg-elev)) 100%
+    );
+  border-radius: 8px;
+  padding: 7px 6px 6px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  min-height: 58px;
+  gap: 4px;
+  min-height: 0;
   cursor: pointer;
   position: relative;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+
+.pin-cell:hover {
+  background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--border) 100%, var(--text) 6%);
 }
 
 .pin-cell.is-selected {
-  background: var(--selected);
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 88%, var(--bg-elev));
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .pin-title {
-  font-size: 12px;
-  color: var(--text-2);
+  width: 100%;
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 520;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: color-mix(in srgb, var(--text) 72%, var(--text-2));
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  word-break: break-word;
+}
+
+.pin-cell.is-unread .pin-title,
+.pin-cell.is-unread .name-rename {
+  color: var(--text);
+  font-weight: var(--unread-weight, 620);
 }
 
 .pin-title .name-rename {
@@ -3333,13 +3361,18 @@ button.sidebar-account-btn:focus-visible {
 .pin-title svg {
   display: inline;
   vertical-align: -2px;
-  margin-right: 4px;
+  margin-right: 3px;
+}
+
+.pin-cell .label-marks {
+  margin-top: 1px;
+  opacity: 0.9;
 }
 
 .pin-dot,
 .unread-dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--unread-accent, var(--accent));
   opacity: var(--unread-dot-opacity, 1);
@@ -3348,51 +3381,62 @@ button.sidebar-account-btn:focus-visible {
 
 .pin-dot {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 6px;
+  right: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-elev) 88%, transparent);
 }
 
 .pin-split-slot {
   position: absolute;
-  top: 7px;
-  left: 7px;
+  top: 6px;
+  left: 6px;
   color: var(--theme-presence, var(--unread-accent, var(--text-2)));
   display: flex;
+  opacity: 0.85;
 }
 
 .pin-dot.is-off,
 .unread-dot.is-off {
   background: transparent;
   opacity: 0;
+  box-shadow: none;
 }
 
 .conv-row {
   display: block;
-  width: 100%;
-  border: 0;
+  width: auto;
+  margin: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
   background: transparent;
   text-align: left;
-  padding: 8px 12px 8px;
+  padding: 6px 10px 6px 8px;
   cursor: pointer;
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 .conv-row:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--hover) 92%, transparent);
 }
 
 .conv-row.is-selected {
-  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 40%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent, #d57878);
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 88%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .conv-row.is-unread {
-  background: var(--unread-row-bg, var(--unread-bg));
+  background: var(--unread-row-bg, transparent);
+}
+
+.conv-row.is-unread:hover {
+  background: color-mix(in srgb, var(--unread-row-bg, var(--hover)) 55%, var(--hover));
 }
 
 .conv-row.is-unread.is-selected {
-  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 42%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent, #d57878);
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 90%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .conv-top {
@@ -3400,6 +3444,7 @@ button.sidebar-account-btn:focus-visible {
   align-items: center;
   gap: 6px;
   position: relative;
+  min-height: 16px;
 }
 
 .conv-title,
@@ -3410,48 +3455,67 @@ button.sidebar-account-btn:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--type-body);
-  font-weight: 520;
-  letter-spacing: -0.015em;
-  color: var(--text);
+  font-weight: 500;
+  letter-spacing: -0.014em;
+  color: color-mix(in srgb, var(--text) 74%, var(--text-2));
 }
 
 .conv-fork {
   display: flex;
   color: var(--text-3);
   flex: none;
+  opacity: 0.7;
 }
 
 .conv-split-slot {
   flex: none;
   display: flex;
   color: var(--theme-presence, var(--unread-accent, var(--text-3)));
+  opacity: 0.85;
 }
 
 .conv-row.is-unread .conv-title,
-.conv-row.is-unread .conv-snippet,
 .conv-row.is-unread .name-rename {
-  font-weight: var(--unread-weight, 400);
+  font-weight: var(--unread-weight, 620);
+  letter-spacing: -0.022em;
+  color: var(--text);
 }
 
 .conv-time {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-size: var(--type-kicker);
   font-weight: 500;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   color: var(--text-3);
   flex: none;
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.conv-row.is-unread .conv-time {
+  color: var(--text-2);
+  font-weight: 560;
 }
 
 .conv-dir {
-  width: 12px;
-  font-size: var(--type-kicker);
-  color: var(--text-3);
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 8px;
+  height: 8px;
+  color: inherit;
   opacity: 0.42;
   flex: none;
+}
+
+.conv-dir.is-out {
+  opacity: 0.62;
+}
+
+.conv-dir svg {
+  display: block;
 }
 
 .conv-top-end {
@@ -3459,12 +3523,13 @@ button.sidebar-account-btn:focus-visible {
   flex: none;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
 }
 
 .conv-top-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .conv-row-actions {
@@ -3518,6 +3583,7 @@ button.sidebar-account-btn:focus-visible {
 
 .conv-hover-actions .icon-btn:hover {
   background: var(--hover);
+  color: var(--text);
 }
 
 .conv-row:hover .conv-top-meta,
@@ -3526,8 +3592,8 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-hover-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 6px;
 }
 
@@ -3571,10 +3637,12 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .waiting-dismiss.is-compact {
-  height: 22px;
+  height: 20px;
   padding: 0 6px;
+  gap: 4px;
   font-size: 10px;
   letter-spacing: 0.02em;
+  border-radius: 6px;
 }
 
 .waiting-dismiss-icon.is-on {
@@ -3582,10 +3650,11 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-snippet {
-  margin: 3px 0 0 11px;
+  margin: 2px 0 0 12px;
   font-size: var(--type-caption);
-  line-height: 1.35;
-  color: var(--text-3);
+  font-weight: 400;
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--text-3) 92%, transparent);
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -3594,6 +3663,7 @@ button.sidebar-account-btn:focus-visible {
 
 .conv-row.is-unread .conv-snippet {
   color: var(--text-2);
+  font-weight: 400;
 }
 
 .thread-workspace {
@@ -4058,11 +4128,12 @@ html.is-thread-splitting iframe {
 }
 
 .conv-row.is-split {
-  border-left-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
 }
 
 .pin-cell.is-split {
-  outline: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  outline: none;
 }
 
 .conv-row.is-split-source,
@@ -8054,7 +8125,7 @@ a.person-popover-row:hover span {
 }
 
 .pin-cell.is-selected .avatar-cluster.is-overlap .avatar {
-  box-shadow: 0 0 0 2px var(--selected);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-selected, var(--selected)) 80%, var(--bg-elev));
 }
 
 .signin {
@@ -8373,6 +8444,15 @@ a.person-popover-row:hover span {
   min-width: 0;
   flex: 1;
   font: inherit;
+  border-radius: 5px;
+  padding: 0 4px;
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+.pin-title .conv-rename {
+  width: 100%;
+  text-align: center;
 }
 
 .raw-sheet {

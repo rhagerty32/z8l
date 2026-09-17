@@ -169,6 +169,7 @@ function PinCell({
       className={[
         "pin-cell",
         selected || splitOpen ? "is-selected" : "",
+        conversation.unread ? "is-unread" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
       ]
@@ -197,7 +198,7 @@ function PinCell({
           <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} size={13} />
         </span>
       ) : null}
-      <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={56} />
+      <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={46} />
       <span className="pin-title">
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
         {renaming ? (
@@ -309,9 +310,7 @@ function ConversationRow({
               ) : (
                 relativeListTime(conversation.lastMessageAt)
               )}
-            </span>
-            <span className="conv-dir" title={outgoing ? "You sent the last reply" : "Waiting for a response"}>
-              {outgoing ? "↗" : "↙"}
+              <ConvDirMark outgoing={outgoing} />
             </span>
           </span>
           <RowHoverActions
@@ -470,6 +469,36 @@ function beginRowSplitDrag(
       offsetY: event.clientY - rect.top,
     },
     event.nativeEvent,
+  );
+}
+
+function ConvDirMark({ outgoing }: { outgoing: boolean }) {
+  return (
+    <span
+      className={outgoing ? "conv-dir is-out" : "conv-dir is-in"}
+      title={outgoing ? "You sent the last reply" : "Waiting for a response"}
+      aria-label={outgoing ? "Sent" : "Waiting"}
+    >
+      <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden>
+        {outgoing ? (
+          <path
+            d="M1.7 6.3 6.3 1.7M2.4 1.7h3.9V5.6"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <path
+            d="M6.3 1.7 1.7 6.3M5.6 6.3H1.7V2.4"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+      </svg>
+    </span>
   );
 }
 

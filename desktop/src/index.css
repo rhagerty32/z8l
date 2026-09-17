@@ -3335,10 +3335,10 @@ button.sidebar-account-btn:focus-visible {
   width: 100%;
   max-width: 100%;
   font-size: 11px;
-  font-weight: 520;
+  font-weight: 500;
   letter-spacing: -0.02em;
   line-height: 1.25;
-  color: color-mix(in srgb, var(--text) 72%, var(--text-2));
+  color: var(--text-2);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -3350,6 +3350,7 @@ button.sidebar-account-btn:focus-visible {
 .pin-cell.is-unread .name-rename {
   color: var(--text);
   font-weight: var(--unread-weight, 620);
+  letter-spacing: -0.03em;
 }
 
 .pin-title .name-rename {
@@ -3420,9 +3421,9 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-row.is-selected {
-  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 88%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .conv-row.is-unread {
@@ -3434,9 +3435,9 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-row.is-unread.is-selected {
-  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 90%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .conv-top {

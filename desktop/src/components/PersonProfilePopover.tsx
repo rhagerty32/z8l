@@ -12,6 +12,7 @@ import { hasSignatureDetails } from "../personProfile";
 import type { Person } from "../types";
 import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
+import { EmptyState } from "./EmptyState";
 import { placeAnchoredPopover } from "./ContextMenu";
 
 /** Prefer the circular face — `.bubble-avatar` stretches the full row height. */
@@ -95,48 +96,61 @@ export function PersonProfilePopover({
       style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
     >
       <div className="person-popover-head">
-        <Avatar person={person} size={40} />
+        <Avatar person={person} size={36} />
         <div className="person-popover-meta">
+          <span className="person-popover-kicker">Profile</span>
           <strong>{isSelf ? "You" : person.name}</strong>
           {person.title ? <span>{person.title}</span> : null}
         </div>
       </div>
-      <div className="person-popover-rows">
-        {rows.map((row) =>
-          row.href ? (
-            <a key={row.text} className="person-popover-row" href={row.href} onClick={(e) => e.stopPropagation()}>
-              {row.icon}
-              <span>{row.text}</span>
-            </a>
-          ) : (
-            <div key={row.text} className="person-popover-row">
-              {row.icon}
-              <span>{row.text}</span>
-            </div>
-          ),
-        )}
-        {!hasSignatureDetails(person) ? <p className="person-popover-empty">No extra contact details</p> : null}
-      </div>
-      {!isSelf ? (
-        <div className="person-popover-actions">
-          <button
-            className="inspector-text-btn"
-            type="button"
-            disabled={senderMuted && !exactMuted}
-            title={senderMuted && !exactMuted ? "Muted by a domain rule in Settings" : undefined}
-            onClick={toggleMute}
-          >
-            {exactMuted ? "Unmute sender" : "Mute sender"}
-          </button>
+      <section className="inspector-well person-popover-well">
+        <div className="inspector-kicker">Details</div>
+        <div className="person-popover-rows">
+          {rows.map((row) =>
+            row.href ? (
+              <a key={row.text} className="person-popover-row" href={row.href} onClick={(e) => e.stopPropagation()}>
+                {row.icon}
+                <span>{row.text}</span>
+              </a>
+            ) : (
+              <div key={row.text} className="person-popover-row">
+                {row.icon}
+                <span>{row.text}</span>
+              </div>
+            ),
+          )}
         </div>
-      ) : null}
+        {!hasSignatureDetails(person) ? (
+          <EmptyState
+            compact
+            align="start"
+            title="No extra contact details"
+            detail="Title, phone, and company appear here when we find them."
+          />
+        ) : null}
+        {!isSelf ? (
+          <div className="inspector-actions person-popover-actions">
+            <button
+              className="ghost-chip inspector-chip"
+              type="button"
+              disabled={senderMuted && !exactMuted}
+              title={senderMuted && !exactMuted ? "Muted by a domain rule in Settings" : undefined}
+              onClick={toggleMute}
+            >
+              {exactMuted ? "Unmute sender" : "Mute sender"}
+            </button>
+          </div>
+        ) : null}
+      </section>
       {files.length > 0 ? (
-        <div className="person-popover-files">
-          <strong>Files</strong>
-          {files.map(({ file, message }) => (
-            <AttachmentView key={file.id} attachment={file} message={message} />
-          ))}
-        </div>
+        <section className="inspector-well person-popover-well">
+          <div className="inspector-kicker">Files</div>
+          <div className="inspector-file-list person-popover-file-list">
+            {files.map(({ file, message }) => (
+              <AttachmentView key={file.id} attachment={file} message={message} layout="rail" />
+            ))}
+          </div>
+        </section>
       ) : null}
     </div>,
     document.body,

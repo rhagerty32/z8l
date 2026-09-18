@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
 import { bytes, relativeListTime } from "../format";
-import { Icon } from "../icons";
 import { actions } from "../store";
 import { EmptyState } from "./EmptyState";
 import type { Attachment, Message } from "../types";
@@ -400,12 +399,61 @@ function AttachmentPreview({
     onClose();
   };
 
+  const meta = attachmentMetaLine(attachment);
   const missingLabel =
     status === "loading"
       ? "Loading from Gmail…"
       : isGmailRemoteAttachment(attachment)
         ? "Couldn’t load from Gmail"
         : "Not available locally";
+  const missingTone =
+    status === "loading"
+      ? "loading"
+      : status === "error" && isGmailRemoteAttachment(attachment)
+        ? "error"
+        : "default";
+
+  let body: ReactNode;
+  if (image && previewSrc) {
+    body = <img className="attach-preview-img" src={previewSrc} alt={attachment.filename} />;
+  } else if (pdf && previewSrc) {
+    body = <iframe className="attach-preview-pdf" title={attachment.filename} src={previewSrc} />;
+  } else if (status === "loading") {
+    body = (
+      <EmptyState
+        well
+        compact
+        icon="paperclip"
+        tone="loading"
+        kicker={attachmentTypeLabel(attachment)}
+        title="Loading preview"
+        detail="Fetching this file from Gmail…"
+      />
+    );
+  } else if (!previewSrc) {
+    body = (
+      <EmptyState
+        well
+        compact
+        icon="paperclip"
+        tone={missingTone}
+        kicker={attachmentTypeLabel(attachment)}
+        title={missingLabel}
+        detail={meta || "This file isn’t stored on this Mac yet."}
+      />
+    );
+  } else {
+    body = (
+      <EmptyState
+        well
+        compact
+        icon="paperclip"
+        kicker={attachmentTypeLabel(attachment)}
+        title="No inline preview"
+        detail={meta || typeLabel(attachment, previewSrc)}
+      />
+    );
+  }
 
   return createPortal(
     <div className="attach-preview-overlay" role="presentation" onClick={onClose}>
@@ -417,28 +465,19 @@ function AttachmentPreview({
         onClick={(e) => e.stopPropagation()}
       >
         <header className="attach-preview-header">
-          <strong id="attach-preview-title" title={attachment.filename}>
-            {attachment.filename}
-          </strong>
+          <div className="attach-preview-heading">
+            <span className="attach-preview-kicker">Attachment</span>
+            <strong id="attach-preview-title" title={attachment.filename}>
+              {attachment.filename}
+            </strong>
+            {meta ? <span className="attach-preview-meta">{meta}</span> : null}
+          </div>
           <button className="ghost-chip" type="button" onClick={onClose}>
             Close
+            <kbd className="shortcut-keycap">Esc</kbd>
           </button>
         </header>
-        <div className="attach-preview-body">
-          {image && previewSrc ? (
-            <img className="attach-preview-img" src={previewSrc} alt={attachment.filename} />
-          ) : pdf && previewSrc ? (
-            <iframe className="attach-preview-pdf" title={attachment.filename} src={previewSrc} />
-          ) : (
-            <div className="attach-preview-placeholder">
-              <Icon name="paperclip" size={28} />
-              <strong title={attachment.filename}>{attachment.filename}</strong>
-              <span>{typeLabel(attachment, previewSrc)}</span>
-              {attachment.byteCount > 0 ? <em>{bytes(attachment.byteCount)}</em> : null}
-              {!previewSrc ? <em>{missingLabel}</em> : null}
-            </div>
-          )}
-        </div>
+        <div className="attach-preview-body">{body}</div>
         <div className="attach-preview-actions">
           <button
             className="ghost-chip"

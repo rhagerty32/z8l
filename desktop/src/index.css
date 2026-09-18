@@ -5342,13 +5342,16 @@ mark.thread-find.is-current {
 .person-popover {
   position: fixed;
   z-index: 90;
-  width: min(276px, calc(100vw - 24px));
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, var(--accent) 10%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(280px, calc(100vw - 24px));
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   background: var(--bg-elev);
   box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.18),
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
     0 14px 36px rgba(0, 0, 0, 0.42);
   color: var(--text);
 }
@@ -5357,47 +5360,67 @@ mark.thread-find.is-current {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-bottom: 9px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  padding: 2px 4px 4px;
+}
+
+.person-popover-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
 }
 
 .person-popover-head strong {
   display: block;
+  margin-top: 1px;
   font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.02em;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .person-popover-head .person-popover-meta {
   min-width: 0;
 }
 
-.person-popover-head .person-popover-meta span {
+.person-popover-head .person-popover-meta > span:not(.person-popover-kicker) {
   display: block;
-  margin-top: 2px;
+  margin-top: 1px;
   font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0.01em;
   color: var(--text-3);
 }
 
+.person-popover-well {
+  min-width: 0;
+}
+
+.person-popover-well .inspector-kicker {
+  padding-bottom: 5px;
+}
+
 .person-popover-rows {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .person-popover-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   color: var(--text-2);
   text-decoration: none;
   font-size: var(--type-caption);
-  line-height: 1.4;
-  padding: 5px 6px;
-  border-radius: 6px;
+  line-height: 1.35;
+  padding: 4px 6px;
+  border-radius: 7px;
 }
 .person-popover-row:hover {
   background: var(--hover);
@@ -5409,38 +5432,30 @@ a.person-popover-row:hover span {
 
 .person-popover-row svg {
   flex: none;
-  margin-top: 2px;
   color: var(--text-3);
 }
 
-.person-popover-empty {
-  margin: 0;
-  padding: 6px 6px 2px;
-  font-size: var(--type-kicker);
-  line-height: 1.45;
-  color: var(--text-3);
+.person-popover-well .empty-state {
+  align-self: stretch;
+  width: 100%;
+  max-width: none;
+  padding: 2px 6px 6px;
 }
 
-.person-popover-files {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+.person-popover-well .empty-state-title {
+  font-size: var(--type-caption);
+}
+
+.person-popover-well .empty-state-detail {
+  max-width: none;
+}
+
+.person-popover-file-list {
   min-width: 0;
 }
 
-.person-popover-files .attach-card {
+.person-popover-file-list .attach-card {
   max-width: 100%;
-}
-
-.person-popover-files > strong {
-  font-size: 11px;
-  font-weight: 560;
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .bubble-name {
@@ -6280,21 +6295,7 @@ a.person-popover-row:hover span {
 }
 
 .person-popover-actions {
-  padding: 6px 0 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
-  margin-top: 8px;
-}
-.person-popover-actions button {
-  width: 100%;
-  justify-content: flex-start;
-  font-size: var(--type-caption);
-  font-weight: 520;
-  padding: 6px 7px;
-  border-radius: 6px;
-}
-.person-popover-actions button:hover {
-  background: var(--hover);
-  color: var(--text);
+  padding: 4px 4px 2px;
 }
 
 .composer-editor .composer-type-default {
@@ -9222,22 +9223,27 @@ a.person-popover-row:hover span {
 .attach-preview-overlay {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 110;
   display: grid;
   place-items: center;
-  padding: 24px;
-  background: rgba(0, 0, 0, 0.55);
+  padding: 28px 20px;
+  background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
+  backdrop-filter: blur(10px);
+  -webkit-app-region: no-drag;
 }
 
 .attach-preview-card {
   display: flex;
   flex-direction: column;
-  width: min(720px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  width: min(640px, calc(100vw - 40px));
+  max-height: calc(100vh - 56px);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 16px;
   background: var(--bg-elev);
-  box-shadow: var(--shadow);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 18px 50px rgb(0 0 0 / 0.28),
+    0 40px 90px rgb(0 0 0 / 0.18);
   overflow: hidden;
 }
 
@@ -9245,17 +9251,88 @@ a.person-popover-row:hover span {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
 }
 
-.attach-preview-header strong {
+.attach-preview-heading {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.attach-preview-kicker {
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.attach-preview-heading strong,
+.attach-preview-header > strong {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.attach-preview-header > strong {
+  flex: 1;
+}
+
+.attach-preview-meta {
+  font-size: 11px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.attach-preview-header .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-2);
+}
+
+.attach-preview-header .ghost-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.attach-preview-header .shortcut-keycap {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 8%);
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 560;
 }
 
 .attach-preview-body {
@@ -9264,14 +9341,33 @@ a.person-popover-row:hover span {
   min-height: 180px;
   max-height: min(70vh, 560px);
   overflow: auto;
-  background: var(--bg);
+  padding: 18px 16px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 40%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 38%, var(--bg)) 100%
+    );
+}
+
+.attach-preview-body .empty-state {
+  width: min(280px, 100%);
+  max-width: 280px;
+}
+
+.attach-preview-body .empty-state.is-compact {
+  padding: 14px 14px 12px;
 }
 
 .attach-preview-img {
   display: block;
   max-width: 100%;
-  max-height: min(70vh, 560px);
+  max-height: min(70vh, 520px);
   object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 
 .attach-preview-pdf {
@@ -9286,13 +9382,15 @@ a.person-popover-row:hover span {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 32px 16px;
+  padding: 28px 16px;
   color: var(--text-2);
   text-align: center;
 }
 
 .attach-preview-placeholder strong {
-  font-size: 14px;
+  font-size: var(--type-title);
+  font-weight: 620;
+  letter-spacing: -0.025em;
   color: var(--text);
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -9301,7 +9399,7 @@ a.person-popover-row:hover span {
 
 .attach-preview-placeholder span,
 .attach-preview-placeholder em {
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-style: normal;
   color: var(--text-3);
 }
@@ -9309,9 +9407,35 @@ a.person-popover-row:hover span {
 .attach-preview-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
+  gap: 6px;
+  padding: 8px 10px 9px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+}
+
+.attach-preview-actions .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-2);
+}
+
+.attach-preview-actions .ghost-chip:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .html-preview-card {
@@ -9330,6 +9454,7 @@ a.person-popover-row:hover span {
   max-height: none;
   place-items: unset;
   overflow: hidden;
+  padding: 0;
   background: #fff;
   -webkit-mask-image: none;
   mask-image: none;

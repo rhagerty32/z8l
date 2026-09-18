@@ -425,7 +425,6 @@ function AttachmentPreview({
         compact
         icon="paperclip"
         tone="loading"
-        kicker={attachmentTypeLabel(attachment)}
         title="Loading preview"
         detail="Fetching this file from Gmail…"
       />
@@ -437,9 +436,12 @@ function AttachmentPreview({
         compact
         icon="paperclip"
         tone={missingTone}
-        kicker={attachmentTypeLabel(attachment)}
         title={missingLabel}
-        detail={meta || "This file isn’t stored on this Mac yet."}
+        detail={
+          isGmailRemoteAttachment(attachment)
+            ? "Check the connection and try again."
+            : "This file isn’t stored on this Mac yet."
+        }
       />
     );
   } else {

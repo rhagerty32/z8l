@@ -121,12 +121,7 @@ export function PersonProfilePopover({
           )}
         </div>
         {!hasSignatureDetails(person) ? (
-          <EmptyState
-            compact
-            align="start"
-            title="No extra contact details"
-            detail="Title, phone, and company appear here when we find them."
-          />
+          <EmptyState compact align="start" title="No extra contact details" />
         ) : null}
         {!isSelf ? (
           <div className="inspector-actions person-popover-actions">

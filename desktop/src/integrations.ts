@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isUiPreviewEnv } from "./uiPreview";
 
 const STORAGE_KEY = "z8l.integrations";
 
@@ -102,6 +103,18 @@ const DEFAULTS: Integrations = {
   },
 };
 
+/** UI preview: header button + modal without walking Settings. */
+const PREVIEW_GROK: GrokBotConfig = {
+  enabled: true,
+  postUrl: "https://preview.z8l.app/grok-bot",
+  header: "X-Api-Key",
+  key: "preview",
+};
+
+function isBlankGrok(config: GrokBotConfig): boolean {
+  return !config.enabled && !config.postUrl.trim() && !config.key.trim();
+}
+
 const listeners = new Set<() => void>();
 let integrations: Integrations = load();
 
@@ -113,7 +126,7 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function load(): Integrations {
+function readStored(): Integrations {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULTS;
@@ -130,6 +143,14 @@ function load(): Integrations {
   } catch {
     return DEFAULTS;
   }
+}
+
+function load(): Integrations {
+  const stored = readStored();
+  if (isUiPreviewEnv() && isBlankGrok(stored.grokBot)) {
+    return { grokBot: { ...PREVIEW_GROK } };
+  }
+  return stored;
 }
 
 function persist(next: Integrations) {

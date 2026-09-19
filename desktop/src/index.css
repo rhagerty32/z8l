@@ -3184,6 +3184,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .send-later-add:focus-visible,
 .send-later-preset-remove:focus-visible,
 .send-later-wake:focus-visible,
+.grok-bot-chip:focus-visible,
+.grok-bot-field textarea:focus-visible,
+.grok-bot-actions .ghost-chip:focus-visible,
+.grok-bot-actions .primary-chip:focus-visible,
 .settings-modal-close:focus-visible,
 .settings-nav-row:focus-visible,
 .settings-save:focus-visible,
@@ -6385,7 +6389,9 @@ a.person-popover-row:hover span {
 .composer-hint .shortcut-keycap,
 .composer-footer .shortcut-keycap,
 .compose-cancel .shortcut-keycap,
-.send-later-actions .shortcut-keycap {
+.send-later-actions .shortcut-keycap,
+.grok-bot-actions .shortcut-keycap,
+.grok-bot-hint .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -10149,18 +10155,21 @@ a.person-popover-row:hover span {
 .grok-bot-modal {
   position: absolute;
   z-index: 1;
-  width: min(440px, calc(100vw - 24px));
+  width: min(400px, calc(100vw - 24px));
   max-height: min(640px, calc(100vh - 24px));
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 16px 16px 14px;
+  gap: 8px;
+  padding: 8px;
   border-radius: 12px;
   background: var(--bg-elev);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 14px 36px rgb(0 0 0 / 0.42);
   visibility: hidden;
+  color: var(--text);
   -webkit-app-region: no-drag;
 }
 
@@ -10170,121 +10179,230 @@ a.person-popover-row:hover span {
 
 .grok-bot-head {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px 4px;
 }
 
 .grok-bot-head img {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   flex: none;
 }
 
+.grok-bot-head-copy {
+  min-width: 0;
+}
+
+.grok-bot-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
 .grok-bot-head h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 620;
+  margin: 1px 0 0;
+  font-size: var(--type-title);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--text);
 }
 
 .grok-bot-head p {
-  margin: 2px 0 0;
-  font-size: 12px;
+  margin: 1px 0 0;
+  font-size: var(--type-kicker);
+  font-weight: 520;
+  letter-spacing: 0.01em;
   color: var(--text-3);
 }
 
-.grok-bot-warn {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-2);
-  line-height: 1.45;
-}
-
-.grok-bot-prompt {
+.grok-bot-well {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-2);
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 
-.grok-bot-prompt textarea {
-  min-height: 88px;
+.grok-bot-well > .grok-bot-kicker {
+  padding: 0 1px;
+}
+
+.grok-bot-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.grok-bot-field textarea {
+  min-height: 72px;
   resize: vertical;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
   font: inherit;
-  font-size: 13px;
-  padding: 8px 10px;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: var(--type-caption);
   outline: none;
 }
 
-.grok-bot-prompt textarea:focus {
-  border-color: rgba(255, 255, 255, 0.18);
+.grok-bot-field textarea:hover {
+  border-color: color-mix(in srgb, var(--border) 60%, var(--text) 10%);
+}
+
+.grok-bot-field textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.grok-bot-hint {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.grok-bot-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .grok-bot-examples {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.grok-bot-examples > span {
-  font-size: 11px;
-  color: var(--text-3);
-}
-
-.grok-bot-examples > div {
-  display: flex;
-  flex-wrap: wrap;
   gap: 6px;
 }
 
+.grok-bot-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
 .grok-bot-chip {
-  border: 1px solid var(--border);
-  background: var(--bg);
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
-  border-radius: 999px;
-  padding: 5px 10px;
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
 }
 
 .grok-bot-chip:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.grok-bot-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .grok-bot-chip:disabled {
   opacity: 0.45;
 }
 
-.grok-bot-note {
+.grok-bot-callout {
   margin: 0;
-  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  font-size: var(--type-caption);
+  line-height: 1.4;
   color: var(--text-2);
 }
 
-.grok-bot-note.is-error {
-  color: var(--danger);
+.grok-bot-callout.is-error {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 62%, var(--text));
+}
+
+.grok-bot-callout.is-ok {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
 }
 
 .grok-bot-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.grok-bot-send {
-  background: var(--text);
-  color: var(--bg);
+.grok-bot-actions button {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  flex: none;
+  min-width: 72px;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
 }
 
-.grok-bot-send:hover:not(:disabled) {
-  background: var(--text);
-  color: var(--bg);
-  opacity: 0.9;
+.grok-bot-actions .ghost-chip {
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+}
+
+.grok-bot-actions .ghost-chip:hover {
+  background: var(--hover);
+}
+
+.grok-bot-actions .primary-chip {
+  min-width: 88px;
+  gap: 6px;
+}
+
+.grok-bot-actions .primary-chip:not(:disabled) .shortcut-keycap {
+  border-color: rgb(255 255 255 / 0.22);
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
 }
 
 .slack-header-btn img {

@@ -76,6 +76,7 @@ import {
   formatShortcutLabel,
   useShortcutBindings,
 } from "../shortcuts";
+import { ShortcutKeys } from "./ShortcutHint";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { SendLaterMenu } from "./SendLaterMenu";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
@@ -1313,24 +1314,45 @@ export function Composer({
           />
           </div>
           {showsSend ? (
-          <div className="send-controls">
-            <button
-              className="send send-primary"
-              type="submit"
-              disabled={isEmptyHtml(value)}
-              aria-label={`Send (${sendShortcut})`}
-              title={`Send (${sendShortcut})`}
-            >
-              <Send size={14} strokeWidth={1.9} aria-hidden />
-              <span>Send</span>
-            </button>
-            {onScheduleLater ? (
-              <SendLaterMenu
+          <div className="composer-footer">
+            <div className="composer-hint">
+              <span>
+                Send
+                <ShortcutKeys binding={bindings.send} />
+              </span>
+              {onScheduleLater ? (
+                <span>
+                  Later
+                  <ShortcutKeys binding={bindings.scheduleSend} />
+                </span>
+              ) : null}
+              {onPendingAttachmentsChange ? (
+                <span>
+                  Attach
+                  <ShortcutKeys binding={bindings.attachFile} />
+                </span>
+              ) : null}
+            </div>
+            <div className="send-controls">
+              <button
+                className="send send-primary"
+                type="submit"
                 disabled={isEmptyHtml(value)}
-                unavailable={scheduleHelp}
-                onSchedule={onScheduleLater}
-              />
-            ) : null}
+                aria-label={`Send (${sendShortcut})`}
+                title={`Send (${sendShortcut})`}
+              >
+                <Send size={14} strokeWidth={1.9} aria-hidden />
+                <span>Send</span>
+                <ShortcutKeys binding={bindings.send} />
+              </button>
+              {onScheduleLater ? (
+                <SendLaterMenu
+                  disabled={isEmptyHtml(value)}
+                  unavailable={scheduleHelp}
+                  onSchedule={onScheduleLater}
+                />
+              ) : null}
+            </div>
           </div>
           ) : null}
         </form>

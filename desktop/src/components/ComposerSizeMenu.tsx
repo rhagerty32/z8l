@@ -125,6 +125,7 @@ export function ComposerSizeMenu({
                 visibility: position.placed ? "visible" : "hidden",
               }}
             >
+              <div className="composer-size-kicker">Text size</div>
               {HEADING_OPTIONS.map((option) => {
                 const active = value === option.id;
                 return (

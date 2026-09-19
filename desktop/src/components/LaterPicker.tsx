@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../icons";
+import type { ShortcutBinding } from "../shortcuts";
+import { ShortcutKeys } from "./ShortcutHint";
 import {
   addSchedulePreset,
   listCustomSchedulePresets,
@@ -77,6 +79,7 @@ export const LaterPicker = forwardRef<
     heading: string;
     confirmLabel: string;
     confirmTitle?: string;
+    confirmShortcut?: ShortcutBinding;
     aroundLabel: string;
     currentNote?: string | null;
     extra?: ReactNode;
@@ -90,6 +93,7 @@ export const LaterPicker = forwardRef<
     heading,
     confirmLabel,
     confirmTitle,
+    confirmShortcut,
     aroundLabel,
     currentNote,
     extra,
@@ -334,6 +338,7 @@ export const LaterPicker = forwardRef<
           onClick={submitCustom}
         >
           {confirmLabel}
+          {confirmShortcut ? <ShortcutKeys binding={confirmShortcut} /> : null}
         </button>
       </div>
     </>

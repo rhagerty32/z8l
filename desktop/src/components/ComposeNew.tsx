@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { editorPlainText } from "../editorSettings";
+import { getBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
+import { ShortcutKeys } from "./ShortcutHint";
 
 export function ComposeNew({ state }: { state: AppState }) {
   const [expanded, setExpanded] = useState(true);
@@ -28,13 +30,15 @@ export function ComposeNew({ state }: { state: AppState }) {
     <section className="thread-pane compose-new">
       <header className="thread-header compose-new-header">
         <div className="thread-heading">
+          <span className="thread-kicker">Compose</span>
           <h2>New message</h2>
           <div className="thread-people">
             <span>Local preview · stays on this device</span>
           </div>
         </div>
-        <button className="compose-cancel" type="button" onClick={() => actions().cancelCompose()}>
+        <button className="ghost-chip compose-cancel" type="button" onClick={() => actions().cancelCompose()}>
           Cancel
+          <ShortcutKeys binding={getBinding("cancel")} />
         </button>
       </header>
       <div className="compose-sheet">

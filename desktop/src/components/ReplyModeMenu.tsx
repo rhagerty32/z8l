@@ -95,12 +95,13 @@ export function ReplyModeMenu({
         ? createPortal(
             <div
               ref={menuRef}
-              className="menu menu-compact"
+              className="menu menu-compact reply-mode-menu"
               data-z8l-menu=""
               role="menu"
               aria-label="Choose Reply or Reply All"
               style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
             >
+              <div className="reply-mode-kicker">Addressing</div>
               {OPTIONS.map((option) => {
                 const Icon = option.icon;
                 return (

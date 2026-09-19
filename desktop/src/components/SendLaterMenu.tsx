@@ -133,6 +133,7 @@ export function SendLaterMenu({
                 heading="Send later"
                 confirmLabel="Schedule"
                 confirmTitle={`Schedule (${shortcut})`}
+                confirmShortcut={getBinding("scheduleSend")}
                 aroundLabel="Sends around"
                 unavailable={unavailable}
                 disabled={disabled}

@@ -539,6 +539,7 @@ export function RecipientEditor({
         </div>
         {showPicker ? (
           <div className="recipient-typeahead" role="listbox">
+            <div className="recipient-typeahead-kicker">People</div>
             {matches.map((person, index) => (
               <button
                 key={person.email}

@@ -35,6 +35,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const vacant = emptyView(state, prefs.inboxSortMode);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renamingID, setRenamingID] = useState<string | null>(null);
+  const [customSnooze, setCustomSnooze] = useState<{ id: string; anchor: DOMRect } | null>(null);
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
   const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
@@ -133,10 +134,31 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                 conversation={conversation}
                 onClose={() => setMenu(null)}
                 onRename={() => setRenamingID(menu.id)}
+                onCustomRemind={() =>
+                  setCustomSnooze({
+                    id: conversation.id,
+                    anchor: new DOMRect(menu.x, menu.y, 1, 1),
+                  })
+                }
               />
             </ContextMenu>
           );
         })()
+      ) : null}
+      {customSnooze ? (
+        <SnoozePopover
+          conversationID={customSnooze.id}
+          anchor={customSnooze.anchor}
+          onPick={(until) => {
+            actions().snooze(customSnooze.id, until);
+            setCustomSnooze(null);
+          }}
+          onWake={() => {
+            actions().unsnooze(customSnooze.id);
+            setCustomSnooze(null);
+          }}
+          onClose={() => setCustomSnooze(null)}
+        />
       ) : null}
     </section>
   );

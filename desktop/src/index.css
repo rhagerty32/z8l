@@ -3181,6 +3181,9 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .reply-mode-trigger:focus-visible,
 .send-later-field input:focus-visible,
 .send-later-field select:focus-visible,
+.send-later-add:focus-visible,
+.send-later-preset-remove:focus-visible,
+.send-later-wake:focus-visible,
 .settings-modal-close:focus-visible,
 .settings-nav-row:focus-visible,
 .settings-save:focus-visible,
@@ -7261,6 +7264,13 @@ a.person-popover-row:hover span {
     0 14px 36px rgb(0 0 0 / 0.42);
 }
 
+.send-later-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
 .send-later-heading {
   display: inline-flex;
   align-items: center;
@@ -7287,12 +7297,17 @@ a.person-popover-row:hover span {
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.send-later-kicker {
+.send-later-kicker,
+.menu-kicker {
   font-size: 10px;
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.menu-kicker {
+  padding: 2px 8px 5px;
 }
 
 .send-later-note,
@@ -7310,6 +7325,25 @@ a.person-popover-row:hover span {
 .send-later-empty {
   text-align: center;
   color: var(--text-3);
+}
+
+.send-later-picker .empty-state {
+  align-self: stretch;
+  width: 100%;
+  max-width: none;
+  padding: 8px 8px 7px;
+}
+
+.send-later-picker .empty-state-title {
+  font-size: var(--type-caption);
+}
+
+.send-later-picker .empty-state-detail {
+  max-width: none;
+}
+
+.send-later-custom-form .empty-state {
+  padding: 4px 2px 0;
 }
 
 .send-later-wake {
@@ -7330,14 +7364,20 @@ a.person-popover-row:hover span {
   background: color-mix(in srgb, var(--accent-soft) 78%, var(--hover));
 }
 
+.send-later-wake:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .send-later-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: var(--type-kicker);
-  font-weight: 550;
-  letter-spacing: 0.02em;
-  color: var(--text-3);
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
 }
 
 .send-later-field input,
@@ -7345,11 +7385,13 @@ a.person-popover-row:hover span {
   font: inherit;
   font-weight: 450;
   letter-spacing: -0.01em;
+  text-transform: none;
   color: var(--text-1);
   background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  padding: 7px 8px;
+  padding: 6px 8px;
+  min-height: 28px;
   font-size: var(--type-caption);
   color-scheme: inherit;
 }
@@ -7362,42 +7404,47 @@ a.person-popover-row:hover span {
 .send-later-presets {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .send-later-preset-row {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 
 .send-later-menu .send-later-preset {
   width: auto;
   flex: 1;
   min-width: 0;
-  border-radius: 7px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: var(--type-caption);
 }
 
 .send-later-preset-when {
   margin-left: auto;
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: var(--type-kicker);
+  color: color-mix(in srgb, var(--text-3) 72%, transparent);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
 }
 
 .send-later-menu .send-later-preset-remove {
-  width: 28px;
+  width: 26px;
   flex: none;
   justify-content: center;
-  padding: 6px 0;
+  padding: 4px 0;
   color: var(--text-3);
 }
 
 .send-later-menu .send-later-add {
   width: 100%;
+  min-height: 26px;
   justify-content: flex-start;
   gap: 7px;
+  padding: 3px 8px;
   color: var(--text-2);
   font-size: var(--type-caption);
   font-weight: 520;
@@ -7407,14 +7454,25 @@ a.person-popover-row:hover span {
   color: var(--text-3);
 }
 
+.send-later-well,
 .send-later-add-form {
   display: flex;
   flex-direction: column;
   gap: 7px;
   padding: 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--hover) 45%, var(--bg-elev));
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.send-later-well > .send-later-kicker {
+  padding: 0 1px;
 }
 
 .send-later-add-split {
@@ -7425,9 +7483,10 @@ a.person-popover-row:hover span {
 
 .send-later-hint {
   margin: 0;
-  font-size: var(--type-kicker);
+  font-size: 10px;
   line-height: 1.4;
-  color: var(--text-3);
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
 }
 
 .send-later-error {
@@ -7443,6 +7502,7 @@ a.person-popover-row:hover span {
   margin-top: 2px;
 }
 
+.send-later-picker > .send-later-actions,
 .send-later-menu > .send-later-actions {
   margin-top: 2px;
   padding-top: 8px;
@@ -7457,6 +7517,16 @@ a.person-popover-row:hover span {
   min-width: 72px;
   justify-content: center;
   text-align: center;
+  gap: 6px;
+}
+
+.send-later-actions .ghost-chip {
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+}
+
+.send-later-actions .ghost-chip:hover {
+  background: var(--hover);
 }
 
 .send-later-actions .primary-chip {

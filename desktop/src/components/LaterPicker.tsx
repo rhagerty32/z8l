@@ -1,10 +1,12 @@
 import { Clock, Plus } from "lucide-react";
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
   useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { Icon } from "../icons";
@@ -23,6 +25,7 @@ import {
   type SchedulePreset,
 } from "../schedulePresets";
 import { formatSnoozeWhen, toDatetimeLocalValue } from "../snooze";
+import { EmptyState } from "./EmptyState";
 
 function defaultLocalDatetime(): string {
   const date = new Date();
@@ -68,6 +71,21 @@ const emptyDraft = {
   unit: "hours" as RelativeUnit,
 };
 
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+
+function isFormField(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(target.closest("input, select, textarea, [contenteditable='true']"));
+}
+
+function laterItems(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-later-item]")).filter(
+    (el) => !el.hasAttribute("disabled") && el.offsetParent !== null,
+  );
+}
+
 export type LaterPickerHandle = {
   submitCustom: () => void;
   handleEscape: () => boolean;
@@ -104,6 +122,8 @@ export const LaterPicker = forwardRef<
   },
   ref,
 ) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const addFormRef = useRef<HTMLFormElement>(null);
   const [when, setWhen] = useState(defaultLocalDatetime);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -153,6 +173,19 @@ export const LaterPicker = forwardRef<
     },
   }));
 
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const first = laterItems(root)[0];
+    first?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!adding) return;
+    const field = addFormRef.current?.querySelector<HTMLElement>("select, input");
+    field?.focus();
+  }, [adding]);
+
   const pickPreset = (preset: SchedulePreset) => {
     confirmIso(resolveSchedulePreset(preset).toISOString());
   };
@@ -170,8 +203,32 @@ export const LaterPicker = forwardRef<
     setAdding(false);
   };
 
+  const moveLaterFocus = (direction: 1 | -1) => {
+    const items = laterItems(rootRef.current);
+    if (!items.length) return;
+    const active = document.activeElement;
+    const current = active instanceof HTMLElement ? items.indexOf(active) : -1;
+    const next =
+      current < 0
+        ? direction > 0
+          ? items[0]
+          : items[items.length - 1]
+        : items[(current + direction + items.length) % items.length];
+    next?.focus();
+  };
+
+  const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (isFormField(event.target)) return;
+      event.preventDefault();
+      moveLaterFocus(event.key === "ArrowDown" ? 1 : -1);
+    }
+  };
+
+  const confirmKeys = confirmShortcut ?? ENTER_BINDING;
+
   return (
-    <>
+    <div ref={rootRef} className="send-later-picker" onKeyDown={onPickerKeyDown}>
       <div className="send-later-heading">
         <Clock size={13} strokeWidth={1.75} aria-hidden />
         <span>{heading}</span>
@@ -181,9 +238,15 @@ export const LaterPicker = forwardRef<
       <div className="send-later-section">
         <div className="send-later-kicker">Presets</div>
         {presets.length === 0 ? (
-          <p className="send-later-empty">No presets yet. Add one for the times you use most.</p>
+          <EmptyState
+            compact
+            well
+            icon="snooze"
+            title="No presets yet"
+            detail="Add one for the times you use most."
+          />
         ) : (
-          <div className="send-later-presets">
+          <div className="send-later-presets" role="listbox" aria-label="Schedule presets">
             {presets.map((preset) => {
               const whenDate = resolveSchedulePreset(preset);
               const custom = customPresets.some((item) => item.id === preset.id);
@@ -192,6 +255,8 @@ export const LaterPicker = forwardRef<
                   <button
                     type="button"
                     className="send-later-preset"
+                    role="option"
+                    data-later-item=""
                     disabled={disabled || Boolean(unavailable)}
                     onClick={() => pickPreset(preset)}
                   >
@@ -213,122 +278,129 @@ export const LaterPicker = forwardRef<
             })}
           </div>
         )}
-      {adding ? (
-        <form
-          className="send-later-add-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            savePreset();
-          }}
-        >
-          <label className="send-later-field">
-            <span>Kind</span>
-            <select
-              value={draft.kind}
-              onChange={(event) =>
-                setDraft((prev) => ({ ...prev, kind: event.target.value as CustomSchedulePreset["kind"] }))
-              }
-            >
-              <option value="timeOfDay">Time of day</option>
-              <option value="inDays">In a number of days</option>
-              <option value="relative">From now</option>
-            </select>
-          </label>
-          {draft.kind === "relative" ? (
-            <div className="send-later-add-split">
+        {adding ? (
+          <form
+            ref={addFormRef}
+            className="send-later-well send-later-add-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              savePreset();
+            }}
+          >
+            <div className="send-later-kicker">New preset</div>
+            <label className="send-later-field">
+              <span>Kind</span>
+              <select
+                value={draft.kind}
+                onChange={(event) =>
+                  setDraft((prev) => ({ ...prev, kind: event.target.value as CustomSchedulePreset["kind"] }))
+                }
+              >
+                <option value="timeOfDay">Time of day</option>
+                <option value="inDays">In a number of days</option>
+                <option value="relative">From now</option>
+              </select>
+            </label>
+            {draft.kind === "relative" ? (
+              <div className="send-later-add-split">
+                <label className="send-later-field">
+                  <span>Amount</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={draft.amount}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, amount: Number(event.target.value) || 1 }))}
+                  />
+                </label>
+                <label className="send-later-field">
+                  <span>Unit</span>
+                  <select
+                    value={draft.unit}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, unit: event.target.value as RelativeUnit }))}
+                  >
+                    <option value="minutes">Minutes</option>
+                    <option value="hours">Hours</option>
+                    <option value="days">Days</option>
+                  </select>
+                </label>
+              </div>
+            ) : null}
+            {draft.kind === "inDays" ? (
               <label className="send-later-field">
-                <span>Amount</span>
+                <span>Days from now</span>
                 <input
                   type="number"
                   min={1}
-                  value={draft.amount}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, amount: Number(event.target.value) || 1 }))}
+                  value={draft.days}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, days: Number(event.target.value) || 1 }))}
                 />
               </label>
+            ) : null}
+            {draft.kind !== "relative" ? (
               <label className="send-later-field">
-                <span>Unit</span>
-                <select
-                  value={draft.unit}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, unit: event.target.value as RelativeUnit }))}
-                >
-                  <option value="minutes">Minutes</option>
-                  <option value="hours">Hours</option>
-                  <option value="days">Days</option>
-                </select>
+                <span>Time</span>
+                <input
+                  type="time"
+                  value={timeInputValue(draft.hour, draft.minute)}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, ...parseTimeInput(event.target.value) }))}
+                />
               </label>
+            ) : null}
+            <label className="send-later-field">
+              <span>Name</span>
+              <input
+                type="text"
+                value={draft.label}
+                placeholder={suggestedPresetLabel(draft)}
+                onChange={(event) => setDraft((prev) => ({ ...prev, label: event.target.value }))}
+              />
+            </label>
+            <div className="send-later-actions">
+              <button type="button" className="ghost-chip" onClick={() => setAdding(false)}>
+                Cancel
+                <ShortcutKeys binding={ESCAPE_BINDING} />
+              </button>
+              <button type="submit" className="primary-chip">
+                Save preset
+                <ShortcutKeys binding={ENTER_BINDING} />
+              </button>
             </div>
-          ) : null}
-          {draft.kind === "inDays" ? (
-            <label className="send-later-field">
-              <span>Days from now</span>
-              <input
-                type="number"
-                min={1}
-                value={draft.days}
-                onChange={(event) => setDraft((prev) => ({ ...prev, days: Number(event.target.value) || 1 }))}
-              />
-            </label>
-          ) : null}
-          {draft.kind !== "relative" ? (
-            <label className="send-later-field">
-              <span>Time</span>
-              <input
-                type="time"
-                value={timeInputValue(draft.hour, draft.minute)}
-                onChange={(event) => setDraft((prev) => ({ ...prev, ...parseTimeInput(event.target.value) }))}
-              />
-            </label>
-          ) : null}
-          <label className="send-later-field">
-            <span>Name</span>
-            <input
-              type="text"
-              value={draft.label}
-              placeholder={suggestedPresetLabel(draft)}
-              onChange={(event) => setDraft((prev) => ({ ...prev, label: event.target.value }))}
-            />
-          </label>
-          <div className="send-later-actions">
-            <button type="button" className="ghost-chip" onClick={() => setAdding(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="primary-chip">
-              Save preset
-            </button>
-          </div>
-        </form>
-      ) : (
-        <button type="button" className="send-later-add" onClick={() => setAdding(true)}>
-          <Plus size={12} strokeWidth={2} aria-hidden />
-          Add preset
-        </button>
-      )}
+          </form>
+        ) : (
+          <button type="button" className="send-later-add" data-later-item="" onClick={() => setAdding(true)}>
+            <Plus size={12} strokeWidth={2} aria-hidden />
+            Add preset
+          </button>
+        )}
       </div>
       <div className="send-later-section">
         <div className="send-later-kicker">Custom time</div>
-      <label className="send-later-field">
-        <span>Date and time</span>
-        <input
-          type="datetime-local"
-          value={when}
-          min={defaultLocalDatetime()}
-          onChange={(event) => {
-            setWhen(event.target.value);
-            setError(null);
-          }}
-        />
-      </label>
-      {unavailable ? <p className="send-later-hint">{unavailable}</p> : null}
-      {when && !unavailable ? (
-        <p className="send-later-hint">
-          {aroundLabel} {formatScheduledLocal(localInputToIso(when) ?? when)}
-        </p>
-      ) : null}
-      {error ? <p className="send-later-error">{error}</p> : null}
+        <div className="send-later-well send-later-custom-form">
+          <label className="send-later-field">
+            <span>Date and time</span>
+            <input
+              type="datetime-local"
+              value={when}
+              min={defaultLocalDatetime()}
+              onChange={(event) => {
+                setWhen(event.target.value);
+                setError(null);
+              }}
+            />
+          </label>
+          {unavailable ? <p className="send-later-hint">{unavailable}</p> : null}
+          {when && !unavailable ? (
+            <p className="send-later-hint">
+              {aroundLabel} {formatScheduledLocal(localInputToIso(when) ?? when)}
+            </p>
+          ) : null}
+          {error ? <EmptyState compact tone="error" icon="close" title={error} /> : null}
+        </div>
       </div>
       <div className="send-later-actions">
         <button type="button" className="ghost-chip" onClick={onCancel}>
           Cancel
+          <ShortcutKeys binding={ESCAPE_BINDING} />
         </button>
         <button
           type="button"
@@ -338,9 +410,9 @@ export const LaterPicker = forwardRef<
           onClick={submitCustom}
         >
           {confirmLabel}
-          {confirmShortcut ? <ShortcutKeys binding={confirmShortcut} /> : null}
+          <ShortcutKeys binding={confirmKeys} />
         </button>
       </div>
-    </>
+    </div>
   );
 });

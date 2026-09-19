@@ -53,7 +53,8 @@ export function SnoozePopover({
         onClose();
       }
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if ((e.target as HTMLElement | null)?.closest(".send-later-add-form")) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".send-later-add-form, [data-later-item], button, [role='menuitem']")) return;
         e.preventDefault();
         pickerRef.current?.submitCustom();
       }
@@ -84,9 +85,10 @@ export function SnoozePopover({
         confirmLabel="Remind"
         aroundLabel="Reminds around"
         currentNote={snoozed && until ? `Snoozed until ${formatSnoozeWhen(new Date(until))}` : null}
+        confirmShortcut={{ key: "enter" }}
         extra={
           snoozed ? (
-            <button type="button" className="send-later-wake" onClick={onWake}>
+            <button type="button" className="ghost-chip send-later-wake" data-later-item="" onClick={onWake}>
               Wake now
             </button>
           ) : null

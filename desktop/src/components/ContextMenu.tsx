@@ -286,6 +286,19 @@ export function MenuSubmenu({
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={open}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight" || event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelClose();
+            setOpen(true);
+          }
+          if (event.key === "ArrowLeft" && open) {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
       >
         {icon ? <span className="menu-icon">{icon}</span> : null}
         <span className="menu-label">{label}</span>

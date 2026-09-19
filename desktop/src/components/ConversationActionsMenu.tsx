@@ -1,4 +1,4 @@
-import { Bell, BellOff, Pencil, RotateCcw } from "lucide-react";
+import { Bell, BellOff, Clock, Pencil, RotateCcw } from "lucide-react";
 import { isThreadMuted, setThreadMuted } from "../appPrefs";
 import { Icon } from "../icons";
 import { getBinding } from "../shortcuts";
@@ -15,11 +15,13 @@ export function ConversationActionsMenu({
   conversation,
   onClose,
   onRename,
+  onCustomRemind,
 }: {
   state: AppState;
   conversation: Conversation;
   onClose: () => void;
   onRename: () => void;
+  onCustomRemind?: () => void;
 }) {
   const run = (fn: () => void) => {
     fn();
@@ -73,6 +75,7 @@ export function ConversationActionsMenu({
       </MenuItem>
       {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
         <MenuSubmenu label="Remind me later" icon={<Icon name="snooze" size={14} />}>
+          <div className="menu-kicker">Remind</div>
           {isSnoozed(conversation.id) ? (
             <MenuItem
               icon={<Icon name="snooze" size={14} />}
@@ -81,18 +84,33 @@ export function ConversationActionsMenu({
               Wake now
             </MenuItem>
           ) : null}
-          {listSchedulePresets().map((preset) => {
-            const until = resolveSchedulePreset(preset);
-            return (
+          {listSchedulePresets().length === 0 ? (
+            <MenuEmpty title="No presets yet" detail="Open Remind me later to add the times you use most." />
+          ) : (
+            listSchedulePresets().map((preset) => {
+              const until = resolveSchedulePreset(preset);
+              return (
+                <MenuItem
+                  key={preset.id}
+                  hint={formatSnoozeWhen(until)}
+                  onClick={() => run(() => actions().snooze(conversation.id, until))}
+                >
+                  {preset.label}
+                </MenuItem>
+              );
+            })
+          )}
+          {onCustomRemind ? (
+            <>
+              <MenuDivider />
               <MenuItem
-                key={preset.id}
-                hint={formatSnoozeWhen(until)}
-                onClick={() => run(() => actions().snooze(conversation.id, until))}
+                icon={<Clock size={14} strokeWidth={1.75} />}
+                onClick={() => run(() => onCustomRemind())}
               >
-                {preset.label}
+                Custom time…
               </MenuItem>
-            );
-          })}
+            </>
+          ) : null}
         </MenuSubmenu>
       ) : null}
       <MenuItem icon={<Pencil size={14} strokeWidth={1.75} />} onClick={() => run(onRename)}>

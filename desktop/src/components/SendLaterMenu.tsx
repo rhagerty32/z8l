@@ -84,7 +84,8 @@ export function SendLaterMenu({
         setOpen(false);
       }
       if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        if ((event.target as HTMLElement | null)?.closest(".send-later-add-form")) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest(".send-later-add-form, [data-later-item], button, [role='menuitem']")) return;
         event.preventDefault();
         pickerRef.current?.submitCustom();
       }

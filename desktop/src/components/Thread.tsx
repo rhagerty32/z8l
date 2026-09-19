@@ -653,6 +653,7 @@ export function Thread({
             conversation={conversation}
             onClose={() => setHeaderMenu(null)}
             onRename={() => setRenamingTitle(true)}
+            onCustomRemind={() => setSnoozeOpen(true)}
           />
         </ContextMenu>
       ) : null}

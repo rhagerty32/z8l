@@ -7553,6 +7553,9 @@ a.person-popover-row:hover span {
   flex-direction: column;
   gap: 0;
   flex: none;
+  position: relative;
+  z-index: 3;
+  overflow: visible;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
 }
 

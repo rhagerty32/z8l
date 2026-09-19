@@ -4,7 +4,7 @@ import { RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { getBinding, type ShortcutId, useShortcutBindings } from "../shortcuts";
+import { getBinding, type ShortcutBinding, type ShortcutId, useShortcutBindings } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { ShortcutKeys } from "./ShortcutHint";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
@@ -42,6 +42,11 @@ type PaletteMail = {
 type PaletteRow = { kind: "command"; item: PaletteCommand } | { kind: "mail"; item: PaletteMail };
 
 const MAIL_LIMIT = 20;
+
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 const GROUP_ORDER: PaletteGroup[] = ["suggested", "navigate", "mailbox", "labels", "view", "settings", "mail"];
 
@@ -128,9 +133,18 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
     else actions().openConversation(row.item.conversation.id);
   };
 
+  const activeRow = rows[active];
+  const activeId = activeRow ? rowDomId(activeRow) : undefined;
+
   return createPortal(
     <div className="command-palette-root" role="presentation">
-      <button className="command-palette-backdrop" type="button" aria-label="Close command bar" onClick={onClose} />
+      <button
+        className="command-palette-backdrop"
+        type="button"
+        tabIndex={-1}
+        aria-label="Close command bar"
+        onClick={onClose}
+      />
       <div
         className="command-palette"
         role="dialog"
@@ -141,6 +155,21 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
             e.preventDefault();
             e.stopPropagation();
             onClose();
+            return;
+          }
+          if (e.key === "Tab") {
+            e.preventDefault();
+            inputRef.current?.focus();
+            return;
+          }
+          if (e.key === "Home") {
+            e.preventDefault();
+            setActive(0);
+            return;
+          }
+          if (e.key === "End") {
+            e.preventDefault();
+            setActive(rows.length === 0 ? 0 : rows.length - 1);
             return;
           }
           if (e.key === "ArrowDown") {
@@ -159,86 +188,102 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
           }
         }}
       >
-        <div className="command-palette-search">
-          <Icon name="search" size={15} />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search mail and commands"
-            spellCheck={false}
-            aria-label="Search mail and commands"
-          />
-        </div>
-        <div className="command-palette-list" role="listbox">
-          {rows.length === 0 ? (
-            <div className="command-palette-empty">
-              <strong className="command-palette-empty-title">No matches</strong>
-              <span className="command-palette-empty-detail">
-                {searching
-                  ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
-                  : "No commands available right now."}
-              </span>
-            </div>
-          ) : (
-            rows.map((row, index) => {
-              const selected = index === active;
-              const group = groupOf(row);
-              const prev = index > 0 ? groupOf(rows[index - 1]) : null;
-              const section = group !== prev ? GROUP_LABEL[group] : null;
-              return (
-                <div key={row.kind === "command" ? row.item.id : row.item.id}>
-                  {section ? <div className="command-palette-section">{section}</div> : null}
-                  <button
-                    ref={selected ? activeRef : undefined}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={selected ? "command-palette-row is-active" : "command-palette-row"}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => run(index)}
-                  >
-                    <span className="command-palette-icon">
-                      {row.kind === "command" ? row.item.icon : <Icon name="mailOpen" size={14} />}
-                    </span>
-                    <span className="command-palette-copy">
-                      <strong>{row.item.title}</strong>
-                      <em>{row.item.subtitle}</em>
-                    </span>
-                    {row.kind === "command" && row.item.shortcut ? (
-                      <span className="command-palette-hint">
-                        <ShortcutKeys binding={getBinding(row.item.shortcut)} />
-                      </span>
-                    ) : null}
-                    {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
-                  </button>
+        <div className="command-palette-body">
+          <div className="command-palette-well">
+            <label className="command-palette-search">
+              <Icon name="search" size={15} />
+              <input
+                ref={inputRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search mail and commands"
+                spellCheck={false}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded
+                aria-controls="command-palette-list"
+                aria-activedescendant={activeId}
+                aria-label="Search mail and commands"
+              />
+            </label>
+            <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
+              {rows.length === 0 ? (
+                <div className="command-palette-empty" role="status">
+                  <strong className="command-palette-empty-title">No matches</strong>
+                  <span className="command-palette-empty-detail">
+                    {searching
+                      ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
+                      : "No commands available right now."}
+                  </span>
                 </div>
-              );
-            })
-          )}
+              ) : (
+                rows.map((row, index) => {
+                  const selected = index === active;
+                  const group = groupOf(row);
+                  const prev = index > 0 ? groupOf(rows[index - 1]) : null;
+                  const section = group !== prev ? GROUP_LABEL[group] : null;
+                  const id = rowDomId(row);
+                  return (
+                    <div key={id} className="command-palette-item">
+                      {section ? <div className="command-palette-section">{section}</div> : null}
+                      <button
+                        id={id}
+                        ref={selected ? activeRef : undefined}
+                        type="button"
+                        tabIndex={-1}
+                        role="option"
+                        aria-selected={selected}
+                        className={selected ? "command-palette-row is-active" : "command-palette-row"}
+                        onMouseEnter={() => setActive(index)}
+                        onClick={() => run(index)}
+                      >
+                        <span className="command-palette-icon">
+                          {row.kind === "command" ? row.item.icon : <Icon name="mailOpen" size={14} />}
+                        </span>
+                        <span className="command-palette-copy">
+                          <strong>{row.item.title}</strong>
+                          <em>{row.item.subtitle}</em>
+                        </span>
+                        {row.kind === "command" && row.item.shortcut ? (
+                          <span className="command-palette-keys">
+                            <ShortcutKeys binding={getBinding(row.item.shortcut)} />
+                          </span>
+                        ) : null}
+                        {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
         </div>
-        <div className="command-palette-footer">
+        <footer className="command-palette-footer">
           <span className="command-palette-footer-lead">{searching ? "Mail and commands" : "Type to search mail"}</span>
-          <span className="command-palette-footer-hints">
+          <p className="command-palette-footer-hints">
             <span>
-              <kbd className="shortcut-keycap">↑</kbd>
-              <kbd className="shortcut-keycap">↓</kbd>
+              <ShortcutKeys binding={UP_BINDING} />
+              <ShortcutKeys binding={DOWN_BINDING} />
               move
             </span>
             <span>
-              <kbd className="shortcut-keycap">Enter</kbd>
+              <ShortcutKeys binding={ENTER_BINDING} />
               open
             </span>
             <span>
-              <kbd className="shortcut-keycap">Esc</kbd>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
               close
             </span>
-          </span>
-        </div>
+          </p>
+        </footer>
       </div>
     </div>,
     document.body,
   );
+}
+
+function rowDomId(row: PaletteRow): string {
+  return row.kind === "command" ? `command-palette-cmd-${row.item.id}` : `command-palette-mail-${row.item.id}`;
 }
 
 function groupOf(row: PaletteRow): PaletteGroup {

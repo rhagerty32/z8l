@@ -6109,111 +6109,239 @@ a.person-popover-row:hover span {
   pointer-events: none;
 }
 
-.hubspot-assoc-hint {
-  margin: 4px 8px 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-3);
-}
-
 .composer-hubspot-popover {
-  min-width: 280px;
-  width: min(340px, calc(100vw - 24px));
-  max-height: min(420px, 70vh);
+  z-index: 100;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - 24px));
   overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   padding: 8px;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 14px 36px rgb(0 0 0 / 0.42);
+  visibility: hidden;
+  color: var(--text);
 }
 
-.composer-hubspot-option {
+.composer-hubspot-popover.is-placed {
+  visibility: visible;
+}
+
+.composer-hubspot-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: 13px;
+  gap: 10px;
+  padding: 2px 4px 4px;
+}
+
+.composer-hubspot-head img {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex: none;
+  object-fit: cover;
+}
+
+.composer-hubspot-head-copy {
+  min-width: 0;
+}
+
+.composer-hubspot-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.composer-hubspot-head h2 {
+  margin: 1px 0 0;
+  font-size: var(--type-title);
+  font-weight: 650;
+  letter-spacing: -0.03em;
   color: var(--text);
-  user-select: none;
 }
 
-.composer-hubspot-option:hover {
-  background: var(--hover);
+.composer-hubspot-well {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 
-.composer-hubspot-option input {
-  margin: 0;
+.composer-hubspot-well > .composer-hubspot-kicker {
+  padding: 0 1px;
 }
 
-.hubspot-assoc-chips {
+.composer-hubspot-chip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 2px 8px;
+  gap: 5px;
 }
 
-.hubspot-chip {
+.composer-hubspot-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  border: 0;
-  border-radius: 999px;
-  padding: 4px 8px;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+}
+
+.composer-hubspot-chip:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
-  font-size: 12px;
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.hubspot-chip-kind {
+.composer-hubspot-chip:focus-visible,
+.composer-hubspot-chip.is-selected {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.composer-hubspot-chip.is-on {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+}
+
+.composer-hubspot-chip.is-selected {
+  background: color-mix(in srgb, var(--accent-soft) 38%, var(--hover));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
+}
+
+.composer-hubspot-chip-note {
+  font-size: 10px;
+  font-weight: 520;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.composer-hubspot-chip.is-on .composer-hubspot-chip-note {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text-3));
+}
+
+.composer-hubspot-chip-kind {
   color: var(--text-3);
   font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
-.hubspot-assoc-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-bottom: 6px;
-}
-
-.hubspot-assoc-label,
-.hubspot-assoc-empty {
-  padding: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.45;
-  color: var(--text-3);
-}
-
-.hubspot-assoc-empty.is-loading {
-  color: var(--text-2);
-}
-
-.hubspot-assoc-row {
+.composer-hubspot-search {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.composer-hubspot-search:focus-within {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.composer-hubspot-search input {
+  flex: 1;
+  min-width: 0;
   border: 0;
-  border-radius: 8px;
-  padding: 6px 8px;
   background: transparent;
-  color: var(--text);
+  outline: none;
+  font-size: var(--type-caption);
+  color: var(--text-1);
+}
+
+.composer-hubspot-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  overflow: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+}
+
+.composer-hubspot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
   text-align: left;
 }
 
-.hubspot-assoc-row:hover {
+.composer-hubspot-row:last-child {
+  border-bottom: 0;
+}
+
+.composer-hubspot-row:hover:not(:disabled) {
   background: var(--hover);
 }
 
-.hubspot-assoc-kind {
-  flex: none;
-  width: 64px;
-  color: var(--text-3);
-  font-size: 11px;
+.composer-hubspot-row.is-selected {
+  background: color-mix(in srgb, var(--accent-soft) 38%, var(--hover));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
 }
 
-.hubspot-assoc-copy {
+.composer-hubspot-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  z-index: 1;
+}
+
+.composer-hubspot-kind {
+  flex: none;
+  width: 58px;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.composer-hubspot-copy {
   display: flex;
   min-width: 0;
   flex: 1;
@@ -6221,41 +6349,100 @@ a.person-popover-row:hover span {
   gap: 1px;
 }
 
-.hubspot-assoc-copy strong {
+.composer-hubspot-copy strong {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 560;
-  font-size: 13px;
+  font-size: var(--type-caption);
 }
 
-.hubspot-assoc-copy span {
+.composer-hubspot-copy span {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 10px;
 }
 
-.hubspot-assoc-search {
-  width: 100%;
-  margin: 4px 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elev);
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  padding: 7px 10px;
-  outline: none;
+.composer-hubspot-empty {
+  margin: 0;
+  padding: 14px 10px;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  text-align: center;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.hubspot-assoc-search:focus {
-  border-color: var(--accent);
+.composer-hubspot-well.composer-hubspot-empty {
+  padding: 10px 8px;
 }
 
-.hubspot-assoc-error {
-  margin: 0 8px 6px;
-  font-size: 12px;
-  color: var(--danger);
+.composer-hubspot-empty.is-loading {
+  color: var(--text-2);
+}
+
+.composer-hubspot-callout {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.composer-hubspot-callout.is-error {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 62%, var(--text));
+}
+
+.composer-hubspot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.composer-hubspot-actions .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  flex: none;
+  min-width: 72px;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+}
+
+.composer-hubspot-actions .ghost-chip:hover {
+  background: var(--hover);
+}
+
+.composer-hubspot-hint {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.composer-hubspot-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .composer-color-menu {
@@ -6399,7 +6586,9 @@ a.person-popover-row:hover span {
 .grok-bot-actions .shortcut-keycap,
 .grok-bot-hint .shortcut-keycap,
 .slack-send-actions .shortcut-keycap,
-.slack-send-hint .shortcut-keycap {
+.slack-send-hint .shortcut-keycap,
+.composer-hubspot-actions .shortcut-keycap,
+.composer-hubspot-hint .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

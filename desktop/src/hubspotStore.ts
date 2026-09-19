@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { desktopAPI } from "./desktopApi";
+import { desktopAPI, type HubSpotRecord } from "./desktopApi";
+import { isUiPreviewEnv } from "./uiPreview";
 
 export type HubSpotPrefs = {
   bccAddress: string;
@@ -16,6 +17,25 @@ const DEFAULTS: HubSpotPrefs = {
   trackingEnabled: true,
 };
 
+/** UI preview: compose menu without a private app token. */
+const PREVIEW_BCC = "xxxxxxxx@bcc.hubspot.com";
+
+export const HUBSPOT_PREVIEW_RECORDS: HubSpotRecord[] = [
+  { kind: "contact", id: "1", name: "Maya Chen", subtitle: "maya@northline.co" },
+  { kind: "company", id: "2", name: "Northline", subtitle: "northline.co" },
+  { kind: "deal", id: "3", name: "Q3 offsite", subtitle: "$18,400 · Negotiation" },
+  { kind: "contact", id: "4", name: "Jordan Lee", subtitle: "jordan@northline.co" },
+  { kind: "deal", id: "5", name: "Pilot expansion", subtitle: "$12,000 · Proposal" },
+];
+
+export function filterHubSpotPreview(query: string): HubSpotRecord[] {
+  const n = query.trim().toLowerCase();
+  if (!n) return HUBSPOT_PREVIEW_RECORDS;
+  return HUBSPOT_PREVIEW_RECORDS.filter(
+    (item) => item.name.toLowerCase().includes(n) || item.subtitle.toLowerCase().includes(n),
+  );
+}
+
 function looksLikeEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
@@ -23,15 +43,21 @@ function looksLikeEmail(value: string) {
 function load(): HubSpotPrefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULTS };
+    if (!raw) {
+      return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true } : { ...DEFAULTS };
+    }
     const parsed = JSON.parse(raw) as Partial<HubSpotPrefs>;
-    return {
+    const next = {
       bccAddress: typeof parsed.bccAddress === "string" ? parsed.bccAddress : DEFAULTS.bccAddress,
       trackingEnabled:
         typeof parsed.trackingEnabled === "boolean" ? parsed.trackingEnabled : DEFAULTS.trackingEnabled,
     };
+    if (isUiPreviewEnv() && !looksLikeEmail(next.bccAddress.trim())) {
+      return { ...next, bccAddress: PREVIEW_BCC };
+    }
+    return next;
   } catch {
-    return { ...DEFAULTS };
+    return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true } : { ...DEFAULTS };
   }
 }
 
@@ -86,6 +112,10 @@ export function setHubSpotApiConfigured(value: boolean) {
 }
 
 export function refreshHubSpotApi() {
+  if (isUiPreviewEnv()) {
+    setHubSpotApiConfigured(sessionStorage.getItem("z8l-hubspot-preview-api") !== "off");
+    return;
+  }
   const api = desktopAPI();
   if (!api?.hubspotStatus) {
     setHubSpotApiConfigured(false);

@@ -1250,7 +1250,7 @@ export function Composer({
                 !e.altKey &&
                 !e.shiftKey
               ) {
-                if (document.querySelector(".composer-color-popover, .composer-size-popover")) return;
+                if (document.querySelector(".composer-color-popover, .composer-size-popover, .composer-hubspot-popover")) return;
                 e.preventDefault();
                 resetTypingToDefault();
                 return;

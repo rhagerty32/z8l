@@ -6320,14 +6320,11 @@ a.person-popover-row:hover span {
   background: var(--hover);
 }
 
-.composer-hubspot-row.is-selected {
-  background: color-mix(in srgb, var(--accent-soft) 38%, var(--hover));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
-}
-
+.composer-hubspot-row.is-selected,
 .composer-hubspot-row:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  background: color-mix(in srgb, var(--accent-soft) 38%, var(--hover));
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
   z-index: 1;
 }
 

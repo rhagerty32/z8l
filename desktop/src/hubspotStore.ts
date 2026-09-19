@@ -20,10 +20,14 @@ const DEFAULTS: HubSpotPrefs = {
 /** UI preview: compose menu without a private app token. */
 const PREVIEW_BCC = "xxxxxxxx@bcc.hubspot.com";
 
-export const HUBSPOT_PREVIEW_RECORDS: HubSpotRecord[] = [
+export const HUBSPOT_PREVIEW_SUGGESTIONS: HubSpotRecord[] = [
   { kind: "contact", id: "1", name: "Maya Chen", subtitle: "maya@northline.co" },
   { kind: "company", id: "2", name: "Northline", subtitle: "northline.co" },
   { kind: "deal", id: "3", name: "Q3 offsite", subtitle: "$18,400 · Negotiation" },
+];
+
+export const HUBSPOT_PREVIEW_RECORDS: HubSpotRecord[] = [
+  ...HUBSPOT_PREVIEW_SUGGESTIONS,
   { kind: "contact", id: "4", name: "Jordan Lee", subtitle: "jordan@northline.co" },
   { kind: "deal", id: "5", name: "Pilot expansion", subtitle: "$12,000 · Proposal" },
 ];

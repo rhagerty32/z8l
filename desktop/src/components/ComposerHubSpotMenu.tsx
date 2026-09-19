@@ -6,7 +6,7 @@ import { desktopAPI, type HubSpotRecord } from "../desktopApi";
 import { kindLabel, toggleHubSpotAssociation, useHubSpotAssociations } from "../hubspotAssociations";
 import {
   filterHubSpotPreview,
-  HUBSPOT_PREVIEW_RECORDS,
+  HUBSPOT_PREVIEW_SUGGESTIONS,
   hubspotAddressConfigured,
   setHubSpotTracking,
   useHubSpot,
@@ -179,7 +179,7 @@ export function ComposerHubSpotMenu({
   useEffect(() => {
     if (!open || !apiReady) return;
     if (previewFallback()) {
-      setSuggested(HUBSPOT_PREVIEW_RECORDS);
+      setSuggested(HUBSPOT_PREVIEW_SUGGESTIONS);
       setError(null);
       return;
     }
@@ -286,22 +286,13 @@ export function ComposerHubSpotMenu({
       return;
     }
 
-    if (event.target === searchRef.current && event.key === "ArrowDown") {
-      if (!items.length) return;
-      event.preventDefault();
-      items[0]?.focus();
-      const key = items[0]?.getAttribute("data-hubspot-key");
-      if (key) setSelectedKey(key);
-      return;
-    }
-
-    if (event.target === searchRef.current && event.key === "ArrowUp") {
-      if (!items.length) return;
-      event.preventDefault();
-      items[items.length - 1]?.focus();
-      const key = items[items.length - 1]?.getAttribute("data-hubspot-key");
-      if (key) setSelectedKey(key);
-      return;
+    const rows = items.filter((el) => el.getAttribute("data-hubspot-item") === "row");
+    if (event.target instanceof HTMLButtonElement && event.target.getAttribute("data-hubspot-item") === "row") {
+      if (event.key === "ArrowUp" && rows[0] === event.target) {
+        event.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
     }
 
     cycleFocus(event, items, (index) => {
@@ -424,6 +415,35 @@ export function ComposerHubSpotMenu({
                       placeholder="Search contacts, companies, deals"
                       aria-label="Search contacts, companies, deals"
                       onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.key === "Process") return;
+                        if (event.key === "Enter") {
+                          const row = listRows[0];
+                          if (!row) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          attach(row, searchingNow);
+                          return;
+                        }
+                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                        const rows = Array.from(
+                          popoverRef.current?.querySelectorAll<HTMLButtonElement>('[data-hubspot-item="row"]') ?? [],
+                        );
+                        const extras = Array.from(
+                          popoverRef.current?.querySelectorAll<HTMLButtonElement>(
+                            '[data-hubspot-item="track"], [data-hubspot-item="chip"]',
+                          ) ?? [],
+                        );
+                        const next =
+                          event.key === "ArrowDown"
+                            ? rows[0] ?? extras[0]
+                            : extras[extras.length - 1] ?? rows[rows.length - 1];
+                        if (!next) return;
+                        event.preventDefault();
+                        next.focus();
+                        const key = next.getAttribute("data-hubspot-key");
+                        if (key) setSelectedKey(key);
+                      }}
                     />
                   </label>
                   {error ? (

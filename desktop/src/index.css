@@ -3188,6 +3188,12 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .grok-bot-field textarea:focus-visible,
 .grok-bot-actions .ghost-chip:focus-visible,
 .grok-bot-actions .primary-chip:focus-visible,
+.slack-send-chip:focus-visible,
+.slack-send-row:focus-visible,
+.slack-send-field textarea:focus-visible,
+.slack-send-search:focus-within,
+.slack-send-actions .ghost-chip:focus-visible,
+.slack-send-actions .primary-chip:focus-visible,
 .settings-modal-close:focus-visible,
 .settings-nav-row:focus-visible,
 .settings-save:focus-visible,
@@ -6391,7 +6397,9 @@ a.person-popover-row:hover span {
 .compose-cancel .shortcut-keycap,
 .send-later-actions .shortcut-keycap,
 .grok-bot-actions .shortcut-keycap,
-.grok-bot-hint .shortcut-keycap {
+.grok-bot-hint .shortcut-keycap,
+.slack-send-actions .shortcut-keycap,
+.slack-send-hint .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -10408,7 +10416,7 @@ a.person-popover-row:hover span {
 .slack-header-btn img {
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: 5px;
   display: block;
 }
 
@@ -10424,25 +10432,27 @@ a.person-popover-row:hover span {
   border: 0;
   padding: 0;
   background: rgba(0, 0, 0, 0.2);
-  cursor: default;
   -webkit-app-region: no-drag;
 }
 
 .slack-send-popover {
   position: absolute;
   z-index: 1;
-  width: min(360px, calc(100vw - 24px));
+  width: min(400px, calc(100vw - 24px));
   max-height: min(640px, calc(100vh - 24px));
   overflow: auto;
-  visibility: hidden;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow);
-  padding: 12px 12px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 14px 36px rgb(0 0 0 / 0.42);
+  visibility: hidden;
+  color: var(--text);
   -webkit-app-region: no-drag;
 }
 
@@ -10452,91 +10462,188 @@ a.person-popover-row:hover span {
 
 .slack-send-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
+  padding: 2px 4px 4px;
 }
 
 .slack-send-head img {
   width: 22px;
   height: 22px;
-  margin-top: 1px;
-  border-radius: 5px;
+  border-radius: 6px;
   flex: none;
 }
 
-.slack-send-head h2 {
-  margin: 0;
-  font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.02em;
+.slack-send-head-copy {
+  min-width: 0;
 }
 
-.slack-send-subject {
-  margin: 2px 0 0;
-  font-size: var(--type-caption);
+.slack-send-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.slack-send-head h2 {
+  margin: 1px 0 0;
+  font-size: var(--type-title);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.slack-send-head p {
+  margin: 1px 0 0;
+  font-size: var(--type-kicker);
+  font-weight: 520;
+  letter-spacing: 0.01em;
   color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 250px;
+  max-width: 280px;
 }
 
-.slack-send-close {
-  margin-left: auto;
-}
-
-.slack-send-message textarea.settings-text-input {
-  width: 100%;
-  max-width: none;
-  min-height: 64px;
-  resize: vertical;
-  padding: 8px 10px;
-  background: color-mix(in srgb, var(--hover) 40%, var(--bg-elev));
-}
-
-.slack-send-option {
+.slack-send-well {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.slack-send-well > .slack-send-kicker {
+  padding: 0 1px;
+}
+
+.slack-send-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.slack-send-field textarea {
+  min-height: 72px;
+  resize: vertical;
+  font: inherit;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  padding: 6px 8px;
   font-size: var(--type-caption);
-  line-height: 1.35;
+  outline: none;
+}
+
+.slack-send-field textarea:hover {
+  border-color: color-mix(in srgb, var(--border) 60%, var(--text) 10%);
+}
+
+.slack-send-field textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.slack-send-hint {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.slack-send-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.slack-send-options,
+.slack-send-channels {
+  gap: 6px;
+}
+
+.slack-send-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.slack-send-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
 }
 
-.slack-send-option input {
-  appearance: none;
-  margin: 2px 0 0;
-  width: 14px;
-  height: 14px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elev);
+.slack-send-chip:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.slack-send-option input:checked {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 78%, #111);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--bg-elev) 70%, transparent);
+.slack-send-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
-.slack-send-option input:disabled {
+.slack-send-chip.is-on {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+}
+
+.slack-send-chip:disabled {
   opacity: 0.45;
 }
 
-.slack-send-option-note {
-  display: block;
-  margin-top: 1px;
-  color: var(--text-3);
+.slack-send-chip-note {
+  font-size: 10px;
+  font-weight: 520;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.slack-send-section-label {
-  margin-top: 2px;
-  font-size: var(--type-kicker);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-3);
+.slack-send-chip.is-on .slack-send-chip-note {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text-3));
 }
 
 .slack-send-search {
@@ -10544,17 +10651,17 @@ a.person-popover-row:hover span {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--hover) 40%, var(--bg-elev));
-  color: var(--text-3);
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
 }
 
 .slack-send-search:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .slack-send-search input {
@@ -10563,35 +10670,55 @@ a.person-popover-row:hover span {
   border: 0;
   background: transparent;
   outline: none;
-  font-size: var(--type-body);
-  color: var(--text);
+  font-size: var(--type-caption);
+  color: var(--text-1);
 }
 
 .slack-send-list {
   display: flex;
   flex-direction: column;
-  max-height: 220px;
+  max-height: 168px;
   overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
 }
 
 .slack-send-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 38px;
-  padding: 6px 8px 6px 10px;
-  border-bottom: 1px solid var(--border);
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
 }
 
 .slack-send-row:last-child {
   border-bottom: 0;
 }
 
-.slack-send-row:hover {
+.slack-send-row:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.slack-send-row.is-selected {
+  background: color-mix(in srgb, var(--hover) 78%, var(--bg-elev));
+}
+
+.slack-send-row:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  z-index: 1;
+}
+
+.slack-send-row:disabled {
+  opacity: 0.55;
 }
 
 .slack-send-kind {
@@ -10616,7 +10743,7 @@ a.person-popover-row:hover span {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 560;
-  font-size: var(--type-body);
+  font-size: var(--type-caption);
 }
 
 .slack-send-copy span {
@@ -10624,37 +10751,100 @@ a.person-popover-row:hover span {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: var(--type-kicker);
+  font-size: 10px;
 }
 
-.slack-send-btn {
+.slack-send-row-status {
   flex: none;
-  min-width: 58px;
-  padding: 4px 10px;
+  font-size: 10px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  color: var(--text-3);
 }
 
 .slack-send-empty {
-  padding: 18px 12px;
+  padding: 14px 10px;
   font-size: var(--type-caption);
-  line-height: 1.45;
+  line-height: 1.4;
   text-align: center;
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .slack-send-empty.is-loading {
   color: var(--text-2);
 }
 
-.slack-send-error {
+.slack-send-callout {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
   font-size: var(--type-caption);
-  color: var(--danger);
+  line-height: 1.4;
+  color: var(--text-2);
 }
 
-.slack-send-success {
-  margin: 0;
-  font-size: var(--type-caption);
-  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+.slack-send-callout.is-error {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 62%, var(--text));
+}
+
+.slack-send-callout.is-ok {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+}
+
+.slack-send-callout.is-warn {
+  border-color: color-mix(in srgb, #c9a227 28%, var(--border));
+  background: color-mix(in srgb, #c9a227 10%, var(--bg-elev));
+  color: color-mix(in srgb, #c9a227 58%, var(--text));
+}
+
+.slack-send-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.slack-send-actions button {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  flex: none;
+  min-width: 72px;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.slack-send-actions .ghost-chip {
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+}
+
+.slack-send-actions .ghost-chip:hover {
+  background: var(--hover);
+}
+
+.slack-send-actions .primary-chip {
+  min-width: 88px;
+  gap: 6px;
+}
+
+.slack-send-actions .primary-chip:not(:disabled) .shortcut-keycap {
+  border-color: rgb(255 255 255 / 0.22);
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
 }
 
 .integration-actions {

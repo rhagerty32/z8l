@@ -6236,8 +6236,8 @@ a.person-popover-row:hover span {
 }
 
 .composer-hubspot-chip.is-selected {
-  background: color-mix(in srgb, var(--accent-soft) 38%, var(--hover));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .composer-hubspot-chip-note {
@@ -6323,8 +6323,8 @@ a.person-popover-row:hover span {
 .composer-hubspot-row.is-selected,
 .composer-hubspot-row:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 38%, var(--hover));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
   z-index: 1;
 }
 

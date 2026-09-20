@@ -10024,9 +10024,10 @@ a.person-popover-row:hover span {
 .attach-preview-chip:focus-visible,
 .attach-preview-chip.is-selected {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
   box-shadow: inset 2px 0 0 var(--accent);
   color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
 }
 
 .attach-preview-chip:disabled {

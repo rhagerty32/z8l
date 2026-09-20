@@ -632,17 +632,6 @@ function AttachmentPreview({
             >
               Attach to this thread
             </button>
-            <button
-              className={chipClass("close-footer")}
-              type="button"
-              data-attach-item=""
-              data-attach-key="close-footer"
-              onClick={close}
-              onFocus={() => setSelectedKey("close-footer")}
-              onPointerEnter={() => setSelectedKey("close-footer")}
-            >
-              Close
-            </button>
           </div>
           <p className="attach-preview-hints">
             <span>

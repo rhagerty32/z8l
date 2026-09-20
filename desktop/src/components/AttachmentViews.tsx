@@ -1,10 +1,36 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
 import { bytes, relativeListTime } from "../format";
+import { stepPersonItem } from "../personPopoverNav";
+import type { ShortcutBinding } from "../shortcuts";
 import { actions } from "../store";
 import { EmptyState } from "./EmptyState";
+import { ShortcutKeys } from "./ShortcutHint";
 import type { Attachment, Message } from "../types";
+
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
+const RIGHT_BINDING: ShortcutBinding = { key: "arrowright" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
+
+function attachActionChips(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-attach-item]")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    return el.offsetParent !== null;
+  });
+}
+
+function attachFocusables(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  const chips = attachActionChips(root);
+  const extras = Array.from(root.querySelectorAll<HTMLElement>(".attach-preview-body iframe, .attach-preview-body a")).filter(
+    (el) => !chips.includes(el),
+  );
+  return [...chips, ...extras];
+}
 
 export type ThreadFile = { file: Attachment; message: Message };
 
@@ -337,24 +363,66 @@ function AttachmentPreview({
   src: string | null;
   onClose: () => void;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(src);
   const [status, setStatus] = useState<"ready" | "loading" | "error">(src ? "ready" : "loading");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const threadID = message?.conversationID ?? null;
   const previewSrc = loadedSrc ?? src;
   const pdf = Boolean(previewSrc) && isPdfAttachment(attachment, previewSrc);
   const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
   const canDownload = Boolean(previewSrc);
 
+  const close = () => {
+    const restore = restoreRef.current;
+    onCloseRef.current();
+    restore?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (document.activeElement instanceof HTMLElement) restoreRef.current = document.activeElement;
+  }, []);
+
+  useLayoutEffect(() => {
+    const chips = attachActionChips(dialogRef.current);
+    const target = chips[0] ?? dialogRef.current;
+    target?.focus({ preventScroll: true });
+    if (chips[0]) setSelectedKey(chips[0].dataset.attachKey ?? null);
+    const id = window.requestAnimationFrame(() => {
+      if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
       }
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const focusables = attachFocusables(dialogRef.current);
+      if (!focusables.length) {
+        dialogRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const active = target ? focusables.indexOf(target) : -1;
+      const next = focusables[stepPersonItem(focusables.length, active, "Tab", event.shiftKey)];
+      next?.focus({ preventScroll: true });
+      if (next?.dataset.attachKey) setSelectedKey(next.dataset.attachKey);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   useEffect(() => {
     if (src) {
@@ -390,14 +458,46 @@ function AttachmentPreview({
       attachments: [usable],
       subject: attachment.filename ? `Fwd: ${attachment.filename}` : "",
     });
-    onClose();
+    close();
   };
 
   const attachToThread = () => {
     if (!threadID) return;
     actions().addDraftAttachment(threadID, usable);
-    onClose();
+    close();
   };
+
+  const activateChip = (item: HTMLElement | null) => {
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    setSelectedKey(item.dataset.attachKey ?? null);
+  };
+
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.tagName === "IFRAME" || target?.closest("iframe")) return;
+
+    const chips = attachActionChips(dialogRef.current);
+    const activeChip = target ? chips.indexOf(target) : -1;
+
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowRight" ||
+      event.key === "ArrowLeft" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      if (!chips.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      activateChip(chips[stepPersonItem(chips.length, activeChip, event.key)] ?? null);
+    }
+  };
+
+  const chipClass = (key: string) =>
+    ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   const meta = attachmentMetaLine(attachment);
   const missingLabel =
@@ -458,13 +558,16 @@ function AttachmentPreview({
   }
 
   return createPortal(
-    <div className="attach-preview-overlay" role="presentation" onClick={onClose}>
+    <div className="attach-preview-overlay" role="presentation" onClick={close}>
       <div
+        ref={dialogRef}
         className="attach-preview-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="attach-preview-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={onDialogKeyDown}
       >
         <header className="attach-preview-header">
           <div className="attach-preview-heading">
@@ -474,35 +577,90 @@ function AttachmentPreview({
             </strong>
             {meta ? <span className="attach-preview-meta">{meta}</span> : null}
           </div>
-          <button className="ghost-chip" type="button" onClick={onClose}>
+          <button
+            className={chipClass("close")}
+            type="button"
+            data-attach-item=""
+            data-attach-key="close"
+            onClick={close}
+            onFocus={() => setSelectedKey("close")}
+            onPointerEnter={() => setSelectedKey("close")}
+          >
             Close
-            <kbd className="shortcut-keycap">Esc</kbd>
+            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
-        <div className="attach-preview-body">{body}</div>
-        <div className="attach-preview-actions">
-          <button
-            className="ghost-chip"
-            type="button"
-            disabled={!canDownload}
-            title={canDownload ? "Download" : missingLabel}
-            onClick={download}
-          >
-            Download
-          </button>
-          <button className="ghost-chip" type="button" onClick={forward}>
-            Forward
-          </button>
-          <button
-            className="ghost-chip"
-            type="button"
-            disabled={!threadID}
-            title={threadID ? "Attach to this thread’s reply" : "No thread"}
-            onClick={attachToThread}
-          >
-            Attach to this thread
-          </button>
+        <div className="attach-preview-well">
+          <div className="attach-preview-body">{body}</div>
         </div>
+        <footer className="attach-preview-footer">
+          <div className="attach-preview-actions">
+            <button
+              className={chipClass("download")}
+              type="button"
+              data-attach-item=""
+              data-attach-key="download"
+              disabled={!canDownload}
+              title={canDownload ? "Download" : missingLabel}
+              onClick={download}
+              onFocus={() => canDownload && setSelectedKey("download")}
+              onPointerEnter={() => canDownload && setSelectedKey("download")}
+            >
+              Download
+            </button>
+            <button
+              className={chipClass("forward")}
+              type="button"
+              data-attach-item=""
+              data-attach-key="forward"
+              onClick={forward}
+              onFocus={() => setSelectedKey("forward")}
+              onPointerEnter={() => setSelectedKey("forward")}
+            >
+              Forward
+            </button>
+            <button
+              className={chipClass("attach")}
+              type="button"
+              data-attach-item=""
+              data-attach-key="attach"
+              disabled={!threadID}
+              title={threadID ? "Attach to this thread’s reply" : "No thread"}
+              onClick={attachToThread}
+              onFocus={() => threadID && setSelectedKey("attach")}
+              onPointerEnter={() => threadID && setSelectedKey("attach")}
+            >
+              Attach to this thread
+            </button>
+            <button
+              className={chipClass("close-footer")}
+              type="button"
+              data-attach-item=""
+              data-attach-key="close-footer"
+              onClick={close}
+              onFocus={() => setSelectedKey("close-footer")}
+              onPointerEnter={() => setSelectedKey("close-footer")}
+            >
+              Close
+            </button>
+          </div>
+          <p className="attach-preview-hints">
+            <span>
+              <ShortcutKeys binding={LEFT_BINDING} />
+              <ShortcutKeys binding={RIGHT_BINDING} />
+              <ShortcutKeys binding={TAB_BINDING} />
+              move
+            </span>
+            <span>
+              <ShortcutKeys binding={ENTER_BINDING} />
+              open
+            </span>
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              close
+            </span>
+          </p>
+        </footer>
       </div>
     </div>,
     document.body,

@@ -6748,7 +6748,9 @@ a.person-popover-row:hover span {
 .command-palette .shortcut-keycap,
 .command-palette-footer-hints .shortcut-keycap,
 .person-popover .shortcut-keycap,
-.person-popover-footer .shortcut-keycap {
+.person-popover-footer .shortcut-keycap,
+.attach-preview-card .shortcut-keycap,
+.attach-preview-hints .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -9923,25 +9925,29 @@ a.person-popover-row:hover span {
 .attach-preview-card {
   display: flex;
   flex-direction: column;
-  width: min(640px, calc(100vw - 40px));
+  gap: 8px;
+  width: min(560px, calc(100vw - 40px));
   max-height: calc(100vh - 56px);
+  padding: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--bg-elev);
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
     0 18px 50px rgb(0 0 0 / 0.28),
     0 40px 90px rgb(0 0 0 / 0.18);
   overflow: hidden;
+  outline: none;
+  color: var(--text);
 }
 
 .attach-preview-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px 8px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  gap: 10px;
+  padding: 2px 4px 4px;
+  border-bottom: 0;
+  background: transparent;
 }
 
 .attach-preview-heading {
@@ -9953,8 +9959,9 @@ a.person-popover-row:hover span {
 }
 
 .attach-preview-kicker {
+  display: block;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
@@ -9967,7 +9974,7 @@ a.person-popover-row:hover span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 15px;
+  font-size: var(--type-title);
   font-weight: 650;
   letter-spacing: -0.03em;
   color: var(--text);
@@ -9978,90 +9985,105 @@ a.person-popover-row:hover span {
 }
 
 .attach-preview-meta {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.attach-preview-header .ghost-chip {
+.attach-preview-chip {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 8px 0 10px;
+  gap: 6px;
+  max-width: 100%;
+  width: fit-content;
+  min-height: 22px;
+  padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 8px;
+  border-radius: 7px;
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
       color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  font-size: 12px;
-  font-weight: 560;
   color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
 }
 
-.attach-preview-header .ghost-chip:hover {
+.attach-preview-chip:hover:not(:disabled):not(.is-selected):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.attach-preview-header .shortcut-keycap {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 8%);
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
-  color: var(--text-3);
-  font-size: 10px;
-  font-weight: 560;
+.attach-preview-chip:focus-visible,
+.attach-preview-chip.is-selected {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--text);
+}
+
+.attach-preview-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.attach-preview-well {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 
 .attach-preview-body {
   display: grid;
   place-items: center;
-  min-height: 180px;
-  max-height: min(70vh, 560px);
+  min-height: 148px;
+  max-height: min(62vh, 480px);
   overflow: auto;
-  padding: 18px 16px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 40%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 38%, var(--bg)) 100%
-    );
+  padding: 4px;
 }
 
 .attach-preview-body .empty-state {
-  width: min(280px, 100%);
-  max-width: 280px;
+  width: min(260px, 100%);
+  max-width: 260px;
 }
 
 .attach-preview-body .empty-state.is-compact {
-  padding: 14px 14px 12px;
+  padding: 12px 12px 10px;
 }
 
 .attach-preview-img {
   display: block;
   max-width: 100%;
-  max-height: min(70vh, 520px);
+  max-height: min(58vh, 420px);
   object-fit: contain;
-  border-radius: 10px;
+  border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 
 .attach-preview-pdf {
   width: 100%;
-  height: min(70vh, 560px);
+  height: min(58vh, 420px);
   border: 0;
+  border-radius: 6px;
   background: var(--bg);
 }
 
@@ -10092,20 +10114,73 @@ a.person-popover-row:hover span {
   color: var(--text-3);
 }
 
+.attach-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 8px 2px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
 .attach-preview-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 10px 9px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
-.attach-preview-actions .ghost-chip {
+.attach-preview-hints {
+  margin: 0 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.attach-preview-hints > span {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+}
+
+.attach-preview-hints .shortcut-hint-keys {
+  gap: 3px;
+}
+
+.html-preview-card {
+  width: min(1100px, calc(100vw - 32px));
+  height: min(880px, calc(100vh - 48px));
+  padding: 0;
+  gap: 0;
+  border-radius: 16px;
+}
+
+.html-preview-card:focus {
+  outline: none;
+}
+
+.html-preview-card .attach-preview-header {
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+}
+
+.html-preview-card .attach-preview-header .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 8px 0 10px;
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 8px;
   background:
@@ -10120,19 +10195,10 @@ a.person-popover-row:hover span {
   color: var(--text-2);
 }
 
-.attach-preview-actions .ghost-chip:hover:not(:disabled) {
+.html-preview-card .attach-preview-header .ghost-chip:hover {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
-}
-
-.html-preview-card {
-  width: min(1100px, calc(100vw - 32px));
-  height: min(880px, calc(100vh - 48px));
-}
-
-.html-preview-card:focus {
-  outline: none;
 }
 
 .html-preview-body {
@@ -10143,6 +10209,8 @@ a.person-popover-row:hover span {
   place-items: unset;
   overflow: hidden;
   padding: 0;
+  border: 0;
+  border-radius: 0;
   background: #fff;
   -webkit-mask-image: none;
   mask-image: none;

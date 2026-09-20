@@ -40,17 +40,19 @@ export function ShellChrome({ state }: { state: AppState }) {
       </div>
       <div className="shell-chrome-end">
         {find.open ? (
-          <ThreadFindBar
-            compact
-            query={find.query}
-            currentIndex={find.index}
-            total={find.hits.length}
-            focusNonce={find.focusNonce}
-            onQuery={setWorkspaceFindQuery}
-            onNext={() => stepWorkspaceFind(1, find.hits.length)}
-            onPrevious={() => stepWorkspaceFind(-1, find.hits.length)}
-            onClose={closeWorkspaceFind}
-          />
+          <div className="shell-chrome-find">
+            <ThreadFindBar
+              compact
+              query={find.query}
+              currentIndex={find.index}
+              total={find.hits.length}
+              focusNonce={find.focusNonce}
+              onQuery={setWorkspaceFindQuery}
+              onNext={() => stepWorkspaceFind(1, find.hits.length)}
+              onPrevious={() => stepWorkspaceFind(-1, find.hits.length)}
+              onClose={closeWorkspaceFind}
+            />
+          </div>
         ) : null}
         {isMultiLayout(state.threadLayout) ? (
           <button

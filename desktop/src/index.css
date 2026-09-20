@@ -462,6 +462,22 @@ html[data-window-gradient="true"] .shell {
   -webkit-app-region: no-drag;
 }
 
+.shell-chrome-end {
+  position: relative;
+}
+
+.shell-chrome-find {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.shell-chrome-find .thread-find-bar {
+  pointer-events: auto;
+}
+
 .shell-chrome-start .traffic-lights-hit + .inspector-toggle {
   margin-inline-start: 4px;
 }
@@ -4724,53 +4740,46 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .thread-find-bar {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
-  padding: 6px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--bg-list) 94%, var(--bg-thread));
-  color: var(--text-3);
+  width: min(340px, calc(100vw - 32px));
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 12px;
+  background: var(--bg-elev);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 18px 50px rgb(0 0 0 / 0.28),
+    0 40px 90px rgb(0 0 0 / 0.18);
+  color: var(--text);
+  outline: none;
+  -webkit-app-region: no-drag;
+}
+
+.thread-find-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
 }
 
 .thread-find-kicker {
   flex: none;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
-}
-
-.thread-find-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 18px;
-  height: 18px;
-  color: var(--text-3);
-}
-
-.thread-find-bar input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  outline: none;
-  font-size: var(--type-body);
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-.thread-find-bar input::placeholder {
-  color: var(--text-3);
+  line-height: 1.2;
 }
 
 .thread-find-count {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 10px;
+  font-weight: 620;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   min-width: 0;
   height: 18px;
   padding: 0 6px;
@@ -4785,71 +4794,185 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   line-height: 1;
 }
 
-.thread-find-count:empty {
-  display: none;
+.thread-find-count.is-empty {
+  font-weight: 520;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
 }
 
-.thread-find-hints {
-  display: inline-flex;
+.thread-find-count.is-none {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 72%, var(--text-2));
+}
+
+.thread-find-count.is-hits {
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+}
+
+.thread-find-well {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  margin-left: 2px;
-}
-
-.thread-find-bar.is-chrome {
-  flex: 0 1 268px;
-  width: 268px;
-  max-width: min(268px, 48vw);
-  height: 28px;
-  padding: 0 3px 0 8px;
-  gap: 5px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 8px;
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.thread-find-well:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  box-shadow: var(--focus-ring);
+}
+
+.thread-find-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.thread-find-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: var(--type-body);
+  font-weight: 520;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.thread-find-bar input::placeholder {
+  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  font-weight: 450;
+}
+
+.thread-find-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 1px;
+}
+
+.thread-find-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  width: fit-content;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
       color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  -webkit-app-region: no-drag;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
 }
 
-.thread-find-bar.is-chrome:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+.thread-find-chip:hover:not(:disabled):not(.is-selected):not(:focus-visible) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.thread-find-chip:focus-visible,
+.thread-find-chip.is-selected {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+.thread-find-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.thread-find-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 2px 0 0;
+  padding: 6px 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.thread-find-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.thread-find-hints .shortcut-hint-keys {
+  gap: 3px;
+}
+
+.thread-find-bar.is-chrome {
+  width: min(300px, 48vw);
+  padding: 6px;
+  gap: 5px;
+  border-radius: 10px;
+}
+
+.thread-find-bar.is-chrome .thread-find-head {
+  padding: 0 1px;
+}
+
+.thread-find-bar.is-chrome .thread-find-well {
+  min-height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
 }
 
 .thread-find-bar.is-chrome input {
   font-size: 12px;
-  letter-spacing: -0.015em;
 }
 
 .thread-find-bar.is-chrome .thread-find-count {
-  min-width: 0;
-  white-space: nowrap;
-  font-size: 10px;
   height: 16px;
   padding: 0 5px;
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+  font-size: 10px;
 }
 
-.thread-find-bar.is-chrome .thread-find-mark {
-  display: none;
-}
-
-.thread-find-bar .thread-find-btn,
-.shell-chrome-end .thread-find-bar.is-chrome .icon-btn {
-  width: 22px;
-  height: 22px;
+.thread-find-bar.is-chrome .thread-find-chip {
+  min-height: 20px;
+  padding: 0 7px;
   border-radius: 6px;
 }
 
-.thread-find-bar .thread-find-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
+.thread-find-bar.is-chrome .thread-find-hints {
+  gap: 6px;
+  margin-top: 1px;
+  padding-top: 5px;
 }
 
 .thread-scroll {
@@ -6750,7 +6873,9 @@ a.person-popover-row:hover span {
 .person-popover .shortcut-keycap,
 .person-popover-footer .shortcut-keycap,
 .attach-preview-card .shortcut-keycap,
-.attach-preview-hints .shortcut-keycap {
+.attach-preview-hints .shortcut-keycap,
+.thread-find-bar .shortcut-keycap,
+.thread-find-hints .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

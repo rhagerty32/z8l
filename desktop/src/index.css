@@ -10301,6 +10301,13 @@ a.person-popover-row:hover span {
   margin-top: 0;
 }
 
+.html-preview-card .attach-preview-chip:focus-visible,
+.html-preview-card .attach-preview-chip.is-selected {
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
 .html-preview-body {
   display: flex;
   flex: 1;

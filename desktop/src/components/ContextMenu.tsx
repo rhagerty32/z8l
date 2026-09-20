@@ -1,10 +1,14 @@
 import { Check } from "lucide-react";
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -17,6 +21,18 @@ const MENU_PAD = 8;
 const SUBMENU_OVERLAP = 4;
 const SUBMENU_NUDGE = 6;
 const SUBMENU_CLOSE_MS = 120;
+
+const MenuActiveContext = createContext<{ activeId: string | null } | null>(null);
+
+type MenuLayer = {
+  root: HTMLElement;
+  close: (restoreFocus?: boolean) => void;
+  setActiveId: (id: string | null) => void;
+  nested: boolean;
+  trigger: HTMLElement | null;
+};
+
+const layers: MenuLayer[] = [];
 
 function samePos(a: { left: number; top: number }, b: { left: number; top: number }) {
   return a.left === b.left && a.top === b.top;
@@ -78,6 +94,119 @@ function isInsideAppMenu(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest("[data-z8l-menu]"));
 }
 
+function collectItems(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-menu-item]")).filter((el) => {
+    if (el.closest("[data-z8l-menu]") !== root) return false;
+    return !("disabled" in el && (el as HTMLButtonElement).disabled);
+  });
+}
+
+function itemId(el: HTMLElement | null): string | null {
+  return el?.dataset.menuId ?? null;
+}
+
+function activate(layer: MenuLayer, item: HTMLElement | null) {
+  layer.setActiveId(itemId(item));
+  item?.focus({ preventScroll: true });
+}
+
+function stepIndex(length: number, current: number, key: string, shiftTab = false): number {
+  if (length <= 0) return -1;
+  const last = length - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return last;
+  const forward = key === "ArrowDown" || (key === "Tab" && !shiftTab);
+  if (forward) return current < 0 ? 0 : (current + 1) % length;
+  return current < 0 ? last : (current - 1 + length) % length;
+}
+
+function openSubmenu(trigger: HTMLElement) {
+  trigger.dispatchEvent(new CustomEvent("z8l-open-submenu"));
+}
+
+function onMenuKey(event: KeyboardEvent) {
+  const layer = layers[layers.length - 1];
+  if (!layer) return;
+  const key = event.key;
+  const items = collectItems(layer.root);
+  const current =
+    items.find((el) => el.classList.contains("is-active")) ??
+    (event.target instanceof HTMLElement && items.includes(event.target) ? event.target : null);
+  const index = current ? items.indexOf(current) : -1;
+
+  if (key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    layer.close(true);
+    return;
+  }
+
+  if (key === "Tab") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!items.length) {
+      layer.root.focus({ preventScroll: true });
+      return;
+    }
+    const next = items[stepIndex(items.length, index, key, event.shiftKey)];
+    activate(layer, next);
+    return;
+  }
+
+  if (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!items.length) return;
+    activate(layer, items[stepIndex(items.length, index, key)]);
+    return;
+  }
+
+  if (key === "ArrowRight") {
+    const item = current ?? items[0];
+    if (item?.getAttribute("aria-haspopup") === "menu") {
+      event.preventDefault();
+      event.stopPropagation();
+      activate(layer, item);
+      openSubmenu(item);
+    }
+    return;
+  }
+
+  if (key === "ArrowLeft") {
+    if (layer.nested) {
+      event.preventDefault();
+      event.stopPropagation();
+      layer.close(true);
+    }
+    return;
+  }
+
+  if (key === "Enter" || key === " ") {
+    if (!current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (current.getAttribute("aria-haspopup") === "menu") {
+      openSubmenu(current);
+      return;
+    }
+    current.click();
+  }
+}
+
+function registerLayer(layer: MenuLayer) {
+  layers.push(layer);
+  if (layers.length === 1) {
+    window.addEventListener("keydown", onMenuKey, true);
+  }
+  return () => {
+    const index = layers.indexOf(layer);
+    if (index >= 0) layers.splice(index, 1);
+    if (layers.length === 0) {
+      window.removeEventListener("keydown", onMenuKey, true);
+    }
+  };
+}
+
 function useFitOnScreen(
   ref: RefObject<HTMLElement | null>,
   enabled: boolean,
@@ -120,6 +249,90 @@ function useFitOnScreen(
   return { ...pos, placed };
 }
 
+function MenuSurface({
+  nested,
+  trigger,
+  onClose,
+  className,
+  style,
+  menuRef,
+  onPointerEnter,
+  onPointerLeave,
+  children,
+}: {
+  nested?: boolean;
+  trigger?: HTMLElement | null;
+  onClose: (restoreFocus?: boolean) => void;
+  className?: string;
+  style?: CSSProperties;
+  menuRef?: RefObject<HTMLDivElement | null>;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const triggerRef = useRef(trigger ?? null);
+  triggerRef.current = trigger ?? null;
+
+  useLayoutEffect(() => {
+    if (menuRef) menuRef.current = ref.current;
+  });
+
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const layer: MenuLayer = {
+      root,
+      close: (restoreFocus) => onCloseRef.current(restoreFocus),
+      setActiveId,
+      nested: Boolean(nested),
+      get trigger() {
+        return triggerRef.current;
+      },
+    };
+    const first = collectItems(root)[0];
+    if (first) {
+      setActiveId(itemId(first));
+      first.focus({ preventScroll: true });
+    } else {
+      root.focus({ preventScroll: true });
+    }
+    const onPointer = (event: PointerEvent) => {
+      const item = event.target instanceof Element ? event.target.closest("[data-menu-item]") : null;
+      if (!(item instanceof HTMLElement) || item.closest("[data-z8l-menu]") !== root) return;
+      if ("disabled" in item && (item as HTMLButtonElement).disabled) return;
+      setActiveId(itemId(item));
+    };
+    root.addEventListener("pointerover", onPointer);
+    const unregister = registerLayer(layer);
+    return () => {
+      root.removeEventListener("pointerover", onPointer);
+      unregister();
+    };
+  }, [nested]);
+
+  return (
+    <MenuActiveContext.Provider value={{ activeId }}>
+      <div
+        ref={ref}
+        className={className}
+        data-z8l-menu=""
+        style={style}
+        role="menu"
+        tabIndex={-1}
+        onPointerEnter={onPointerEnter}
+        onPointerLeave={onPointerLeave}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {children}
+      </div>
+    </MenuActiveContext.Provider>
+  );
+}
+
 export function ContextMenu({
   x,
   y,
@@ -147,31 +360,22 @@ export function ContextMenu({
   const pos = useFitOnScreen(ref, true, fit, `${x},${y}`, { left: x, top: y });
 
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (!isInsideAppMenu(e.target)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    const onDown = (event: MouseEvent) => {
+      if (!isInsideAppMenu(event.target)) onClose();
     };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("mousedown", onDown);
   }, [onClose]);
 
   return createPortal(
-    <div
-      ref={ref}
+    <MenuSurface
+      menuRef={ref}
       className="menu"
-      data-z8l-menu=""
+      onClose={() => onClose()}
       style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
-      role="menu"
-      onContextMenu={(e) => e.preventDefault()}
     >
       {children}
-    </div>,
+    </MenuSurface>,
     document.body,
   );
 }
@@ -182,7 +386,7 @@ export function MenuDivider() {
 
 export function MenuEmpty({ title, detail }: { title: string; detail?: string }) {
   return (
-    <div className="menu-empty">
+    <div className="menu-empty" role="status">
       <strong className="menu-empty-title">{title}</strong>
       {detail ? <span className="menu-empty-detail">{detail}</span> : null}
     </div>
@@ -210,14 +414,29 @@ export function MenuItem({
   onClick?: () => void;
   className?: string;
 }) {
+  const id = useId();
+  const nav = useContext(MenuActiveContext);
+  const active = nav?.activeId === id;
   const keys = shortcut?.key ? <ShortcutKeys binding={shortcut} /> : null;
   return (
     <button
       type="button"
       role="menuitem"
+      data-menu-item=""
+      data-menu-id={id}
+      tabIndex={nav ? (active ? 0 : -1) : undefined}
       disabled={disabled}
       aria-checked={checked || undefined}
-      className={[danger ? "danger" : "", checked ? "is-checked" : "", className].filter(Boolean).join(" ") || undefined}
+      className={
+        [
+          danger ? "danger" : "",
+          checked ? "is-checked" : "",
+          active ? "is-active" : "",
+          className,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       onClick={onClick}
     >
       {icon ? <span className="menu-icon">{icon}</span> : null}
@@ -241,6 +460,9 @@ export function MenuSubmenu({
   icon?: ReactNode;
   children: ReactNode;
 }) {
+  const id = useId();
+  const nav = useContext(MenuActiveContext);
+  const active = nav?.activeId === id;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -258,6 +480,24 @@ export function MenuSubmenu({
     closeTimer.current = window.setTimeout(() => setOpen(false), SUBMENU_CLOSE_MS);
   };
 
+  const openSub = useCallback(() => {
+    cancelClose();
+    setOpen(true);
+  }, []);
+
+  const closeSub = useCallback((restoreFocus?: boolean) => {
+    cancelClose();
+    setOpen(false);
+    if (!restoreFocus) return;
+    const trigger = triggerRef.current;
+    const parent = trigger?.closest("[data-z8l-menu]");
+    if (trigger && parent instanceof HTMLElement) {
+      trigger.focus({ preventScroll: true });
+      const parentLayer = layers.find((layer) => layer.root === parent);
+      parentLayer?.setActiveId(itemId(trigger));
+    }
+  }, []);
+
   const fit = useCallback(() => {
     const trigger = triggerRef.current;
     const menu = menuRef.current;
@@ -270,35 +510,31 @@ export function MenuSubmenu({
 
   useEffect(() => () => cancelClose(), []);
 
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const onOpen = () => openSub();
+    trigger.addEventListener("z8l-open-submenu", onOpen);
+    return () => trigger.removeEventListener("z8l-open-submenu", onOpen);
+  }, [openSub]);
+
   return (
     <div
       className={open ? "menu-sub is-open" : "menu-sub"}
-      onPointerEnter={() => {
-        cancelClose();
-        setOpen(true);
-      }}
+      onPointerEnter={openSub}
       onPointerLeave={scheduleClose}
     >
       <button
         ref={triggerRef}
         type="button"
-        className="menu-sub-trigger"
+        className={["menu-sub-trigger", active ? "is-active" : ""].filter(Boolean).join(" ")}
         role="menuitem"
+        data-menu-item=""
+        data-menu-id={id}
+        tabIndex={nav ? (active ? 0 : -1) : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowRight" || event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            cancelClose();
-            setOpen(true);
-          }
-          if (event.key === "ArrowLeft" && open) {
-            event.preventDefault();
-            event.stopPropagation();
-            setOpen(false);
-          }
-        }}
+        onClick={openSub}
       >
         {icon ? <span className="menu-icon">{icon}</span> : null}
         <span className="menu-label">{label}</span>
@@ -308,25 +544,22 @@ export function MenuSubmenu({
       </button>
       {open
         ? createPortal(
-            <div
-              ref={menuRef}
+            <MenuSurface
+              menuRef={menuRef}
               className="menu nested"
-              data-z8l-menu=""
+              nested
+              trigger={triggerRef.current}
+              onClose={closeSub}
+              onPointerEnter={openSub}
+              onPointerLeave={scheduleClose}
               style={{
                 left: pos.left,
                 top: pos.top,
                 visibility: pos.placed ? "visible" : "hidden",
               }}
-              role="menu"
-              onPointerEnter={() => {
-                cancelClose();
-                setOpen(true);
-              }}
-              onPointerLeave={scheduleClose}
-              onContextMenu={(e) => e.preventDefault()}
             >
               {children}
-            </div>,
+            </MenuSurface>,
             document.body,
           )
         : null}

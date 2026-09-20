@@ -117,6 +117,7 @@ export function ConversationActionsMenu({
         Rename
       </MenuItem>
       <MenuSubmenu label="Label" icon={<Icon name="tag" size={14} />}>
+        <div className="menu-kicker">Label</div>
         {labels.length === 0 ? (
           <MenuEmpty title="No labels yet" detail="Create labels in Settings to file this thread." />
         ) : (

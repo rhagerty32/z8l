@@ -1310,6 +1310,7 @@ function Bubble({
           </MenuItem>
           <MenuDivider />
           <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
+            <div className="menu-kicker">Raw</div>
             <MenuItem onClick={() => { onViewRaw(message, "headers"); close(); }}>
               Headers
             </MenuItem>

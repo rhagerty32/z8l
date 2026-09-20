@@ -3175,8 +3175,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .icon-btn:focus-visible,
 .ghost-chip:focus-visible,
 .primary-chip:focus-visible,
-.menu button:focus-visible,
-.menu-sub-trigger:focus-visible,
 .waiting-dismiss:focus-visible,
 .reply-mode-trigger:focus-visible,
 .send-later-field input:focus-visible,
@@ -8702,9 +8700,9 @@ a.person-popover-row:hover span {
 .menu {
   position: fixed;
   z-index: 20;
-  min-width: 216px;
-  padding: 5px;
-  border-radius: 10px;
+  min-width: 220px;
+  padding: 6px;
+  border-radius: 12px;
   background: var(--bg-elev);
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   box-shadow:
@@ -8713,6 +8711,8 @@ a.person-popover-row:hover span {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  color: var(--text);
+  outline: none;
 }
 
 .menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake) {
@@ -8730,12 +8730,23 @@ a.person-popover-row:hover span {
   gap: 8px;
   color: inherit;
   width: 100%;
-  transition: background var(--motion-fast) ease;
+  transition:
+    background var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
 }
 
-.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):hover:not(:disabled),
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):hover:not(:disabled):not(.is-active):not(:focus-visible) {
+  background: var(--hover);
+}
+
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):focus,
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):focus-visible,
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake).is-active,
 .menu-sub.is-open > .menu-sub-trigger {
-  background: color-mix(in srgb, var(--accent-soft) 68%, var(--hover));
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
+  z-index: 1;
 }
 
 .menu button:disabled {
@@ -8743,10 +8754,10 @@ a.person-popover-row:hover span {
   cursor: default;
 }
 
-.menu button.is-checked,
-.menu button[aria-checked="true"] {
-  background: color-mix(in srgb, var(--accent-soft) 62%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent);
+.menu button.is-checked:not(.is-active):not(:focus-visible),
+.menu button[aria-checked="true"]:not(.is-active):not(:focus-visible) {
+  background: color-mix(in srgb, var(--accent-soft) 38%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 .menu .danger {
@@ -8767,6 +8778,8 @@ a.person-popover-row:hover span {
 }
 
 .menu button:hover:not(:disabled) .menu-icon,
+.menu button.is-active .menu-icon,
+.menu button:focus-visible .menu-icon,
 .menu-sub.is-open .menu-icon,
 .menu button.is-checked .menu-icon {
   color: var(--text-2);
@@ -8829,23 +8842,25 @@ a.person-popover-row:hover span {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  justify-content: center;
+  gap: 4px;
+  min-height: 72px;
   padding: 14px 12px;
   text-align: center;
 }
 
 .menu-empty-title {
   font-size: var(--type-caption);
-  font-weight: 560;
-  letter-spacing: -0.015em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-2);
 }
 
 .menu-empty-detail {
   max-width: 200px;
-  font-size: var(--type-kicker);
+  font-size: var(--type-caption);
   line-height: 1.4;
-  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .menu-sub {
@@ -8858,6 +8873,18 @@ a.person-popover-row:hover span {
 
 .menu.nested {
   z-index: 21;
+  min-width: 200px;
+  padding: 6px;
+  border-radius: 10px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 62%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 40%, var(--bg-list)) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 12px 32px rgb(0 0 0 / 0.36);
 }
 
 .menu.menu-compact {

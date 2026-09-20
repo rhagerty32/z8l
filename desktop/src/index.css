@@ -3348,10 +3348,14 @@ button.sidebar-account-btn:focus-visible {
 
 .icon-btn.list-header-btn:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background-color: color-mix(in srgb, var(--unread-accent, #d57878) 18%, var(--bg-elev));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
 }
 
 .icon-btn.is-on,
@@ -3623,7 +3627,7 @@ button.sidebar-account-btn:focus-visible {
 .conv-title,
 .conv-top .name-rename {
   flex: 1;
-  min-width: 0;
+  min-width: 4ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3713,10 +3717,8 @@ button.sidebar-account-btn:focus-visible {
 
 .conv-hover-actions {
   display: none;
-  position: absolute;
-  right: -2px;
-  top: 50%;
-  transform: translateY(-50%);
+  position: relative;
+  flex: none;
   align-items: center;
   gap: 3px;
   padding: 2px;
@@ -3747,11 +3749,11 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .pin-cell .conv-hover-actions {
+  position: absolute;
   top: auto;
   right: 5px;
   left: 5px;
   bottom: 5px;
-  transform: none;
   justify-content: center;
 }
 
@@ -3780,7 +3782,7 @@ button.sidebar-account-btn:focus-visible {
 .conv-row:hover .conv-top-meta,
 .conv-row:focus-within .conv-top-meta,
 .conv-row.is-actions-open .conv-top-meta {
-  visibility: hidden;
+  display: none;
 }
 
 .conv-hover-btn,
@@ -3836,10 +3838,14 @@ button.sidebar-account-btn:focus-visible {
 .ghost-chip.conv-restore:focus-visible,
 .ghost-chip.conv-restore.is-selected {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background-color: color-mix(in srgb, var(--unread-accent, #d57878) 18%, var(--bg-elev));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
 }
 
 .conv-hover-btn.is-on,
@@ -3853,10 +3859,14 @@ button.sidebar-account-btn:focus-visible {
 .conv-hover-btn.is-on.is-selected,
 .conv-hover-actions .waiting-dismiss.is-on:focus-visible,
 .conv-hover-waiting.is-selected .waiting-dismiss.is-on {
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background-color: color-mix(in srgb, var(--unread-accent, #d57878) 22%, var(--bg-elev));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
 }
 
 .conv-hover-waiting {
@@ -3911,9 +3921,23 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-hover-actions .waiting-dismiss.is-compact {
+  width: 22px;
   height: 22px;
-  padding: 0 7px;
+  padding: 0;
+  gap: 0;
   border-radius: 7px;
+}
+
+.conv-hover-actions .waiting-dismiss span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .waiting-dismiss-icon.is-on {

@@ -75,9 +75,11 @@ import {
   eventMatchesShortcut,
   formatShortcutLabel,
   useShortcutBindings,
+  type ShortcutBinding,
 } from "../shortcuts";
 import { ShortcutKeys } from "./ShortcutHint";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
+import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
 import { ComposerSizeMenu } from "./ComposerSizeMenu";
@@ -181,6 +183,31 @@ function useEditorSettings() {
 
 function useSlashSnippets() {
   return useSyncExternalStore(subscribeSlashSnippets, getSlashSnippets, getSlashSnippets);
+}
+
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
+
+function slashKicker(query: string | null): string {
+  const token = (query ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  if (token.startsWith("quote")) return "Quote";
+  if (token.startsWith("solo")) return "Solo";
+  if (token.startsWith("label")) return "Label";
+  if (token.startsWith("unquote")) return "Unquote";
+  if (token.startsWith("draft")) return "Draft";
+  return "Commands";
+}
+
+function previewSlashSeed(): string | null {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has("slash")) return null;
+  const raw = params.get("slash") ?? "";
+  if (!raw || raw === "1") return "/";
+  return raw.startsWith("/") ? raw : `/${raw}`;
 }
 
 function slashIcon(icon: SlashMenuItem["icon"]) {
@@ -419,6 +446,9 @@ export function Composer({
   hubspotDraftId?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const slashMenuRef = useRef<HTMLDivElement>(null);
+  const slashActiveRef = useRef<HTMLButtonElement>(null);
+  const slashDismissedQuery = useRef<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const savedSelection = useRef<Range | null>(null);
   const syncRaf = useRef<number | undefined>(undefined);
@@ -639,7 +669,34 @@ export function Composer({
         draftReplyAvailable: Boolean(onDraftReply) && draftReplyEnabled,
       })
     : [];
-  const slashOpen = slashItems.length > 0;
+  const slashOpen =
+    slashItems.length > 0 && slashDismissedQuery.current !== slashQueryText;
+  const slashActiveItem = slashItems[slashHighlight];
+  const slashActiveId = slashActiveItem ? `slash-item-${slashActiveItem.id}` : undefined;
+
+  const dismissSlash = () => {
+    slashDismissedQuery.current = slashQueryText;
+    setSlashQueryText(null);
+    ref.current?.focus();
+  };
+
+  const cycleSlash = (dir: 1 | -1) => {
+    if (!slashItems.length) return;
+    setSlashHighlight((i) => (i + dir + slashItems.length) % slashItems.length);
+  };
+
+  useEffect(() => {
+    setSlashHighlight(0);
+    if (slashQueryText == null) return;
+    if (slashDismissedQuery.current != null && slashDismissedQuery.current !== slashQueryText) {
+      slashDismissedQuery.current = null;
+    }
+  }, [slashQueryText]);
+
+  useLayoutEffect(() => {
+    if (!slashOpen) return;
+    slashActiveRef.current?.scrollIntoView({ block: "nearest" });
+  }, [slashOpen, slashHighlight, slashItems.length]);
 
   const refreshSlash = () => {
     if (!slashEnabled) {
@@ -698,7 +755,83 @@ export function Composer({
       if (!exists) onPendingLabelsChange?.([...pendingLabels, item.payload.label]);
     }
     if (item.payload.kind === "draftReply") onDraftReply?.();
+    slashDismissedQuery.current = null;
   };
+
+  useEffect(() => {
+    if (!slashEnabled) return;
+    const seed = previewSlashSeed();
+    if (!seed) return;
+    const root = ref.current;
+    if (!root || editorPlainText(root.innerHTML).length > 0) return;
+    root.textContent = seed;
+    placeCaretAtEnd(root);
+    lastValue.current = root.innerHTML;
+    emitHtmlChange();
+    refreshSlash();
+  }, [slashEnabled]);
+
+  useEffect(() => {
+    if (!slashOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
+      const editor = ref.current;
+      const menu = slashMenuRef.current;
+      const target = e.target;
+      const inside =
+        (target instanceof Node && (editor?.contains(target) || menu?.contains(target))) ||
+        document.activeElement === editor;
+      if (!inside && target instanceof Node && document.body.contains(target) && target !== document.body) {
+        if (e.key !== "Tab" && e.key !== "Escape") return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        cycleSlash(1);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        cycleSlash(-1);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "Home") {
+        e.preventDefault();
+        setSlashHighlight(0);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "End") {
+        e.preventDefault();
+        setSlashHighlight(slashItems.length === 0 ? 0 : slashItems.length - 1);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        cycleSlash(e.shiftKey ? -1 : 1);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "Enter") {
+        const item = slashItems[slashHighlight];
+        if (item && canCommitSlash(item)) {
+          e.preventDefault();
+          applySlashItem(item);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        dismissSlash();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [slashOpen, slashItems, slashHighlight, slashQueryText]);
 
   const insertMergeTag = (token: string) => {
     const el = ref.current;
@@ -1086,24 +1219,71 @@ export function Composer({
             </div>
           ) : null}
           {slashOpen ? (
-            <div className="slash-menu" role="listbox">
-              {slashItems.map((item, index) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={index === slashHighlight}
-                  className={index === slashHighlight ? "slash-menu-item is-active" : "slash-menu-item"}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => applySlashItem(item)}
-                >
-                  <span className="slash-menu-icon">{slashIcon(item.icon)}</span>
+            <div
+              ref={slashMenuRef}
+              id="slash-menu"
+              className="slash-menu"
+              role="listbox"
+              aria-label={`${slashKicker(slashQueryText)} slash commands`}
+              aria-activedescendant={slashActiveId}
+            >
+              <div className="slash-menu-head">
+                <span className="slash-menu-kicker">{slashKicker(slashQueryText)}</span>
+              </div>
+              <div className="slash-menu-well">
+                {slashItems.map((item, index) => {
+                  const active = index === slashHighlight;
+                  const committable = canCommitSlash(item);
+                  return (
+                    <button
+                      key={item.id}
+                      id={`slash-item-${item.id}`}
+                      ref={active ? slashActiveRef : undefined}
+                      type="button"
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={active}
+                      aria-disabled={!committable}
+                      className={[
+                        "slash-menu-item",
+                        active ? "is-active" : "",
+                        committable ? "" : "is-pending",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applySlashItem(item)}
+                    >
+                      <span className="slash-menu-icon">{slashIcon(item.icon)}</span>
+                      <span className="slash-menu-copy">
+                        <strong>{item.title}</strong>
+                        <em>{item.subtitle}</em>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <footer className="slash-menu-footer">
+                <p className="slash-menu-hints">
                   <span>
-                    <strong>{item.title}</strong>
-                    <em>{item.subtitle}</em>
+                    <ShortcutKeys binding={UP_BINDING} />
+                    <ShortcutKeys binding={DOWN_BINDING} />
+                    move
                   </span>
-                </button>
-              ))}
+                  <span>
+                    <ShortcutKeys binding={TAB_BINDING} />
+                    cycle
+                  </span>
+                  <span>
+                    <ShortcutKeys binding={ENTER_BINDING} />
+                    apply
+                  </span>
+                  <span>
+                    <ShortcutKeys binding={ESCAPE_BINDING} />
+                    close
+                  </span>
+                </p>
+              </footer>
             </div>
           ) : null}
           {suggestionPlaceholder ? (
@@ -1120,6 +1300,9 @@ export function Composer({
             lang="en"
             role="textbox"
             aria-multiline="true"
+            aria-expanded={slashOpen}
+            aria-controls={slashOpen ? "slash-menu" : undefined}
+            aria-activedescendant={slashOpen ? slashActiveId : undefined}
             data-placeholder={suggestionPlaceholder ? "" : shownPlaceholder}
             suppressContentEditableWarning
             onBeforeInput={(e) => {
@@ -1217,31 +1400,6 @@ export function Composer({
                 const root = ref.current;
                 if (root && moveComposerLines(root, e.key === "ArrowUp" ? -1 : 1)) emitChange();
                 return;
-              }
-              if (slashOpen) {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setSlashHighlight((i) => Math.min(slashItems.length - 1, i + 1));
-                  return;
-                }
-                if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setSlashHighlight((i) => Math.max(0, i - 1));
-                  return;
-                }
-                if (e.key === "Enter" || e.key === "Tab") {
-                  const item = slashItems[slashHighlight];
-                  if (item && canCommitSlash(item)) {
-                    e.preventDefault();
-                    applySlashItem(item);
-                    return;
-                  }
-                }
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setSlashQueryText(null);
-                  return;
-                }
               }
               if (
                 e.key === "Escape" &&

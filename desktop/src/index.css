@@ -408,6 +408,9 @@ html.electron .settings-pane {
 
 .settings-modal .settings-sidebar,
 .settings-modal .settings-pane {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
   background: transparent;
   border-right: 0;
 }
@@ -426,16 +429,27 @@ html.electron .settings-pane {
 
 .settings-modal .attach-preview-chip:focus-visible,
 .settings-modal .attach-preview-chip.is-selected {
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 0 / 3px 100% no-repeat,
+    color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: none;
   border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+.settings-modal .settings-nav-row.is-active:not(:focus-visible):not(.is-selected) {
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 0 / 2px 100% no-repeat,
+    color-mix(in srgb, var(--selected) 70%, var(--accent-soft));
+  box-shadow: none;
 }
 
 .settings-modal .settings-nav-row:focus-visible,
 .settings-modal .settings-nav-row.is-selected {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 0 / 3px 100% no-repeat,
+    color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: none;
   color: var(--text);
 }
 

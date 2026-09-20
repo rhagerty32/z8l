@@ -5438,7 +5438,7 @@ mark.thread-find.is-current {
   min-width: 0;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
   overflow: hidden;
 }
 

@@ -348,6 +348,34 @@ function shipThread() {
       "Your order confirmation for $64.20 is on the way. Tracking number 1Z999AA10123456784. Delivery Thursday by 8:00 PM.",
       [personal.email],
       [file("sh-rec", "receipt.pdf", 86_000)],
+      {
+        htmlBody: `<table role="presentation" width="600" cellpadding="0" cellspacing="0" bgcolor="#f3f2ee" style="width:600px;background:#f3f2ee">
+  <tr>
+    <td align="center" style="padding:24px 12px">
+      <table role="presentation" width="520" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width:520px;background:#ffffff">
+        <tr>
+          <td bgcolor="#111111" align="left" style="padding:18px 24px;background:#111111;color:#fff;font:650 13px/1.2 sans-serif;letter-spacing:0.08em">AMAZON</td>
+        </tr>
+        <tr>
+          <td style="padding:28px 24px 12px;font:650 22px/1.25 -apple-system,sans-serif;color:#111">Your package is out for delivery</td>
+        </tr>
+        <tr>
+          <td style="padding:0 24px 20px;font:400 14px/1.5 -apple-system,sans-serif;color:#333">
+            Order number 112-4829110-3344. Invoice #1842 for $64.20. Tracking 1Z999AA10123456784. Delivery Thursday by 8:00 PM.
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:0 24px 28px;font:400 13px/1.5 -apple-system,sans-serif;color:#555">
+            <a href="https://www.amazon.com">View your receipt</a>
+            · Unsubscribe
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<img src="https://example.com/spacer.gif" width="1" height="1" alt="" />`,
+      },
     ),
   ];
   return {

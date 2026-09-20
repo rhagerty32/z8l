@@ -10288,47 +10288,17 @@ a.person-popover-row:hover span {
 }
 
 .html-preview-card {
-  width: min(1100px, calc(100vw - 32px));
-  height: min(880px, calc(100vh - 48px));
-  padding: 0;
-  gap: 0;
-  border-radius: 16px;
+  width: min(1100px, calc(100vw - 40px));
+  height: min(880px, calc(100vh - 56px));
 }
 
-.html-preview-card:focus {
-  outline: none;
+.html-preview-card .attach-preview-well {
+  flex: 1;
+  min-height: 0;
 }
 
-.html-preview-card .attach-preview-header {
-  padding: 8px 10px 8px 14px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
-}
-
-.html-preview-card .attach-preview-header .ghost-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 26px;
-  padding: 0 8px 0 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  font-size: 12px;
-  font-weight: 560;
-  color: var(--text-2);
-}
-
-.html-preview-card .attach-preview-header .ghost-chip:hover {
-  background: var(--hover);
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+.html-preview-card .attach-preview-footer {
+  margin-top: 0;
 }
 
 .html-preview-body {
@@ -10336,11 +10306,12 @@ a.person-popover-row:hover span {
   flex: 1;
   min-height: 0;
   max-height: none;
+  height: 100%;
   place-items: unset;
   overflow: hidden;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
   background: #fff;
   -webkit-mask-image: none;
   mask-image: none;
@@ -10348,8 +10319,12 @@ a.person-popover-row:hover span {
 
 .html-preview-body .raw-html-frame {
   flex: 1;
+  width: 100%;
   height: 100%;
   min-height: 0;
+  border: 0;
+  border-radius: 6px;
+  background: #fff;
 }
 
 .ghost-chip:disabled {

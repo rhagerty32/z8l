@@ -1,6 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { emailHtmlForRawDocument } from "../emailHtml";
+import { stepPersonItem } from "../personPopoverNav";
+import type { ShortcutBinding } from "../shortcuts";
+import { ShortcutKeys } from "./ShortcutHint";
+
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
+
+function htmlPreviewActionChips(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-html-preview-item]")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    return el.offsetParent !== null;
+  });
+}
 
 const INLINE_MIN = 180;
 const INLINE_MAX = 760;
@@ -88,22 +103,97 @@ export function HtmlPreviewModal({
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const heading = title?.trim() || "Email";
 
+  const close = () => {
+    const restore = restoreRef.current;
+    onCloseRef.current();
+    restore?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (document.activeElement instanceof HTMLElement) restoreRef.current = document.activeElement;
+  }, []);
+
+  useLayoutEffect(() => {
+    const chips = htmlPreviewActionChips(dialogRef.current);
+    const target = chips[0] ?? dialogRef.current;
+    target?.focus({ preventScroll: true });
+    if (chips[0]) setSelectedKey(chips[0].dataset.htmlPreviewKey ?? null);
+    const id = window.requestAnimationFrame(() => {
+      if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
   useEffect(() => {
-    dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const chips = htmlPreviewActionChips(dialogRef.current);
+      if (!chips.length) {
+        dialogRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const active = target ? chips.indexOf(target) : -1;
+      const next = chips[stepPersonItem(chips.length, active, "Tab", event.shiftKey)];
+      next?.focus({ preventScroll: true });
+      if (next?.dataset.htmlPreviewKey) setSelectedKey(next.dataset.htmlPreviewKey);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.tagName === "IFRAME" || target?.closest("iframe")) return;
+
+    const chips = htmlPreviewActionChips(dialogRef.current);
+    const activeChip = target ? chips.indexOf(target) : -1;
+
+    if (event.key === "Enter" && activeChip < 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowRight" ||
+      event.key === "ArrowLeft" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      if (!chips.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = chips[stepPersonItem(chips.length, activeChip, event.key)] ?? null;
+      next?.focus({ preventScroll: true });
+      setSelectedKey(next?.dataset.htmlPreviewKey ?? null);
+    }
+  };
+
+  const chipClass = (key: string) =>
+    ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   return createPortal(
-    <div className="attach-preview-overlay" role="presentation" onClick={onClose}>
+    <div className="attach-preview-overlay" role="presentation" onClick={close}>
       <div
         ref={dialogRef}
         className="attach-preview-card html-preview-card"
@@ -112,18 +202,49 @@ export function HtmlPreviewModal({
         aria-labelledby="html-preview-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={onDialogKeyDown}
       >
         <header className="attach-preview-header">
-          <strong id="html-preview-title" title={heading}>
-            {heading}
-          </strong>
-          <button className="ghost-chip" type="button" onClick={onClose}>
+          <div className="attach-preview-heading">
+            <span className="attach-preview-kicker">View raw</span>
+            <strong id="html-preview-title" title={heading}>
+              {heading}
+            </strong>
+          </div>
+          <button
+            className={chipClass("close")}
+            type="button"
+            data-html-preview-item=""
+            data-html-preview-key="close"
+            onClick={close}
+            onFocus={() => setSelectedKey("close")}
+            onPointerEnter={() => setSelectedKey("close")}
+          >
             Close
+            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
-        <div className="attach-preview-body html-preview-body">
-          <RawHtmlViewer html={html} />
+        <div className="attach-preview-well">
+          <div className="attach-preview-body html-preview-body">
+            <RawHtmlViewer html={html} />
+          </div>
         </div>
+        <footer className="attach-preview-footer">
+          <p className="attach-preview-hints">
+            <span>
+              <ShortcutKeys binding={TAB_BINDING} />
+              move
+            </span>
+            <span>
+              <ShortcutKeys binding={ENTER_BINDING} />
+              close
+            </span>
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              close
+            </span>
+          </p>
+        </footer>
       </div>
     </div>,
     document.body,

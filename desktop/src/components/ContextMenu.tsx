@@ -272,6 +272,7 @@ function MenuSurface({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const primed = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const triggerRef = useRef(trigger ?? null);
@@ -293,12 +294,15 @@ function MenuSurface({
         return triggerRef.current;
       },
     };
-    const first = collectItems(root)[0];
-    if (first) {
-      setActiveId(itemId(first));
-      first.focus({ preventScroll: true });
-    } else {
-      root.focus({ preventScroll: true });
+    if (!primed.current) {
+      primed.current = true;
+      const first = collectItems(root)[0];
+      if (first) {
+        setActiveId(itemId(first));
+        first.focus({ preventScroll: true });
+      } else {
+        root.focus({ preventScroll: true });
+      }
     }
     const onPointer = (event: PointerEvent) => {
       const item = event.target instanceof Element ? event.target.closest("[data-menu-item]") : null;
@@ -467,6 +471,7 @@ export function MenuSubmenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const closeTimer = useRef<number | null>(null);
+  const restoreTrigger = useRef(false);
 
   const cancelClose = () => {
     if (closeTimer.current != null) {
@@ -487,16 +492,25 @@ export function MenuSubmenu({
 
   const closeSub = useCallback((restoreFocus?: boolean) => {
     cancelClose();
+    restoreTrigger.current = Boolean(restoreFocus);
     setOpen(false);
-    if (!restoreFocus) return;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (open || !restoreTrigger.current) return;
+    restoreTrigger.current = false;
     const trigger = triggerRef.current;
     const parent = trigger?.closest("[data-z8l-menu]");
-    if (trigger && parent instanceof HTMLElement) {
-      trigger.focus({ preventScroll: true });
-      const parentLayer = layers.find((layer) => layer.root === parent);
+    if (!trigger || !(parent instanceof HTMLElement)) return;
+    const parentLayer = layers.find((layer) => layer.root === parent);
+    parentLayer?.setActiveId(itemId(trigger));
+    trigger.focus({ preventScroll: true });
+    const raf = window.requestAnimationFrame(() => {
       parentLayer?.setActiveId(itemId(trigger));
-    }
-  }, []);
+      if (document.activeElement !== trigger) trigger.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
 
   const fit = useCallback(() => {
     const trigger = triggerRef.current;

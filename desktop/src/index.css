@@ -5358,7 +5358,7 @@ mark.thread-find.is-current {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(300px, calc(100vw - 24px));
+  width: min(328px, calc(100vw - 24px));
   padding: 8px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
@@ -5615,7 +5615,9 @@ a.person-popover-row:hover span {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 2px 2px 0;
+  margin-top: 2px;
+  padding: 8px 2px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   font-size: 10px;
   line-height: 1.4;
   letter-spacing: 0.01em;
@@ -5626,6 +5628,10 @@ a.person-popover-row:hover span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.person-popover-footer .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .bubble-name {

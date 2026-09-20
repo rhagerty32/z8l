@@ -7256,6 +7256,8 @@ a.person-popover-row:hover span {
 .command-palette-footer-hints .shortcut-keycap,
 .slash-menu .shortcut-keycap,
 .slash-menu-hints .shortcut-keycap,
+.recipient-typeahead .shortcut-keycap,
+.recipient-typeahead-hints .shortcut-keycap,
 .person-popover .shortcut-keycap,
 .person-popover-footer .shortcut-keycap,
 .attach-preview-card .shortcut-keycap,
@@ -8806,6 +8808,11 @@ a.person-popover-row:hover span {
   background: color-mix(in srgb, var(--hover) 80%, transparent);
 }
 
+.recipient-summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .recipient-summary-chevron {
   margin-left: auto;
   flex: none;
@@ -8840,14 +8847,14 @@ a.person-popover-row:hover span {
 .recipient-header {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .recipient-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
 }
 
 .recipient-done {
@@ -8866,6 +8873,7 @@ a.person-popover-row:hover span {
   text-transform: uppercase;
   padding: 0 8px;
   height: 22px;
+  min-height: 22px;
   border-radius: 7px;
   flex: none;
 }
@@ -8876,10 +8884,16 @@ a.person-popover-row:hover span {
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
+.recipient-done:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  color: var(--text);
+}
+
 .recipient-lane {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   flex: 1;
 }
@@ -8899,20 +8913,30 @@ a.person-popover-row:hover span {
   position: relative;
   flex: 1;
   min-width: 0;
-  min-height: 30px;
-  padding: 3px 4px;
+  min-height: 28px;
+  padding: 2px 4px;
   border-radius: 8px;
   border: 1px solid transparent;
 }
 
 .recipient-lane:focus-within .recipient-field {
-  background: color-mix(in srgb, var(--hover) 55%, transparent);
-  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 
 .recipient-lane.is-drop .recipient-field {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  outline: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--hover));
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    inset 2px 0 0 var(--accent);
+  outline: none;
 }
 
 .recipient-chips {
@@ -8927,19 +8951,21 @@ a.person-popover-row:hover span {
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 1px 5px 1px 2px;
+  min-height: 22px;
+  padding: 0 6px 0 3px;
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 999px;
+  border-radius: 7px;
   background:
     linear-gradient(
       180deg,
       color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 55%, var(--bg-elev)) 100%
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  font-size: var(--type-caption);
-  font-weight: 540;
-  letter-spacing: -0.01em;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
   cursor: grab;
   user-select: none;
   touch-action: none;
@@ -8954,10 +8980,30 @@ a.person-popover-row:hover span {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 14rem;
+  color: inherit;
 }
 
 .recipient-chip.is-source {
   opacity: 0.4;
+}
+
+.recipient-chip:hover:not(.is-selected):not(.is-source) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.recipient-chip.is-selected,
+.recipient-chip:focus-visible {
+  outline: none;
+  color: var(--text);
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  box-shadow: var(--focus-ring);
 }
 
 .recipient-chip:active {
@@ -9007,26 +9053,65 @@ a.person-popover-row:hover span {
   left: 0;
   right: auto;
   top: calc(100% + 6px);
-  z-index: 20;
-  width: min(320px, calc(100vw - 24px));
+  z-index: 40;
+  width: min(340px, calc(100vw - 24px));
   min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 8px;
   background: var(--bg-elev);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 10%);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   border-radius: 12px;
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
     0 16px 40px rgb(0 0 0 / 0.5);
+  color: var(--text);
   overflow: hidden;
 }
 
+.recipient-typeahead-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
 .recipient-typeahead-kicker {
-  padding: 2px 8px 6px;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.recipient-typeahead-well {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.recipient-typeahead-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(240px, 40vh);
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
 }
 
 .recipient-typeahead-item {
@@ -9034,37 +9119,96 @@ a.person-popover-row:hover span {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
   background: transparent;
   color: inherit;
   text-align: left;
-  padding: 5px 8px;
-  min-height: 36px;
 }
 
-.recipient-typeahead-item span {
+.recipient-typeahead-item:last-child {
+  border-bottom: 0;
+}
+
+.recipient-typeahead-item:hover:not(.is-active) {
+  background: var(--hover);
+}
+
+.recipient-typeahead-item.is-active,
+.recipient-typeahead-item:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
+  z-index: 1;
+}
+
+.recipient-typeahead-copy {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+  flex: 1;
 }
 
 .recipient-typeahead-item strong {
-  font-size: var(--type-body);
-  font-weight: 620;
-  letter-spacing: -0.02em;
+  display: block;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .recipient-typeahead-item em {
+  display: block;
   font-style: normal;
-  font-size: 11px;
-  color: var(--text-3);
+  font-size: 10px;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.recipient-typeahead-item.is-active,
-.recipient-typeahead-item:hover {
-  background: color-mix(in srgb, var(--accent-soft) 68%, var(--hover));
+.recipient-typeahead-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 6px 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.recipient-typeahead-hints {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.recipient-typeahead-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.recipient-typeahead-hints .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .reply-mode {

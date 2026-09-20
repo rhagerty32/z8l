@@ -1,8 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { givenNameFrom, initialsFrom } from "../person";
+import { stepPersonItem } from "../personPopoverNav";
+import type { ShortcutBinding } from "../shortcuts";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
+import { ShortcutKeys } from "./ShortcutHint";
+
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 export type RecipientLane = "to" | "cc" | "bcc";
 
@@ -130,6 +138,10 @@ function tokenRank(token: string, name: string, email: string): number | null {
   return null;
 }
 
+function optionId(typeaheadId: string, email: string): string {
+  return `${typeaheadId}-${email.replace(/[^a-z0-9]+/gi, "-")}`;
+}
+
 function looksLikeEmail(query: string): boolean {
   const parts = query.split("@");
   return parts.length === 2 && Boolean(parts[0]) && (parts[1]?.includes(".") ?? false);
@@ -166,6 +178,9 @@ export function RecipientHeader({
   const [draggingEmail, setDraggingEmail] = useState<string | null>(null);
   const [hoverLane, setHoverLane] = useState<RecipientLane | null>(null);
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLButtonElement>(null);
+  const focusSummary = useRef(false);
   const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
   const bookRef = useRef(book);
   bookRef.current = book;
@@ -182,6 +197,26 @@ export function RecipientHeader({
   useEffect(() => {
     if (draggingEmail) onExpandedChange(true);
   }, [draggingEmail, onExpandedChange]);
+
+  useEffect(() => {
+    if (expanded || !focusSummary.current) return;
+    focusSummary.current = false;
+    summaryRef.current?.focus({ preventScroll: true });
+  }, [expanded]);
+
+  const collapseHeader = () => {
+    focusSummary.current = true;
+    onExpandedChange(false);
+  };
+
+  const onHeaderKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.key !== "Escape") return;
+    if (headerRef.current?.querySelector(".recipient-typeahead")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    collapseHeader();
+  };
 
   const receive = (email: string, lane: RecipientLane) => {
     onChange(applyRecipientMove(email, lane, bookRef.current));
@@ -256,9 +291,11 @@ export function RecipientHeader({
   if (!expanded) {
     return (
       <button
+        ref={summaryRef}
         type="button"
         className="recipient-summary"
         onClick={() => onExpandedChange(true)}
+        aria-expanded="false"
         aria-label={summaryLabel}
         title="Edit recipients"
       >
@@ -286,7 +323,7 @@ export function RecipientHeader({
   const ghostName = draggingEmail ? personForEmail(draggingEmail, people).name : "";
 
   return (
-    <div className="recipient-header">
+    <div ref={headerRef} className="recipient-header" onKeyDown={onHeaderKeyDown}>
       <div className="recipient-row">
         <RecipientEditor
           lane="to"
@@ -299,8 +336,13 @@ export function RecipientHeader({
           onChipPointerDown={beginChipPointer}
           onReceive={(email) => dropOnLane(email, "to")}
           onChange={(emails) => onChange({ ...book, to: emails })}
+          onEscape={collapseHeader}
         />
-        <button type="button" className="recipient-done" onClick={() => onExpandedChange(false)}>
+        <button
+          type="button"
+          className="recipient-done"
+          onClick={() => onExpandedChange(false)}
+        >
           Done
         </button>
       </div>
@@ -315,6 +357,7 @@ export function RecipientHeader({
         onChipPointerDown={beginChipPointer}
         onReceive={(email) => dropOnLane(email, "cc")}
         onChange={(emails) => onChange({ ...book, cc: emails })}
+        onEscape={collapseHeader}
       />
       <RecipientEditor
         lane="bcc"
@@ -328,6 +371,7 @@ export function RecipientHeader({
         onChipPointerDown={beginChipPointer}
         onReceive={(email) => dropOnLane(email, "bcc")}
         onChange={(emails) => onChange({ ...book, bcc: emails })}
+        onEscape={collapseHeader}
       />
       {ghost && draggingEmail ? (
         <div className="recipient-drag-ghost" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>
@@ -350,6 +394,7 @@ export function RecipientEditor({
   onChipPointerDown,
   onReceive,
   onChange,
+  onEscape,
 }: {
   lane: RecipientLane;
   label: string;
@@ -362,12 +407,16 @@ export function RecipientEditor({
   onChipPointerDown: (email: string, event: ReactPointerEvent) => void;
   onReceive: (email: string) => void;
   onChange: (emails: string[]) => void;
+  onEscape?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const [focused, setFocused] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [selectedChip, setSelectedChip] = useState<number | null>(null);
   const dragEnterCount = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const typeaheadId = `recipient-typeahead-${lane}`;
 
   const blocked = useMemo(
     () => new Set([...excluding, ...emails].map((item) => item.toLowerCase())),
@@ -384,13 +433,20 @@ export function RecipientEditor({
   }, [query, people, blocked]);
 
   const sourceKey = draggingEmail?.toLowerCase() ?? null;
-  const showPicker = focused && query.trim().length > 0 && matches.length > 0;
+  const showPicker = focused && listOpen && matches.length > 0;
+
+  useEffect(() => {
+    setHighlight((index) => (matches.length ? Math.min(index, matches.length - 1) : 0));
+  }, [matches.length]);
 
   const commitPerson = (person: Person) => {
     const email = person.email.toLowerCase();
     if (!blocked.has(email)) onChange([...emails, email]);
     setQuery("");
     setHighlight(0);
+    setListOpen(false);
+    setSelectedChip(null);
+    inputRef.current?.focus();
   };
 
   const commitRaw = (raw: string) => {
@@ -408,6 +464,8 @@ export function RecipientEditor({
     if (trimmed.includes("@") && !blocked.has(q)) onChange([...emails, q]);
     setQuery("");
     setHighlight(0);
+    setListOpen(false);
+    setSelectedChip(null);
   };
 
   const commitHighlighted = () => {
@@ -447,14 +505,18 @@ export function RecipientEditor({
       <span className="recipient-label">{label}</span>
       <div className="recipient-field" onClick={() => inputRef.current?.focus()}>
         <div className="recipient-chips">
-          {emails.map((email) => {
+          {emails.map((email, chipIndex) => {
             const isSource = sourceKey === email.toLowerCase();
             const person = personForEmail(email, people);
+            const selected = selectedChip === chipIndex;
             return (
               <span
                 key={email}
-                className={isSource ? "recipient-chip is-source" : "recipient-chip"}
+                className={["recipient-chip", isSource ? "is-source" : "", selected ? "is-selected" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
                 draggable
+                aria-selected={selected}
                 title={`${email}\nDrag to To, Cc, or Bcc`}
                 onPointerDown={(event) => {
                   if ((event.target as HTMLElement).closest("button")) return;
@@ -476,6 +538,7 @@ export function RecipientEditor({
                 <span className="recipient-chip-name">{person.name}</span>
                 <button
                   type="button"
+                  tabIndex={-1}
                   draggable={false}
                   aria-label={`Remove ${email}`}
                   onPointerDown={(event) => event.stopPropagation()}
@@ -483,6 +546,7 @@ export function RecipientEditor({
                   onClick={(event) => {
                     event.stopPropagation();
                     onChange(emails.filter((item) => item !== email));
+                    setSelectedChip(null);
                   }}
                 >
                   <X size={10} strokeWidth={2.5} />
@@ -495,6 +559,13 @@ export function RecipientEditor({
             className="recipient-input"
             value={query}
             placeholder={emails.length ? "" : placeholder}
+            role="combobox"
+            aria-expanded={showPicker}
+            aria-controls={showPicker ? typeaheadId : undefined}
+            aria-activedescendant={
+              showPicker && matches[highlight] ? optionId(typeaheadId, matches[highlight].email) : undefined
+            }
+            aria-autocomplete="list"
             onChange={(event) => {
               const next = event.target.value;
               if (next.includes(",")) {
@@ -502,61 +573,148 @@ export function RecipientEditor({
                 const last = parts.pop() ?? "";
                 for (const part of parts) commitRaw(part);
                 setQuery(last);
+                setListOpen(last.trim().length > 0);
               } else {
                 setQuery(next);
+                setListOpen(next.trim().length > 0);
               }
               setHighlight(0);
+              setSelectedChip(null);
             }}
-            onFocus={() => setFocused(true)}
+            onFocus={() => {
+              setFocused(true);
+              if (query.trim()) setListOpen(true);
+            }}
             onBlur={() => {
-              window.setTimeout(() => setFocused(false), 120);
+              window.setTimeout(() => {
+                setFocused(false);
+                setListOpen(false);
+              }, 120);
             }}
             onKeyDown={(event) => {
-              if (event.key === "ArrowUp" && matches.length) {
+              if (event.nativeEvent.isComposing || event.key === "Process") return;
+
+              if (event.key === "Escape") {
                 event.preventDefault();
-                setHighlight((index) => Math.max(0, index - 1));
+                event.stopPropagation();
+                if (showPicker) {
+                  setListOpen(false);
+                  setSelectedChip(null);
+                  return;
+                }
+                onEscape?.();
                 return;
               }
-              if (event.key === "ArrowDown" && matches.length) {
-                event.preventDefault();
-                setHighlight((index) => Math.min(matches.length - 1, index + 1));
-                return;
-              }
-              if (event.key === "Enter" || event.key === "Tab") {
-                if (query.trim()) {
+
+              if (showPicker && matches.length) {
+                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setHighlight((index) => stepPersonItem(matches.length, index, event.key));
+                  return;
+                }
+                if (event.key === "Tab") {
+                  event.preventDefault();
+                  setHighlight((index) => stepPersonItem(matches.length, index, "Tab", event.shiftKey));
+                  return;
+                }
+                if (event.key === "Enter") {
                   event.preventDefault();
                   commitHighlighted();
+                  return;
                 }
-                return;
               }
-              if (event.key === "Backspace" && !query && emails.length) {
+
+              if (!query) {
+                if (event.key === "ArrowDown" && matches.length) {
+                  event.preventDefault();
+                  setListOpen(true);
+                  setHighlight(0);
+                  return;
+                }
+                if (event.key === "ArrowLeft" && emails.length) {
+                  event.preventDefault();
+                  setSelectedChip((index) => (index == null ? emails.length - 1 : Math.max(0, index - 1)));
+                  return;
+                }
+                if (event.key === "ArrowRight" && emails.length) {
+                  event.preventDefault();
+                  setSelectedChip((index) => (index == null || index >= emails.length - 1 ? null : index + 1));
+                  return;
+                }
+                if ((event.key === "Backspace" || event.key === "Delete") && emails.length) {
+                  event.preventDefault();
+                  if (selectedChip != null) {
+                    const next = emails.filter((_, index) => index !== selectedChip);
+                    onChange(next);
+                    setSelectedChip(next.length ? Math.min(selectedChip, next.length - 1) : null);
+                  } else {
+                    onChange(emails.slice(0, -1));
+                  }
+                  return;
+                }
+              }
+
+              if (event.key === "Enter" && query.trim()) {
                 event.preventDefault();
-                const last = emails[emails.length - 1];
-                onChange(emails.filter((item) => item !== last));
+                commitHighlighted();
               }
             }}
           />
         </div>
         {showPicker ? (
-          <div className="recipient-typeahead" role="listbox">
-            <div className="recipient-typeahead-kicker">People</div>
-            {matches.map((person, index) => (
-              <button
-                key={person.email}
-                type="button"
-                role="option"
-                aria-selected={index === highlight}
-                className={index === highlight ? "recipient-typeahead-item is-active" : "recipient-typeahead-item"}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => commitPerson(person)}
-              >
-                <Avatar person={person} size={22} />
+          <div
+            id={typeaheadId}
+            className="recipient-typeahead"
+            role="listbox"
+            aria-label="People"
+          >
+            <div className="recipient-typeahead-head">
+              <span className="recipient-typeahead-kicker">People</span>
+            </div>
+            <div className="recipient-typeahead-well">
+              <div className="recipient-typeahead-list">
+                {matches.map((person, index) => {
+                  const active = index === highlight;
+                  return (
+                    <button
+                      key={person.email}
+                      id={optionId(typeaheadId, person.email)}
+                      type="button"
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={active}
+                      className={active ? "recipient-typeahead-item is-active" : "recipient-typeahead-item"}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setHighlight(index)}
+                      onClick={() => commitPerson(person)}
+                    >
+                      <Avatar person={person} size={22} />
+                      <span className="recipient-typeahead-copy">
+                        <strong>{person.name}</strong>
+                        <em>{person.email}</em>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <footer className="recipient-typeahead-footer">
+              <p className="recipient-typeahead-hints">
                 <span>
-                  <strong>{person.name}</strong>
-                  <em>{person.email}</em>
+                  <ShortcutKeys binding={UP_BINDING} />
+                  <ShortcutKeys binding={DOWN_BINDING} />
+                  move
                 </span>
-              </button>
-            ))}
+                <span>
+                  <ShortcutKeys binding={ENTER_BINDING} />
+                  add
+                </span>
+                <span>
+                  <ShortcutKeys binding={ESCAPE_BINDING} />
+                  close
+                </span>
+              </p>
+            </footer>
           </div>
         ) : null}
       </div>

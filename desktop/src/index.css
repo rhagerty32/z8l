@@ -8808,9 +8808,10 @@ a.person-popover-row:hover span {
   background: color-mix(in srgb, var(--hover) 80%, transparent);
 }
 
+.recipient-summary:focus,
 .recipient-summary:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .recipient-summary-chevron {
@@ -8886,7 +8887,7 @@ a.person-popover-row:hover span {
 
 .recipient-done:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
   color: var(--text);
 }
 
@@ -8931,11 +8932,11 @@ a.person-popover-row:hover span {
 }
 
 .recipient-lane.is-drop .recipient-field {
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--hover));
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 14%, var(--hover));
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
-    inset 2px 0 0 var(--accent);
+    inset 2px 0 0 var(--unread-accent, #d57878);
   outline: none;
 }
 
@@ -8998,12 +8999,12 @@ a.person-popover-row:hover span {
   outline: none;
   color: var(--text);
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  background-image: linear-gradient(var(--accent), var(--accent));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
   background-size: 3px 100%;
   background-repeat: no-repeat;
   background-position: 0 0;
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  box-shadow: var(--focus-ring);
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .recipient-chip:active {
@@ -9141,7 +9142,7 @@ a.person-popover-row:hover span {
 .recipient-typeahead-item:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  background-image: linear-gradient(var(--accent), var(--accent));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
   background-size: 3px 100%;
   background-repeat: no-repeat;
   background-position: 0 0;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
@@ -9,6 +9,7 @@ import {
   snippet,
 } from "../format";
 import { Icon, SplitSlotIcon } from "../icons";
+import { stepPersonItem } from "../personPopoverNav";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
@@ -25,6 +26,86 @@ import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag
 import { splitSlotFor } from "../threadLayout";
 
 type Menu = { id: string; x: number; y: number };
+
+function rowActionButtons(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>("button")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    return el.offsetParent !== null;
+  });
+}
+
+function handleRowActionKeys(
+  event: ReactKeyboardEvent,
+  rowEl: HTMLElement | null,
+  snoozeOpen: boolean,
+) {
+  if (event.nativeEvent.isComposing || event.key === "Process") return;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  const strip = target?.closest<HTMLElement>(".conv-hover-actions") ?? null;
+  const chips = rowActionButtons(strip);
+  const active = target ? chips.indexOf(target) : -1;
+
+  if (event.key === "Escape") {
+    if (snoozeOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    rowEl?.focus({ preventScroll: true });
+    return;
+  }
+
+  if (active < 0) return;
+  if (
+    event.key === "ArrowDown" ||
+    event.key === "ArrowUp" ||
+    event.key === "ArrowRight" ||
+    event.key === "ArrowLeft" ||
+    event.key === "Home" ||
+    event.key === "End"
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "ArrowLeft" && active === 0) {
+      rowEl?.focus({ preventScroll: true });
+      return;
+    }
+    chips[stepPersonItem(chips.length, active, event.key)]?.focus({ preventScroll: true });
+  }
+}
+
+function handleRowChromeKeys(
+  event: ReactKeyboardEvent<HTMLElement>,
+  opts: { renaming: boolean; snoozeOpen: boolean; onOpen: () => void },
+) {
+  if (opts.renaming || event.nativeEvent.isComposing || event.key === "Process") return;
+  const row = event.currentTarget;
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (target?.closest("input, textarea, .name-rename")) return;
+
+  if (target?.closest(".conv-hover-actions")) {
+    handleRowActionKeys(event, row, opts.snoozeOpen);
+    return;
+  }
+
+  if (event.key === "Enter") {
+    event.preventDefault();
+    opts.onOpen();
+    return;
+  }
+
+  if (event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey)) {
+    const first = rowActionButtons(row.querySelector(".conv-hover-actions"))[0];
+    if (!first) return;
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return;
+  }
+
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    actions().selectRelative(event.key === "ArrowDown" ? 1 : -1);
+  }
+}
 
 export function ConversationList({ state, onSearch }: { state: AppState; onSearch: () => void }) {
   const prefs = useAppPrefs();
@@ -45,6 +126,20 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     setSplitListTarget(listRef.current);
     return () => setSplitListTarget(null);
   }, []);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || !state.selectedID) return;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !list.contains(active)) return;
+    const fromRow = active.closest<HTMLElement>(".conv-row, .pin-cell");
+    if (!fromRow) return;
+    const next = list.querySelector<HTMLElement>(
+      `[data-conversation-id="${CSS.escape(state.selectedID)}"]`,
+    );
+    if (!next || next === fromRow || next.contains(active)) return;
+    next.focus({ preventScroll: true });
+  }, [state.selectedID]);
 
   return (
     <section
@@ -186,6 +281,9 @@ function PinCell({
   const source = drag.active && drag.conversationID === conversation.id;
   const slot = splitSlotFor(state.threadLayout, conversation.id);
   const splitOpen = Boolean(slot);
+  const [snoozeOpen, setSnoozeOpen] = useState(false);
+  const snoozeBtnRef = useRef<HTMLButtonElement>(null);
+  const open = () => actions().selectConversation(conversation.id);
   return (
     <div
       className={[
@@ -194,6 +292,7 @@ function PinCell({
         conversation.unread ? "is-unread" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
+        snoozeOpen ? "is-actions-open" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -203,16 +302,14 @@ function PinCell({
       onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, "")}
       onClick={() => {
         if (renaming || consumeSplitDragClick()) return;
-        actions().selectConversation(conversation.id);
+        open();
       }}
       onDoubleClick={() => onBeginRename()}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && !renaming) actions().selectConversation(conversation.id);
-      }}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open })}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
       {slot ? (
@@ -230,6 +327,31 @@ function PinCell({
         )}
       </span>
       <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} size={9} />
+      <RowHoverActions
+        state={state}
+        conversation={conversation}
+        snoozeOpen={snoozeOpen}
+        snoozeBtnRef={snoozeBtnRef}
+        onToggleSnooze={() => setSnoozeOpen((open) => !open)}
+      />
+      {snoozeOpen && snoozeBtnRef.current ? (
+        <SnoozePopover
+          conversationID={conversation.id}
+          anchor={snoozeBtnRef.current.getBoundingClientRect()}
+          onPick={(until) => {
+            actions().snooze(conversation.id, until);
+            setSnoozeOpen(false);
+          }}
+          onWake={() => {
+            actions().unsnooze(conversation.id);
+            setSnoozeOpen(false);
+          }}
+          onClose={() => {
+            setSnoozeOpen(false);
+            snoozeBtnRef.current?.closest<HTMLElement>(".conv-row, .pin-cell")?.focus({ preventScroll: true });
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -261,6 +383,7 @@ function ConversationRow({
   const outgoing = last ? last.from === state.account?.email : false;
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const snoozeBtnRef = useRef<HTMLButtonElement>(null);
+  const open = () => actions().selectConversation(conversation.id);
 
   return (
     <div
@@ -278,16 +401,14 @@ function ConversationRow({
       onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, preview)}
       onClick={() => {
         if (renaming || consumeSplitDragClick()) return;
-        actions().selectConversation(conversation.id);
+        open();
       }}
       onDoubleClick={() => onBeginRename()}
       onContextMenu={(e) => {
         e.preventDefault();
         onMenu(e.clientX, e.clientY);
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && !renaming) actions().selectConversation(conversation.id);
-      }}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open })}
     >
       <div className="conv-top">
         {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
@@ -357,7 +478,10 @@ function ConversationRow({
             actions().unsnooze(conversation.id);
             setSnoozeOpen(false);
           }}
-          onClose={() => setSnoozeOpen(false)}
+          onClose={() => {
+            setSnoozeOpen(false);
+            snoozeBtnRef.current?.closest<HTMLElement>(".conv-row, .pin-cell")?.focus({ preventScroll: true });
+          }}
         />
       ) : null}
     </div>
@@ -385,27 +509,43 @@ function RowHoverActions({
   const waiting = conversationWaitingStatus(conversation, state);
   const archiveLabel = archived ? "Unarchive" : "Archive";
   const readLabel = unread ? "Mark as read" : "Mark as unread";
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const chipClass = (key: string, on = false) =>
+    ["icon-btn", "conv-hover-btn", on ? "is-on" : "", selectedKey === key ? "is-selected" : ""]
+      .filter(Boolean)
+      .join(" ");
 
   return (
     <span
       className="conv-hover-actions"
+      role="toolbar"
+      aria-label="Conversation actions"
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {waiting ? (
-        <WaitingDismissControl
-          status={waiting}
-          compact
-          onClick={() => actions().toggleWaitingDismiss(conversation.id)}
-        />
+        <span
+          className={selectedKey === "waiting" ? "conv-hover-waiting is-selected" : "conv-hover-waiting"}
+          onFocusCapture={() => setSelectedKey("waiting")}
+          onPointerEnter={() => setSelectedKey("waiting")}
+        >
+          <WaitingDismissControl
+            status={waiting}
+            compact
+            onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+          />
+        </span>
       ) : null}
       {canArchive || archived ? (
         <button
-          className="icon-btn conv-hover-btn"
+          className={chipClass("archive")}
           type="button"
+          data-row-action="archive"
           title={archiveHint ? `${archiveLabel} (${archiveHint})` : archiveLabel}
           aria-label={archiveLabel}
+          onFocus={() => setSelectedKey("archive")}
+          onPointerEnter={() => setSelectedKey("archive")}
           onClick={() => {
             if (archived) actions().unarchive(conversation.id);
             else actions().archive(conversation.id);
@@ -415,10 +555,13 @@ function RowHoverActions({
         </button>
       ) : null}
       <button
-        className="icon-btn conv-hover-btn"
+        className={chipClass("read")}
         type="button"
+        data-row-action="read"
         title={unreadHint ? `${readLabel} (${unreadHint})` : readLabel}
         aria-label={readLabel}
+        onFocus={() => setSelectedKey("read")}
+        onPointerEnter={() => setSelectedKey("read")}
         onClick={() => {
           if (unread) actions().markRead(conversation.id);
           else actions().markUnread(conversation.id);
@@ -429,32 +572,46 @@ function RowHoverActions({
       {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
         <button
           ref={snoozeBtnRef}
-          className={snoozeOpen ? "icon-btn conv-hover-btn is-on" : "icon-btn conv-hover-btn"}
+          className={chipClass("snooze", snoozeOpen)}
           type="button"
+          data-row-action="snooze"
           title="Remind me later"
           aria-label="Remind me later"
           aria-haspopup="dialog"
           aria-expanded={snoozeOpen}
           data-z8l-snooze=""
+          onFocus={() => setSelectedKey("snooze")}
+          onPointerEnter={() => setSelectedKey("snooze")}
           onClick={onToggleSnooze}
         >
           <Icon name="snooze" size={15} />
         </button>
       ) : null}
-      <ListRestoreActions conversation={conversation} />
+      <ListRestoreActions conversation={conversation} selected={selectedKey === "restore"} onSelect={() => setSelectedKey("restore")} />
     </span>
   );
 }
 
-function ListRestoreActions({ conversation }: { conversation: Conversation }) {
+function ListRestoreActions({
+  conversation,
+  selected,
+  onSelect,
+}: {
+  conversation: Conversation;
+  selected?: boolean;
+  onSelect?: () => void;
+}) {
   const archiveHint = formatShortcutLabel(getBinding("archive"));
   if (conversation.mailbox === "spam") {
     return (
       <span className="conv-row-actions">
         <button
-          className="ghost-chip conv-restore"
+          className={selected ? "ghost-chip conv-restore is-selected" : "ghost-chip conv-restore"}
           type="button"
+          data-row-action="restore"
           title={archiveHint ? `Not Spam (${archiveHint})` : "Not Spam"}
+          onFocus={onSelect}
+          onPointerEnter={onSelect}
           onClick={(e) => {
             e.stopPropagation();
             actions().setSpam(conversation.id, false);

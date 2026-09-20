@@ -3272,7 +3272,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-2);
 }
 
-.icon-btn.list-header-btn:hover {
+.icon-btn.list-header-btn:hover:not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
@@ -3344,6 +3344,14 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 button.sidebar-account-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+.icon-btn.list-header-btn:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
 }
 
 .icon-btn.is-on,
@@ -3466,9 +3474,20 @@ button.sidebar-account-btn:focus-visible {
   border-color: color-mix(in srgb, var(--border) 100%, var(--text) 6%);
 }
 
+.pin-cell:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  box-shadow: var(--focus-ring);
+}
+
 .pin-cell.is-selected {
   background: color-mix(in srgb, var(--theme-selected, var(--selected)) 88%, var(--bg-elev));
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.pin-cell.is-selected:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  box-shadow: var(--focus-ring);
 }
 
 .pin-title {
@@ -3560,10 +3579,23 @@ button.sidebar-account-btn:focus-visible {
   background: color-mix(in srgb, var(--hover) 92%, transparent);
 }
 
+.conv-row:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: var(--focus-ring);
+}
+
 .conv-row.is-selected {
   background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
   border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.conv-row.is-selected:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent),
+    var(--focus-ring);
 }
 
 .conv-row.is-unread {
@@ -3686,17 +3718,17 @@ button.sidebar-account-btn:focus-visible {
   top: 50%;
   transform: translateY(-50%);
   align-items: center;
-  gap: 1px;
+  gap: 3px;
   padding: 2px;
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--bg-elev) 94%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-elev)) 100%
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
     );
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
   z-index: 1;
   pointer-events: none;
 }
@@ -3706,42 +3738,134 @@ button.sidebar-account-btn:focus-visible {
 }
 
 .conv-row:hover .conv-hover-actions,
-.conv-row.is-actions-open .conv-hover-actions {
+.conv-row:focus-within .conv-hover-actions,
+.conv-row.is-actions-open .conv-hover-actions,
+.pin-cell:hover .conv-hover-actions,
+.pin-cell:focus-within .conv-hover-actions,
+.pin-cell.is-actions-open .conv-hover-actions {
   display: flex;
+}
+
+.pin-cell .conv-hover-actions {
+  top: auto;
+  right: 5px;
+  left: 5px;
+  bottom: 5px;
+  transform: none;
+  justify-content: center;
+}
+
+.pin-cell:hover .pin-title,
+.pin-cell:focus-within .pin-title,
+.pin-cell.is-actions-open .pin-title,
+.pin-cell:hover .label-marks,
+.pin-cell:focus-within .label-marks,
+.pin-cell.is-actions-open .label-marks {
+  visibility: hidden;
 }
 
 .conv-row.is-unread .conv-hover-actions,
 .conv-row.is-selected .conv-hover-actions,
 .conv-row.is-selected:hover .conv-hover-actions,
-.conv-row.is-selected.is-actions-open .conv-hover-actions {
+.conv-row.is-selected.is-actions-open .conv-hover-actions,
+.pin-cell.is-selected .conv-hover-actions {
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--bg-elev) 94%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-elev)) 100%
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
     );
 }
 
-.conv-hover-actions .icon-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
 .conv-row:hover .conv-top-meta,
+.conv-row:focus-within .conv-top-meta,
 .conv-row.is-actions-open .conv-top-meta {
   visibility: hidden;
 }
 
-.conv-hover-btn {
+.conv-hover-btn,
+.conv-hover-actions .waiting-dismiss,
+.ghost-chip.conv-restore {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  min-height: 22px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+}
+
+.conv-hover-actions .waiting-dismiss {
+  width: auto;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
 }
 
 .ghost-chip.conv-restore {
+  width: auto;
+  padding: 0 7px;
   font-size: 11px;
-  padding: 2px 7px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
   color: var(--text-1);
+}
+
+.conv-hover-btn:hover:not(:focus-visible):not(.is-selected):not(.is-on),
+.conv-hover-actions .waiting-dismiss:hover:not(:focus-visible):not(.is-on),
+.ghost-chip.conv-restore:hover:not(:focus-visible):not(.is-selected),
+.conv-hover-waiting:not(.is-selected) .waiting-dismiss:hover:not(:focus-visible):not(.is-on) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.conv-hover-btn:focus-visible,
+.conv-hover-btn.is-selected,
+.conv-hover-actions .waiting-dismiss:focus-visible,
+.conv-hover-waiting.is-selected .waiting-dismiss,
+.ghost-chip.conv-restore:focus-visible,
+.ghost-chip.conv-restore.is-selected {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+.conv-hover-btn.is-on,
+.conv-hover-actions .waiting-dismiss.is-on {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+}
+
+.conv-hover-btn.is-on:focus-visible,
+.conv-hover-btn.is-on.is-selected,
+.conv-hover-actions .waiting-dismiss.is-on:focus-visible,
+.conv-hover-waiting.is-selected .waiting-dismiss.is-on {
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+.conv-hover-waiting {
+  display: inline-flex;
+}
+
+.conv-hover-actions .waiting-dismiss-icon {
+  width: 22px;
+  height: 22px;
 }
 
 .waiting-dismiss {
@@ -3784,6 +3908,12 @@ button.sidebar-account-btn:focus-visible {
   font-size: 10px;
   letter-spacing: 0.02em;
   border-radius: 6px;
+}
+
+.conv-hover-actions .waiting-dismiss.is-compact {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
 }
 
 .waiting-dismiss-icon.is-on {

@@ -4731,9 +4731,11 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-file-list .attach-card.is-rail.is-selected,
 .inspector-file-list .attach-card.is-rail:focus-visible {
   outline: none;
-  background:
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 3px 100% no-repeat,
-    color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
   box-shadow: none;
   color: var(--text);
   z-index: 1;

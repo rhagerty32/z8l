@@ -5357,16 +5357,17 @@ mark.thread-find.is-current {
   z-index: 90;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: min(280px, calc(100vw - 24px));
+  gap: 8px;
+  width: min(300px, calc(100vw - 24px));
   padding: 8px;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   background: var(--bg-elev);
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
-    0 14px 36px rgba(0, 0, 0, 0.42);
+    0 14px 36px rgb(0 0 0 / 0.42);
   color: var(--text);
+  outline: none;
 }
 
 .person-popover-head {
@@ -5379,7 +5380,7 @@ mark.thread-find.is-current {
 .person-popover-kicker {
   display: block;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
@@ -5411,32 +5412,68 @@ mark.thread-find.is-current {
 }
 
 .person-popover-well {
-  min-width: 0;
-}
-
-.person-popover-well .inspector-kicker {
-  padding-bottom: 5px;
-}
-
-.person-popover-rows {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.person-popover-well > .person-popover-kicker {
+  padding: 0 1px;
+}
+
+.person-popover-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  overflow: hidden;
 }
 
 .person-popover-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-2);
   text-decoration: none;
   font-size: var(--type-caption);
   line-height: 1.35;
-  padding: 4px 6px;
-  border-radius: 7px;
 }
-.person-popover-row:hover {
+
+.person-popover-row:last-child {
+  border-bottom: 0;
+}
+
+.person-popover-row.is-action:hover:not(.is-selected):not(:focus-visible) {
   background: var(--hover);
+}
+
+.person-popover-row.is-action.is-selected,
+.person-popover-row.is-action:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
+  z-index: 1;
+  color: var(--text);
 }
 
 a.person-popover-row:hover span {
@@ -5448,19 +5485,94 @@ a.person-popover-row:hover span {
   color: var(--text-3);
 }
 
+.person-popover-row.is-action.is-selected svg,
+.person-popover-row.is-action:focus-visible svg {
+  color: var(--text);
+}
+
 .person-popover-well .empty-state {
   align-self: stretch;
   width: 100%;
   max-width: none;
-  padding: 2px 6px 6px;
+  padding: 6px 8px 4px;
 }
 
 .person-popover-well .empty-state-title {
   font-size: var(--type-caption);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-2);
 }
 
 .person-popover-well .empty-state-detail {
   max-width: none;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.person-popover-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  width: fit-content;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+}
+
+.person-popover-chip:hover:not(:disabled):not(.is-selected):not(:focus-visible) {
+  background: var(--hover);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.person-popover-chip:focus-visible,
+.person-popover-chip.is-selected {
+  outline: none;
+}
+
+.person-popover-chip.is-on {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+}
+
+.person-popover-chip.is-selected,
+.person-popover-chip:focus-visible {
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: var(--text);
+}
+
+.person-popover-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.person-popover-chip-note {
+  font-size: 10px;
+  font-weight: 520;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.person-popover-chip.is-on .person-popover-chip-note,
+.person-popover-chip.is-selected .person-popover-chip-note {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text-3));
 }
 
 .person-popover-file-list {
@@ -5469,6 +5581,51 @@ a.person-popover-row:hover span {
 
 .person-popover-file-list .attach-card {
   max-width: 100%;
+  width: 100%;
+}
+
+.person-popover-file-list .attach-card.is-rail {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  min-height: 34px;
+  padding: 5px 8px;
+}
+
+.person-popover-file-list .attach-card.is-rail:last-child {
+  border-bottom: 0;
+}
+
+.person-popover-file-list .attach-card.is-rail:hover:not(.is-selected):not(:focus-visible) {
+  background: var(--hover);
+  border-color: transparent;
+}
+
+.person-popover-file-list .attach-card.is-rail.is-selected,
+.person-popover-file-list .attach-card.is-rail:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  box-shadow: inset 2px 0 0 var(--accent);
+  z-index: 1;
+}
+
+.person-popover-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 2px 0;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.person-popover-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .bubble-name {
@@ -6528,10 +6685,6 @@ a.person-popover-row:hover span {
   gap: 2px;
 }
 
-.person-popover-actions {
-  padding: 4px 4px 2px;
-}
-
 .composer-editor .composer-type-default {
   font-size: 14px;
   font-weight: 400;
@@ -6587,7 +6740,9 @@ a.person-popover-row:hover span {
 .composer-hubspot-actions .shortcut-keycap,
 .composer-hubspot-hint .shortcut-keycap,
 .command-palette .shortcut-keycap,
-.command-palette-footer-hints .shortcut-keycap {
+.command-palette-footer-hints .shortcut-keycap,
+.person-popover .shortcut-keycap,
+.person-popover-footer .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

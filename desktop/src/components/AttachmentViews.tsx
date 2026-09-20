@@ -238,11 +238,19 @@ export function AttachmentView({
   message,
   layout = "chip",
   senderName,
+  className,
+  itemKey,
+  onItemFocus,
+  onItemPointerEnter,
 }: {
   attachment: Attachment;
   message?: Message;
   layout?: "chip" | "rail";
   senderName?: string;
+  className?: string;
+  itemKey?: string;
+  onItemFocus?: () => void;
+  onItemPointerEnter?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const src = attachmentPreviewSrc(attachment, message);
@@ -253,32 +261,24 @@ export function AttachmentView({
           message ? relativeListTime(message.sentAt) : null,
         ])
       : attachmentMetaLine(attachment);
+  const cardClass = ["attach-card", layout === "rail" ? "is-rail" : "", className].filter(Boolean).join(" ");
 
   return (
     <>
-      {layout === "rail" ? (
-        <button
-          type="button"
-          className="attach-card is-rail"
-          data-ext={attachmentTypeLabel(attachment).toLowerCase()}
-          onClick={() => setOpen(true)}
-          title={attachment.filename}
-        >
-          <AttachmentThumb file={attachment} src={src} />
-          <AttachmentCardBody file={attachment} meta={meta} />
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="attach-card"
-          data-ext={attachmentTypeLabel(attachment).toLowerCase()}
-          onClick={() => setOpen(true)}
-          title={attachment.filename}
-        >
-          <AttachmentThumb file={attachment} src={src} />
-          <AttachmentCardBody file={attachment} meta={meta} />
-        </button>
-      )}
+      <button
+        type="button"
+        className={cardClass}
+        data-ext={attachmentTypeLabel(attachment).toLowerCase()}
+        data-person-item={itemKey ? "" : undefined}
+        data-person-key={itemKey}
+        onClick={() => setOpen(true)}
+        onFocus={onItemFocus}
+        onPointerEnter={onItemPointerEnter}
+        title={attachment.filename}
+      >
+        <AttachmentThumb file={attachment} src={src} />
+        <AttachmentCardBody file={attachment} meta={meta} />
+      </button>
       {open ? (
         <AttachmentPreview
           attachment={attachment}

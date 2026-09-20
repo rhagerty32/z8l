@@ -1231,6 +1231,7 @@ export function Composer({
                 <span className="slash-menu-kicker">{slashKicker(slashQueryText)}</span>
               </div>
               <div className="slash-menu-well">
+                <div className="slash-menu-list">
                 {slashItems.map((item, index) => {
                   const active = index === slashHighlight;
                   const committable = canCommitSlash(item);
@@ -1262,6 +1263,7 @@ export function Composer({
                     </button>
                   );
                 })}
+                </div>
               </div>
               <footer className="slash-menu-footer">
                 <p className="slash-menu-hints">

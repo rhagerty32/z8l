@@ -7669,9 +7669,8 @@ a.person-popover-row:hover span {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: min(240px, 40vh);
-  overflow-y: auto;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
   background:
     linear-gradient(
@@ -7680,6 +7679,17 @@ a.person-popover-row:hover span {
       color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.slash-menu-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(240px, 40vh);
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
 }
 
 .slash-menu-item {
@@ -7708,8 +7718,12 @@ a.person-popover-row:hover span {
 .slash-menu-item.is-active,
 .slash-menu-item:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
-  box-shadow: inset 2px 0 0 var(--accent);
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
   z-index: 1;
 }
 

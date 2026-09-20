@@ -1,7 +1,7 @@
 import { CircleUser, Keyboard, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag } from "lucide-react";
 import { actions, type AppState, type SettingsSection } from "../store";
 
-const SECTIONS: { id: SettingsSection; label: string; icon: typeof SunMoon }[] = [
+export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: typeof SunMoon }[] = [
   { id: "accounts", label: "Accounts", icon: CircleUser },
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "theme", label: "Appearance", icon: SunMoon },
@@ -12,19 +12,39 @@ const SECTIONS: { id: SettingsSection; label: string; icon: typeof SunMoon }[] =
   { id: "integrations", label: "Plugins", icon: Plug },
 ];
 
-export function SettingsSidebar({ state }: { state: AppState }) {
+export function settingsSectionLabel(id: SettingsSection): string {
+  return SETTINGS_SECTIONS.find((section) => section.id === id)?.label ?? "Preferences";
+}
+
+export function SettingsSidebar({
+  state,
+  selectedKey,
+  onSelectKey,
+}: {
+  state: AppState;
+  selectedKey?: string | null;
+  onSelectKey?: (key: string) => void;
+}) {
   return (
     <aside className="settings-sidebar">
-      <nav className="settings-sidebar-nav">
-        {SECTIONS.map((section) => {
+      <nav className="settings-sidebar-nav" aria-label="Preference sections">
+        {SETTINGS_SECTIONS.map((section) => {
           const Icon = section.icon;
           const active = state.settingsSection === section.id;
+          const selected = selectedKey === section.id;
           return (
             <button
               key={section.id}
-              className={active ? "settings-nav-row is-active" : "settings-nav-row"}
+              className={["settings-nav-row", active ? "is-active" : "", selected ? "is-selected" : ""]
+                .filter(Boolean)
+                .join(" ")}
               type="button"
+              data-settings-nav=""
+              data-settings-key={section.id}
+              aria-current={active ? "page" : undefined}
               onClick={() => actions().selectSettingsSection(section.id)}
+              onFocus={() => onSelectKey?.(section.id)}
+              onPointerEnter={() => onSelectKey?.(section.id)}
             >
               <Icon size={16} strokeWidth={1.75} aria-hidden />
               <span>{section.label}</span>

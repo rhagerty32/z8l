@@ -290,7 +290,7 @@ html.electron .settings-pane {
   display: grid;
   place-items: center;
   padding: 28px 20px;
-  background: rgb(0 0 0 / 0.5);
+  background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
   backdrop-filter: blur(10px);
   -webkit-app-region: no-drag;
   animation: settings-overlay-in 0.16s var(--ease-out);
@@ -312,18 +312,22 @@ html.electron .settings-pane {
 }
 
 .settings-modal {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   width: min(920px, calc(100vw - 40px));
   height: min(720px, calc(100vh - 56px));
+  padding: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--bg-elev);
   box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.04) inset,
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
     0 18px 50px rgb(0 0 0 / 0.28),
     0 40px 90px rgb(0 0 0 / 0.18);
   overflow: hidden;
+  outline: none;
+  color: var(--text);
   animation: settings-modal-in 0.18s var(--ease-out);
 }
 
@@ -341,41 +345,132 @@ html.electron .settings-pane {
 .settings-modal-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 11px 14px 11px 18px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
-}
-
-.settings-modal-head h2 {
-  margin: 0;
-  font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.02em;
-  color: var(--text);
-}
-
-.settings-modal-close {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 8px;
+  gap: 10px;
+  padding: 2px 4px 4px;
+  border-bottom: 0;
   background: transparent;
-  color: var(--text-2);
 }
 
-.settings-modal-close:hover {
-  background: var(--hover);
+.settings-modal-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.settings-modal-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.settings-modal-heading strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-title);
+  font-weight: 650;
+  letter-spacing: -0.03em;
   color: var(--text);
 }
 
 .settings-modal-body {
   display: grid;
   grid-template-columns: 216px minmax(0, 1fr);
+  gap: 8px;
+  flex: 1;
   min-height: 0;
+}
+
+.settings-modal-nav-well,
+.settings-modal-pane-well {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.settings-modal .settings-sidebar,
+.settings-modal .settings-pane {
+  background: transparent;
+  border-right: 0;
+}
+
+.settings-modal .settings-sidebar-nav {
+  padding: 2px 2px 8px;
+}
+
+.settings-modal .settings-header {
+  padding: 10px 12px 10px;
+}
+
+.settings-modal .settings-body {
+  padding: 10px 12px 18px;
+}
+
+.settings-modal .attach-preview-chip:focus-visible,
+.settings-modal .attach-preview-chip.is-selected {
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: inset 3px 0 0 var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+.settings-modal .settings-nav-row:focus-visible,
+.settings-modal .settings-nav-row.is-selected {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text);
+}
+
+.settings-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 0;
+  padding: 8px 2px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.settings-modal-hints {
+  margin: 0 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.settings-modal-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings-modal-hints .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .settings-pane {
@@ -3214,8 +3309,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .command-palette-row:focus-visible,
 .slack-send-actions .ghost-chip:focus-visible,
 .slack-send-actions .primary-chip:focus-visible,
-.settings-modal-close:focus-visible,
-.settings-nav-row:focus-visible,
 .settings-save:focus-visible,
 .btn-primary:focus-visible,
 .btn-ghost:focus-visible,
@@ -6879,7 +6972,9 @@ a.person-popover-row:hover span {
 .attach-preview-card .shortcut-keycap,
 .attach-preview-hints .shortcut-keycap,
 .thread-find-bar .shortcut-keycap,
-.thread-find-hints .shortcut-keycap {
+.thread-find-hints .shortcut-keycap,
+.settings-modal .shortcut-keycap,
+.settings-modal-hints .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

@@ -266,6 +266,7 @@ export function AttachmentView({
   senderName,
   className,
   itemKey,
+  inspectable = false,
   onItemFocus,
   onItemPointerEnter,
 }: {
@@ -275,6 +276,7 @@ export function AttachmentView({
   senderName?: string;
   className?: string;
   itemKey?: string;
+  inspectable?: boolean;
   onItemFocus?: () => void;
   onItemPointerEnter?: () => void;
 }) {
@@ -297,6 +299,8 @@ export function AttachmentView({
         data-ext={attachmentTypeLabel(attachment).toLowerCase()}
         data-person-item={itemKey ? "" : undefined}
         data-person-key={itemKey}
+        data-inspector-item={inspectable ? "" : undefined}
+        data-inspector-key={inspectable ? itemKey : undefined}
         onClick={() => setOpen(true)}
         onFocus={onItemFocus}
         onPointerEnter={onItemPointerEnter}

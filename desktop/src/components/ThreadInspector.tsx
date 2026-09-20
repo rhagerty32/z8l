@@ -1,10 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   isThreadMuted,
   setThreadMuted,
+  useAppPrefs,
 } from "../appPrefs";
 import { labelSwatch } from "../labelStorage";
 import { initialsFrom } from "../person";
+import { stepPersonItem } from "../personPopoverNav";
+import type { ShortcutBinding } from "../shortcuts";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
@@ -14,6 +17,43 @@ import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
+import { ShortcutKeys } from "./ShortcutHint";
+
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
+
+function inspectorItems(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-inspector-item]")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    if (el.closest(".name-rename")) return false;
+    return el.offsetParent !== null;
+  });
+}
+
+function itemKeyOf(el: HTMLElement | null): string | null {
+  return el?.dataset.inspectorKey ?? null;
+}
+
+function isInspectorTyping(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && Boolean(target.closest(".name-rename"));
+}
+
+function restoreReadingFocus(restore: HTMLElement | null) {
+  const fallback =
+    document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive)") ??
+    document.querySelector<HTMLElement>(".thread-workspace") ??
+    document.querySelector<HTMLElement>(".composer-editor");
+  const target = restore && document.contains(restore) ? restore : fallback;
+  if (!target) return;
+  if (target.tabIndex < 0 && !target.hasAttribute("tabindex")) {
+    target.tabIndex = -1;
+  }
+  target.focus({ preventScroll: true });
+}
 
 export function ThreadInspector({
   state,
@@ -24,23 +64,115 @@ export function ThreadInspector({
   conversation: Conversation | null;
   open: boolean;
 }) {
+  const paneRef = useRef<HTMLElement>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const vacant = !conversation || state.composing;
+  useAppPrefs();
+
+  useEffect(() => {
+    setSelectedKey(null);
+  }, [conversation?.id, vacant, open]);
+
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane || !open) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const prev = event.relatedTarget;
+      if (prev instanceof HTMLElement && !pane.contains(prev)) {
+        restoreRef.current = prev;
+      }
+      const item = event.target instanceof HTMLElement
+        ? event.target.closest<HTMLElement>("[data-inspector-item]")
+        : null;
+      if (item) setSelectedKey(itemKeyOf(item));
+    };
+    pane.addEventListener("focusin", onFocusIn);
+    return () => pane.removeEventListener("focusin", onFocusIn);
+  }, [open, conversation?.id, vacant]);
+
+  const activate = (item: HTMLElement | null) => {
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    setSelectedKey(itemKeyOf(item));
+  };
+
+  const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (!open || event.nativeEvent.isComposing || event.key === "Process") return;
+    if (isInspectorTyping(event.target)) return;
+
+    const pane = paneRef.current;
+    if (!pane?.contains(event.target as Node)) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      restoreReadingFocus(restoreRef.current);
+      return;
+    }
+
+    const items = inspectorItems(pane);
+    if (!items.length) return;
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const current = target?.closest<HTMLElement>("[data-inspector-item]") ?? null;
+    const active = current ? items.indexOf(current) : -1;
+
+    if (event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      activate(items[stepPersonItem(items.length, active, "Tab", event.shiftKey)] ?? null);
+      return;
+    }
+
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowRight" ||
+      event.key === "ArrowLeft" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      activate(items[stepPersonItem(items.length, active, event.key)] ?? null);
+      return;
+    }
+
+    if ((event.key === "Enter" || event.key === " ") && current && items.includes(current)) {
+      event.preventDefault();
+      event.stopPropagation();
+      current.click();
+    }
+  };
+
+  const paneClass = vacant ? "inspector-pane inspector-vacant" : "inspector-pane";
   const paneProps = {
+    ref: paneRef,
+    className: paneClass,
     "aria-hidden": !open,
     inert: !open || undefined,
-  } as const;
+    tabIndex: -1 as const,
+    role: "complementary" as const,
+    "aria-label": "Inspector",
+    onKeyDown: onPaneKeyDown,
+  };
 
   if (!conversation || state.composing) {
     return (
-      <aside className="inspector-pane inspector-vacant" {...paneProps}>
+      <aside {...paneProps}>
         <PanelResizeHandle panel="inspector" edge="start" />
-        <EmptyState
-          well
-          align="start"
-          icon="inspector"
-          kicker="Inspector"
-          title="Nothing to inspect"
-          detail="Open a thread to see people, labels, and files."
-        />
+        <div className="inspector-scroll">
+          <EmptyState
+            well
+            align="start"
+            icon="inspector"
+            kicker="Inspector"
+            title="Nothing to inspect"
+            detail="Open a thread to see people, labels, and files."
+          />
+        </div>
+        <InspectorFooter />
       </aside>
     );
   }
@@ -54,55 +186,79 @@ export function ThreadInspector({
   const waiting = conversationWaitingStatus(conversation, state);
 
   return (
-    <aside className="inspector-pane" {...paneProps}>
+    <aside {...paneProps}>
       <PanelResizeHandle panel="inspector" edge="start" />
       <div className="inspector-scroll">
         <section className="inspector-well">
           <div className="inspector-kicker">People</div>
-          {people.map((person) => (
-            <InspectorPersonRow
-              key={person.email}
-              person={person}
-              isSelf={normalizeEmail(person.email) === normalizeEmail(state.account?.email ?? "")}
-              files={files.filter(({ message }) => normalizeEmail(message.from) === normalizeEmail(person.email))}
-            />
-          ))}
-          {muted || waiting ? (
-            <div className="inspector-actions">
+          <div className="inspector-list" role="list">
+            {people.map((person) => (
+              <InspectorPersonRow
+                key={person.email}
+                person={person}
+                isSelf={normalizeEmail(person.email) === normalizeEmail(state.account?.email ?? "")}
+                files={files.filter(({ message }) => normalizeEmail(message.from) === normalizeEmail(person.email))}
+                selected={selectedKey === `person:${normalizeEmail(person.email)}`}
+                onSelect={() => setSelectedKey(`person:${normalizeEmail(person.email)}`)}
+              />
+            ))}
+          </div>
+          <div className="inspector-actions">
+            <button
+              className={inspectorChipClass("mute", selectedKey, muted)}
+              type="button"
+              data-inspector-item=""
+              data-inspector-key="mute"
+              onClick={() => setThreadMuted(conversation.id, !muted)}
+              onFocus={() => setSelectedKey("mute")}
+              onPointerEnter={() => setSelectedKey("mute")}
+            >
+              {muted ? "Unmute thread" : "Mute thread"}
+            </button>
+            {waiting ? (
               <button
-                className="ghost-chip inspector-chip"
+                className={inspectorChipClass("waiting", selectedKey, waiting === "waiting")}
                 type="button"
-                onClick={() => setThreadMuted(conversation.id, !muted)}
+                data-inspector-item=""
+                data-inspector-key="waiting"
+                onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+                onFocus={() => setSelectedKey("waiting")}
+                onPointerEnter={() => setSelectedKey("waiting")}
               >
-                {muted ? "Unmute thread" : "Mute thread"}
+                {waitingDismissLabel(waiting)}
               </button>
-              {waiting ? (
-                <button
-                  className="ghost-chip inspector-chip"
-                  type="button"
-                  onClick={() => actions().toggleWaitingDismiss(conversation.id)}
-                >
-                  {waitingDismissLabel(waiting)}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </section>
         {labels.length > 0 ? (
           <section className="inspector-well">
             <div className="inspector-kicker">Labels</div>
-            <div className="inspector-label-list">
-              {labels.map((label) => (
-                <label key={label.id} className="inspector-label-row">
-                  <input
-                    type="checkbox"
-                    checked={applied.has(label.id)}
-                    onChange={() => actions().toggleUserLabel(label.id, conversation.id)}
-                  />
-                  <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
-                  <span>{label.name}</span>
-                </label>
-              ))}
+            <div className="inspector-list inspector-label-list" role="list">
+              {labels.map((label) => {
+                const key = `label:${label.id}`;
+                const on = applied.has(label.id);
+                return (
+                  <label
+                    key={label.id}
+                    className={inspectorRowClass("inspector-label-row", selectedKey === key)}
+                    role="listitem"
+                    data-inspector-item=""
+                    data-inspector-key={key}
+                    tabIndex={0}
+                    onFocus={() => setSelectedKey(key)}
+                    onPointerEnter={() => setSelectedKey(key)}
+                  >
+                    <input
+                      type="checkbox"
+                      tabIndex={-1}
+                      checked={on}
+                      onChange={() => actions().toggleUserLabel(label.id, conversation.id)}
+                    />
+                    <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
+                    <span>{label.name}</span>
+                  </label>
+                );
+              })}
             </div>
           </section>
         ) : null}
@@ -117,37 +273,91 @@ export function ThreadInspector({
               detail="Attachments in this thread appear here."
             />
           ) : (
-            <div className="inspector-file-list">
-              {files.map(({ file, message }) => (
-                <InspectorFileRow
-                  key={file.id}
-                  file={file}
-                  message={message}
-                  senderName={personFor(state, message.from).name}
-                />
-              ))}
+            <div className="inspector-list inspector-file-list">
+              {files.map(({ file, message }) => {
+                const key = `file:${file.id}`;
+                return (
+                  <InspectorFileRow
+                    key={file.id}
+                    file={file}
+                    message={message}
+                    senderName={personFor(state, message.from).name}
+                    selected={selectedKey === key}
+                    onSelect={() => setSelectedKey(key)}
+                  />
+                );
+              })}
             </div>
           )}
         </section>
       </div>
+      <InspectorFooter />
     </aside>
   );
+}
+
+function InspectorFooter() {
+  return (
+    <footer className="inspector-footer">
+      <span>
+        <ShortcutKeys binding={UP_BINDING} />
+        <ShortcutKeys binding={DOWN_BINDING} />
+        <ShortcutKeys binding={TAB_BINDING} />
+        move
+      </span>
+      <span>
+        <ShortcutKeys binding={ENTER_BINDING} />
+        open
+      </span>
+      <span>
+        <ShortcutKeys binding={ESCAPE_BINDING} />
+        back
+      </span>
+    </footer>
+  );
+}
+
+function inspectorRowClass(base: string, selected: boolean): string {
+  return [base, selected ? "is-selected" : ""].filter(Boolean).join(" ");
+}
+
+function inspectorChipClass(key: string, selectedKey: string | null, on = false): string {
+  return [
+    "ghost-chip",
+    "inspector-chip",
+    on ? "is-on" : "",
+    selectedKey === key ? "is-selected" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function InspectorPersonRow({
   person,
   isSelf,
   files,
+  selected,
+  onSelect,
 }: {
   person: Person;
   isSelf: boolean;
   files: { file: Attachment; message: Message }[];
+  selected: boolean;
+  onSelect: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(person.name);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
+  const openTimer = useRef<number | null>(null);
+  const itemKey = `person:${normalizeEmail(person.email)}`;
+
+  useEffect(() => {
+    return () => {
+      if (openTimer.current) window.clearTimeout(openTimer.current);
+    };
+  }, []);
 
   const openProfile = () => {
     const rect = profileAnchorRect(avatarRef.current);
@@ -156,15 +366,94 @@ function InspectorPersonRow({
     setShowingProfile(true);
   };
 
+  const clearOpenTimer = () => {
+    if (openTimer.current) {
+      window.clearTimeout(openTimer.current);
+      openTimer.current = null;
+    }
+  };
+
+  const onRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (renaming) return;
+    if (event.detail === 0) {
+      openProfile();
+      return;
+    }
+    if (event.detail > 1) return;
+    clearOpenTimer();
+    openTimer.current = window.setTimeout(() => {
+      openProfile();
+      openTimer.current = null;
+    }, 220);
+  };
+
   return (
-    <div className="inspector-person">
-      <div ref={avatarRef}>
-        <Avatar
-          person={person}
-          size={26}
-          onClick={openProfile}
-          title={isSelf ? "You" : `Profile · ${person.name}`}
-        />
+    <div
+      className={inspectorRowClass("inspector-person", selected)}
+      role="listitem"
+    >
+      <div
+        className="inspector-person-hit"
+        role="button"
+        tabIndex={0}
+        data-inspector-item=""
+        data-inspector-key={itemKey}
+        aria-label={isSelf ? "You" : `Profile · ${person.name}`}
+        onClick={onRowClick}
+        onFocus={onSelect}
+        onPointerEnter={onSelect}
+      >
+        <div ref={avatarRef}>
+          <Avatar person={person} size={26} title={isSelf ? "You" : `Profile · ${person.name}`} />
+        </div>
+        <div className="inspector-person-copy">
+          {renaming && !isSelf ? (
+            <input
+              className="name-rename"
+              value={nameDraft}
+              autoFocus
+              onClick={(event) => event.stopPropagation()}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={() => {
+                actions().renamePerson(person.email, nameDraft);
+                setRenaming(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  actions().renamePerson(person.email, nameDraft);
+                  setRenaming(false);
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setRenaming(false);
+                }
+              }}
+            />
+          ) : (
+            <strong
+              className="inspector-person-name"
+              title={isSelf ? "You" : "Click for profile · Double-click to edit name"}
+              onDoubleClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                clearOpenTimer();
+                if (isSelf) return;
+                setShowingProfile(false);
+                setNameDraft(person.name);
+                setRenaming(true);
+              }}
+            >
+              {isSelf ? "You" : person.name}
+            </strong>
+          )}
+          <span className="inspector-email">{person.email}</span>
+          {person.title || person.company ? (
+            <span className="inspector-meta">{[person.title, person.company].filter(Boolean).join(" · ")}</span>
+          ) : null}
+        </div>
       </div>
       {showingProfile && profileAnchor ? (
         <PersonProfilePopover
@@ -176,47 +465,6 @@ function InspectorPersonRow({
           onClose={() => setShowingProfile(false)}
         />
       ) : null}
-      <div className="inspector-person-copy">
-        {renaming && !isSelf ? (
-          <input
-            className="name-rename"
-            value={nameDraft}
-            autoFocus
-            onChange={(e) => setNameDraft(e.target.value)}
-            onBlur={() => {
-              actions().renamePerson(person.email, nameDraft);
-              setRenaming(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                actions().renamePerson(person.email, nameDraft);
-                setRenaming(false);
-              }
-              if (e.key === "Escape") setRenaming(false);
-            }}
-          />
-        ) : (
-          <strong
-            className="inspector-person-name"
-            title={isSelf ? "You" : "Click for profile · Double-click to edit name"}
-            onClick={openProfile}
-            onDoubleClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              if (isSelf) return;
-              setShowingProfile(false);
-              setNameDraft(person.name);
-              setRenaming(true);
-            }}
-          >
-            {isSelf ? "You" : person.name}
-          </strong>
-        )}
-        <span className="inspector-email">{person.email}</span>
-        {person.title || person.company ? (
-          <span className="inspector-meta">{[person.title, person.company].filter(Boolean).join(" · ")}</span>
-        ) : null}
-      </div>
     </div>
   );
 }
@@ -225,10 +473,14 @@ function InspectorFileRow({
   file,
   message,
   senderName,
+  selected,
+  onSelect,
 }: {
   file: Attachment;
   message: Message;
   senderName: string;
+  selected: boolean;
+  onSelect: () => void;
 }) {
   return (
     <AttachmentView
@@ -236,6 +488,11 @@ function InspectorFileRow({
       message={message}
       layout="rail"
       senderName={senderName}
+      itemKey={`file:${file.id}`}
+      inspectable
+      className={selected ? "is-selected" : undefined}
+      onItemFocus={onSelect}
+      onItemPointerEnter={onSelect}
     />
   );
 }

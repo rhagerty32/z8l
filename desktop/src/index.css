@@ -4446,7 +4446,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   overflow: hidden;
   border: 0;
   border-radius: var(--well-radius);
-  background: var(--bg-list);
+  background: var(--bg-elev);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  outline: none;
   transform: translateX(8px);
   opacity: 0;
   pointer-events: none;
@@ -4465,7 +4467,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 10px 16px;
+  padding: 8px 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4474,10 +4476,11 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-well {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 8px 6px 6px;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 10px;
+  border-radius: 8px;
   background:
     linear-gradient(
       180deg,
@@ -4489,49 +4492,66 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .inspector-kicker,
 .inspector-section-label {
-  font-size: var(--type-kicker);
-  font-weight: 620;
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  padding: 0 6px 6px;
+  line-height: 1.2;
+  padding: 0 1px;
 }
 
 .inspector-section-label:not(:first-child) {
   margin-top: 8px;
 }
 
+.inspector-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  overflow: hidden;
+}
+
 .inspector-person {
+  margin: 0;
+}
+
+.inspector-person-hit {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 6px;
-  margin: 0;
-  border-radius: 8px;
-  transition: background var(--motion-fast) ease;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.inspector-person:hover {
-  background: color-mix(in srgb, var(--hover) 88%, transparent);
+.inspector-person:last-child .inspector-person-hit {
+  border-bottom: 0;
 }
 
 .inspector-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 4px 2px;
+  padding: 0 1px 1px;
 }
 
-.inspector-label-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
+.inspector-label-list,
 .inspector-file-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .inspector-person-copy {
@@ -4601,35 +4621,57 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-2);
 }
 
-.ghost-chip.inspector-chip:hover {
+.ghost-chip.inspector-chip:hover:not(.is-selected):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.ghost-chip.inspector-chip.is-on {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
 }
 
 .inspector-well .empty-state {
   align-self: stretch;
   width: 100%;
   max-width: none;
-  padding: 4px 6px 6px;
+  padding: 6px 8px 4px;
+}
+
+.inspector-well .empty-state-title {
+  font-size: var(--type-caption);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-2);
 }
 
 .inspector-well .empty-state-detail {
   max-width: none;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .inspector-label-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-height: 28px;
   font-size: var(--type-caption);
-  padding: 5px 6px;
-  border-radius: 7px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
   cursor: pointer;
 }
 
-.inspector-label-row:hover {
-  background: var(--hover);
+.inspector-label-row:last-child {
+  border-bottom: 0;
 }
 
 .inspector-label-swatch {
@@ -4652,7 +4694,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .inspector-vacant {
   justify-content: flex-start;
-  padding: 14px 12px 18px;
+}
+
+.inspector-vacant .inspector-scroll {
+  padding: 8px 8px 10px;
 }
 
 .inspector-vacant .empty-state,
@@ -4663,12 +4708,79 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .inspector-scroll > .empty-state {
-  margin-top: 2px;
+  margin-top: 0;
 }
 
 .inspector-vacant .empty-state-detail,
 .inspector-scroll > .empty-state .empty-state-detail {
   max-width: none;
+}
+
+.inspector-person:not(.is-selected) .inspector-person-hit:hover:not(:focus-visible),
+.inspector-label-row:hover:not(.is-selected):not(:focus-visible),
+.inspector-file-list .attach-card.is-rail:hover:not(.is-selected):not(:focus-visible) {
+  background: var(--hover);
+}
+
+.inspector-person.is-selected .inspector-person-hit,
+.inspector-person-hit:focus-visible,
+.inspector-label-row.is-selected,
+.inspector-label-row:focus-visible,
+.ghost-chip.inspector-chip.is-selected,
+.ghost-chip.inspector-chip:focus-visible,
+.inspector-file-list .attach-card.is-rail.is-selected,
+.inspector-file-list .attach-card.is-rail:focus-visible {
+  outline: none;
+  background:
+    linear-gradient(var(--accent), var(--accent)) 0 0 / 3px 100% no-repeat,
+    color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  box-shadow: none;
+  color: var(--text);
+  z-index: 1;
+}
+
+.ghost-chip.inspector-chip.is-selected,
+.ghost-chip.inspector-chip:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+}
+
+.inspector-file-list .attach-card.is-rail {
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  min-height: 34px;
+  padding: 5px 8px;
+  max-width: 100%;
+  width: 100%;
+}
+
+.inspector-file-list .attach-card.is-rail:last-child {
+  border-bottom: 0;
+}
+
+.inspector-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+  padding: 7px 10px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.inspector-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.inspector-footer .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .inspector-file-name {
@@ -6988,7 +7100,9 @@ a.person-popover-row:hover span {
 .thread-find-bar .shortcut-keycap,
 .thread-find-hints .shortcut-keycap,
 .settings-modal .shortcut-keycap,
-.settings-modal-hints .shortcut-keycap {
+.settings-modal-hints .shortcut-keycap,
+.inspector-pane .shortcut-keycap,
+.inspector-footer .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

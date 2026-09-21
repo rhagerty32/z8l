@@ -2790,13 +2790,26 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   padding: 8px 10px;
 }
 
-.settings-slash-body {
-  gap: 10px;
+.settings-slash {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.settings-slash-body > .settings-field {
-  gap: 8px;
-  padding: 12px 14px 13px;
+.settings-slash-body {
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.settings-slash-body .empty-state.is-well {
+  max-width: 640px;
+  align-self: stretch;
+  width: 100%;
+}
+
+.settings-slash-body .empty-state.is-compact {
   max-width: 640px;
 }
 
@@ -3601,7 +3614,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .text-btn:focus-visible,
 .pref-switch:focus-visible,
 .shortcut-row:focus-visible,
-.slash-snippet-row:focus-visible,
+.slash-snippet-main:focus-visible,
 .sig-add:focus-visible,
 .sig-row-main:focus-visible {
   outline: none;
@@ -8145,35 +8158,79 @@ a.person-popover-row:hover span {
   margin: 0;
 }
 
-.slash-settings .settings-field {
+.slash-settings-well {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   max-width: 640px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.slash-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.slash-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.slash-settings-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.slash-settings-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .slash-builtin-list,
 .slash-snippet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
 }
 
 .slash-builtin-row,
 .slash-snippet-row {
   display: grid;
-  grid-template-columns: minmax(7rem, auto) 1fr auto;
-  gap: 8px 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  min-height: 36px;
-  padding: 7px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
+  min-height: 32px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.slash-builtin-row {
+  grid-template-columns: minmax(7rem, auto) 1fr;
+  gap: 8px 12px;
+  padding: 5px 10px;
 }
 
 .slash-builtin-row:last-child,
@@ -8181,62 +8238,99 @@ a.person-popover-row:hover span {
   border-bottom: 0;
 }
 
-.slash-snippet-row {
-  cursor: pointer;
-  font: inherit;
-}
-
-.slash-snippet-row:hover {
-  background: var(--hover);
-}
-
-.slash-builtin-row code,
-.slash-snippet-row strong {
-  font-size: var(--type-body);
-  font-weight: 560;
-  letter-spacing: -0.015em;
-}
-
-.slash-builtin-row code {
+.slash-builtin-chip,
+.slash-snippet-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 6px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 520;
+  letter-spacing: 0;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .slash-builtin-row span,
-.slash-snippet-row > span {
+.slash-snippet-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--type-caption);
   color: var(--text-3);
   line-height: 1.35;
 }
 
+.slash-snippet-main {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, auto) 1fr;
+  gap: 8px 12px;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  padding: 5px 8px 5px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.slash-snippet-row:hover:not(:focus-within):not(.is-selected):not(.is-active) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+.slash-snippet-row:focus-within,
+.slash-snippet-row.is-selected,
 .slash-snippet-row.is-active {
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--selected));
-  box-shadow: inset 2px 0 0 var(--accent);
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 .slash-snippet-delete {
-  font-size: var(--type-caption);
+  z-index: 1;
+  margin-right: 8px;
+  font-size: 11px;
   color: var(--text-3);
 }
 
-.slash-snippet-delete:hover {
+.slash-snippet-delete:hover,
+.slash-snippet-delete:focus-visible {
   color: var(--danger);
 }
 
-.slash-empty-well {
-  display: flex;
-  align-items: center;
-  min-height: 48px;
-  padding: 10px 12px;
-  border: 1px dashed color-mix(in srgb, var(--border) 85%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--hover) 28%, var(--bg-elev));
-}
-
-.slash-empty-well .pref-empty {
-  padding: 0;
+.settings-slash .slash-snippet-main:focus-visible,
+.settings-slash .slash-snippet-delete:focus-visible,
+.settings-slash .ghost-chip:focus-visible,
+.settings-slash .primary-chip:focus-visible,
+.settings-slash .slash-merge-chip:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
 }
 
 .slash-trigger-field {
@@ -8244,22 +8338,29 @@ a.person-popover-row:hover span {
   flex-direction: column;
   gap: 6px;
   font-size: var(--type-caption);
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .slash-trigger-input {
   display: flex;
   align-items: stretch;
   height: 32px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 8px;
-  background: var(--bg-elev);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
   overflow: hidden;
 }
 
 .slash-trigger-input:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .slash-trigger-input > span {
@@ -8291,6 +8392,13 @@ a.person-popover-row:hover span {
   box-shadow: none;
 }
 
+.settings-slash .composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .slash-editor-actions {
   display: flex;
   align-items: center;
@@ -8304,10 +8412,16 @@ a.person-popover-row:hover span {
 
 .slash-editor-actions .primary-chip:disabled {
   opacity: 1;
-  background: color-mix(in srgb, var(--accent) 32%, var(--bg-elev));
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 32%, var(--bg-elev));
   border-color: transparent;
   color: color-mix(in srgb, #fff 62%, var(--text-3));
   cursor: default;
+}
+
+.slash-settings-status {
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .bubble-body {

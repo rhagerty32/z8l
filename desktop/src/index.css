@@ -2796,11 +2796,17 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+}
+
+.settings-slash .shortcut-hints {
+  background: color-mix(in srgb, var(--hover) 42%, var(--bg-list));
+  padding: 7px 12px 8px;
 }
 
 .settings-slash-body {
   gap: 10px;
-  padding-bottom: 12px;
+  padding-bottom: 16px;
 }
 
 .settings-slash-body .empty-state.is-well {

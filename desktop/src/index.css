@@ -1117,6 +1117,7 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
   gap: 8px;
   overflow: visible;
   min-height: 28px;
+  container-type: inline-size;
 }
 
 button.sidebar-account-btn {
@@ -1150,6 +1151,35 @@ button.sidebar-account-btn.is-on {
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
+button.sidebar-account-btn:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.sidebar-account-keys {
+  display: none;
+  align-items: center;
+  flex: none;
+  opacity: 0.78;
+}
+
+@container (min-width: 248px) {
+  .sidebar-account-keys {
+    display: inline-flex;
+  }
+}
+
+.sidebar-account-keys .shortcut-hint-keys {
+  gap: 3px;
+}
+
+button.sidebar-account-btn:hover .sidebar-account-keys,
+button.sidebar-account-btn:focus-visible .sidebar-account-keys,
+button.sidebar-account-btn.is-on .sidebar-account-keys {
+  opacity: 1;
+}
+
 .sidebar-account-caret {
   display: grid;
   place-items: center;
@@ -1166,7 +1196,9 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   opacity: 1;
 }
 
-[data-collapsible="icon"] .sidebar-account-caret {
+[data-collapsible="icon"] .sidebar-account-caret,
+[data-collapsible="icon"] .sidebar-account-keys,
+[data-collapsible="icon"] .sidebar-nav-hints {
   display: none;
 }
 
@@ -1174,10 +1206,21 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: none;
 }
 
+.sidebar-nav-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
 .sidebar-dock-wrap {
   overflow: visible;
-  padding: 8px 8px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .sidebar-dock-wrap > .shortcut-hint-anchor {
@@ -1295,19 +1338,46 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-nav-group {
-  padding: 2px 8px 6px;
+  padding: 6px 8px 8px;
 }
 
+.sidebar-nav-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidebar-nav-well {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 5px 5px;
+  overflow: visible;
+  border: 1px solid color-mix(in srgb, var(--border) 92%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 70%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.sidebar-nav-kicker,
 .sidebar-nav-section {
-  padding: 8px 8px 3px;
-  margin-top: 2px;
+  padding: 1px 8px 3px;
+  margin: 0;
   font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
+  font-weight: 640;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 58%, transparent);
+  line-height: 1.2;
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 72%, transparent);
 }
 
+[data-collapsible="icon"] .sidebar-nav-kicker,
 [data-collapsible="icon"] .sidebar-nav-section {
   display: none;
 }
@@ -1319,6 +1389,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .sidebar-nav-item {
   height: 26px;
+  overflow: visible;
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn {
@@ -1336,16 +1407,28 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-2);
 }
 
-[data-sidebar="menu-button"].sidebar-nav-btn:hover {
+[data-sidebar="menu-button"].sidebar-nav-btn:hover:not(:focus-visible):not([data-active]):not([data-active="true"]) {
+  background: var(--hover);
   color: var(--text);
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active],
-[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] {
-  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 72%, var(--accent-soft));
-  color: var(--theme-selected-fg, var(--sidebar-accent-foreground));
+[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"],
+[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
+  color: var(--text);
   font-weight: 560;
-  box-shadow: inset 2px 0 0 var(--accent, #d57878);
+}
+
+[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 .sidebar-nav-label {
@@ -1372,8 +1455,34 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active] > .sidebar-nav-count,
-[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] > .sidebar-nav-count {
+[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] > .sidebar-nav-count,
+[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible > .sidebar-nav-count {
   color: color-mix(in srgb, var(--theme-nav-fg, var(--text-2)) 78%, transparent);
+}
+
+.sidebar-nav-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 5px 2px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.sidebar-nav-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-nav-hints .shortcut-hint-keys {
+  gap: 3px;
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn > .sidebar-nav-count.is-quiet {
@@ -1388,6 +1497,13 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 [data-collapsible="icon"] .sidebar-nav-group {
   padding: 4px 0;
   align-items: center;
+}
+
+[data-collapsible="icon"] .sidebar-nav-well {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 [data-collapsible="icon"] .sidebar-nav-separator {
@@ -3340,8 +3456,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .sig-add:focus-visible,
 .sig-row-main:focus-visible,
 .label-delete-cancel:focus-visible,
-.label-delete-confirm:focus-visible,
-button.sidebar-account-btn:focus-visible {
+.label-delete-confirm:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -7267,7 +7382,10 @@ a.person-popover-row:hover span {
 .settings-modal .shortcut-keycap,
 .settings-modal-hints .shortcut-keycap,
 .inspector-pane .shortcut-keycap,
-.inspector-footer .shortcut-keycap {
+.inspector-footer .shortcut-keycap,
+.sidebar-nav-shell .shortcut-keycap,
+.sidebar-nav-hints .shortcut-keycap,
+.sidebar-account-keys .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Search } from "lucide-react";
 import {
   SHORTCUT_SECTIONS,
@@ -13,11 +13,20 @@ import {
   resetBindings,
   setShortcutRecording,
   useShortcutBindings,
+  type ShortcutBinding,
   type ShortcutId,
 } from "../shortcuts";
 import { useAppPrefs } from "../appPrefs";
 import { shortcutNavLabel } from "../inboxSort";
+import { stepPersonItem } from "../personPopoverNav";
+import { EmptyState } from "./EmptyState";
 import { ShortcutKeys } from "./ShortcutHint";
+
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const BACKSPACE_BINDING: ShortcutBinding = { key: "backspace" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 export function SettingsShortcuts() {
   useShortcutBindings();
@@ -25,19 +34,25 @@ export function SettingsShortcuts() {
   const [recording, setRecording] = useState<ShortcutId | null>(null);
   const [note, setNote] = useState("");
   const [query, setQuery] = useState("");
+  const [focusedId, setFocusedId] = useState<ShortcutId | null>(null);
   const armedAt = useRef(0);
+  const rowRefs = useRef(new Map<ShortcutId, HTMLButtonElement>());
 
   const startRecording = (id: ShortcutId) => {
     setNote(`Type a shortcut for ${SHORTCUTS.find((item) => item.id === id)?.label ?? "this action"}.`);
     setShortcutRecording(id);
     armedAt.current = Date.now();
+    setFocusedId(id);
     setRecording(id);
-    (document.activeElement as HTMLElement | null)?.blur();
+    queueMicrotask(() => rowRefs.current.get(id)?.focus({ preventScroll: true }));
   };
 
   useEffect(() => {
     if (!recording) {
       setShortcutRecording(null);
+      if (focusedId) {
+        queueMicrotask(() => rowRefs.current.get(focusedId)?.focus({ preventScroll: true }));
+      }
       return;
     }
 
@@ -82,7 +97,7 @@ export function SettingsShortcuts() {
 
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [recording]);
+  }, [recording, focusedId]);
 
   const matchesQuery = (id: ShortcutId, label: string, description: string) => {
     const q = query.trim().toLowerCase();
@@ -102,22 +117,67 @@ export function SettingsShortcuts() {
     return { section, actions };
   }).filter((item) => item.actions.length > 0);
 
+  const visibleIds = sections.flatMap((item) => item.actions.map((shortcut) => shortcut.id));
+
+  const focusRow = (id: ShortcutId | undefined) => {
+    if (!id) return;
+    setFocusedId(id);
+    const row = rowRefs.current.get(id);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
+  const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (recording) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!target || target.closest(".shortcut-reset")) return;
+    if (!visibleIds.length) return;
+
+    const inRow = target.closest<HTMLElement>("[data-shortcut-id]");
+    const inChrome = Boolean(target.closest(".settings-search, [data-shortcut-restore]"));
+    if (!inRow && !inChrome) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (!inRow) {
+      focusRow(event.key === "ArrowUp" || event.key === "End" ? visibleIds[visibleIds.length - 1] : visibleIds[0]);
+      return;
+    }
+
+    const currentId = (inRow.dataset.shortcutId as ShortcutId | undefined) ?? focusedId;
+    const current = currentId ? visibleIds.indexOf(currentId) : -1;
+    focusRow(visibleIds[stepPersonItem(visibleIds.length, current, event.key)]);
+  };
+
   return (
-    <div className="settings-shortcuts">
+    <div className="settings-shortcuts" onKeyDown={onPaneKeyDown}>
       <header className="settings-header">
         <div>
           <h2>Keyboard shortcuts</h2>
-          <p>Click a row to rebind. Esc cancels. Delete restores the default.</p>
+          <p>Click or ↵ a row to rebind. Esc cancels. ⌫ restores the default.</p>
         </div>
         <div className="settings-header-actions">
           <button
             className="text-btn"
             type="button"
+            data-shortcut-restore=""
             onClick={() => {
               resetBindings();
               setNote("Restored the default email shortcuts.");
               setRecording(null);
             }}
+            onFocus={() => setFocusedId(null)}
           >
             Restore defaults
           </button>
@@ -127,7 +187,9 @@ export function SettingsShortcuts() {
               type="search"
               value={query}
               placeholder="Filter shortcuts"
+              aria-label="Filter shortcuts"
               onChange={(e) => setQuery(e.target.value)}
+              onFocus={() => setFocusedId(null)}
             />
           </label>
         </div>
@@ -135,77 +197,128 @@ export function SettingsShortcuts() {
 
       <div className="settings-body settings-shortcuts-body">
         {sections.length === 0 ? (
-          <p className="pref-empty">No shortcuts match that filter.</p>
+          <EmptyState
+            well
+            compact
+            align="start"
+            icon="search"
+            kicker="Shortcuts"
+            title="No shortcuts match"
+            detail={
+              query.trim()
+                ? `Nothing for “${query.trim()}”. Try a name, description, or key.`
+                : "No shortcuts available right now."
+            }
+          />
         ) : (
-          sections.map(({ section, actions }) => (
-            <div key={section.id} className="settings-field shortcut-section">
-              <div className="settings-field-label">
-                <strong>{section.title}</strong>
-                {section.id === "composer" ? (
-                  <span>Return sends; ⇧Return inserts a newline, unless you rebind them.</span>
-                ) : null}
-              </div>
-              <ul className="shortcut-list">
-                {actions.map((shortcut) => {
-                  const binding = getBinding(shortcut.id);
-                  const isDefault = bindingsEqual(binding, shortcut.default);
-                  const isListening = recording === shortcut.id;
-                  const conflict = findShortcutConflict(shortcut.id, binding);
-                  const custom = !isDefault && Boolean(binding.key);
-                  const rowClass = [
-                    "shortcut-row",
-                    isListening ? "is-listening" : "",
-                    conflict ? "has-conflict" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ");
+          <div className="shortcut-well">
+            {sections.map(({ section, actions }) => (
+              <section key={section.id} className="shortcut-section">
+                <div className="shortcut-section-head">
+                  <span className="shortcut-section-kicker">{section.title}</span>
+                  {section.id === "composer" ? (
+                    <span className="shortcut-section-note">
+                      Return sends; ⇧Return inserts a newline, unless you rebind them.
+                    </span>
+                  ) : null}
+                </div>
+                <ul className="shortcut-list">
+                  {actions.map((shortcut) => {
+                    const binding = getBinding(shortcut.id);
+                    const isDefault = bindingsEqual(binding, shortcut.default);
+                    const isListening = recording === shortcut.id;
+                    const conflict = findShortcutConflict(shortcut.id, binding);
+                    const custom = !isDefault && Boolean(binding.key);
+                    const selected = focusedId === shortcut.id;
+                    const rowClass = [
+                      "shortcut-row",
+                      isListening ? "is-listening" : "",
+                      conflict ? "has-conflict" : "",
+                      selected ? "is-selected" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
 
-                  return (
-                    <li key={shortcut.id} className="shortcut-row-wrap">
-                      <button className={rowClass} type="button" onClick={() => startRecording(shortcut.id)}>
-                        <div className="shortcut-info">
-                          <div className="shortcut-title">
-                            <strong>{shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label}</strong>
-                            {conflict ? (
-                              <span className="shortcut-badge is-conflict">
-                                Conflicts with {conflict.label}
-                              </span>
-                            ) : custom ? (
-                              <span className="shortcut-badge">Custom</span>
-                            ) : null}
-                          </div>
-                          <span className="shortcut-desc">{shortcut.description}</span>
-                        </div>
-                        <div className="shortcut-actions">
-                          {isListening ? (
-                            <span className="shortcut-listening-pill">Listening</span>
-                          ) : (
-                            <ShortcutKeys binding={binding} />
-                          )}
-                        </div>
-                      </button>
-                      {!isDefault ? (
+                    return (
+                      <li key={shortcut.id} className="shortcut-row-wrap">
                         <button
-                          className="text-btn shortcut-reset"
+                          className={rowClass}
                           type="button"
-                          onClick={() => {
-                            resetBinding(shortcut.id);
-                            setNote(`Restored the default for ${shortcut.label}.`);
+                          data-shortcut-id={shortcut.id}
+                          aria-pressed={isListening}
+                          ref={(el) => {
+                            if (el) rowRefs.current.set(shortcut.id, el);
+                            else rowRefs.current.delete(shortcut.id);
                           }}
-                          title="Restore default"
+                          onClick={() => startRecording(shortcut.id)}
+                          onFocus={() => setFocusedId(shortcut.id)}
                         >
-                          Reset
+                          <div className="shortcut-info">
+                            <div className="shortcut-title">
+                              <strong>{shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label}</strong>
+                              {conflict ? (
+                                <span className="shortcut-badge is-conflict">
+                                  Conflicts with {conflict.label}
+                                </span>
+                              ) : custom ? (
+                                <span className="shortcut-badge">Custom</span>
+                              ) : null}
+                            </div>
+                            <span className="shortcut-desc">{shortcut.description}</span>
+                          </div>
+                          <div className="shortcut-actions">
+                            {isListening ? (
+                              <span className="shortcut-listening-pill">Listening</span>
+                            ) : (
+                              <ShortcutKeys binding={binding} />
+                            )}
+                          </div>
                         </button>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))
+                        {!isDefault ? (
+                          <button
+                            className="text-btn shortcut-reset"
+                            type="button"
+                            onClick={() => {
+                              resetBinding(shortcut.id);
+                              setNote(`Restored the default for ${shortcut.label}.`);
+                              setFocusedId(shortcut.id);
+                              queueMicrotask(() => rowRefs.current.get(shortcut.id)?.focus({ preventScroll: true }));
+                            }}
+                            title="Restore default"
+                          >
+                            Reset
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )}
         {note ? <p className="pref-note">{note}</p> : null}
       </div>
+      <footer className="shortcut-hints">
+        <span>
+          click or
+          <ShortcutKeys binding={ENTER_BINDING} />
+          to rebind
+        </span>
+        <span>
+          <ShortcutKeys binding={ESCAPE_BINDING} />
+          cancel
+        </span>
+        <span>
+          <ShortcutKeys binding={BACKSPACE_BINDING} />
+          restore default
+        </span>
+        <span>
+          <ShortcutKeys binding={UP_BINDING} />
+          <ShortcutKeys binding={DOWN_BINDING} />
+          move
+        </span>
+      </footer>
     </div>
   );
 }

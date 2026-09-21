@@ -2790,12 +2790,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   padding: 8px 10px;
 }
 
-.settings-shortcuts-body,
 .settings-slash-body {
   gap: 10px;
 }
 
-.settings-shortcuts-body > .settings-field,
 .settings-slash-body > .settings-field {
   gap: 8px;
   padding: 12px 14px 13px;
@@ -3079,6 +3077,132 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.settings-shortcuts .settings-header-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-shortcuts .settings-search {
+  width: 200px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.settings-shortcuts .settings-search:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-shortcuts .settings-search input {
+  font-size: 12px;
+}
+
+.settings-shortcuts .text-btn[data-shortcut-restore]:focus-visible,
+.settings-shortcuts .shortcut-reset:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
+}
+
+.settings-shortcuts-body {
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.settings-shortcuts-body .empty-state.is-well {
+  max-width: 640px;
+  align-self: stretch;
+  width: 100%;
+}
+
+.shortcut-well {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.shortcut-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shortcut-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.shortcut-section-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.shortcut-section-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.shortcut-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: none;
+  margin-top: auto;
+  padding: 7px 10px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.shortcut-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shortcut-hints .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .shortcut-table {
@@ -3103,6 +3227,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .shortcut-section .shortcut-list {
   padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  box-shadow: none;
 }
 
 .sig-subcard {
@@ -3141,10 +3269,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   padding: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
   --shortcut-row-radius: 0px;
 }
 
@@ -3152,7 +3280,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   content: "";
   grid-column: 1 / -1;
   height: 1px;
-  background: var(--border);
+  background: color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .shortcut-row {
@@ -3178,16 +3306,28 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: center;
 }
 
-.shortcut-row:hover {
-  background: var(--hover);
+.shortcut-row:hover:not(:focus-visible):not(.is-selected):not(.is-listening) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
 }
 
+.shortcut-row:focus-visible,
+.shortcut-row.is-selected,
 .shortcut-row.is-listening {
-  background: color-mix(in srgb, var(--accent) 12%, var(--selected));
-  box-shadow: inset 2px 0 0 var(--accent);
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
-.shortcut-row.has-conflict {
+.shortcut-row.has-conflict:not(:focus-visible):not(.is-selected):not(.is-listening) {
   background: color-mix(in srgb, var(--danger) 7%, transparent);
 }
 
@@ -3203,7 +3343,9 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   transition: opacity 0.12s ease;
 }
 
-.shortcut-row-wrap:hover .shortcut-reset {
+.shortcut-row-wrap:hover .shortcut-reset,
+.shortcut-row-wrap:focus-within .shortcut-reset,
+.shortcut-reset:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }
@@ -3270,8 +3412,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   gap: 6px;
   padding: 4px 9px 4px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 22%, var(--bg-elev));
-  color: color-mix(in srgb, var(--accent) 82%, #fff);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 22%, var(--bg-elev));
+  color: color-mix(in srgb, var(--unread-accent, #d57878) 72%, #fff);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -3283,8 +3425,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 82%, #fff);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 82%, #fff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--unread-accent, #d57878) 28%, transparent);
 }
 
 .shortcut-key-recording {
@@ -3471,6 +3613,21 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   box-shadow: none;
   color: var(--text);
   border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+}
+
+.settings-shortcuts .shortcut-row:focus,
+.settings-shortcuts .shortcut-row:focus-visible,
+.settings-shortcuts .shortcut-row.is-selected,
+.settings-shortcuts .shortcut-row.is-listening {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
+  z-index: 1;
 }
 
 .icon-btn.is-on,
@@ -7381,6 +7538,7 @@ a.person-popover-row:hover span {
 .thread-find-hints .shortcut-keycap,
 .settings-modal .shortcut-keycap,
 .settings-modal-hints .shortcut-keycap,
+.shortcut-hints .shortcut-keycap,
 .inspector-pane .shortcut-keycap,
 .inspector-footer .shortcut-keycap,
 .sidebar-nav-shell .shortcut-keycap,

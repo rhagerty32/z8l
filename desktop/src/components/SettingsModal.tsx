@@ -40,8 +40,15 @@ function settingsNavRows(root: HTMLElement | null): HTMLElement[] {
 
 function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null): boolean {
   if (isRecordingShortcut()) return true;
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.closest(".label-settings-edit")) return true;
+  if (document.querySelector(".label-color-picker")) return true;
+  if (root?.querySelector(".label-delete-dialog")) return true;
+  if (target instanceof HTMLElement && target.closest(".label-settings-edit")) return true;
+  return false;
+}
+
+function shouldDeferSettingsTab(root: HTMLElement | null): boolean {
+  if (isRecordingShortcut()) return true;
+  if (document.querySelector(".label-color-picker")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
   return false;
 }
@@ -85,6 +92,7 @@ export function SettingsModal({ state }: { state: AppState }) {
         return;
       }
       if (event.key !== "Tab") return;
+      if (shouldDeferSettingsTab(dialogRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       const focusables = settingsFocusables(dialogRef.current);

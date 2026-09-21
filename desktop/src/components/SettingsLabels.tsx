@@ -1,10 +1,17 @@
 import { Search, Tag } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { createPortal } from "react-dom";
 import { colorsEqual, GMAIL_LABEL_PALETTE } from "../labelStorage";
+import { stepPersonItem } from "../personPopoverNav";
 import {
   bindingFromEvent,
   bindingsEqual,
-  formatShortcutLabel,
   getBinding,
   setLabelHotkeyRecording,
   SHORTCUTS,
@@ -12,7 +19,45 @@ import {
 } from "../shortcuts";
 import { actions, type AppState } from "../store";
 import type { GmailLabel } from "../types";
+import { EmptyState } from "./EmptyState";
 import { LabelTagIcon } from "./LabelTag";
+import { ShortcutKeys } from "./ShortcutHint";
+
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const BACKSPACE_BINDING: ShortcutBinding = { key: "backspace" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const COLOR_GRID_COLS = 8;
+
+type LabelControl = "color" | "shortcut" | "clear" | "rename" | "delete";
+
+function findAnyShortcutConflict(binding: ShortcutBinding): string | null {
+  if (!binding.key) return null;
+  for (const def of SHORTCUTS) {
+    if (bindingsEqual(getBinding(def.id), binding)) return def.label;
+  }
+  return null;
+}
+
+function stepColorIndex(length: number, current: number, key: string, cols: number): number {
+  if (length <= 0) return -1;
+  const last = length - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return last;
+  if (key === "ArrowRight") return current < 0 ? 0 : (current + 1) % length;
+  if (key === "ArrowLeft") return current < 0 ? last : (current - 1 + length) % length;
+  if (key === "ArrowDown") {
+    if (current <= 0) return Math.min(1, last);
+    return Math.min(last, current + cols);
+  }
+  if (key === "ArrowUp") {
+    if (current <= 0) return 0;
+    if (current <= cols) return 0;
+    return current - cols;
+  }
+  return current < 0 ? 0 : current;
+}
 
 export function SettingsLabels({ state }: { state: AppState }) {
   const [filter, setFilter] = useState("");
@@ -24,37 +69,62 @@ export function SettingsLabels({ state }: { state: AppState }) {
   const [colorPickerID, setColorPickerID] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const armedAt = useRef(0);
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const swatchRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const query = filter.trim().toLowerCase();
   const visible = query
     ? state.gmailLabels.filter((label) => label.name.toLowerCase().includes(query))
     : state.gmailLabels;
+  const visibleIds = visible.map((label) => label.id);
 
   const stopRecording = () => {
     setRecordingID(null);
     setLabelHotkeyRecording(false);
   };
 
+  const restoreShortcutFocus = (id: string | null) => {
+    if (!id) return;
+    queueMicrotask(() => focusControl(id, "shortcut"));
+  };
+
+  const focusControl = (id: string | undefined, control?: LabelControl) => {
+    if (!id) return;
+    setFocusedId(id);
+    const row = rowRefs.current.get(id);
+    const target =
+      (control ? row?.querySelector<HTMLElement>(`[data-label-control="${control}"]`) : null) ??
+      row?.querySelector<HTMLElement>("[data-label-control='shortcut']") ??
+      row?.querySelector<HTMLElement>("[data-label-control]");
+    target?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
   const beginRecording = (label: GmailLabel) => {
     setNote(`Type a shortcut for ${label.name}.`);
     setColorPickerID(null);
+    setPendingDelete(null);
     armedAt.current = Date.now();
+    setFocusedId(label.id);
     setRecordingID(label.id);
     setLabelHotkeyRecording(true);
-    (document.activeElement as HTMLElement | null)?.blur();
+    queueMicrotask(() => focusControl(label.id, "shortcut"));
   };
 
   useEffect(() => {
-    if (!pendingDelete) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setPendingDelete(null);
+    if (!editingID) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setEditingID(null);
+      setEditingName("");
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pendingDelete]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [editingID]);
 
   useEffect(() => {
     if (!recordingID) {
@@ -70,15 +140,17 @@ export function SettingsLabels({ state }: { state: AppState }) {
       e.stopPropagation();
       if (Date.now() - armedAt.current < 300) return;
 
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         stopRecording();
         setNote("");
+        restoreShortcutFocus(recordingID);
         return;
       }
-      if (e.key === "Backspace" || e.key === "Delete") {
+      if ((e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         actions().clearLabelHotkey(recordingID);
         setNote("Cleared the label shortcut.");
         stopRecording();
+        restoreShortcutFocus(recordingID);
         return;
       }
 
@@ -94,6 +166,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
       const displaced = actions().assignLabelHotkey(recordingID, binding);
       setNote(displaced ? `“${displaced}” was cleared because it used that shortcut.` : "");
       stopRecording();
+      restoreShortcutFocus(recordingID);
     };
 
     window.addEventListener("keydown", onKey, true);
@@ -149,6 +222,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
         setEditingID(null);
         setEditingName("");
       }
+      if (focusedId === label.id) setFocusedId(null);
       setNote(`Deleted “${label.name}”.`);
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error));
@@ -157,12 +231,98 @@ export function SettingsLabels({ state }: { state: AppState }) {
     }
   };
 
+  const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (recordingID || colorPickerID || pendingDelete) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!target) return;
+    if (target.closest(".label-settings-edit input, .label-add-row input, .settings-search input")) {
+      if (
+        event.key !== "ArrowDown" &&
+        event.key !== "ArrowUp" &&
+        event.key !== "Home" &&
+        event.key !== "End"
+      ) {
+        return;
+      }
+    }
+
+    const inRow = target.closest<HTMLElement>("[data-label-id]");
+    const inChrome = Boolean(target.closest(".settings-search, .label-add-row"));
+    const control = (target.closest("[data-label-control]") as HTMLElement | null)?.dataset
+      .labelControl as LabelControl | undefined;
+
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (!inRow || editingID) return;
+      const controls = Array.from(inRow.querySelectorAll<HTMLElement>("[data-label-control]")).filter(
+        (el) => el.offsetParent !== null,
+      );
+      if (controls.length < 2) return;
+      const current = controls.indexOf(target.closest("[data-label-control]") ?? target);
+      event.preventDefault();
+      event.stopPropagation();
+      const next = controls[stepPersonItem(controls.length, current, event.key)];
+      next?.focus({ preventScroll: true });
+      return;
+    }
+
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+
+    if (!inRow && !inChrome) return;
+    if (!visibleIds.length) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (!inRow) {
+      focusControl(
+        event.key === "ArrowUp" || event.key === "End" ? visibleIds[visibleIds.length - 1] : visibleIds[0],
+        control,
+      );
+      return;
+    }
+
+    const currentId = inRow.dataset.labelId ?? focusedId;
+    const current = currentId ? visibleIds.indexOf(currentId) : -1;
+    focusControl(visibleIds[stepPersonItem(visibleIds.length, current, event.key)], control);
+  };
+
+  const empty = visible.length === 0;
+  const emptyTitle = state.gmailLabels.length === 0 ? "No labels yet" : "No labels match";
+  const emptyDetail =
+    state.gmailLabels.length === 0
+      ? "Add one below. Colors and shortcuts stay on this device."
+      : query
+        ? `Nothing for “${filter.trim()}”. Try a different name.`
+        : "No labels available right now.";
+
   return (
-    <div className="settings-labels">
+    <div
+      className="settings-labels"
+      onKeyDown={onPaneKeyDown}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        if (colorPickerID || pendingDelete || recordingID) return;
+        setFocusedId(null);
+      }}
+    >
       <header className="settings-header">
         <div>
           <h2>Labels</h2>
-          <p>Colors and shortcuts stay on this device. Click a chip to bind a key that toggles the label on the open thread.</p>
+          <p>
+            Colors stay on this device. Click or ↵ a chip to bind a key that toggles the label on the open
+            thread.
+          </p>
         </div>
         <div className="settings-header-actions">
           <label className="settings-search">
@@ -171,117 +331,206 @@ export function SettingsLabels({ state }: { state: AppState }) {
               type="search"
               value={filter}
               placeholder="Filter labels"
-              onChange={(e) => setFilter(e.target.value)}
+              aria-label="Filter labels"
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setNote("");
+              }}
+              onFocus={() => setFocusedId(null)}
             />
           </label>
         </div>
       </header>
 
-      <div className="settings-body">
-        {visible.length === 0 ? (
-          <p className="settings-hint">
-            {state.gmailLabels.length === 0 ? "No labels yet." : "No labels match that filter."}
-          </p>
+      <div className="settings-body settings-labels-body">
+        {empty ? (
+          <EmptyState
+            well
+            compact
+            align="start"
+            icon={state.gmailLabels.length === 0 ? "tag" : "search"}
+            kicker="Labels"
+            title={emptyTitle}
+            detail={emptyDetail}
+          />
         ) : (
-          <ul className="label-settings-list">
-            {visible.map((label) => {
-              const binding = state.labelHotkeys[label.id];
-              const listening = recordingID === label.id;
-              return (
-                <li key={label.id} className="label-settings-row">
-                  {editingID === label.id ? (
-                    <div className="label-settings-edit">
-                      <input
-                        value={editingName}
-                        onChange={(e) => setEditingName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void saveRename(label);
-                          if (e.key === "Escape") setEditingID(null);
-                        }}
-                        autoFocus
-                      />
-                      <button
-                        className="text-btn"
-                        type="button"
-                        disabled={!editingName.trim() || busy}
-                        onClick={() => void saveRename(label)}
-                      >
-                        Save
-                      </button>
-                      <button
-                        className="text-btn"
-                        type="button"
-                        onClick={() => {
-                          setEditingID(null);
-                          setEditingName("");
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="label-settings-swatch-wrap">
-                        <button
-                          className="label-swatch-btn"
-                          type="button"
-                          title="Label color"
-                          onClick={() => setColorPickerID(colorPickerID === label.id ? null : label.id)}
-                        >
-                          <LabelTagIcon label={label} size={16} />
-                        </button>
-                        {colorPickerID === label.id ? (
-                          <LabelColorPicker
-                            selected={label.color}
-                            onPick={(color) => {
-                              setColorPickerID(null);
-                              void actions().setUserLabelColor(label.id, color ?? null);
+          <div className="label-settings-well">
+            <section className="label-settings-section">
+              <div className="label-settings-section-head">
+                <span className="label-settings-kicker">Your labels</span>
+              </div>
+              <ul className="label-settings-list">
+                {visible.map((label) => {
+                  const binding = state.labelHotkeys[label.id];
+                  const listening = recordingID === label.id;
+                  const selected = focusedId === label.id;
+                  const rowClass = [
+                    "label-settings-row",
+                    listening ? "is-listening" : "",
+                    selected ? "is-selected" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+
+                  return (
+                    <li
+                      key={label.id}
+                      className={rowClass}
+                      data-label-id={label.id}
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(label.id, el);
+                        else rowRefs.current.delete(label.id);
+                      }}
+                    >
+                      {editingID === label.id ? (
+                        <div className="label-settings-edit">
+                          <input
+                            value={editingName}
+                            aria-label={`Rename ${label.name}`}
+                            onChange={(e) => setEditingName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void saveRename(label);
+                              }
                             }}
-                            onClose={() => setColorPickerID(null)}
+                            autoFocus
                           />
-                        ) : null}
-                      </div>
-                      <span className="label-settings-name">{label.name}</span>
-                      <button
-                        className={listening ? "label-shortcut-chip is-listening" : "label-shortcut-chip"}
-                        type="button"
-                        title="Shortcut that toggles this label on the selected thread"
-                        onClick={() => beginRecording(label)}
-                      >
-                        {listening ? "Type shortcut" : binding ? formatShortcutLabel(binding) : "None"}
-                      </button>
-                      {binding && !listening ? (
-                        <button
-                          className="text-btn"
-                          type="button"
-                          onClick={() => {
-                            actions().clearLabelHotkey(label.id);
-                            setNote("Cleared the label shortcut.");
-                          }}
-                        >
-                          Clear
-                        </button>
-                      ) : null}
-                      <button
-                        className="text-btn"
-                        type="button"
-                        onClick={() => {
-                          setEditingID(label.id);
-                          setEditingName(label.name);
-                          setNote("");
-                        }}
-                      >
-                        Rename
-                      </button>
-                      <button className="text-btn label-delete" type="button" onClick={() => setPendingDelete(label)}>
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                          <button
+                            className="text-btn"
+                            type="button"
+                            disabled={!editingName.trim() || busy}
+                            onClick={() => void saveRename(label)}
+                          >
+                            Save
+                          </button>
+                          <button
+                            className="text-btn"
+                            type="button"
+                            onClick={() => {
+                              setEditingID(null);
+                              setEditingName("");
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="label-settings-swatch-wrap">
+                            <button
+                              className="label-swatch-btn"
+                              type="button"
+                              data-label-control="color"
+                              data-label-swatch={label.id}
+                              title="Label color"
+                              aria-label={`Color for ${label.name}`}
+                              aria-expanded={colorPickerID === label.id}
+                              aria-haspopup="dialog"
+                              ref={(el) => {
+                                if (el) swatchRefs.current.set(label.id, el);
+                                else swatchRefs.current.delete(label.id);
+                              }}
+                              onFocus={() => setFocusedId(label.id)}
+                              onClick={() => {
+                                setRecordingID(null);
+                                setLabelHotkeyRecording(false);
+                                setColorPickerID(colorPickerID === label.id ? null : label.id);
+                                setFocusedId(label.id);
+                              }}
+                            >
+                              <LabelTagIcon label={label} size={16} />
+                            </button>
+                            {colorPickerID === label.id ? (
+                              <LabelColorPicker
+                                selected={label.color}
+                                anchorId={label.id}
+                                onPick={(color) => {
+                                  setColorPickerID(null);
+                                  void actions().setUserLabelColor(label.id, color ?? null);
+                                  queueMicrotask(() => swatchRefs.current.get(label.id)?.focus({ preventScroll: true }));
+                                }}
+                                onClose={() => {
+                                  setColorPickerID(null);
+                                  queueMicrotask(() =>
+                                    swatchRefs.current.get(label.id)?.focus({ preventScroll: true }),
+                                  );
+                                }}
+                              />
+                            ) : null}
+                          </div>
+                          <span className="label-settings-name">{label.name}</span>
+                          <button
+                            className={listening ? "label-shortcut-chip is-listening" : "label-shortcut-chip"}
+                            type="button"
+                            data-label-control="shortcut"
+                            aria-pressed={listening}
+                            title="Shortcut that toggles this label on the selected thread"
+                            onFocus={() => setFocusedId(label.id)}
+                            onClick={() => beginRecording(label)}
+                          >
+                            {listening ? (
+                              <span className="shortcut-listening-pill">Listening</span>
+                            ) : (
+                              <ShortcutKeys binding={binding ?? { key: "" }} />
+                            )}
+                          </button>
+                          {binding && !listening ? (
+                            <button
+                              className="text-btn label-shortcut-clear"
+                              type="button"
+                              data-label-control="clear"
+                              onFocus={() => setFocusedId(label.id)}
+                              onClick={() => {
+                                actions().clearLabelHotkey(label.id);
+                                setNote("Cleared the label shortcut.");
+                                setFocusedId(label.id);
+                                queueMicrotask(() => focusControl(label.id, "shortcut"));
+                              }}
+                              title="Clear shortcut"
+                            >
+                              Clear
+                            </button>
+                          ) : null}
+                          <button
+                            className="text-btn"
+                            type="button"
+                            data-label-control="rename"
+                            onFocus={() => setFocusedId(label.id)}
+                            onClick={() => {
+                              setColorPickerID(null);
+                              stopRecording();
+                              setEditingID(label.id);
+                              setEditingName(label.name);
+                              setNote("");
+                              setFocusedId(label.id);
+                            }}
+                          >
+                            Rename
+                          </button>
+                          <button
+                            className="text-btn label-delete"
+                            type="button"
+                            data-label-control="delete"
+                            onFocus={() => setFocusedId(label.id)}
+                            onClick={() => {
+                              setColorPickerID(null);
+                              stopRecording();
+                              setPendingDelete(label);
+                              setFocusedId(label.id);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          </div>
         )}
 
         <form
@@ -296,89 +545,312 @@ export function SettingsLabels({ state }: { state: AppState }) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="New label"
+            aria-label="New label"
             disabled={busy}
+            onFocus={() => setFocusedId(null)}
           />
           <button className="ghost-chip pref-add-action" type="submit" disabled={!draft.trim() || busy}>
             Add
           </button>
         </form>
-        {note ? <p className="settings-hint">{note}</p> : null}
+        {note ? <p className="label-settings-note">{note}</p> : null}
       </div>
+      <footer className="shortcut-hints">
+        {recordingID ? (
+          <>
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              cancel
+            </span>
+            <span>
+              <ShortcutKeys binding={BACKSPACE_BINDING} />
+              clear
+            </span>
+          </>
+        ) : (
+          <>
+            <span>
+              click or
+              <ShortcutKeys binding={ENTER_BINDING} />
+              to activate
+            </span>
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              cancel
+            </span>
+            <span>
+              <ShortcutKeys binding={UP_BINDING} />
+              <ShortcutKeys binding={DOWN_BINDING} />
+              move
+            </span>
+          </>
+        )}
+      </footer>
 
       {pendingDelete ? (
-        <div
-          className="label-delete-dialog"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="label-delete-title"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setPendingDelete(null);
+        <LabelDeleteDialog
+          label={pendingDelete}
+          onCancel={() => {
+            const id = pendingDelete.id;
+            setPendingDelete(null);
+            queueMicrotask(() => focusControl(id, "delete"));
           }}
-        >
-          <div className="label-delete-card">
-            <strong id="label-delete-title">Delete “{pendingDelete.name}”?</strong>
-            <p>The label is removed from every conversation that has it. The mail itself stays.</p>
-            <div className="label-delete-actions">
-              <button className="label-delete-cancel" type="button" onClick={() => setPendingDelete(null)}>
-                Cancel
-              </button>
-              <button className="label-delete-confirm" type="button" onClick={() => void confirmDelete()}>
-                Delete label
-              </button>
-            </div>
-          </div>
-        </div>
+          onConfirm={() => void confirmDelete()}
+        />
       ) : null}
     </div>
   );
 }
 
-function findAnyShortcutConflict(binding: ShortcutBinding): string | null {
-  if (!binding.key) return null;
-  for (const def of SHORTCUTS) {
-    if (bindingsEqual(getBinding(def.id), binding)) return def.label;
-  }
-  return null;
+function LabelDeleteDialog({
+  label,
+  onCancel,
+  onConfirm,
+}: {
+  label: GmailLabel;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const [selectedKey, setSelectedKey] = useState<"cancel" | "confirm">("cancel");
+
+  useLayoutEffect(() => {
+    cancelRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const focusables = Array.from(
+        cardRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [],
+      );
+      if (!focusables.length) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const active = target ? focusables.indexOf(target) : -1;
+      const next = focusables[stepPersonItem(focusables.length, active, "Tab", event.shiftKey)];
+      next?.focus({ preventScroll: true });
+      const key = next?.dataset.labelDelete;
+      if (key === "cancel" || key === "confirm") setSelectedKey(key);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onCancel]);
+
+  const chipClass = (key: "cancel" | "confirm") =>
+    [
+      "attach-preview-chip",
+      key === "confirm" ? "is-danger" : "",
+      selectedKey === key ? "is-selected" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+  return (
+    <div
+      className="label-delete-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="label-delete-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <div ref={cardRef} className="attach-preview-card label-delete-card" tabIndex={-1}>
+        <header className="attach-preview-header">
+          <div className="attach-preview-heading">
+            <span className="attach-preview-kicker">Labels</span>
+            <strong id="label-delete-title">Delete “{label.name}”?</strong>
+          </div>
+        </header>
+        <div className="attach-preview-well">
+          <p className="label-delete-copy">
+            The label is removed from every conversation that has it. The mail itself stays.
+          </p>
+        </div>
+        <footer className="attach-preview-footer">
+          <div className="attach-preview-actions">
+            <button
+              ref={cancelRef}
+              className={chipClass("cancel")}
+              type="button"
+              data-label-delete="cancel"
+              onClick={onCancel}
+              onFocus={() => setSelectedKey("cancel")}
+              onPointerEnter={() => setSelectedKey("cancel")}
+            >
+              Cancel
+            </button>
+            <button
+              className={chipClass("confirm")}
+              type="button"
+              data-label-delete="confirm"
+              onClick={onConfirm}
+              onFocus={() => setSelectedKey("confirm")}
+              onPointerEnter={() => setSelectedKey("confirm")}
+            >
+              Delete label
+            </button>
+          </div>
+          <p className="attach-preview-hints">
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              cancel
+            </span>
+            <span>
+              <ShortcutKeys binding={ENTER_BINDING} />
+              delete when focused
+            </span>
+          </p>
+        </footer>
+      </div>
+    </div>
+  );
 }
 
 function LabelColorPicker({
   selected,
   onPick,
   onClose,
+  anchorId,
 }: {
   selected?: GmailLabel["color"];
   onPick: (color: GmailLabel["color"] | null) => void;
   onClose: () => void;
+  anchorId: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState({ top: 0, left: 0 });
+  const [placed, setPlaced] = useState(false);
+  const [focusIndex, setFocusIndex] = useState(0);
+  const itemCount = GMAIL_LABEL_PALETTE.length + 1;
+
+  const focusItem = (index: number) => {
+    const next = Math.max(0, Math.min(itemCount - 1, index));
+    setFocusIndex(next);
+    const el = ref.current?.querySelector<HTMLElement>(`[data-color-index="${next}"]`);
+    el?.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    const picker = ref.current;
+    const anchor = document.querySelector<HTMLElement>(`[data-label-swatch="${anchorId}"]`);
+    if (!picker || !anchor) return;
+    const place = () => {
+      const a = anchor.getBoundingClientRect();
+      const p = picker.getBoundingClientRect();
+      let top = a.bottom + 6;
+      let left = a.left;
+      if (top + p.height > window.innerHeight - 12) top = Math.max(12, a.top - 6 - p.height);
+      if (left + p.width > window.innerWidth - 12) left = Math.max(12, window.innerWidth - 12 - p.width);
+      setCoords({ top, left });
+      setPlaced(true);
+    };
+    place();
+    const id = window.requestAnimationFrame(place);
+    return () => window.cancelAnimationFrame(id);
+  }, [anchorId]);
+
+  useLayoutEffect(() => {
+    focusItem(0);
+  }, []);
+
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) onClose();
+      const target = e.target as Node | null;
+      if (ref.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-label-swatch]")) return;
+      onClose();
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
   }, [onClose]);
 
-  return (
-    <div ref={ref} className="label-color-picker" role="dialog" aria-label="Label color">
-      <button className="text-btn" type="button" onClick={() => onPick(null)}>
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        focusItem(stepPersonItem(itemCount, focusIndex, "Tab", event.shiftKey));
+        return;
+      }
+      if (
+        event.key === "ArrowDown" ||
+        event.key === "ArrowUp" ||
+        event.key === "ArrowRight" ||
+        event.key === "ArrowLeft" ||
+        event.key === "Home" ||
+        event.key === "End"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        focusItem(stepColorIndex(itemCount, focusIndex, event.key, COLOR_GRID_COLS));
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [focusIndex, itemCount, onClose]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="label-color-picker"
+      role="dialog"
+      aria-label="Label color"
+      style={{ top: coords.top, left: coords.left, visibility: placed ? "visible" : "hidden" }}
+    >
+      <span className="label-color-kicker">Color</span>
+      <button
+        className={focusIndex === 0 ? "text-btn label-color-default is-selected" : "text-btn label-color-default"}
+        type="button"
+        data-color-index="0"
+        onFocus={() => setFocusIndex(0)}
+        onClick={() => onPick(null)}
+      >
         Default
       </button>
       <div className="label-color-grid">
-        {GMAIL_LABEL_PALETTE.map((swatch) => {
+        {GMAIL_LABEL_PALETTE.map((swatch, i) => {
+          const index = i + 1;
           const active = colorsEqual(selected, swatch);
           return (
             <button
               key={swatch.backgroundColor}
-              className={active ? "label-color-dot is-active" : "label-color-dot"}
+              className={[
+                "label-color-dot",
+                active ? "is-active" : "",
+                focusIndex === index ? "is-selected" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               type="button"
+              data-color-index={index}
               style={{ background: swatch.backgroundColor }}
               title={swatch.backgroundColor}
+              aria-label={swatch.backgroundColor}
+              onFocus={() => setFocusIndex(index)}
               onClick={() => onPick(swatch)}
             />
           );
         })}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

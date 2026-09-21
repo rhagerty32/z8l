@@ -3603,9 +3603,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .shortcut-row:focus-visible,
 .slash-snippet-row:focus-visible,
 .sig-add:focus-visible,
-.sig-row-main:focus-visible,
-.label-delete-cancel:focus-visible,
-.label-delete-confirm:focus-visible {
+.sig-row-main:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -7541,6 +7539,9 @@ a.person-popover-row:hover span {
 .person-popover-footer .shortcut-keycap,
 .attach-preview-card .shortcut-keycap,
 .attach-preview-hints .shortcut-keycap,
+.label-shortcut-chip .shortcut-keycap,
+.label-delete-card .shortcut-keycap,
+.label-color-picker .shortcut-keycap,
 .thread-find-bar .shortcut-keycap,
 .thread-find-hints .shortcut-keycap,
 .settings-modal .shortcut-keycap,
@@ -10738,35 +10739,137 @@ a.person-popover-row:hover span {
   min-height: 0;
 }
 
+.settings-labels .settings-header-actions {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: none;
+}
+
+.settings-labels .settings-search {
+  width: 200px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.settings-labels .settings-search:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-labels .settings-search input {
+  font-size: 12px;
+}
+
+.settings-labels-body {
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.settings-labels-body .empty-state.is-well {
+  max-width: 640px;
+  align-self: stretch;
+  width: 100%;
+}
+
+.label-settings-well {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.label-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.label-settings-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
 .label-settings-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0;
-  max-width: 640px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--bg-elev) 42%, var(--bg-card));
+  max-width: none;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
 }
 
 .label-settings-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: 36px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .label-settings-row:last-child {
   border-bottom: 0;
 }
 
-.label-settings-row:hover {
-  background: var(--hover);
+.label-settings-row:hover:not(:focus-within):not(.is-selected):not(.is-listening) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+.label-settings-row:focus-within,
+.label-settings-row.is-selected,
+.label-settings-row.is-listening {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 .label-settings-name {
@@ -10775,7 +10878,9 @@ a.person-popover-row:hover span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--type-body);
+  font-weight: 560;
+  letter-spacing: -0.015em;
 }
 
 .label-settings-edit {
@@ -10788,14 +10893,20 @@ a.person-popover-row:hover span {
 .label-settings-edit input {
   flex: 1;
   min-width: 0;
-  height: 30px;
-  border: 1px solid var(--border);
+  height: 28px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: var(--hover);
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
   color: var(--text);
   padding: 0 8px;
   font: inherit;
   font-size: 13px;
+}
+
+.label-settings-edit input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .label-settings-swatch-wrap {
@@ -10818,24 +10929,74 @@ a.person-popover-row:hover span {
   background: var(--hover);
 }
 
+.label-swatch-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .label-shortcut-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
   flex: none;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--text-3);
-  background: var(--hover);
+  min-height: 24px;
+  padding: 2px 6px;
   border: 0;
-  border-radius: 6px;
-  padding: 3px 7px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--hover) 80%, transparent);
+  color: var(--text-2);
+}
+
+.label-shortcut-chip:hover:not(.is-listening) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.label-shortcut-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .label-shortcut-chip.is-listening {
-  color: var(--accent);
-  background: var(--accent-soft);
+  padding: 0;
+  background: transparent;
+}
+
+.label-shortcut-chip .shortcut-hint-keys {
+  gap: 3px;
+}
+
+.label-shortcut-clear {
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.label-settings-row:hover .label-shortcut-clear,
+.label-settings-row:focus-within .label-shortcut-clear,
+.label-shortcut-clear:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.settings-labels .text-btn:focus-visible,
+.settings-labels .pref-add-action:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
 }
 
 .label-delete {
   color: var(--danger);
+}
+
+.label-settings-note {
+  margin: 0;
+  max-width: 640px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .label-add-row {
@@ -10844,17 +11005,23 @@ a.person-popover-row:hover span {
   gap: 0;
   max-width: 640px;
   height: 32px;
-  margin-top: 2px;
+  margin-top: 0;
   color: var(--text-3);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 8px;
-  background: var(--bg-elev);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
   overflow: hidden;
 }
 
 .label-add-row:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .label-add-row svg {
@@ -10878,16 +11045,50 @@ a.person-popover-row:hover span {
 }
 
 .label-color-picker {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 6px);
-  left: 0;
-  width: 220px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  position: fixed;
+  z-index: 80;
+  width: 228px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 12px;
   background: var(--bg-elev);
-  box-shadow: var(--shadow);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 18px 50px rgb(0 0 0 / 0.28);
+  color: var(--text);
+}
+
+.label-color-kicker {
+  display: block;
+  margin: 0 2px 6px;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.label-color-default {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  text-align: left;
+}
+
+.label-color-default.is-selected,
+.label-color-default:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
 }
 
 .label-color-grid {
@@ -10895,6 +11096,16 @@ a.person-popover-row:hover span {
   grid-template-columns: repeat(8, 18px);
   gap: 6px;
   margin-top: 8px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 
 .label-color-dot {
@@ -10909,6 +11120,14 @@ a.person-popover-row:hover span {
   box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 3px var(--text);
 }
 
+.label-color-dot.is-selected,
+.label-color-dot:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--bg-elev),
+    0 0 0 3px var(--unread-accent, #d57878);
+}
+
 .label-delete-dialog {
   position: absolute;
   inset: 0;
@@ -10916,70 +11135,41 @@ a.person-popover-row:hover span {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgb(0 0 0 / 0.46);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
+  backdrop-filter: blur(10px);
 }
 
 .label-delete-card {
   width: min(380px, calc(100vw - 48px));
-  padding: 16px 16px 14px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  border-radius: 12px;
-  background: var(--bg-elev);
-  box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.04) inset,
-    0 18px 50px rgb(0 0 0 / 0.28);
+  max-height: none;
 }
 
-.label-delete-card strong {
-  display: block;
-  font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.02em;
-}
-
-.label-delete-card p {
-  margin: 6px 0 0;
+.label-delete-copy {
+  margin: 0;
+  padding: 6px 4px 4px;
   font-size: var(--type-body);
   line-height: 1.45;
   color: var(--text-2);
 }
 
-.label-delete-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.label-delete-cancel,
-.label-delete-confirm {
-  min-width: 0;
-  padding: 6px 11px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: var(--type-body);
-  font-weight: 560;
-}
-
-.label-delete-cancel {
-  background: color-mix(in srgb, var(--hover) 90%, var(--bg-elev));
-  color: var(--text);
-}
-
-.label-delete-cancel:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.label-delete-confirm {
+.label-delete-card .attach-preview-chip.is-danger {
   border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
   background: color-mix(in srgb, var(--danger) 16%, var(--bg-elev));
   color: color-mix(in srgb, var(--danger) 82%, var(--text));
 }
 
-.label-delete-confirm:hover {
+.label-delete-card .attach-preview-chip.is-danger:hover:not(.is-selected):not(:focus-visible) {
   background: color-mix(in srgb, var(--danger) 24%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 88%, var(--text));
+}
+
+.label-delete-card .attach-preview-chip.is-danger:focus-visible,
+.label-delete-card .attach-preview-chip.is-danger.is-selected {
+  outline: none;
+  background: color-mix(in srgb, var(--danger) 26%, var(--bg-elev));
+  box-shadow: inset 3px 0 0 var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 46%, var(--border));
+  color: color-mix(in srgb, var(--danger) 88%, var(--text));
 }
 
 .attach-preview-overlay {
@@ -11011,6 +11201,45 @@ a.person-popover-row:hover span {
   overflow: hidden;
   outline: none;
   color: var(--text);
+}
+
+.attach-preview-card.label-delete-card {
+  width: min(400px, calc(100vw - 48px));
+  max-height: none;
+}
+
+.label-delete-card .attach-preview-footer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.label-delete-card .attach-preview-actions {
+  justify-content: flex-end;
+}
+
+.label-delete-card .attach-preview-hints {
+  margin: 0;
+  justify-content: flex-end;
+}
+
+.settings-modal .label-delete-card .attach-preview-chip:focus-visible,
+.settings-modal .label-delete-card .attach-preview-chip.is-selected {
+  background:
+    linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878)) 0 0 / 3px 100% no-repeat,
+    color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  color: var(--text);
+}
+
+.settings-modal .label-delete-card .attach-preview-chip.is-danger:focus-visible,
+.settings-modal .label-delete-card .attach-preview-chip.is-danger.is-selected {
+  background:
+    linear-gradient(var(--danger), var(--danger)) 0 0 / 3px 100% no-repeat,
+    color-mix(in srgb, var(--danger) 26%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--danger) 46%, var(--border));
+  color: color-mix(in srgb, var(--danger) 88%, var(--text));
 }
 
 .attach-preview-header {

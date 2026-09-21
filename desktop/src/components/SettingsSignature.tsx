@@ -314,7 +314,6 @@ export function SettingsSignature({ state }: { state: AppState }) {
           <section className="sig-settings-section">
             <div className="sig-settings-section-head">
               <span className="sig-settings-kicker">Usage</span>
-              <span className="sig-settings-note">Appended on send. Replies can stay unsigned.</span>
             </div>
             <div className="signature-toolbar is-switches">
               <div className="sig-switch-pair">

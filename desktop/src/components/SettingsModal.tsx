@@ -43,6 +43,7 @@ function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null
   if (document.querySelector(".label-color-picker")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
   if (root?.querySelector(".settings-slash.is-editing")) return true;
+  if (root?.querySelector(".settings-signature.is-armed")) return true;
   if (target instanceof HTMLElement && target.closest(".label-settings-edit")) return true;
   return false;
 }

@@ -2790,7 +2790,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   padding: 8px 10px;
 }
 
-.settings-slash {
+.settings-slash,
+.settings-signature {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -2799,7 +2800,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   overflow: hidden;
 }
 
-.settings-slash .shortcut-hints {
+.settings-slash .shortcut-hints,
+.settings-signature .shortcut-hints {
   background: color-mix(in srgb, var(--hover) 42%, var(--bg-list));
   padding: 7px 12px 8px;
 }
@@ -2817,6 +2819,15 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .settings-slash-body .empty-state.is-compact {
   max-width: 640px;
+}
+
+.settings-signature-body {
+  gap: 10px;
+  padding-bottom: 16px;
+}
+
+.settings-signature-body .empty-state.is-compact {
+  padding: 10px 8px 8px;
 }
 
 .settings-integrations-body {
@@ -10574,8 +10585,54 @@ a.person-popover-row:hover span {
 .signature-settings {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   min-height: 0;
+}
+
+.sig-settings-well {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.sig-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sig-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.sig-settings-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.sig-settings-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .signature-toolbar {
@@ -10603,28 +10660,35 @@ a.person-popover-row:hover span {
 }
 
 .sig-template-select {
-  height: 30px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: var(--bg-elev);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
-  font-size: var(--type-body);
+  font-size: 12px;
   outline: none;
 }
 
-.sig-template-select:focus,
-.sig-html:focus,
-.sig-html:focus-visible,
-.sig-fields input:focus,
-.sig-fields input:focus-visible,
-.sig-fields select:focus,
-.sig-fields select:focus-visible,
-.sig-fields textarea:focus,
-.sig-fields textarea:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+.settings-signature .sig-template-select:focus,
+.settings-signature .sig-template-select:focus-visible,
+.settings-signature .sig-html:focus,
+.settings-signature .sig-html:focus-visible,
+.settings-signature .sig-fields input:focus,
+.settings-signature .sig-fields input:focus-visible,
+.settings-signature .sig-fields select:focus,
+.settings-signature .sig-fields select:focus-visible,
+.settings-signature .sig-fields textarea:focus,
+.settings-signature .sig-fields textarea:focus-visible {
   outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .sig-toggle {
@@ -10641,96 +10705,139 @@ a.person-popover-row:hover span {
 
 .sig-note {
   font-size: var(--type-caption);
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   line-height: 1.45;
 }
 
 .sig-html {
   width: 100%;
-  min-height: 220px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elev);
+  min-height: 180px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
   color: var(--text);
   font-family: var(--mono);
   font-size: 12px;
-  padding: 12px;
+  padding: 10px 12px;
+  resize: vertical;
 }
 
 .signature-visual {
   display: grid;
   grid-template-columns: 148px minmax(0, 1fr) 236px;
-  gap: 0;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  min-height: 280px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--bg-elev) 42%, var(--bg-card));
+  gap: 10px;
+  min-height: 260px;
+  align-items: stretch;
 }
 
-.sig-pane-label {
-  padding: 0 2px 8px;
-  font-size: 11px;
-  font-weight: 560;
-  color: var(--text-3);
-  letter-spacing: 0.02em;
-}
-
-.sig-palette,
-.sig-canvas,
-.sig-inspector {
-  padding: 10px;
+.signature-visual > .sig-settings-well {
+  min-height: 0;
   overflow: auto;
 }
 
-.sig-palette,
-.sig-inspector {
-  background: color-mix(in srgb, var(--bg-sidebar) 82%, var(--bg-card));
-}
-
-.sig-canvas {
-  border-left: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--hover) 22%, var(--bg-elev));
-}
-
-.sig-add,
-.sig-row-main {
+.sig-add-list {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sig-add {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  border: 0;
-  border-radius: 7px;
-  padding: 6px 8px;
-  background: transparent;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 6px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
   font: inherit;
-  font-size: var(--type-body);
-  text-align: left;
-  margin-bottom: 1px;
+  font-size: 11px;
+  font-weight: 520;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
-.sig-add:hover,
-.sig-row-main:hover {
+.sig-add:hover {
   background: var(--hover);
+  color: var(--text);
+}
+
+.sig-row-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
 }
 
 .sig-row {
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-bottom: 1px;
+  min-height: 32px;
+  padding: 2px 6px 2px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.sig-row.is-active .sig-row-main {
-  background: color-mix(in srgb, var(--accent-soft) 70%, var(--selected));
-  box-shadow: inset 2px 0 0 var(--accent);
+.sig-row:last-child {
+  border-bottom: 0;
+}
+
+.sig-row:hover:not(:focus-within):not(.is-selected) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+.sig-row.is-active:not(:focus-within):not(.is-selected) {
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+.settings-signature .sig-row:focus-within,
+.settings-signature .sig-row.is-selected {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 .sig-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1;
-  margin-bottom: 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 5px 8px 5px 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-body);
+  text-align: left;
+}
+
+.sig-row-main span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sig-tiny {
@@ -10747,6 +10854,24 @@ a.person-popover-row:hover span {
   color: var(--text);
 }
 
+.sig-tiny:disabled {
+  opacity: 0.35;
+}
+
+.settings-signature .sig-add:focus-visible,
+.settings-signature .sig-tiny:focus-visible,
+.settings-signature .ghost-chip:focus-visible,
+.settings-signature .pref-segment button:focus-visible,
+.settings-signature .pref-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-signature .sig-row-main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .sig-fields {
   display: flex;
   flex-direction: column;
@@ -10758,15 +10883,15 @@ a.person-popover-row:hover span {
   flex-direction: column;
   gap: 4px;
   font-size: var(--type-caption);
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
 .sig-fields input,
 .sig-fields select,
 .sig-fields textarea {
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: var(--bg-elev);
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
   color: var(--text);
   font: inherit;
   font-size: var(--type-body);
@@ -10786,42 +10911,22 @@ a.person-popover-row:hover span {
 
 .sig-align-label {
   font-size: var(--type-caption);
-  color: var(--text-3);
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.sig-preview {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--bg-elev) 42%, var(--bg-card));
-}
-
-.sig-preview-head {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px 8px;
-}
-
-.sig-preview-head strong {
-  font-size: var(--type-body);
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.sig-preview-head span {
-  font-size: var(--type-caption);
-  color: var(--text-3);
-  line-height: 1.45;
-}
-
-.sig-frame {
+.sig-preview .sig-frame {
   width: 100%;
-  height: 200px;
-  border: 0;
-  border-top: 1px solid var(--border);
+  height: 160px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
   background: #fff;
+}
+
+.sig-preview .sig-frame:focus,
+.sig-preview .sig-frame:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 @media (max-width: 900px) {

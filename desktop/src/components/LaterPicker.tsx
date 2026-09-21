@@ -1,4 +1,4 @@
-import { Clock, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import {
   forwardRef,
   useEffect,
@@ -74,9 +74,9 @@ const emptyDraft = {
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
-function isFormField(target: EventTarget | null): boolean {
+function isAddFormField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return Boolean(target.closest("input, select, textarea, [contenteditable='true']"));
+  return Boolean(target.closest(".send-later-add-form") && target.closest("input, select, textarea"));
 }
 
 function laterItems(root: HTMLElement | null): HTMLElement[] {
@@ -176,14 +176,27 @@ export const LaterPicker = forwardRef<
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const first = laterItems(root)[0];
-    first?.focus();
+    const focusFirst = () => {
+      if (root.contains(document.activeElement) && document.activeElement !== root) return;
+      laterItems(root)[0]?.focus({ preventScroll: true });
+    };
+    focusFirst();
+    const frame = window.requestAnimationFrame(focusFirst);
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
+  const skipAddCloseFocus = useRef(true);
   useEffect(() => {
-    if (!adding) return;
-    const field = addFormRef.current?.querySelector<HTMLElement>("select, input");
-    field?.focus();
+    if (adding) {
+      const field = addFormRef.current?.querySelector<HTMLElement>("select, input");
+      field?.focus();
+      return;
+    }
+    if (skipAddCloseFocus.current) {
+      skipAddCloseFocus.current = false;
+      return;
+    }
+    rootRef.current?.querySelector<HTMLElement>(".send-later-add")?.focus();
   }, [adding]);
 
   const pickPreset = (preset: SchedulePreset) => {
@@ -214,33 +227,30 @@ export const LaterPicker = forwardRef<
           ? items[0]
           : items[items.length - 1]
         : items[(current + direction + items.length) % items.length];
-    next?.focus();
+    next?.focus({ preventScroll: true });
   };
 
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (isFormField(event.target)) return;
-      event.preventDefault();
-      moveLaterFocus(event.key === "ArrowDown" ? 1 : -1);
-    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (isAddFormField(event.target)) return;
+    event.preventDefault();
+    moveLaterFocus(event.key === "ArrowDown" ? 1 : -1);
   };
 
   const confirmKeys = confirmShortcut ?? ENTER_BINDING;
 
   return (
     <div ref={rootRef} className="send-later-picker" onKeyDown={onPickerKeyDown}>
-      <div className="send-later-heading">
-        <Clock size={13} strokeWidth={1.75} aria-hidden />
-        <span>{heading}</span>
+      <div className="send-later-head">
+        <span className="send-later-kicker">{heading}</span>
       </div>
       {currentNote ? <p className="send-later-note">{currentNote}</p> : null}
       {extra}
-      <div className="send-later-section">
+      <section className="send-later-well">
         <div className="send-later-kicker">Presets</div>
         {presets.length === 0 ? (
           <EmptyState
             compact
-            well
             icon="snooze"
             title="No presets yet"
             detail="Add one for the times you use most."
@@ -257,7 +267,7 @@ export const LaterPicker = forwardRef<
                     className="send-later-preset"
                     role="option"
                     data-later-item=""
-                    disabled={disabled || Boolean(unavailable)}
+                    disabled={disabled}
                     onClick={() => pickPreset(preset)}
                   >
                     <span>{preset.label}</span>
@@ -267,8 +277,18 @@ export const LaterPicker = forwardRef<
                     <button
                       type="button"
                       className="send-later-preset-remove"
+                      data-later-item=""
                       aria-label={`Remove ${preset.label}`}
-                      onClick={() => removeSchedulePreset(preset.id)}
+                      onClick={(event) => {
+                        const items = laterItems(rootRef.current);
+                        const index = items.indexOf(event.currentTarget);
+                        removeSchedulePreset(preset.id);
+                        requestAnimationFrame(() => {
+                          const nextItems = laterItems(rootRef.current);
+                          const fallback = nextItems[Math.min(Math.max(index, 0), nextItems.length - 1)] ?? nextItems[0];
+                          fallback?.focus();
+                        });
+                      }}
                     >
                       <Icon name="close" size={12} />
                     </button>
@@ -281,7 +301,7 @@ export const LaterPicker = forwardRef<
         {adding ? (
           <form
             ref={addFormRef}
-            className="send-later-well send-later-add-form"
+            className="send-later-add-form"
             onSubmit={(event) => {
               event.preventDefault();
               savePreset();
@@ -356,11 +376,11 @@ export const LaterPicker = forwardRef<
               />
             </label>
             <div className="send-later-actions">
-              <button type="button" className="ghost-chip" onClick={() => setAdding(false)}>
+              <button type="button" className="ghost-chip" data-later-item="" onClick={() => setAdding(false)}>
                 Cancel
                 <ShortcutKeys binding={ESCAPE_BINDING} />
               </button>
-              <button type="submit" className="primary-chip">
+              <button type="submit" className="primary-chip" data-later-item="">
                 Save preset
                 <ShortcutKeys binding={ENTER_BINDING} />
               </button>
@@ -372,39 +392,39 @@ export const LaterPicker = forwardRef<
             Add preset
           </button>
         )}
-      </div>
-      <div className="send-later-section">
+      </section>
+      <section className="send-later-well send-later-custom">
         <div className="send-later-kicker">Custom time</div>
-        <div className="send-later-well send-later-custom-form">
-          <label className="send-later-field">
-            <span>Date and time</span>
-            <input
-              type="datetime-local"
-              value={when}
-              min={defaultLocalDatetime()}
-              onChange={(event) => {
-                setWhen(event.target.value);
-                setError(null);
-              }}
-            />
-          </label>
-          {unavailable ? <p className="send-later-hint">{unavailable}</p> : null}
-          {when && !unavailable ? (
-            <p className="send-later-hint">
-              {aroundLabel} {formatScheduledLocal(localInputToIso(when) ?? when)}
-            </p>
-          ) : null}
-          {error ? <EmptyState compact tone="error" icon="close" title={error} /> : null}
-        </div>
-      </div>
+        <label className="send-later-field">
+          <span>Date and time</span>
+          <input
+            type="datetime-local"
+            data-later-item=""
+            value={when}
+            min={defaultLocalDatetime()}
+            onChange={(event) => {
+              setWhen(event.target.value);
+              setError(null);
+            }}
+          />
+        </label>
+        {unavailable && !error ? <p className="send-later-hint">{unavailable}</p> : null}
+        {when && !unavailable ? (
+          <p className="send-later-hint">
+            {aroundLabel} {formatScheduledLocal(localInputToIso(when) ?? when)}
+          </p>
+        ) : null}
+        {error ? <EmptyState compact align="start" tone="error" icon="close" title={error} /> : null}
+      </section>
       <div className="send-later-actions">
-        <button type="button" className="ghost-chip" onClick={onCancel}>
+        <button type="button" className="ghost-chip" data-later-item="" onClick={onCancel}>
           Cancel
           <ShortcutKeys binding={ESCAPE_BINDING} />
         </button>
         <button
           type="button"
           className="primary-chip"
+          data-later-item=""
           disabled={disabled || Boolean(unavailable)}
           title={confirmTitle}
           onClick={submitCustom}

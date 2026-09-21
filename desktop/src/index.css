@@ -9423,12 +9423,10 @@ a.person-popover-row:hover span {
   border-left: 1px solid var(--border);
 }
 
-.send-later-menu {
-  width: min(18.75rem, calc(100vw - 24px));
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.menu.send-later-menu {
+  width: min(21rem, calc(100vw - 24px));
+  padding: 8px;
+  gap: 0;
   border-radius: 12px;
   background: var(--bg-elev);
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
@@ -9444,30 +9442,11 @@ a.person-popover-row:hover span {
   min-width: 0;
 }
 
-.send-later-heading {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--type-kicker);
-  font-weight: 640;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-3) 88%, transparent);
-}
-
-.send-later-heading svg {
-  color: color-mix(in srgb, var(--accent) 70%, var(--text-3));
-}
-
-.send-later-section {
+.send-later-head {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.send-later-section + .send-later-section {
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  align-items: center;
+  min-height: 16px;
+  padding: 1px 2px 0;
 }
 
 .send-later-kicker,
@@ -9486,10 +9465,10 @@ a.person-popover-row:hover span {
 .send-later-note,
 .send-later-empty {
   margin: 0;
-  padding: 7px 8px;
+  padding: 6px 8px;
   border-radius: 7px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
   font-size: var(--type-caption);
   line-height: 1.4;
   color: var(--text-2);
@@ -9515,8 +9494,15 @@ a.person-popover-row:hover span {
   max-width: none;
 }
 
-.send-later-custom-form .empty-state {
-  padding: 4px 2px 0;
+.send-later-custom .empty-state {
+  align-items: flex-start;
+  padding: 2px 1px 0;
+  text-align: left;
+}
+
+.send-later-custom .empty-state-title {
+  font-size: var(--type-caption);
+  font-weight: 560;
 }
 
 .send-later-wake {
@@ -9525,21 +9511,31 @@ a.person-popover-row:hover span {
   width: 100%;
   justify-content: center;
   min-height: 28px;
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
-  color: color-mix(in srgb, var(--accent) 82%, var(--text));
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
   font-size: var(--type-caption);
   font-weight: 560;
 }
 
-.send-later-wake:hover {
-  background: color-mix(in srgb, var(--accent-soft) 78%, var(--hover));
+.send-later-wake:hover:not(:focus):not(:focus-visible) {
+  background: var(--hover);
+  color: var(--text);
 }
 
+.send-later-wake:focus,
 .send-later-wake:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
 }
 
 .send-later-field {
@@ -9574,26 +9570,80 @@ a.person-popover-row:hover span {
   border-color: color-mix(in srgb, var(--border) 60%, var(--text) 10%);
 }
 
+.send-later-menu .send-later-field input:focus,
+.send-later-menu .send-later-field select:focus,
+.send-later-menu .send-later-field input:focus-visible,
+.send-later-menu .send-later-field select:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .send-later-presets {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
 }
 
 .send-later-preset-row {
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
+  padding-right: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.send-later-preset-row:last-child {
+  border-bottom: 0;
 }
 
 .send-later-menu .send-later-preset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: auto;
   flex: 1;
   min-width: 0;
-  min-height: 26px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
   font-size: var(--type-caption);
+  font-weight: 520;
+  letter-spacing: -0.015em;
+}
+
+.send-later-menu .send-later-preset:hover:not(:disabled):not(:focus):not(:focus-visible) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  color: var(--text);
+}
+
+.send-later-menu .send-later-preset:focus,
+.send-later-menu .send-later-preset:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
+  color: var(--text);
+  z-index: 1;
+}
+
+.send-later-menu .send-later-preset:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .send-later-preset-when {
@@ -9605,30 +9655,76 @@ a.person-popover-row:hover span {
 }
 
 .send-later-menu .send-later-preset-remove {
-  width: 26px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   flex: none;
-  justify-content: center;
-  padding: 4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-3);
 }
 
+.send-later-menu .send-later-preset-remove:hover:not(:focus):not(:focus-visible) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.send-later-menu .send-later-preset-remove:focus,
+.send-later-menu .send-later-preset-remove:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 62%, transparent);
+  color: var(--text);
+}
+
 .send-later-menu .send-later-add {
-  width: 100%;
-  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
   justify-content: flex-start;
-  gap: 7px;
-  padding: 3px 8px;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
   font-size: var(--type-caption);
-  font-weight: 520;
+  font-weight: 560;
+  letter-spacing: 0.01em;
 }
 
 .send-later-menu .send-later-add svg {
   color: var(--text-3);
 }
 
-.send-later-well,
-.send-later-add-form {
+.send-later-menu .send-later-add:hover:not(:focus):not(:focus-visible) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.send-later-menu .send-later-add:focus,
+.send-later-menu .send-later-add:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
+  color: var(--text);
+}
+
+.send-later-well {
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -9642,6 +9738,16 @@ a.person-popover-row:hover span {
       color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.send-later-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
 }
 
 .send-later-well > .send-later-kicker {
@@ -9694,23 +9800,51 @@ a.person-popover-row:hover span {
 }
 
 .send-later-actions .ghost-chip {
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
 }
 
-.send-later-actions .ghost-chip:hover {
+.send-later-actions .ghost-chip:hover:not(:focus):not(:focus-visible) {
   background: var(--hover);
+  color: var(--text);
 }
 
 .send-later-actions .primary-chip {
   min-width: 88px;
+  height: 28px;
+  padding: 0 11px;
   gap: 6px;
-  background: color-mix(in srgb, var(--accent) 78%, #111);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 82%, #111);
   color: #fff;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
 .send-later-actions .primary-chip:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 88%, #111);
+}
+
+.send-later-actions .ghost-chip:focus,
+.send-later-actions .ghost-chip:focus-visible,
+.send-later-actions .primary-chip:focus,
+.send-later-actions .primary-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.send-later-actions .ghost-chip:focus,
+.send-later-actions .ghost-chip:focus-visible {
+  color: var(--text);
 }
 
 .send-later-actions .primary-chip:not(:disabled) .shortcut-keycap {
@@ -10824,7 +10958,7 @@ a.person-popover-row:hover span {
   outline: none;
 }
 
-.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake) {
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add) {
   border: 0;
   background: transparent;
   text-align: left;
@@ -10844,13 +10978,13 @@ a.person-popover-row:hover span {
     box-shadow var(--motion-fast) ease;
 }
 
-.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):hover:not(:disabled):not(.is-active):not(:focus-visible) {
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):hover:not(:disabled):not(.is-active):not(:focus-visible) {
   background: var(--hover);
 }
 
-.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):focus,
-.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):focus-visible,
-.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake).is-active,
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):focus,
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):focus-visible,
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add).is-active,
 .menu-sub.is-open > .menu-sub-trigger {
   outline: none;
   background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));

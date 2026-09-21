@@ -54,7 +54,7 @@ export function SnoozePopover({
       }
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const target = e.target as HTMLElement | null;
-        if (target?.closest(".send-later-add-form, [data-later-item], button, [role='menuitem']")) return;
+        if (target?.closest(".send-later-add-form, button, [role='menuitem']")) return;
         e.preventDefault();
         pickerRef.current?.submitCustom();
       }

@@ -1,5 +1,13 @@
 import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   OUTGOING_ACCENTS,
   PREVIEW_LENGTHS,
@@ -34,13 +42,23 @@ import {
   subscribeTrafficLights,
 } from "../chrome";
 import { desktopAPI, type AppIconStyle } from "../desktopApi";
-import { formatShortcutLabel, getBinding } from "../shortcuts";
+import { stepPersonItem } from "../personPopoverNav";
+import { getBinding, type ShortcutBinding } from "../shortcuts";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
 import lightIcon from "@app-icons/AppIconLight.png";
 import darkIcon from "@app-icons/AppIconDark.png";
 import clearIcon from "@app-icons/AppIconClear.png";
+import { ShortcutKeys } from "./ShortcutHint";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
+
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
+const RIGHT_BINDING: ShortcutBinding = { key: "arrowright" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
   { id: "light", label: "Light", src: lightIcon },
@@ -54,6 +72,34 @@ const OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
   { id: "system", label: "System", icon: Monitor },
 ];
 
+const MOVE_KEYS = new Set(["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"]);
+
+function columnsIn(items: HTMLElement[]): number {
+  if (items.length < 2) return 1;
+  const top = items[0].offsetTop;
+  let cols = 1;
+  for (let i = 1; i < items.length; i += 1) {
+    if (Math.abs(items[i].offsetTop - top) > 4) break;
+    cols += 1;
+  }
+  return cols;
+}
+
+function stepThemeItem(items: HTMLElement[], current: number, key: string): number {
+  if (items.length <= 0) return -1;
+  if (key === "Home") return 0;
+  if (key === "End") return items.length - 1;
+  const cols = columnsIn(items);
+  if (cols <= 1 || cols === items.length) return stepPersonItem(items.length, current, key);
+  const index = current < 0 ? 0 : current;
+  const row = Math.floor(index / cols);
+  const col = index % cols;
+  const rows = Math.ceil(items.length / cols);
+  if (key === "ArrowRight" || key === "ArrowLeft") return stepPersonItem(items.length, current, key);
+  const nextRow = key === "ArrowDown" ? (row + 1) % rows : (row - 1 + rows) % rows;
+  return Math.min(items.length - 1, nextRow * cols + col);
+}
+
 export function SettingsTheme() {
   const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
   const trafficLights = useSyncExternalStore(
@@ -62,9 +108,43 @@ export function SettingsTheme() {
     getShowTrafficLights,
   );
   const prefs = useAppPrefs();
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [tokenEdits, setTokenEdits] = useState(0);
+  const onTokenEditing = useCallback((on: boolean) => {
+    setTokenEdits((count) => Math.max(0, count + (on ? 1 : -1)));
+  }, []);
+  const editing = importing || tokenEdits > 0;
+
+  const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (!MOVE_KEYS.has(event.key)) return;
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!target || target.closest("input, textarea")) return;
+    const group = target.closest<HTMLElement>("[data-theme-group]");
+    if (!group || !paneRef.current?.contains(group)) return;
+    const items = Array.from(group.querySelectorAll<HTMLElement>("[data-theme-item]")).filter(
+      (item) => item.getAttribute("aria-hidden") !== "true",
+    );
+    if (items.length < 2) return;
+    const current = items.indexOf(target.closest<HTMLElement>("[data-theme-item]") ?? target);
+    if (current < 0) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const next = items[stepThemeItem(items, current, event.key)];
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView({ block: "nearest" });
+  };
 
   return (
-    <>
+    <div
+      ref={paneRef}
+      className={editing ? "settings-theme is-editing" : "settings-theme"}
+      onKeyDown={onPaneKeyDown}
+    >
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
@@ -72,12 +152,11 @@ export function SettingsTheme() {
         </div>
       </header>
       <div className="settings-body settings-theme-body">
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Color mode</strong>
-            <span>Light, dark, or follow this computer. Sidebar theme still lives in the presets below.</span>
-          </div>
-          <div className="color-mode-picker" role="radiogroup" aria-label="Color mode">
+        <AppearanceWell
+          kicker="Color mode"
+          note="Light, dark, or follow this computer. Sidebar theme still lives in the presets below."
+        >
+          <div className="color-mode-picker" role="radiogroup" aria-label="Color mode" data-theme-group="color-mode">
             {OPTIONS.map((option) => {
               const Icon = option.icon;
               const active = theme === option.id;
@@ -88,6 +167,7 @@ export function SettingsTheme() {
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  data-theme-item=""
                   onClick={() => setTheme(option.id)}
                 >
                   <ColorModeThumb mode={option.id} />
@@ -100,28 +180,28 @@ export function SettingsTheme() {
               );
             })}
           </div>
-        </div>
+        </AppearanceWell>
 
-        <ColorThemeStudio />
+        <AppearanceWell
+          kicker="Color theme"
+          note="Presets or your own tokens. Colors follow the mode above."
+        >
+          <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
+        </AppearanceWell>
 
         <AppIconPicker />
 
-        <div className="settings-field">
-          <div className="pref-section-head">
-            <div className="settings-field-label">
-              <strong>Window traffic lights</strong>
-              <span>Show close, minimize, and zoom in the sidebar. Off hides all window buttons; quit with ⌘Q.</span>
-            </div>
-            <PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />
-          </div>
-        </div>
+        <AppearanceWell
+          kicker="Window traffic lights"
+          note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons; quit with ⌘Q."
+          extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
+        />
 
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Thread list</strong>
-            <span>Unread threads can use a dot, a light background, bold text, or any mix. Presence from your theme colors the dot and the wash.</span>
-          </div>
-          <div className="pref-control-stack">
+        <AppearanceWell
+          kicker="Thread list"
+          note="Unread threads can use a dot, a light background, bold text, or any mix. Presence from your theme colors the dot and the wash."
+        >
+          <div className="pref-control-stack" data-theme-group="unread">
             <ToggleRow
               label="Unread dot"
               on={prefs.unreadShowDot}
@@ -139,133 +219,143 @@ export function SettingsTheme() {
             />
           </div>
           <UnreadPreview prefs={prefs} />
-        </div>
+        </AppearanceWell>
 
-        <div className="settings-thread-studio">
-          <div className="settings-thread-controls">
-            <div className="settings-field">
-              <div className="settings-field-label">
-                <strong>Your messages</strong>
-                <span>You and teammates on the right use this color. Incoming stays gray. z8l is the default red.</span>
-              </div>
-              <div className="pref-accent-row">
-                <div className="pref-accents">
+        <AppearanceWell
+          wide
+          kicker="Thread studio"
+          note="Outgoing color, how runs sit, quotes, density, and how far a long message stays open."
+        >
+          <div className="settings-thread-studio">
+            <div className="settings-thread-controls">
+              <AppearanceBlock
+                kicker="Your messages"
+                note="You and teammates on the right use this color. Incoming stays gray. z8l is the default red."
+              >
+                <div className="pref-accents" role="radiogroup" aria-label="Outgoing accent" data-theme-group="accent">
                   {OUTGOING_ACCENTS.map((accent) => (
                     <button
                       key={accent.id}
                       className={prefs.outgoingAccent === accent.id ? "pref-accent is-active" : "pref-accent"}
                       type="button"
+                      role="radio"
+                      aria-checked={prefs.outgoingAccent === accent.id}
                       title={accent.title}
                       aria-label={accent.title}
+                      data-theme-item=""
                       style={{ background: `#${accent.hex}` }}
                       onClick={() => patchAppPrefs({ outgoingAccent: accent.id as OutgoingAccent })}
                     />
                   ))}
                 </div>
-              </div>
-            </div>
+              </AppearanceBlock>
 
-            <div className="settings-field">
-              <div className="settings-field-label">
-                <strong>Thread layout</strong>
-                <span>How consecutive messages from the same person sit in the chat.</span>
-              </div>
-              <div className="pref-choice-grid is-triple">
-                {THREAD_RUN_STYLES.map((option) => (
-                  <button
-                    key={option.id}
-                    className={prefs.threadRunStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
-                    type="button"
-                    onClick={() => patchAppPrefs({ threadRunStyle: option.id })}
-                  >
-                    {option.title}
-                    <em>{option.detail}</em>
-                  </button>
-                ))}
-              </div>
-              {prefs.threadRunStyle !== "digest" ? (
-                <ToggleRow
-                  label="Auto-collapse long same-sender runs"
-                  on={prefs.threadAutoDigest}
-                  onChange={(on) => patchAppPrefs({ threadAutoDigest: on })}
-                />
-              ) : null}
-            </div>
+              <AppearanceBlock
+                kicker="Thread layout"
+                note="How consecutive messages from the same person sit in the chat."
+              >
+                <div className="pref-choice-grid is-triple" role="radiogroup" aria-label="Thread layout" data-theme-group="layout">
+                  {THREAD_RUN_STYLES.map((option) => (
+                    <button
+                      key={option.id}
+                      className={prefs.threadRunStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.threadRunStyle === option.id}
+                      data-theme-item=""
+                      onClick={() => patchAppPrefs({ threadRunStyle: option.id })}
+                    >
+                      {option.title}
+                      <em>{option.detail}</em>
+                    </button>
+                  ))}
+                </div>
+                {prefs.threadRunStyle !== "digest" ? (
+                  <div className="pref-control-stack">
+                    <ToggleRow
+                      label="Auto-collapse long same-sender runs"
+                      on={prefs.threadAutoDigest}
+                      onChange={(on) => patchAppPrefs({ threadAutoDigest: on })}
+                    />
+                  </div>
+                ) : null}
+              </AppearanceBlock>
 
-            <div className="settings-field">
-              <div className="settings-field-label">
-                <strong>Quotes and signatures</strong>
-                <span>Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find still expands a hit.</span>
-              </div>
-              <div className="pref-choice-grid is-triple">
-                {THREAD_QUOTE_STYLES.map((option) => (
-                  <button
-                    key={option.id}
-                    className={prefs.threadQuoteStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
-                    type="button"
-                    onClick={() => patchAppPrefs({ threadQuoteStyle: option.id })}
-                  >
-                    {option.title}
-                    <em>{option.detail}</em>
-                  </button>
-                ))}
-              </div>
-            </div>
+              <AppearanceBlock
+                kicker="Quotes and signatures"
+                note="Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find still expands a hit."
+              >
+                <div className="pref-choice-grid is-triple" role="radiogroup" aria-label="Quotes and signatures" data-theme-group="quotes">
+                  {THREAD_QUOTE_STYLES.map((option) => (
+                    <button
+                      key={option.id}
+                      className={prefs.threadQuoteStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.threadQuoteStyle === option.id}
+                      data-theme-item=""
+                      onClick={() => patchAppPrefs({ threadQuoteStyle: option.id })}
+                    >
+                      {option.title}
+                      <em>{option.detail}</em>
+                    </button>
+                  ))}
+                </div>
+              </AppearanceBlock>
 
-            <div className="settings-field">
-              <div className="settings-field-label">
-                <strong>Thread density</strong>
-                <span>Padding between bubbles. Compact is the default for mail bursts.</span>
-              </div>
-              <div className="pref-segment" role="radiogroup" aria-label="Thread density">
-                {THREAD_DENSITIES.map((option) => (
-                  <button
-                    key={option.id}
-                    className={prefs.threadDensity === option.id ? "is-active" : undefined}
-                    type="button"
-                    role="radio"
-                    aria-checked={prefs.threadDensity === option.id}
-                    onClick={() => patchAppPrefs({ threadDensity: option.id })}
-                  >
-                    {option.title}
-                  </button>
-                ))}
-              </div>
-            </div>
+              <AppearanceBlock kicker="Thread density" note="Padding between bubbles. Compact is the default for mail bursts.">
+                <div className="pref-segment" role="radiogroup" aria-label="Thread density" data-theme-group="density">
+                  {THREAD_DENSITIES.map((option) => (
+                    <button
+                      key={option.id}
+                      className={prefs.threadDensity === option.id ? "is-active" : undefined}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.threadDensity === option.id}
+                      data-theme-item=""
+                      onClick={() => patchAppPrefs({ threadDensity: option.id })}
+                    >
+                      {option.title}
+                    </button>
+                  ))}
+                </div>
+              </AppearanceBlock>
 
-            <div className="settings-field">
-              <div className="settings-field-label">
-                <strong>Messages</strong>
-                <span>Long messages collapse in the thread. Click a collapsed message to open the full thing.</span>
-              </div>
-              <div className="pref-segment" role="radiogroup" aria-label="Message preview length">
-                {PREVIEW_LENGTHS.map((option) => (
-                  <button
-                    key={option.id}
-                    className={prefs.messagePreviewLength === option.id ? "is-active" : undefined}
-                    type="button"
-                    role="radio"
-                    aria-checked={prefs.messagePreviewLength === option.id}
-                    onClick={() => patchAppPrefs({ messagePreviewLength: option.id as MessagePreviewLength })}
-                  >
-                    {option.title}
-                  </button>
-                ))}
-              </div>
+              <AppearanceBlock
+                kicker="Messages"
+                note="Long messages collapse in the thread. Click a collapsed message to open the full thing."
+              >
+                <div className="pref-segment" role="radiogroup" aria-label="Message preview length" data-theme-group="preview">
+                  {PREVIEW_LENGTHS.map((option) => (
+                    <button
+                      key={option.id}
+                      className={prefs.messagePreviewLength === option.id ? "is-active" : undefined}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.messagePreviewLength === option.id}
+                      data-theme-item=""
+                      onClick={() => patchAppPrefs({ messagePreviewLength: option.id as MessagePreviewLength })}
+                    >
+                      {option.title}
+                    </button>
+                  ))}
+                </div>
+              </AppearanceBlock>
             </div>
+            <ThreadDisplayPreview />
           </div>
-          <ThreadDisplayPreview />
-        </div>
+        </AppearanceWell>
 
-        <div className="settings-field">
-          <div className="settings-field-label">
-            <strong>Panels</strong>
-            <span>
+        <AppearanceWell
+          kicker="Panels"
+          note={
+            <>
               These are the defaults when z8l opens. You can still hide a panel from the toolbar. Inspector shortcut{" "}
-              {formatShortcutLabel(getBinding("toggleInspector"))}.
-            </span>
-          </div>
-          <div className="pref-control-stack">
+              <ShortcutKeys binding={getBinding("toggleInspector")} />.
+            </>
+          }
+        >
+          <div className="pref-control-stack" data-theme-group="panels">
             <ToggleRow
               label="Sidebar"
               on={prefs.sidebarOpen}
@@ -282,9 +372,80 @@ export function SettingsTheme() {
               onChange={(on) => patchAppPrefs({ inspectorOpen: on })}
             />
           </div>
-        </div>
+        </AppearanceWell>
       </div>
-    </>
+      <footer className="shortcut-hints">
+        <span>
+          click or
+          <ShortcutKeys binding={ENTER_BINDING} />
+          to activate
+        </span>
+        <span>
+          <ShortcutKeys binding={ESCAPE_BINDING} />
+          cancel
+        </span>
+        <span>
+          <ShortcutKeys binding={UP_BINDING} />
+          <ShortcutKeys binding={DOWN_BINDING} />
+          <ShortcutKeys binding={LEFT_BINDING} />
+          <ShortcutKeys binding={RIGHT_BINDING} />
+          move
+        </span>
+        <span>
+          <ShortcutKeys binding={TAB_BINDING} />
+          cycle
+        </span>
+      </footer>
+    </div>
+  );
+}
+
+function AppearanceWell({
+  kicker,
+  note,
+  extra,
+  wide,
+  children,
+}: {
+  kicker: string;
+  note?: ReactNode;
+  extra?: ReactNode;
+  wide?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}>
+      <section className="appearance-settings-section">
+        <div className={extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}>
+          <div>
+            <span className="appearance-settings-kicker">{kicker}</span>
+            {note ? <span className="appearance-settings-note">{note}</span> : null}
+          </div>
+          {extra}
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+
+function AppearanceBlock({
+  kicker,
+  note,
+  children,
+}: {
+  kicker: string;
+  note?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="appearance-settings-block">
+      <div className="appearance-settings-section-head">
+        <span className="appearance-settings-kicker">{kicker}</span>
+        {note ? <span className="appearance-settings-note">{note}</span> : null}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -302,7 +463,13 @@ function useResolvedScheme(): ColorScheme {
   return mode === "system" ? (systemLight ? "light" : "dark") : schemeFromMode(mode);
 }
 
-function ColorThemeStudio() {
+function ColorThemeStudio({
+  onImportingChange,
+  onTokenEditing,
+}: {
+  onImportingChange: (open: boolean) => void;
+  onTokenEditing: (on: boolean) => void;
+}) {
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const scheme = useResolvedScheme();
   const colors = resolveColors(colorTheme, scheme);
@@ -311,6 +478,32 @@ function ColorThemeStudio() {
   const [importOpen, setImportOpen] = useState(false);
   const [importValue, setImportValue] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    onImportingChange(importOpen);
+  }, [importOpen, onImportingChange]);
+
+  const cancelImport = useCallback(() => {
+    setImportOpen(false);
+    setImportValue("");
+    setImportError(null);
+    queueMicrotask(() => importButtonRef.current?.focus({ preventScroll: true }));
+  }, []);
+
+  useEffect(() => {
+    if (!importOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof HTMLElement && event.target.closest("input.theme-color-hex")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelImport();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [importOpen, cancelImport]);
 
   const share = async () => {
     const payload = formatThemeExport(colors);
@@ -337,13 +530,14 @@ function ColorThemeStudio() {
   };
 
   return (
-    <div className="settings-field color-theme-studio">
-      <div className="theme-tabs" role="tablist" aria-label="Theme source">
+    <div className="color-theme-studio">
+      <div className="theme-tabs" role="tablist" aria-label="Theme source" data-theme-group="theme-tabs">
         <button
           className={tab === "presets" ? "theme-tab is-active" : "theme-tab"}
           type="button"
           role="tab"
           aria-selected={tab === "presets"}
+          data-theme-item=""
           onClick={() => setTab("presets")}
         >
           z8l themes
@@ -353,6 +547,7 @@ function ColorThemeStudio() {
           type="button"
           role="tab"
           aria-selected={tab === "custom"}
+          data-theme-item=""
           onClick={() => setTab("custom")}
         >
           Custom theme
@@ -360,7 +555,7 @@ function ColorThemeStudio() {
       </div>
 
       {tab === "presets" ? (
-        <div className="theme-preset-grid">
+        <div className="theme-preset-grid" role="listbox" aria-label="Theme presets" data-theme-group="presets">
           {COLOR_PRESETS.map((preset) => {
             const active = colorTheme.presetId === preset.id;
             const swatches = colorsForPreview(preset, scheme);
@@ -369,6 +564,9 @@ function ColorThemeStudio() {
                 key={preset.id}
                 className={active ? "theme-preset is-active" : "theme-preset"}
                 type="button"
+                role="option"
+                aria-selected={active}
+                data-theme-item=""
                 onClick={() => setColorPreset(preset.id)}
               >
                 <span className="theme-preset-swatches" aria-hidden>
@@ -385,16 +583,22 @@ function ColorThemeStudio() {
         </div>
       ) : (
         <>
-          <div className="settings-field-label">
-            <strong>Theme colors</strong>
-            <span>These follow Color Mode. Edit the light set in Light, the dark set in Dark.</span>
+          <div className="appearance-settings-section-head">
+            <span className="appearance-settings-kicker">Theme colors</span>
+            <span className="appearance-settings-note">These follow Color Mode. Edit the light set in Light, the dark set in Dark.</span>
           </div>
           <div className="theme-color-actions">
             <button className="ghost-chip" type="button" onClick={() => void share()}>
               <Share size={13} strokeWidth={1.75} aria-hidden />
               Share
             </button>
-            <button className="ghost-chip" type="button" onClick={() => setImportOpen((open) => !open)}>
+            <button
+              ref={importButtonRef}
+              className="ghost-chip"
+              type="button"
+              aria-expanded={importOpen}
+              onClick={() => setImportOpen((open) => !open)}
+            >
               <Upload size={13} strokeWidth={1.75} aria-hidden />
               Import
             </button>
@@ -412,14 +616,18 @@ function ColorThemeStudio() {
             {shareNote ? <span className="theme-color-note">{shareNote}</span> : null}
           </div>
           {importOpen ? (
-            <div className="theme-import-row">
+            <div className="theme-import-row" data-theme-import="">
               <input
                 className="settings-text-input"
                 value={importValue}
                 placeholder="#111111,#2A2A2A,#5B9CFF,#A3A3A3"
+                aria-label="Import theme colors"
                 onChange={(event) => setImportValue(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") applyImport();
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyImport();
+                  }
                 }}
               />
               <button className="settings-save" type="button" onClick={applyImport}>
@@ -437,16 +645,17 @@ function ColorThemeStudio() {
                 detail={token.detail}
                 value={colors[token.id]}
                 scheme={scheme}
+                onEditingChange={onTokenEditing}
               />
             ))}
           </div>
           <div className="pref-section-head theme-gradient-head">
-            <div className="settings-field-label">
-              <strong>
+            <div className="appearance-settings-section-head">
+              <strong className="appearance-gradient-label">
                 Window gradient
                 <i className="theme-gradient-swatch" aria-hidden />
               </strong>
-              <span>Blend System navigation and Selected items in the window chrome.</span>
+              <span className="appearance-settings-note">Blend System navigation and Selected items in the window chrome.</span>
             </div>
             <PrefSwitch
               label="Window gradient"
@@ -474,14 +683,20 @@ function ColorField({
   detail,
   value,
   scheme,
+  onEditingChange,
 }: {
   token: ColorToken;
   label: string;
   detail: string;
   value: string;
   scheme: ColorScheme;
+  onEditingChange: (on: boolean) => void;
 }) {
   const pickerRef = useRef<HTMLInputElement>(null);
+  const hexRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef(false);
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
 
@@ -492,6 +707,31 @@ function ColorField({
     if (parsed) setColorToken(token, parsed, scheme);
     else setDraft(value);
   };
+
+  useEffect(() => {
+    if (!editing) return;
+    onEditingChangeRef.current(true);
+    return () => onEditingChangeRef.current(false);
+  }, [editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const input = hexRef.current;
+      if (!input || event.target !== input) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelRef.current = true;
+      setDraft(value);
+      const next = input.closest(".theme-color-field")?.querySelector<HTMLElement>(".theme-color-edit");
+      setEditing(false);
+      (next ?? input).focus({ preventScroll: true });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [editing, value]);
 
   return (
     <div className="theme-color-item">
@@ -504,12 +744,14 @@ function ColorField({
           ref={pickerRef}
           className="theme-color-native"
           type="color"
+          tabIndex={-1}
           value={value.toLowerCase()}
           aria-label={`${label} color`}
           onChange={(event) => setColorToken(token, event.target.value, scheme)}
         />
         <span className="theme-color-swatch" style={{ background: value }} onClick={() => pickerRef.current?.click()} />
         <input
+          ref={hexRef}
           className="theme-color-hex"
           value={shown}
           spellCheck={false}
@@ -520,11 +762,22 @@ function ColorField({
           }}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => {
+            const cancelled = cancelRef.current;
+            cancelRef.current = false;
             setEditing(false);
+            if (cancelled) {
+              setDraft(value);
+              return;
+            }
             commit(draft);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter") commit(draft);
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit(draft);
+              const next = event.currentTarget.closest(".theme-color-field")?.querySelector<HTMLElement>(".theme-color-edit");
+              next?.focus();
+            }
           }}
         />
         <button
@@ -551,15 +804,11 @@ function AppIconPicker() {
   }, [api]);
 
   return (
-    <div className="settings-field">
-      <div className="settings-field-label">
-        <strong>App icon</strong>
-        <span>
-          Light, Dark, and Clear are rendered from the Icon Composer file. This only changes the Dock icon while z8l is
-          running.
-        </span>
-      </div>
-      <div className="app-icon-picker">
+    <AppearanceWell
+      kicker="App icon"
+      note="Light, Dark, and Clear are rendered from the Icon Composer file. This only changes the Dock icon while z8l is running."
+    >
+      <div className="app-icon-picker" role="radiogroup" aria-label="App icon" data-theme-group="app-icon">
         {APP_ICONS.map((option) => {
           const active = appIcon === option.id;
           return (
@@ -567,7 +816,10 @@ function AppIconPicker() {
               key={option.id}
               className={active ? "app-icon-option is-active" : "app-icon-option"}
               type="button"
+              role="radio"
+              aria-checked={active}
               title={`Use the ${option.label.toLowerCase()} app icon in the Dock`}
+              data-theme-item=""
               onClick={() => {
                 setAppIcon(option.id);
                 void api?.setAppIcon?.(option.id);
@@ -579,7 +831,7 @@ function AppIconPicker() {
           );
         })}
       </div>
-    </div>
+    </AppearanceWell>
   );
 }
 
@@ -616,6 +868,7 @@ function PrefSwitch({
       role="switch"
       aria-checked={on}
       aria-label={label}
+      data-theme-item=""
       onClick={() => onChange(!on)}
     />
   );

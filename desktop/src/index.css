@@ -2709,6 +2709,301 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--accent);
 }
 
+.appearance-settings-well {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.appearance-settings-well.is-wide {
+  max-width: 1100px;
+}
+
+.appearance-settings-section,
+.appearance-settings-block,
+.color-theme-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.appearance-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.appearance-settings-section-head.is-split {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.appearance-settings-section-head.is-split > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.appearance-settings-kicker,
+.appearance-gradient-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.appearance-gradient-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.appearance-settings-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.appearance-settings-note .shortcut-hint-keys {
+  display: inline-flex;
+  vertical-align: -4px;
+  margin: 0 1px;
+}
+
+.settings-theme .color-mode-card,
+.settings-theme .theme-preset,
+.settings-theme .theme-option.pref-choice,
+.settings-theme .app-icon-option {
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  color: var(--text-2);
+}
+
+.settings-theme .color-mode-card.is-active,
+.settings-theme .theme-preset.is-active,
+.settings-theme .theme-option.pref-choice.is-active,
+.settings-theme .app-icon-option.is-active {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  color: var(--text);
+}
+
+.settings-theme .color-mode-card:hover:not(.is-active):not(:focus-visible),
+.settings-theme .theme-preset:hover:not(.is-active):not(:focus-visible),
+.settings-theme .theme-option.pref-choice:hover:not(.is-active):not(:focus-visible),
+.settings-theme .app-icon-option:hover:not(.is-active):not(:focus-visible) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  color: var(--text);
+}
+
+.settings-theme .color-mode-card:focus-visible,
+.settings-theme .theme-preset:focus-visible,
+.settings-theme .theme-option.pref-choice:focus-visible,
+.settings-theme .app-icon-option:focus-visible,
+.settings-theme .theme-tab:focus-visible,
+.settings-theme .pref-segment button:focus-visible,
+.settings-theme .pref-accent:focus-visible,
+.settings-theme .pref-switch:focus-visible,
+.settings-theme .ghost-chip:focus-visible,
+.settings-theme .settings-save:focus-visible,
+.settings-theme .theme-color-edit:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
+}
+
+.settings-theme .color-mode-meta svg:last-child {
+  color: var(--text);
+}
+
+.settings-theme .pref-segment,
+.settings-theme .theme-tabs {
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 22%, var(--bg-elev));
+}
+
+.settings-theme .pref-segment button.is-active,
+.settings-theme .theme-tab.is-active {
+  background: color-mix(in srgb, var(--text) 12%, var(--bg-elev));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--unread-accent, #d57878) 42%, transparent);
+}
+
+.settings-theme .pref-segment button.is-active:focus-visible,
+.settings-theme .theme-tab.is-active:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--unread-accent, #d57878) 42%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-theme .pref-toggle-row .pref-switch:focus-visible {
+  box-shadow: none;
+}
+
+.settings-theme .pref-accent.is-active {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--bg-elev) 80%, var(--bg-list)),
+    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 78%, var(--text));
+}
+
+.settings-theme .pref-control-stack {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+}
+
+.settings-theme .pref-toggle-row {
+  min-height: 32px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 7px;
+}
+
+.settings-theme .pref-control-stack .pref-toggle-row {
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.settings-theme .pref-control-stack .pref-toggle-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-theme .pref-toggle-row:hover:not(:focus-within) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+.settings-theme .pref-toggle-row:focus-within {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
+}
+
+.settings-theme .pref-switch.is-on {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 82%, #fff 8%);
+}
+
+.settings-theme .pref-switch.is-on:hover {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 86%, #fff);
+}
+
+.settings-theme .pref-switch:focus-visible {
+  color: inherit;
+}
+
+.settings-theme .ghost-chip,
+.settings-theme .settings-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
+  font-size: var(--type-caption);
+}
+
+.settings-theme .ghost-chip:hover,
+.settings-theme .settings-save:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-theme .settings-text-input {
+  max-width: none;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.settings-theme .settings-text-input:focus,
+.settings-theme .settings-text-input:focus-visible,
+.settings-theme .theme-color-field:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-theme .theme-color-hex:focus,
+.settings-theme .theme-color-hex:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.settings-theme .unread-preview-well,
+.settings-theme .thread-settings-preview {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+}
+
+.settings-theme .settings-thread-studio {
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 12px;
+}
+
+.settings-theme .settings-thread-controls {
+  gap: 12px;
+}
+
+.settings-theme .theme-gradient-head {
+  align-items: center;
+  padding-top: 2px;
+}
+
 
 .settings-header h2 {
   margin: 0;
@@ -2787,16 +3082,12 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .settings-theme-body {
+  flex: 1 1 0;
+  min-height: 0;
   gap: 10px;
-}
-
-.settings-theme-body > .settings-field {
-  gap: 8px;
-  padding: 12px 14px 13px;
-}
-
-.settings-theme-body > .settings-thread-studio {
-  max-width: 1100px;
+  padding-bottom: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .settings-theme-body .theme-option.pref-choice {
@@ -2808,7 +3099,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .settings-slash,
 .settings-signature,
 .settings-general,
-.settings-plugins {
+.settings-plugins,
+.settings-theme {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -2820,7 +3112,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .settings-slash .shortcut-hints,
 .settings-signature .shortcut-hints,
 .settings-general .shortcut-hints,
-.settings-plugins .shortcut-hints {
+.settings-plugins .shortcut-hints,
+.settings-theme .shortcut-hints {
   position: relative;
   z-index: 2;
   background: color-mix(in srgb, var(--hover) 42%, var(--bg-list));
@@ -2828,7 +3121,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .settings-general .shortcut-hints,
-.settings-plugins .shortcut-hints {
+.settings-plugins .shortcut-hints,
+.settings-theme .shortcut-hints {
   background: color-mix(in srgb, var(--bg-elev) 78%, var(--bg-list));
 }
 

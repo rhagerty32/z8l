@@ -3038,13 +3038,23 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   background: color-mix(in srgb, var(--bg-elev) 42%, var(--bg-card));
 }
 
-/* Accounts: one pane surface — no field card wrapping an identity card. */
-.settings-accounts-body > .settings-field {
-  max-width: 560px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+.settings-accounts-body {
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 10px;
+  padding-bottom: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.settings-accounts-body .empty-state.is-compact {
+  max-width: none;
+  width: 100%;
+  padding: 8px 6px 6px;
+}
+
+.settings-accounts-body .empty-state.is-compact .empty-state-detail {
+  max-width: none;
 }
 
 .settings-general {
@@ -3100,7 +3110,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .settings-signature,
 .settings-general,
 .settings-plugins,
-.settings-theme {
+.settings-theme,
+.settings-accounts {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -3113,7 +3124,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .settings-signature .shortcut-hints,
 .settings-general .shortcut-hints,
 .settings-plugins .shortcut-hints,
-.settings-theme .shortcut-hints {
+.settings-theme .shortcut-hints,
+.settings-accounts .shortcut-hints {
   position: relative;
   z-index: 2;
   background: color-mix(in srgb, var(--hover) 42%, var(--bg-list));
@@ -3122,7 +3134,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .settings-general .shortcut-hints,
 .settings-plugins .shortcut-hints,
-.settings-theme .shortcut-hints {
+.settings-theme .shortcut-hints,
+.settings-accounts .shortcut-hints {
   background: color-mix(in srgb, var(--bg-elev) 78%, var(--bg-list));
 }
 
@@ -3412,84 +3425,240 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   background: color-mix(in srgb, var(--unread-accent, #d57878) 86%, #fff);
 }
 
-.account-card {
+.account-settings-well {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.account-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.account-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.account-settings-section-head.is-split {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
-  max-width: 520px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elev);
 }
 
-.settings-accounts-body .account-card {
-  max-width: none;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.account-card-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--hover);
-  color: var(--text-2);
-  flex: none;
-}
-
-.account-card-copy {
+.account-settings-section-head.is-split > div {
   min-width: 0;
   flex: 1;
 }
 
-.account-card-copy strong {
+.account-settings-kicker {
   display: block;
-  font-size: 13px;
-  font-weight: 560;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
 }
 
-.account-card-copy span {
+.account-settings-note,
+.account-settings-status {
   display: block;
   margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.account-card-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.account-connect {
-  min-width: 0;
+.account-settings-status {
   margin-top: 0;
 }
 
-.account-sync-row {
+.account-status-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  line-height: 1;
+}
+
+.account-status-chip.is-connected {
+  color: color-mix(in srgb, #34c759 70%, var(--text));
+  border-color: color-mix(in srgb, #34c759 36%, var(--border));
+}
+
+.account-status-chip.is-partial {
+  color: color-mix(in srgb, #e8b84a 68%, var(--text));
+  border-color: color-mix(in srgb, #e8b84a 36%, var(--border));
+}
+
+.account-status-chip.is-off {
+  color: var(--text-3);
+}
+
+.account-identity,
+.account-action-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 36px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
 }
 
-.ghost-chip.account-resync {
-  border: 1px solid var(--border);
-  background: var(--bg, #fff);
-  color: var(--text);
-  font-weight: 620;
+.account-identity:focus-within,
+.account-identity.is-selected,
+.account-action-row:focus-within,
+.account-action-row.is-selected {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
-.ghost-chip.account-resync:hover {
+.account-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex: none;
+  color: var(--text-2);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+
+.account-identity-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.account-identity-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-body);
+  font-weight: 560;
+  letter-spacing: -0.015em;
+}
+
+.account-identity-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.settings-accounts .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.settings-accounts .ghost-chip:hover {
   background: var(--hover);
+  color: var(--text);
 }
 
-.account-status,
+.settings-accounts .primary-chip {
+  height: 28px;
+  padding: 0 11px;
+}
+
+.settings-accounts .ghost-chip:focus-visible,
+.settings-accounts .primary-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-accounts .ghost-chip:focus-visible {
+  color: var(--text);
+}
+
+.settings-accounts .account-identity .ghost-chip:focus-visible,
+.settings-accounts .account-action-row .ghost-chip:focus-visible {
+  box-shadow: none;
+  color: var(--text);
+}
+
+.settings-accounts .status-callout {
+  max-width: none;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  color: var(--text-2);
+}
+
+.settings-accounts .status-callout.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-elev));
+  color: color-mix(in srgb, var(--danger) 55%, var(--text));
+}
+
 .settings-hint,
 .settings-error {
   margin: 0;
@@ -10617,11 +10786,6 @@ a.person-popover-row:hover span {
   background: var(--accent);
   color: white;
   margin-top: 8px;
-}
-
-.btn-primary.account-connect {
-  min-width: 0;
-  margin-top: 0;
 }
 
 .btn-primary:disabled {

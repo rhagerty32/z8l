@@ -45,6 +45,7 @@ function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null
   if (root?.querySelector(".settings-slash.is-editing")) return true;
   if (root?.querySelector(".settings-signature.is-armed")) return true;
   if (root?.querySelector(".settings-general.is-editing")) return true;
+  if (root?.querySelector(".settings-plugins.is-editing")) return true;
   if (target instanceof HTMLElement && target.closest(".label-settings-edit")) return true;
   return false;
 }

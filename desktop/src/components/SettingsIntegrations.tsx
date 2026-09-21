@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import { CircleHelp } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
@@ -10,26 +17,119 @@ import {
   setHubSpotBccAddress,
   useHubSpot,
 } from "../hubspotStore";
-import { grokBotConfigured, patchGrokBot, useIntegrations } from "../integrations";
+import { grokBotConfigured, patchGrokBot, useIntegrations, type GrokBotConfig } from "../integrations";
+import { stepPersonItem } from "../personPopoverNav";
+import type { ShortcutBinding } from "../shortcuts";
 import { formatLastSeen, useTailscale } from "../tailscaleStore";
+import { EmptyState } from "./EmptyState";
+import { ShortcutKeys } from "./ShortcutHint";
 import { SlackCard } from "./SlackSend";
+
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
+
+function userKey(email: string) {
+  return email.trim().toLowerCase();
+}
 
 export function SettingsIntegrations() {
   const { grokBot } = useIntegrations();
   const tailscale = useTailscale();
+  const paneRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const grokBase = useRef<GrokBotConfig>(grokBot);
+  const revertHubSpot = useRef<(() => void) | null>(null);
   const [now, setNow] = useState(Date.now());
   const [showKey, setShowKey] = useState(false);
+  const [grokDirty, setGrokDirty] = useState(false);
+  const [hubspotEditing, setHubspotEditing] = useState(false);
+  const [focusedUser, setFocusedUser] = useState<string | null>(null);
   const ready = grokBotConfigured(grokBot);
   const users = tailscale.activeUsers ?? [];
+  const userIds = users.map((user) => userKey(user.email));
   const status = tailscale.connected && tailscale.listening ? "connected" : tailscale.cliFound ? "partial" : "off";
+  const editing = grokDirty || hubspotEditing;
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
+  const focusUser = (id: string | undefined) => {
+    if (!id) return;
+    setFocusedUser(id);
+    const row = rowRefs.current.get(id);
+    const target = row?.querySelector<HTMLElement>("[data-plugin-control='user']");
+    target?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  };
+
+  const rememberGrok = () => {
+    grokBase.current = { ...grokBot };
+    setGrokDirty(false);
+  };
+
+  const updateGrok = (patch: Partial<GrokBotConfig>) => {
+    const next = { ...grokBot, ...patch };
+    patchGrokBot(patch);
+    const base = grokBase.current;
+    setGrokDirty(next.postUrl !== base.postUrl || next.header !== base.header || next.key !== base.key);
+  };
+
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (!target || !paneRef.current?.contains(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (grokDirty) {
+        patchGrokBot(grokBase.current);
+        setGrokDirty(false);
+      }
+      if (hubspotEditing) revertHubSpot.current?.();
+      const field = target.closest("input, button");
+      if (field instanceof HTMLElement) queueMicrotask(() => field.focus({ preventScroll: true }));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [editing, grokDirty, hubspotEditing]);
+
+  const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") {
+      return;
+    }
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (!target) return;
+    const inRow = target.closest<HTMLElement>("[data-plugin-user]");
+    if (!inRow || !userIds.length) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const currentId = inRow.dataset.pluginUser ?? focusedUser;
+    const current = currentId ? userIds.indexOf(currentId) : -1;
+    focusUser(userIds[stepPersonItem(userIds.length, current, event.key)]);
+  };
+
   return (
-    <>
+    <div
+      ref={paneRef}
+      className={editing ? "settings-plugins is-editing" : "settings-plugins"}
+      onKeyDown={onPaneKeyDown}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        setFocusedUser(null);
+      }}
+    >
       <header className="settings-header">
         <div>
           <h2>Plugins</h2>
@@ -37,18 +137,18 @@ export function SettingsIntegrations() {
         </div>
       </header>
       <div className="settings-body settings-integrations-body">
-        <div className="integration-card">
-          <div className="integration-card-head">
-            <img className="integration-mark" src={tailscaleIcon} alt="" width={36} height={36} />
-            <div className="integration-card-copy">
-              <strong>Tailscale</strong>
-              <span>{tailscale.help}</span>
-            </div>
-            <span className={`integration-status is-${status}`}>
-              {status === "connected" ? "Connected" : status === "partial" ? "Not connected" : "Off"}
-            </span>
-          </div>
-          <dl className="integration-facts">
+        <PluginSection
+          icon={tailscaleIcon}
+          kicker="Tailscale"
+          note={tailscale.help}
+          trailing={
+            <StatusChip
+              tone={status}
+              label={status === "connected" ? "Connected" : status === "partial" ? "Not connected" : "Off"}
+            />
+          }
+        >
+          <dl className="plugin-facts">
             <div>
               <dt>Tailscale</dt>
               <dd>{tailscale.cliFound ? tailscale.backendState : "Not found"}</dd>
@@ -73,44 +173,67 @@ export function SettingsIntegrations() {
               </div>
             ) : null}
           </dl>
-          <div className="integration-people">
-            <strong>Active users</strong>
+          <div className="plugin-people" data-plugin-people="">
+            <span className="plugin-settings-kicker">Active users</span>
             {users.length === 0 ? (
-              <p className="pref-empty">Nobody else with z8l open yet. They need Tailscale and z8l running.</p>
+              <EmptyState
+                compact
+                align="start"
+                icon="imbox"
+                title="No teammates online"
+                detail="Nobody else with z8l open yet. They need Tailscale and z8l running."
+              />
             ) : (
-              <ul className="pref-people">
-                {users.map((user) => (
-                  <li key={user.email.toLowerCase()}>
-                    <span
-                      className={user.active ? "presence-dot is-on" : "presence-dot"}
-                      title={user.active ? "Active" : "Away"}
-                      aria-hidden
-                    />
-                    <div>
-                      <strong>{user.name}</strong>
-                      <span>
-                        {formatLastSeen(user.seenAt, now)}
-                        {user.email ? ` · ${user.email}` : ""}
-                      </span>
-                    </div>
-                  </li>
-                ))}
+              <ul className="plugin-people-list" aria-label="Active users">
+                {users.map((user) => {
+                  const id = userKey(user.email);
+                  const selected = focusedUser === id;
+                  return (
+                    <li
+                      key={id}
+                      className={selected ? "plugin-people-row is-selected" : "plugin-people-row"}
+                      data-plugin-user={id}
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(id, el);
+                        else rowRefs.current.delete(id);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        data-plugin-control="user"
+                        aria-label={`${user.name}${user.active ? ", active" : ", away"}`}
+                        onFocus={() => setFocusedUser(id)}
+                      >
+                        <span
+                          className={user.active ? "presence-dot is-on" : "presence-dot"}
+                          title={user.active ? "Active" : "Away"}
+                          aria-hidden
+                        />
+                        <span className="plugin-person-meta">
+                          <strong>{user.name}</strong>
+                          <span>
+                            {formatLastSeen(user.seenAt, now)}
+                            {user.email ? ` · ${user.email}` : ""}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
-        </div>
+        </PluginSection>
 
-        <div className="integration-card">
-          <div className="integration-card-head">
-            <img className="integration-mark" src={grokBotIcon} alt="" width={36} height={36} />
-            <div className="integration-card-copy">
-              <strong>Grok Bot</strong>
-              <span>
-                {grokBot.enabled && ready
-                  ? "On — the Grok Bot icon appears in the thread header."
-                  : "POST a Gmail thread id and prompt. Grok Bot fetches the mail and replies in chat."}
-              </span>
-            </div>
+        <PluginSection
+          icon={grokBotIcon}
+          kicker="Grok Bot"
+          note={
+            grokBot.enabled && ready
+              ? "On — the Grok Bot icon appears in the thread header."
+              : "POST a Gmail thread id and prompt. Grok Bot fetches the mail and replies in chat."
+          }
+          trailing={
             <button
               className={grokBot.enabled ? "pref-switch is-on" : "pref-switch"}
               type="button"
@@ -119,59 +242,122 @@ export function SettingsIntegrations() {
               aria-label="Grok Bot"
               onClick={() => patchGrokBot({ enabled: !grokBot.enabled })}
             />
-          </div>
-
-          <div className="integration-fields">
-            <label className="integration-field">
+          }
+        >
+          <div className="plugin-fields">
+            <label className="plugin-field" data-plugin-field="grok-url">
               <span>POST to</span>
               <input
                 className="settings-text-input"
                 value={grokBot.postUrl}
-                onChange={(e) => patchGrokBot({ postUrl: e.target.value })}
+                onFocus={rememberGrok}
+                onChange={(e) => updateGrok({ postUrl: e.target.value })}
                 placeholder="https://…"
                 spellCheck={false}
                 autoComplete="off"
               />
             </label>
-            <label className="integration-field">
+            <label className="plugin-field" data-plugin-field="grok-header">
               <span>Header</span>
               <input
                 className="settings-text-input"
                 value={grokBot.header}
-                onChange={(e) => patchGrokBot({ header: e.target.value })}
+                onFocus={rememberGrok}
+                onChange={(e) => updateGrok({ header: e.target.value })}
                 placeholder="Authorization"
                 spellCheck={false}
                 autoComplete="off"
               />
             </label>
-            <label className="integration-field">
+            <label className="plugin-field" data-plugin-field="grok-key">
               <span>Key</span>
-              <div className="integration-key-row">
+              <div className="plugin-key-row">
                 <input
                   className="settings-text-input"
                   type={showKey ? "text" : "password"}
                   value={grokBot.key}
-                  onChange={(e) => patchGrokBot({ key: e.target.value })}
+                  onFocus={rememberGrok}
+                  onChange={(e) => updateGrok({ key: e.target.value })}
                   placeholder="Webhook secret (crsr_…)"
                   spellCheck={false}
                   autoComplete="off"
+                  aria-label="Grok Bot key"
                 />
-                <button className="ghost-chip" type="button" onClick={() => setShowKey((on) => !on)}>
+                <button
+                  className="ghost-chip"
+                  type="button"
+                  aria-pressed={showKey}
+                  onClick={() => setShowKey((on) => !on)}
+                >
                   {showKey ? "Hide" : "Show"}
                 </button>
               </div>
             </label>
           </div>
-          <p className="pref-note">
+          <p className="plugin-note">
             POSTs JSON <code>{`{ "threadId", "prompt" }`}</code>. Cursor / Agent Hub: paste the <code>crsr_…</code>{" "}
             secret in Key; Header can stay blank. Empty prompts fall back to summarize and draft a reply.
           </p>
-        </div>
+        </PluginSection>
 
-        <HubSpotCard />
+        <HubSpotCard onEditingChange={setHubspotEditing} revertRef={revertHubSpot} />
         <SlackCard />
       </div>
-    </>
+      <footer className="shortcut-hints">
+        <span>
+          click or
+          <ShortcutKeys binding={ENTER_BINDING} />
+          to activate
+        </span>
+        <span>
+          <ShortcutKeys binding={ESCAPE_BINDING} />
+          cancel
+        </span>
+        <span>
+          <ShortcutKeys binding={UP_BINDING} />
+          <ShortcutKeys binding={DOWN_BINDING} />
+          move
+        </span>
+        <span>
+          <ShortcutKeys binding={TAB_BINDING} />
+          cycle
+        </span>
+      </footer>
+    </div>
+  );
+}
+
+function StatusChip({ tone, label }: { tone: "connected" | "partial" | "off"; label: string }) {
+  return <span className={`plugin-status-chip is-${tone}`}>{label}</span>;
+}
+
+function PluginSection({
+  icon,
+  kicker,
+  note,
+  trailing,
+  children,
+}: {
+  icon: string;
+  kicker: string;
+  note: string;
+  trailing?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="plugin-settings-well">
+      <section className="plugin-settings-section">
+        <div className="plugin-settings-section-head is-split">
+          <img className="plugin-mark" src={icon} alt="" width={28} height={28} />
+          <div>
+            <span className="plugin-settings-kicker">{kicker}</span>
+            <span className="plugin-settings-note">{note}</span>
+          </div>
+          {trailing}
+        </div>
+        {children}
+      </section>
+    </div>
   );
 }
 
@@ -186,7 +372,13 @@ function FieldHelp({ text }: { text: string }) {
   );
 }
 
-function HubSpotCard() {
+function HubSpotCard({
+  onEditingChange,
+  revertRef,
+}: {
+  onEditingChange: (editing: boolean) => void;
+  revertRef: MutableRefObject<(() => void) | null>;
+}) {
   const prefs = useHubSpot();
   const [draft, setDraft] = useState(prefs.bccAddress);
   const [token, setToken] = useState("");
@@ -212,6 +404,21 @@ function HubSpotCard() {
 
   const unchanged = draft === prefs.bccAddress;
   const typed = draft.trim();
+  const editing = !unchanged || token.trim().length > 0 || Boolean(error) || Boolean(tokenError);
+
+  useEffect(() => {
+    onEditingChange(editing);
+  }, [editing, onEditingChange]);
+
+  useEffect(() => {
+    revertRef.current = () => {
+      setDraft(prefs.bccAddress);
+      setToken("");
+      setError(null);
+      setTokenError(null);
+      setJustSaved(false);
+    };
+  });
 
   const flashSaved = () => {
     setJustSaved(true);
@@ -252,19 +459,17 @@ function HubSpotCard() {
     }
   };
 
+  const configured = tokenSaved || hubspotAddressConfigured(prefs.bccAddress);
+  const statusLabel = tokenSaved ? "Connected" : hubspotAddressConfigured(prefs.bccAddress) ? "BCC only" : "Off";
+
   return (
-    <div className="integration-card">
-      <div className="integration-card-head">
-        <img className="integration-mark" src={hubspotIcon} alt="" width={36} height={36} />
-        <div className="integration-card-copy">
-          <strong>HubSpot</strong>
-          <span>Track sent mail, and attach contacts, companies, and deals.</span>
-        </div>
-        <span className={`integration-status is-${tokenSaved || hubspotAddressConfigured(prefs.bccAddress) ? "connected" : "off"}`}>
-          {tokenSaved ? "Connected" : hubspotAddressConfigured(prefs.bccAddress) ? "BCC only" : "Off"}
-        </span>
-      </div>
-      <div className="settings-field integration-hubspot-fields">
+    <PluginSection
+      icon={hubspotIcon}
+      kicker="HubSpot"
+      note="Track sent mail, and attach contacts, companies, and deals."
+      trailing={<StatusChip tone={configured ? "connected" : "off"} label={statusLabel} />}
+    >
+      <div className="settings-field plugin-fields">
         <div className="settings-field-label">
           <strong>
             BCC address
@@ -273,6 +478,7 @@ function HubSpotCard() {
         </div>
         <form
           className="settings-field-row"
+          data-plugin-field="hubspot-bcc"
           onSubmit={(e) => {
             e.preventDefault();
             save();
@@ -284,6 +490,7 @@ function HubSpotCard() {
             autoComplete="off"
             spellCheck={false}
             value={draft}
+            aria-label="BCC address"
             onChange={(e) => {
               setDraft(e.target.value);
               setError(null);
@@ -307,6 +514,7 @@ function HubSpotCard() {
         </div>
         <form
           className="settings-field-row"
+          data-plugin-field="hubspot-token"
           onSubmit={(e) => {
             e.preventDefault();
             void saveToken();
@@ -318,6 +526,7 @@ function HubSpotCard() {
             autoComplete="off"
             spellCheck={false}
             value={token}
+            aria-label="Private app token"
             onChange={(e) => {
               setToken(e.target.value);
               setTokenError(null);
@@ -335,6 +544,6 @@ function HubSpotCard() {
         </form>
         {tokenError ? <p className="settings-error">{tokenError}</p> : null}
       </div>
-    </div>
+    </PluginSection>
   );
 }

@@ -2807,7 +2807,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .settings-slash,
 .settings-signature,
-.settings-general {
+.settings-general,
+.settings-plugins {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -2818,14 +2819,16 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .settings-slash .shortcut-hints,
 .settings-signature .shortcut-hints,
-.settings-general .shortcut-hints {
+.settings-general .shortcut-hints,
+.settings-plugins .shortcut-hints {
   position: relative;
   z-index: 2;
   background: color-mix(in srgb, var(--hover) 42%, var(--bg-list));
   padding: 7px 12px 8px;
 }
 
-.settings-general .shortcut-hints {
+.settings-general .shortcut-hints,
+.settings-plugins .shortcut-hints {
   background: color-mix(in srgb, var(--bg-elev) 78%, var(--bg-list));
 }
 
@@ -2865,7 +2868,22 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .settings-integrations-body {
+  flex: 1 1 0;
+  min-height: 0;
   gap: 10px;
+  padding-bottom: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.settings-integrations-body .empty-state.is-compact {
+  max-width: none;
+  width: 100%;
+  padding: 8px 6px 6px;
+}
+
+.settings-integrations-body .empty-state.is-compact .empty-state-detail {
+  max-width: none;
 }
 
 .general-settings-well {
@@ -13123,6 +13141,377 @@ a.person-popover-row:hover span {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.plugin-settings-well {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 640px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.plugin-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-settings-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 1px;
+}
+
+.plugin-settings-section-head.is-split {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.plugin-settings-section-head.is-split > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.plugin-settings-kicker {
+  display: block;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.plugin-settings-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.plugin-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex: none;
+  object-fit: cover;
+}
+
+.plugin-status-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  line-height: 1;
+}
+
+.plugin-status-chip.is-connected {
+  color: color-mix(in srgb, #34c759 70%, var(--text));
+  border-color: color-mix(in srgb, #34c759 36%, var(--border));
+}
+
+.plugin-status-chip.is-partial {
+  color: color-mix(in srgb, #e8b84a 68%, var(--text));
+  border-color: color-mix(in srgb, #e8b84a 36%, var(--border));
+}
+
+.plugin-status-chip.is-off {
+  color: var(--text-3);
+}
+
+.plugin-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+}
+
+.plugin-facts div {
+  min-width: 0;
+}
+
+.plugin-facts dt {
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.plugin-facts dd {
+  margin: 2px 0 0;
+  font-size: var(--type-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-people {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plugin-people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+}
+
+.plugin-people-row {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.plugin-people-row:last-child {
+  border-bottom: 0;
+}
+
+.plugin-people-row button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px 5px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+
+.plugin-people-row:hover:not(:focus-within):not(.is-selected) {
+  background-color: var(--hover);
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 2px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+}
+
+.plugin-people-row:focus-within,
+.plugin-people-row.is-selected {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
+}
+
+.plugin-people-row button:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.plugin-person-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.plugin-person-meta strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-body);
+  font-weight: 560;
+  letter-spacing: -0.015em;
+}
+
+.plugin-person-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.plugin-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.plugin-field > span {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--text-2);
+}
+
+.plugin-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plugin-key-row .settings-text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-note {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.plugin-note code {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.plugin-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+}
+
+.plugin-identity > div {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.plugin-identity strong {
+  font-size: var(--type-body);
+  font-weight: 560;
+}
+
+.plugin-identity span {
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-plugins .settings-field {
+  max-width: none;
+  gap: 8px;
+}
+
+.settings-plugins .settings-field-row {
+  max-width: none;
+}
+
+.settings-plugins .settings-field-label strong {
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+
+.settings-plugins .settings-field-label-sub {
+  margin-top: 2px;
+}
+
+.settings-plugins .settings-text-input {
+  max-width: none;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.settings-plugins .settings-text-input:focus,
+.settings-plugins .settings-text-input:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-plugins .pref-switch:focus-visible,
+.settings-plugins .ghost-chip:focus-visible,
+.settings-plugins .settings-save:focus-visible,
+.settings-plugins .settings-help:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
+}
+
+.settings-plugins .primary-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-plugins .pref-switch.is-on {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 82%, #fff 8%);
+}
+
+.settings-plugins .pref-switch.is-on:hover {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 86%, #fff);
+}
+
+.settings-plugins .settings-error {
+  max-width: none;
 }
 
 .integration-card {

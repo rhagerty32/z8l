@@ -654,57 +654,60 @@ export function SlackCard() {
     }
   };
 
+  const tone = slack.configured ? "connected" : slack.connecting ? "partial" : "off";
+  const statusLabel = slack.configured ? "Connected" : slack.connecting ? "Connecting" : "Off";
+
   return (
-    <div className="integration-card">
-      <div className="integration-card-head">
-        <img className="integration-mark" src={slackIcon} alt="" width={36} height={36} />
-        <div className="integration-card-copy">
-          <strong>Slack</strong>
-          <span>Send a thread into a channel or DM from the header.</span>
-        </div>
-        <span className={`integration-status is-${slack.configured ? "connected" : slack.connecting ? "partial" : "off"}`}>
-          {slack.configured ? "Connected" : slack.connecting ? "Connecting" : "Off"}
-        </span>
-      </div>
-      {!slack.oauthConfigured && !preview ? (
-        <p className="pref-note">
-          Add <code>SLACK_CLIENT_ID</code> and <code>SLACK_CLIENT_SECRET</code> to <code>desktop/.env</code>. Register
-          redirect URL <code>http://127.0.0.1:53821/slack/oauth</code> on your Slack app.
-        </p>
-      ) : null}
-      {slack.connecting ? (
-        <div className="integration-identity">
+    <div className="plugin-settings-well">
+      <section className="plugin-settings-section">
+        <div className="plugin-settings-section-head is-split">
+          <img className="plugin-mark" src={slackIcon} alt="" width={28} height={28} />
           <div>
-            <strong>Finish connecting in your browser</strong>
-            <span>z8l is waiting for Slack OAuth to complete.</span>
+            <span className="plugin-settings-kicker">Slack</span>
+            <span className="plugin-settings-note">Send a thread into a channel or DM from the header.</span>
           </div>
-          <button className="ghost-chip" type="button" onClick={() => cancelSlackConnect()}>
-            Cancel
-          </button>
+          <span className={`plugin-status-chip is-${tone}`}>{statusLabel}</span>
         </div>
-      ) : slack.configured ? (
-        <div className="integration-identity">
-          <div>
-            <strong>{slack.userName || "Signed in"}</strong>
-            <span>{slack.teamName ? `${slack.teamName} workspace` : "Slack workspace"}</span>
+        {!slack.oauthConfigured && !preview ? (
+          <p className="plugin-note">
+            Add <code>SLACK_CLIENT_ID</code> and <code>SLACK_CLIENT_SECRET</code> to <code>desktop/.env</code>. Register
+            redirect URL <code>http://127.0.0.1:53821/slack/oauth</code> on your Slack app.
+          </p>
+        ) : null}
+        {slack.connecting ? (
+          <div className="plugin-identity">
+            <div>
+              <strong>Finish connecting in your browser</strong>
+              <span>z8l is waiting for Slack OAuth to complete.</span>
+            </div>
+            <button className="ghost-chip" type="button" onClick={() => cancelSlackConnect()}>
+              Cancel
+            </button>
           </div>
-          <button className="ghost-chip" type="button" onClick={() => void disconnect()}>
-            Disconnect
-          </button>
-        </div>
-      ) : (
-        <div className="integration-actions">
-          <button
-            className="primary-chip"
-            type="button"
-            disabled={!slack.oauthConfigured && !preview}
-            onClick={() => void connect()}
-          >
-            Connect Slack
-          </button>
-        </div>
-      )}
-      {error ? <p className="settings-error">{error}</p> : null}
+        ) : slack.configured ? (
+          <div className="plugin-identity">
+            <div>
+              <strong>{slack.userName || "Signed in"}</strong>
+              <span>{slack.teamName ? `${slack.teamName} workspace` : "Slack workspace"}</span>
+            </div>
+            <button className="ghost-chip" type="button" onClick={() => void disconnect()}>
+              Disconnect
+            </button>
+          </div>
+        ) : (
+          <div className="plugin-actions">
+            <button
+              className="primary-chip"
+              type="button"
+              disabled={!slack.oauthConfigured && !preview}
+              onClick={() => void connect()}
+            >
+              Connect Slack
+            </button>
+          </div>
+        )}
+        {error ? <p className="settings-error">{error}</p> : null}
+      </section>
     </div>
   );
 }

@@ -3085,6 +3085,13 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: none;
+}
+
+.settings-shortcuts .text-btn[data-shortcut-restore] {
+  white-space: nowrap;
+  flex: none;
+  padding: 4px 6px;
 }
 
 .settings-shortcuts .settings-search {

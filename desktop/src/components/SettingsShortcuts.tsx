@@ -72,6 +72,8 @@ export function SettingsShortcuts() {
           setNote(
             displaced ? `${displaced.label} was cleared because it used ${formatShortcutLabel(binding)}.` : "",
           );
+        } else {
+          setNote("");
         }
         setRecording(null);
         return;
@@ -161,7 +163,15 @@ export function SettingsShortcuts() {
   };
 
   return (
-    <div className="settings-shortcuts" onKeyDown={onPaneKeyDown}>
+    <div
+      className="settings-shortcuts"
+      onKeyDown={onPaneKeyDown}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        setFocusedId(null);
+      }}
+    >
       <header className="settings-header">
         <div>
           <h2>Keyboard shortcuts</h2>
@@ -188,7 +198,10 @@ export function SettingsShortcuts() {
               value={query}
               placeholder="Filter shortcuts"
               aria-label="Filter shortcuts"
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setNote("");
+              }}
               onFocus={() => setFocusedId(null)}
             />
           </label>

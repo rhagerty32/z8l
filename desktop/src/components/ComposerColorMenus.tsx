@@ -7,7 +7,7 @@ import {
   TEXT_SWATCHES,
   type ComposeColorPresetId,
 } from "../composeColors";
-import { placeComposerPopover } from "./ComposerSizeMenu";
+import { focusRing, focusSibling, placeComposerPopover, primeRovingTab } from "./ComposerSizeMenu";
 
 function SwatchRow({
   colors,
@@ -27,10 +27,15 @@ function SwatchRow({
             key={color ?? "none"}
             className={active ? "composer-swatch is-active" : "composer-swatch"}
             type="button"
+            data-color-item=""
             title={color ? color : "Default"}
+            aria-label={color ? color : "Default"}
             aria-pressed={active}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onPick(color)}
+            onClick={(e) => {
+              onPick(color);
+              focusRing(e.currentTarget);
+            }}
           >
             {color ? (
               <span className="composer-swatch-fill" style={{ background: color }} />
@@ -101,7 +106,11 @@ export function ComposerColorMenus({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      const inPopover = Boolean(popoverRef.current?.contains(e.target as Node));
+      e.preventDefault();
+      setOpen(false);
+      if (inPopover) focusRing(triggerRef.current);
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKey);
@@ -115,12 +124,23 @@ export function ComposerColorMenus({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => {
+      const current = popoverRef.current?.querySelector<HTMLElement>("[data-color-item]");
+      focusRing(current);
+      primeRovingTab(popoverRef.current, "[data-color-item]", current);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+
   return (
     <div className={open ? "composer-color-menu is-open" : "composer-color-menu"} ref={rootRef}>
       <button
         ref={triggerRef}
         className={active || open ? "composer-tool is-active" : "composer-tool"}
         type="button"
+        data-composer-tool=""
         title="Text color"
         aria-label="Text color"
         aria-haspopup="dialog"
@@ -128,6 +148,13 @@ export function ComposerColorMenus({
         onMouseDown={(e) => {
           e.preventDefault();
           onMouseDown?.();
+        }}
+        onKeyDown={(e) => {
+          if (open) return;
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(true);
         }}
         onClick={() => setOpen(!open)}
       >
@@ -140,6 +167,9 @@ export function ComposerColorMenus({
               className="composer-color-popover composer-color-popover-combined"
               role="dialog"
               aria-label="Text color"
+              onKeyDown={(event) => {
+                focusSibling(event, "[data-color-item]");
+              }}
               style={{
                 position: "fixed",
                 top: position.top,
@@ -147,7 +177,8 @@ export function ComposerColorMenus({
                 visibility: position.placed ? "visible" : "hidden",
               }}
             >
-              <div className="composer-color-section">
+              <div className="composer-color-kicker">Color</div>
+              <section className="composer-color-well">
                 <span className="composer-color-section-label">
                   <Baseline size={12} strokeWidth={2} aria-hidden />
                   Text
@@ -159,8 +190,8 @@ export function ComposerColorMenus({
                     onForeground(hex);
                   }}
                 />
-              </div>
-              <div className="composer-color-section">
+              </section>
+              <section className="composer-color-well">
                 <span className="composer-color-section-label">
                   <Highlighter size={12} strokeWidth={2} aria-hidden />
                   Highlight
@@ -172,15 +203,16 @@ export function ComposerColorMenus({
                     onBackground(hex);
                   }}
                 />
-              </div>
-              <div className="composer-color-section composer-color-section-presets">
+              </section>
+              <section className="composer-color-well">
                 <span className="composer-color-section-label">Presets</span>
-                <div className="composer-preset-list">
+                <div className="composer-size-list">
                   {COMPOSE_COLOR_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
                       className="composer-size-option"
                       type="button"
+                      data-color-item=""
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         onPreset(preset.id);
@@ -191,7 +223,7 @@ export function ComposerColorMenus({
                     </button>
                   ))}
                 </div>
-              </div>
+              </section>
             </div>,
             document.body,
           )

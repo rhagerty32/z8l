@@ -60,6 +60,7 @@ npm run preview:ui
 - Conversation list and pin grid: unread/read hierarchy, clay selected wash, denser pin tiles
 - Attachment preview overlay: quieter filename hierarchy, clay chips, Esc keycap, well-style loading/error body
 - Person profile popover: profile kicker, details/files wells, finished empty, mute as inspector chip
+- Composer chrome: clay formatting well, size and color menus, send bar with Mac keycaps, and attachment/markdown prompts
 
 ## Google OAuth (live Gmail)
 

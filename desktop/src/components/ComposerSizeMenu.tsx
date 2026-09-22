@@ -1,7 +1,64 @@
 import { ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { HEADING_OPTIONS, type HeadingTag } from "../editorSettings";
+
+const MOVE_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+
+export function focusRing(el: HTMLElement | null | undefined) {
+  el?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+}
+
+function enabledItems(root: ParentNode, selector: string): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((el) => !el.hasAttribute("disabled"));
+}
+
+/** Keep one toolbar or menu control in the tab order. */
+export function primeRovingTab(root: ParentNode | null, selector: string, preferred?: HTMLElement | null) {
+  if (!root) return;
+  const items = enabledItems(root, selector);
+  if (!items.length) return;
+  const sole = items.filter((el) => el.tabIndex === 0);
+  const chosen =
+    (preferred && items.includes(preferred) ? preferred : null) ??
+    items.find((el) => el === document.activeElement) ??
+    (sole.length === 1 ? sole[0] : null) ??
+    items[0];
+  items.forEach((el) => {
+    el.tabIndex = el === chosen ? 0 : -1;
+  });
+}
+
+/** Move focus among enabled controls inside a toolbar or popover. */
+export function focusSibling(event: ReactKeyboardEvent, selector: string): boolean {
+  if (!MOVE_KEYS.has(event.key)) return false;
+  const items = enabledItems(event.currentTarget, selector);
+  if (!items.length) return false;
+  const active = event.target instanceof Element ? event.target.closest<HTMLElement>(selector) : null;
+  const current = active ? items.indexOf(active) : -1;
+  if (current < 0) return false;
+  event.preventDefault();
+  const last = items.length - 1;
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? last
+        : event.key === "ArrowRight" || event.key === "ArrowDown"
+          ? current === last
+            ? 0
+            : current + 1
+          : current === 0
+            ? last
+            : current - 1;
+  const target = items[next];
+  if (!target) return true;
+  items.forEach((el) => {
+    el.tabIndex = el === target ? 0 : -1;
+  });
+  focusRing(target);
+  return true;
+}
 
 const PAD = 8;
 
@@ -77,7 +134,11 @@ export function ComposerSizeMenu({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      const inPopover = Boolean(popoverRef.current?.contains(e.target as Node));
+      e.preventDefault();
+      setOpen(false);
+      if (inPopover) focusRing(triggerRef.current);
     };
     const onReflow = () => updatePosition();
     window.addEventListener("mousedown", onPointerDown);
@@ -92,17 +153,40 @@ export function ComposerSizeMenu({
     };
   }, [open, value]);
 
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => {
+      const popover = popoverRef.current;
+      if (!popover) return;
+      const current =
+        popover.querySelector<HTMLElement>('[data-size-item][aria-selected="true"]') ??
+        popover.querySelector<HTMLElement>("[data-size-item]");
+      focusRing(current);
+      primeRovingTab(popover, "[data-size-item]", current);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+
   return (
     <div className={open ? "composer-size-menu is-open" : "composer-size-menu"} ref={rootRef}>
       <button
         ref={triggerRef}
         className="composer-size-trigger"
         type="button"
+        data-composer-tool=""
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={`Text size, ${current?.label ?? "Paragraph"}`}
         onMouseDown={(e) => {
           e.preventDefault();
           onMouseDown?.();
+        }}
+        onKeyDown={(e) => {
+          if (open) return;
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(true);
         }}
         onClick={() => setOpen((on) => !on)}
       >
@@ -117,6 +201,9 @@ export function ComposerSizeMenu({
               className="composer-size-popover"
               role="listbox"
               aria-label="Text size"
+              onKeyDown={(event) => {
+                focusSibling(event, "[data-size-item]");
+              }}
               style={{
                 position: "fixed",
                 top: position.top,
@@ -126,25 +213,30 @@ export function ComposerSizeMenu({
               }}
             >
               <div className="composer-size-kicker">Text size</div>
-              {HEADING_OPTIONS.map((option) => {
-                const active = value === option.id;
-                return (
-                  <button
-                    key={option.id}
-                    className={active ? "composer-size-option is-active" : "composer-size-option"}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      onChange(option.id);
-                      setOpen(false);
-                    }}
-                  >
-                    <span className={`composer-size-sample is-${option.id}`}>{option.label}</span>
-                  </button>
-                );
-              })}
+              <div className="composer-size-well">
+                <div className="composer-size-list">
+                  {HEADING_OPTIONS.map((option) => {
+                    const active = value === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        className={active ? "composer-size-option is-active" : "composer-size-option"}
+                        type="button"
+                        role="option"
+                        data-size-item=""
+                        aria-selected={active}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          onChange(option.id);
+                          setOpen(false);
+                        }}
+                      >
+                        <span className={`composer-size-sample is-${option.id}`}>{option.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>,
             document.body,
           )

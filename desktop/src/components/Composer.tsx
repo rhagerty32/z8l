@@ -82,7 +82,7 @@ import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubs
 import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
-import { ComposerSizeMenu } from "./ComposerSizeMenu";
+import { ComposerSizeMenu, focusRing, focusSibling, primeRovingTab } from "./ComposerSizeMenu";
 import { shouldWarnForgottenAttachment } from "../emailExtract";
 import {
   RecipientHeader,
@@ -190,6 +190,8 @@ const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const TAB_BINDING: ShortcutBinding = { key: "tab" };
+const BOLD_BINDING: ShortcutBinding = { key: "b", meta: true };
+const ITALIC_BINDING: ShortcutBinding = { key: "i", meta: true };
 
 function slashKicker(query: string | null): string {
   const token = (query ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
@@ -450,6 +452,9 @@ export function Composer({
   const slashActiveRef = useRef<HTMLButtonElement>(null);
   const slashDismissedQuery = useRef<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
+  const attachPrimaryRef = useRef<HTMLButtonElement>(null);
+  const markdownPrimaryRef = useRef<HTMLButtonElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const savedSelection = useRef<Range | null>(null);
   const syncRaf = useRef<number | undefined>(undefined);
   const typingFormats = useRef<InlineFlags>({ ...emptyInlineFlags });
@@ -480,6 +485,33 @@ export function Composer({
   useEffect(() => {
     refreshHubSpotApi();
   }, []);
+
+  useEffect(() => {
+    const onSelection = () => {
+      const root = ref.current;
+      const selection = window.getSelection();
+      if (!root || !selection?.rangeCount) return;
+      const range = selection.getRangeAt(0);
+      if (!root.contains(range.commonAncestorContainer)) return;
+      savedSelection.current = range.cloneRange();
+    };
+    document.addEventListener("selectionchange", onSelection);
+    return () => document.removeEventListener("selectionchange", onSelection);
+  }, []);
+
+  useLayoutEffect(() => {
+    primeRovingTab(toolbarRef.current, "[data-composer-tool]");
+  });
+
+  useEffect(() => {
+    if (!attachWarn && !markdownPasteOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const button = (attachWarn ? attachPrimaryRef : markdownPrimaryRef).current;
+      focusRing(button);
+      primeRovingTab(button?.closest(".composer-prompt") ?? null, "button", button);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [attachWarn, markdownPasteOpen]);
 
   const readEditorFormatState = () => {
     const root = ref.current;
@@ -1078,14 +1110,30 @@ export function Composer({
       <div className="composer-card">
         {hasFormatButtons ? (
           <div className="composer-toolbar-frame">
-            <div className="composer-toolbar">
+            <div
+              ref={toolbarRef}
+              className="composer-toolbar"
+              onFocus={(event) => {
+                const tool =
+                  event.target instanceof Element
+                    ? event.target.closest<HTMLElement>("[data-composer-tool]")
+                    : null;
+                if (!tool || tool.hasAttribute("disabled")) return;
+                primeRovingTab(event.currentTarget, "[data-composer-tool]", tool);
+              }}
+              onKeyDown={(event) => {
+                focusSibling(event, "[data-composer-tool]");
+              }}
+            >
               <div className="composer-toolbar-groups">
                 <div className="composer-toolbar-group">
                   {onPendingAttachmentsChange ? (
                     <button
                       className="composer-tool"
                       type="button"
+                      data-composer-tool=""
                       title={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
+                      aria-label={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
                       onClick={() => attachInputRef.current?.click()}
                     >
                       <Paperclip size={15} strokeWidth={1.75} aria-hidden />
@@ -1095,7 +1143,9 @@ export function Composer({
                     <button
                       className="composer-tool"
                       type="button"
+                      data-composer-tool=""
                       title={draftReplyHelp}
+                      aria-label={draftReplyHelp || "Draft a reply"}
                       disabled={isDraftingReply || !draftReplyEnabled}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={onDraftReply}
@@ -1115,7 +1165,9 @@ export function Composer({
                         <button
                           className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
                           type="button"
-                          title="Bold"
+                          data-composer-tool=""
+                          title={`Bold (${formatShortcutLabel(BOLD_BINDING)})`}
+                          aria-label={`Bold (${formatShortcutLabel(BOLD_BINDING)})`}
                           aria-pressed={formatState.bold}
                           onMouseDown={(e) => {
                             e.preventDefault();
@@ -1130,7 +1182,9 @@ export function Composer({
                         <button
                           className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
                           type="button"
-                          title="Italic"
+                          data-composer-tool=""
+                          title={`Italic (${formatShortcutLabel(ITALIC_BINDING)})`}
+                          aria-label={`Italic (${formatShortcutLabel(ITALIC_BINDING)})`}
                           aria-pressed={formatState.italic}
                           onMouseDown={(e) => {
                             e.preventDefault();
@@ -1183,13 +1237,29 @@ export function Composer({
         >
           <div className="composer-editor-stack">
           {attachWarn ? (
-            <div className="composer-prompt composer-attach-warn" role="status">
-              <strong>No file attached</strong>
-              <p>This draft mentions an attachment, but nothing is attached.</p>
+            <div
+              className="composer-prompt composer-attach-warn"
+              role="dialog"
+              aria-label="No file attached"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setAttachWarn(false);
+                  ref.current?.focus();
+                  return;
+                }
+                focusSibling(event, "button");
+              }}
+            >
+              <div className="composer-prompt-head">
+                <span className="composer-prompt-kicker">Attachment</span>
+                <strong>No file attached</strong>
+              </div>
+              <div className="composer-prompt-well">
+                <p>This draft mentions an attachment, but nothing is attached.</p>
+              </div>
               <div className="composer-prompt-actions">
-                <button type="button" className="composer-prompt-primary" onClick={sendAnyway}>
-                  Send anyway
-                </button>
                 <button
                   type="button"
                   className="composer-prompt-secondary"
@@ -1200,22 +1270,74 @@ export function Composer({
                 >
                   Attach a file
                 </button>
+                <button ref={attachPrimaryRef} type="button" className="composer-prompt-primary" onClick={sendAnyway}>
+                  Send anyway
+                  <ShortcutKeys binding={ENTER_BINDING} />
+                </button>
               </div>
+              <p className="composer-prompt-hints">
+                <span>
+                  <ShortcutKeys binding={ESCAPE_BINDING} />
+                  dismiss
+                </span>
+                <span>
+                  <ShortcutKeys binding={ENTER_BINDING} />
+                  send anyway
+                </span>
+              </p>
             </div>
           ) : null}
           {markdownPasteOpen ? (
-            <div className="composer-prompt markdown-paste-prompt" role="dialog" aria-label="Parse markdown?">
-              <strong>Parse markdown?</strong>
-              <p>The pasted text looks like markdown.</p>
+            <div
+              className="composer-prompt markdown-paste-prompt"
+              role="dialog"
+              aria-label="Parse markdown?"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  commitMarkdownPaste(false);
+                  return;
+                }
+                if (event.key === "Enter" && event.target === event.currentTarget) {
+                  event.preventDefault();
+                  commitMarkdownPaste(true);
+                  return;
+                }
+                focusSibling(event, "button");
+              }}
+            >
+              <div className="composer-prompt-head">
+                <span className="composer-prompt-kicker">Paste</span>
+                <strong>Parse markdown?</strong>
+              </div>
+              <div className="composer-prompt-well">
+                <p>The pasted text looks like markdown.</p>
+              </div>
               <div className="composer-prompt-actions">
-                <button type="button" className="composer-prompt-primary" onClick={() => commitMarkdownPaste(true)}>
-                  Parse
-                </button>
                 <button type="button" className="composer-prompt-secondary" onClick={() => commitMarkdownPaste(false)}>
                   Paste as text
                 </button>
+                <button
+                  ref={markdownPrimaryRef}
+                  type="button"
+                  className="composer-prompt-primary"
+                  onClick={() => commitMarkdownPaste(true)}
+                >
+                  Parse
+                  <ShortcutKeys binding={ENTER_BINDING} />
+                </button>
               </div>
-              <em>↩ Parse · Esc Paste as text</em>
+              <p className="composer-prompt-hints">
+                <span>
+                  <ShortcutKeys binding={ESCAPE_BINDING} />
+                  paste as text
+                </span>
+                <span>
+                  <ShortcutKeys binding={ENTER_BINDING} />
+                  parse
+                </span>
+              </p>
             </div>
           ) : null}
           {slashOpen ? (
@@ -1397,6 +1519,11 @@ export function Composer({
                   return;
                 }
               }
+              if (attachWarn && e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                e.preventDefault();
+                setAttachWarn(false);
+                return;
+              }
               if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
                 e.preventDefault();
                 const root = ref.current;
@@ -1477,8 +1604,8 @@ export function Composer({
           <div className="composer-footer">
             <div className="composer-hint">
               <span>
-                Send
-                <ShortcutKeys binding={bindings.send} />
+                New line
+                <ShortcutKeys binding={bindings.newLine} />
               </span>
               {onScheduleLater ? (
                 <span>

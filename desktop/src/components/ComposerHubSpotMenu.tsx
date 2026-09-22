@@ -309,6 +309,7 @@ export function ComposerHubSpotMenu({
         ref={triggerRef}
         className={open || associated.length > 0 ? "composer-tool is-active" : "composer-tool"}
         type="button"
+        data-composer-tool=""
         title={associated.length ? `HubSpot · ${associated.length} attached` : "HubSpot"}
         aria-haspopup="dialog"
         aria-expanded={open}

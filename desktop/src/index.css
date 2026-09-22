@@ -7575,7 +7575,9 @@ a.person-popover-row:hover span {
 }
 
 .composer-card:has(.slash-menu),
-.composer-card:has(.slash-menu) .composer-toolbar-frame {
+.composer-card:has(.slash-menu) .composer-toolbar-frame,
+.composer-card:has(.composer-prompt),
+.composer-card:has(.composer-prompt) .composer-toolbar-frame {
   overflow: visible;
 }
 
@@ -7587,19 +7589,22 @@ a.person-popover-row:hover span {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px 4px 10px;
+  margin: 8px 8px 0;
+  padding: 3px 4px;
   min-height: 34px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
   background:
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--bg-thread) 55%, var(--bg-elev)) 0%,
-      color-mix(in srgb, var(--hover) 38%, var(--bg-elev)) 100%
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
     );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
 }
 
 .composer-toolbar-frame + .composer {
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .composer-toolbar-groups,
@@ -7669,10 +7674,16 @@ a.person-popover-row:hover span {
   color: var(--text-2);
 }
 
-.composer-tool:hover {
+.composer-tool:hover:not(:disabled):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.composer-tool:disabled {
+  opacity: 0.4;
+  color: var(--text-3);
+  cursor: default;
 }
 
 .composer-tool.is-active {
@@ -7680,6 +7691,15 @@ a.person-popover-row:hover span {
   color: var(--text);
   border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.composer-tool:focus-visible,
+.composer-size-trigger:focus-visible {
+  outline: none;
+  color: var(--text);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 90%, #fff);
 }
 
 .composer-tool .hubspot-sprocket {
@@ -7716,7 +7736,7 @@ a.person-popover-row:hover span {
 }
 
 .composer-size-menu.is-open .composer-size-trigger,
-.composer-size-trigger:hover {
+.composer-size-trigger:hover:not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
@@ -7736,6 +7756,9 @@ a.person-popover-row:hover span {
 .composer-size-popover {
   position: fixed;
   z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 200px;
   padding: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
@@ -7746,13 +7769,42 @@ a.person-popover-row:hover span {
     0 14px 36px rgb(0 0 0 / 0.42);
 }
 
-.composer-size-kicker {
-  padding: 2px 8px 6px;
+.composer-size-kicker,
+.composer-color-kicker,
+.composer-prompt-kicker {
+  padding: 2px 2px 0;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.composer-size-well,
+.composer-color-well {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.composer-size-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
 }
 
 .composer-size-option {
@@ -7760,21 +7812,33 @@ a.person-popover-row:hover span {
   width: 100%;
   align-items: center;
   padding: 5px 8px;
-  min-height: 28px;
+  min-height: 32px;
   border: 0;
-  border-radius: 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
   background: transparent;
   color: var(--text);
   text-align: left;
 }
 
-.composer-size-option:hover {
-  background: color-mix(in srgb, var(--accent-soft) 68%, var(--hover));
+.composer-size-option:last-child {
+  border-bottom: 0;
 }
 
-.composer-size-option.is-active {
-  background: color-mix(in srgb, var(--accent-soft) 62%, transparent);
-  box-shadow: inset 2px 0 0 var(--accent);
+.composer-size-option:hover:not(.is-active):not(:focus-visible) {
+  background: var(--hover);
+}
+
+.composer-size-option.is-active,
+.composer-size-option:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878));
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  box-shadow: none;
+  z-index: 1;
 }
 
 .composer-size-sample.is-p {
@@ -8172,6 +8236,9 @@ a.person-popover-row:hover span {
 
 .composer-color-popover {
   z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   background: var(--bg-elev);
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   border-radius: 12px;
@@ -8200,10 +8267,23 @@ a.person-popover-row:hover span {
   color: var(--text-3);
 }
 
-.composer-swatch:hover,
+.composer-swatch:hover:not(:focus-visible) {
+  background: var(--hover);
+}
+
 .composer-swatch.is-active {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, var(--text));
+}
+
+.composer-swatch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+}
+
+.composer-swatch.is-active:focus-visible {
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, var(--text)),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
 }
 
 .composer-swatch-fill {
@@ -8214,42 +8294,19 @@ a.person-popover-row:hover span {
 }
 
 .composer-color-popover-combined {
-  min-width: 200px;
-}
-
-.composer-color-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 4px 0;
-}
-
-.composer-color-section + .composer-color-section {
-  border-top: 1px solid var(--border);
-  margin-top: 4px;
-  padding-top: 8px;
+  min-width: 248px;
 }
 
 .composer-color-section-label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 0 1px;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
-}
-
-.composer-color-section-presets .composer-preset-list {
-  gap: 1px;
-}
-
-.composer-preset-list {
-  min-width: 140px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .composer-editor .composer-type-default {
@@ -8263,9 +8320,10 @@ a.person-popover-row:hover span {
 
 .composer {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  padding: 6px 8px 8px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 6px 8px 8px;
   border: 0;
   background: transparent;
 }
@@ -8273,21 +8331,25 @@ a.person-popover-row:hover span {
 .composer-footer {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   flex: none;
-  align-self: flex-end;
+  align-self: stretch;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .composer-hint {
-  display: none;
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
-  font-size: var(--type-kicker);
-  font-weight: 560;
+  font-size: 10px;
+  font-weight: 520;
   letter-spacing: 0.01em;
-  color: var(--text-2);
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
 }
 
 .composer-hint > span {
@@ -8298,6 +8360,8 @@ a.person-popover-row:hover span {
 
 .composer-hint .shortcut-keycap,
 .composer-footer .shortcut-keycap,
+.composer-prompt .shortcut-keycap,
+.composer-prompt-hints .shortcut-keycap,
 .compose-cancel .shortcut-keycap,
 .send-later-actions .shortcut-keycap,
 .grok-bot-actions .shortcut-keycap,
@@ -8615,14 +8679,24 @@ a.person-popover-row:hover span {
   right: 0;
   bottom: calc(100% + 8px);
   z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 280px;
-  padding: 11px 12px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 10px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 12px;
   background: var(--bg-elev);
   box-shadow:
-    0 1px 0 rgb(255 255 255 / 0.04) inset,
-    0 12px 32px rgb(0 0 0 / 0.28);
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 16px 40px rgb(0 0 0 / 0.5);
+}
+
+.composer-prompt-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
 }
 
 .composer-attach-warn strong,
@@ -8630,14 +8704,25 @@ a.person-popover-row:hover span {
 .composer-prompt strong {
   display: block;
   font-size: var(--type-title);
-  font-weight: 620;
-  letter-spacing: -0.02em;
+  font-weight: 650;
+  letter-spacing: -0.03em;
 }
 
-.composer-attach-warn p,
-.markdown-paste-prompt p,
-.composer-prompt p {
-  margin: 5px 0 0;
+.composer-prompt-well {
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.composer-prompt-well p {
+  margin: 0;
   font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text-2);
@@ -8647,46 +8732,96 @@ a.person-popover-row:hover span {
 .composer-prompt-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .markdown-paste-actions button,
 .composer-prompt-secondary,
 .composer-prompt-primary {
-  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 72px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--hover) 90%, var(--bg-elev));
-  color: var(--text);
-  font-size: var(--type-body);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
+  font-size: var(--type-caption);
   font-weight: 560;
-  padding: 5px 11px;
 }
 
 .markdown-paste-actions .markdown-paste-parse,
 .composer-prompt-primary {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 78%, #111);
+  min-width: 88px;
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  background: color-mix(in srgb, var(--accent) 82%, #111);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
   color: #fff;
 }
 
-.markdown-paste-actions .markdown-paste-parse:hover,
-.composer-prompt-primary:hover {
+.markdown-paste-actions .markdown-paste-parse:hover:not(:focus-visible),
+.composer-prompt-primary:hover:not(:focus-visible) {
   background: color-mix(in srgb, var(--accent) 88%, #111);
 }
 
-.composer-prompt-secondary:hover,
-.markdown-paste-actions button:not(.markdown-paste-parse):hover {
+.composer-prompt-secondary:hover:not(:focus-visible),
+.markdown-paste-actions button:not(.markdown-paste-parse):hover:not(:focus-visible) {
   background: var(--hover);
+  color: var(--text);
 }
 
-.markdown-paste-prompt em,
-.composer-prompt em {
-  display: block;
-  margin-top: 8px;
-  font-style: normal;
-  font-size: var(--type-kicker);
-  color: var(--text-3);
+.composer-prompt-secondary:focus-visible,
+.composer-prompt-primary:focus-visible,
+.markdown-paste-actions button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
+}
+
+.composer-prompt-primary:focus-visible,
+.markdown-paste-actions .markdown-paste-parse:focus-visible {
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.composer-prompt-primary .shortcut-keycap,
+.markdown-paste-actions .markdown-paste-parse .shortcut-keycap {
+  border-color: rgb(255 255 255 / 0.22);
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+}
+
+.composer-prompt-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.composer-prompt-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .slash-menu {
@@ -9368,10 +9503,22 @@ a.person-popover-row:hover span {
   border-radius: 8px;
   overflow: hidden;
   align-self: flex-end;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.send-controls .send {
+  height: 28px;
+  border-radius: 0;
 }
 
 .send-controls .send-primary {
-  border-radius: 8px 0 0 8px;
   width: auto;
   min-width: 0;
   gap: 6px;
@@ -9379,6 +9526,18 @@ a.person-popover-row:hover span {
   font-size: var(--type-caption);
   font-weight: 620;
   letter-spacing: -0.015em;
+}
+
+.send-controls .send:disabled {
+  opacity: 1;
+  color: var(--text-3);
+}
+
+.send-controls .send:focus-visible {
+  outline: none;
+  position: relative;
+  z-index: 1;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 90%, #fff);
 }
 
 .send-controls .send-primary .shortcut-hint-keys {
@@ -9391,7 +9550,12 @@ a.person-popover-row:hover span {
 
 .send-controls:has(.send-primary:not(:disabled)) {
   background: color-mix(in srgb, var(--accent) 82%, #111);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+
+.send-controls:has(.send-primary:not(:disabled)) .send:focus-visible {
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.92);
 }
 
 .send-controls:has(.send-primary:not(:disabled)) .send {
@@ -9417,10 +9581,10 @@ a.person-popover-row:hover span {
 }
 
 .send-later-trigger {
-  width: 22px;
-  height: 30px;
-  border-radius: 0 8px 8px 0;
-  border-left: 1px solid var(--border);
+  width: 26px;
+  height: 28px;
+  border-radius: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .menu.send-later-menu {
@@ -10020,12 +10184,7 @@ a.person-popover-row:hover span {
 }
 
 .compose-new .composer-toolbar {
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 70%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 28%, transparent) 100%
-    );
+  margin: 8px 12px 0 14px;
 }
 
 .compose-new .composer {

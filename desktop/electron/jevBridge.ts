@@ -1,22 +1,30 @@
-import { jevApiKeyFromEnv } from "./config.js";
+import { jevProcessEnv } from "./config.js";
 import { createFileJevCache } from "./jevCache.js";
 import { createJevClassifier, type JevClassifyInput, type JevClassifyResult } from "./jevClient.js";
+import { resolveJevApiKey, type JevKeySource } from "./jevCore.js";
 import { jevTokenStore } from "./jevToken.js";
 import { jevCachePath } from "./paths.js";
 
-export type JevKeySource = "settings" | "env" | null;
+export type { JevKeySource };
 
 export type JevStatus = {
   configured: boolean;
-  source: JevKeySource;
+  source: JevKeySource | null;
 };
+
+function resolvedKey() {
+  return resolveJevApiKey({
+    settings: jevTokenStore.load(),
+    ...jevProcessEnv(),
+  });
+}
 
 let classifier: ReturnType<typeof createJevClassifier> | null = null;
 
 function client() {
   if (!classifier) {
     classifier = createJevClassifier({
-      apiKey: () => jevTokenStore.load() ?? jevApiKeyFromEnv(),
+      apiKey: () => resolvedKey().key,
       cache: createFileJevCache(jevCachePath()),
     });
   }
@@ -24,9 +32,8 @@ function client() {
 }
 
 export function jevStatus(): JevStatus {
-  if (jevTokenStore.load()) return { configured: true, source: "settings" };
-  if (jevApiKeyFromEnv()) return { configured: true, source: "env" };
-  return { configured: false, source: null };
+  const resolved = resolvedKey();
+  return { configured: Boolean(resolved.key), source: resolved.source };
 }
 
 export function jevSetKey(key: string): JevStatus {

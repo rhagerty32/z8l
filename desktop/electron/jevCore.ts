@@ -1,5 +1,35 @@
 /** Pure Jev ranking, excerpt, and cache identity. No I/O. */
 
+export type JevKeySource = "settings" | "typesafe" | "jev";
+
+/** Drop blank and placeholder values. Never logs the secret. */
+export function usableSecret(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) return null;
+  if (trimmed.includes("YOUR_CLIENT_ID") || trimmed.includes("YOUR_SLACK") || trimmed.includes("REPLACE")) return null;
+  return trimmed;
+}
+
+/**
+ * Key lookup for Jev. Order is fixed:
+ * 1. in-app Settings secret store
+ * 2. process.env.TYPESAFE_API_KEY
+ * 3. process.env.JEV_API_KEY
+ */
+export function resolveJevApiKey(input: {
+  settings?: string | null;
+  typesafeApiKey?: string | null;
+  jevApiKey?: string | null;
+}): { key: string | null; source: JevKeySource | null } {
+  const settings = usableSecret(input.settings);
+  if (settings) return { key: settings, source: "settings" };
+  const typesafe = usableSecret(input.typesafeApiKey);
+  if (typesafe) return { key: typesafe, source: "typesafe" };
+  const jev = usableSecret(input.jevApiKey);
+  if (jev) return { key: jev, source: "jev" };
+  return { key: null, source: null };
+}
+
 export const JEV_MODEL = "jev-1.13.0";
 export const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 export const JEV_CONFIDENCE_MIN = 0.45;

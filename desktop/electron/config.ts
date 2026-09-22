@@ -53,9 +53,17 @@ function readValue(...keys: string[]): string | null {
   return null;
 }
 
-/** Dev key for Jev. A key saved in Settings wins over these. */
-export function jevApiKeyFromEnv(): string | null {
-  return readValue("TYPESAFE_API_KEY", "JEV_API_KEY");
+/**
+ * Env candidates for Jev, after `desktop/.env` is loaded into `process.env`
+ * when a name is not already set. Resolution order lives in `resolveJevApiKey`:
+ * Settings secret, then TYPESAFE_API_KEY, then JEV_API_KEY.
+ */
+export function jevProcessEnv(): { typesafeApiKey: string | null; jevApiKey: string | null } {
+  loadDotEnv();
+  return {
+    typesafeApiKey: process.env.TYPESAFE_API_KEY ?? null,
+    jevApiKey: process.env.JEV_API_KEY ?? null,
+  };
 }
 
 export const googleConfig = {

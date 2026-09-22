@@ -3,9 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { jevProcessEnv } from "./config.js";
 import { createFileJevCache, createMemoryJevCache } from "./jevCache.js";
 import { createJevClassifier, type JevTransportResponse } from "./jevClient.js";
-import { JEV_MODEL, bodyHash, messageExcerpt } from "./jevCore.js";
+import { JEV_MODEL, bodyHash, messageExcerpt, resolveJevApiKey } from "./jevCore.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): JevTransportResponse {
   return {
@@ -150,6 +151,32 @@ test("no key is a no-op and does not call Jev", async () => {
   assert.equal(calls, 0);
   assert.equal(result.configured, false);
   assert.equal(result.insights.length, 0);
+});
+
+test("process env prefers TYPESAFE_API_KEY over JEV_API_KEY", () => {
+  const prevTypesafe = process.env.TYPESAFE_API_KEY;
+  const prevJev = process.env.JEV_API_KEY;
+  try {
+    delete process.env.TYPESAFE_API_KEY;
+    process.env.JEV_API_KEY = "from-jev";
+    const onlyJev = resolveJevApiKey({ settings: null, ...jevProcessEnv() });
+    assert.equal(onlyJev.source, "jev");
+    assert.equal(onlyJev.key, "from-jev");
+
+    process.env.TYPESAFE_API_KEY = "from-typesafe";
+    const both = resolveJevApiKey({ settings: null, ...jevProcessEnv() });
+    assert.equal(both.source, "typesafe");
+    assert.equal(both.key, "from-typesafe");
+
+    const saved = resolveJevApiKey({ settings: "saved-secret", ...jevProcessEnv() });
+    assert.equal(saved.source, "settings");
+    assert.equal(saved.key, "saved-secret");
+  } finally {
+    if (prevTypesafe === undefined) delete process.env.TYPESAFE_API_KEY;
+    else process.env.TYPESAFE_API_KEY = prevTypesafe;
+    if (prevJev === undefined) delete process.env.JEV_API_KEY;
+    else process.env.JEV_API_KEY = prevJev;
+  }
 });
 
 test("file cache invalidates when the body hash changes", () => {

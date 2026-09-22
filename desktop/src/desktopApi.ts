@@ -1,13 +1,11 @@
-import type { JevInsight } from "../electron/jevCore";
+import type { JevInsight, JevKeySource } from "../electron/jevCore";
 import type { Account, Conversation, GmailLabel, Message, Person } from "./types";
 
-export type { JevInsight };
-
-export type JevKeySource = "settings" | "env" | null;
+export type { JevInsight, JevKeySource };
 
 export type JevStatus = {
   configured: boolean;
-  source: JevKeySource;
+  source: JevKeySource | null;
 };
 
 export type JevClassifyMessage = {

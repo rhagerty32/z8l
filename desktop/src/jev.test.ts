@@ -11,8 +11,40 @@ import {
   orderThreadMessages,
   parseJevResponse,
   rankInsight,
+  resolveJevApiKey,
   type JevTone,
 } from "../electron/jevCore.ts";
+
+test("API key order is settings, then TYPESAFE_API_KEY, then JEV_API_KEY", () => {
+  const settings = resolveJevApiKey({
+    settings: "  saved-secret  ",
+    typesafeApiKey: "from-typesafe",
+    jevApiKey: "from-jev",
+  });
+  assert.equal(settings.source, "settings");
+  assert.equal(settings.key, "saved-secret");
+
+  const typesafe = resolveJevApiKey({
+    settings: "   ",
+    typesafeApiKey: "from-typesafe",
+    jevApiKey: "from-jev",
+  });
+  assert.equal(typesafe.source, "typesafe");
+  assert.equal(typesafe.key, "from-typesafe");
+
+  const jev = resolveJevApiKey({
+    settings: null,
+    typesafeApiKey: "",
+    jevApiKey: "from-jev",
+  });
+  assert.equal(jev.source, "jev");
+  assert.equal(jev.key, "from-jev");
+
+  assert.deepEqual(resolveJevApiKey({ settings: "REPLACE_ME", typesafeApiKey: "YOUR_CLIENT_ID", jevApiKey: "  " }), {
+    key: null,
+    source: null,
+  });
+});
 
 test("rank mixes normalized priority, needs_reply, and tone weight", () => {
   const tone: JevTone = "urgent";

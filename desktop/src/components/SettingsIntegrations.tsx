@@ -385,11 +385,21 @@ function JevCard() {
   };
 
   const source =
-    status?.source === "env"
-      ? "Using TYPESAFE_API_KEY or JEV_API_KEY from the environment."
-      : status?.source === "settings"
-        ? "Saved key is encrypted on this device. Environment is the fallback."
-        : "No key yet. Unread mail stays in chronological order, with no tone chips.";
+    status?.source === "settings"
+      ? "Using the key saved in the encrypted secret store. That wins over TYPESAFE_API_KEY and JEV_API_KEY."
+      : status?.source === "typesafe"
+        ? "Using process.env.TYPESAFE_API_KEY. A key saved here replaces it."
+        : status?.source === "jev"
+          ? "Using process.env.JEV_API_KEY. A saved key and TYPESAFE_API_KEY both win over it."
+          : "No key yet. Lookup order: saved secret, then TYPESAFE_API_KEY, then JEV_API_KEY. Unread mail stays chronological.";
+  const statusLabel =
+    status?.source === "settings"
+      ? "Saved"
+      : status?.source === "typesafe"
+        ? "TYPESAFE_API_KEY"
+        : status?.source === "jev"
+          ? "JEV_API_KEY"
+          : "No key";
 
   return (
     <PluginSection
@@ -398,7 +408,7 @@ function JevCard() {
       note="Tone and priority for unread messages in a thread. One System One call per message."
       trailing={
         <span className="jev-settings-trailing">
-          <StatusChip tone={status?.configured ? "connected" : "off"} label={status?.configured ? "Key set" : "No key"} />
+          <StatusChip tone={status?.configured ? "connected" : "off"} label={statusLabel} />
           <button
             className={prefs.jevEnabled ? "pref-switch is-on" : "pref-switch"}
             type="button"

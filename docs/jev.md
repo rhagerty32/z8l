@@ -12,11 +12,17 @@ The Prioritized / Chronological choice is stored in `z8l.threadUnreadOrder`. Tur
 
 ## Key handling
 
-The Electron **main** process owns the API key and every HTTP call. The renderer only sends message text and receives insights.
+The Electron **main** process owns the API key and every HTTP call. The renderer only sends message text and receives insights. The key is never hardcoded and never committed.
 
-- Settings → Plugins → Jev saves the key with `safeStorage` at `jev-token.bin` under the app data directory.
-- If nothing is saved, main falls back to `TYPESAFE_API_KEY` or `JEV_API_KEY` (including `desktop/.env`).
-- No key: classification is skipped, the thread stays chronological, and the header offers a Jev key hint. Mail still opens.
+Lookup order:
+
+1. In-app Settings secret store (Settings → Plugins → Jev). Saved with Electron `safeStorage` at `jev-token.bin` under the app data directory.
+2. `process.env.TYPESAFE_API_KEY`
+3. `process.env.JEV_API_KEY`
+
+`desktop/.env` is gitignored. On startup, names that are not already in the environment are loaded from that file, so a local `TYPESAFE_API_KEY=` line becomes `process.env.TYPESAFE_API_KEY`. It is not a fourth source. A saved Settings key still wins over both env vars, and `TYPESAFE_API_KEY` wins over `JEV_API_KEY`.
+
+No key: classification is skipped, the thread stays chronological, and the header offers a Jev key hint. Mail still opens.
 
 ## Request
 

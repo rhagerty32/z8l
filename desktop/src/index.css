@@ -4295,7 +4295,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .ghost-chip:focus-visible,
 .primary-chip:focus-visible,
 .waiting-dismiss:focus-visible,
-.reply-mode-trigger:focus-visible,
 .send-later-field input:focus-visible,
 .send-later-field select:focus-visible,
 .send-later-add:focus-visible,
@@ -8599,6 +8598,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-footer-hints .shortcut-keycap,
 .slash-menu .shortcut-keycap,
 .slash-menu-hints .shortcut-keycap,
+.reply-mode-popover .shortcut-keycap,
+.reply-mode-hints .shortcut-keycap,
 .recipient-typeahead .shortcut-keycap,
 .recipient-typeahead-hints .shortcut-keycap,
 .person-popover .shortcut-keycap,
@@ -10773,29 +10774,177 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   cursor: pointer;
 }
 
-.reply-mode-trigger:hover,
-.reply-mode-trigger[aria-expanded="true"] {
+.reply-mode-trigger:hover:not([aria-expanded="true"]):not(:focus) {
   background: var(--hover);
   color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.reply-mode-trigger:focus,
+.reply-mode-trigger:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  border-color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .reply-mode-trigger[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--accent-soft) 42%, var(--hover));
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
   border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
 }
 
-.reply-mode-menu {
+.reply-mode-popover {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 196px;
   padding: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   border-radius: 12px;
+  background: var(--bg-elev);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 14px 36px rgb(0 0 0 / 0.42);
+  color: var(--text);
+  visibility: hidden;
+  outline: none;
+}
+
+.reply-mode-popover.is-placed {
+  visibility: visible;
 }
 
 .reply-mode-kicker {
-  padding: 2px 8px 6px;
+  padding: 2px 2px 0;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.reply-mode-well {
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.reply-mode-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+}
+
+.reply-mode-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 520;
+  letter-spacing: -0.015em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reply-mode-option:last-child {
+  border-bottom: 0;
+}
+
+.reply-mode-option:hover:not(:focus):not(:focus-visible):not(.is-checked) {
+  background: var(--hover);
+}
+
+.reply-mode-option.is-checked:not(:focus):not(:focus-visible) {
+  background: color-mix(in srgb, var(--accent-soft) 28%, transparent);
+}
+
+.reply-mode-option:focus,
+.reply-mode-option:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+  color: var(--text);
+  z-index: 1;
+}
+
+.reply-mode-option-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+  flex: none;
+}
+
+.reply-mode-option:focus .reply-mode-option-icon,
+.reply-mode-option:focus-visible .reply-mode-option-icon,
+.reply-mode-option.is-checked .reply-mode-option-icon {
+  color: var(--text-2);
+}
+
+.reply-mode-option-label {
+  min-width: 0;
+  flex: 1;
+}
+
+.reply-mode-check {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  color: var(--accent);
+  flex: none;
+}
+
+.reply-mode-hints {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.reply-mode-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.reply-mode-hints .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .compose-body {

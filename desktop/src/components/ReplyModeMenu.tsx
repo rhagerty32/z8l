@@ -1,13 +1,35 @@
-import { ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { MenuItem, placeContextMenu } from "./ContextMenu";
+import type { ShortcutBinding } from "../shortcuts";
+import { placeContextMenu } from "./ContextMenu";
 import type { ReplyMode } from "./RecipientEditor";
+import { ShortcutKeys } from "./ShortcutHint";
 
 const OPTIONS: { value: ReplyMode; label: string; icon: typeof Reply }[] = [
   { value: "replyAll", label: "Reply all", icon: ReplyAll },
   { value: "reply", label: "Reply", icon: Reply },
 ];
+
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+
+const GAP = 6;
+
+function placeReplyModeMenu(trigger: DOMRect, width: number, height: number) {
+  const belowTop = trigger.bottom + GAP;
+  const aboveTop = trigger.top - GAP - height;
+  const roomBelow = window.innerHeight - 8 - belowTop;
+  const top = roomBelow >= height ? belowTop : aboveTop;
+  return placeContextMenu(trigger.right - width, top, width, height);
+}
+
+function menuItems(root: ParentNode | null): HTMLButtonElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLButtonElement>("[data-reply-mode-item]"));
+}
 
 export function ReplyModeMenu({
   value,
@@ -20,20 +42,28 @@ export function ReplyModeMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const current = value === "reply" ? "Reply" : "Reply all";
+
+  const close = (restore: boolean) => {
+    restoreFocus.current = restore;
+    setOpen(false);
+  };
+
+  const select = (mode: ReplyMode) => {
+    onChangeRef.current(mode);
+    close(true);
+  };
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
     const menu = menuRef.current;
     if (!trigger || !menu) return;
     const rect = trigger.getBoundingClientRect();
-    const next = placeContextMenu(
-      rect.right - menu.offsetWidth,
-      rect.bottom + 4,
-      menu.offsetWidth,
-      menu.offsetHeight,
-    );
+    const next = placeReplyModeMenu(rect, menu.offsetWidth, menu.offsetHeight);
     setPos((prev) =>
       prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true },
     );
@@ -55,27 +85,125 @@ export function ReplyModeMenu({
     };
   }, [open, value]);
 
+  useLayoutEffect(() => {
+    if (!open || !pos.placed) return;
+    const menu = menuRef.current;
+    if (!menu) return;
+    const currentItem =
+      menu.querySelector<HTMLElement>('[data-reply-mode-item][aria-checked="true"]') ??
+      menu.querySelector<HTMLElement>("[data-reply-mode-item]");
+    if (!currentItem) return;
+    if (menu.contains(document.activeElement)) return;
+    currentItem.focus({ preventScroll: true });
+    // Opening click can restore focus to the trigger after this frame.
+    const id = window.requestAnimationFrame(() => {
+      if (!menu.contains(document.activeElement)) currentItem.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [open, pos.placed]);
+
+  useLayoutEffect(() => {
+    if (open || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    trigger.focus();
+    const id = window.requestAnimationFrame(() => {
+      if (document.activeElement !== trigger) trigger.focus();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
+      close(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      const menu = menuRef.current;
+      const trigger = triggerRef.current;
+      const target = event.target;
+      const inMenu = Boolean(menu && target instanceof Node && menu.contains(target));
+      const onTrigger = target === trigger;
+      if (!inMenu && !onTrigger && event.key !== "Escape") return;
+
+      const list = menuItems(menu);
+      const active = target instanceof HTMLButtonElement ? list.indexOf(target) : -1;
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        return;
+      }
+
+      if (!inMenu && !onTrigger) return;
+
+      if (event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!list.length) return;
+        const delta = event.shiftKey ? -1 : 1;
+        const next =
+          active < 0
+            ? event.shiftKey
+              ? list.length - 1
+              : 0
+            : (active + delta + list.length) % list.length;
+        list[next]?.focus({ preventScroll: true });
+        return;
+      }
+
+      if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!list.length) return;
+        const last = list.length - 1;
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? last
+              : event.key === "ArrowDown"
+                ? active < 0
+                  ? 0
+                  : (active + 1) % list.length
+                : active < 0
+                  ? last
+                  : (active - 1 + list.length) % list.length;
+        list[next]?.focus({ preventScroll: true });
+        return;
+      }
+
+      if ((event.key === "Enter" || event.key === " ") && inMenu) {
+        event.preventDefault();
+        event.stopPropagation();
+        const item = active >= 0 ? list[active] : list.find((el) => el.getAttribute("aria-checked") === "true");
+        const mode = item?.getAttribute("data-reply-mode-value");
+        if (mode === "reply" || mode === "replyAll") select(mode);
+      }
     };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
   }, [open]);
+
+  const onTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (open) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(true);
+  };
 
   return (
     <div className="reply-mode" ref={rootRef}>
@@ -86,6 +214,7 @@ export function ReplyModeMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Choose Reply or Reply All"
+        onKeyDown={onTriggerKeyDown}
         onClick={() => setOpen((on) => !on)}
       >
         {current}
@@ -95,29 +224,67 @@ export function ReplyModeMenu({
         ? createPortal(
             <div
               ref={menuRef}
-              className="menu menu-compact reply-mode-menu"
+              className={pos.placed ? "reply-mode-popover is-placed" : "reply-mode-popover"}
               data-z8l-menu=""
               role="menu"
               aria-label="Choose Reply or Reply All"
-              style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
+              style={{ left: pos.left, top: pos.top }}
+              onPointerOver={(event) => {
+                const item =
+                  event.target instanceof Element
+                    ? event.target.closest<HTMLElement>("[data-reply-mode-item]")
+                    : null;
+                if (!item || item === document.activeElement) return;
+                item.focus({ preventScroll: true });
+              }}
             >
               <div className="reply-mode-kicker">Addressing</div>
-              {OPTIONS.map((option) => {
-                const Icon = option.icon;
-                return (
-                  <MenuItem
-                    key={option.value}
-                    icon={<Icon size={14} strokeWidth={1.75} />}
-                    checked={value === option.value}
-                    onClick={() => {
-                      onChange(option.value);
-                      setOpen(false);
-                    }}
-                  >
-                    {option.label}
-                  </MenuItem>
-                );
-              })}
+              <div className="reply-mode-well">
+                <div className="reply-mode-list">
+                  {OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const selected = value === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        data-reply-mode-item=""
+                        data-reply-mode-value={option.value}
+                        tabIndex={-1}
+                        className={selected ? "reply-mode-option is-checked" : "reply-mode-option"}
+                        onClick={() => select(option.value)}
+                      >
+                        <span className="reply-mode-option-icon">
+                          <Icon size={14} strokeWidth={1.75} />
+                        </span>
+                        <span className="reply-mode-option-label">{option.label}</span>
+                        {selected ? (
+                          <span className="reply-mode-check">
+                            <Check size={13} strokeWidth={2.25} aria-hidden />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <p className="reply-mode-hints">
+                <span>
+                  <ShortcutKeys binding={UP_BINDING} />
+                  <ShortcutKeys binding={DOWN_BINDING} />
+                  move
+                </span>
+                <span>
+                  <ShortcutKeys binding={ENTER_BINDING} />
+                  select
+                </span>
+                <span>
+                  <ShortcutKeys binding={ESCAPE_BINDING} />
+                  close
+                </span>
+              </p>
             </div>,
             document.body,
           )

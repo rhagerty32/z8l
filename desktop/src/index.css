@@ -4300,8 +4300,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .send-later-add:focus-visible,
 .send-later-preset-remove:focus-visible,
 .send-later-wake:focus-visible,
-.command-palette-search:focus-within,
-.command-palette-row:focus-visible,
 .settings-save:focus-visible,
 .btn-primary:focus-visible,
 .btn-ghost:focus-visible,
@@ -13223,13 +13221,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent);
 }
 
 .command-palette-search:focus-within {
   outline: none;
-  box-shadow: var(--focus-ring);
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .command-palette-search input {
@@ -13259,6 +13261,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
   background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
   overscroll-behavior: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -13295,14 +13298,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-bottom: 0;
 }
 
-.command-palette-row:hover {
+.command-palette-row:hover:not(.is-active):not(:focus):not(:focus-visible) {
   background: var(--hover);
 }
 
 .command-palette-row.is-active,
+.command-palette-row:focus,
 .command-palette-row:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+  color: var(--text);
   z-index: 1;
 }
 
@@ -13318,8 +13324,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .command-palette-row.is-active .command-palette-icon,
+.command-palette-row:focus .command-palette-icon,
 .command-palette-row:focus-visible .command-palette-icon {
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg-elev) 62%, var(--hover));
   color: var(--text);
 }
 
@@ -13368,11 +13375,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   min-height: 88px;
   margin: 0;
-  padding: 18px 16px 16px;
+  padding: 16px 14px 14px;
   text-align: center;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .command-palette-empty-title {
@@ -13391,19 +13402,34 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .command-palette-footer {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
-  padding: 8px 10px 8px;
+  margin: 0;
+  padding: 8px 10px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
 }
 
-.command-palette-footer-lead {
-  margin-right: auto;
+.command-palette-return:focus,
+.command-palette-return:focus-visible,
+.icon-btn.command-palette-return:focus,
+.icon-btn.command-palette-return:focus-visible,
+.icon-btn.list-header-btn.command-palette-return:focus,
+.icon-btn.list-header-btn.command-palette-return:focus-visible,
+.conv-row.command-palette-return:focus,
+.conv-row.command-palette-return:focus-visible,
+.conv-row.is-selected.command-palette-return:focus,
+.conv-row.is-selected.command-palette-return:focus-visible,
+.pin-cell.command-palette-return:focus,
+.pin-cell.command-palette-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  border-color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .command-palette-footer-hints {

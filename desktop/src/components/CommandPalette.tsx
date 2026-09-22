@@ -4,7 +4,13 @@ import { RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { getBinding, type ShortcutId, useShortcutBindings } from "../shortcuts";
+import {
+  formatShortcutLabel,
+  getBinding,
+  type ShortcutBinding,
+  type ShortcutId,
+  useShortcutBindings,
+} from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { ShortcutKeys } from "./ShortcutHint";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
@@ -99,26 +105,103 @@ const FOLDER_SHORTCUT: Record<(typeof FOLDERS)[number]["id"], ShortcutId> = {
   trash: "navTrash",
 };
 
-export function CommandPalette({ state, onClose }: { state: AppState; onClose: () => void }) {
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const RETURN_CLASS = "command-palette-return";
+
+function isReturnable(el: HTMLElement): boolean {
+  if (!el.isConnected) return false;
+  if (el === document.body || el === document.documentElement) return false;
+  if (el.closest(".command-palette, .command-palette-root")) return false;
+  if (el.hasAttribute("disabled") || el.getAttribute("aria-hidden") === "true") return false;
+  const tag = el.tagName;
+  if (tag === "BUTTON" || tag === "A" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  return el.tabIndex >= 0;
+}
+
+export function rememberCommandPaletteOpener(active: Element | null = document.activeElement): HTMLElement | null {
+  document.querySelectorAll(`.${RETURN_CLASS}`).forEach((node) => node.classList.remove(RETURN_CLASS));
+  if (active instanceof HTMLElement && isReturnable(active)) return active;
+  return document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']");
+}
+
+export function restoreCommandPaletteFocus(target: HTMLElement | null) {
+  const el =
+    target && target.isConnected
+      ? target
+      : document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']");
+  if (!el) return;
+  const paint = () => {
+    if (!el.isConnected) return;
+    el.classList.add(RETURN_CLASS);
+    if (document.activeElement !== el) el.focus({ preventScroll: true });
+  };
+  paint();
+  const frame = window.requestAnimationFrame(() => {
+    const current = document.activeElement;
+    const lost =
+      !(current instanceof HTMLElement) ||
+      current === document.body ||
+      current === document.documentElement ||
+      !current.isConnected;
+    if (lost) paint();
+  });
+  const clear = () => {
+    window.cancelAnimationFrame(frame);
+    el.classList.remove(RETURN_CLASS);
+    el.removeEventListener("blur", clear);
+  };
+  el.addEventListener("blur", clear);
+}
+
+export function CommandPalette({
+  state,
+  onClose,
+  initialQuery = "",
+  initialActive = 0,
+}: {
+  state: AppState;
+  onClose: () => void;
+  initialQuery?: string;
+  initialActive?: number;
+}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [active, setActive] = useState(initialActive);
   const inputRef = useRef<HTMLInputElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
+  const seededQuery = useRef<string | null>(initialQuery);
   useShortcutBindings();
   const rows = useMemo(() => buildRows(state, query), [state, query]);
   const searching = Boolean(query.trim());
+  const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
 
   useEffect(() => {
     inputRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const palette = document.querySelector(".command-palette");
+      const target = event.target;
+      if (target instanceof Node && palette?.contains(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      inputRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   useEffect(() => {
+    if (seededQuery.current !== null && query === seededQuery.current) return;
+    seededQuery.current = null;
     setActive(0);
-  }, [query, rows.length]);
+  }, [query]);
 
   useLayoutEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [active, rows]);
+  }, [activeIndex, rows]);
 
   const run = (index: number) => {
     const row = rows[index];
@@ -128,8 +211,9 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
     else actions().openConversation(row.item.conversation.id);
   };
 
-  const activeRow = rows[active];
+  const activeRow = rows[activeIndex];
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
+  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} run, ${formatShortcutLabel(ESCAPE_BINDING)} close`;
 
   return createPortal(
     <div className="command-palette-root" role="presentation">
@@ -179,7 +263,7 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
           }
           if (e.key === "Enter") {
             e.preventDefault();
-            run(active);
+            run(activeIndex);
           }
         }}
       >
@@ -201,19 +285,19 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
                 aria-label="Search mail and commands"
               />
             </label>
-            <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
-              {rows.length === 0 ? (
-                <div className="command-palette-empty" role="status">
-                  <strong className="command-palette-empty-title">No matches</strong>
-                  <span className="command-palette-empty-detail">
-                    {searching
-                      ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
-                      : "No commands available right now."}
-                  </span>
-                </div>
-              ) : (
-                rows.map((row, index) => {
-                  const selected = index === active;
+            {rows.length === 0 ? (
+              <div className="command-palette-empty" id="command-palette-list" role="status">
+                <strong className="command-palette-empty-title">No matches</strong>
+                <span className="command-palette-empty-detail">
+                  {searching
+                    ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
+                    : "No commands available right now."}
+                </span>
+              </div>
+            ) : (
+              <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
+                {rows.map((row, index) => {
+                  const selected = index === activeIndex;
                   const group = groupOf(row);
                   const prev = index > 0 ? groupOf(rows[index - 1]) : null;
                   const section = group !== prev ? GROUP_LABEL[group] : null;
@@ -248,11 +332,28 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
                       </button>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            )}
           </div>
         </div>
+        <footer className="command-palette-footer">
+          <p className="command-palette-footer-hints" aria-label={footerLabel}>
+            <span>
+              <ShortcutKeys binding={UP_BINDING} />
+              <ShortcutKeys binding={DOWN_BINDING} />
+              move
+            </span>
+            <span>
+              <ShortcutKeys binding={ENTER_BINDING} />
+              run
+            </span>
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              close
+            </span>
+          </p>
+        </footer>
       </div>
     </div>,
     document.body,

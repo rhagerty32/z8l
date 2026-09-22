@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   applyDockBadge,
   setSidebarOpen,
@@ -6,7 +6,11 @@ import {
   toggleInspector,
   useAppPrefs,
 } from "./appPrefs";
-import { CommandPalette } from "./components/CommandPalette";
+import {
+  CommandPalette,
+  rememberCommandPaletteOpener,
+  restoreCommandPaletteFocus,
+} from "./components/CommandPalette";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
@@ -18,6 +22,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
+import { palettePreview } from "./uiPreview";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 import {
@@ -31,9 +36,30 @@ import {
 export function App() {
   const state = useAppState();
   const prefs = useAppPrefs();
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteSeed = palettePreview();
+  const [paletteOpen, setPaletteOpen] = useState(paletteSeed.mode !== "off");
+  const paletteReturn = useRef<HTMLElement | null>(null);
+  const paletteWasOpen = useRef(false);
   const find = useWorkspaceFind(state);
   useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
+
+  const openPalette = () => {
+    paletteReturn.current = rememberCommandPaletteOpener();
+    setPaletteOpen(true);
+  };
+
+  useLayoutEffect(() => {
+    if (paletteOpen) {
+      if (!paletteReturn.current) paletteReturn.current = rememberCommandPaletteOpener();
+      paletteWasOpen.current = true;
+      return;
+    }
+    if (!paletteWasOpen.current) return;
+    paletteWasOpen.current = false;
+    const opener = paletteReturn.current;
+    paletteReturn.current = null;
+    restoreCommandPaletteFocus(opener);
+  }, [paletteOpen]);
 
   useEffect(() => {
     void refreshSlackStatus();
@@ -65,7 +91,10 @@ export function App() {
 
       if (eventMatchesShortcut(e, "focusSearch")) {
         e.preventDefault();
-        setPaletteOpen((open) => !open);
+        setPaletteOpen((open) => {
+          if (!open) paletteReturn.current = rememberCommandPaletteOpener();
+          return !open;
+        });
         return;
       }
 
@@ -303,14 +332,21 @@ export function App() {
         >
           <Sidebar state={state} />
           <SidebarInset className={mailMainClass}>
-            {listOpen ? <ConversationList state={state} onSearch={() => setPaletteOpen(true)} /> : null}
+            {listOpen ? <ConversationList state={state} onSearch={openPalette} /> : null}
             <ThreadWorkspace state={state} />
             <ThreadInspector state={state} conversation={conversation} open={inspectorOpen} />
           </SidebarInset>
         </SidebarProvider>
       </div>
       {state.settingsOpen ? <SettingsModal state={state} /> : null}
-      {paletteOpen ? <CommandPalette state={state} onClose={() => setPaletteOpen(false)} /> : null}
+      {paletteOpen ? (
+        <CommandPalette
+          state={state}
+          initialQuery={paletteSeed.query}
+          initialActive={paletteSeed.active}
+          onClose={() => setPaletteOpen(false)}
+        />
+      ) : null}
     </>
   );
 }

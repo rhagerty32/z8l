@@ -7,12 +7,14 @@ import {
   GROK_BOT_PROMPT_EXAMPLES,
   grokBotConfigured,
   grokBotReady,
+  previewGrokBot,
   resolveGrokBotAuth,
   useIntegrations,
 } from "../integrations";
 import type { ShortcutBinding } from "../shortcuts";
 import { actions } from "../store";
 import type { Conversation } from "../types";
+import { grokPreviewMode, isUiPreviewEnv } from "../uiPreview";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const PAD = 12;
@@ -20,6 +22,7 @@ const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const SEND_BINDING: ShortcutBinding = { key: "enter", meta: true };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const NEWLINE_BINDING: ShortcutBinding = { key: "enter", shift: true };
+const PREVIEW_THREAD_ID = "preview-thread";
 
 function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
   const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
@@ -41,11 +44,64 @@ function exampleChips(root: HTMLElement | null): HTMLButtonElement[] {
   );
 }
 
+function dialogFocusables(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(
+    root.querySelectorAll<HTMLElement>("button, textarea, input, select, a[href]"),
+  ).filter((el) => {
+    if (el.tabIndex < 0) return false;
+    if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+      if (el.disabled) return false;
+    }
+    return el.offsetParent !== null;
+  });
+}
+
+function cycleChipFocus(event: ReactKeyboardEvent, chips: HTMLButtonElement[]) {
+  if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return false;
+  if (!chips.length) return false;
+  const active = event.target instanceof HTMLButtonElement ? chips.indexOf(event.target) : -1;
+  if (active < 0 && event.target !== event.currentTarget) return false;
+  event.preventDefault();
+  const last = chips.length - 1;
+  const next =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? last
+        : event.key === "ArrowRight" || event.key === "ArrowDown"
+          ? active < 0
+            ? 0
+            : (active + 1) % chips.length
+          : active < 0
+            ? last
+            : (active - 1 + chips.length) % chips.length;
+  chips[next]?.focus();
+  return true;
+}
+
 export function GrokBotHeaderButton({ conversation }: { conversation: Conversation }) {
-  const { grokBot } = useIntegrations();
+  const { grokBot: stored } = useIntegrations();
+  const grokBot = previewGrokBot(stored);
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  if (!grokBot.enabled) return null;
+  const wasOpen = useRef(false);
+  const preview = isUiPreviewEnv();
+  const previewMode = preview ? grokPreviewMode() : "on";
+
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    triggerRef.current?.focus();
+  }, [open]);
+
+  // Preview ?grok=off keeps the trigger so the disconnected warn is reachable.
+  if (!grokBot.enabled && !(preview && previewMode === "off")) return null;
+
   return (
     <>
       <button
@@ -76,7 +132,10 @@ function GrokBotSendModal({
   triggerRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 }) {
-  const { grokBot } = useIntegrations();
+  const { grokBot: stored } = useIntegrations();
+  const grokBot = previewGrokBot(stored);
+  const preview = isUiPreviewEnv();
+  const previewMode = preview ? grokPreviewMode() : "on";
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -88,7 +147,11 @@ function GrokBotSendModal({
   const sending = useRef(false);
   const ready = grokBotReady(grokBot);
   const configured = grokBotConfigured(grokBot);
-  const threadId = conversation.gmailThreadID?.trim() ?? "";
+  const realThreadId = conversation.gmailThreadID?.trim() ?? "";
+  // Preview seeds a thread id so home is clean; warn/error/off keep the empty path.
+  const threadId =
+    realThreadId ||
+    (preview && (previewMode === "on" || previewMode === "error") ? PREVIEW_THREAD_ID : "");
 
   useLayoutEffect(() => {
     const update = () => {
@@ -134,6 +197,12 @@ function GrokBotSendModal({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
+  useEffect(() => {
+    if (!preview || previewMode !== "error") return;
+    setFailed(true);
+    setNote("Webhook returned 401 — check the Key in Plugins matches this webhook.");
+  }, [preview, previewMode]);
+
   const send = async (raw: string) => {
     if (sending.current) return;
     const next = raw.trim() || GROK_BOT_DEFAULT_PROMPT;
@@ -145,6 +214,27 @@ function GrokBotSendModal({
     if (!threadId) {
       setFailed(true);
       setNote("This thread has no Gmail id yet. Use a synced Gmail conversation.");
+      return;
+    }
+    if (preview) {
+      sending.current = true;
+      setBusy(true);
+      setNote(null);
+      setFailed(false);
+      try {
+        await new Promise((resolve) => window.setTimeout(resolve, 450));
+        if (previewMode === "error") {
+          setFailed(true);
+          setNote("Webhook returned 401 — check the Key in Plugins matches this webhook.");
+          return;
+        }
+        setFailed(false);
+        setNote("Sent to Grok Bot.");
+        window.setTimeout(onClose, 700);
+      } finally {
+        sending.current = false;
+        setBusy(false);
+      }
       return;
     }
     const api = desktopAPI();
@@ -198,6 +288,26 @@ function GrokBotSendModal({
 
   const onModalKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.key === "Tab") {
+      const items = dialogFocusables(modalRef.current);
+      if (!items.length) return;
+      event.preventDefault();
+      const current = document.activeElement instanceof HTMLElement ? items.indexOf(document.activeElement) : -1;
+      const next = event.shiftKey
+        ? current <= 0
+          ? items.length - 1
+          : current - 1
+        : current < 0 || current === items.length - 1
+          ? 0
+          : current + 1;
+      items[next]?.focus();
+      return;
+    }
+    if (event.key === "Enter" && event.metaKey) {
+      event.preventDefault();
+      void send(prompt);
+    }
   };
 
   const onPromptKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -206,30 +316,26 @@ function GrokBotSendModal({
     if (event.key === "Enter") {
       event.preventDefault();
       void send(prompt);
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const chips = exampleChips(examplesRef.current);
+      chips[0]?.focus();
     }
   };
 
   const onExamplesKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    const chips = exampleChips(examplesRef.current);
-    if (!chips.length) return;
-    const active = event.target instanceof HTMLButtonElement ? chips.indexOf(event.target) : -1;
-    if (active < 0 && event.target !== event.currentTarget) return;
-    event.preventDefault();
-    const last = chips.length - 1;
-    const next =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? last
-          : event.key === "ArrowRight" || event.key === "ArrowDown"
-            ? active < 0
-              ? 0
-              : (active + 1) % chips.length
-            : active < 0
-              ? last
-              : (active - 1 + chips.length) % chips.length;
-    chips[next]?.focus();
+    if (event.key === "ArrowUp") {
+      const chips = exampleChips(examplesRef.current);
+      const active = event.target instanceof HTMLButtonElement ? chips.indexOf(event.target) : -1;
+      if (active <= 0) {
+        event.preventDefault();
+        field.current?.focus();
+        return;
+      }
+    }
+    cycleChipFocus(event, exampleChips(examplesRef.current));
   };
 
   const warnCopy = !ready
@@ -240,9 +346,17 @@ function GrokBotSendModal({
       ? "This thread has no Gmail id yet. Sync Gmail, then try again."
       : null;
 
+  const warnTitle = !ready
+    ? configured
+      ? "Turned off"
+      : "Not configured"
+    : !threadId
+      ? "No Gmail id"
+      : null;
+
   return createPortal(
     <div className="grok-bot-root">
-      <button className="grok-bot-backdrop" type="button" aria-label="Close" onClick={onClose} />
+      <button className="grok-bot-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={onClose} />
       <div
         ref={modalRef}
         className={pos.placed ? "grok-bot-modal is-placed" : "grok-bot-modal"}
@@ -262,6 +376,7 @@ function GrokBotSendModal({
         </header>
         {warnCopy ? (
           <div className="grok-bot-callout is-warn" role="status">
+            <strong>{warnTitle}</strong>
             <span>{warnCopy}</span>
             {!ready ? (
               <button className="text-btn" type="button" onClick={openSettings}>
@@ -322,8 +437,9 @@ function GrokBotSendModal({
           </div>
         </div>
         {note ? (
-          <div className={failed ? "grok-bot-callout is-error" : "grok-bot-callout is-ok"} role="status">
-            {note}
+          <div className={failed ? "grok-bot-callout is-error" : "grok-bot-callout is-ok"} role={failed ? "alert" : "status"}>
+            <strong>{failed ? "Could not send" : "Sent"}</strong>
+            <span>{note}</span>
           </div>
         ) : null}
         <footer className="grok-bot-actions">

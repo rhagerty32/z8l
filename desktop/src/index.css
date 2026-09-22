@@ -4301,10 +4301,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .send-later-add:focus-visible,
 .send-later-preset-remove:focus-visible,
 .send-later-wake:focus-visible,
-.grok-bot-chip:focus-visible,
-.grok-bot-field textarea:focus-visible,
-.grok-bot-actions .ghost-chip:focus-visible,
-.grok-bot-actions .primary-chip:focus-visible,
 .command-palette-search:focus-within,
 .command-palette-row:focus-visible,
 .settings-save:focus-visible,
@@ -13259,6 +13255,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: block;
 }
 
+.icon-btn.grok-bot-header-btn:focus,
+.icon-btn.grok-bot-header-btn:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .grok-bot-root {
   position: fixed;
   inset: 0;
@@ -13382,21 +13386,26 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: -0.01em;
   text-transform: none;
   color: var(--text-1);
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
   padding: 6px 8px;
   font-size: var(--type-caption);
   outline: none;
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent);
 }
 
 .grok-bot-field textarea:hover {
   border-color: color-mix(in srgb, var(--border) 60%, var(--text) 10%);
 }
 
+.grok-bot-field textarea:focus,
 .grok-bot-field textarea:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .grok-bot-hint {
@@ -13445,15 +13454,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: 0.01em;
 }
 
-.grok-bot-chip:hover:not(:disabled) {
+.grok-bot-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
+.grok-bot-chip:focus,
 .grok-bot-chip:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  color: var(--text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .grok-bot-chip:disabled {
@@ -13463,27 +13474,77 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .grok-bot-callout {
   margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 8px;
-  padding: 7px 8px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.grok-bot-callout strong {
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.grok-bot-callout span {
   font-size: var(--type-caption);
   line-height: 1.4;
   color: var(--text-2);
 }
 
+.grok-bot-callout .text-btn {
+  margin-top: 4px;
+  padding: 0;
+  height: auto;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  color: color-mix(in srgb, var(--text) 78%, var(--text-3));
+}
+
+.grok-bot-callout .text-btn:focus,
+.grok-bot-callout .text-btn:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.grok-bot-callout.is-warn {
+  border-color: color-mix(in srgb, #c9a227 24%, var(--border));
+}
+
+.grok-bot-callout.is-warn strong {
+  color: color-mix(in srgb, #c9a227 64%, var(--text-2));
+}
+
 .grok-bot-callout.is-error {
-  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
-  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
-  color: color-mix(in srgb, var(--danger) 62%, var(--text));
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--border));
+}
+
+.grok-bot-callout.is-error strong {
+  color: color-mix(in srgb, var(--danger) 74%, var(--text));
+}
+
+.grok-bot-callout.is-error span {
+  color: color-mix(in srgb, var(--danger) 46%, var(--text));
 }
 
 .grok-bot-callout.is-ok {
   border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+}
+
+.grok-bot-callout.is-ok strong {
   color: color-mix(in srgb, var(--accent) 72%, var(--text));
 }
 
@@ -13508,17 +13569,60 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .grok-bot-actions .ghost-chip {
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
 }
 
-.grok-bot-actions .ghost-chip:hover {
+.grok-bot-actions .ghost-chip:hover:not(:focus):not(:focus-visible) {
   background: var(--hover);
+  color: var(--text);
 }
 
 .grok-bot-actions .primary-chip {
   min-width: 88px;
+  height: 28px;
+  padding: 0 11px;
   gap: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 82%, #111);
+  color: #fff;
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+
+.grok-bot-actions .primary-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
+  background: color-mix(in srgb, var(--accent) 88%, #111);
+}
+
+.grok-bot-actions .ghost-chip:focus,
+.grok-bot-actions .ghost-chip:focus-visible,
+.grok-bot-actions .primary-chip:focus,
+.grok-bot-actions .primary-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.grok-bot-actions .ghost-chip:focus,
+.grok-bot-actions .ghost-chip:focus-visible {
+  color: var(--text);
+}
+
+.grok-bot-actions .primary-chip:focus,
+.grok-bot-actions .primary-chip:focus-visible {
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .grok-bot-actions .primary-chip:not(:disabled) .shortcut-keycap {

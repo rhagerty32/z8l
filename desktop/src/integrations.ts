@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isUiPreviewEnv } from "./uiPreview";
+import { grokPreviewMode, isUiPreviewEnv } from "./uiPreview";
 
 const STORAGE_KEY = "z8l.integrations";
 
@@ -151,6 +151,20 @@ function load(): Integrations {
     return { grokBot: { ...PREVIEW_GROK } };
   }
   return stored;
+}
+
+/** UI-preview ?grok= overrides — call at render time, do not persist. */
+export function previewGrokBot(config: GrokBotConfig = integrations.grokBot): GrokBotConfig {
+  if (!isUiPreviewEnv()) return config;
+  const mode = grokPreviewMode();
+  if (mode === "unconfigured") {
+    return { enabled: true, postUrl: "", header: "", key: "" };
+  }
+  if (mode === "off") {
+    return { ...PREVIEW_GROK, enabled: false };
+  }
+  if (isBlankGrok(config)) return { ...PREVIEW_GROK };
+  return config;
 }
 
 function persist(next: Integrations) {

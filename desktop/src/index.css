@@ -13340,6 +13340,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: block;
 }
 
+.icon-btn.slack-header-btn:focus,
+.icon-btn.slack-header-btn:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .slack-send-root {
   position: fixed;
   inset: 0;

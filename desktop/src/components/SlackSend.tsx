@@ -111,10 +111,21 @@ export function SlackHeaderButton({
   const slack = useSlack();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
 
   useEffect(() => {
     void refreshSlackStatus();
   }, []);
+
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    triggerRef.current?.focus();
+  }, [open]);
 
   if (!slack.configured) return null;
 

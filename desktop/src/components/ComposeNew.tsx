@@ -1,10 +1,53 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { editorPlainText } from "../editorSettings";
 import { getBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
 import { ShortcutKeys } from "./ShortcutHint";
+
+/** Menus and prompts that already consume Escape. Compose stays open until they close. */
+const NESTED_OVERLAY =
+  ".recipient-typeahead, .composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .slash-menu, .send-later-menu, .reply-mode-popover, .composer-prompt, .person-popover";
+
+export function composeNestedOverlayOpen(): boolean {
+  return Boolean(document.querySelector(NESTED_OVERLAY));
+}
+
+function focusAfterComposeCancel() {
+  const restore = () => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active.isConnected
+    ) {
+      return;
+    }
+    const next =
+      document.querySelector<HTMLElement>(".empty-thread .empty-connect") ??
+      document.querySelector<HTMLElement>(".list-header-actions [aria-label='New message']") ??
+      document.querySelector<HTMLElement>(".conv-row");
+    next?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+  };
+  requestAnimationFrame(() => {
+    restore();
+    requestAnimationFrame(restore);
+  });
+}
+
+export function cancelComposeKeepingFocus() {
+  actions().cancelCompose();
+  focusAfterComposeCancel();
+}
+
+function onCancelKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+  if (event.nativeEvent.isComposing || event.key === "Process") return;
+  if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  cancelComposeKeepingFocus();
+}
 
 export function ComposeNew({ state }: { state: AppState }) {
   const [expanded, setExpanded] = useState(true);
@@ -36,7 +79,12 @@ export function ComposeNew({ state }: { state: AppState }) {
             <span>Local preview · stays on this device</span>
           </div>
         </div>
-        <button className="ghost-chip compose-cancel" type="button" onClick={() => actions().cancelCompose()}>
+        <button
+          className="ghost-chip compose-cancel"
+          type="button"
+          onClick={() => cancelComposeKeepingFocus()}
+          onKeyDown={onCancelKeyDown}
+        >
           Cancel
           <ShortcutKeys binding={getBinding("cancel")} />
         </button>

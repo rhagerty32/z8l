@@ -7,6 +7,7 @@ import {
   useAppPrefs,
 } from "./appPrefs";
 import { CommandPalette } from "./components/CommandPalette";
+import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { ShellChrome } from "./components/ShellChrome";
@@ -113,8 +114,9 @@ export function App() {
           return;
         }
         if (state.composing) {
+          if (composeNestedOverlayOpen()) return;
           e.preventDefault();
-          actions().cancelCompose();
+          cancelComposeKeepingFocus();
           return;
         }
         if (typing) target?.blur();

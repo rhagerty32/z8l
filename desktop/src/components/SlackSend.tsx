@@ -54,6 +54,23 @@ function optionChips(root: HTMLElement | null): HTMLButtonElement[] {
   );
 }
 
+function dialogFocusables(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(
+    root.querySelectorAll<HTMLElement>("button, textarea, input, select, a[href]"),
+  ).filter((el) => {
+    if (el.tabIndex < 0) return false;
+    if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+      if (el.disabled) return false;
+    }
+    return el.offsetParent !== null;
+  });
+}
+
+function searchInput(root: HTMLElement | null): HTMLInputElement | null {
+  return root?.querySelector<HTMLInputElement>(".slack-send-search input") ?? null;
+}
+
 function cycleFocus(
   event: ReactKeyboardEvent,
   items: HTMLButtonElement[],
@@ -254,6 +271,12 @@ function SlackSendPopover({
     return () => window.clearTimeout(timer);
   }, [preview, query]);
 
+  useEffect(() => {
+    if (!selectedId) return;
+    const row = channelsRef.current?.querySelector<HTMLElement>(`[data-slack-channel="${CSS.escape(selectedId)}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, conversations]);
+
   const threadAttachments = useMemo(() => {
     const files: { file: Message["attachments"][number]; message: Message }[] = [];
     const seen = new Set<string>();
@@ -341,9 +364,40 @@ function SlackSendPopover({
     void send(selectedChannel);
   };
 
+  const focusSearch = () => {
+    searchInput(popoverRef.current)?.focus();
+  };
+
+  const moveSelection = (delta: number) => {
+    if (!conversations.length) return;
+    const current = conversations.findIndex((row) => row.id === selectedId);
+    const next =
+      current < 0
+        ? delta > 0
+          ? 0
+          : conversations.length - 1
+        : (current + delta + conversations.length) % conversations.length;
+    setSelectedId(conversations[next]?.id ?? null);
+  };
+
   const onModalKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.key === "Tab") {
+      const items = dialogFocusables(popoverRef.current);
+      if (!items.length) return;
+      event.preventDefault();
+      const current = document.activeElement instanceof HTMLElement ? items.indexOf(document.activeElement) : -1;
+      const next = event.shiftKey
+        ? current <= 0
+          ? items.length - 1
+          : current - 1
+        : current < 0 || current === items.length - 1
+          ? 0
+          : current + 1;
+      items[next]?.focus();
+      return;
+    }
     if (event.key === "Enter" && event.metaKey) {
       event.preventDefault();
       sendSelected();
@@ -366,7 +420,7 @@ function SlackSendPopover({
         chips[0]?.focus();
         return;
       }
-      channelButtons(channelsRef.current)[0]?.focus();
+      focusSearch();
     }
   };
 
@@ -376,11 +430,7 @@ function SlackSendPopover({
       const active = event.target instanceof HTMLButtonElement ? chips.indexOf(event.target) : -1;
       if (active === chips.length - 1 || active < 0) {
         event.preventDefault();
-        const rows = channelButtons(channelsRef.current);
-        if (rows.length) {
-          rows[0]?.focus();
-          setSelectedId(conversations[0]?.id ?? null);
-        }
+        focusSearch();
         return;
       }
     }
@@ -405,14 +455,18 @@ function SlackSendPopover({
       return;
     }
     if (event.key === "ArrowDown") {
-      const rows = channelButtons(channelsRef.current);
-      if (!rows.length) return;
+      if (!conversations.length) return;
       event.preventDefault();
-      rows[0]?.focus();
-      setSelectedId(conversations[0]?.id ?? null);
+      moveSelection(1);
+      return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
+      const current = conversations.findIndex((row) => row.id === selectedId);
+      if (current > 0) {
+        setSelectedId(conversations[current - 1]?.id ?? null);
+        return;
+      }
       const chips = optionChips(optionsRef.current);
       if (chips.length) chips[chips.length - 1]?.focus();
       else fieldRef.current?.focus();
@@ -445,7 +499,6 @@ function SlackSendPopover({
     });
   };
 
-  const emptyCopy = query.trim() ? "No matching channels or DMs." : "No recent Slack conversations.";
   const attachmentNote =
     threadAttachments.length === 0
       ? "None in this thread"
@@ -453,7 +506,7 @@ function SlackSendPopover({
 
   return createPortal(
     <div className="slack-send-root">
-      <button className="slack-send-backdrop" type="button" aria-label="Close" onClick={onClose} />
+      <button className="slack-send-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={onClose} />
       <div
         ref={popoverRef}
         className={pos.placed ? "slack-send-popover is-placed" : "slack-send-popover"}
@@ -474,7 +527,8 @@ function SlackSendPopover({
 
         {threadAttachments.length === 0 ? (
           <div className="slack-send-callout is-warn" role="status">
-            No files in this thread to attach.
+            <strong>Attachments</strong>
+            <span>No files in this thread to attach.</span>
           </div>
         ) : null}
 
@@ -534,6 +588,11 @@ function SlackSendPopover({
               value={query}
               disabled={busy}
               placeholder="Search channels and DMs"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={conversations.length > 0}
+              aria-controls="slack-send-list"
+              aria-activedescendant={selectedId ? `slack-channel-${selectedId}` : undefined}
               aria-label="Search channels and DMs"
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKeyDown}
@@ -541,29 +600,44 @@ function SlackSendPopover({
           </label>
           <div
             ref={channelsRef}
+            id="slack-send-list"
             className="slack-send-list"
             role="listbox"
             aria-label="Slack conversations"
+            aria-busy={loading || undefined}
             onKeyDown={onChannelsKeyDown}
           >
             {loading && conversations.length === 0 ? (
-              <div className="slack-send-empty is-loading">Loading conversations…</div>
+              <div className="slack-send-empty is-loading" role="status">
+                <strong>Loading conversations</strong>
+                <span>Checking recent channels and direct messages.</span>
+              </div>
             ) : conversations.length === 0 ? (
               <div className="slack-send-empty" role="status">
-                {emptyCopy}
+                <strong>{query.trim() ? "No matches" : "No conversations"}</strong>
+                <span>
+                  {query.trim()
+                    ? `Nothing for “${query.trim()}”. Try a channel or a person.`
+                    : "Recent channels and direct messages will show up here."}
+                </span>
               </div>
             ) : (
               conversations.map((channel) => (
                 <button
                   key={channel.id}
+                  id={`slack-channel-${channel.id}`}
                   className={
                     selectedChannel?.id === channel.id ? "slack-send-row is-selected" : "slack-send-row"
                   }
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={selectedChannel?.id === channel.id}
-                  data-slack-channel=""
+                  data-slack-channel={channel.id}
                   disabled={busy}
+                  onMouseEnter={() => {
+                    if (!busy) setSelectedId(channel.id);
+                  }}
                   onClick={() => {
                     setSelectedId(channel.id);
                     void send(channel);
@@ -596,12 +670,14 @@ function SlackSendPopover({
 
         {error ? (
           <div className="slack-send-callout is-error" role="alert">
-            {error}
+            <strong>Could not send</strong>
+            <span>{error}</span>
           </div>
         ) : null}
         {success ? (
           <div className="slack-send-callout is-ok" role="status">
-            {success}
+            <strong>Sent</strong>
+            <span>{success}</span>
           </div>
         ) : null}
 
@@ -695,7 +771,11 @@ export function SlackCard() {
             </button>
           </div>
         ) : (
-          <div className="plugin-actions">
+          <div className="plugin-identity">
+            <div>
+              <strong>Not connected</strong>
+              <span>Connect Slack to send a thread from the header.</span>
+            </div>
             <button
               className="primary-chip"
               type="button"

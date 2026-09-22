@@ -53,6 +53,11 @@ function readValue(...keys: string[]): string | null {
   return null;
 }
 
+/** Dev key for Jev. A key saved in Settings wins over these. */
+export function jevApiKeyFromEnv(): string | null {
+  return readValue("TYPESAFE_API_KEY", "JEV_API_KEY");
+}
+
 export const googleConfig = {
   desktopRoot,
   scopes: GMAIL_SCOPES,

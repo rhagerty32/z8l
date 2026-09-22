@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { desktopAPI } from "../desktopApi";
 import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
@@ -8,7 +8,8 @@ import { conversationTitle, dateSeparator, messageTime, personForEmail, schedule
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
-import { useAppPrefs } from "../appPrefs";
+import { patchAppPrefs, useAppPrefs } from "../appPrefs";
+import { useThreadJev, type JevChip } from "../useThreadJev";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
@@ -106,6 +107,15 @@ export function Thread({
     .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
   const messages = state.messages[conversation.id] ?? [];
+  const jev = useThreadJev({
+    conversation,
+    messages,
+    selfEmail: state.account?.email ?? null,
+    subject: conversation.subject,
+    enabled: prefs.jevEnabled,
+    mode: prefs.threadUnreadOrder,
+    settingsOpen: state.settingsOpen,
+  });
   const draft = state.draftByThread[conversation.id] ?? "";
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -140,7 +150,7 @@ export function Thread({
     () => namesFromPeople(state.people, selfEmails),
     [state.people, state.account?.email],
   );
-  const items = useMemo(() => timelineItems(messages, names), [messages, names]);
+  const items = useMemo(() => timelineItems(jev.messages, names), [jev.messages, names]);
   const presented = useMemo(
     () => presentTimeline(items, digestMinCount(prefs.threadRunStyle, prefs.threadAutoDigest)),
     [items, prefs.threadRunStyle, prefs.threadAutoDigest],
@@ -389,6 +399,7 @@ export function Thread({
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
 
   return (
+    <ThreadJevContext.Provider value={jev.chipFor}>
     <section
       className={[
         active ? "thread-pane" : "thread-pane is-inactive",
@@ -455,6 +466,13 @@ export function Thread({
           </div>
         </div>
         <div className="thread-actions">
+          <ThreadJevOrder
+            count={jev.unreadCount}
+            mode={prefs.threadUnreadOrder}
+            enabled={prefs.jevEnabled}
+            configured={jev.configured}
+            reordered={jev.reordered}
+          />
           {waiting ? (
             <WaitingDismissControl
               status={waiting}
@@ -667,6 +685,67 @@ export function Thread({
         />
       ) : null}
     </section>
+    </ThreadJevContext.Provider>
+  );
+}
+
+const ThreadJevContext = createContext<(message: Message) => JevChip | null>(() => null);
+
+function useJevChip(message: Message) {
+  return useContext(ThreadJevContext)(message);
+}
+
+function ThreadJevOrder({
+  count,
+  mode,
+  enabled,
+  configured,
+  reordered,
+}: {
+  count: number;
+  mode: "prioritized" | "chronological";
+  enabled: boolean;
+  configured: boolean | null;
+  reordered: boolean;
+}) {
+  if (!enabled || count < 1) return null;
+  if (configured == null) return null;
+  if (!configured) {
+    return (
+      <button
+        type="button"
+        className="ghost-chip jev-key-hint"
+        title="Add a Jev key in Settings → Plugins"
+        onClick={() => actions().openSettings("integrations")}
+      >
+        Jev key
+      </button>
+    );
+  }
+  return (
+    <div className="thread-jev">
+      <div className="pref-segment jev-order" role="radiogroup" aria-label="Unread order">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === "prioritized"}
+          className={mode === "prioritized" ? "is-active" : undefined}
+          onClick={() => patchAppPrefs({ threadUnreadOrder: "prioritized" })}
+        >
+          Prioritized
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === "chronological"}
+          className={mode === "chronological" ? "is-active" : undefined}
+          onClick={() => patchAppPrefs({ threadUnreadOrder: "chronological" })}
+        >
+          Chronological
+        </button>
+      </div>
+      {reordered ? <span className="thread-jev-note">Priority order</span> : null}
+    </div>
   );
 }
 
@@ -1095,6 +1174,7 @@ function Bubble({
   const scheduled = Boolean(message.scheduledAt || message.isDraft);
   const showRail = runStyle === "spine" && (grouped || runRole === "first");
   const showAvatar = !grouped;
+  const jevChip = useJevChip(message);
 
   const openProfile = () => {
     const rect = profileAnchorRect(avatarRef.current);
@@ -1115,6 +1195,7 @@ function Bubble({
         "bubble-row",
         outgoing ? "is-out" : "is-in",
         scheduled ? "is-scheduled" : "",
+        jevChip?.high ? "is-priority-high" : "",
         grouped ? "is-grouped" : "",
         compact ? "is-compact" : "",
         `is-run-${runStyle}`,
@@ -1188,6 +1269,11 @@ function Bubble({
                   {bubbleSenderLabel(outgoing, who.name)}
                 </strong>
               )
+            ) : null}
+            {jevChip ? (
+              <span className="tone-chip" data-tone={jevChip.tone}>
+                {jevChip.label}
+              </span>
             ) : null}
             {showTime ? (
               scheduled ? (

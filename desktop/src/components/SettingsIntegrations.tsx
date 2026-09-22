@@ -17,6 +17,8 @@ import {
   setHubSpotBccAddress,
   useHubSpot,
 } from "../hubspotStore";
+import { patchAppPrefs, useAppPrefs } from "../appPrefs";
+import type { JevStatus } from "../desktopApi";
 import { grokBotConfigured, patchGrokBot, useIntegrations, type GrokBotConfig } from "../integrations";
 import { stepPersonItem } from "../personPopoverNav";
 import type { ShortcutBinding } from "../shortcuts";
@@ -133,10 +135,11 @@ export function SettingsIntegrations() {
       <header className="settings-header">
         <div>
           <h2>Plugins</h2>
-          <p>Grok Bot, Tailscale teammates, HubSpot, and Slack.</p>
+          <p>Jev, Grok Bot, Tailscale teammates, HubSpot, and Slack.</p>
         </div>
       </header>
       <div className="settings-body settings-integrations-body">
+        <JevCard />
         <PluginSection
           icon={tailscaleIcon}
           kicker="Tailscale"
@@ -324,6 +327,153 @@ export function SettingsIntegrations() {
         </span>
       </footer>
     </div>
+  );
+}
+
+const jevMark = `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28"><rect width="28" height="28" rx="7" fill="#2a2420"/><path d="M9 8.5h7.2a3.4 3.4 0 0 1 0 6.8H13.2L18 20h-2.5l-4.4-4.4H11V20H9V8.5Z" fill="#e6d7c8"/></svg>`,
+)}`;
+
+function JevCard() {
+  const prefs = useAppPrefs();
+  const [key, setKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [status, setStatus] = useState<JevStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    const api = desktopAPI();
+    if (!api?.jevStatus) {
+      setStatus({ configured: false, source: null });
+      return;
+    }
+    let cancelled = false;
+    void api
+      .jevStatus()
+      .then((next) => {
+        if (!cancelled) setStatus(next);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus({ configured: false, source: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const saveKey = async () => {
+    const api = desktopAPI();
+    if (!api?.jevSetKey) {
+      setError("Jev needs the Electron app. The window never sees the key.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api.jevSetKey(key);
+      setStatus(next);
+      setKey("");
+      setSaved(true);
+    } catch (err) {
+      setSaved(false);
+      setError(err instanceof Error ? err.message : "Could not save the key.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const source =
+    status?.source === "env"
+      ? "Using TYPESAFE_API_KEY or JEV_API_KEY from the environment."
+      : status?.source === "settings"
+        ? "Saved key is encrypted on this device. Environment is the fallback."
+        : "No key yet. Unread mail stays in chronological order, with no tone chips.";
+
+  return (
+    <PluginSection
+      icon={jevMark}
+      kicker="Jev"
+      note="Tone and priority for unread messages in a thread. One System One call per message."
+      trailing={
+        <span className="jev-settings-trailing">
+          <StatusChip tone={status?.configured ? "connected" : "off"} label={status?.configured ? "Key set" : "No key"} />
+          <button
+            className={prefs.jevEnabled ? "pref-switch is-on" : "pref-switch"}
+            type="button"
+            role="switch"
+            aria-checked={prefs.jevEnabled}
+            aria-label="Jev"
+            onClick={() => patchAppPrefs({ jevEnabled: !prefs.jevEnabled })}
+          />
+        </span>
+      }
+    >
+      <div className="plugin-fields">
+        <label className="plugin-field" data-plugin-field="jev-key">
+          <span>API key</span>
+          <form
+            className="plugin-key-row"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveKey();
+            }}
+          >
+            <input
+              className="settings-text-input"
+              type={showKey ? "text" : "password"}
+              value={key}
+              onChange={(event) => {
+                setKey(event.target.value);
+                setSaved(false);
+                setError(null);
+              }}
+              placeholder={status?.configured ? "Key saved — paste to replace" : "Typesafe API key"}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Jev API key"
+            />
+            <button className="ghost-chip" type="button" aria-pressed={showKey} onClick={() => setShowKey((on) => !on)}>
+              {showKey ? "Hide" : "Show"}
+            </button>
+            <button className={key.trim() ? "primary-chip" : "settings-save"} type="submit" disabled={busy || !key.trim()}>
+              Save
+            </button>
+            {status?.source === "settings" ? (
+              <button
+                className="ghost-chip"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setKey("");
+                  setSaved(false);
+                  void (async () => {
+                    const api = desktopAPI();
+                    if (!api?.jevSetKey) return;
+                    setBusy(true);
+                    try {
+                      setStatus(await api.jevSetKey(""));
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not clear the key.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  })();
+                }}
+              >
+                Clear
+              </button>
+            ) : null}
+          </form>
+        </label>
+      </div>
+      <p className="plugin-note">
+        {source}
+        {saved ? " Saved." : ""} Model <code>jev-1.13.0</code>. Clear removes the saved key and falls back to the environment.
+      </p>
+      {error ? <p className="settings-error">{error}</p> : null}
+    </PluginSection>
   );
 }
 

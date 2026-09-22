@@ -63,6 +63,10 @@ export type AppPrefs = {
   threadSplitRatio: number;
   threadSplitCol1: number;
   threadSplitRow: number;
+  /** Classify unread messages with Jev when a key is available. */
+  jevEnabled: boolean;
+  /** Unread ordering inside an open thread. */
+  threadUnreadOrder: "prioritized" | "chronological";
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -95,6 +99,8 @@ export const PREF_KEYS = {
   threadSplitRatio: "z8l.threadSplitRatio",
   threadSplitCol1: "z8l.threadSplitCol1",
   threadSplitRow: "z8l.threadSplitRow",
+  jevEnabled: "z8l.jevEnabled",
+  threadUnreadOrder: "z8l.threadUnreadOrder",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -156,6 +162,8 @@ const DEFAULTS: AppPrefs = {
   threadSplitRatio: 0.5,
   threadSplitCol1: 1 / 3,
   threadSplitRow: 0.5,
+  jevEnabled: true,
+  threadUnreadOrder: "prioritized",
 };
 
 const listeners = new Set<() => void>();
@@ -286,6 +294,12 @@ function loadPrefs(): AppPrefs {
     threadSplitRatio: readStoredRatio(PREF_KEYS.threadSplitRatio, DEFAULTS.threadSplitRatio),
     threadSplitCol1: readStoredRatio(PREF_KEYS.threadSplitCol1, DEFAULTS.threadSplitCol1),
     threadSplitRow: readStoredRatio(PREF_KEYS.threadSplitRow, DEFAULTS.threadSplitRow),
+    jevEnabled: readBool(PREF_KEYS.jevEnabled, DEFAULTS.jevEnabled),
+    threadUnreadOrder: readString(
+      PREF_KEYS.threadUnreadOrder,
+      ["prioritized", "chronological"] as const,
+      DEFAULTS.threadUnreadOrder,
+    ),
   };
 }
 
@@ -413,6 +427,8 @@ function commit(next: AppPrefs) {
   persistFloat(PREF_KEYS.threadSplitRatio, next.threadSplitRatio);
   persistFloat(PREF_KEYS.threadSplitCol1, next.threadSplitCol1);
   persistFloat(PREF_KEYS.threadSplitRow, next.threadSplitRow);
+  persistBool(PREF_KEYS.jevEnabled, next.jevEnabled);
+  persistString(PREF_KEYS.threadUnreadOrder, next.threadUnreadOrder);
   applyListChrome(next);
   emit();
 }

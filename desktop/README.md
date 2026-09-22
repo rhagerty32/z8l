@@ -61,6 +61,7 @@ npm run preview:ui
 - Attachment preview overlay: quieter filename hierarchy, clay chips, Esc keycap, well-style loading/error body
 - Person profile popover: profile kicker, details/files wells, finished empty, mute as inspector chip
 - Composer chrome: clay formatting well, size and color menus, send bar with Mac keycaps, and attachment/markdown prompts
+- Unread thread tone: Jev classifies each unread message (Settings → Plugins). Prioritized order lifts confident unread messages inside their own slots; Chronological restores the original timeline. No key means chronological order and no chips.
 
 ## Google OAuth (live Gmail)
 

@@ -4,6 +4,7 @@ import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type Sch
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { conversationTitle, snippet } from "./format";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
+import { forgetOpenedUnread, noteVisibleThreads } from "./jevFocus";
 import { isUiPreviewEnv } from "./uiPreview";
 import type {
   Account,
@@ -344,6 +345,23 @@ function markThreadOpened(id: string) {
   }
 }
 
+function visibleThreadIDs(selectedID: string | null, layout: ThreadLayout | null): string[] {
+  const ids: string[] = [];
+  if (selectedID) ids.push(selectedID);
+  for (const id of layout?.ids ?? []) {
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function messagesForVisibleThreads(
+  prev: Pick<AppState, "account" | "conversations" | "messages">,
+  selectedID: string | null,
+  layout: ThreadLayout | null,
+) {
+  return noteVisibleThreads(prev, visibleThreadIDs(selectedID, layout));
+}
+
 function prefersReducedMotion() {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -561,15 +579,20 @@ function enrichPeopleFromMessages(
 function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" | "messages" | "selectedID"> {
   const seed = seedPersonal();
   const selectedID = seed.conversations.find((c) => c.unread)?.id ?? seed.conversations[0]?.id ?? null;
+  const messages = messagesForVisibleThreads(
+    { account: personal, conversations: seed.conversations, messages: seed.messages },
+    selectedID,
+    null,
+  );
   return {
     account: personal,
-    people: withLockedNames(enrichPeopleFromMessages(peopleMap(), seed.messages)),
+    people: withLockedNames(enrichPeopleFromMessages(peopleMap(), messages)),
     conversations: overlaySnoozeUnread(
       overlayConversationLabels(
         seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
       ),
     ),
-    messages: seed.messages,
+    messages,
     selectedID,
   };
 }
@@ -869,6 +892,7 @@ export function actions() {
         conversations: state.conversations.map((c) =>
           c.id === selectedID ? { ...c, unread: false } : c,
         ),
+        messages: messagesForVisibleThreads(state, selectedID, state.threadLayout),
       });
       if (selectedID && state.dataMode === "real") {
         void desktopAPI()?.markRead(selectedID);
@@ -890,6 +914,7 @@ export function actions() {
           selectedID: id,
           composing: false,
           conversations: prev.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+          messages: messagesForVisibleThreads(prev, id, prev.threadLayout),
         }));
       });
       if (state.dataMode === "real") {
@@ -907,6 +932,7 @@ export function actions() {
         selectedID: result.selectedID,
         composing: false,
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+        messages: messagesForVisibleThreads(state, result.selectedID, result.layout),
       });
       markThreadOpened(id);
     },
@@ -922,16 +948,19 @@ export function actions() {
           selectedID: id,
           composing: false,
           conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+          messages: messagesForVisibleThreads(state, id, state.threadLayout),
         });
         markThreadOpened(id);
         return;
       }
       if (isMultiLayout(state.threadLayout) && state.selectedID) {
+        const threadLayout = replaceFocused(state.threadLayout, state.selectedID, id);
         set({
-          threadLayout: replaceFocused(state.threadLayout, state.selectedID, id),
+          threadLayout,
           selectedID: id,
           composing: false,
           conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+          messages: messagesForVisibleThreads(state, id, threadLayout),
         });
         markThreadOpened(id);
         return;
@@ -940,6 +969,7 @@ export function actions() {
         selectedID: id,
         composing: false,
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+        messages: messagesForVisibleThreads(state, id, state.threadLayout),
       });
       markThreadOpened(id);
     },
@@ -1740,8 +1770,22 @@ export function actions() {
     markUnread(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || conversation.unread) return;
+      const self = state.account?.email.trim().toLowerCase() ?? "";
+      const list = (state.messages[id] ?? []).map((message) => {
+        if (message.isDraft || (self && message.from.trim().toLowerCase() === self)) {
+          return message.unread ? { ...message, unread: false } : message;
+        }
+        return { ...message, unread: true };
+      });
+      const messages = { ...state.messages, [id]: list };
+      forgetOpenedUnread(id);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: true } : c)),
+        messages: messagesForVisibleThreads(
+          { account: state.account, conversations: state.conversations, messages },
+          state.selectedID,
+          state.threadLayout,
+        ),
       });
       if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
       recordMailboxUndo({
@@ -1755,8 +1799,14 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || !conversation.unread) return;
       dismissSnoozeUnread(id);
+      forgetOpenedUnread(id);
+      const list = state.messages[id] ?? [];
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
+        messages: {
+          ...state.messages,
+          [id]: list.map((message) => (message.unread ? { ...message, unread: false } : message)),
+        },
       });
       if (state.dataMode === "real") void desktopAPI()?.markRead(id);
       recordMailboxUndo({

@@ -222,10 +222,10 @@ function offsiteThread() {
         file("oa3", "lodge.jpg", 1_200_000, "image", { dataURL: lodgePhoto }),
       ],
     ),
-    msg("o6", id, maya.email, at(0, 14, 14), "Can you actually make Friday? Don’t want to put Jordan on the spot in the thread.", [personal.email]),
+    msg("o6", id, maya.email, at(0, 14, 14), "Can you actually make Friday? Don’t want to put Jordan on the spot in the thread.", [personal.email], [], { unread: true }),
     msg("o7", id, personal.email, at(0, 14, 19), "I can do Friday. Keep it between us.", [maya.email]),
-    msg("o8", id, maya.email, at(0, 14, 22), "Thanks. I’ll keep the invite as Thu–Fri.", [personal.email]),
-    msg("o9", id, jordan.email, at(0, 15, 4), "Priya the lodge photo is perfect. Let’s send invites today.", [maya.email, personal.email, priya.email]),
+    msg("o8", id, maya.email, at(0, 14, 22), "Thanks. I’ll keep the invite as Thu–Fri.", [personal.email], [], { unread: true }),
+    msg("o9", id, jordan.email, at(0, 15, 4), "Priya the lodge photo is perfect. Let’s send invites today.", [maya.email, personal.email, priya.email], [], { unread: true }),
   ];
   return {
     conversation: conv(id, "Q4 offsite", [maya.email, jordan.email, priya.email, personal.email], messages, true, "primary"),
@@ -275,8 +275,8 @@ function mayaDm() {
 function standupThread() {
   const id = IDs.standup;
   const messages = [
-    msg("s1", id, jordan.email, at(0, 9, 58), "Shipping the search polish this afternoon. Anything blocking review?", [personal.email, priya.email]),
-    msg("s2", id, priya.email, at(0, 10, 4), "Blocked on the dietary sheet until Maya confirms headcount.", [jordan.email, personal.email]),
+    msg("s1", id, jordan.email, at(0, 9, 58), "Shipping the search polish this afternoon. Anything blocking review?", [personal.email, priya.email], [], { unread: true }),
+    msg("s2", id, priya.email, at(0, 10, 4), "Blocked on the dietary sheet until Maya confirms headcount.", [jordan.email, personal.email], [], { unread: true }),
     msg("s3", id, personal.email, at(0, 10, 7), "Unblocked — I pinged her in the offsite thread.", [jordan.email, priya.email]),
   ];
   return {

@@ -722,6 +722,7 @@ function mapThread(
         rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
         isPartial: true,
         isDraft: isDraft || undefined,
+        unread: labels.has("UNREAD"),
       });
       continue;
     }
@@ -751,6 +752,7 @@ function mapThread(
       htmlBody: bubbleRewritten.html || clipped.htmlBody,
       rawHtmlBody: rawRewritten.html || clipped.rawHtml,
       isDraft: isDraft || undefined,
+      unread: labels.has("UNREAD"),
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);

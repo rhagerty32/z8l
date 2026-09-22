@@ -24,6 +24,7 @@ import {
   patchConversation,
   prefsStore,
   removeConversations,
+  setConversationMessagesUnread,
   upsertCache,
   type Prefs,
 } from "./mailStore.js";
@@ -537,14 +538,23 @@ class SyncWorker {
   }
 
   async markRead(conversationID: string): Promise<void> {
-    this.cache = patchConversation(this.cache, conversationID, { unread: false });
+    this.cache = setConversationMessagesUnread(
+      patchConversation(this.cache, conversationID, { unread: false }),
+      conversationID,
+      false,
+    );
     this.persist();
     this.push();
     await this.modify(conversationID, [], ["UNREAD"]);
   }
 
   async markUnread(conversationID: string): Promise<void> {
-    this.cache = patchConversation(this.cache, conversationID, { unread: true });
+    this.cache = setConversationMessagesUnread(
+      patchConversation(this.cache, conversationID, { unread: true }),
+      conversationID,
+      true,
+      this.cache.account?.email,
+    );
     this.persist();
     this.push();
     await this.modify(conversationID, ["UNREAD"], []);

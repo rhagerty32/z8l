@@ -77,6 +77,8 @@ export type Message = {
   /** ISO time the message is queued to send. */
   scheduledAt?: string;
   scheduleId?: string;
+  /** Gmail UNREAD on this message. Absent on older caches. */
+  unread?: boolean;
 };
 
 export type Conversation = {

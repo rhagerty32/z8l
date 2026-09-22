@@ -32,6 +32,14 @@ export function slackTokenPath(): string {
   return path.join(userDataDir(), "slack-token.bin");
 }
 
+export function jevTokenPath(): string {
+  return path.join(userDataDir(), "jev-token.bin");
+}
+
+export function jevCachePath(): string {
+  return path.join(userDataDir(), "jev-insights.json");
+}
+
 export function avatarsDir(): string {
   const dir = path.join(userDataDir(), "avatars");
   fs.mkdirSync(dir, { recursive: true });

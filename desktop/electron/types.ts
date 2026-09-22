@@ -67,6 +67,8 @@ export type Message = {
   isDraft?: boolean;
   scheduledAt?: string;
   scheduleId?: string;
+  /** Gmail UNREAD on this message. Absent on older caches. */
+  unread?: boolean;
 };
 
 export type Conversation = {

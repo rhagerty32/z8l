@@ -36,6 +36,7 @@ import {
   type SlackSendPayload,
 } from "./slackApi.js";
 import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slackOAuth.js";
+import { jevCached, jevClassify, jevSetKey, jevStatus } from "./jevBridge.js";
 import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
@@ -171,6 +172,10 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
+  ipcMain.handle("z8l:jev-status", () => jevStatus());
+  ipcMain.handle("z8l:jev-set-key", (_event, key: string) => jevSetKey(String(key ?? "")));
+  ipcMain.handle("z8l:jev-cached", (_event, payload: unknown) => jevCached(payload));
+  ipcMain.handle("z8l:jev-classify", (_event, payload: unknown) => jevClassify(payload));
   ipcMain.handle("z8l:hubspot-status", () => ({ configured: hubspotConfigured() }));
   ipcMain.handle("z8l:hubspot-set-token", async (_event, token: string) => {
     const trimmed = String(token ?? "").trim();

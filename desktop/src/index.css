@@ -6083,8 +6083,13 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .thread-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
   -webkit-app-region: no-drag;
 }
 
@@ -7270,6 +7275,92 @@ a.person-popover-row:hover span {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
+}
+
+.tone-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-elev) 86%, var(--hover));
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tone-chip[data-tone="calm"] {
+  color: color-mix(in srgb, #7d9a86 72%, var(--text));
+  background: color-mix(in srgb, #7d9a86 14%, var(--bg-elev));
+}
+
+.tone-chip[data-tone="neutral"] {
+  color: var(--text-3);
+}
+
+.tone-chip[data-tone="positive"] {
+  color: color-mix(in srgb, #6f8f86 74%, var(--text));
+  background: color-mix(in srgb, #6f8f86 14%, var(--bg-elev));
+}
+
+.tone-chip[data-tone="frustrated"] {
+  color: color-mix(in srgb, #b08968 76%, var(--text));
+  background: color-mix(in srgb, #b08968 14%, var(--bg-elev));
+}
+
+.tone-chip[data-tone="urgent"] {
+  color: color-mix(in srgb, #c47a4a 78%, var(--text));
+  background: color-mix(in srgb, #c47a4a 14%, var(--bg-elev));
+}
+
+.tone-chip[data-tone="angry"] {
+  color: color-mix(in srgb, #b56868 74%, var(--text));
+  background: color-mix(in srgb, #b56868 12%, var(--bg-elev));
+}
+
+.bubble-row.is-priority-high .bubble {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 58%, transparent);
+}
+
+.thread-jev {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.thread-actions .jev-order button {
+  padding: 4px 8px;
+}
+
+.thread-jev-note {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.thread-actions .jev-key-hint {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.thread-workspace.is-split .thread-jev-note {
+  display: none;
+}
+
+.jev-settings-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .bubble {

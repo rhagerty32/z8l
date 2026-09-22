@@ -1,4 +1,36 @@
+import type { JevInsight } from "../electron/jevCore";
 import type { Account, Conversation, GmailLabel, Message, Person } from "./types";
+
+export type { JevInsight };
+
+export type JevKeySource = "settings" | "env" | null;
+
+export type JevStatus = {
+  configured: boolean;
+  source: JevKeySource;
+};
+
+export type JevClassifyMessage = {
+  messageId: string;
+  from: string;
+  subject: string;
+  body?: string;
+  htmlBody?: string;
+  quotedBody?: string;
+  signatureBody?: string;
+  sentByMe?: boolean;
+};
+
+export type JevClassifyPayload = {
+  selfEmail?: string;
+  messages: JevClassifyMessage[];
+};
+
+export type JevClassifyResult = {
+  configured: boolean;
+  offline: boolean;
+  insights: JevInsight[];
+};
 
 export type DataMode = "dummy" | "real";
 
@@ -246,6 +278,10 @@ export type DesktopAPI = {
   renamePerson?: (email: string, name: string) => Promise<Bootstrap>;
   draftStatus?: () => Promise<DraftStatus>;
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
+  jevStatus?: () => Promise<JevStatus>;
+  jevSetKey?: (key: string) => Promise<JevStatus>;
+  jevCached?: (payload: JevClassifyPayload) => Promise<JevClassifyResult>;
+  jevClassify?: (payload: JevClassifyPayload) => Promise<JevClassifyResult>;
   hubspotStatus?: () => Promise<{ configured: boolean }>;
   hubspotSetToken?: (token: string) => Promise<{ configured: boolean }>;
   hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;

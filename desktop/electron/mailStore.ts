@@ -257,6 +257,28 @@ function richerName(current: string, incoming: string, email: string): string {
   return current;
 }
 
+export function setConversationMessagesUnread(
+  cache: MailCache,
+  conversationID: string,
+  unread: boolean,
+  selfEmail?: string | null,
+): MailCache {
+  const list = cache.messages[conversationID];
+  if (!list) return cache;
+  const self = selfEmail?.trim().toLowerCase() ?? "";
+  return {
+    ...cache,
+    messages: {
+      ...cache.messages,
+      [conversationID]: list.map((message) => {
+        if (!unread || message.isDraft) return { ...message, unread: false };
+        if (self && message.from.trim().toLowerCase() === self) return { ...message, unread: false };
+        return { ...message, unread: true };
+      }),
+    },
+  };
+}
+
 export function patchConversation(
   cache: MailCache,
   id: string,

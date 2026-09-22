@@ -1,9 +1,24 @@
 import { ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { HEADING_OPTIONS, type HeadingTag } from "../editorSettings";
+import type { ShortcutBinding } from "../shortcuts";
+import { ShortcutKeys } from "./ShortcutHint";
 
 const MOVE_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
+const RETURN_CLASS = "composer-format-return";
+
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
 export function focusRing(el: HTMLElement | null | undefined) {
   el?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
@@ -60,6 +75,152 @@ export function focusSibling(event: ReactKeyboardEvent, selector: string): boole
   return true;
 }
 
+export function formatItems(root: ParentNode | null, selector: string): HTMLElement[] {
+  if (!root) return [];
+  return enabledItems(root, selector);
+}
+
+export function focusFormatItem(items: HTMLElement[], target: HTMLElement | null | undefined) {
+  if (!target) return;
+  items.forEach((el) => {
+    el.tabIndex = el === target ? 0 : -1;
+  });
+  focusRing(target);
+}
+
+/** Quiet presence ring on the toolbar trigger after Esc or a selection that closes. */
+export function restoreComposerTrigger(trigger: HTMLElement | null) {
+  if (!trigger?.isConnected) return;
+  document.querySelectorAll(`.${RETURN_CLASS}`).forEach((node) => node.classList.remove(RETURN_CLASS));
+  const paint = () => {
+    if (!trigger.isConnected) return;
+    trigger.classList.add(RETURN_CLASS);
+    if (document.activeElement !== trigger) {
+      trigger.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    }
+  };
+  paint();
+  const frame = window.requestAnimationFrame(() => {
+    const current = document.activeElement;
+    const lost =
+      !(current instanceof HTMLElement) ||
+      current === document.body ||
+      current === document.documentElement ||
+      !current.isConnected;
+    if (lost || current !== trigger) paint();
+  });
+  const clear = () => {
+    window.cancelAnimationFrame(frame);
+    trigger.classList.remove(RETURN_CLASS);
+    trigger.removeEventListener("blur", clear);
+  };
+  trigger.addEventListener("blur", clear);
+}
+
+function stepFormatIndex(length: number, current: number, key: string, shiftTab = false): number {
+  if (length <= 0) return -1;
+  const last = length - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return last;
+  const forward = key === "ArrowDown" || key === "ArrowRight" || (key === "Tab" && !shiftTab);
+  if (forward) return current < 0 ? 0 : (current + 1) % length;
+  return current < 0 ? last : (current - 1 + length) % length;
+}
+
+/** Arrow, Home/End, Enter/Space, Esc, and a Tab trap for one roving format popover. */
+export function bindFormatPopoverKeys(
+  popoverRef: { current: HTMLElement | null },
+  triggerRef: { current: HTMLElement | null },
+  selector: string,
+  close: (restore: boolean) => void,
+) {
+  const onKey = (event: KeyboardEvent) => {
+    if (event.isComposing || event.key === "Process") return;
+    const popover = popoverRef.current;
+    const trigger = triggerRef.current;
+    const target = event.target;
+    const inMenu = Boolean(popover && target instanceof Node && popover.contains(target));
+    const onTrigger = target === trigger;
+    if (!inMenu && !onTrigger && event.key !== "Escape") return;
+
+    const list = formatItems(popover, selector);
+    const active =
+      target instanceof Element ? list.indexOf(target.closest<HTMLElement>(selector) ?? (target as HTMLElement)) : -1;
+    const index = active >= 0 ? active : -1;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+
+    if (!inMenu && !onTrigger) return;
+
+    if (event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!list.length) return;
+      focusFormatItem(list, list[stepFormatIndex(list.length, index, event.key, event.shiftKey)]);
+      return;
+    }
+
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowLeft" ||
+      event.key === "ArrowRight" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!list.length) return;
+      focusFormatItem(list, list[stepFormatIndex(list.length, index, event.key)]);
+      return;
+    }
+
+    if ((event.key === "Enter" || event.key === " ") && inMenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      const item =
+        index >= 0
+          ? list[index]
+          : (list.find((el) => el.getAttribute("aria-selected") === "true") ??
+            list.find((el) => el.getAttribute("aria-pressed") === "true"));
+      item?.click();
+    }
+  };
+  window.addEventListener("keydown", onKey, true);
+  return () => window.removeEventListener("keydown", onKey, true);
+}
+
+export function focusFormatItemFromPointer(event: ReactPointerEvent, selector: string) {
+  const item = event.target instanceof Element ? event.target.closest<HTMLElement>(selector) : null;
+  if (!item || item === document.activeElement || item.hasAttribute("disabled")) return;
+  focusFormatItem(formatItems(event.currentTarget, selector), item);
+}
+
+export function FormatMenuHints() {
+  return (
+    <p className="composer-format-hints">
+      <span>
+        <ShortcutKeys binding={UP_BINDING} />
+        <ShortcutKeys binding={DOWN_BINDING} />
+        move
+      </span>
+      <span>
+        <ShortcutKeys binding={ENTER_BINDING} />
+        select
+      </span>
+      <span>
+        <ShortcutKeys binding={ESCAPE_BINDING} />
+        close
+      </span>
+    </p>
+  );
+}
+
 const PAD = 8;
 
 export function placeComposerPopover(trigger: DOMRect, width: number, height: number) {
@@ -88,8 +249,14 @@ export function ComposerSizeMenu({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
   const [position, setPosition] = useState({ left: 0, top: 0, width: 200, placed: false });
   const current = HEADING_OPTIONS.find((option) => option.id === value);
+
+  const close = (restore: boolean) => {
+    restoreFocus.current = restore;
+    setOpen(false);
+  };
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
@@ -126,45 +293,51 @@ export function ComposerSizeMenu({
     };
   }, [open, value]);
 
+  useLayoutEffect(() => {
+    if (open || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    restoreComposerTrigger(triggerRef.current);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const inPopover = Boolean(popoverRef.current?.contains(e.target as Node));
-      e.preventDefault();
-      setOpen(false);
-      if (inPopover) focusRing(triggerRef.current);
+      close(false);
     };
     const onReflow = () => updatePosition();
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onReflow);
     window.addEventListener("scroll", onReflow, true);
+    const unbind = bindFormatPopoverKeys(popoverRef, triggerRef, "[data-size-item]", close);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onReflow);
       window.removeEventListener("scroll", onReflow, true);
+      unbind();
     };
-  }, [open, value]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
+    let again = 0;
     const frame = window.requestAnimationFrame(() => {
       const popover = popoverRef.current;
       if (!popover) return;
-      const current =
-        popover.querySelector<HTMLElement>('[data-size-item][aria-selected="true"]') ??
-        popover.querySelector<HTMLElement>("[data-size-item]");
-      focusRing(current);
-      primeRovingTab(popover, "[data-size-item]", current);
+      const items = formatItems(popover, "[data-size-item]");
+      const currentItem =
+        popover.querySelector<HTMLElement>('[data-size-item][aria-selected="true"]') ?? items[0];
+      focusFormatItem(items, currentItem);
+      again = window.requestAnimationFrame(() => {
+        if (!popover.isConnected) return;
+        if (!popover.contains(document.activeElement)) focusFormatItem(items, currentItem);
+      });
     });
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(again);
+    };
   }, [open]);
 
   return (
@@ -188,7 +361,10 @@ export function ComposerSizeMenu({
           e.stopPropagation();
           setOpen(true);
         }}
-        onClick={() => setOpen((on) => !on)}
+        onClick={() => {
+          if (open) close(true);
+          else setOpen(true);
+        }}
       >
         <span className="composer-size-label">Size</span>
         <span className={`composer-size-current is-${value}`}>{current?.label ?? "Paragraph"}</span>
@@ -198,12 +374,11 @@ export function ComposerSizeMenu({
         ? createPortal(
             <div
               ref={popoverRef}
-              className="composer-size-popover"
+              className={position.placed ? "composer-size-popover is-placed" : "composer-size-popover"}
+              data-z8l-menu=""
               role="listbox"
               aria-label="Text size"
-              onKeyDown={(event) => {
-                focusSibling(event, "[data-size-item]");
-              }}
+              onPointerOver={(event) => focusFormatItemFromPointer(event, "[data-size-item]")}
               style={{
                 position: "fixed",
                 top: position.top,
@@ -225,10 +400,11 @@ export function ComposerSizeMenu({
                         role="option"
                         data-size-item=""
                         aria-selected={active}
+                        tabIndex={-1}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           onChange(option.id);
-                          setOpen(false);
+                          close(true);
                         }}
                       >
                         <span className={`composer-size-sample is-${option.id}`}>{option.label}</span>
@@ -237,6 +413,7 @@ export function ComposerSizeMenu({
                   })}
                 </div>
               </div>
+              <FormatMenuHints />
             </div>,
             document.body,
           )

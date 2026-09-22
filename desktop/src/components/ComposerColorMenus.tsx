@@ -7,7 +7,16 @@ import {
   TEXT_SWATCHES,
   type ComposeColorPresetId,
 } from "../composeColors";
-import { focusRing, focusSibling, placeComposerPopover, primeRovingTab } from "./ComposerSizeMenu";
+import {
+  FormatMenuHints,
+  bindFormatPopoverKeys,
+  focusFormatItem,
+  focusFormatItemFromPointer,
+  focusRing,
+  formatItems,
+  placeComposerPopover,
+  restoreComposerTrigger,
+} from "./ComposerSizeMenu";
 
 function SwatchRow({
   colors,
@@ -28,6 +37,7 @@ function SwatchRow({
             className={active ? "composer-swatch is-active" : "composer-swatch"}
             type="button"
             data-color-item=""
+            tabIndex={-1}
             title={color ? color : "Default"}
             aria-label={color ? color : "Default"}
             aria-pressed={active}
@@ -68,8 +78,14 @@ export function ComposerColorMenus({
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
   const [position, setPosition] = useState({ left: 0, top: 0, placed: false });
   const active = Boolean(color || background);
+
+  const close = (restore: boolean) => {
+    restoreFocus.current = restore;
+    setOpen(false);
+  };
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
@@ -98,40 +114,50 @@ export function ComposerColorMenus({
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (open || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    restoreComposerTrigger(triggerRef.current);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const inPopover = Boolean(popoverRef.current?.contains(e.target as Node));
-      e.preventDefault();
-      setOpen(false);
-      if (inPopover) focusRing(triggerRef.current);
+      close(false);
     };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
+    const unbind = bindFormatPopoverKeys(popoverRef, triggerRef, "[data-color-item]", close);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
+      unbind();
     };
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
+    let again = 0;
     const frame = window.requestAnimationFrame(() => {
-      const current = popoverRef.current?.querySelector<HTMLElement>("[data-color-item]");
-      focusRing(current);
-      primeRovingTab(popoverRef.current, "[data-color-item]", current);
+      const popover = popoverRef.current;
+      if (!popover) return;
+      const items = formatItems(popover, "[data-color-item]");
+      const currentItem =
+        popover.querySelector<HTMLElement>('[data-color-item][aria-pressed="true"]') ?? items[0];
+      focusFormatItem(items, currentItem);
+      again = window.requestAnimationFrame(() => {
+        if (!popover.isConnected) return;
+        if (!popover.contains(document.activeElement)) focusFormatItem(items, currentItem);
+      });
     });
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(again);
+    };
   }, [open]);
 
   return (
@@ -156,7 +182,10 @@ export function ComposerColorMenus({
           e.stopPropagation();
           setOpen(true);
         }}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (open) close(true);
+          else setOpen(true);
+        }}
       >
         <Palette size={15} strokeWidth={1.75} aria-hidden />
       </button>
@@ -164,12 +193,15 @@ export function ComposerColorMenus({
         ? createPortal(
             <div
               ref={popoverRef}
-              className="composer-color-popover composer-color-popover-combined"
+              className={
+                position.placed
+                  ? "composer-color-popover composer-color-popover-combined is-placed"
+                  : "composer-color-popover composer-color-popover-combined"
+              }
+              data-z8l-menu=""
               role="dialog"
               aria-label="Text color"
-              onKeyDown={(event) => {
-                focusSibling(event, "[data-color-item]");
-              }}
+              onPointerOver={(event) => focusFormatItemFromPointer(event, "[data-color-item]")}
               style={{
                 position: "fixed",
                 top: position.top,
@@ -213,10 +245,11 @@ export function ComposerColorMenus({
                       className="composer-size-option"
                       type="button"
                       data-color-item=""
+                      tabIndex={-1}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
                         onPreset(preset.id);
-                        setOpen(false);
+                        close(true);
                       }}
                     >
                       {preset.title}
@@ -224,6 +257,7 @@ export function ComposerColorMenus({
                   ))}
                 </div>
               </section>
+              <FormatMenuHints />
             </div>,
             document.body,
           )

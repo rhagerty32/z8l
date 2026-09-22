@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
@@ -15,8 +15,9 @@ import { resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
+import { contextMenuSeed, contextPreview } from "../uiPreview";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
-import { ContextMenu } from "./ContextMenu";
+import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
 import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
@@ -25,7 +26,13 @@ import { EmptyState, type EmptyTone } from "./EmptyState";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
 import { splitSlotFor } from "../threadLayout";
 
-type Menu = { id: string; x: number; y: number };
+type Menu = {
+  id: string;
+  x: number;
+  y: number;
+  returnTo: HTMLElement | null;
+  seeded?: boolean;
+};
 
 function rowActionButtons(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -115,6 +122,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const title = listTitle(state, prefs.inboxSortMode);
   const vacant = emptyView(state, prefs.inboxSortMode);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const previewSeed = useRef(contextPreview()).current;
+  const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
   const [renamingID, setRenamingID] = useState<string | null>(null);
   const [customSnooze, setCustomSnooze] = useState<{ id: string; anchor: DOMRect } | null>(null);
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
@@ -126,6 +135,26 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     setSplitListTarget(listRef.current);
     return () => setSplitListTarget(null);
   }, []);
+
+  useLayoutEffect(() => {
+    if (previewSeed.mode === "off") return;
+    const row = listRef.current?.querySelector<HTMLElement>(".conv-row, .pin-cell");
+    if (!row) return;
+    if (previewSeed.mode === "return") {
+      restoreContextMenuFocus(row);
+      return;
+    }
+    const id = row.getAttribute("data-conversation-id");
+    if (!id) return;
+    const rect = row.getBoundingClientRect();
+    setMenu({
+      id,
+      x: Math.round(rect.right - 8),
+      y: Math.round(rect.top + 10),
+      returnTo: row,
+      seeded: true,
+    });
+  }, [previewSeed.mode]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -198,7 +227,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                     renaming={renamingID === c.id}
                     onBeginRename={() => setRenamingID(c.id)}
                     onRenameEnd={() => setRenamingID(null)}
-                    onMenu={(x, y) => setMenu({ id: c.id, x, y })}
+                    onMenu={(x, y, returnTo) => setMenu({ id: c.id, x, y, returnTo })}
                   />
                 ))}
               </div>
@@ -211,7 +240,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                 renaming={renamingID === c.id}
                 onBeginRename={() => setRenamingID(c.id)}
                 onRenameEnd={() => setRenamingID(null)}
-                onMenu={(x, y) => setMenu({ id: c.id, x, y })}
+                onMenu={(x, y, returnTo) => setMenu({ id: c.id, x, y, returnTo })}
               />
             ))}
           </>
@@ -223,10 +252,18 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
             state.conversations.find((c) => c.id === menu.id) ?? listed.find((c) => c.id === menu.id);
           if (!conversation) return null;
           return (
-            <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
+            <ContextMenu
+              x={menu.x}
+              y={menu.y}
+              returnTo={menu.returnTo}
+              initialItemLabel={menu.seeded ? menuSeed.item : null}
+              openSubmenuLabel={menu.seeded ? menuSeed.submenu : null}
+              onClose={() => setMenu(null)}
+            >
               <ConversationActionsMenu
                 state={state}
                 conversation={conversation}
+                emptyPanel={menu.seeded ? menuSeed.emptyPanel : null}
                 onClose={() => setMenu(null)}
                 onRename={() => setRenamingID(menu.id)}
                 onCustomRemind={() =>
@@ -272,7 +309,7 @@ function PinCell({
   renaming: boolean;
   onBeginRename: () => void;
   onRenameEnd: () => void;
-  onMenu: (x: number, y: number) => void;
+  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
 }) {
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
@@ -307,7 +344,8 @@ function PinCell({
       onDoubleClick={() => onBeginRename()}
       onContextMenu={(e) => {
         e.preventDefault();
-        onMenu(e.clientX, e.clientY);
+        const opener = contextMenuReturnTarget(e.currentTarget);
+        if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
       onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open })}
     >
@@ -369,7 +407,7 @@ function ConversationRow({
   renaming: boolean;
   onBeginRename: () => void;
   onRenameEnd: () => void;
-  onMenu: (x: number, y: number) => void;
+  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
 }) {
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
@@ -406,7 +444,8 @@ function ConversationRow({
       onDoubleClick={() => onBeginRename()}
       onContextMenu={(e) => {
         e.preventDefault();
-        onMenu(e.clientX, e.clientY);
+        const opener = contextMenuReturnTarget(e.currentTarget);
+        if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
       onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open })}
     >

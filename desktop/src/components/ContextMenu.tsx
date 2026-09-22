@@ -15,7 +15,44 @@ import {
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import type { ShortcutBinding } from "../shortcuts";
+import { EmptyState } from "./EmptyState";
 import { ShortcutKeys } from "./ShortcutHint";
+
+const RETURN_CLASS = "context-menu-return";
+const MENU_UP: ShortcutBinding = { key: "arrowup" };
+const MENU_DOWN: ShortcutBinding = { key: "arrowdown" };
+const MENU_ENTER: ShortcutBinding = { key: "enter" };
+const MENU_ESC: ShortcutBinding = { key: "escape" };
+
+/** Row or other opener that should receive focus when a context menu closes. */
+export function contextMenuReturnTarget(from: EventTarget | null): HTMLElement | null {
+  if (!(from instanceof Element)) return null;
+  return (
+    from.closest<HTMLElement>(".conv-row, .pin-cell") ??
+    from.closest<HTMLElement>("button, a, input, textarea, select, [role='button']")
+  );
+}
+
+/** Quiet presence ring on the opener after Esc or an outside close. */
+export function restoreContextMenuFocus(target: HTMLElement | null) {
+  if (!target?.isConnected) return;
+  document.querySelectorAll(`.${RETURN_CLASS}`).forEach((node) => node.classList.remove(RETURN_CLASS));
+  const paint = () => {
+    if (!target.isConnected) return;
+    target.classList.add(RETURN_CLASS);
+    if (document.activeElement !== target) target.focus({ preventScroll: true });
+  };
+  paint();
+  const frame = window.requestAnimationFrame(() => {
+    if (document.activeElement !== target) paint();
+  });
+  const clear = () => {
+    window.cancelAnimationFrame(frame);
+    target.classList.remove(RETURN_CLASS);
+    target.removeEventListener("blur", clear);
+  };
+  target.addEventListener("blur", clear);
+}
 
 const MENU_PAD = 8;
 const SUBMENU_OVERLAP = 4;
@@ -249,6 +286,26 @@ function useFitOnScreen(
   return { ...pos, placed };
 }
 
+function MenuHints() {
+  return (
+    <p className="menu-hints">
+      <span>
+        <ShortcutKeys binding={MENU_UP} />
+        <ShortcutKeys binding={MENU_DOWN} />
+        move
+      </span>
+      <span>
+        <ShortcutKeys binding={MENU_ENTER} />
+        select
+      </span>
+      <span>
+        <ShortcutKeys binding={MENU_ESC} />
+        close
+      </span>
+    </p>
+  );
+}
+
 function MenuSurface({
   nested,
   trigger,
@@ -258,6 +315,9 @@ function MenuSurface({
   menuRef,
   onPointerEnter,
   onPointerLeave,
+  hints,
+  initialItemLabel,
+  openSubmenuLabel,
   children,
 }: {
   nested?: boolean;
@@ -268,6 +328,9 @@ function MenuSurface({
   menuRef?: RefObject<HTMLDivElement | null>;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
+  hints?: boolean;
+  initialItemLabel?: string | null;
+  openSubmenuLabel?: string | null;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -275,6 +338,8 @@ function MenuSurface({
   const primed = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const seedRef = useRef({ item: initialItemLabel ?? null, submenu: openSubmenuLabel ?? null });
+  seedRef.current = { item: initialItemLabel ?? null, submenu: openSubmenuLabel ?? null };
   const triggerRef = useRef(trigger ?? null);
   triggerRef.current = trigger ?? null;
 
@@ -296,7 +361,16 @@ function MenuSurface({
     };
     if (!primed.current) {
       primed.current = true;
-      const first = collectItems(root)[0];
+      const items = collectItems(root);
+      const seed = seedRef.current;
+      const submenu = seed.submenu
+        ? items.find((el) => el.dataset.submenuLabel === seed.submenu)
+        : null;
+      const named =
+        !submenu && seed.item
+          ? items.find((el) => el.querySelector(".menu-label")?.textContent?.trim() === seed.item)
+          : null;
+      const first = submenu ?? named ?? items[0];
       if (first) {
         setActiveId(itemId(first));
         first.focus({ preventScroll: true });
@@ -318,6 +392,17 @@ function MenuSurface({
     };
   }, [nested]);
 
+  useEffect(() => {
+    const root = ref.current;
+    const label = seedRef.current.submenu;
+    if (!root || !label) return;
+    const trigger = collectItems(root).find((el) => el.dataset.submenuLabel === label);
+    if (!trigger) return;
+    setActiveId(itemId(trigger));
+    trigger.focus({ preventScroll: true });
+    openSubmenu(trigger);
+  }, [nested]);
+
   return (
     <MenuActiveContext.Provider value={{ activeId }}>
       <div
@@ -331,7 +416,10 @@ function MenuSurface({
         onPointerLeave={onPointerLeave}
         onContextMenu={(event) => event.preventDefault()}
       >
-        {children}
+        <div className="menu-well">
+          <div className="menu-list">{children}</div>
+        </div>
+        {hints ? <MenuHints /> : null}
       </div>
     </MenuActiveContext.Provider>
   );
@@ -341,11 +429,17 @@ export function ContextMenu({
   x,
   y,
   onClose,
+  returnTo,
+  initialItemLabel,
+  openSubmenuLabel,
   children,
 }: {
   x: number;
   y: number;
   onClose: () => void;
+  returnTo?: HTMLElement | null;
+  initialItemLabel?: string | null;
+  openSubmenuLabel?: string | null;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -362,20 +456,35 @@ export function ContextMenu({
   }, []);
 
   const pos = useFitOnScreen(ref, true, fit, `${x},${y}`, { left: x, top: y });
+  const returnToRef = useRef(returnTo ?? null);
+  returnToRef.current = returnTo ?? null;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const close = useCallback((restore?: boolean) => {
+    const target = restore ? returnToRef.current : null;
+    onCloseRef.current();
+    if (target) restoreContextMenuFocus(target);
+  }, []);
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (!isInsideAppMenu(event.target)) onClose();
+      if (isInsideAppMenu(event.target)) return;
+      event.preventDefault();
+      close(true);
     };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [onClose]);
+    window.addEventListener("mousedown", onDown, true);
+    return () => window.removeEventListener("mousedown", onDown, true);
+  }, [close]);
 
   return createPortal(
     <MenuSurface
       menuRef={ref}
       className="menu"
-      onClose={() => onClose()}
+      hints
+      initialItemLabel={initialItemLabel}
+      openSubmenuLabel={openSubmenuLabel}
+      onClose={close}
       style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
     >
       {children}
@@ -389,12 +498,7 @@ export function MenuDivider() {
 }
 
 export function MenuEmpty({ title, detail }: { title: string; detail?: string }) {
-  return (
-    <div className="menu-empty" role="status">
-      <strong className="menu-empty-title">{title}</strong>
-      {detail ? <span className="menu-empty-detail">{detail}</span> : null}
-    </div>
-  );
+  return <EmptyState compact well title={title} detail={detail} />;
 }
 
 export function MenuItem({
@@ -545,6 +649,7 @@ export function MenuSubmenu({
         role="menuitem"
         data-menu-item=""
         data-menu-id={id}
+        data-submenu-label={label}
         tabIndex={nav ? (active ? 0 : -1) : undefined}
         aria-haspopup="menu"
         aria-expanded={open}

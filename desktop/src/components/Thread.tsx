@@ -70,7 +70,7 @@ import { SnoozePopover } from "./SnoozePopover";
 import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { SlackHeaderButton } from "./SlackSend";
-import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
+import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
@@ -134,7 +134,7 @@ export function Thread({
   const findQuery = workspaceFind.query;
   const [expandedBranchIDs, setExpandedBranchIDs] = useState<Set<string>>(new Set());
   const [expandedDigestIDs, setExpandedDigestIDs] = useState<Set<string>>(new Set());
-  const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number } | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [rawView, setRawView] = useState<{ message: Message; section: RawSection } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
@@ -437,7 +437,11 @@ export function Thread({
         className="thread-header"
         onContextMenu={(e) => {
           e.preventDefault();
-          setHeaderMenu({ x: e.clientX, y: e.clientY });
+          setHeaderMenu({
+            x: e.clientX,
+            y: e.clientY,
+            returnTo: contextMenuReturnTarget(e.currentTarget) ?? moreBtnRef.current,
+          });
         }}
       >
         <div className="thread-heading">
@@ -576,7 +580,9 @@ export function Thread({
               event.stopPropagation();
               const rect = moreBtnRef.current?.getBoundingClientRect();
               if (!rect) return;
-              setHeaderMenu((open) => (open ? null : { x: rect.right, y: rect.bottom + 4 }));
+              setHeaderMenu((open) =>
+                open ? null : { x: rect.right, y: rect.bottom + 4, returnTo: moreBtnRef.current },
+              );
             }}
           >
             <Icon name="more" />
@@ -684,7 +690,12 @@ export function Thread({
         />
       ) : null}
       {headerMenu ? (
-        <ContextMenu x={headerMenu.x} y={headerMenu.y} onClose={() => setHeaderMenu(null)}>
+        <ContextMenu
+          x={headerMenu.x}
+          y={headerMenu.y}
+          returnTo={headerMenu.returnTo}
+          onClose={() => setHeaderMenu(null)}
+        >
           <ConversationActionsMenu
             state={state}
             conversation={conversation}

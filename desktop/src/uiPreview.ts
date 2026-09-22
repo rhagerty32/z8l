@@ -122,6 +122,54 @@ export function hubspotPreview(): HubSpotPreview {
   return base;
 }
 
+export type ContextPreviewMode = "off" | "home" | "focus" | "label" | "remind" | "empty" | "return";
+
+export type ContextPreview = {
+  mode: ContextPreviewMode;
+  /** Menu item label to focus. `focus` defaults to Rename when this is empty. */
+  item: string;
+  /** Which empty submenu `empty` opens. */
+  panel: "label" | "remind";
+};
+
+const CONTEXT_PREVIEW_OFF: ContextPreview = { mode: "off", item: "", panel: "label" };
+
+/**
+ * Conversation context-menu fixtures in UI preview.
+ * `?context=home|focus|label|remind|empty|return` opens the menu on the first list row.
+ * `item` overrides the focused row label (`Delete` for the danger row).
+ * `panel=remind` with `empty` shows the Remind submenu with no presets.
+ */
+export function contextPreview(): ContextPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return CONTEXT_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("context") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return CONTEXT_PREVIEW_OFF;
+  const item = (params.get("item") ?? "").trim();
+  const panelRaw = (params.get("panel") ?? "").trim().toLowerCase();
+  const panel = panelRaw === "remind" ? "remind" : "label";
+  const known: ContextPreviewMode[] = ["home", "focus", "label", "remind", "empty", "return"];
+  const mode = known.includes(raw as ContextPreviewMode) ? (raw as ContextPreviewMode) : "home";
+  return { mode, item, panel };
+}
+
+/** How a context-menu preview seed should open the menu. */
+export function contextMenuSeed(preview: ContextPreview): {
+  submenu: string | null;
+  item: string | null;
+  emptyPanel: "label" | "remind" | null;
+} {
+  if (preview.mode === "label") return { submenu: "Label", item: null, emptyPanel: null };
+  if (preview.mode === "remind") return { submenu: "Remind me later", item: null, emptyPanel: null };
+  if (preview.mode === "empty") {
+    if (preview.panel === "remind") return { submenu: "Remind me later", item: null, emptyPanel: "remind" };
+    return { submenu: "Label", item: null, emptyPanel: "label" };
+  }
+  if (preview.mode === "focus") return { submenu: null, item: preview.item || "Rename", emptyPanel: null };
+  if (preview.item) return { submenu: null, item: preview.item, emptyPanel: null };
+  return { submenu: null, item: null, emptyPanel: null };
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
   if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
   const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();

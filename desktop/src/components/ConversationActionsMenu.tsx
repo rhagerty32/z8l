@@ -16,12 +16,15 @@ export function ConversationActionsMenu({
   onClose,
   onRename,
   onCustomRemind,
+  emptyPanel,
 }: {
   state: AppState;
   conversation: Conversation;
   onClose: () => void;
   onRename: () => void;
   onCustomRemind?: () => void;
+  /** Preview-only: render Label or Remind with nothing to pick. */
+  emptyPanel?: "label" | "remind" | null;
 }) {
   const run = (fn: () => void) => {
     fn();
@@ -29,7 +32,8 @@ export function ConversationActionsMenu({
   };
   const muted = isThreadMuted(conversation.id);
   const waiting = conversationWaitingStatus(conversation, state);
-  const labels = state.gmailLabels;
+  const labels = emptyPanel === "label" ? [] : state.gmailLabels;
+  const presets = emptyPanel === "remind" ? [] : listSchedulePresets();
   const applied = new Set(conversation.userLabelIDs ?? []);
   const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
 
@@ -84,10 +88,10 @@ export function ConversationActionsMenu({
               Wake now
             </MenuItem>
           ) : null}
-          {listSchedulePresets().length === 0 ? (
+          {presets.length === 0 ? (
             <MenuEmpty title="No presets yet" detail="Open Remind me later to add the times you use most." />
           ) : (
-            listSchedulePresets().map((preset) => {
+            presets.map((preset) => {
               const until = resolveSchedulePreset(preset);
               return (
                 <MenuItem

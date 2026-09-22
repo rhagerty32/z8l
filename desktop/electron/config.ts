@@ -13,11 +13,7 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/contacts.other.readonly",
 ];
 
-let loaded = false;
-
 function loadDotEnv() {
-  if (loaded) return;
-  loaded = true;
   const envPath = path.join(desktopRoot, ".env");
   let text = "";
   try {

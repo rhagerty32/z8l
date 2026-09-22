@@ -16,6 +16,10 @@ export function prefsPath(): string {
   return path.join(userDataDir(), "prefs.json");
 }
 
+export function quotaBackoffPath(): string {
+  return path.join(userDataDir(), "quota-backoff.json");
+}
+
 export function mailPath(): string {
   return path.join(userDataDir(), "mail.json");
 }

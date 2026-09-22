@@ -16,16 +16,8 @@ import {
   useSlashSnippets,
   type SlashSnippet,
 } from "../slashCommands";
-import type { ShortcutBinding } from "../shortcuts";
 import { Composer } from "./Composer";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
-
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 type SnippetControl = "edit" | "delete";
 
@@ -171,41 +163,35 @@ export function SettingsSlash() {
         </div>
       </header>
       <div className="settings-body settings-slash-body">
-        <div className="slash-settings-well">
-          <section className="slash-settings-section">
-            <div className="slash-settings-section-head">
-              <span className="slash-settings-kicker">Built-in commands</span>
-              <span className="slash-settings-note">These triggers can’t be used for snippets.</span>
-            </div>
-            <ul className="slash-builtin-list">
+        <section className="slash-settings-well">
+          <div className="slash-settings-section-head">
+            <h3 className="slash-settings-kicker">Built-in commands</h3>
+            <p className="slash-settings-note">These triggers can’t be used for snippets.</p>
+          </div>
+          <ul className="slash-builtin-list">
               {BUILTINS.map((item) => (
                 <li key={item.command} className="slash-builtin-row">
                   <code className="slash-builtin-chip">{item.command}</code>
                   <span>{item.detail}</span>
                 </li>
               ))}
-            </ul>
-          </section>
-        </div>
+          </ul>
+        </section>
 
-        {empty ? (
-          <EmptyState
-            well
-            compact
-            align="start"
-            icon="compose"
-            kicker="Snippets"
-            title="No custom snippets"
-            detail="Add one below. The word after / inserts custom HTML in the composer."
-          />
-        ) : (
-          <div className="slash-settings-well">
-            <section className="slash-settings-section">
-              <div className="slash-settings-section-head">
-                <span className="slash-settings-kicker">Snippets</span>
-                <span className="slash-settings-note">Custom HTML inserted when you type the trigger.</span>
-              </div>
-              <ul className="slash-snippet-list">
+        <section className="slash-settings-well">
+          <div className="slash-settings-section-head">
+            <h3 className="slash-settings-kicker">Snippets</h3>
+            <p className="slash-settings-note">Custom HTML inserted when you type the trigger.</p>
+          </div>
+          {empty ? (
+            <EmptyState
+              quiet
+              align="start"
+              title="No custom snippets"
+              detail="Add one below. The word after / inserts custom HTML in the composer."
+            />
+          ) : (
+            <ul className="slash-snippet-list">
                 {snippets.map((snippet) => {
                   const selected = focusedId === snippet.id;
                   const active = editingID === snippet.id;
@@ -252,20 +238,18 @@ export function SettingsSlash() {
                     </li>
                   );
                 })}
-              </ul>
-            </section>
-          </div>
-        )}
+            </ul>
+          )}
+        </section>
 
-        <div className="slash-settings-well slash-snippet-editor">
-          <section className="slash-settings-section">
-            <div className="slash-settings-section-head">
-              <span className="slash-settings-kicker">{editingID ? "Edit snippet" : "New snippet"}</span>
-              <span className="slash-settings-note">
-                The word after /. Merge tags like {"{{First Name}}"} fill from the To person. Missing values
-                highlight when the snippet runs.
-              </span>
-            </div>
+        <section className="slash-settings-well slash-snippet-editor">
+          <div className="slash-settings-section-head">
+            <h3 className="slash-settings-kicker">{editingID ? "Edit snippet" : "New snippet"}</h3>
+            <p className="slash-settings-note">
+              The word after /. Merge tags like {"{{First Name}}"} fill from the To person. Missing values
+              highlight when the snippet runs.
+            </p>
+          </div>
             <label className="slash-trigger-field">
               Trigger
               <span className="slash-trigger-input">
@@ -291,7 +275,6 @@ export function SettingsSlash() {
               onChange={setBodyHTML}
               onSend={save}
               slashEnabled={false}
-              showsSend={false}
               showsMergeTagBar
             />
             <div className="slash-editor-actions">
@@ -314,29 +297,8 @@ export function SettingsSlash() {
               ) : null}
               {note ? <span className="slash-settings-status">{note}</span> : null}
             </div>
-          </section>
-        </div>
+        </section>
       </div>
-      <footer className="shortcut-hints">
-        <span>
-          click or
-          <ShortcutKeys binding={ENTER_BINDING} />
-          to edit
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          cancel
-        </span>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={TAB_BINDING} />
-          cycle
-        </span>
-      </footer>
     </div>
   );
 }

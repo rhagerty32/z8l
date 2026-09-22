@@ -8,10 +8,6 @@ import { Settings } from "./Settings";
 import { SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -186,24 +182,6 @@ export function SettingsModal({ state }: { state: AppState }) {
             <Settings state={state} />
           </div>
         </div>
-        <footer className="settings-modal-footer">
-          <p className="settings-modal-hints">
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              <ShortcutKeys binding={TAB_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              open
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
-            </span>
-          </p>
-        </footer>
       </div>
     </div>,
     document.body,

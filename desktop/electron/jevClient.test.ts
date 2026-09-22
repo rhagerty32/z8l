@@ -6,7 +6,7 @@ import test from "node:test";
 import { jevProcessEnv } from "./config.js";
 import { createFileJevCache, createMemoryJevCache } from "./jevCache.js";
 import { createJevClassifier, type JevTransportResponse } from "./jevClient.js";
-import { JEV_MODEL, bodyHash, messageExcerpt, resolveJevApiKey } from "./jevCore.js";
+import { JEV_MODEL, bodyHash, jevChipVisible, messageExcerpt, resolveJevApiKey } from "./jevCore.js";
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): JevTransportResponse {
   return {
@@ -135,6 +135,39 @@ test("network failure returns cached insights and marks offline", async () => {
     result.insights.map((insight) => insight.messageId),
     ["m1"],
   );
+});
+
+test("force bypasses cache and a provided excerpt wins over a truncated body", async () => {
+  let calls = 0;
+  let lastState = "";
+  const excerpt = "Can you make Friday after the board call?";
+  const classifier = createJevClassifier({
+    apiKey: () => "test-key",
+    cache: createMemoryJevCache(),
+    sleep: async () => {},
+    now: () => "2026-09-21T00:00:00.000Z",
+    transport: async (input) => {
+      calls += 1;
+      const payload = JSON.parse(String(input.init.body)) as { state?: string };
+      lastState = payload.state ?? "";
+      return jsonResponse(200, sampleAnswer(calls === 1 ? 3 : 1));
+    },
+  });
+
+  await classifier.classify([{ ...message, excerpt }]);
+  const forced = await classifier.classify([{ ...message, excerpt, force: true, body: "x".repeat(25_000) }]);
+  assert.equal(calls, 2);
+  assert.match(lastState, /Can you make Friday after the board call/);
+  assert.doesNotMatch(lastState, /xxxxx/);
+  assert.equal(forced.insights[0]?.priority, 1);
+  assert.equal(forced.insights[0]?.bodyHash, bodyHash(excerpt));
+});
+
+test("explicit classify chips stay visible when auto-classify would hide them", () => {
+  assert.equal(jevChipVisible({ enabled: true, configured: true, requested: false, usable: false }), false);
+  assert.equal(jevChipVisible({ enabled: true, configured: true, requested: true, usable: false }), true);
+  assert.equal(jevChipVisible({ enabled: false, configured: true, requested: true, usable: true }), true);
+  assert.equal(jevChipVisible({ enabled: true, configured: null, requested: false, usable: true }), false);
 });
 
 test("no key is a no-op and does not call Jev", async () => {

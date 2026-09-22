@@ -36,12 +36,10 @@ import {
   type SignatureTextRole,
 } from "../mailSignature";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
 import { setSignature, useSignature } from "../signatureStore";
 import type { AppState } from "../store";
 import type { Person } from "../types";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
 
 const KINDS: SignatureBlockKind[] = [
   "text",
@@ -68,13 +66,6 @@ const TEMPLATES: SignatureTemplate[] = [
 ];
 
 const FONTS = Object.keys(FONT_TITLES) as SignatureFont[];
-
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const BACKSPACE_BINDING: ShortcutBinding = { key: "backspace" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const DUPLICATE_BINDING: ShortcutBinding = { key: "d", meta: true };
 
 function accountPerson(state: AppState): Person | null {
   if (!state.account) return null;
@@ -313,7 +304,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
         <div className="sig-settings-well">
           <section className="sig-settings-section">
             <div className="sig-settings-section-head">
-              <span className="sig-settings-kicker">Usage</span>
+              <h3 className="sig-settings-kicker">Usage</h3>
             </div>
             <div className="signature-toolbar is-switches">
               <div className="sig-switch-pair">
@@ -375,7 +366,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
         <div className="sig-settings-well">
           <section className="sig-settings-section">
             <div className="sig-settings-section-head">
-              <span className="sig-settings-kicker">Actions</span>
+              <h3 className="sig-settings-kicker">Actions</h3>
             </div>
             <div className="signature-toolbar is-actions">
               <select
@@ -444,7 +435,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
           <div className="sig-settings-well sig-html-well">
             <section className="sig-settings-section">
               <div className="sig-settings-section-head">
-                <span className="sig-settings-kicker">HTML</span>
+                <h3 className="sig-settings-kicker">HTML</h3>
                 <span className="sig-settings-note">Paste Gmail HTML or write your own.</span>
               </div>
               <textarea
@@ -462,7 +453,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
             <div className="sig-settings-well sig-palette">
               <section className="sig-settings-section">
                 <div className="sig-settings-section-head">
-                  <span className="sig-settings-kicker">Blocks</span>
+                  <h3 className="sig-settings-kicker">Blocks</h3>
                 </div>
                 <div className="sig-add-list">
                   {KINDS.map((kind) => (
@@ -481,14 +472,12 @@ export function SettingsSignature({ state }: { state: AppState }) {
             <div className="sig-settings-well sig-canvas">
               <section className="sig-settings-section">
                 <div className="sig-settings-section-head">
-                  <span className="sig-settings-kicker">Layout</span>
+                  <h3 className="sig-settings-kicker">Layout</h3>
                 </div>
                 {empty ? (
                   <EmptyState
-                    compact
+                    quiet
                     align="start"
-                    icon="compose"
-                    kicker="Layout"
                     title="No blocks yet"
                     detail="Add one from Blocks, or apply a template."
                   />
@@ -581,7 +570,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
             <div className="sig-settings-well sig-inspector" data-sig-inspector="" ref={inspectorRef}>
               <section className="sig-settings-section">
                 <div className="sig-settings-section-head">
-                  <span className="sig-settings-kicker">Inspector</span>
+                  <h3 className="sig-settings-kicker">Inspector</h3>
                   <span className="sig-settings-note">
                     {selected ? BLOCK_TITLES[selected.kind] : "Select a block to edit it."}
                   </span>
@@ -640,10 +629,8 @@ export function SettingsSignature({ state }: { state: AppState }) {
                   />
                 ) : (
                   <EmptyState
-                    compact
+                    quiet
                     align="start"
-                    icon="inspector"
-                    kicker="Inspector"
                     title="No block selected"
                     detail="Choose a layout row, or press ↵ on one."
                   />
@@ -656,7 +643,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
         <div className="sig-settings-well sig-preview">
           <section className="sig-settings-section">
             <div className="sig-settings-section-head">
-              <span className="sig-settings-kicker">Inbox preview</span>
+              <h3 className="sig-settings-kicker">Inbox preview</h3>
               <span className="sig-settings-note">Recipients see this. Your bubbles do not.</span>
             </div>
             <iframe
@@ -668,40 +655,6 @@ export function SettingsSignature({ state }: { state: AppState }) {
           </section>
         </div>
       </div>
-      <footer className="shortcut-hints">
-        {signature.mode === "html" ? (
-          <>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              back
-            </span>
-          </>
-        ) : (
-          <>
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              select
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              edit
-            </span>
-            <span>
-              <ShortcutKeys binding={BACKSPACE_BINDING} />
-              remove
-            </span>
-            <span>
-              <ShortcutKeys binding={DUPLICATE_BINDING} />
-              duplicate
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              back
-            </span>
-          </>
-        )}
-      </footer>
     </div>
   );
 }

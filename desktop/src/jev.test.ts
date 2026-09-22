@@ -5,7 +5,11 @@ import {
   TONE_WEIGHT,
   bodyHash,
   computeUnreadMessageIDs,
+  insightForMessage,
   insightUsable,
+  isJevClassifiable,
+  jevChipVisible,
+  latestPerSender,
   messageExcerpt,
   normalizePriority,
   orderThreadMessages,
@@ -63,6 +67,46 @@ test("low confidence is not usable", () => {
   assert.equal(insightUsable({ toneConfidence: JEV_CONFIDENCE_MIN, priorityConfidence: JEV_CONFIDENCE_MIN }), true);
   assert.equal(insightUsable({ toneConfidence: JEV_CONFIDENCE_MIN - 0.01, priorityConfidence: 1 }), false);
   assert.equal(insightUsable({ toneConfidence: 1, priorityConfidence: 0.2 }), false);
+});
+
+test("a usable insight stays on the chip when the excerpt hash is in flight", () => {
+  const insight = {
+    messageId: "m1",
+    bodyHash: bodyHash("Can you make Friday?"),
+    tone: "urgent" as JevTone,
+    toneConfidence: 0.9,
+    priority: 2,
+    priorityConfidence: 0.9,
+    needsReply: 0.8,
+    model: "jev",
+    classifiedAt: "2026-09-21T00:00:00.000Z",
+  };
+  const cache = new Map([["m1", insight]]);
+  const matched = insightForMessage({ id: "m1", body: "Can you make Friday?" }, cache);
+  assert.equal(matched?.tone, "urgent");
+  const stale = insightForMessage({ id: "m1", body: "Can you make Friday? Updated time." }, cache);
+  assert.equal(stale?.tone, "urgent");
+  const weak = {
+    ...insight,
+    toneConfidence: 0.1,
+    priorityConfidence: 0.1,
+  };
+  assert.equal(
+    insightForMessage({ id: "m1", body: "different" }, new Map([["m1", weak]])),
+    null,
+  );
+  assert.equal(
+    insightForMessage({ id: "m1", body: "different" }, new Map([["m1", weak]]), { holdStale: true })?.tone,
+    "urgent",
+  );
+});
+
+test("explicit classify shows a chip even when auto-classify would hide it", () => {
+  assert.equal(jevChipVisible({ enabled: true, configured: true, requested: false, usable: false }), false);
+  assert.equal(jevChipVisible({ enabled: true, configured: true, requested: true, usable: false }), true);
+  assert.equal(jevChipVisible({ enabled: false, configured: true, requested: true, usable: true }), true);
+  assert.equal(jevChipVisible({ enabled: true, configured: null, requested: false, usable: true }), false);
+  assert.equal(jevChipVisible({ enabled: true, configured: true, requested: false, usable: true }), true);
 });
 
 test("prioritized order swaps unread slots and leaves read messages in place", () => {
@@ -131,6 +175,10 @@ test("excerpt strips html, quotes, and signatures and the hash follows the text"
   });
   assert.equal(plain, "Can you make Friday?");
   assert.notEqual(bodyHash(plain), bodyHash(`${plain}!`));
+  assert.equal(
+    messageExcerpt({ body: "Connecting us with him would be great. We&#39;ve put in two requests." }),
+    "Connecting us with him would be great. We've put in two requests.",
+  );
 });
 
 test("unread ids prefer per-message stamps and ignore mail you sent", () => {
@@ -141,6 +189,27 @@ test("unread ids prefer per-message stamps and ignore mail you sent", () => {
     { id: "d", from: "priya@northline.co", sentAt: "2026-09-21T13:00:00.000Z", unread: true },
   ];
   assert.deepEqual(computeUnreadMessageIDs({ unread: true }, messages, "ryan@z8l.app"), ["c", "d"]);
+});
+
+test("classifiable mail is not a draft and has an excerpt", () => {
+  assert.equal(isJevClassifiable({ from: "maya@northline.co", body: "Can you make Friday?" }), true);
+  assert.equal(isJevClassifiable({ from: "ryan@z8l.app", body: "On my way." }), true);
+  assert.equal(isJevClassifiable({ from: "maya@northline.co", body: "Draft body", isDraft: true }), false);
+  assert.equal(isJevClassifiable({ from: "maya@northline.co", body: "   " }), false);
+});
+
+test("latest per sender keeps one message each, newest by sentAt", () => {
+  const messages = [
+    { id: "a", from: "maya@northline.co", sentAt: "2026-09-21T10:00:00.000Z", body: "first" },
+    { id: "b", from: "jordan@northline.co", sentAt: "2026-09-21T11:00:00.000Z", body: "hey" },
+    { id: "c", from: "Maya@northline.co", sentAt: "2026-09-21T12:00:00.000Z", body: "second" },
+    { id: "d", from: "jordan@northline.co", sentAt: "2026-09-21T13:00:00.000Z", isDraft: true, body: "draft" },
+    { id: "e", from: "priya@northline.co", sentAt: "2026-09-21T09:00:00.000Z", body: "early" },
+  ];
+  assert.deepEqual(
+    latestPerSender(messages).map((message) => message.id),
+    ["e", "b", "c"],
+  );
 });
 
 test("unstamped unread threads use the incoming tail", () => {

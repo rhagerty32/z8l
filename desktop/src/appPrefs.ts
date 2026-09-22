@@ -33,6 +33,7 @@ export type UnreadAccent =
 export type OutgoingAccent = "z8l" | UnreadAccent;
 
 export type WaitingDismissControl = "done" | "icon";
+export type JevToneStyle = "chip" | "gradient";
 
 export type AppPrefs = {
   sidebarOpen: boolean;
@@ -65,6 +66,8 @@ export type AppPrefs = {
   threadSplitRow: number;
   /** Classify unread messages with Jev when a key is available. */
   jevEnabled: boolean;
+  /** How Jev tone renders on a message. */
+  jevToneStyle: JevToneStyle;
   /** Unread ordering inside an open thread. */
   threadUnreadOrder: "prioritized" | "chronological";
 };
@@ -100,6 +103,7 @@ export const PREF_KEYS = {
   threadSplitCol1: "z8l.threadSplitCol1",
   threadSplitRow: "z8l.threadSplitRow",
   jevEnabled: "z8l.jevEnabled",
+  jevToneStyle: "z8l.jevToneStyle",
   threadUnreadOrder: "z8l.threadUnreadOrder",
 } as const;
 
@@ -163,6 +167,7 @@ const DEFAULTS: AppPrefs = {
   threadSplitCol1: 1 / 3,
   threadSplitRow: 0.5,
   jevEnabled: true,
+  jevToneStyle: "chip",
   threadUnreadOrder: "prioritized",
 };
 
@@ -295,6 +300,7 @@ function loadPrefs(): AppPrefs {
     threadSplitCol1: readStoredRatio(PREF_KEYS.threadSplitCol1, DEFAULTS.threadSplitCol1),
     threadSplitRow: readStoredRatio(PREF_KEYS.threadSplitRow, DEFAULTS.threadSplitRow),
     jevEnabled: readBool(PREF_KEYS.jevEnabled, DEFAULTS.jevEnabled),
+    jevToneStyle: readString(PREF_KEYS.jevToneStyle, ["chip", "gradient"] as const, DEFAULTS.jevToneStyle),
     threadUnreadOrder: readString(
       PREF_KEYS.threadUnreadOrder,
       ["prioritized", "chronological"] as const,
@@ -428,6 +434,7 @@ function commit(next: AppPrefs) {
   persistFloat(PREF_KEYS.threadSplitCol1, next.threadSplitCol1);
   persistFloat(PREF_KEYS.threadSplitRow, next.threadSplitRow);
   persistBool(PREF_KEYS.jevEnabled, next.jevEnabled);
+  persistString(PREF_KEYS.jevToneStyle, next.jevToneStyle);
   persistString(PREF_KEYS.threadUnreadOrder, next.threadUnreadOrder);
   applyListChrome(next);
   emit();

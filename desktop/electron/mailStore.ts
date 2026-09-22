@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
-import { mailPath, prefsPath } from "./paths.js";
+import { mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import type { Conversation, DataMode, GmailLabel, GmailLabelColor, MailCache, Message, Person } from "./types.js";
 
 export type AppIconStyle = "light" | "dark" | "clear";
@@ -68,6 +68,46 @@ export const prefsStore = {
   save(patch: Partial<Prefs>): void {
     const next: Prefs = { ...this.load(), ...patch };
     fs.writeFileSync(prefsPath(), JSON.stringify(next, null, 2), { mode: 0o600 });
+  },
+};
+
+export type QuotaBackoffState = {
+  quietUntil: number;
+  strikes: number;
+};
+
+export const quotaBackoffStore = {
+  load(): QuotaBackoffState {
+    try {
+      const raw = JSON.parse(fs.readFileSync(quotaBackoffPath(), "utf8")) as Partial<QuotaBackoffState>;
+      const quietUntil =
+        typeof raw.quietUntil === "number" && Number.isFinite(raw.quietUntil) ? raw.quietUntil : 0;
+      const strikes =
+        typeof raw.strikes === "number" && Number.isFinite(raw.strikes)
+          ? Math.max(0, Math.floor(raw.strikes))
+          : 0;
+      return { quietUntil, strikes };
+    } catch {
+      return { quietUntil: 0, strikes: 0 };
+    }
+  },
+  save(state: QuotaBackoffState): void {
+    if (state.quietUntil <= Date.now()) {
+      this.clear();
+      return;
+    }
+    fs.writeFileSync(
+      quotaBackoffPath(),
+      JSON.stringify({ quietUntil: state.quietUntil, strikes: state.strikes }),
+      { mode: 0o600 },
+    );
+  },
+  clear(): void {
+    try {
+      fs.unlinkSync(quotaBackoffPath());
+    } catch {
+      /* already gone */
+    }
   },
 };
 

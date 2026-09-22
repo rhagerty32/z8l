@@ -7,7 +7,6 @@ import {
   Paperclip,
   Plus,
   Quote,
-  Send,
   Sparkles,
   Tag,
   User,
@@ -395,7 +394,6 @@ export function Composer({
   suggestionPending = false,
   onAcceptSuggestion,
   slashEnabled = true,
-  showsSend = true,
   showsMergeTagBar = false,
   people = [],
   labels = [],
@@ -428,7 +426,6 @@ export function Composer({
   suggestionPending?: boolean;
   onAcceptSuggestion?: () => void;
   slashEnabled?: boolean;
-  showsSend?: boolean;
   showsMergeTagBar?: boolean;
   people?: Person[];
   labels?: SlashLabel[];
@@ -470,7 +467,6 @@ export function Composer({
     ...(addressing?.cc ?? []),
     ...(replyToEmails ?? []),
   ]);
-  const sendShortcut = formatShortcutLabel(bindings.send);
   const lastValue = useRef(value);
   const acceptedSuggestion = useRef(false);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
@@ -984,6 +980,7 @@ export function Composer({
   const hasFormatButtons =
     Boolean(onPendingAttachmentsChange) ||
     Boolean(onDraftReply) ||
+    Boolean(onScheduleLater) ||
     showHubSpot ||
     editorSettings.showBold ||
     editorSettings.showItalic ||
@@ -1156,6 +1153,13 @@ export function Composer({
                   {showHubSpot ? (
                     <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
                   ) : null}
+                  {onScheduleLater ? (
+                    <SendLaterMenu
+                      disabled={isEmptyHtml(value)}
+                      unavailable={scheduleHelp}
+                      onSchedule={onScheduleLater}
+                    />
+                  ) : null}
                 </div>
                 {editorSettings.showBold || editorSettings.showItalic ? (
                   <>
@@ -1232,7 +1236,6 @@ export function Composer({
           className="composer"
           onSubmit={(e) => {
             e.preventDefault();
-            trySend();
           }}
         >
           <div className="composer-editor-stack">
@@ -1591,6 +1594,9 @@ export function Composer({
                 attachInputRef.current?.click();
                 return;
               }
+              if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                return;
+              }
               if (eventMatchesShortcut(e, "newLine")) {
                 e.preventDefault();
                 ref.current?.focus();
@@ -1600,48 +1606,6 @@ export function Composer({
             }}
           />
           </div>
-          {showsSend ? (
-          <div className="composer-footer">
-            <div className="composer-hint">
-              <span>
-                New line
-                <ShortcutKeys binding={bindings.newLine} />
-              </span>
-              {onScheduleLater ? (
-                <span>
-                  Later
-                  <ShortcutKeys binding={bindings.scheduleSend} />
-                </span>
-              ) : null}
-              {onPendingAttachmentsChange ? (
-                <span>
-                  Attach
-                  <ShortcutKeys binding={bindings.attachFile} />
-                </span>
-              ) : null}
-            </div>
-            <div className="send-controls">
-              <button
-                className="send send-primary"
-                type="submit"
-                disabled={isEmptyHtml(value)}
-                aria-label={`Send (${sendShortcut})`}
-                title={`Send (${sendShortcut})`}
-              >
-                <Send size={14} strokeWidth={1.9} aria-hidden />
-                <span>Send</span>
-                <ShortcutKeys binding={bindings.send} />
-              </button>
-              {onScheduleLater ? (
-                <SendLaterMenu
-                  disabled={isEmptyHtml(value)}
-                  unavailable={scheduleHelp}
-                  onSchedule={onScheduleLater}
-                />
-              ) : null}
-            </div>
-          </div>
-          ) : null}
         </form>
         {showsMergeTagBar ? (
           <div className="slash-merge-bar">

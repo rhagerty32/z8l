@@ -1,6 +1,7 @@
 import { editorPlainText } from "./editorSettings";
 import { emailHtmlForBubble, looksLikeHtml } from "./emailHtml";
 import { peelEmail } from "./emailPeel";
+import { decodeHtmlEntities } from "./htmlEntities.ts";
 import type { Message } from "./types";
 
 export type ThreadFindField = "body" | "quoted" | "signature";
@@ -71,7 +72,7 @@ export function bodyText(message: Message): string {
 }
 
 export function quotedText(message: Message): string {
-  const stored = (message.quotedBody ?? "").trim();
+  const stored = decodeHtmlEntities((message.quotedBody ?? "").trim());
   if (stored) return stored;
   const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   return peelEmail(rawHtml || message.body, { senderEmail: message.from }).quotedText;

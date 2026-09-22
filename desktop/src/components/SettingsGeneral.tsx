@@ -29,17 +29,8 @@ import { clearWaitingDismiss, useWaitingDismissed, waitingDismissedIDs } from ".
 import type { InboxSortMode, Nav } from "../types";
 import { domainOf, isValidEmail, normalizeEmail, workDomains } from "../teamAlignment";
 import type { Person } from "../types";
-import type { ShortcutBinding } from "../shortcuts";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
-
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const BACKSPACE_BINDING: ShortcutBinding = { key: "backspace" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 type GeneralList = "muted-threads" | "waiting-done" | "muted-senders" | "team-people";
 
@@ -263,9 +254,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {mutedThreads.length === 0 ? (
             <EmptyState
-              compact
+              quiet
               align="start"
-              icon="snooze"
               title="No muted threads"
               detail="Mute from the inspector or a thread’s context menu."
             />
@@ -307,9 +297,9 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {prefs.waitingEnabled ? (
             <>
-              <div className="general-settings-section-head">
-                <span className="general-settings-kicker">Done control</span>
-                <span className="general-settings-note">How you mark a waiting thread as not needing a reply.</span>
+              <div className="general-settings-section-head is-sub">
+                <h4 className="general-settings-kicker">Done control</h4>
+                <p className="general-settings-note">How you mark a waiting thread as not needing a reply.</p>
               </div>
               <div className="theme-picker pref-choice-grid">
                 {WAITING_DISMISS_CONTROLS.map((option) => (
@@ -330,9 +320,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
               </div>
               {dismissedThreads.length === 0 ? (
                 <EmptyState
-                  compact
+                  quiet
                   align="start"
-                  icon="noReply"
                   title="Nothing marked Done"
                   detail="Waiting threads you mark Done show up here."
                 />
@@ -364,9 +353,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {prefs.mutedSenders.length === 0 ? (
             <EmptyState
-              compact
+              quiet
               align="start"
-              icon="close"
               title="No muted senders"
               detail="Add an address or @domain below."
             />
@@ -461,9 +449,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {teamPeople.length === 0 ? (
             <EmptyState
-              compact
+              quiet
               align="start"
-              icon="imbox"
               title="No teammates yet"
               detail="Add an email below. Work-domain people can be added in bulk."
             />
@@ -552,30 +539,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           {teamStatus ? <p className="general-settings-status">{teamStatus}</p> : null}
         </GeneralSection>
       </div>
-      <footer className="shortcut-hints">
-        <span>
-          click or
-          <ShortcutKeys binding={ENTER_BINDING} />
-          to activate
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          cancel
-        </span>
-        <span>
-          <ShortcutKeys binding={BACKSPACE_BINDING} />
-          remove
-        </span>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={TAB_BINDING} />
-          cycle
-        </span>
-      </footer>
     </div>
   );
 }
@@ -592,18 +555,16 @@ function GeneralSection({
   children?: ReactNode;
 }) {
   return (
-    <div className="general-settings-well">
-      <section className="general-settings-section">
-        <div className={extra ? "general-settings-section-head is-split" : "general-settings-section-head"}>
-          <div>
-            <span className="general-settings-kicker">{kicker}</span>
-            {note ? <span className="general-settings-note">{note}</span> : null}
-          </div>
-          {extra}
+    <section className="general-settings-well">
+      <div className={extra ? "general-settings-section-head is-split" : "general-settings-section-head"}>
+        <div>
+          <h3 className="general-settings-kicker">{kicker}</h3>
+          {note ? <p className="general-settings-note">{note}</p> : null}
         </div>
-        {children}
-      </section>
-    </div>
+        {extra}
+      </div>
+      {children}
+    </section>
   );
 }
 

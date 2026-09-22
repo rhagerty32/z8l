@@ -13,6 +13,7 @@ export function EmptyState({
   hint,
   tone = "default",
   compact = false,
+  quiet = false,
   align = "center",
   well = false,
 }: {
@@ -24,6 +25,7 @@ export function EmptyState({
   hint?: ReactNode;
   tone?: EmptyTone;
   compact?: boolean;
+  quiet?: boolean;
   align?: EmptyAlign;
   well?: boolean;
 }) {
@@ -33,6 +35,7 @@ export function EmptyState({
         "empty-state",
         `is-${tone}`,
         compact ? "is-compact" : "",
+        quiet ? "is-quiet" : "",
         align === "start" ? "is-start" : "",
         well ? "is-well" : "",
       ]
@@ -40,7 +43,7 @@ export function EmptyState({
         .join(" ")}
       role={tone === "error" ? "alert" : "status"}
     >
-      {icon ? (
+      {icon && !quiet ? (
         <span className="empty-state-mark" aria-hidden>
           <Icon name={icon} size={compact ? 15 : 17} />
         </span>

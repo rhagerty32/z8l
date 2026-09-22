@@ -22,12 +22,6 @@ import { stepPersonItem } from "../personPopoverNav";
 import { EmptyState } from "./EmptyState";
 import { ShortcutKeys } from "./ShortcutHint";
 
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const BACKSPACE_BINDING: ShortcutBinding = { key: "backspace" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-
 export function SettingsShortcuts() {
   useShortcutBindings();
   const prefs = useAppPrefs();
@@ -211,11 +205,8 @@ export function SettingsShortcuts() {
       <div className="settings-body settings-shortcuts-body">
         {sections.length === 0 ? (
           <EmptyState
-            well
-            compact
+            quiet
             align="start"
-            icon="search"
-            kicker="Shortcuts"
             title="No shortcuts match"
             detail={
               query.trim()
@@ -228,7 +219,7 @@ export function SettingsShortcuts() {
             {sections.map(({ section, actions }) => (
               <section key={section.id} className="shortcut-section">
                 <div className="shortcut-section-head">
-                  <span className="shortcut-section-kicker">{section.title}</span>
+                  <h3 className="shortcut-section-kicker">{section.title}</h3>
                   {section.id === "composer" ? (
                     <span className="shortcut-section-note">
                       Return sends; ⇧Return inserts a newline, unless you rebind them.
@@ -312,26 +303,6 @@ export function SettingsShortcuts() {
         )}
         {note ? <p className="pref-note">{note}</p> : null}
       </div>
-      <footer className="shortcut-hints">
-        <span>
-          click or
-          <ShortcutKeys binding={ENTER_BINDING} />
-          to rebind
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          cancel
-        </span>
-        <span>
-          <ShortcutKeys binding={BACKSPACE_BINDING} />
-          restore default
-        </span>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-      </footer>
     </div>
   );
 }

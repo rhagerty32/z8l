@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { desktopAPI } from "../desktopApi";
 import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
+import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./RawHtmlViewer";
 import { editorPlainText } from "../editorSettings";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
@@ -9,18 +10,11 @@ import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
-import { useThreadJev, type JevChip } from "../useThreadJev";
+import { isJevClassifiable, useJevMessageUi, useThreadJev } from "../useThreadJev";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import {
-  Copy,
-  FileCode,
-  Forward,
-  Quote,
-  Reply,
-  ReplyAll,
-} from "lucide-react";
+import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import {
   formatShortcutLabel,
   getBinding,
@@ -116,6 +110,11 @@ export function Thread({
     mode: prefs.threadUnreadOrder,
     settingsOpen: state.settingsOpen,
   });
+  const classifyLatest = useRef(jev.classifyMessage);
+  classifyLatest.current = jev.classifyMessage;
+  const classifyMessage = useCallback((message: Message) => {
+    classifyLatest.current(message);
+  }, []);
   const draft = state.draftByThread[conversation.id] ?? "";
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -166,18 +165,21 @@ export function Thread({
     stickToBottom.current = true;
   }
 
-  // Before paint: opening a thread must already be at the latest message.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || !stickToBottom.current || findOpen) return;
+    if (!el || findOpenRef.current) return;
     scrollThreadToEnd(el);
-  });
+  }, [conversation.id]);
 
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const onScroll = () => {
       stickToBottom.current = threadScrolledToEnd(el);
+      noteThreadScrolling();
+    };
+    const onWheel = () => {
+      noteThreadScrolling();
     };
     const pinIfStuck = () => {
       if (findOpenRef.current || !stickToBottom.current) return;
@@ -188,11 +190,16 @@ export function Thread({
     ro.observe(el);
     if (inner instanceof HTMLElement) ro.observe(inner);
     el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("load", pinIfStuck, true);
     return () => {
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", onWheel);
       el.removeEventListener("load", pinIfStuck, true);
+      window.clearTimeout(threadScrollIdle);
+      threadScrolling = false;
+      document.documentElement.classList.remove("is-thread-scrolling");
     };
   }, [conversation.id]);
 
@@ -398,8 +405,17 @@ export function Thread({
     : replyAddressing({ mode: "replyAll", room, primary: lastOther?.from ?? room[0] });
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
 
+  const jevContext = useMemo(
+    () => ({
+      classifyMessage,
+      configured: jev.configured,
+      enabled: prefs.jevEnabled,
+    }),
+    [classifyMessage, jev.configured, prefs.jevEnabled],
+  );
+
   return (
-    <ThreadJevContext.Provider value={jev.chipFor}>
+    <ThreadJevContext.Provider value={jevContext}>
     <section
       className={[
         active ? "thread-pane" : "thread-pane is-inactive",
@@ -468,6 +484,7 @@ export function Thread({
         <div className="thread-actions">
           <ThreadJevOrder
             count={jev.unreadCount}
+            classifiableCount={jev.classifiableCount}
             mode={prefs.threadUnreadOrder}
             enabled={prefs.jevEnabled}
             configured={jev.configured}
@@ -689,28 +706,84 @@ export function Thread({
   );
 }
 
-const ThreadJevContext = createContext<(message: Message) => JevChip | null>(() => null);
+const JEV_HOVER_CLASSIFY_MS = 250;
+const JEV_SCROLL_IDLE_MS = 140;
 
-function useJevChip(message: Message) {
-  return useContext(ThreadJevContext)(message);
+const hoverPauseListeners = new Set<() => void>();
+const hoverResumeListeners = new Set<() => void>();
+let threadScrolling = false;
+let threadScrollIdle = 0;
+
+function noteThreadScrolling() {
+  if (!threadScrolling) {
+    threadScrolling = true;
+    document.documentElement.classList.add("is-thread-scrolling");
+    hoverPauseListeners.forEach((listener) => listener());
+  }
+  window.clearTimeout(threadScrollIdle);
+  threadScrollIdle = window.setTimeout(() => {
+    threadScrolling = false;
+    document.documentElement.classList.remove("is-thread-scrolling");
+    hoverResumeListeners.forEach((listener) => listener());
+  }, JEV_SCROLL_IDLE_MS);
+}
+
+const ThreadJevContext = createContext<{
+  classifyMessage: (message: Message) => void;
+  configured: boolean | null;
+  enabled: boolean;
+}>({
+  classifyMessage: () => {},
+  configured: null,
+  enabled: false,
+});
+
+/** Play tone-enter only when a tone appears or the tone value changes — not on every render. */
+function useToneEnter(tone: string | undefined) {
+  const shown = useRef<string | undefined>(undefined);
+  const [enter, setEnter] = useState(false);
+
+  useLayoutEffect(() => {
+    if (!tone) {
+      shown.current = undefined;
+      setEnter(false);
+      return;
+    }
+    if (shown.current === tone) {
+      setEnter(false);
+      return;
+    }
+    setEnter(true);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const id = window.setTimeout(() => {
+      shown.current = tone;
+      setEnter(false);
+    }, reduce ? 180 : 280);
+    return () => window.clearTimeout(id);
+  }, [tone]);
+
+  return enter;
 }
 
 function ThreadJevOrder({
   count,
+  classifiableCount,
   mode,
   enabled,
   configured,
   reordered,
 }: {
   count: number;
+  classifiableCount: number;
   mode: "prioritized" | "chronological";
   enabled: boolean;
   configured: boolean | null;
   reordered: boolean;
 }) {
-  if (!enabled || count < 1) return null;
+  if (!enabled) return null;
   if (configured == null) return null;
   if (!configured) {
+    if (count < 1 && classifiableCount < 1) return null;
     return (
       <button
         type="button"
@@ -722,6 +795,7 @@ function ThreadJevOrder({
       </button>
     );
   }
+  if (count < 1) return null;
   return (
     <div className="thread-jev">
       <div className="pref-segment jev-order" role="radiogroup" aria-label="Unread order">
@@ -1162,7 +1236,7 @@ function Bubble({
       }),
     [htmlSource, message.body, message.from, who.name, who.signatureText],
   );
-  const quoted = (message.quotedBody ?? "").trim() || peeled.quotedText;
+  const quoted = decodeHtmlEntities((message.quotedBody ?? "").trim()) || peeled.quotedText;
   const { body: visibleBody } = splitSignature(message.body, message.signatureBody, who.signatureText);
   const isQuotedHit = findHit?.messageID === message.id && findHit.field === "quoted";
   const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
@@ -1174,7 +1248,58 @@ function Bubble({
   const scheduled = Boolean(message.scheduledAt || message.isDraft);
   const showRail = runStyle === "spine" && (grouped || runRole === "first");
   const showAvatar = !grouped;
-  const jevChip = useJevChip(message);
+  const prefs = useAppPrefs();
+  const jev = useContext(ThreadJevContext);
+  const { chip: jevChip, classifying } = useJevMessageUi(message, jev.enabled);
+  const toneEnter = useToneEnter(jevChip?.tone);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
+
+  const clearHoverClassify = useCallback(() => {
+    if (hoverTimer.current == null) return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  }, []);
+
+  const startHoverClassify = useCallback(() => {
+    if (threadScrolling) return;
+    if (!jev.enabled || jev.configured !== true) return;
+    if (!isJevClassifiable(message) || message.isDraft || classifying || jevChip) return;
+    if (hoverTimer.current != null) return;
+    hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = null;
+      if (threadScrolling) return;
+      jev.classifyMessage(message);
+    }, JEV_HOVER_CLASSIFY_MS);
+  }, [classifying, jev, jevChip, message]);
+
+  const onBubblePointerEnter = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
+    startHoverClassify();
+  };
+
+  const onBubblePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
+    startHoverClassify();
+  };
+
+  useEffect(() => {
+    clearHoverClassify();
+    return () => clearHoverClassify();
+  }, [clearHoverClassify, message.id]);
+
+  useEffect(() => {
+    hoverPauseListeners.add(clearHoverClassify);
+    const onResume = () => {
+      if (!bubbleRef.current?.matches(":hover")) return;
+      startHoverClassify();
+    };
+    hoverResumeListeners.add(onResume);
+    return () => {
+      hoverPauseListeners.delete(clearHoverClassify);
+      hoverResumeListeners.delete(onResume);
+    };
+  }, [clearHoverClassify, startHoverClassify]);
 
   const openProfile = () => {
     const rect = profileAnchorRect(avatarRef.current);
@@ -1195,7 +1320,6 @@ function Bubble({
         "bubble-row",
         outgoing ? "is-out" : "is-in",
         scheduled ? "is-scheduled" : "",
-        jevChip?.high ? "is-priority-high" : "",
         grouped ? "is-grouped" : "",
         compact ? "is-compact" : "",
         `is-run-${runStyle}`,
@@ -1270,9 +1394,14 @@ function Bubble({
                 </strong>
               )
             ) : null}
-            {jevChip ? (
-              <span className="tone-chip" data-tone={jevChip.tone}>
-                {jevChip.label}
+            {prefs.jevToneStyle === "chip" && (jevChip || classifying) ? (
+              <span
+                className={["tone-chip", jevChip && toneEnter ? "tone-enter" : "", !jevChip ? "is-pending" : ""]
+                  .filter(Boolean)
+                  .join(" ")}
+                data-tone={jevChip?.tone}
+              >
+                {jevChip ? jevChip.label : "Classifying…"}
               </span>
             ) : null}
             {showTime ? (
@@ -1288,7 +1417,26 @@ function Bubble({
           </div>
         ) : null}
         <div
-          className={richLayout ? "bubble is-rich-mail" : "bubble"}
+          ref={bubbleRef}
+          className={[
+            "bubble",
+            richLayout ? "is-rich-mail" : "",
+            prefs.jevToneStyle === "gradient" && jevChip && toneEnter ? "tone-enter" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-tone={
+            prefs.jevToneStyle === "gradient" && jevChip
+              ? jevChip.tone
+              : prefs.jevToneStyle === "gradient" && classifying
+                ? "neutral"
+                : undefined
+          }
+          data-jev-pending={prefs.jevToneStyle === "gradient" && classifying && !jevChip ? "" : undefined}
+          onPointerEnter={onBubblePointerEnter}
+          onPointerMove={onBubblePointerMove}
+          onPointerLeave={clearHoverClassify}
+          onPointerCancel={clearHoverClassify}
           onContextMenu={(e) => {
             e.preventDefault();
             setMenu({ x: e.clientX, y: e.clientY });
@@ -1601,7 +1749,7 @@ function QuotedBody({
   findQuery: string;
   findHit: ThreadFindHit | null;
 }) {
-  const quoted = (message.quotedBody ?? "").trim();
+  const quoted = decodeHtmlEntities((message.quotedBody ?? "").trim());
   if (!quoted) return null;
   const quotedHit = findHit?.field === "quoted" && findHit.messageID === message.id ? findHit : null;
   const parts = highlightPlain(quoted, findQuery, quotedHit, "quoted", message.id);
@@ -1625,7 +1773,7 @@ function QuotedBody({
 function plainBody(message: Message): string {
   const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   if (rawHtml) return editorPlainText(emailHtmlForBubble(rawHtml));
-  return message.body.trim();
+  return decodeHtmlEntities(message.body).trim();
 }
 
 function quotedBodyFrom(messages: Message[], email: string | null, selfEmail?: string): string | null {
@@ -1636,7 +1784,7 @@ function quotedBodyFrom(messages: Message[], email: string | null, selfEmail?: s
   if (!message) return null;
   const html = message.htmlBody?.trim();
   if (html) return html;
-  const plain = message.body.trim();
+  const plain = decodeHtmlEntities(message.body).trim();
   return plain || null;
 }
 

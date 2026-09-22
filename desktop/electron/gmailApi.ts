@@ -116,6 +116,10 @@ export function formatGmailQuotaWait(waitMs: number): string {
   return `Gmail’s rate limit is exhausted. Wait about ${minutes} minutes, then click Resync.`;
 }
 
+export function isGmailQuotaWaitMessage(message: string | null | undefined): boolean {
+  return typeof message === "string" && /rate limit is exhausted/i.test(message);
+}
+
 export type GmailThreadDetail = "metadata" | "full";
 
 export type GmailThreadPage = {

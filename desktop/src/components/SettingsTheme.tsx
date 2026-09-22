@@ -43,7 +43,7 @@ import {
 } from "../chrome";
 import { desktopAPI, type AppIconStyle } from "../desktopApi";
 import { stepPersonItem } from "../personPopoverNav";
-import { getBinding, type ShortcutBinding } from "../shortcuts";
+import { getBinding } from "../shortcuts";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
 import lightIcon from "@app-icons/AppIconLight.png";
@@ -51,14 +51,6 @@ import darkIcon from "@app-icons/AppIconDark.png";
 import clearIcon from "@app-icons/AppIconClear.png";
 import { ShortcutKeys } from "./ShortcutHint";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
-
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
-const RIGHT_BINDING: ShortcutBinding = { key: "arrowright" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
   { id: "light", label: "Light", src: lightIcon },
@@ -374,28 +366,6 @@ export function SettingsTheme() {
           </div>
         </AppearanceWell>
       </div>
-      <footer className="shortcut-hints">
-        <span>
-          click or
-          <ShortcutKeys binding={ENTER_BINDING} />
-          to activate
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          cancel
-        </span>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          <ShortcutKeys binding={LEFT_BINDING} />
-          <ShortcutKeys binding={RIGHT_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={TAB_BINDING} />
-          cycle
-        </span>
-      </footer>
     </div>
   );
 }
@@ -414,18 +384,16 @@ function AppearanceWell({
   children?: ReactNode;
 }) {
   return (
-    <div className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}>
-      <section className="appearance-settings-section">
-        <div className={extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}>
-          <div>
-            <span className="appearance-settings-kicker">{kicker}</span>
-            {note ? <span className="appearance-settings-note">{note}</span> : null}
-          </div>
-          {extra}
+    <section className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}>
+      <div className={extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}>
+        <div>
+          <h3 className="appearance-settings-kicker">{kicker}</h3>
+          {note ? <p className="appearance-settings-note">{note}</p> : null}
         </div>
-        {children}
-      </section>
-    </div>
+        {extra}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -441,8 +409,8 @@ function AppearanceBlock({
   return (
     <div className="appearance-settings-block">
       <div className="appearance-settings-section-head">
-        <span className="appearance-settings-kicker">{kicker}</span>
-        {note ? <span className="appearance-settings-note">{note}</span> : null}
+          {kicker ? <h4 className="appearance-settings-kicker is-sub">{kicker}</h4> : null}
+          {note ? <p className="appearance-settings-note">{note}</p> : null}
       </div>
       {children}
     </div>
@@ -584,8 +552,8 @@ function ColorThemeStudio({
       ) : (
         <>
           <div className="appearance-settings-section-head">
-            <span className="appearance-settings-kicker">Theme colors</span>
-            <span className="appearance-settings-note">These follow Color Mode. Edit the light set in Light, the dark set in Dark.</span>
+            <h4 className="appearance-settings-kicker is-sub">Theme colors</h4>
+            <p className="appearance-settings-note">These follow Color Mode. Edit the light set in Light, the dark set in Dark.</p>
           </div>
           <div className="theme-color-actions">
             <button className="ghost-chip" type="button" onClick={() => void share()}>

@@ -5,6 +5,7 @@ import {
   formatGmailQuotaWait,
   gmailRetryBackoffMs,
   isGmailQuotaStatus,
+  isGmailQuotaWaitMessage,
   shouldRetryGmailRequest,
 } from "./gmailApi.js";
 
@@ -51,6 +52,12 @@ test("shouldRetryGmailRequest does not retry quota or permission 403s", () => {
 test("formatGmailQuotaWait uses seconds under 90s and minutes after", () => {
   assert.match(formatGmailQuotaWait(45_000), /Wait 45 seconds/);
   assert.match(formatGmailQuotaWait(120_000), /Wait about 2 minutes/);
+});
+
+test("isGmailQuotaWaitMessage matches pause copy and ignores other auth errors", () => {
+  assert.equal(isGmailQuotaWaitMessage(formatGmailQuotaWait(240_000)), true);
+  assert.equal(isGmailQuotaWaitMessage("Google sign-in needs the Electron app."), false);
+  assert.equal(isGmailQuotaWaitMessage(null), false);
 });
 
 test("shouldRetryGmailRequest keeps 429/503 retry behavior", () => {

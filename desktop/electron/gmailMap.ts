@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { decodeHtmlEntities } from "./htmlEntities.js";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
 import type { GmailPayload, GmailThread } from "./gmailApi.js";
@@ -166,17 +167,15 @@ function decodeParts(payload?: GmailPayload): { plain?: string; html?: string } 
 }
 
 function htmlToText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n")
-    .replace(/<\/div>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)))
+  return decodeHtmlEntities(
+    html
+      .replace(/<style[\s\S]*?<\/style>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<\/div>/gi, "\n")
+      .replace(/<[^>]+>/g, ""),
+  )
+    .replace(/\u00a0/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -299,7 +298,7 @@ function clipMime(payload?: GmailPayload): {
     };
   }
   if (parts.plain) {
-    const split = splitPlainQuote(parts.plain);
+    const split = splitPlainQuote(decodeHtmlEntities(parts.plain));
     const peeled = peelPlainSignature(split.visible);
     return {
       body: peeled.body,
@@ -709,7 +708,7 @@ function mapThread(
     const isDraft = labels.has("DRAFT");
 
     if (isPartial) {
-      const snippet = (gmail.snippet ?? "").replaceAll("\n", " ").trim();
+      const snippet = decodeHtmlEntities((gmail.snippet ?? "").replaceAll("\n", " ")).trim();
       mapped.push({
         id: stableUuid("msg", accountEmail, gmail.id),
         conversationID,

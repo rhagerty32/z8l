@@ -21,17 +21,9 @@ import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import type { JevStatus } from "../desktopApi";
 import { grokBotConfigured, patchGrokBot, useIntegrations, type GrokBotConfig } from "../integrations";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
 import { formatLastSeen, useTailscale } from "../tailscaleStore";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
 import { SlackCard } from "./SlackSend";
-
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function userKey(email: string) {
   return email.trim().toLowerCase();
@@ -177,12 +169,11 @@ export function SettingsIntegrations() {
             ) : null}
           </dl>
           <div className="plugin-people" data-plugin-people="">
-            <span className="plugin-settings-kicker">Active users</span>
+            <h4 className="plugin-settings-kicker is-sub">Active users</h4>
             {users.length === 0 ? (
               <EmptyState
-                compact
+                quiet
                 align="start"
-                icon="imbox"
                 title="No teammates online"
                 detail="Nobody else with z8l open yet. They need Tailscale and z8l running."
               />
@@ -306,26 +297,6 @@ export function SettingsIntegrations() {
         <HubSpotCard onEditingChange={setHubspotEditing} revertRef={revertHubSpot} />
         <SlackCard />
       </div>
-      <footer className="shortcut-hints">
-        <span>
-          click or
-          <ShortcutKeys binding={ENTER_BINDING} />
-          to activate
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          cancel
-        </span>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={TAB_BINDING} />
-          cycle
-        </span>
-      </footer>
     </div>
   );
 }
@@ -477,6 +448,29 @@ function JevCard() {
             ) : null}
           </form>
         </label>
+        <label className="plugin-field" data-plugin-field="jev-tone">
+          <span>Tone</span>
+          <div className="pref-segment jev-tone-style" role="radiogroup" aria-label="Jev tone">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={prefs.jevToneStyle === "chip"}
+              className={prefs.jevToneStyle === "chip" ? "is-active" : undefined}
+              onClick={() => patchAppPrefs({ jevToneStyle: "chip" })}
+            >
+              Chip
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={prefs.jevToneStyle === "gradient"}
+              className={prefs.jevToneStyle === "gradient" ? "is-active" : undefined}
+              onClick={() => patchAppPrefs({ jevToneStyle: "gradient" })}
+            >
+              Gradient
+            </button>
+          </div>
+        </label>
       </div>
       <p className="plugin-note">
         {source}
@@ -505,19 +499,17 @@ function PluginSection({
   children?: ReactNode;
 }) {
   return (
-    <div className="plugin-settings-well">
-      <section className="plugin-settings-section">
-        <div className="plugin-settings-section-head is-split">
-          <img className="plugin-mark" src={icon} alt="" width={28} height={28} />
-          <div>
-            <span className="plugin-settings-kicker">{kicker}</span>
-            <span className="plugin-settings-note">{note}</span>
-          </div>
-          {trailing}
+    <section className="plugin-settings-well">
+      <div className="plugin-settings-section-head is-split">
+        <img className="plugin-mark" src={icon} alt="" width={28} height={28} />
+        <div>
+          <h3 className="plugin-settings-kicker">{kicker}</h3>
+          <p className="plugin-settings-note">{note}</p>
         </div>
-        {children}
-      </section>
-    </div>
+        {trailing}
+      </div>
+      {children}
+    </section>
   );
 }
 

@@ -25,9 +25,6 @@ import { ShortcutKeys } from "./ShortcutHint";
 
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const BACKSPACE_BINDING: ShortcutBinding = { key: "backspace" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const COLOR_GRID_COLS = 8;
 
 type LabelControl = "color" | "shortcut" | "clear" | "rename" | "delete";
@@ -343,22 +340,13 @@ export function SettingsLabels({ state }: { state: AppState }) {
       </header>
 
       <div className="settings-body settings-labels-body">
-        {empty ? (
-          <EmptyState
-            well
-            compact
-            align="start"
-            icon={state.gmailLabels.length === 0 ? "tag" : "search"}
-            kicker="Labels"
-            title={emptyTitle}
-            detail={emptyDetail}
-          />
-        ) : (
-          <div className="label-settings-well">
-            <section className="label-settings-section">
-              <div className="label-settings-section-head">
-                <span className="label-settings-kicker">Your labels</span>
-              </div>
+        <section className="label-settings-well">
+          <div className="label-settings-section-head">
+            <h3 className="label-settings-kicker">Your labels</h3>
+          </div>
+          {empty ? (
+            <EmptyState quiet align="start" title={emptyTitle} detail={emptyDetail} />
+          ) : (
               <ul className="label-settings-list">
                 {visible.map((label) => {
                   const binding = state.labelHotkeys[label.id];
@@ -529,9 +517,8 @@ export function SettingsLabels({ state }: { state: AppState }) {
                   );
                 })}
               </ul>
-            </section>
-          </div>
-        )}
+          )}
+        </section>
 
         <form
           className="label-add-row"
@@ -555,37 +542,6 @@ export function SettingsLabels({ state }: { state: AppState }) {
         </form>
         {note ? <p className="label-settings-note">{note}</p> : null}
       </div>
-      <footer className="shortcut-hints">
-        {recordingID ? (
-          <>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              cancel
-            </span>
-            <span>
-              <ShortcutKeys binding={BACKSPACE_BINDING} />
-              clear
-            </span>
-          </>
-        ) : (
-          <>
-            <span>
-              click or
-              <ShortcutKeys binding={ENTER_BINDING} />
-              to activate
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              cancel
-            </span>
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              move
-            </span>
-          </>
-        )}
-      </footer>
 
       {pendingDelete ? (
         <LabelDeleteDialog

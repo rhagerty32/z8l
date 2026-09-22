@@ -134,6 +134,17 @@ export function insightUsable(insight: {
   return insight.toneConfidence >= JEV_CONFIDENCE_MIN && insight.priorityConfidence >= JEV_CONFIDENCE_MIN;
 }
 
+/** Auto chips stay gated. An explicit hover classify request always shows the result. */
+export function jevChipVisible(input: {
+  enabled: boolean;
+  configured: boolean | null;
+  requested: boolean;
+  usable: boolean;
+}): boolean {
+  if (input.requested) return true;
+  return input.enabled && input.configured === true && input.usable;
+}
+
 export function highPriority(insight: { priority: number } | null | undefined): boolean {
   return Boolean(insight && insight.priority >= 2);
 }
@@ -156,19 +167,56 @@ export function cacheHit(entry: { messageId: string; bodyHash: string } | null |
   return Boolean(entry && entry.messageId === messageId && entry.bodyHash === hash);
 }
 
+/** Last insight for a message. Matching body wins; a usable tone is kept across excerpt churn. */
+export function insightForMessage(
+  message: { id: string } & Parameters<typeof messageExcerpt>[0],
+  cache: Map<string, JevInsight>,
+  opts: { holdStale?: boolean } = {},
+): JevInsight | null {
+  const insight = cache.get(message.id);
+  if (!insight) return null;
+  const excerpt = messageExcerpt(message);
+  if (excerpt && cacheHit(insight, message.id, bodyHash(excerpt))) return insight;
+  const hold = opts.holdStale || insightUsable(insight);
+  return hold ? insight : null;
+}
+
+const HTML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+};
+
+function decodeHtmlEntities(value: string): string {
+  if (!value.includes("&")) return value;
+  return value.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]+);/g, (entity, body: string) => {
+    if (body.startsWith("#")) {
+      const hex = body[1] === "x" || body[1] === "X";
+      const n = Number.parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10);
+      if (!Number.isFinite(n) || n < 0 || n > 0x10ffff) return entity;
+      try {
+        return String.fromCodePoint(n);
+      } catch {
+        return entity;
+      }
+    }
+    return HTML_ENTITIES[body.toLowerCase()] ?? entity;
+  });
+}
+
 export function stripHtml(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&quot;/gi, '"')
+  return decodeHtmlEntities(
+    html
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+      .replace(/<[^>]+>/g, " "),
+  )
+    .replace(/\u00a0/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ");
 }
@@ -187,6 +235,7 @@ export function messageExcerpt(input: {
   let text = (input.body ?? "").replace(/\u0000/g, "");
   if (!text.trim() && input.htmlBody) text = stripHtml(input.htmlBody);
   else if (looksLikeHtml(text)) text = stripHtml(text);
+  else text = decodeHtmlEntities(text);
 
   const signature = (input.signatureBody ?? "").trim();
   if (signature && text.trimEnd().endsWith(signature)) {
@@ -216,6 +265,40 @@ export function messageExcerpt(input: {
   text = kept.join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (text.length > JEV_EXCERPT_MAX) text = text.slice(0, JEV_EXCERPT_MAX).trim();
   return text;
+}
+
+/** Mail Jev can classify: not a draft, and it has a usable excerpt. */
+export function isJevClassifiable(message: {
+  from: string;
+  isDraft?: boolean;
+  body?: string;
+  htmlBody?: string;
+  quotedBody?: string;
+  signatureBody?: string;
+}): boolean {
+  if (message.isDraft) return false;
+  return Boolean(messageExcerpt(message));
+}
+
+/**
+ * Newest classifiable message from each sender, in chronological order.
+ * `keep` defaults to {@link isJevClassifiable}.
+ */
+export function latestPerSender<T extends { id: string; from: string; sentAt: string }>(
+  messages: T[],
+  keep: (message: T) => boolean = (message) => isJevClassifiable(message),
+): T[] {
+  const chrono = [...messages].sort((a, b) => {
+    const delta = new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime();
+    if (delta !== 0) return delta;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const last = new Map<string, T>();
+  for (const message of chrono) {
+    if (!keep(message)) continue;
+    last.set(message.from.trim().toLowerCase() || message.id, message);
+  }
+  return chrono.filter((message) => last.get(message.from.trim().toLowerCase() || message.id) === message);
 }
 
 export function jevState(from: string, subject: string, excerpt: string): string {

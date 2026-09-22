@@ -12,15 +12,20 @@ export type JevClassifyMessage = {
   messageId: string;
   from: string;
   subject: string;
+  /** Renderer-computed excerpt. Preferred over re-deriving from a truncated body. */
+  excerpt?: string;
   body?: string;
   htmlBody?: string;
   quotedBody?: string;
   signatureBody?: string;
   sentByMe?: boolean;
+  /** Skip the insight cache (context-menu classify). */
+  force?: boolean;
 };
 
 export type JevClassifyPayload = {
   selfEmail?: string;
+  force?: boolean;
   messages: JevClassifyMessage[];
 };
 

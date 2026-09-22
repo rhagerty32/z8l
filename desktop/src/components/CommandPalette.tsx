@@ -4,7 +4,7 @@ import { RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { getBinding, type ShortcutBinding, type ShortcutId, useShortcutBindings } from "../shortcuts";
+import { getBinding, type ShortcutId, useShortcutBindings } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { ShortcutKeys } from "./ShortcutHint";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
@@ -42,11 +42,6 @@ type PaletteMail = {
 type PaletteRow = { kind: "command"; item: PaletteCommand } | { kind: "mail"; item: PaletteMail };
 
 const MAIL_LIMIT = 20;
-
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 const GROUP_ORDER: PaletteGroup[] = ["suggested", "navigate", "mailbox", "labels", "view", "settings", "mail"];
 
@@ -258,24 +253,6 @@ export function CommandPalette({ state, onClose }: { state: AppState; onClose: (
             </div>
           </div>
         </div>
-        <footer className="command-palette-footer">
-          <span className="command-palette-footer-lead">{searching ? "Mail and commands" : "Type to search mail"}</span>
-          <p className="command-palette-footer-hints">
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              open
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
-            </span>
-          </p>
-        </footer>
       </div>
     </div>,
     document.body,

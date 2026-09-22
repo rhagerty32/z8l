@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { Clock } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { eventMatchesShortcut, formatShortcutLabel, getBinding, isRecordingShortcut } from "../shortcuts";
@@ -108,16 +108,18 @@ export function SendLaterMenu({
     <div className="send-later" ref={rootRef}>
       <button
         ref={triggerRef}
-        className="send send-later-trigger"
+        className={open ? "composer-tool is-active" : "composer-tool"}
         type="button"
+        data-composer-tool=""
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Send later (${shortcut})`}
         title={`Send later (${shortcut})`}
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((on) => !on)}
       >
-        <ChevronDown size={16} strokeWidth={1.75} aria-hidden />
+        <Clock size={15} strokeWidth={1.75} aria-hidden />
       </button>
       {open
         ? createPortal(

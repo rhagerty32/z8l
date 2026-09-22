@@ -14,7 +14,18 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts } = await import("./shortcuts.ts");
+const { formatShortcut, shortcutKeyParts, SHORTCUTS } = await import("./shortcuts.ts");
+
+test("send is ⌘↵ by default; Enter is not send", () => {
+  const send = SHORTCUTS.find((item) => item.id === "send");
+  const newline = SHORTCUTS.find((item) => item.id === "newLine");
+  const later = SHORTCUTS.find((item) => item.id === "scheduleSend");
+  const alt = SHORTCUTS.find((item) => item.id === "sendAlternate");
+  assert.deepEqual(send?.default, { key: "enter", meta: true });
+  assert.deepEqual(newline?.default, { key: "enter", shift: true });
+  assert.deepEqual(later?.default, { key: "enter", meta: true, shift: true });
+  assert.equal(alt?.default.key, "");
+});
 
 test("shortcut chrome always uses Mac glyphs, never Ctrl", () => {
   assert.equal(formatShortcut({ key: "n", meta: true }), "⌘N");

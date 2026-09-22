@@ -1,16 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CircleUser } from "lucide-react";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
-
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -139,12 +131,11 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         </div>
       </header>
       <div className="settings-body settings-accounts-body">
-        <div className="account-settings-well">
-          <section className="account-settings-section">
+        <section className="account-settings-well">
             <div className="account-settings-section-head is-split">
               <div>
-                <span className="account-settings-kicker">Google</span>
-                <span className="account-settings-note">{note}</span>
+                <h3 className="account-settings-kicker">Google</h3>
+                <p className="account-settings-note">{note}</p>
               </div>
               <span className={`account-status-chip is-${tone}`}>{statusLabel}</span>
             </div>
@@ -192,9 +183,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </div>
             ) : (
               <EmptyState
-                compact
+                quiet
                 align="start"
-                icon="imbox"
                 title="No Google account"
                 detail={
                   dummy
@@ -244,29 +234,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
                 OAuth and Gmail sync run in the Electron app (`npm run dev`), not this browser tab.
               </p>
             ) : null}
-          </section>
-        </div>
+        </section>
       </div>
-      <footer className="shortcut-hints">
-        <span>
-          click or
-          <ShortcutKeys binding={ENTER_BINDING} />
-          to activate
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          cancel
-        </span>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={TAB_BINDING} />
-          cycle
-        </span>
-      </footer>
     </div>
   );
 }

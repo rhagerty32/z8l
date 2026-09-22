@@ -27,8 +27,9 @@ export function forgetOpenedUnread(conversationID: string) {
 
 function capture(mail: MailSlice, conversationID: string) {
   if (opened.has(conversationID)) return;
-  const conversation = mail.conversations.find((item) => item.id === conversationID) ?? null;
   const list = (mail.messages[conversationID] ?? []) as UnreadCarrier[];
+  if (!list.length) return;
+  const conversation = mail.conversations.find((item) => item.id === conversationID) ?? null;
   opened.set(conversationID, computeUnreadMessageIDs(conversation, list, mail.account?.email ?? null));
 }
 

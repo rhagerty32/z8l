@@ -4,7 +4,7 @@ import { accountPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
-import { formatShortcutLabel, getBinding, isTypingTarget, type ShortcutBinding } from "../shortcuts";
+import { formatShortcutLabel, getBinding, isTypingTarget } from "../shortcuts";
 import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
@@ -23,12 +23,6 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "./ui/sidebar";
-
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function visibleItems(root: HTMLElement | null, selector: string): HTMLElement[] {
   if (!root) return [];
@@ -397,18 +391,18 @@ export function Sidebar({ state }: { state: AppState }) {
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="sidebar-dock-wrap">
+        <SidebarFooter className="sidebar-dock-wrap p-0">
           <button
             className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
             type="button"
             onClick={() => actions().openSettings("accounts")}
             aria-label="Accounts"
-            title={accountsShortcut ? `Accounts (${accountsShortcut})` : "Accounts"}
+            title={accountsShortcut ? `${headerName} · Accounts (${accountsShortcut})` : `${headerName} · Accounts`}
             data-sidebar-account=""
             tabIndex={interactive ? 0 : -1}
           >
             {account ? (
-              <Avatar person={accountPerson(account)} size={28} />
+              <Avatar person={accountPerson(account)} size={24} />
             ) : (
               <span className="sidebar-account-fallback" aria-hidden>
                 z
@@ -422,28 +416,9 @@ export function Sidebar({ state }: { state: AppState }) {
               <ShortcutKeys binding={accountsBinding} />
             </span>
             <span className="sidebar-account-caret" aria-hidden>
-              <Icon name="chevronRight" size={14} />
+              <Icon name="chevronRight" size={12} />
             </span>
           </button>
-          <footer className="sidebar-nav-hints">
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              open
-            </span>
-            <span>
-              <ShortcutKeys binding={TAB_BINDING} />
-              groups
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              back
-            </span>
-          </footer>
         </SidebarFooter>
       </div>
       {isMobile || !open ? null : <PanelResizeHandle panel="sidebar" edge="end" />}

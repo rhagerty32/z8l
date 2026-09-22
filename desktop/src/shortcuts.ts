@@ -71,28 +71,28 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "send",
     section: "composer",
     label: "Send",
-    description: "Send the draft from the composer.",
-    default: { key: "enter" },
+    description: "Send the draft (⌘↵ on Mac, Ctrl+Enter on Windows). Enter never sends.",
+    default: { key: "enter", meta: true },
   },
   {
     id: "sendAlternate",
     section: "composer",
     label: "Send (alternate)",
-    description: "A second send shortcut, typically ⌘⇧Return.",
-    default: { key: "enter", meta: true, shift: true },
+    description: "An optional second send shortcut. Unbound by default.",
+    default: { key: "" },
   },
   {
     id: "scheduleSend",
     section: "composer",
     label: "Schedule send",
     description: "Open Send later to pick a time.",
-    default: { key: "enter", meta: true },
+    default: { key: "enter", meta: true, shift: true },
   },
   {
     id: "newLine",
     section: "composer",
     label: "Insert newline",
-    description: "Insert a line break without sending.",
+    description: "Enter and Shift+Enter both insert a line break. They never send.",
     default: { key: "enter", shift: true },
   },
   {
@@ -367,6 +367,18 @@ function loadBindings(): Record<ShortcutId, ShortcutBinding> {
     if (!parsed.scheduleSend && parsed.sendAlternate && bindingsEqual(parsed.sendAlternate, { key: "enter", meta: true })) {
       next.sendAlternate = { ...defaults.sendAlternate };
       next.scheduleSend = { key: "enter", meta: true };
+    }
+    const legacySend = { key: "enter" };
+    const legacySchedule = { key: "enter", meta: true };
+    const legacySendAlt = { key: "enter", meta: true, shift: true };
+    if (bindingsEqual(next.send, legacySend)) {
+      next.send = { ...defaults.send };
+      if (bindingsEqual(next.scheduleSend, legacySchedule)) {
+        next.scheduleSend = { ...defaults.scheduleSend };
+      }
+      if (bindingsEqual(next.sendAlternate, legacySendAlt)) {
+        next.sendAlternate = { ...defaults.sendAlternate };
+      }
     }
     return next;
   } catch {

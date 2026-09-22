@@ -7,7 +7,6 @@ import {
 import { labelSwatch } from "../labelStorage";
 import { initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
@@ -17,13 +16,6 @@ import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
-import { ShortcutKeys } from "./ShortcutHint";
-
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function inspectorItems(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -172,7 +164,6 @@ export function ThreadInspector({
             detail="Open a thread to see people, labels, and files."
           />
         </div>
-        <InspectorFooter />
       </aside>
     );
   }
@@ -189,9 +180,9 @@ export function ThreadInspector({
     <aside {...paneProps}>
       <PanelResizeHandle panel="inspector" edge="start" />
       <div className="inspector-scroll">
-        <section className="inspector-well">
+        <section className="inspector-section">
           <div className="inspector-kicker">People</div>
-          <div className="inspector-list" role="list">
+          <div className="inspector-rows" role="list">
             {people.map((person) => (
               <InspectorPersonRow
                 key={person.email}
@@ -231,9 +222,9 @@ export function ThreadInspector({
           </div>
         </section>
         {labels.length > 0 ? (
-          <section className="inspector-well">
+          <section className="inspector-section">
             <div className="inspector-kicker">Labels</div>
-            <div className="inspector-list inspector-label-list" role="list">
+            <div className="inspector-rows inspector-label-list" role="list">
               {labels.map((label) => {
                 const key = `label:${label.id}`;
                 const on = applied.has(label.id);
@@ -262,7 +253,7 @@ export function ThreadInspector({
             </div>
           </section>
         ) : null}
-        <section className="inspector-well">
+        <section className="inspector-section">
           <div className="inspector-kicker">Files</div>
           {files.length === 0 ? (
             <EmptyState
@@ -273,7 +264,7 @@ export function ThreadInspector({
               detail="Attachments in this thread appear here."
             />
           ) : (
-            <div className="inspector-list inspector-file-list">
+            <div className="inspector-rows inspector-file-list">
               {files.map(({ file, message }) => {
                 const key = `file:${file.id}`;
                 return (
@@ -291,29 +282,7 @@ export function ThreadInspector({
           )}
         </section>
       </div>
-      <InspectorFooter />
     </aside>
-  );
-}
-
-function InspectorFooter() {
-  return (
-    <footer className="inspector-footer">
-      <span>
-        <ShortcutKeys binding={UP_BINDING} />
-        <ShortcutKeys binding={DOWN_BINDING} />
-        <ShortcutKeys binding={TAB_BINDING} />
-        move
-      </span>
-      <span>
-        <ShortcutKeys binding={ENTER_BINDING} />
-        open
-      </span>
-      <span>
-        <ShortcutKeys binding={ESCAPE_BINDING} />
-        back
-      </span>
-    </footer>
   );
 }
 

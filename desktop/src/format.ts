@@ -1,4 +1,5 @@
 import { editorPlainText } from "./editorSettings";
+import { decodeHtmlEntities } from "./htmlEntities.ts";
 import type { Account, Conversation, Message, Person } from "./types";
 
 const COLORS: Record<Person["color"], { fill: string; on: string }> = {
@@ -111,7 +112,7 @@ export function dateSeparator(iso: string): string {
 export function snippet(messages: Message[]): string {
   const last = messages.at(-1);
   if (!last) return "";
-  return editorPlainText(last.body).replace(/\s+/g, " ").trim();
+  return decodeHtmlEntities(editorPlainText(last.body)).replace(/\s+/g, " ").trim();
 }
 
 function sameDay(a: Date, b: Date): boolean {

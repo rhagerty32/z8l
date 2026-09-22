@@ -1,5 +1,6 @@
 import {
   JEV_ENDPOINT,
+  JEV_EXCERPT_MAX,
   JEV_MODEL,
   JEV_QUESTIONS,
   bodyHash,
@@ -18,11 +19,13 @@ export type JevClassifyInput = {
   messageId: string;
   from: string;
   subject: string;
+  excerpt?: string;
   body?: string;
   htmlBody?: string;
   quotedBody?: string;
   signatureBody?: string;
   sentByMe?: boolean;
+  force?: boolean;
 };
 
 export type JevTransportResponse = {
@@ -89,25 +92,46 @@ export function createJevClassifier(options: {
   const now = options.now ?? (() => new Date().toISOString());
   const lane = new Lane(options.concurrency ?? CONCURRENCY);
 
+  function excerptOf(input: JevClassifyInput): string {
+    const given = (input.excerpt ?? "").replace(/\u0000/g, "").trim();
+    if (given) return given.length > JEV_EXCERPT_MAX ? given.slice(0, JEV_EXCERPT_MAX).trim() : given;
+    return messageExcerpt(input);
+  }
+
   function cachedFor(input: JevClassifyInput): JevInsight | null {
-    const excerpt = messageExcerpt(input);
+    const excerpt = excerptOf(input);
     if (!excerpt || input.sentByMe) return null;
     return options.cache.get(input.messageId, bodyHash(excerpt));
   }
 
   async function classifyOne(input: JevClassifyInput): Promise<FetchOutcome> {
-    if (!input.messageId || input.sentByMe) return { kind: "skip" };
-    const excerpt = messageExcerpt(input);
-    if (!excerpt) return { kind: "skip" };
+    if (!input.messageId || input.sentByMe) {
+      console.log("[z8l] Jev classify skip", { messageId: input.messageId || null, reason: input.sentByMe ? "sentByMe" : "no-id" });
+      return { kind: "skip" };
+    }
+    const excerpt = excerptOf(input);
+    if (!excerpt) {
+      console.log("[z8l] Jev classify skip", { messageId: input.messageId, reason: "empty-excerpt" });
+      return { kind: "skip" };
+    }
     const hash = bodyHash(excerpt);
-    const hit = options.cache.get(input.messageId, hash);
-    if (hit) return { kind: "insight", insight: hit };
+    const hit = input.force ? null : options.cache.get(input.messageId, hash);
+    if (hit) {
+      console.log("[z8l] Jev classify cache", { messageId: input.messageId, excerptChars: excerpt.length });
+      return { kind: "insight", insight: hit };
+    }
     const key = options.apiKey()?.trim();
-    if (!key) return { kind: "skip" };
+    if (!key) {
+      console.log("[z8l] Jev classify skip", { messageId: input.messageId, reason: "no-key" });
+      return { kind: "skip" };
+    }
+    console.log("[z8l] Jev classify fetch", { messageId: input.messageId, excerptChars: excerpt.length, force: Boolean(input.force) });
 
     return lane.run(async () => {
-      const again = options.cache.get(input.messageId, hash);
-      if (again) return { kind: "insight", insight: again };
+      if (!input.force) {
+        const again = options.cache.get(input.messageId, hash);
+        if (again) return { kind: "insight", insight: again };
+      }
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         try {
           const response = await transport({
@@ -130,7 +154,10 @@ export function createJevClassifier(options: {
             await sleep(retryDelayMs(response.headers.get("retry-after"), attempt));
             continue;
           }
-          if (response.status < 200 || response.status >= 300) return { kind: "skip" };
+          if (response.status < 200 || response.status >= 300) {
+            console.warn("[z8l] Jev classify HTTP", response.status);
+            return { kind: "skip" };
+          }
           const parsed = parseJevResponse(await response.json(), input.messageId, hash, now());
           if (!parsed) return { kind: "skip" };
           options.cache.put(parsed);

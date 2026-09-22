@@ -120,7 +120,7 @@ Sending uses Slack Web API `chat.postMessage` for the email summary and `files.g
 
 - Three-pane layout: sidebar, conversation list, chat thread
 - Unread / Primary / Social / Promotions / Updates / Forums
-- Reply in the thread (Enter to send, Shift+Enter for a newline)
+- Reply in the thread (⌘↵ / Ctrl+Enter to send; Enter and Shift+Enter insert a newline)
 - New message, archive, pin, mark unread, delete
 - Search, `j`/`k` to move, `c` / `⌘N` to compose, `⌘K` to search, `e` to archive, `r` to focus reply
 - Settings: Accounts, Theme, Keyboard shortcuts, Signature

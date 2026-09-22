@@ -1,5 +1,7 @@
 /** Split Gmail/Outlook quoted history, signatures, and legal banners from bubble HTML. */
 
+import { decodeHtmlEntities } from "./htmlEntities.ts";
+
 export type PeelHints = {
   senderName?: string;
   senderEmail?: string;
@@ -77,7 +79,7 @@ export function peelEmail(source: string, hints: PeelHints = {}): PeeledEmail {
     };
   }
 
-  const split = splitPlainQuote(raw);
+  const split = splitPlainQuote(decodeHtmlEntities(raw));
   const cleanedVisible = tidy(stripLegalAndBanners(split.visible));
   const peeled = peelSig
     ? peelPlainSignature(cleanedVisible, hints)
@@ -257,18 +259,7 @@ export function htmlToText(html: string): string {
   value = value.replace(/<\/tr>/gi, "\n");
   value = value.replace(/<\/li>/gi, "\n");
   value = value.replace(/<[^>]+>/g, "");
-  value = value
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&#160;/gi, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&#x27;/gi, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n)));
-  return value;
+  return decodeHtmlEntities(value).replace(/\u00a0/g, " ");
 }
 
 export function looksLikeHtml(value: string): boolean {

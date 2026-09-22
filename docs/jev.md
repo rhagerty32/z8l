@@ -70,9 +70,21 @@ UI, without a key (chronological, Jev key hint, no chips):
 
 ```bash
 cd desktop
-npm run preview:ui
+Z8L_UI_PREVIEW=1 npm run web
+# or: npm run preview:ui
+# open http://localhost:5173/?jev=off
 ```
 
-Open the Q4 offsite thread. The header shows **Jev key** because that thread has unread messages and no key is configured. Settings → Plugins is where the key and the enable switch live.
+Open the Q4 offsite thread. The header shows **Add API key** because that thread has unread messages and no key is configured. Settings → Plugins is where the key and the enable switch live.
+
+UI preview with sample chips (no Electron key):
+
+```bash
+cd desktop
+Z8L_UI_PREVIEW=1 npm run web
+# default ?jev=on — tone chips + Prioritized / Chronological
+# ?jev=pending — soft classifying chips
+# ?jev=off — unconfigured key hint
+```
 
 With a key, the same thread classifies o6, o8, and o9. **Prioritized** reorders those unread slots when confidence is high. **Chronological** restores send order. Quit and reopen: cached insights return without another call until the body changes.

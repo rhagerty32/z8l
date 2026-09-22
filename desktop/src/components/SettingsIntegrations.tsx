@@ -24,6 +24,7 @@ import { stepPersonItem } from "../personPopoverNav";
 import { formatLastSeen, useTailscale } from "../tailscaleStore";
 import { EmptyState } from "./EmptyState";
 import { SlackCard } from "./SlackSend";
+import { isUiPreviewEnv, jevPreviewMode } from "../uiPreview";
 
 function userKey(email: string) {
   return email.trim().toLowerCase();
@@ -317,7 +318,16 @@ function JevCard() {
   useEffect(() => {
     const api = desktopAPI();
     if (!api?.jevStatus) {
-      setStatus({ configured: false, source: null });
+      if (isUiPreviewEnv()) {
+        const mode = jevPreviewMode();
+        setStatus(
+          mode === "off"
+            ? { configured: false, source: null }
+            : { configured: true, source: "settings" },
+        );
+      } else {
+        setStatus({ configured: false, source: null });
+      }
       return;
     }
     let cancelled = false;
@@ -337,7 +347,11 @@ function JevCard() {
   const saveKey = async () => {
     const api = desktopAPI();
     if (!api?.jevSetKey) {
-      setError("Jev needs the Electron app. The window never sees the key.");
+      setError(
+        isUiPreviewEnv()
+          ? "UI preview cannot save a Jev key. Use the Electron app, or open with ?jev=off to see the empty state."
+          : "Jev needs the Electron app. The window never sees the key.",
+      );
       return;
     }
     setBusy(true);
@@ -356,21 +370,25 @@ function JevCard() {
   };
 
   const source =
-    status?.source === "settings"
-      ? "Using the key saved in the encrypted secret store. That wins over TYPESAFE_API_KEY and JEV_API_KEY."
-      : status?.source === "typesafe"
-        ? "Using process.env.TYPESAFE_API_KEY. A key saved here replaces it."
-        : status?.source === "jev"
-          ? "Using process.env.JEV_API_KEY. A saved key and TYPESAFE_API_KEY both win over it."
-          : "No key yet. Lookup order: saved secret, then TYPESAFE_API_KEY, then JEV_API_KEY. Unread mail stays chronological.";
+    isUiPreviewEnv() && status?.configured
+      ? "UI preview seeds sample tones for unread mail. Open with ?jev=off for the empty key state."
+      : status?.source === "settings"
+        ? "Using the key saved in the encrypted secret store. That wins over TYPESAFE_API_KEY and JEV_API_KEY."
+        : status?.source === "typesafe"
+          ? "Using process.env.TYPESAFE_API_KEY. A key saved here replaces it."
+          : status?.source === "jev"
+            ? "Using process.env.JEV_API_KEY. A saved key and TYPESAFE_API_KEY both win over it."
+            : "No key yet. Lookup order: saved secret, then TYPESAFE_API_KEY, then JEV_API_KEY. Unread mail stays chronological.";
   const statusLabel =
-    status?.source === "settings"
-      ? "Saved"
-      : status?.source === "typesafe"
-        ? "TYPESAFE_API_KEY"
-        : status?.source === "jev"
-          ? "JEV_API_KEY"
-          : "No key";
+    isUiPreviewEnv() && status?.configured
+      ? "Preview"
+      : status?.source === "settings"
+        ? "Saved"
+        : status?.source === "typesafe"
+          ? "TYPESAFE_API_KEY"
+          : status?.source === "jev"
+            ? "JEV_API_KEY"
+            : "No key";
 
   return (
     <PluginSection
@@ -450,11 +468,27 @@ function JevCard() {
         </label>
         <label className="plugin-field" data-plugin-field="jev-tone">
           <span>Tone</span>
-          <div className="pref-segment jev-tone-style" role="radiogroup" aria-label="Jev tone">
+          <div
+            className="pref-segment jev-tone-style"
+            role="radiogroup"
+            aria-label="Jev tone"
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === "Home" || event.key === "ArrowLeft" ? "chip" : "gradient";
+              patchAppPrefs({ jevToneStyle: next });
+              const btn = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>(
+                `button[data-jev-tone="${next}"]`,
+              );
+              btn?.focus();
+            }}
+          >
             <button
               type="button"
               role="radio"
+              data-jev-tone="chip"
               aria-checked={prefs.jevToneStyle === "chip"}
+              tabIndex={prefs.jevToneStyle === "chip" ? 0 : -1}
               className={prefs.jevToneStyle === "chip" ? "is-active" : undefined}
               onClick={() => patchAppPrefs({ jevToneStyle: "chip" })}
             >
@@ -463,7 +497,9 @@ function JevCard() {
             <button
               type="button"
               role="radio"
+              data-jev-tone="gradient"
               aria-checked={prefs.jevToneStyle === "gradient"}
+              tabIndex={prefs.jevToneStyle === "gradient" ? 0 : -1}
               className={prefs.jevToneStyle === "gradient" ? "is-active" : undefined}
               onClick={() => patchAppPrefs({ jevToneStyle: "gradient" })}
             >
@@ -472,11 +508,24 @@ function JevCard() {
           </div>
         </label>
       </div>
-      <p className="plugin-note">
-        {source}
-        {saved ? " Saved." : ""} Model <code>jev-1.13.0</code>. Clear removes the saved key and falls back to the environment.
-      </p>
-      {error ? <p className="settings-error">{error}</p> : null}
+      {status && !status.configured ? (
+        <EmptyState
+          compact
+          quiet
+          align="start"
+          well
+          title="No API key yet"
+          detail={source}
+        />
+      ) : (
+        <p className="plugin-note">
+          {source}
+          {saved ? " Saved." : ""} Model <code>jev-1.13.0</code>. Clear removes the saved key and falls back to the environment.
+        </p>
+      )}
+      {error ? (
+        <EmptyState compact align="start" tone="error" well title={error} />
+      ) : null}
     </PluginSection>
   );
 }

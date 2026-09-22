@@ -21,8 +21,58 @@ import type { JevClassifyMessage, JevClassifyPayload } from "./desktopApi";
 import { desktopAPI } from "./desktopApi";
 import { hasOpenedUnread, openedUnreadIds, rememberOpenedUnread } from "./jevFocus";
 import type { Conversation, Message } from "./types";
+import { isUiPreviewEnv, jevPreviewMode } from "./uiPreview";
 
 export { isJevClassifiable } from "../electron/jevCore";
+
+/** Sample tones for UI preview fixtures (message ids from fixtures.ts). */
+const PREVIEW_INSIGHTS: Record<
+  string,
+  { tone: JevTone; priority: number; needsReply: number }
+> = {
+  o6: { tone: "urgent", priority: 2.6, needsReply: 0.92 },
+  o8: { tone: "positive", priority: 0.4, needsReply: 0.18 },
+  o9: { tone: "urgent", priority: 2.7, needsReply: 0.9 },
+  s1: { tone: "neutral", priority: 1.1, needsReply: 0.72 },
+  s2: { tone: "frustrated", priority: 2.3, needsReply: 0.88 },
+};
+
+function seedUiPreviewInsights(messages: Message[], mode: ReturnType<typeof jevPreviewMode>) {
+  if (mode === "off") {
+    setConfigured(false);
+    if (classifying.size) markClassifying([...classifying], false);
+    return;
+  }
+  setConfigured(true);
+  const pendingIds = messages
+    .filter((message) => PREVIEW_INSIGHTS[message.id] && messageExcerpt(message))
+    .map((message) => message.id);
+  if (mode === "pending") {
+    if (classifying.size) markClassifying([...classifying], false);
+    if (pendingIds.length) markClassifying(pendingIds, true);
+    return;
+  }
+  if (classifying.size) markClassifying([...classifying], false);
+  const next: JevInsight[] = [];
+  for (const message of messages) {
+    const sample = PREVIEW_INSIGHTS[message.id];
+    if (!sample) continue;
+    const excerpt = messageExcerpt(message);
+    if (!excerpt) continue;
+    next.push({
+      messageId: message.id,
+      bodyHash: bodyHash(excerpt),
+      tone: sample.tone,
+      toneConfidence: 0.92,
+      priority: sample.priority,
+      priorityConfidence: 0.9,
+      needsReply: sample.needsReply,
+      model: "jev-preview",
+      classifiedAt: new Date().toISOString(),
+    });
+  }
+  if (next.length) putInsights(next);
+}
 
 export type JevChip = {
   tone: JevTone;
@@ -311,9 +361,17 @@ export function useThreadJev(input: {
 
   useEffect(() => {
     if (!enabled) return;
+    if (!isUiPreviewEnv()) return;
+    const api = desktopAPI();
+    if (api?.jevClassify && api.jevCached) return;
+    seedUiPreviewInsights(messages, jevPreviewMode());
+  }, [enabled, messages, conversation.id]);
+
+  useEffect(() => {
+    if (!enabled) return;
     const api = desktopAPI();
     if (!api?.jevClassify || !api.jevCached) {
-      setConfigured(false);
+      if (!isUiPreviewEnv()) setConfigured(false);
       return;
     }
     let cancelled = false;

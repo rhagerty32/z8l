@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { desktopAPI } from "../desktopApi";
 import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
@@ -20,7 +20,9 @@ import {
   getBinding,
   isRecordingShortcut,
   isTypingTarget,
+  type ShortcutBinding,
 } from "../shortcuts";
+import { ShortcutKeys } from "./ShortcutHint";
 import {
   formatCopiedMessage,
   formatCopiedTranscript,
@@ -765,6 +767,9 @@ function useToneEnter(tone: string | undefined) {
   return enter;
 }
 
+const ORDER_LEFT: ShortcutBinding = { key: "arrowleft" };
+const ORDER_RIGHT: ShortcutBinding = { key: "arrowright" };
+
 function ThreadJevOrder({
   count,
   classifiableCount,
@@ -780,6 +785,40 @@ function ThreadJevOrder({
   configured: boolean | null;
   reordered: boolean;
 }) {
+  const groupRef = useRef<HTMLDivElement>(null);
+
+  const setMode = useCallback((next: "prioritized" | "chronological") => {
+    patchAppPrefs({ threadUnreadOrder: next });
+  }, []);
+
+  const onOrderKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        const pane = groupRef.current?.closest(".thread-pane");
+        const scroll = pane?.querySelector<HTMLElement>(".thread-scroll");
+        if (scroll) {
+          if (!scroll.hasAttribute("tabindex")) scroll.tabIndex = -1;
+          scroll.focus();
+        }
+        return;
+      }
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const next: "prioritized" | "chronological" =
+        event.key === "Home" || event.key === "ArrowLeft" ? "prioritized" : "chronological";
+      setMode(next);
+      requestAnimationFrame(() => {
+        const btn = groupRef.current?.querySelector<HTMLButtonElement>(
+          `button[data-jev-order="${next}"]`,
+        );
+        btn?.focus();
+      });
+    },
+    [setMode],
+  );
+
   if (!enabled) return null;
   if (configured == null) return null;
   if (!configured) {
@@ -787,38 +826,54 @@ function ThreadJevOrder({
     return (
       <button
         type="button"
-        className="ghost-chip jev-key-hint"
+        className="jev-unconfigured"
         title="Add a Jev key in Settings → Plugins"
         onClick={() => actions().openSettings("integrations")}
       >
-        Jev key
+        <span className="jev-unconfigured-kicker">Jev</span>
+        <span className="jev-unconfigured-title">Add API key</span>
       </button>
     );
   }
   if (count < 1) return null;
   return (
     <div className="thread-jev">
-      <div className="pref-segment jev-order" role="radiogroup" aria-label="Unread order">
+      <div
+        ref={groupRef}
+        className="pref-segment jev-order"
+        role="radiogroup"
+        aria-label="Unread order"
+        onKeyDown={onOrderKeyDown}
+      >
         <button
           type="button"
           role="radio"
+          data-jev-order="prioritized"
           aria-checked={mode === "prioritized"}
+          tabIndex={mode === "prioritized" ? 0 : -1}
           className={mode === "prioritized" ? "is-active" : undefined}
-          onClick={() => patchAppPrefs({ threadUnreadOrder: "prioritized" })}
+          onClick={() => setMode("prioritized")}
         >
           Prioritized
         </button>
         <button
           type="button"
           role="radio"
+          data-jev-order="chronological"
           aria-checked={mode === "chronological"}
+          tabIndex={mode === "chronological" ? 0 : -1}
           className={mode === "chronological" ? "is-active" : undefined}
-          onClick={() => patchAppPrefs({ threadUnreadOrder: "chronological" })}
+          onClick={() => setMode("chronological")}
         >
           Chronological
         </button>
       </div>
+      <span className="thread-jev-keys" aria-hidden>
+        <ShortcutKeys binding={ORDER_LEFT} />
+        <ShortcutKeys binding={ORDER_RIGHT} />
+      </span>
       {reordered ? <span className="thread-jev-note">Priority order</span> : null}
+      <span className="sr-only">Use arrow keys to switch order. Press Escape to leave.</span>
     </div>
   );
 }
@@ -1396,12 +1451,19 @@ function Bubble({
             ) : null}
             {prefs.jevToneStyle === "chip" && (jevChip || classifying) ? (
               <span
-                className={["tone-chip", jevChip && toneEnter ? "tone-enter" : "", !jevChip ? "is-pending" : ""]
+                className={[
+                  "tone-chip",
+                  jevChip && toneEnter ? "tone-enter" : "",
+                  !jevChip ? "is-pending" : "",
+                  jevChip?.high ? "is-high" : "",
+                ]
                   .filter(Boolean)
                   .join(" ")}
                 data-tone={jevChip?.tone}
+                data-high={jevChip?.high ? "" : undefined}
+                aria-label={jevChip ? `${jevChip.label}${jevChip.high ? ", high priority" : ""}` : "Classifying tone"}
               >
-                {jevChip ? jevChip.label : "Classifying…"}
+                {jevChip ? jevChip.label : "Classifying"}
               </span>
             ) : null}
             {showTime ? (
@@ -1433,6 +1495,7 @@ function Bubble({
                 : undefined
           }
           data-jev-pending={prefs.jevToneStyle === "gradient" && classifying && !jevChip ? "" : undefined}
+          data-jev-high={jevChip?.high ? "" : undefined}
           onPointerEnter={onBubblePointerEnter}
           onPointerMove={onBubblePointerMove}
           onPointerLeave={clearHoverClassify}

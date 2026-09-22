@@ -3,7 +3,12 @@ import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
 import hubspotIcon from "../assets/hubspot.webp";
 import { desktopAPI, type HubSpotRecord } from "../desktopApi";
-import { kindLabel, toggleHubSpotAssociation, useHubSpotAssociations } from "../hubspotAssociations";
+import {
+  kindLabel,
+  setHubSpotAssociations,
+  toggleHubSpotAssociation,
+  useHubSpotAssociations,
+} from "../hubspotAssociations";
 import {
   filterHubSpotPreview,
   HUBSPOT_PREVIEW_SUGGESTIONS,
@@ -13,7 +18,7 @@ import {
 } from "../hubspotStore";
 import { HubSpotIcon } from "../icons";
 import type { ShortcutBinding } from "../shortcuts";
-import { isUiPreviewEnv } from "../uiPreview";
+import { hubspotPreview, isUiPreviewEnv, type HubSpotPreview } from "../uiPreview";
 import { ShortcutKeys } from "./ShortcutHint";
 import { placeComposerPopover } from "./ComposerSizeMenu";
 
@@ -22,37 +27,10 @@ const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const TAB_BINDING: ShortcutBinding = { key: "tab" };
+const RETURN_CLASS = "composer-hubspot-return";
 
 function previewFallback(): boolean {
   return isUiPreviewEnv() && !desktopAPI()?.hubspotSuggest;
-}
-
-function cycleFocus(
-  event: ReactKeyboardEvent,
-  items: HTMLElement[],
-  onIndex?: (index: number) => void,
-) {
-  if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return false;
-  if (!items.length) return false;
-  const active = event.target instanceof HTMLElement ? items.indexOf(event.target) : -1;
-  if (active < 0 && event.target !== event.currentTarget) return false;
-  event.preventDefault();
-  const last = items.length - 1;
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? last
-        : event.key === "ArrowRight" || event.key === "ArrowDown"
-          ? active < 0
-            ? 0
-            : (active + 1) % items.length
-          : active < 0
-            ? last
-            : (active - 1 + items.length) % items.length;
-  items[next]?.focus();
-  onIndex?.(next);
-  return true;
 }
 
 function itemButtons(root: HTMLElement | null): HTMLButtonElement[] {
@@ -62,11 +40,64 @@ function itemButtons(root: HTMLElement | null): HTMLButtonElement[] {
   );
 }
 
-function focusables(root: HTMLElement | null): HTMLElement[] {
+function dialogFocusables(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
-  return Array.from(
-    root.querySelectorAll<HTMLElement>("button[data-hubspot-item], .composer-hubspot-search input"),
-  ).filter((el) => !("disabled" in el && (el as HTMLButtonElement | HTMLInputElement).disabled));
+  return Array.from(root.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href]")).filter((el) => {
+    if (el.tabIndex < 0) return false;
+    if (
+      el instanceof HTMLButtonElement ||
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement
+    ) {
+      if (el.disabled) return false;
+    }
+    return el.offsetParent !== null;
+  });
+}
+
+function moveStops(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  const track = root.querySelector<HTMLButtonElement>('[data-hubspot-item="track"]');
+  const chips = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-hubspot-item="chip"]'));
+  const search = root.querySelector<HTMLInputElement>(".composer-hubspot-search input");
+  const rows = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-hubspot-item="row"]'));
+  const nodes: Array<HTMLElement | null> = [track, ...chips, search, ...rows];
+  return nodes.filter((el): el is HTMLElement => {
+    if (!el || el.offsetParent === null) return false;
+    return !("disabled" in el && Boolean((el as HTMLButtonElement).disabled));
+  });
+}
+
+function focusStop(el: HTMLElement | null | undefined) {
+  el?.focus({ preventScroll: true });
+}
+
+function restoreHubSpotTrigger(trigger: HTMLElement | null) {
+  if (!trigger?.isConnected) return;
+  const paint = () => {
+    if (!trigger.isConnected) return;
+    trigger.classList.add(RETURN_CLASS);
+    if (document.activeElement !== trigger) {
+      trigger.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    }
+  };
+  paint();
+  const frame = window.requestAnimationFrame(() => {
+    const current = document.activeElement;
+    const lost =
+      !(current instanceof HTMLElement) ||
+      current === document.body ||
+      current === document.documentElement ||
+      !current.isConnected;
+    if (lost || current !== trigger) paint();
+  });
+  const clear = () => {
+    window.cancelAnimationFrame(frame);
+    trigger.classList.remove(RETURN_CLASS);
+    trigger.removeEventListener("blur", clear);
+  };
+  trigger.addEventListener("blur", clear);
 }
 
 export function ComposerHubSpotMenu({
@@ -76,23 +107,29 @@ export function ComposerHubSpotMenu({
   draftId: string;
   recipientEmails: string[];
 }) {
+  const previewSeed = useRef<HubSpotPreview>(hubspotPreview()).current;
+  const previewOn = previewSeed.mode !== "off";
   const hubspot = useHubSpot();
   const associated = useHubSpotAssociations(draftId);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(previewSeed.open);
+  const [query, setQuery] = useState(previewSeed.query);
   const [hits, setHits] = useState<HubSpotRecord[]>([]);
   const [suggested, setSuggested] = useState<HubSpotRecord[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [searching, setSearching] = useState(previewSeed.loading);
+  const [error, setError] = useState<string | null>(previewSeed.error);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [trackingOverride, setTrackingOverride] = useState<boolean | null>(previewSeed.tracking);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+  const didInitialFocus = useRef(false);
   const [position, setPosition] = useState({ left: 0, top: 0, width: 320, placed: false });
   const associatedKeys = new Set(associated.map((item) => `${item.kind}:${item.id}`));
   const canTrack = hubspotAddressConfigured(hubspot.bccAddress);
-  const apiReady = hubspot.apiConfigured;
+  const apiReady = previewOn && !previewSeed.api ? false : hubspot.apiConfigured;
+  const trackingEnabled = trackingOverride ?? hubspot.trackingEnabled;
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
@@ -128,17 +165,43 @@ export function ComposerHubSpotMenu({
   }, [open, query, associated.length, suggested.length, hits.length, searching, error, apiReady]);
 
   useLayoutEffect(() => {
-    if (!open || !position.placed) return;
-    const search = searchRef.current;
-    const first = itemButtons(popoverRef.current)[0];
-    const target = search ?? first;
+    if (!open || !position.placed) {
+      if (!open) didInitialFocus.current = false;
+      return;
+    }
+    if (didInitialFocus.current) return;
+    const root = popoverRef.current;
+    const rows = itemButtons(root).filter((el) => el.getAttribute("data-hubspot-item") === "row");
+    if (previewSeed.mode === "focus" && rows.length === 0) return;
+    let target: HTMLElement | null = searchRef.current ?? itemButtons(root)[0] ?? null;
+    if (previewSeed.mode === "focus" && rows.length) {
+      target = rows[Math.min(previewSeed.active, rows.length - 1)] ?? rows[0] ?? target;
+      const key = target?.getAttribute("data-hubspot-key");
+      if (key) setSelectedKey(key);
+    }
     if (!target) return;
-    target.focus();
+    didInitialFocus.current = true;
+    target.focus({ preventScroll: true });
     const id = window.requestAnimationFrame(() => {
-      if (document.activeElement !== target) target.focus();
+      if (target && document.activeElement !== target && didInitialFocus.current) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [open, position.placed, apiReady]);
+  }, [open, position.placed, apiReady, suggested.length, hits.length, previewSeed.active, previewSeed.mode]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    restoreHubSpotTrigger(triggerRef.current);
+  }, [open]);
+
+  useEffect(() => {
+    if (!previewSeed.attached) return;
+    setHubSpotAssociations(draftId, HUBSPOT_PREVIEW_SUGGESTIONS.slice(0, 2));
+  }, [draftId, previewSeed.attached]);
 
   useEffect(() => {
     if (!open) return;
@@ -148,20 +211,39 @@ export function ComposerHubSpotMenu({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" && e.key !== "Tab") return;
+      const popover = popoverRef.current;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        return;
+      }
+      const fields = dialogFocusables(popover);
+      if (!fields.length) return;
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
+      const current = e.target instanceof HTMLElement ? fields.indexOf(e.target) : -1;
+      const next = e.shiftKey
+        ? current <= 0
+          ? fields.length - 1
+          : current - 1
+        : current < 0 || current === fields.length - 1
+          ? 0
+          : current + 1;
+      const el = fields[next];
+      focusStop(el);
+      const key = el?.getAttribute("data-hubspot-key");
+      if (key) setSelectedKey(key);
     };
     const onReflow = () => updatePosition();
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", onReflow);
     window.addEventListener("scroll", onReflow, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onReflow);
       window.removeEventListener("scroll", onReflow, true);
     };
@@ -169,15 +251,21 @@ export function ComposerHubSpotMenu({
 
   useEffect(() => {
     if (!open) {
-      setQuery("");
+      setQuery(previewSeed.open ? previewSeed.query : "");
       setHits([]);
-      setError(null);
+      setError(previewSeed.error);
       setSelectedKey(null);
+      setSearching(previewSeed.loading);
     }
-  }, [open]);
+  }, [open, previewSeed.error, previewSeed.loading, previewSeed.open, previewSeed.query]);
 
   useEffect(() => {
     if (!open || !apiReady) return;
+    if (previewSeed.error) {
+      setSuggested(HUBSPOT_PREVIEW_SUGGESTIONS);
+      setError(previewSeed.error);
+      return;
+    }
     if (previewFallback()) {
       setSuggested(HUBSPOT_PREVIEW_SUGGESTIONS);
       setError(null);
@@ -200,19 +288,24 @@ export function ComposerHubSpotMenu({
     return () => {
       cancelled = true;
     };
-  }, [open, apiReady, recipientEmails.join("|")]);
+  }, [open, apiReady, recipientEmails.join("|"), previewSeed.error]);
 
   useEffect(() => {
     const q = query.trim();
     if (!open || !apiReady || q.length < 2) {
       setHits([]);
-      setSearching(false);
+      if (!previewSeed.loading) setSearching(false);
+      return;
+    }
+    if (previewSeed.loading) {
+      setHits([]);
+      setSearching(true);
       return;
     }
     if (previewFallback()) {
       setSearching(false);
       setHits(filterHubSpotPreview(q));
-      setError(null);
+      if (!previewSeed.error) setError(null);
       return;
     }
     const search = desktopAPI()?.hubspotSearch;
@@ -222,7 +315,7 @@ export function ComposerHubSpotMenu({
       void search(q)
         .then((rows) => {
           setHits(rows);
-          setError(null);
+          if (!previewSeed.error) setError(null);
         })
         .catch((err: unknown) => {
           setHits([]);
@@ -231,21 +324,18 @@ export function ComposerHubSpotMenu({
         .finally(() => setSearching(false));
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [open, apiReady, query]);
+  }, [open, apiReady, query, previewSeed.error, previewSeed.loading]);
 
   const unusedSuggested = suggested.filter((item) => !associatedKeys.has(`${item.kind}:${item.id}`));
   const unusedHits = hits.filter((item) => !associatedKeys.has(`${item.kind}:${item.id}`));
   const searchingNow = query.trim().length >= 2;
   const listRows = searchingNow ? unusedHits : unusedSuggested;
-  const emptyCopy = !apiReady
-    ? "Add a private app token in Settings → Plugins to attach contacts, companies, and deals."
-    : searchingNow
-      ? searching && unusedHits.length === 0
-        ? "Searching…"
-        : "No matching records."
-      : associated.length === 0
-        ? "No suggested records for this email."
-        : "No other records from this email.";
+  const emptyTitle = searchingNow ? "No matches" : associated.length === 0 ? "Nothing suggested" : "All attached";
+  const emptyDetail = searchingNow
+    ? `Nothing for “${query.trim()}”. Try a contact, company, or deal.`
+    : associated.length === 0
+      ? "No HubSpot records match this email yet."
+      : "No other records from this email.";
 
   const attach = (item: HubSpotRecord, clearQuery = false) => {
     toggleHubSpotAssociation(draftId, item);
@@ -253,29 +343,23 @@ export function ComposerHubSpotMenu({
     setSelectedKey(`${item.kind}:${item.id}`);
   };
 
+  const toggleTracking = () => {
+    const next = !trackingEnabled;
+    setTrackingOverride(next);
+    setHubSpotTracking(next);
+  };
+
+  const rememberKey = (el: HTMLElement | null | undefined) => {
+    const key = el?.getAttribute("data-hubspot-key");
+    if (key) setSelectedKey(key);
+  };
+
   const onPopoverKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
-    const items = itemButtons(popoverRef.current);
-    const fields = focusables(popoverRef.current);
-
-    if (event.key === "Tab" && fields.length) {
-      const active = event.target instanceof HTMLElement ? fields.indexOf(event.target) : -1;
-      if (active < 0) return;
-      event.preventDefault();
-      const next = event.shiftKey
-        ? (active - 1 + fields.length) % fields.length
-        : (active + 1) % fields.length;
-      fields[next]?.focus();
-      const key = fields[next]?.getAttribute("data-hubspot-key");
-      if (key) setSelectedKey(key);
-      return;
-    }
-
-    if (event.key === "Enter" && event.target instanceof HTMLButtonElement) {
-      const key = event.target.getAttribute("data-hubspot-key");
-      if (key) setSelectedKey(key);
-      return;
-    }
+    if (event.key === "Tab" || event.key === "Escape") return;
+    const root = popoverRef.current;
+    const stops = moveStops(root);
+    const active = event.target instanceof HTMLElement ? stops.indexOf(event.target) : -1;
 
     if (event.key === "Enter" && event.target === searchRef.current) {
       const row = listRows[0];
@@ -286,19 +370,58 @@ export function ComposerHubSpotMenu({
       return;
     }
 
-    const rows = items.filter((el) => el.getAttribute("data-hubspot-item") === "row");
-    if (event.target instanceof HTMLButtonElement && event.target.getAttribute("data-hubspot-item") === "row") {
-      if (event.key === "ArrowUp" && rows[0] === event.target) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (event.target instanceof HTMLInputElement && event.target !== searchRef.current) return;
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      if (!stops.length) return;
+      if (active < 0) {
         event.preventDefault();
-        searchRef.current?.focus();
+        const next = delta > 0 ? stops[0] : stops[stops.length - 1];
+        focusStop(next);
+        rememberKey(next);
         return;
       }
+      const nextIndex = active + delta;
+      if (nextIndex < 0 || nextIndex >= stops.length) {
+        event.preventDefault();
+        return;
+      }
+      event.preventDefault();
+      focusStop(stops[nextIndex]);
+      rememberKey(stops[nextIndex]);
+      return;
     }
 
-    cycleFocus(event, items, (index) => {
-      const key = items[index]?.getAttribute("data-hubspot-key");
-      if (key) setSelectedKey(key);
-    });
+    if (event.key === "Home" || event.key === "End") {
+      if (event.target instanceof HTMLInputElement) return;
+      if (!stops.length) return;
+      event.preventDefault();
+      const next = event.key === "Home" ? stops[0] : stops[stops.length - 1];
+      focusStop(next);
+      rememberKey(next);
+      return;
+    }
+
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const kind = event.target.getAttribute("data-hubspot-item");
+    const group =
+      kind === "row"
+        ? stops.filter((el) => el.getAttribute("data-hubspot-item") === "row")
+        : kind === "chip" || kind === "track"
+          ? stops.filter((el) => {
+              const item = el.getAttribute("data-hubspot-item");
+              return item === "chip" || item === "track";
+            })
+          : [];
+    if (!group.length) return;
+    const index = group.indexOf(event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const next = group[(index + delta + group.length) % group.length];
+    focusStop(next);
+    rememberKey(next);
   };
 
   const listTitle = searchingNow ? "Search" : "From this email";
@@ -330,6 +453,7 @@ export function ComposerHubSpotMenu({
               ref={popoverRef}
               className={position.placed ? "composer-hubspot-popover is-placed" : "composer-hubspot-popover"}
               role="dialog"
+              aria-modal="true"
               aria-labelledby="composer-hubspot-title"
               style={{
                 position: "fixed",
@@ -351,21 +475,17 @@ export function ComposerHubSpotMenu({
                 <div className="composer-hubspot-well">
                   <div className="composer-hubspot-kicker">Tracking</div>
                   <button
-                    className={
-                      hubspot.trackingEnabled ? "composer-hubspot-chip is-on" : "composer-hubspot-chip"
-                    }
+                    className={trackingEnabled ? "composer-hubspot-chip is-on" : "composer-hubspot-chip"}
                     type="button"
                     role="switch"
-                    aria-checked={hubspot.trackingEnabled}
+                    aria-checked={trackingEnabled}
                     data-hubspot-item="track"
                     data-hubspot-key="track"
-                    onClick={() => setHubSpotTracking(!hubspot.trackingEnabled)}
+                    onClick={toggleTracking}
                     onFocus={() => setSelectedKey("track")}
                   >
                     Track with HubSpot
-                    <span className="composer-hubspot-chip-note">
-                      {hubspot.trackingEnabled ? "On" : "Off"}
-                    </span>
+                    <span className="composer-hubspot-chip-note">{trackingEnabled ? "On" : "Off"}</span>
                   </button>
                 </div>
               ) : null}
@@ -401,8 +521,9 @@ export function ComposerHubSpotMenu({
               ) : null}
 
               {!apiReady ? (
-                <div className="composer-hubspot-well composer-hubspot-empty" role="status">
-                  {emptyCopy}
+                <div className="composer-hubspot-callout is-warn" role="status">
+                  <strong>Token</strong>
+                  <span>Add a private app token in Settings → Plugins to attach contacts, companies, and deals.</span>
                 </div>
               ) : (
                 <div className="composer-hubspot-well composer-hubspot-records">
@@ -415,49 +536,27 @@ export function ComposerHubSpotMenu({
                       value={query}
                       placeholder="Search contacts, companies, deals"
                       aria-label="Search contacts, companies, deals"
+                      aria-controls="composer-hubspot-list"
+                      aria-expanded={listRows.length > 0}
                       onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing || event.key === "Process") return;
-                        if (event.key === "Enter") {
-                          const row = listRows[0];
-                          if (!row) return;
-                          event.preventDefault();
-                          event.stopPropagation();
-                          attach(row, searchingNow);
-                          return;
-                        }
-                        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-                        const rows = Array.from(
-                          popoverRef.current?.querySelectorAll<HTMLButtonElement>('[data-hubspot-item="row"]') ?? [],
-                        );
-                        const extras = Array.from(
-                          popoverRef.current?.querySelectorAll<HTMLButtonElement>(
-                            '[data-hubspot-item="track"], [data-hubspot-item="chip"]',
-                          ) ?? [],
-                        );
-                        const next =
-                          event.key === "ArrowDown"
-                            ? rows[0] ?? extras[0]
-                            : extras[extras.length - 1] ?? rows[rows.length - 1];
-                        if (!next) return;
-                        event.preventDefault();
-                        next.focus();
-                        const key = next.getAttribute("data-hubspot-key");
-                        if (key) setSelectedKey(key);
-                      }}
                     />
                   </label>
                   {error ? (
                     <div className="composer-hubspot-callout is-error" role="alert">
-                      {error}
+                      <strong>HubSpot</strong>
+                      <span>{error}</span>
                     </div>
                   ) : null}
-                  <div className="composer-hubspot-list" role="listbox" aria-label="HubSpot records">
+                  <div id="composer-hubspot-list" className="composer-hubspot-list" role="listbox" aria-label="HubSpot records">
                     {searchingNow && searching && unusedHits.length === 0 ? (
-                      <div className="composer-hubspot-empty is-loading">Searching…</div>
+                      <div className="composer-hubspot-empty is-loading" role="status">
+                        <strong>Searching</strong>
+                        <span>Looking up contacts, companies, and deals.</span>
+                      </div>
                     ) : listRows.length === 0 ? (
                       <div className="composer-hubspot-empty" role="status">
-                        {emptyCopy}
+                        <strong>{emptyTitle}</strong>
+                        <span>{emptyDetail}</span>
                       </div>
                     ) : (
                       listRows.map((item) => {

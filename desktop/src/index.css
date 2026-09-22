@@ -8137,6 +8137,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   position: relative;
 }
 
+.composer-hubspot-menu .composer-tool:focus,
+.composer-hubspot-menu .composer-tool:focus-visible,
+.composer-hubspot-menu .composer-tool.composer-hubspot-return:focus,
+.composer-hubspot-menu .composer-tool.composer-hubspot-return:focus-visible,
+.composer-hubspot-menu .composer-tool.is-active:focus,
+.composer-hubspot-menu .composer-tool.is-active:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  border-color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .hubspot-assoc-count {
   position: absolute;
   top: 1px;
@@ -8171,6 +8184,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     0 14px 36px rgb(0 0 0 / 0.42);
   visibility: hidden;
   color: var(--text);
+  outline: none;
 }
 
 .composer-hubspot-popover.is-placed {
@@ -8262,16 +8276,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: 0.01em;
 }
 
-.composer-hubspot-chip:hover:not(:disabled) {
+.composer-hubspot-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.composer-hubspot-chip:focus-visible,
-.composer-hubspot-chip.is-selected {
+.composer-hubspot-chip:focus,
+.composer-hubspot-chip:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  color: var(--text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .composer-hubspot-chip.is-on {
@@ -8280,8 +8295,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: color-mix(in srgb, var(--accent) 72%, var(--text));
 }
 
-.composer-hubspot-chip.is-selected {
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+.composer-hubspot-chip.is-selected:not(.is-on) {
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
 }
 
 .composer-hubspot-chip-note {
@@ -8308,17 +8324,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 28px;
+  min-height: 32px;
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent);
 }
 
 .composer-hubspot-search:focus-within {
   outline: none;
-  box-shadow: var(--focus-ring);
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  box-shadow:
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .composer-hubspot-search input {
@@ -8327,8 +8347,22 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   background: transparent;
   outline: none;
+  box-shadow: none;
   font-size: var(--type-caption);
-  color: var(--text-1);
+  font-weight: 520;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.composer-hubspot-search input::placeholder {
+  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  font-weight: 450;
+}
+
+.composer-hubspot-search input::-webkit-search-decoration,
+.composer-hubspot-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .composer-hubspot-list {
@@ -8338,7 +8372,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   overflow: auto;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  background: color-mix(in srgb, var(--bg) 68%, var(--bg-elev));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .composer-hubspot-row {
@@ -8360,14 +8395,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-bottom: 0;
 }
 
-.composer-hubspot-row:hover:not(:disabled) {
+.composer-hubspot-row:hover:not(:disabled):not(.is-selected):not(:focus):not(:focus-visible) {
   background: var(--hover);
 }
 
 .composer-hubspot-row.is-selected,
+.composer-hubspot-row:focus,
 .composer-hubspot-row:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+  color: var(--text);
   z-index: 1;
 }
 
@@ -8395,6 +8433,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   white-space: nowrap;
   font-weight: 560;
   font-size: var(--type-caption);
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.composer-hubspot-row.is-selected .composer-hubspot-kind,
+.composer-hubspot-row:focus .composer-hubspot-kind,
+.composer-hubspot-row:focus-visible .composer-hubspot-kind {
+  color: var(--text-2);
 }
 
 .composer-hubspot-copy span {
@@ -8406,37 +8452,82 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-hubspot-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 88px;
   margin: 0;
-  padding: 14px 10px;
+  padding: 16px 14px 14px;
+  text-align: center;
+}
+
+.composer-hubspot-empty strong {
+  font-size: var(--type-caption);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-2);
+}
+
+.composer-hubspot-empty span {
+  max-width: 240px;
   font-size: var(--type-caption);
   line-height: 1.4;
-  text-align: center;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-}
-
-.composer-hubspot-well.composer-hubspot-empty {
-  padding: 10px 8px;
-}
-
-.composer-hubspot-empty.is-loading {
-  color: var(--text-2);
 }
 
 .composer-hubspot-callout {
   margin: 0;
-  padding: 7px 8px;
-  border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.composer-hubspot-callout strong {
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
+.composer-hubspot-callout span {
   font-size: var(--type-caption);
   line-height: 1.4;
   color: var(--text-2);
 }
 
+.composer-hubspot-callout.is-warn {
+  border-color: color-mix(in srgb, #c9a227 24%, var(--border));
+}
+
+.composer-hubspot-callout.is-warn strong {
+  color: color-mix(in srgb, #c9a227 64%, var(--text-2));
+}
+
 .composer-hubspot-callout.is-error {
-  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
-  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elev));
-  color: color-mix(in srgb, var(--danger) 62%, var(--text));
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--border));
+}
+
+.composer-hubspot-callout.is-error strong {
+  color: color-mix(in srgb, var(--danger) 74%, var(--text));
+}
+
+.composer-hubspot-callout.is-error span {
+  color: color-mix(in srgb, var(--danger) 46%, var(--text));
 }
 
 .composer-hubspot-actions {
@@ -8456,14 +8547,34 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   width: auto;
   flex: none;
   min-width: 72px;
+  height: 28px;
+  padding: 0 9px;
   justify-content: center;
   gap: 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
 }
 
-.composer-hubspot-actions .ghost-chip:hover {
+.composer-hubspot-actions .ghost-chip:hover:not(:focus):not(:focus-visible) {
   background: var(--hover);
+  color: var(--text);
+}
+
+.composer-hubspot-actions .ghost-chip:focus,
+.composer-hubspot-actions .ghost-chip:focus-visible {
+  outline: none;
+  color: var(--text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .composer-hubspot-hint {

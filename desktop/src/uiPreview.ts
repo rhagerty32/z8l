@@ -43,6 +43,85 @@ export function palettePreview(): { mode: PalettePreviewMode; query: string; act
  * Grok Bot fixtures in UI preview.
  * Default is on (header button + clean modal). Use ?grok=unconfigured / off / error for callout states.
  */
+export type HubSpotPreviewMode =
+  | "off"
+  | "home"
+  | "search"
+  | "empty"
+  | "unconfigured"
+  | "error"
+  | "focus"
+  | "attached"
+  | "tracking-off"
+  | "loading";
+
+export type HubSpotPreview = {
+  mode: HubSpotPreviewMode;
+  open: boolean;
+  query: string;
+  /** When false, the menu shows the token-missing callout. Ignored unless mode is on. */
+  api: boolean;
+  /** null keeps the stored tracking toggle. */
+  tracking: boolean | null;
+  error: string | null;
+  attached: boolean;
+  loading: boolean;
+  active: number;
+};
+
+const HUBSPOT_PREVIEW_OFF: HubSpotPreview = {
+  mode: "off",
+  open: false,
+  query: "",
+  api: true,
+  tracking: null,
+  error: null,
+  attached: false,
+  loading: false,
+  active: 0,
+};
+
+/**
+ * Composer HubSpot fixtures in UI preview.
+ * `?hubspot=home|search|empty|unconfigured|error|focus|attached|tracking-off|loading` opens the menu.
+ * `q` overrides the seeded query; `active` picks the focused row for `focus`; `track=on|off` forces the switch.
+ */
+export function hubspotPreview(): HubSpotPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return HUBSPOT_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("hubspot") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return HUBSPOT_PREVIEW_OFF;
+  const queryOverride = params.get("q");
+  const activeRaw = Number(params.get("active") ?? "0");
+  const active = Number.isFinite(activeRaw) && activeRaw >= 0 ? activeRaw : 0;
+  const track = (params.get("track") ?? "").trim().toLowerCase();
+  const tracking = track === "off" || track === "0" ? false : track === "on" || track === "1" ? true : null;
+  const base: HubSpotPreview = {
+    mode: "home",
+    open: true,
+    query: queryOverride ?? "",
+    api: true,
+    tracking,
+    error: null,
+    attached: false,
+    loading: false,
+    active,
+  };
+  if (raw === "search" || raw === "hits") return { ...base, mode: "search", query: queryOverride ?? "jordan" };
+  if (raw === "empty" || raw === "none") return { ...base, mode: "empty", query: queryOverride ?? "zzzz-no-match" };
+  if (raw === "unconfigured" || raw === "token" || raw === "missing") {
+    return { ...base, mode: "unconfigured", query: "", api: false };
+  }
+  if (raw === "error") {
+    return { ...base, mode: "error", query: queryOverride ?? "", error: "Could not load HubSpot records." };
+  }
+  if (raw === "focus") return { ...base, mode: "focus", query: queryOverride ?? "" };
+  if (raw === "attached" || raw === "chips") return { ...base, mode: "attached", attached: true, query: "" };
+  if (raw === "tracking-off" || raw === "track-off") return { ...base, mode: "tracking-off", tracking: false, query: "" };
+  if (raw === "loading") return { ...base, mode: "loading", query: queryOverride ?? "maya", loading: true };
+  return base;
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
   if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
   const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();

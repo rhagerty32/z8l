@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
 import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
@@ -8,6 +9,7 @@ import { editorPlainText } from "../editorSettings";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
+import { stepPersonItem } from "../personPopoverNav";
 import { initialsFrom } from "../person";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { isJevClassifiable, useJevMessageUi, useThreadJev } from "../useThreadJev";
@@ -66,6 +68,10 @@ import {
   htmlPreviewOpener,
   personPreview,
   personPreviewOpener,
+  rawPreview,
+  rawPreviewFocusKey,
+  rawPreviewOpener,
+  rawPreviewSection,
 } from "../uiPreview";
 import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
@@ -144,7 +150,11 @@ export function Thread({
   const [expandedDigestIDs, setExpandedDigestIDs] = useState<Set<string>>(new Set());
   const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   const [renamingTitle, setRenamingTitle] = useState(false);
-  const [rawView, setRawView] = useState<{ message: Message; section: RawSection } | null>(null);
+  const [rawView, setRawView] = useState<{
+    message: Message;
+    section: RawSection;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const snoozeBtnRef = useRef<HTMLButtonElement>(null);
@@ -229,6 +239,18 @@ export function Thread({
     opener.click();
   }, [conversation.id, htmlSeed]);
 
+  const rawSeed = useRef(rawPreview()).current;
+  useLayoutEffect(() => {
+    if (rawSeed.mode !== "return") return;
+    const root = scroller.current;
+    if (!root) return;
+    const opener = rawPreviewOpener(root);
+    if (!opener) return;
+    stickToBottom.current = false;
+    opener.scrollIntoView({ block: "center", inline: "nearest" });
+    restoreContextMenuFocus(opener);
+  }, [conversation.id, rawSeed]);
+
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -282,8 +304,22 @@ export function Thread({
     setExpandedBranchIDs(new Set());
     setExpandedDigestIDs(new Set());
     setRenamingTitle(false);
-    setRawView(null);
     setThreadView("messages");
+    if (rawSeed.mode === "off" || rawSeed.mode === "return") {
+      setRawView(null);
+      return;
+    }
+    const root = scroller.current;
+    const opener = root ? rawPreviewOpener(root) : null;
+    const messageId = opener?.closest("[data-message-id]")?.getAttribute("data-message-id");
+    const message = messages.find((item) => item.id === messageId);
+    if (!opener || !message) {
+      setRawView(null);
+      return;
+    }
+    let section = rawPreviewSection(rawSeed);
+    if (section === "html" && !fullHtmlBody(message)) section = "headers";
+    setRawView({ message, section, returnTo: opener });
   }, [conversation.id]);
 
   useEffect(() => {
@@ -673,7 +709,9 @@ export function Thread({
               onFork={conversation.forkParentID ? undefined : (run) => actions().forkBranch(run, conversation.id)}
               onReply={(message, mode) => replyAround(state, conversation, message, mode, items)}
               onForward={(message) => forwardMessage(state, conversation, message)}
-              onViewRaw={(message, section) => setRawView({ message, section })}
+              onViewRaw={(message, section, returnTo) =>
+                setRawView({ message, section, returnTo: returnTo ?? null })
+              }
             />
           ))}
           {typers.map((typer) => (
@@ -768,6 +806,13 @@ export function Thread({
           conversation={conversation}
           message={rawView.message}
           section={rawView.section}
+          focusKey={
+            rawSeed.mode === "off" || rawSeed.mode === "return"
+              ? rawView.section
+              : (rawPreviewFocusKey(rawSeed) ?? rawView.section)
+          }
+          returnFocus={rawView.returnTo}
+          onSection={(section) => setRawView((prev) => (prev ? { ...prev, section } : prev))}
           onClose={() => setRawView(null)}
         />
       ) : null}
@@ -1028,7 +1073,7 @@ function TimelineRow({
   onFork?: (run: BranchRun) => void;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message) => void;
-  onViewRaw: (message: Message, section: RawSection) => void;
+  onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   if (item.kind === "date") {
     return <div className="date-sep">{dateSeparator(item.date)}</div>;
@@ -1184,7 +1229,7 @@ function SenderDigest({
   onToggle: () => void;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message) => void;
-  onViewRaw: (message: Message, section: RawSection) => void;
+  onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   const person = personForEmail(state.people, item.from);
   const name = person?.name ?? item.from;
@@ -1333,7 +1378,7 @@ function Bubble({
   subject?: string;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message) => void;
-  onViewRaw: (message: Message, section: RawSection) => void;
+  onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   const who: Person = person ?? {
     name: message.from,
@@ -1567,6 +1612,9 @@ function Bubble({
         ) : null}
         <div
           ref={bubbleRef}
+          tabIndex={-1}
+          data-raw-opener=""
+          data-raw-html={htmlAvailable ? "1" : "0"}
           className={[
             "bubble",
             richLayout ? "is-rich-mail" : "",
@@ -1702,20 +1750,20 @@ function Bubble({
           <MenuDivider />
           <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
             <div className="menu-kicker">Raw</div>
-            <MenuItem onClick={() => { onViewRaw(message, "headers"); close(); }}>
+            <MenuItem onClick={() => { onViewRaw(message, "headers", bubbleRef.current); close(); }}>
               Headers
             </MenuItem>
-            <MenuItem onClick={() => { onViewRaw(message, "plain"); close(); }}>
+            <MenuItem onClick={() => { onViewRaw(message, "plain", bubbleRef.current); close(); }}>
               Plain body
             </MenuItem>
-            <MenuItem onClick={() => { onViewRaw(message, "mime"); close(); }}>
+            <MenuItem onClick={() => { onViewRaw(message, "mime", bubbleRef.current); close(); }}>
               Full MIME
             </MenuItem>
             <MenuItem
               disabled={!htmlAvailable}
               onClick={() => {
                 if (!htmlAvailable) return;
-                onViewRaw(message, "html");
+                onViewRaw(message, "html", bubbleRef.current);
                 close();
               }}
             >
@@ -2109,19 +2157,72 @@ function ThreadTitleRename({
   );
 }
 
+const RAW_LEFT: ShortcutBinding = { key: "arrowleft" };
+const RAW_RIGHT: ShortcutBinding = { key: "arrowright" };
+const RAW_TAB: ShortcutBinding = { key: "tab" };
+const RAW_ENTER: ShortcutBinding = { key: "enter" };
+const RAW_ESCAPE: ShortcutBinding = { key: "escape" };
+
+const RAW_SECTIONS: { key: RawSection; label: string }[] = [
+  { key: "headers", label: "Headers" },
+  { key: "plain", label: "Plain" },
+  { key: "mime", label: "MIME" },
+  { key: "html", label: "HTML" },
+];
+
+const RAW_SECTION_TITLE: Record<RawSection, string> = {
+  headers: "Headers",
+  plain: "Plain body",
+  mime: "Full MIME",
+  html: "Rendered HTML",
+};
+
+function rawSheetChips(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-raw-item]")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    return el.offsetParent !== null;
+  });
+}
+
+function rawSectionChips(root: HTMLElement | null): HTMLElement[] {
+  return rawSheetChips(root).filter((el) => el.dataset.rawKey !== "close");
+}
+
+function isRawSection(value: string | undefined): value is RawSection {
+  return value === "headers" || value === "plain" || value === "mime" || value === "html";
+}
+
 function RawMessageSheet({
   state,
   conversation,
   message,
   section,
+  focusKey,
+  returnFocus,
+  onSection,
   onClose,
 }: {
   state: AppState;
   conversation: Conversation;
   message: Message;
   section: RawSection;
+  /** Chip to focus on open. Falls back to the visible section. */
+  focusKey?: string | null;
+  /** Opener that receives focus and the presence ring after Escape or Close. */
+  returnFocus?: HTMLElement | null;
+  onSection: (section: RawSection) => void;
   onClose: () => void;
 }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const restoreRef = useRef<HTMLElement | null>(null);
+  const returnFocusRef = useRef(returnFocus ?? null);
+  returnFocusRef.current = returnFocus ?? null;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onSectionRef = useRef(onSection);
+  onSectionRef.current = onSection;
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
   const headers = [
     ["From", `${name} <${message.from}>`],
@@ -2133,37 +2234,199 @@ function RawMessageSheet({
   const plain = [message.body, (message.quotedBody ?? "").trim()].filter(Boolean).join("\n\n");
   const html = fullHtmlBody(message);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const close = (restore: boolean) => {
+    const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
+    onCloseRef.current();
+    if (target) restoreContextMenuFocus(target);
+  };
 
-  return (
-    <div className="raw-sheet" role="dialog" aria-label="View Raw">
-      <div className="raw-sheet-bar">
-        <strong>View Raw</strong>
-        <button className="ghost-chip" type="button" onClick={onClose}>
-          Close
-        </button>
+  const focusChip = (chip: HTMLElement | null, sectionToo: boolean) => {
+    if (!chip) return;
+    chip.focus({ preventScroll: true });
+    const key = chip.dataset.rawKey ?? "";
+    setSelectedKey(key || null);
+    if (sectionToo && isRawSection(key)) onSectionRef.current(key);
+  };
+
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active === dialogRef.current || dialogRef.current?.contains(active)) return;
+    restoreRef.current = active;
+  }, []);
+
+  useLayoutEffect(() => {
+    const chips = rawSheetChips(dialogRef.current);
+    const wanted = focusKey || section;
+    const match = chips.find((el) => el.dataset.rawKey === wanted) ?? chips[0] ?? dialogRef.current;
+    match?.focus({ preventScroll: true });
+    if (match instanceof HTMLElement && match.dataset.rawKey) setSelectedKey(match.dataset.rawKey);
+    const id = window.requestAnimationFrame(() => {
+      if (match && document.activeElement !== match) match.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const chips = rawSheetChips(dialogRef.current);
+      if (!chips.length) {
+        dialogRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const active = target ? chips.indexOf(target) : -1;
+      const next = chips[stepPersonItem(chips.length, active, "Tab", event.shiftKey)];
+      next?.focus({ preventScroll: true });
+      if (next?.dataset.rawKey) setSelectedKey(next.dataset.rawKey);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.tagName === "IFRAME" || target?.closest("iframe")) return;
+
+    if (event.key === "Enter" && target === dialogRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowRight" ||
+      event.key === "ArrowLeft" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      const sections = rawSectionChips(dialogRef.current);
+      if (!sections.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const active = target ? sections.indexOf(target) : -1;
+      focusChip(sections[stepPersonItem(sections.length, active, event.key)] ?? null, true);
+    }
+  };
+
+  const chipClass = (key: string, current = false) =>
+    [
+      "attach-preview-chip",
+      key === "close" ? "" : "raw-section-chip",
+      current ? "is-current" : "",
+      selectedKey === key ? "is-selected" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+  const htmlFrame = section === "html" && Boolean(html);
+
+  return createPortal(
+    <div className="attach-preview-overlay" role="presentation" onMouseDown={() => close(true)}>
+      <div
+        ref={dialogRef}
+        className="attach-preview-card raw-preview-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="raw-preview-title"
+        tabIndex={-1}
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={onDialogKeyDown}
+      >
+        <header className="attach-preview-header">
+          <div className="attach-preview-heading">
+            <span className="attach-preview-kicker">View raw</span>
+            <strong id="raw-preview-title">{RAW_SECTION_TITLE[section]}</strong>
+          </div>
+          <button
+            className={chipClass("close")}
+            type="button"
+            data-raw-item=""
+            data-raw-key="close"
+            onClick={() => close(true)}
+            onFocus={() => setSelectedKey("close")}
+            onPointerEnter={() => setSelectedKey("close")}
+          >
+            Close
+            <ShortcutKeys binding={RAW_ESCAPE} />
+          </button>
+        </header>
+        <div className="raw-section-row" role="tablist" aria-label="Raw section">
+          {RAW_SECTIONS.map((item) => {
+            const disabled = item.key === "html" && !html;
+            return (
+              <button
+                key={item.key}
+                className={chipClass(item.key, section === item.key)}
+                type="button"
+                role="tab"
+                data-raw-item=""
+                data-raw-key={item.key}
+                aria-selected={section === item.key}
+                disabled={disabled}
+                onClick={() => onSection(item.key)}
+                onFocus={() => setSelectedKey(item.key)}
+                onPointerEnter={() => !disabled && setSelectedKey(item.key)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="attach-preview-well">
+          <div className={htmlFrame ? "attach-preview-body html-preview-body" : "attach-preview-body raw-preview-body"}>
+            {section === "headers" ? (
+              <dl className="raw-headers">
+                {headers.map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            {section === "plain" ? <pre>{plain}</pre> : null}
+            {section === "mime" ? <pre>{message.body}</pre> : null}
+            {section === "html" && html ? <RawHtmlViewer html={html} /> : null}
+            {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
+          </div>
+        </div>
+        <footer className="attach-preview-footer">
+          <p className="attach-preview-hints">
+            <span>
+              <ShortcutKeys binding={RAW_LEFT} />
+              <ShortcutKeys binding={RAW_RIGHT} />
+              section
+            </span>
+            <span>
+              <ShortcutKeys binding={RAW_TAB} />
+              move
+            </span>
+            <span>
+              <ShortcutKeys binding={RAW_ENTER} />
+              select
+            </span>
+            <span>
+              <ShortcutKeys binding={RAW_ESCAPE} />
+              close
+            </span>
+          </p>
+        </footer>
       </div>
-      <div className="raw-sheet-body">
-        {section === "headers" ? (
-          <dl className="raw-headers">
-            {headers.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-        {section === "plain" ? <pre>{plain}</pre> : null}
-        {section === "mime" ? <pre>{message.body}</pre> : null}
-        {section === "html" && html ? <RawHtmlViewer html={html} /> : null}
-      </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -8792,6 +8792,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .person-popover-footer .shortcut-keycap,
 .attach-preview-card .shortcut-keycap,
 .attach-preview-hints .shortcut-keycap,
+.raw-preview-card .shortcut-keycap,
 .label-shortcut-chip .shortcut-keycap,
 .label-delete-card .shortcut-keycap,
 .label-color-picker .shortcut-keycap,
@@ -11922,6 +11923,29 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
+.bubble.context-menu-return:focus,
+.bubble.context-menu-return:focus-visible {
+  outline: none;
+  color: inherit;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 62%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 38%, var(--bg-thread)) 100%
+    );
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 62%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+}
+
+.bubble.is-rich-mail.context-menu-return:focus,
+.bubble.is-rich-mail.context-menu-return:focus-visible {
+  background: #fff;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 62%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+}
+
 .avatar-btn.context-menu-return:focus,
 .avatar-btn.context-menu-return:focus-visible {
   outline: none;
@@ -13427,6 +13451,69 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   border-radius: 6px;
   background: #fff;
+}
+
+.raw-preview-card {
+  width: min(720px, calc(100vw - 40px));
+  height: auto;
+  max-height: min(640px, calc(100vh - 56px));
+}
+
+.raw-preview-card:has(.html-preview-body) {
+  height: min(640px, calc(100vh - 56px));
+}
+
+.raw-preview-card .attach-preview-well {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.raw-preview-card:has(.html-preview-body) .attach-preview-well {
+  flex: 1;
+}
+
+.raw-preview-card .attach-preview-footer {
+  margin-top: 0;
+}
+
+.raw-section-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 4px 2px;
+}
+
+.raw-section-chip.is-current:not(.is-selected):not(:focus):not(:focus-visible) {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 18%, var(--border));
+  background: color-mix(in srgb, var(--text) 6%, var(--bg-elev));
+}
+
+.raw-preview-body {
+  display: block;
+  place-items: unset;
+  min-height: 0;
+  height: auto;
+  max-height: min(420px, 54vh);
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.raw-preview-body pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.raw-preview-empty {
+  margin: 0;
+  padding: 28px 8px;
+  text-align: center;
+  font-size: var(--type-caption);
+  color: var(--text-3);
 }
 
 .ghost-chip:disabled {

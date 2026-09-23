@@ -336,6 +336,58 @@ export function personPreviewOpener(root: ParentNode, preview: PersonPreview): H
   return match.querySelector<HTMLElement>("button.avatar, [role='button']") ?? match;
 }
 
+export type RawPreviewMode = "off" | "home" | "plain" | "mime" | "html" | "focus" | "return";
+
+export type RawPreviewSection = "headers" | "plain" | "mime" | "html";
+
+export type RawPreview = {
+  mode: RawPreviewMode;
+  /** Chip `data-raw-key`. `focus` defaults to close. */
+  item: string;
+};
+
+const RAW_PREVIEW_OFF: RawPreview = { mode: "off", item: "" };
+const RAW_PREVIEW_MODES: RawPreviewMode[] = ["home", "plain", "mime", "html", "focus", "return"];
+const RAW_PREVIEW_SECTIONS: RawPreviewSection[] = ["headers", "plain", "mime", "html"];
+
+/**
+ * View Raw fixtures in UI preview.
+ * `?raw=home|plain|mime|html|focus|return` opens the sheet from the first message bubble.
+ * `item` overrides the focused chip (`headers`, `plain`, `mime`, `html`, `close`).
+ * `return` leaves that bubble focused with the presence ring, as after Escape.
+ */
+export function rawPreview(): RawPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return RAW_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("raw") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return RAW_PREVIEW_OFF;
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  const mode = RAW_PREVIEW_MODES.includes(raw as RawPreviewMode) ? (raw as RawPreviewMode) : "home";
+  return { mode, item };
+}
+
+/** Section a `?raw=` seed should show. `focus` stays on headers unless `item` names a section. */
+export function rawPreviewSection(preview: RawPreview): RawPreviewSection {
+  if (preview.mode === "plain" || preview.mode === "mime" || preview.mode === "html") return preview.mode;
+  if (preview.mode === "focus" && RAW_PREVIEW_SECTIONS.includes(preview.item as RawPreviewSection)) {
+    return preview.item as RawPreviewSection;
+  }
+  return "headers";
+}
+
+/** Chip key to focus inside a seeded View Raw sheet. Null keeps the open section. */
+export function rawPreviewFocusKey(preview: RawPreview): string | null {
+  if (preview.mode === "off" || preview.mode === "return") return null;
+  if (preview.mode === "focus") return preview.item || "close";
+  if (preview.mode === "home") return preview.item || "headers";
+  return preview.item || preview.mode;
+}
+
+/** Message bubble that a `?raw=` seed should open or ring. */
+export function rawPreviewOpener(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>("[data-raw-opener]");
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
   if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
   const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();

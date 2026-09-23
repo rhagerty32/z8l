@@ -609,11 +609,13 @@ export function MenuSubmenu({
     const parent = trigger?.closest("[data-z8l-menu]");
     if (!trigger || !(parent instanceof HTMLElement)) return;
     const parentLayer = layers.find((layer) => layer.root === parent);
-    parentLayer?.setActiveId(itemId(trigger));
-    trigger.focus({ preventScroll: true });
-    const raf = window.requestAnimationFrame(() => {
+    const restore = () => {
       parentLayer?.setActiveId(itemId(trigger));
-      if (document.activeElement !== trigger) trigger.focus({ preventScroll: true });
+      restoreContextMenuFocus(trigger);
+    };
+    restore();
+    const raf = window.requestAnimationFrame(() => {
+      if (document.activeElement !== trigger) restore();
     });
     return () => window.cancelAnimationFrame(raf);
   }, [open]);
@@ -669,6 +671,7 @@ export function MenuSubmenu({
               menuRef={menuRef}
               className="menu nested"
               nested
+              hints
               trigger={triggerRef.current}
               onClose={closeSub}
               onPointerEnter={openSub}

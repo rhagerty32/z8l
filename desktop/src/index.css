@@ -11685,9 +11685,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   cursor: default;
 }
 
-.menu button.is-checked:not(.is-active):not(:focus-visible),
-.menu button[aria-checked="true"]:not(.is-active):not(:focus-visible) {
-  background: color-mix(in srgb, var(--accent-soft) 22%, transparent);
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add).is-checked:not(.is-active):not(:focus):not(:focus-visible),
+.menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add)[aria-checked="true"]:not(.is-active):not(:focus):not(:focus-visible) {
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
 }
 
 .menu .danger {
@@ -11757,7 +11759,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .menu-check {
   display: grid;
   place-items: center;
-  color: color-mix(in srgb, var(--accent) 72%, var(--text-2));
+  color: var(--text-2);
 }
 
 .menu-caret {
@@ -11917,7 +11919,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .menu.nested {
   z-index: 21;
-  min-width: 220px;
+  min-width: 252px;
+}
+
+.menu button.menu-sub-trigger:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add).context-menu-return:focus,
+.menu button.menu-sub-trigger:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add).context-menu-return:focus-visible,
+.menu button.menu-sub-trigger:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add).is-active.context-menu-return {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .context-menu-return:focus,

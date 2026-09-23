@@ -3,11 +3,15 @@ import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
 import { isRecordingShortcut, type ShortcutBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
+import { settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 import { Settings } from "./Settings";
 import { SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -55,33 +59,56 @@ function shouldDeferSettingsTab(root: HTMLElement | null): boolean {
   return false;
 }
 
+/** Opener that should receive the presence ring when Settings closes. */
+function settingsReturnTarget(stored: HTMLElement | null): HTMLElement | null {
+  if (
+    stored?.isConnected &&
+    stored !== document.body &&
+    stored !== document.documentElement &&
+    !stored.closest(".settings-overlay, .settings-modal")
+  ) {
+    return stored;
+  }
+  return document.querySelector<HTMLElement>("[data-sidebar-account]");
+}
+
 export function SettingsModal({ state }: { state: AppState }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  const previewSeed = useRef(settingsPreview()).current;
   const [selectedKey, setSelectedKey] = useState<string | null>("close");
   const preview = state.settingsSection === "theme";
   const sectionTitle = settingsSectionLabel(state.settingsSection);
 
   const close = () => {
-    const restore = restoreRef.current;
+    const restore = settingsReturnTarget(restoreRef.current);
     actions().closeSettings();
-    restore?.focus({ preventScroll: true });
+    restoreContextMenuFocus(restore);
   };
 
   useLayoutEffect(() => {
-    if (document.activeElement instanceof HTMLElement) restoreRef.current = document.activeElement;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    if (active === document.body || active === document.documentElement) return;
+    if (dialogRef.current?.contains(active) || active.closest(".settings-overlay")) return;
+    restoreRef.current = active;
   }, []);
 
   useLayoutEffect(() => {
-    const closeChip = dialogRef.current?.querySelector<HTMLElement>("[data-settings-key='close']");
-    const target = closeChip ?? dialogRef.current;
+    const root = dialogRef.current;
+    const focusKey = settingsPreviewFocusKey(previewSeed);
+    const seeded = focusKey
+      ? root?.querySelector<HTMLElement>(`[data-settings-key="${CSS.escape(focusKey)}"]`)
+      : null;
+    const closeChip = root?.querySelector<HTMLElement>("[data-settings-key='close']");
+    const target = seeded ?? closeChip ?? root;
     target?.focus({ preventScroll: true });
-    setSelectedKey(closeChip ? "close" : null);
+    setSelectedKey(target?.dataset.settingsKey ?? null);
     const id = window.requestAnimationFrame(() => {
       if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, []);
+  }, [previewSeed]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -117,6 +144,19 @@ export function SettingsModal({ state }: { state: AppState }) {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     const navs = settingsNavRows(dialogRef.current);
+    if (
+      target?.dataset.settingsKey === "close" &&
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      navs.length
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = navs.findIndex((el) => el.classList.contains("is-active"));
+      const next = event.key === "ArrowUp" ? navs[navs.length - 1] : navs[Math.max(current, 0)];
+      next?.focus({ preventScroll: true });
+      setSelectedKey(next?.dataset.settingsKey ?? null);
+      return;
+    }
     const activeNav = target ? navs.indexOf(target) : -1;
     if (activeNav < 0) return;
     if (
@@ -182,6 +222,17 @@ export function SettingsModal({ state }: { state: AppState }) {
             <Settings state={state} />
           </div>
         </div>
+        <p className="settings-modal-hints">
+          <span>
+            <ShortcutKeys binding={UP_BINDING} />
+            <ShortcutKeys binding={DOWN_BINDING} />
+            sections
+          </span>
+          <span>
+            <ShortcutKeys binding={ESCAPE_BINDING} />
+            close
+          </span>
+        </p>
       </div>
     </div>,
     document.body,

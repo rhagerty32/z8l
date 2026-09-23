@@ -24,7 +24,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
-import { findPreview, findPreviewQuery, palettePreview } from "./uiPreview";
+import { findPreview, findPreviewQuery, palettePreview, settingsPreview } from "./uiPreview";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 import {
@@ -41,6 +41,8 @@ export function App() {
   const paletteSeed = palettePreview();
   const findSeed = useRef(findPreview()).current;
   const findSeeded = useRef(false);
+  const settingsSeed = useRef(settingsPreview()).current;
+  const settingsSeeded = useRef(false);
   const [paletteOpen, setPaletteOpen] = useState(paletteSeed.mode !== "off");
   const paletteReturn = useRef<HTMLElement | null>(null);
   const paletteWasOpen = useRef(false);
@@ -78,6 +80,18 @@ export function App() {
     rememberFindOpener();
     openWorkspaceFind(findPreviewQuery(findSeed));
   }, [findSeed]);
+
+  useLayoutEffect(() => {
+    if (settingsSeed.mode === "off") return;
+    if (settingsSeed.mode === "return") {
+      const opener = document.querySelector<HTMLElement>("[data-sidebar-account]");
+      if (opener) restoreContextMenuFocus(opener);
+      return;
+    }
+    if (settingsSeeded.current) return;
+    settingsSeeded.current = true;
+    actions().openSettings(settingsSeed.section);
+  }, [settingsSeed]);
 
   useEffect(() => {
     void refreshSlackStatus();

@@ -432,6 +432,66 @@ export function findPreviewFocusKey(preview: FindPreview): string | null {
   return preview.item || "next";
 }
 
+export type SettingsPreviewMode = "off" | "home" | "focus" | "return";
+
+export type SettingsPreviewSection =
+  | "general"
+  | "accounts"
+  | "theme"
+  | "shortcuts"
+  | "labels"
+  | "signature"
+  | "slash"
+  | "integrations";
+
+export type SettingsPreview = {
+  mode: SettingsPreviewMode;
+  /** Open pane. Defaults to accounts, the sidebar opener. */
+  section: SettingsPreviewSection;
+  /** `data-settings-key` to focus. `home` defaults to close; `focus` defaults to the section. */
+  item: string;
+};
+
+const SETTINGS_PREVIEW_OFF: SettingsPreview = { mode: "off", section: "accounts", item: "" };
+const SETTINGS_PREVIEW_MODES: SettingsPreviewMode[] = ["home", "focus", "return"];
+const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
+  "general",
+  "accounts",
+  "theme",
+  "shortcuts",
+  "labels",
+  "signature",
+  "slash",
+  "integrations",
+];
+
+/**
+ * Settings modal fixtures in UI preview.
+ * `?settings=home|focus|return` opens the modal (or rings the sidebar account button for `return`).
+ * `section` picks the pane (`accounts` by default). `item` overrides the focused chip or nav row.
+ * `return` leaves the account button focused with the presence ring, as after Escape.
+ */
+export function settingsPreview(): SettingsPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return SETTINGS_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("settings") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return SETTINGS_PREVIEW_OFF;
+  const sectionRaw = (params.get("section") ?? "").trim().toLowerCase();
+  const section = SETTINGS_PREVIEW_SECTIONS.includes(sectionRaw as SettingsPreviewSection)
+    ? (sectionRaw as SettingsPreviewSection)
+    : "accounts";
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  const mode = SETTINGS_PREVIEW_MODES.includes(raw as SettingsPreviewMode) ? (raw as SettingsPreviewMode) : "home";
+  return { mode, section, item };
+}
+
+/** Chip or nav key to focus inside a seeded settings modal. Null keeps Close. */
+export function settingsPreviewFocusKey(preview: SettingsPreview): string | null {
+  if (preview.mode === "off" || preview.mode === "return") return null;
+  if (preview.mode === "focus") return preview.item || preview.section;
+  return preview.item || "close";
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
   if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
   const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();

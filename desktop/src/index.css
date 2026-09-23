@@ -394,16 +394,17 @@ html.electron .settings-pane {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-
-.settings-modal-nav-well {
-  padding-right: 10px;
-  border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
+      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  overflow: hidden;
 }
 
 .settings-modal .settings-sidebar,
@@ -427,22 +428,28 @@ html.electron .settings-pane {
   padding: 10px 12px 18px;
 }
 
+.settings-modal .attach-preview-chip:focus,
 .settings-modal .attach-preview-chip:focus-visible,
 .settings-modal .attach-preview-chip.is-selected {
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: none;
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-}
-
-.settings-modal .settings-nav-row.is-active:not(:focus-visible):not(.is-selected) {
-  background: color-mix(in srgb, var(--selected) 70%, var(--accent-soft));
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
+  border-color: transparent;
   box-shadow: none;
 }
 
+.settings-modal .settings-nav-row.is-active:not(:focus):not(:focus-visible):not(.is-selected) {
+  background: color-mix(in srgb, var(--text) 5%, var(--hover));
+  box-shadow: none;
+  color: var(--text);
+}
+
+.settings-modal .settings-nav-row:focus,
 .settings-modal .settings-nav-row:focus-visible,
 .settings-modal .settings-nav-row.is-selected {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: none;
   color: var(--text);
 }
@@ -452,12 +459,14 @@ html.electron .settings-pane {
 }
 
 .settings-modal-hints {
-  margin: 0 0 0 auto;
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  padding: 6px 4px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   font-size: 10px;
   line-height: 1.4;
   letter-spacing: 0.01em;
@@ -1134,6 +1143,17 @@ button.sidebar-account-btn.is-on {
 
 button.sidebar-account-btn:focus-visible {
   outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
+}
+
+button.sidebar-account-btn.context-menu-return:focus,
+button.sidebar-account-btn.context-menu-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  border-color: transparent;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
   z-index: 1;
 }

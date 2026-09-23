@@ -6898,14 +6898,16 @@ mark.thread-find.is-current {
   border-bottom: 0;
 }
 
-.person-popover-row.is-action:hover:not(.is-selected):not(:focus-visible) {
+.person-popover-row.is-action:hover:not(.is-selected):not(:focus):not(:focus-visible) {
   background: var(--hover);
 }
 
 .person-popover-row.is-action.is-selected,
+.person-popover-row.is-action:focus,
 .person-popover-row.is-action:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
   z-index: 1;
   color: var(--text);
 }
@@ -6920,8 +6922,9 @@ a.person-popover-row:hover span {
 }
 
 .person-popover-row.is-action.is-selected svg,
+.person-popover-row.is-action:focus svg,
 .person-popover-row.is-action:focus-visible svg {
-  color: var(--text);
+  color: var(--text-2);
 }
 
 .person-popover-well .empty-state {
@@ -6968,27 +6971,26 @@ a.person-popover-row:hover span {
   letter-spacing: 0.01em;
 }
 
-.person-popover-chip:hover:not(:disabled):not(.is-selected):not(:focus-visible) {
+.person-popover-chip:hover:not(:disabled):not(.is-selected):not(:focus):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.person-popover-chip:focus-visible,
-.person-popover-chip.is-selected {
-  outline: none;
-}
-
-.person-popover-chip.is-on {
+.person-popover-chip.is-on:not(.is-selected):not(:focus):not(:focus-visible) {
   border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
   background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
   color: color-mix(in srgb, var(--accent) 72%, var(--text));
 }
 
 .person-popover-chip.is-selected,
+.person-popover-chip:focus,
 .person-popover-chip:focus-visible {
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
   color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .person-popover-chip:disabled {
@@ -7003,9 +7005,14 @@ a.person-popover-row:hover span {
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.person-popover-chip.is-on .person-popover-chip-note,
-.person-popover-chip.is-selected .person-popover-chip-note {
+.person-popover-chip.is-on:not(.is-selected):not(:focus):not(:focus-visible) .person-popover-chip-note {
   color: color-mix(in srgb, var(--accent) 55%, var(--text-3));
+}
+
+.person-popover-chip.is-selected .person-popover-chip-note,
+.person-popover-chip:focus .person-popover-chip-note,
+.person-popover-chip:focus-visible .person-popover-chip-note {
+  color: var(--text-3);
 }
 
 .person-popover-file-list {
@@ -7029,15 +7036,19 @@ a.person-popover-row:hover span {
   border-bottom: 0;
 }
 
-.person-popover-file-list .attach-card.is-rail:hover:not(.is-selected):not(:focus-visible) {
+.person-popover-file-list .attach-card.is-rail:hover:not(.is-selected):not(:focus):not(:focus-visible) {
   background: var(--hover);
   border-color: transparent;
 }
 
 .person-popover-file-list .attach-card.is-rail.is-selected,
+.person-popover-file-list .attach-card.is-rail:focus,
 .person-popover-file-list .attach-card.is-rail:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 62%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+  color: var(--text);
+  border-color: transparent;
   z-index: 1;
 }
 
@@ -11900,6 +11911,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.avatar-btn.context-menu-return:focus,
+.avatar-btn.context-menu-return:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--bg-thread, var(--bg)),
+    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
+}
+
+.inspector-person-hit.context-menu-return:focus,
+.inspector-person-hit.context-menu-return:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
 }
 
 .menu.menu-compact {

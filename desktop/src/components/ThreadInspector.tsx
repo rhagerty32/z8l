@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   isThreadMuted,
   setThreadMuted,
@@ -11,11 +11,13 @@ import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Conversation, Message, Person } from "../types";
+import { personPreview, personPreviewOpener } from "../uiPreview";
 import { AttachmentView, filesInMessages } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
+import { restoreContextMenuFocus } from "./ContextMenu";
 
 function inspectorItems(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -65,6 +67,21 @@ export function ThreadInspector({
   useEffect(() => {
     setSelectedKey(null);
   }, [conversation?.id, vacant, open]);
+
+  const personSeed = useRef(personPreview()).current;
+  useLayoutEffect(() => {
+    if (!open || vacant || personSeed.mode === "off" || personSeed.surface !== "inspector") return;
+    const root = paneRef.current;
+    if (!root) return;
+    const opener = personPreviewOpener(root, personSeed);
+    if (!opener) return;
+    opener.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (personSeed.mode === "return") {
+      restoreContextMenuFocus(opener);
+      return;
+    }
+    opener.click();
+  }, [open, vacant, conversation?.id, personSeed]);
 
   useEffect(() => {
     const pane = paneRef.current;
@@ -318,6 +335,7 @@ function InspectorPersonRow({
   const [nameDraft, setNameDraft] = useState(person.name);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
   const openTimer = useRef<number | null>(null);
   const itemKey = `person:${normalizeEmail(person.email)}`;
@@ -344,6 +362,7 @@ function InspectorPersonRow({
 
   const onRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (renaming) return;
+    setReturnFocus(event.currentTarget);
     if (event.detail === 0) {
       openProfile();
       return;
@@ -367,6 +386,11 @@ function InspectorPersonRow({
         tabIndex={0}
         data-inspector-item=""
         data-inspector-key={itemKey}
+        data-person-opener=""
+        data-person-surface="inspector"
+        data-person-email={person.email}
+        data-person-self={isSelf ? "1" : "0"}
+        data-person-files={String(files.length)}
         aria-label={isSelf ? "You" : `Profile · ${person.name}`}
         onClick={onRowClick}
         onFocus={onSelect}
@@ -431,6 +455,7 @@ function InspectorPersonRow({
           align="end"
           anchor={profileAnchor}
           files={files}
+          returnFocus={returnFocus}
           onClose={() => setShowingProfile(false)}
         />
       ) : null}

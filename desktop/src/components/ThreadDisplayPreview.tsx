@@ -199,6 +199,7 @@ function PreviewBubble({
   const [expanded, setExpanded] = useState(false);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
   const showName = !grouped;
   const showTime = true;
@@ -206,9 +207,15 @@ function PreviewBubble({
   const showAvatar = !grouped;
   const person = msg.from;
   const clamped = Boolean(msg.long) && previewLength !== "unlimited" && !expanded;
-  const openProfile = () => {
+  const openProfile = (event?: { currentTarget: EventTarget | null }) => {
     const rect = profileAnchorRect(avatarRef.current);
     if (!rect) return;
+    const from = event?.currentTarget;
+    const opener =
+      from instanceof HTMLElement && from.matches("button, [role='button']")
+        ? from
+        : avatarRef.current?.querySelector<HTMLElement>("button.avatar") ?? null;
+    setReturnFocus(opener);
     setProfileAnchor(rect);
     setShowingProfile(true);
   };
@@ -244,6 +251,7 @@ function PreviewBubble({
             isSelf={msg.outgoing}
             align={msg.outgoing ? "end" : "start"}
             anchor={profileAnchor}
+            returnFocus={returnFocus}
             onClose={() => setShowingProfile(false)}
           />
         ) : null}

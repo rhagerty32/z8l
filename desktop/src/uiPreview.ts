@@ -170,6 +170,73 @@ export function contextMenuSeed(preview: ContextPreview): {
   return { submenu: null, item: null, emptyPanel: null };
 }
 
+export type PersonPreviewMode = "off" | "home" | "files" | "focus" | "mute" | "return";
+
+export type PersonPreviewSurface = "thread" | "inspector";
+
+export type PersonPreview = {
+  mode: PersonPreviewMode;
+  /** Actionable `data-person-key`. `focus` defaults to email; `file` means the first attachment. */
+  item: string;
+  /** Which opener to seed. `surface=inspector` uses the inspector person chip. */
+  surface: PersonPreviewSurface;
+};
+
+const PERSON_PREVIEW_OFF: PersonPreview = { mode: "off", item: "", surface: "thread" };
+const PERSON_PREVIEW_MODES: PersonPreviewMode[] = ["home", "files", "focus", "mute", "return"];
+
+/**
+ * Person profile fixtures in UI preview.
+ * `?person=home|files|focus|mute|return` opens the popover from the thread avatar.
+ * `item` overrides the focused row (`email`, `mute`, `file`, or a `file:…` key).
+ * `surface=inspector` seeds the inspector person chip instead of the thread avatar.
+ */
+export function personPreview(): PersonPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return PERSON_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("person") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return PERSON_PREVIEW_OFF;
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  const surfaceRaw = (params.get("surface") ?? "").trim().toLowerCase();
+  const surface: PersonPreviewSurface = surfaceRaw === "inspector" ? "inspector" : "thread";
+  const mode = PERSON_PREVIEW_MODES.includes(raw as PersonPreviewMode) ? (raw as PersonPreviewMode) : "home";
+  return { mode, item, surface };
+}
+
+/** Key to focus inside the seeded popover. Null keeps the default first actionable row. */
+export function personPreviewFocusKey(preview: PersonPreview): string | null {
+  if (preview.mode === "off" || preview.mode === "return" || preview.mode === "home") {
+    return preview.item || null;
+  }
+  if (preview.mode === "mute") return preview.item || "mute";
+  if (preview.mode === "focus") return preview.item || "email";
+  if (preview.mode === "files") return preview.item || null;
+  return preview.item || null;
+}
+
+/** Avatar button or person chip that a `?person=` seed should open or ring. */
+export function personPreviewOpener(root: ParentNode, preview: PersonPreview): HTMLElement | null {
+  if (preview.mode === "off") return null;
+  const nodes = Array.from(
+    root.querySelectorAll<HTMLElement>(`[data-person-opener][data-person-surface="${preview.surface}"]`),
+  );
+  const others = nodes.filter((el) => el.dataset.personSelf !== "1");
+  const pool = others.length ? others : nodes;
+  const fileCount = (el: HTMLElement) => {
+    const count = Number(el.dataset.personFiles ?? "0");
+    return Number.isFinite(count) ? count : 0;
+  };
+  const withFiles = pool.filter((el) => fileCount(el) > 0);
+  const richest = withFiles.reduce<HTMLElement | null>(
+    (best, el) => (!best || fileCount(el) > fileCount(best) ? el : best),
+    null,
+  );
+  const match = preview.mode === "files" ? (richest ?? pool[0] ?? null) : (pool[0] ?? null);
+  if (!match) return null;
+  if (match.matches("button, [role='button']")) return match;
+  return match.querySelector<HTMLElement>("button.avatar, [role='button']") ?? match;
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
   if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
   const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();

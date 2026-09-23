@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 import { personSwatch } from "../format";
 import { usePersonActive } from "../tailscaleStore";
 import type { Person } from "../types";
@@ -11,7 +11,7 @@ export function Avatar({
 }: {
   person: Person;
   size?: number;
-  onClick?: () => void;
+  onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   title?: string;
 }) {
   const swatch = personSwatch(person.color);

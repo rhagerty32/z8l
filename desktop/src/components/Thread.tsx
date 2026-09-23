@@ -59,6 +59,7 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
+import { personPreview, personPreviewOpener } from "../uiPreview";
 import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
@@ -70,7 +71,7 @@ import { SnoozePopover } from "./SnoozePopover";
 import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { SlackHeaderButton } from "./SlackSend";
-import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget } from "./ContextMenu";
+import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
@@ -172,6 +173,22 @@ export function Thread({
     if (!el || findOpenRef.current) return;
     scrollThreadToEnd(el);
   }, [conversation.id]);
+
+  const personSeed = useRef(personPreview()).current;
+  useLayoutEffect(() => {
+    if (personSeed.mode === "off" || personSeed.surface !== "thread") return;
+    const root = scroller.current;
+    if (!root) return;
+    const opener = personPreviewOpener(root, personSeed);
+    if (!opener) return;
+    stickToBottom.current = false;
+    opener.scrollIntoView({ block: "center", inline: "nearest" });
+    if (personSeed.mode === "return") {
+      restoreContextMenuFocus(opener);
+      return;
+    }
+    opener.click();
+  }, [conversation.id, personSeed]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -1290,6 +1307,7 @@ function Bubble({
   const [showingQuote, setShowingQuote] = useState(false);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
+  const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
@@ -1368,9 +1386,19 @@ function Bubble({
     };
   }, [clearHoverClassify, startHoverClassify]);
 
-  const openProfile = () => {
+  const personFiles = filesInMessages(
+    threadMessages.filter((item) => item.from.toLowerCase() === who.email.toLowerCase()),
+  );
+
+  const openProfile = (event?: { currentTarget: EventTarget | null }) => {
     const rect = profileAnchorRect(avatarRef.current);
     if (!rect) return;
+    const from = event?.currentTarget;
+    const opener =
+      from instanceof HTMLElement && (from.matches("button, [role='button']") || from.classList.contains("avatar-btn"))
+        ? from
+        : avatarRef.current?.querySelector<HTMLElement>("button.avatar") ?? null;
+    setReturnFocus(opener);
     setProfileAnchor(rect);
     setShowingProfile(true);
   };
@@ -1398,7 +1426,15 @@ function Bubble({
     >
       <div className="bubble-avatar">
         {showAvatar ? (
-          <div className="bubble-avatar-face" ref={avatarRef}>
+          <div
+            className="bubble-avatar-face"
+            ref={avatarRef}
+            data-person-opener=""
+            data-person-surface="thread"
+            data-person-email={who.email}
+            data-person-self={outgoing ? "1" : "0"}
+            data-person-files={String(personFiles.length)}
+          >
             <Avatar
               person={who}
               size={compact ? 22 : 28}
@@ -1414,9 +1450,8 @@ function Bubble({
             isSelf={outgoing}
             align={outgoing ? "end" : "start"}
             anchor={profileAnchor}
-            files={filesInMessages(
-              threadMessages.filter((item) => item.from.toLowerCase() === who.email.toLowerCase()),
-            )}
+            files={personFiles}
+            returnFocus={returnFocus}
             onClose={() => setShowingProfile(false)}
           />
         ) : null}

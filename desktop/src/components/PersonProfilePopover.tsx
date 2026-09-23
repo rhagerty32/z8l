@@ -12,10 +12,11 @@ import { normalizeEmail } from "../teamAlignment";
 import { stepPersonItem } from "../personPopoverNav";
 import { hasSignatureDetails } from "../personProfile";
 import type { Person } from "../types";
+import { personPreview, personPreviewFocusKey } from "../uiPreview";
 import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
-import { placeAnchoredPopover } from "./ContextMenu";
+import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
@@ -36,6 +37,14 @@ function itemKeyOf(el: HTMLElement | null): string | null {
   return el?.dataset.personKey ?? null;
 }
 
+function previewItem(items: HTMLElement[], key: string | null): HTMLElement | null {
+  if (!key) return null;
+  const exact = items.find((el) => el.dataset.personKey === key);
+  if (exact) return exact;
+  if (key === "file") return items.find((el) => (el.dataset.personKey ?? "").startsWith("file:")) ?? null;
+  return null;
+}
+
 /** Prefer the circular face — `.bubble-avatar` stretches the full row height. */
 export function profileAnchorRect(root: HTMLElement | null): DOMRect | null {
   if (!root) return null;
@@ -49,6 +58,7 @@ export function PersonProfilePopover({
   anchor,
   align = "auto",
   files = [],
+  returnFocus,
   onClose,
 }: {
   person: Person;
@@ -56,10 +66,15 @@ export function PersonProfilePopover({
   anchor: DOMRect;
   align?: "start" | "end" | "auto";
   files?: ThreadFile[];
+  /** Opener that receives focus and the presence ring after Escape. */
+  returnFocus?: HTMLElement | null;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  const returnFocusRef = useRef(returnFocus ?? null);
+  returnFocusRef.current = returnFocus ?? null;
+  const previewSeed = useRef(personPreview()).current;
   const [pos, setPos] = useState({ left: 0, top: 0 });
   const [placed, setPlaced] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -70,7 +85,9 @@ export function PersonProfilePopover({
   onCloseRef.current = onClose;
 
   useLayoutEffect(() => {
-    if (document.activeElement instanceof HTMLElement) restoreRef.current = document.activeElement;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active === ref.current || ref.current?.contains(active)) return;
+    restoreRef.current = active;
   }, []);
 
   useLayoutEffect(() => {
@@ -81,15 +98,17 @@ export function PersonProfilePopover({
     setPlaced(true);
   }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length]);
 
-  const close = () => {
-    const restore = restoreRef.current;
+  const close = (restore: boolean) => {
+    const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
     onCloseRef.current();
-    restore?.focus({ preventScroll: true });
+    if (target) restoreContextMenuFocus(target);
   };
 
   useLayoutEffect(() => {
     if (!placed) return;
-    const first = actionableControls(ref.current)[0];
+    const items = actionableControls(ref.current);
+    const seeded = previewItem(items, personPreviewFocusKey(previewSeed));
+    const first = seeded ?? items[0] ?? null;
     const target = first ?? ref.current;
     target?.focus({ preventScroll: true });
     if (first) setSelectedKey(itemKeyOf(first));
@@ -97,19 +116,19 @@ export function PersonProfilePopover({
       if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [placed, person.email]);
+  }, [placed, person.email, files.length, previewSeed]);
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       const node = event.target as Node | null;
       if (node && ref.current?.contains(node)) return;
-      close();
+      close(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      close();
+      close(true);
     };
     const timer = window.setTimeout(() => document.addEventListener("mousedown", onDown), 0);
     document.addEventListener("keydown", onKey);

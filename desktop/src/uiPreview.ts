@@ -15,7 +15,13 @@ export function jevPreviewMode(): JevPreviewMode {
   return "on";
 }
 
-export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error";
+export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error" | "home" | "focus" | "return";
+
+export type GrokPreview = {
+  mode: GrokPreviewMode;
+  /** `data-grok-key` to focus. `focus` defaults to the first example (`summarize`). */
+  item: string;
+};
 
 /**
  * Command palette fixtures in UI preview.
@@ -39,10 +45,6 @@ export function palettePreview(): { mode: PalettePreviewMode; query: string; act
   return { mode: "home", query: query ?? "", active: 0 };
 }
 
-/**
- * Grok Bot fixtures in UI preview.
- * Default is on (header button + clean modal). Use ?grok=unconfigured / off / error for callout states.
- */
 export type HubSpotPreviewMode =
   | "off"
   | "home"
@@ -492,11 +494,44 @@ export function settingsPreviewFocusKey(preview: SettingsPreview): string | null
   return preview.item || "close";
 }
 
+const GROK_PREVIEW_ON: GrokPreview = { mode: "on", item: "" };
+
+/**
+ * Grok Bot fixtures in UI preview.
+ * `?grok=home|focus|return|warn|error|off` (also `unconfigured` / `key`).
+ * `home` opens the modal. `focus` opens with an example chip or action focused.
+ * `item` overrides the focused `data-grok-key` (`summarize` by default for `focus`).
+ * `return` leaves the header Grok Bot button focused with the presence ring, as after Escape.
+ * `warn` / `unconfigured` / `key` keep the not-configured callout. `error` keeps the send failure.
+ * `off` keeps the trigger visible while the plugin is turned off.
+ */
+export function grokPreview(): GrokPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return GROK_PREVIEW_ON;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("grok") ?? "").trim().toLowerCase();
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  if (!raw || raw === "1" || raw === "on") return { mode: "on", item };
+  if (raw === "0" || raw === "off") return { mode: "off", item };
+  if (raw === "unconfigured" || raw === "warn" || raw === "key") return { mode: "unconfigured", item };
+  if (raw === "error") return { mode: "error", item };
+  if (raw === "home" || raw === "focus" || raw === "return") return { mode: raw, item };
+  return { mode: "on", item };
+}
+
+/** Chip or action key to focus inside a seeded Grok modal. Null keeps the prompt. */
+export function grokPreviewFocusKey(preview: GrokPreview): string | null {
+  if (preview.mode === "focus") return preview.item || "summarize";
+  if (preview.mode === "home" || preview.mode === "error" || preview.mode === "unconfigured" || preview.mode === "off") {
+    return preview.item || null;
+  }
+  return null;
+}
+
+/** Header button that a `?grok=` seed should open or ring. */
+export function grokPreviewOpener(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>("[data-grok-opener]");
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
-  const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();
-  if (raw === "0" || raw === "off") return "off";
-  if (raw === "unconfigured" || raw === "warn" || raw === "key") return "unconfigured";
-  if (raw === "error") return "error";
-  return "on";
+  return grokPreview().mode;
 }

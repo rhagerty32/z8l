@@ -14015,7 +14015,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   padding: 8px;
   border-radius: 12px;
   background: var(--bg-elev);
@@ -14079,8 +14079,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .grok-bot-well {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 8px;
+  gap: 6px;
+  padding: 6px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
   background:
@@ -14183,17 +14183,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: 0.01em;
 }
 
-.grok-bot-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
+.grok-bot-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .grok-bot-chip:focus,
-.grok-bot-chip:focus-visible {
+.grok-bot-chip:focus-visible,
+.grok-bot-chip.is-selected {
   outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
   color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .grok-bot-chip:disabled {
@@ -14281,8 +14285,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-  margin-top: 2px;
-  padding-top: 8px;
+  margin-top: 0;
+  padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
@@ -14312,7 +14316,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text-2);
 }
 
-.grok-bot-actions .ghost-chip:hover:not(:focus):not(:focus-visible) {
+.grok-bot-actions .ghost-chip:hover:not(:focus):not(:focus-visible):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
 }
@@ -14329,32 +14333,25 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
 
-.grok-bot-actions .primary-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
+.grok-bot-actions .primary-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) {
   background: color-mix(in srgb, var(--accent) 88%, #111);
 }
 
 .grok-bot-actions .ghost-chip:focus,
 .grok-bot-actions .ghost-chip:focus-visible,
+.grok-bot-actions .ghost-chip.is-selected,
 .grok-bot-actions .primary-chip:focus,
-.grok-bot-actions .primary-chip:focus-visible {
+.grok-bot-actions .primary-chip:focus-visible,
+.grok-bot-actions .primary-chip.is-selected {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
-}
-
-.grok-bot-actions .ghost-chip:focus,
-.grok-bot-actions .ghost-chip:focus-visible {
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  box-shadow: none;
 }
 
-.grok-bot-actions .primary-chip:focus,
-.grok-bot-actions .primary-chip:focus-visible {
-  color: #fff;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
-}
-
-.grok-bot-actions .primary-chip:not(:disabled) .shortcut-keycap {
+.grok-bot-actions .primary-chip:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) .shortcut-keycap {
   border-color: rgb(255 255 255 / 0.22);
   background: rgb(255 255 255 / 0.12);
   color: #fff;

@@ -14,7 +14,8 @@ import {
 import type { ShortcutBinding } from "../shortcuts";
 import { actions } from "../store";
 import type { Conversation } from "../types";
-import { grokPreviewMode, isUiPreviewEnv } from "../uiPreview";
+import { grokPreview, grokPreviewFocusKey, grokPreviewOpener, isUiPreviewEnv, type GrokPreviewMode } from "../uiPreview";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const PAD = 12;
@@ -23,6 +24,25 @@ const SEND_BINDING: ShortcutBinding = { key: "enter", meta: true };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const NEWLINE_BINDING: ShortcutBinding = { key: "enter", shift: true };
 const PREVIEW_THREAD_ID = "preview-thread";
+
+const EXAMPLE_KEYS: Record<string, string> = {
+  "Summarize + draft": "summarize",
+  "Action items": "actions",
+  "Catch me up": "catch-up",
+  "Latest decision": "decision",
+  "Draft a follow-up": "follow-up",
+  "Unanswered questions": "questions",
+  "Risks and blockers": "risks",
+  "Clearer last reply": "rewrite",
+};
+
+function exampleKey(label: string): string {
+  return EXAMPLE_KEYS[label] ?? label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function previewThreadReady(mode: GrokPreviewMode): boolean {
+  return mode === "on" || mode === "error" || mode === "home" || mode === "focus";
+}
 
 function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
   const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
@@ -83,21 +103,24 @@ function cycleChipFocus(event: ReactKeyboardEvent, chips: HTMLButtonElement[]) {
 export function GrokBotHeaderButton({ conversation }: { conversation: Conversation }) {
   const { grokBot: stored } = useIntegrations();
   const grokBot = previewGrokBot(stored);
-  const [open, setOpen] = useState(false);
+  const previewSeed = useRef(isUiPreviewEnv() ? grokPreview() : null).current;
+  const [open, setOpen] = useState(
+    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus",
+  );
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef(false);
-  const preview = isUiPreviewEnv();
-  const previewMode = preview ? grokPreviewMode() : "on";
+  const preview = previewSeed != null;
+  const previewMode = previewSeed?.mode ?? "on";
 
-  useEffect(() => {
-    if (open) {
-      wasOpen.current = true;
-      return;
-    }
-    if (!wasOpen.current) return;
-    wasOpen.current = false;
-    triggerRef.current?.focus();
-  }, [open]);
+  const close = (restore: boolean) => {
+    setOpen(false);
+    if (!restore) return;
+    restoreContextMenuFocus(triggerRef.current ?? grokPreviewOpener(document));
+  };
+
+  useLayoutEffect(() => {
+    if (previewSeed?.mode !== "return") return;
+    restoreContextMenuFocus(triggerRef.current ?? grokPreviewOpener(document));
+  }, [previewSeed]);
 
   // Preview ?grok=off keeps the trigger so the disconnected warn is reachable.
   if (!grokBot.enabled && !(preview && previewMode === "off")) return null;
@@ -108,6 +131,7 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
         ref={triggerRef}
         className="icon-btn grok-bot-header-btn"
         type="button"
+        data-grok-opener=""
         title="Send thread to Grok Bot"
         aria-label="Send thread to Grok Bot"
         aria-haspopup="dialog"
@@ -117,7 +141,7 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
         <img src={grokBotIcon} alt="" width={18} height={18} />
       </button>
       {open ? (
-        <GrokBotSendModal conversation={conversation} triggerRef={triggerRef} onClose={() => setOpen(false)} />
+        <GrokBotSendModal conversation={conversation} triggerRef={triggerRef} onClose={close} />
       ) : null}
     </>
   );
@@ -130,16 +154,19 @@ function GrokBotSendModal({
 }: {
   conversation: Conversation;
   triggerRef: RefObject<HTMLButtonElement | null>;
-  onClose: () => void;
+  /** Keyboard Esc/Cancel restores the header trigger. Pointer dismiss stays quiet. */
+  onClose: (restore: boolean) => void;
 }) {
   const { grokBot: stored } = useIntegrations();
   const grokBot = previewGrokBot(stored);
-  const preview = isUiPreviewEnv();
-  const previewMode = preview ? grokPreviewMode() : "on";
+  const previewSeed = useRef(isUiPreviewEnv() ? grokPreview() : null).current;
+  const preview = previewSeed != null;
+  const previewMode = previewSeed?.mode ?? "on";
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const field = useRef<HTMLTextAreaElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -148,10 +175,9 @@ function GrokBotSendModal({
   const ready = grokBotReady(grokBot);
   const configured = grokBotConfigured(grokBot);
   const realThreadId = conversation.gmailThreadID?.trim() ?? "";
-  // Preview seeds a thread id so home is clean; warn/error/off keep the empty path.
+  // Preview seeds a thread id so home, focus, and error stay clear of the missing-id callout.
   const threadId =
-    realThreadId ||
-    (preview && (previewMode === "on" || previewMode === "error") ? PREVIEW_THREAD_ID : "");
+    realThreadId || (preview && previewThreadReady(previewMode) ? PREVIEW_THREAD_ID : "");
 
   useLayoutEffect(() => {
     const update = () => {
@@ -176,22 +202,30 @@ function GrokBotSendModal({
 
   useLayoutEffect(() => {
     if (!pos.placed) return;
-    const el = field.current;
+    const focusKey = previewSeed ? grokPreviewFocusKey(previewSeed) : null;
+    const seeded =
+      focusKey && focusKey !== "prompt"
+        ? modalRef.current?.querySelector<HTMLElement>(`[data-grok-key="${CSS.escape(focusKey)}"]`)
+        : null;
+    const seededOk =
+      seeded && !(seeded instanceof HTMLButtonElement && seeded.disabled) ? seeded : null;
+    const el = seededOk ?? field.current;
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
+    setSelectedKey(seededOk?.dataset.grokKey ?? null);
     // Opening click can restore focus to the header button after this frame.
     const id = requestAnimationFrame(() => {
-      if (document.activeElement !== el) el.focus();
+      if (document.activeElement !== el) el.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(id);
-  }, [pos.placed]);
+  }, [pos.placed, previewSeed]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      onClose(true);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -230,7 +264,7 @@ function GrokBotSendModal({
         }
         setFailed(false);
         setNote("Sent to Grok Bot.");
-        window.setTimeout(onClose, 700);
+        window.setTimeout(() => onClose(false), 700);
       } finally {
         sending.current = false;
         setBusy(false);
@@ -274,7 +308,7 @@ function GrokBotSendModal({
       }
       setFailed(false);
       setNote("Sent to Grok Bot.");
-      window.setTimeout(onClose, 700);
+      window.setTimeout(() => onClose(false), 700);
     } finally {
       sending.current = false;
       setBusy(false);
@@ -282,9 +316,11 @@ function GrokBotSendModal({
   };
 
   const openSettings = () => {
-    onClose();
+    onClose(false);
     actions().openSettings("integrations");
   };
+
+  const markKey = (key: string | null) => setSelectedKey(key);
 
   const onModalKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
@@ -302,6 +338,8 @@ function GrokBotSendModal({
           ? 0
           : current + 1;
       items[next]?.focus();
+      const key = items[next]?.dataset.grokKey;
+      markKey(key ?? null);
       return;
     }
     if (event.key === "Enter" && event.metaKey) {
@@ -356,7 +394,7 @@ function GrokBotSendModal({
 
   return createPortal(
     <div className="grok-bot-root">
-      <button className="grok-bot-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={onClose} />
+      <button className="grok-bot-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={() => onClose(false)} />
       <div
         ref={modalRef}
         className={pos.placed ? "grok-bot-modal is-placed" : "grok-bot-modal"}
@@ -379,7 +417,13 @@ function GrokBotSendModal({
             <strong>{warnTitle}</strong>
             <span>{warnCopy}</span>
             {!ready ? (
-              <button className="text-btn" type="button" onClick={openSettings}>
+              <button
+                className="text-btn"
+                type="button"
+                data-grok-key="settings"
+                onClick={openSettings}
+                onFocus={() => markKey("settings")}
+              >
                 Open settings
               </button>
             ) : null}
@@ -390,12 +434,12 @@ function GrokBotSendModal({
             <span>Prompt</span>
             <textarea
               ref={field}
-              autoFocus
               value={prompt}
               disabled={busy}
               placeholder={GROK_BOT_DEFAULT_PROMPT}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={onPromptKeyDown}
+              onFocus={() => markKey(null)}
             />
           </label>
           <p className="grok-bot-hint">
@@ -420,20 +464,26 @@ function GrokBotSendModal({
             aria-label="Prompt examples"
             onKeyDown={onExamplesKeyDown}
           >
-            {GROK_BOT_PROMPT_EXAMPLES.map((example) => (
-              <button
-                key={example.label}
-                className="grok-bot-chip"
-                type="button"
-                role="listitem"
-                data-grok-example=""
-                disabled={busy}
-                title={example.prompt}
-                onClick={() => void send(example.prompt)}
-              >
-                {example.label}
-              </button>
-            ))}
+            {GROK_BOT_PROMPT_EXAMPLES.map((example) => {
+              const key = exampleKey(example.label);
+              return (
+                <button
+                  key={example.label}
+                  className={selectedKey === key ? "grok-bot-chip is-selected" : "grok-bot-chip"}
+                  type="button"
+                  role="listitem"
+                  data-grok-example=""
+                  data-grok-key={key}
+                  disabled={busy}
+                  title={example.prompt}
+                  onClick={() => void send(example.prompt)}
+                  onFocus={() => markKey(key)}
+                  onPointerEnter={() => markKey(key)}
+                >
+                  {example.label}
+                </button>
+              );
+            })}
           </div>
         </div>
         {note ? (
@@ -443,11 +493,27 @@ function GrokBotSendModal({
           </div>
         ) : null}
         <footer className="grok-bot-actions">
-          <button className="ghost-chip" type="button" disabled={busy} onClick={onClose}>
+          <button
+            className={selectedKey === "cancel" ? "ghost-chip is-selected" : "ghost-chip"}
+            type="button"
+            data-grok-key="cancel"
+            disabled={busy}
+            onClick={() => onClose(true)}
+            onFocus={() => markKey("cancel")}
+            onPointerEnter={() => markKey("cancel")}
+          >
             Cancel
             <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
-          <button className="primary-chip" type="button" disabled={busy} onClick={() => void send(prompt)}>
+          <button
+            className={selectedKey === "send" ? "primary-chip is-selected" : "primary-chip"}
+            type="button"
+            data-grok-key="send"
+            disabled={busy}
+            onClick={() => void send(prompt)}
+            onFocus={() => markKey("send")}
+            onPointerEnter={() => markKey("send")}
+          >
             {busy ? "Sending…" : "Send"}
             {busy ? null : <ShortcutKeys binding={SEND_BINDING} />}
           </button>

@@ -153,6 +153,29 @@ export function contextPreview(): ContextPreview {
   return { mode, item, panel };
 }
 
+export type RenamePreviewMode = "off" | "home" | "focus" | "return";
+
+export type RenamePreview = {
+  mode: RenamePreviewMode;
+};
+
+const RENAME_PREVIEW_OFF: RenamePreview = { mode: "off" };
+const RENAME_PREVIEW_MODES: RenamePreviewMode[] = ["home", "focus", "return"];
+
+/**
+ * Inline conversation rename fixtures in UI preview.
+ * `?rename=home|focus|return` targets the first list row (or pin).
+ * `home` and `focus` open the rename field with the input focused.
+ * `return` leaves that row focused with the presence ring, as after Escape.
+ */
+export function renamePreview(): RenamePreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return RENAME_PREVIEW_OFF;
+  const raw = (new URLSearchParams(window.location.search).get("rename") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return RENAME_PREVIEW_OFF;
+  const mode = RENAME_PREVIEW_MODES.includes(raw as RenamePreviewMode) ? (raw as RenamePreviewMode) : "home";
+  return { mode };
+}
+
 /** How a context-menu preview seed should open the menu. */
 export function contextMenuSeed(preview: ContextPreview): {
   submenu: string | null;

@@ -15,7 +15,7 @@ import { resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
-import { contextMenuSeed, contextPreview } from "../uiPreview";
+import { contextMenuSeed, contextPreview, renamePreview } from "../uiPreview";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -124,6 +124,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const [menu, setMenu] = useState<Menu | null>(null);
   const previewSeed = useRef(contextPreview()).current;
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
+  const renameSeed = useRef(renamePreview()).current;
   const [renamingID, setRenamingID] = useState<string | null>(null);
   const [customSnooze, setCustomSnooze] = useState<{
     id: string;
@@ -139,6 +140,18 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     setSplitListTarget(listRef.current);
     return () => setSplitListTarget(null);
   }, []);
+
+  useLayoutEffect(() => {
+    if (renameSeed.mode === "off") return;
+    const row = listRef.current?.querySelector<HTMLElement>(".conv-row, .pin-cell");
+    if (!row) return;
+    if (renameSeed.mode === "return") {
+      restoreContextMenuFocus(row);
+      return;
+    }
+    const id = row.getAttribute("data-conversation-id");
+    if (id) setRenamingID(id);
+  }, [renameSeed.mode]);
 
   useLayoutEffect(() => {
     if (previewSeed.mode === "off") return;
@@ -733,28 +746,51 @@ function RenameField({
 }) {
   const [draft, setDraft] = useState(conversation.localTitle?.trim() || displayTitle);
   const ref = useRef<HTMLInputElement>(null);
+  const settled = useRef(false);
   useEffect(() => {
     ref.current?.focus();
     ref.current?.select();
   }, []);
-  const commit = () => {
-    actions().renameConversation(conversation.id, draft);
+  const finish = (mode: "commit" | "cancel") => {
+    if (settled.current) return;
+    settled.current = true;
+    const row = ref.current?.closest<HTMLElement>(".conv-row, .pin-cell") ?? null;
+    if (mode === "commit") actions().renameConversation(conversation.id, draft);
     onDone();
+    restoreContextMenuFocus(row);
   };
   return (
-    <input
-      ref={ref}
-      className="name-rename conv-rename"
-      value={draft}
+    <span
+      className="conv-rename-well"
+      onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") commit();
-        if (e.key === "Escape") onDone();
-      }}
-    />
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      <input
+        ref={ref}
+        className="name-rename conv-rename"
+        value={draft}
+        aria-label="Rename conversation"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (settled.current) return;
+          settled.current = true;
+          actions().renameConversation(conversation.id, draft);
+          onDone();
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.nativeEvent.isComposing || e.key === "Process") return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            finish("commit");
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            finish("cancel");
+          }
+        }}
+      />
+    </span>
   );
 }
 

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useAppPrefs } from "../appPrefs";
+import { messageUsesRichPreview } from "../emailHtml";
 import { actions, type AppState } from "../store";
+import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { getBinding } from "../shortcuts";
@@ -12,6 +14,14 @@ import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
 import type { Conversation } from "../types";
+
+function richHtmlConversationID(state: AppState): string | null {
+  for (const conversation of state.conversations) {
+    const messages = state.messages[conversation.id] ?? [];
+    if (messages.some((message) => messageUsesRichPreview(message, conversation.subject))) return conversation.id;
+  }
+  return null;
+}
 
 export function ThreadWorkspace({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
@@ -26,6 +36,19 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
   const kind = layout?.kind ?? "single";
   const stack = layout?.stack ?? "top";
   const find = useWorkspaceFind(state);
+  const htmlSeed = useRef(htmlPreview()).current;
+  const htmlRouted = useRef(false);
+
+  useLayoutEffect(() => {
+    if (htmlSeed.mode === "off" || htmlRouted.current) return;
+    const id = richHtmlConversationID(state);
+    if (!id || id === state.selectedID) {
+      htmlRouted.current = Boolean(id);
+      return;
+    }
+    htmlRouted.current = true;
+    actions().openConversation(id);
+  }, [htmlSeed, state]);
 
   useEffect(() => {
     const id = find.current?.conversationID;

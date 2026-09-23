@@ -5,6 +5,8 @@ import { bytes, relativeListTime } from "../format";
 import { stepPersonItem } from "../personPopoverNav";
 import type { ShortcutBinding } from "../shortcuts";
 import { actions } from "../store";
+import { attachPreview, attachPreviewFocusKey } from "../uiPreview";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { ShortcutKeys } from "./ShortcutHint";
 import type { Attachment, Message } from "../types";
@@ -281,6 +283,7 @@ export function AttachmentView({
   onItemPointerEnter?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLButtonElement>(null);
   const src = attachmentPreviewSrc(attachment, message);
   const meta =
     layout === "rail"
@@ -294,9 +297,11 @@ export function AttachmentView({
   return (
     <>
       <button
+        ref={openerRef}
         type="button"
         className={cardClass}
         data-ext={attachmentTypeLabel(attachment).toLowerCase()}
+        data-attach-opener=""
         data-person-item={itemKey ? "" : undefined}
         data-person-key={itemKey}
         data-inspector-item={inspectable ? "" : undefined}
@@ -314,6 +319,7 @@ export function AttachmentView({
           attachment={attachment}
           message={message}
           src={src}
+          returnFocus={openerRef.current}
           onClose={() => setOpen(false)}
         />
       ) : null}
@@ -360,15 +366,21 @@ function AttachmentPreview({
   attachment,
   message,
   src,
+  returnFocus,
   onClose,
 }: {
   attachment: Attachment;
   message?: Message;
   src: string | null;
+  /** Opener that receives focus and the presence ring after Escape or keyboard Close. */
+  returnFocus?: HTMLElement | null;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  const returnFocusRef = useRef(returnFocus ?? null);
+  returnFocusRef.current = returnFocus ?? null;
+  const previewSeed = useRef(attachPreview()).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(src);
@@ -380,26 +392,31 @@ function AttachmentPreview({
   const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
   const canDownload = Boolean(previewSrc);
 
-  const close = () => {
-    const restore = restoreRef.current;
+  const close = (restore: boolean) => {
+    const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
     onCloseRef.current();
-    restore?.focus({ preventScroll: true });
+    if (target) restoreContextMenuFocus(target);
   };
 
   useLayoutEffect(() => {
-    if (document.activeElement instanceof HTMLElement) restoreRef.current = document.activeElement;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active === dialogRef.current || dialogRef.current?.contains(active)) return;
+    restoreRef.current = active;
   }, []);
 
   useLayoutEffect(() => {
     const chips = attachActionChips(dialogRef.current);
-    const target = chips[0] ?? dialogRef.current;
+    const seededKey = attachPreviewFocusKey(previewSeed);
+    const seeded = seededKey ? chips.find((el) => el.dataset.attachKey === seededKey) : null;
+    const first = seeded ?? chips[0] ?? null;
+    const target = first ?? dialogRef.current;
     target?.focus({ preventScroll: true });
-    if (chips[0]) setSelectedKey(chips[0].dataset.attachKey ?? null);
+    if (first) setSelectedKey(first.dataset.attachKey ?? null);
     const id = window.requestAnimationFrame(() => {
       if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, []);
+  }, [previewSeed]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -407,7 +424,7 @@ function AttachmentPreview({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        close();
+        close(true);
         return;
       }
       if (event.key !== "Tab") return;
@@ -462,13 +479,13 @@ function AttachmentPreview({
       attachments: [usable],
       subject: attachment.filename ? `Fwd: ${attachment.filename}` : "",
     });
-    close();
+    close(true);
   };
 
   const attachToThread = () => {
     if (!threadID) return;
     actions().addDraftAttachment(threadID, usable);
-    close();
+    close(true);
   };
 
   const activateChip = (item: HTMLElement | null) => {
@@ -562,7 +579,7 @@ function AttachmentPreview({
   }
 
   return createPortal(
-    <div className="attach-preview-overlay" role="presentation" onClick={close}>
+    <div className="attach-preview-overlay" role="presentation" onClick={() => close(false)}>
       <div
         ref={dialogRef}
         className="attach-preview-card"
@@ -586,7 +603,7 @@ function AttachmentPreview({
             type="button"
             data-attach-item=""
             data-attach-key="close"
-            onClick={close}
+            onClick={() => close(true)}
             onFocus={() => setSelectedKey("close")}
             onPointerEnter={() => setSelectedKey("close")}
           >

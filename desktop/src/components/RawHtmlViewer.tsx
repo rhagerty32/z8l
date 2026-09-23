@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { emailHtmlForRawDocument } from "../emailHtml";
 import { stepPersonItem } from "../personPopoverNav";
 import type { ShortcutBinding } from "../shortcuts";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
@@ -96,27 +97,34 @@ export function RawHtmlViewer({ html, variant = "sheet" }: Props) {
 export function HtmlPreviewModal({
   html,
   title,
+  returnFocus,
   onClose,
 }: {
   html: string;
   title?: string;
+  /** Opener that receives focus and the presence ring after Escape or keyboard Close. */
+  returnFocus?: HTMLElement | null;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  const returnFocusRef = useRef(returnFocus ?? null);
+  returnFocusRef.current = returnFocus ?? null;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const heading = title?.trim() || "Email";
 
-  const close = () => {
-    const restore = restoreRef.current;
+  const close = (restore: boolean) => {
+    const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
     onCloseRef.current();
-    restore?.focus({ preventScroll: true });
+    if (target) restoreContextMenuFocus(target);
   };
 
   useLayoutEffect(() => {
-    if (document.activeElement instanceof HTMLElement) restoreRef.current = document.activeElement;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active === dialogRef.current || dialogRef.current?.contains(active)) return;
+    restoreRef.current = active;
   }, []);
 
   useLayoutEffect(() => {
@@ -136,7 +144,7 @@ export function HtmlPreviewModal({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        close();
+        close(true);
         return;
       }
       if (event.key !== "Tab") return;
@@ -168,7 +176,7 @@ export function HtmlPreviewModal({
     if (event.key === "Enter" && activeChip < 0) {
       event.preventDefault();
       event.stopPropagation();
-      close();
+      close(true);
       return;
     }
 
@@ -193,7 +201,7 @@ export function HtmlPreviewModal({
     ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   return createPortal(
-    <div className="attach-preview-overlay" role="presentation" onClick={close}>
+    <div className="attach-preview-overlay" role="presentation" onClick={() => close(false)}>
       <div
         ref={dialogRef}
         className="attach-preview-card html-preview-card"
@@ -216,7 +224,7 @@ export function HtmlPreviewModal({
             type="button"
             data-html-preview-item=""
             data-html-preview-key="close"
-            onClick={close}
+            onClick={() => close(true)}
             onFocus={() => setSelectedKey("close")}
             onPointerEnter={() => setSelectedKey("close")}
           >

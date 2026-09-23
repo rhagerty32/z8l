@@ -59,7 +59,14 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
-import { personPreview, personPreviewOpener } from "../uiPreview";
+import {
+  attachPreview,
+  attachPreviewOpener,
+  htmlPreview,
+  htmlPreviewOpener,
+  personPreview,
+  personPreviewOpener,
+} from "../uiPreview";
 import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
@@ -189,6 +196,38 @@ export function Thread({
     }
     opener.click();
   }, [conversation.id, personSeed]);
+
+  const attachSeed = useRef(attachPreview()).current;
+  useLayoutEffect(() => {
+    if (attachSeed.mode === "off") return;
+    const root = scroller.current;
+    if (!root) return;
+    const opener = attachPreviewOpener(root, attachSeed);
+    if (!opener) return;
+    stickToBottom.current = false;
+    opener.scrollIntoView({ block: "center", inline: "nearest" });
+    if (attachSeed.mode === "return") {
+      restoreContextMenuFocus(opener);
+      return;
+    }
+    opener.click();
+  }, [conversation.id, attachSeed]);
+
+  const htmlSeed = useRef(htmlPreview()).current;
+  useLayoutEffect(() => {
+    if (htmlSeed.mode === "off") return;
+    const root = scroller.current;
+    if (!root) return;
+    const opener = htmlPreviewOpener(root);
+    if (!opener) return;
+    stickToBottom.current = false;
+    opener.scrollIntoView({ block: "center", inline: "nearest" });
+    if (htmlSeed.mode === "return") {
+      restoreContextMenuFocus(opener);
+      return;
+    }
+    opener.click();
+  }, [conversation.id, htmlSeed]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -1311,6 +1350,7 @@ function Bubble({
   const avatarRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
+  const htmlOpenerRef = useRef<HTMLButtonElement>(null);
   const htmlSource = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   const peeled = useMemo(
     () =>
@@ -1555,8 +1595,10 @@ function Bubble({
           {richLayout ? (
             <div className="rich-mail-chrome">
               <button
+                ref={htmlOpenerRef}
                 type="button"
                 className="icon-btn rich-mail-expand"
+                data-html-opener=""
                 title="Open larger"
                 aria-label="Open larger preview"
                 onClick={() => setHtmlPreviewOpen(true)}
@@ -1600,7 +1642,12 @@ function Bubble({
           </button>
         ) : null}
         {htmlPreviewOpen && richLayout && fullHtml ? (
-          <HtmlPreviewModal html={fullHtml} title={subject} onClose={() => setHtmlPreviewOpen(false)} />
+          <HtmlPreviewModal
+            html={fullHtml}
+            title={subject}
+            returnFocus={htmlOpenerRef.current}
+            onClose={() => setHtmlPreviewOpen(false)}
+          />
         ) : null}
       </div>
       {menu ? (

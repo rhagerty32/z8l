@@ -214,6 +214,82 @@ export function personPreviewFocusKey(preview: PersonPreview): string | null {
   return preview.item || null;
 }
 
+export type AttachPreviewMode = "off" | "home" | "focus" | "return";
+
+export type AttachPreview = {
+  mode: AttachPreviewMode;
+  /** Action chip `data-attach-key`. `focus` defaults to download. */
+  item: string;
+  /** Filename substring for the opener chip. Empty uses the first attachment. */
+  file: string;
+};
+
+const ATTACH_PREVIEW_OFF: AttachPreview = { mode: "off", item: "", file: "" };
+const ATTACH_PREVIEW_MODES: AttachPreviewMode[] = ["home", "focus", "return"];
+
+/**
+ * Attachment preview fixtures in UI preview.
+ * `?attach=home|focus|return` opens the preview from an attachment chip.
+ * `item` overrides the focused chip (`close`, `download`, `forward`, `attach`).
+ * `file` picks the chip by filename (default: the first attachment in the thread).
+ */
+export function attachPreview(): AttachPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return ATTACH_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("attach") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return ATTACH_PREVIEW_OFF;
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  const file = (params.get("file") ?? "").trim().toLowerCase();
+  const mode = ATTACH_PREVIEW_MODES.includes(raw as AttachPreviewMode) ? (raw as AttachPreviewMode) : "home";
+  return { mode, item, file };
+}
+
+/** Chip key to focus inside a seeded attachment preview. Null keeps the first chip. */
+export function attachPreviewFocusKey(preview: AttachPreview): string | null {
+  if (preview.mode === "off" || preview.mode === "return" || preview.mode === "home") {
+    return preview.item || null;
+  }
+  if (preview.mode === "focus") return preview.item || "download";
+  return preview.item || null;
+}
+
+/** Attachment chip that a `?attach=` seed should open or ring. */
+export function attachPreviewOpener(root: ParentNode, preview: AttachPreview): HTMLElement | null {
+  if (preview.mode === "off") return null;
+  const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-attach-opener]"));
+  if (!nodes.length) return null;
+  if (!preview.file) return nodes[0];
+  const needle = preview.file;
+  return nodes.find((el) => (el.textContent ?? "").toLowerCase().includes(needle)) ?? nodes[0];
+}
+
+export type HtmlPreviewMode = "off" | "home" | "return";
+
+export type HtmlPreview = {
+  mode: HtmlPreviewMode;
+};
+
+const HTML_PREVIEW_OFF: HtmlPreview = { mode: "off" };
+const HTML_PREVIEW_MODES: HtmlPreviewMode[] = ["home", "return"];
+
+/**
+ * Rendered-HTML preview fixtures in UI preview.
+ * `?html=home|return` opens the overlay from the rich-mail expand control.
+ */
+export function htmlPreview(): HtmlPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return HTML_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("html") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return HTML_PREVIEW_OFF;
+  const mode = HTML_PREVIEW_MODES.includes(raw as HtmlPreviewMode) ? (raw as HtmlPreviewMode) : "home";
+  return { mode };
+}
+
+/** Expand control that a `?html=` seed should open or ring. */
+export function htmlPreviewOpener(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>("[data-html-opener]");
+}
+
 /** Avatar button or person chip that a `?person=` seed should open or ring. */
 export function personPreviewOpener(root: ParentNode, preview: PersonPreview): HTMLElement | null {
   if (preview.mode === "off") return null;

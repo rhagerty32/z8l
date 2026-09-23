@@ -13202,12 +13202,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
+.attach-preview-chip:focus,
 .attach-preview-chip:focus-visible,
 .attach-preview-chip.is-selected {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .attach-preview-chip:disabled {
@@ -13350,13 +13352,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .html-preview-card .attach-preview-footer {
   margin-top: 0;
-}
-
-.html-preview-card .attach-preview-chip:focus-visible,
-.html-preview-card .attach-preview-chip.is-selected {
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
 }
 
 .html-preview-body {

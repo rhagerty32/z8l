@@ -24,7 +24,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
-import { findPreview, findPreviewQuery, palettePreview, settingsPreview } from "./uiPreview";
+import { findPreview, findPreviewQuery, labelPreview, palettePreview, settingsPreview } from "./uiPreview";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 import {
@@ -43,6 +43,8 @@ export function App() {
   const findSeeded = useRef(false);
   const settingsSeed = useRef(settingsPreview()).current;
   const settingsSeeded = useRef(false);
+  const labelSeed = useRef(labelPreview()).current;
+  const labelSeeded = useRef(false);
   const [paletteOpen, setPaletteOpen] = useState(paletteSeed.mode !== "off");
   const paletteReturn = useRef<HTMLElement | null>(null);
   const paletteWasOpen = useRef(false);
@@ -82,6 +84,7 @@ export function App() {
   }, [findSeed]);
 
   useLayoutEffect(() => {
+    if (labelSeed.mode !== "off") return;
     if (settingsSeed.mode === "off") return;
     if (settingsSeed.mode === "return") {
       const opener = document.querySelector<HTMLElement>("[data-sidebar-account]");
@@ -91,7 +94,13 @@ export function App() {
     if (settingsSeeded.current) return;
     settingsSeeded.current = true;
     actions().openSettings(settingsSeed.section);
-  }, [settingsSeed]);
+  }, [settingsSeed, labelSeed]);
+
+  useLayoutEffect(() => {
+    if (labelSeed.mode === "off" || labelSeeded.current) return;
+    labelSeeded.current = true;
+    actions().openSettings("labels");
+  }, [labelSeed]);
 
   useEffect(() => {
     void refreshSlackStatus();

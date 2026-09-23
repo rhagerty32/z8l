@@ -13033,20 +13033,23 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-color-picker {
   position: fixed;
   z-index: 80;
-  width: 228px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
   padding: 8px;
   border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
   border-radius: 12px;
   background: var(--bg-elev);
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
-    0 18px 50px rgb(0 0 0 / 0.28);
+    0 14px 36px rgb(0 0 0 / 0.42);
   color: var(--text);
 }
 
 .label-color-kicker {
   display: block;
-  margin: 0 2px 6px;
+  margin: 0 2px;
   font-size: 10px;
   font-weight: 640;
   letter-spacing: 0.07em;
@@ -13055,30 +13058,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   line-height: 1.2;
 }
 
-.label-color-default {
+.label-color-well {
   display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 26px;
-  padding: 0 8px;
-  border-radius: 7px;
-  text-align: left;
-}
-
-.label-color-default.is-selected,
-.label-color-default:focus-visible {
-  outline: none;
-  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
-  color: var(--text);
-}
-
-.label-color-grid {
-  display: grid;
-  grid-template-columns: repeat(8, 18px);
-  gap: 6px;
-  margin-top: 8px;
-  padding: 8px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
   background:
@@ -13088,6 +13072,58 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
       color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.label-color-default {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
+      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  text-align: left;
+}
+
+.label-color-default:hover:not(:focus):not(:focus-visible):not(.is-selected) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.label-color-default.is-selected,
+.label-color-default:focus,
+.label-color-default:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  color: var(--text);
+}
+
+.label-color-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 18px);
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 0;
+  padding: 2px 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .label-color-dot {
@@ -13103,11 +13139,45 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .label-color-dot.is-selected,
+.label-color-dot:focus,
 .label-color-dot:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 2px var(--bg-elev),
-    0 0 0 3px var(--unread-accent, #d57878);
+    0 0 0 2px color-mix(in srgb, var(--bg-elev) 80%, var(--text)),
+    0 0 0 4px color-mix(in srgb, var(--text) 46%, transparent);
+}
+
+.label-color-hints {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.label-color-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.label-color-hints .shortcut-hint-keys {
+  gap: 3px;
+}
+
+.label-swatch-btn.context-menu-return:focus,
+.label-swatch-btn.context-menu-return:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .label-delete-dialog {

@@ -19,13 +19,47 @@ import {
 } from "../shortcuts";
 import { actions, type AppState } from "../store";
 import type { GmailLabel } from "../types";
+import {
+  isUiPreviewEnv,
+  labelPreview,
+  labelPreviewFocusKey,
+  labelPreviewOpener,
+  type LabelPreview,
+} from "../uiPreview";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { LabelTagIcon } from "./LabelTag";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
+const RIGHT_BINDING: ShortcutBinding = { key: "arrowright" };
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const COLOR_GRID_COLS = 8;
+
+function labelForPreview(labels: GmailLabel[], preview: LabelPreview): GmailLabel | null {
+  if (!labels.length || preview.mode === "off") return null;
+  const needle = preview.name.trim().toLowerCase();
+  if (!needle) return labels[0];
+  return labels.find((label) => label.name.toLowerCase().includes(needle)) ?? labels[0];
+}
+
+function colorKey(color: { backgroundColor: string } | string | null | undefined): string {
+  if (!color) return "default";
+  const hex = typeof color === "string" ? color : color.backgroundColor;
+  return hex.replace(/^#/, "").toLowerCase();
+}
+
+function colorIndexForKey(key: string | null): number {
+  if (!key || key === "default") return 0;
+  const paletteIndex = GMAIL_LABEL_PALETTE.findIndex((swatch) => colorKey(swatch) === key);
+  if (paletteIndex >= 0) return paletteIndex + 1;
+  const index = Number(key);
+  if (Number.isFinite(index) && index >= 0 && index <= GMAIL_LABEL_PALETTE.length) return index;
+  return 0;
+}
 
 type LabelControl = "color" | "shortcut" | "clear" | "rename" | "delete";
 
@@ -63,7 +97,11 @@ export function SettingsLabels({ state }: { state: AppState }) {
   const [editingName, setEditingName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<GmailLabel | null>(null);
   const [recordingID, setRecordingID] = useState<string | null>(null);
-  const [colorPickerID, setColorPickerID] = useState<string | null>(null);
+  const previewSeed = useRef(isUiPreviewEnv() ? labelPreview() : { mode: "off" as const, name: "", item: "" }).current;
+  const seededLabelId = useRef(labelForPreview(state.gmailLabels, previewSeed)?.id ?? null).current;
+  const [colorPickerID, setColorPickerID] = useState<string | null>(() =>
+    previewSeed.mode === "home" || previewSeed.mode === "focus" ? seededLabelId : null,
+  );
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -98,6 +136,14 @@ export function SettingsLabels({ state }: { state: AppState }) {
     target?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
   };
+
+  useLayoutEffect(() => {
+    if (previewSeed.mode !== "return") return;
+    const opener =
+      (seededLabelId ? swatchRefs.current.get(seededLabelId) : null) ??
+      labelPreviewOpener(document, previewSeed);
+    restoreContextMenuFocus(opener);
+  }, [previewSeed, seededLabelId]);
 
   const beginRecording = (label: GmailLabel) => {
     setNote(`Type a shortcut for ${label.name}.`);
@@ -412,6 +458,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
                               type="button"
                               data-label-control="color"
                               data-label-swatch={label.id}
+                              data-label-opener=""
                               title="Label color"
                               aria-label={`Color for ${label.name}`}
                               aria-expanded={colorPickerID === label.id}
@@ -424,8 +471,13 @@ export function SettingsLabels({ state }: { state: AppState }) {
                               onClick={() => {
                                 setRecordingID(null);
                                 setLabelHotkeyRecording(false);
-                                setColorPickerID(colorPickerID === label.id ? null : label.id);
                                 setFocusedId(label.id);
+                                if (colorPickerID === label.id) {
+                                  setColorPickerID(null);
+                                  restoreContextMenuFocus(swatchRefs.current.get(label.id) ?? null);
+                                  return;
+                                }
+                                setColorPickerID(label.id);
                               }}
                             >
                               <LabelTagIcon label={label} size={16} />
@@ -434,16 +486,22 @@ export function SettingsLabels({ state }: { state: AppState }) {
                               <LabelColorPicker
                                 selected={label.color}
                                 anchorId={label.id}
+                                initialKey={
+                                  label.id === seededLabelId ? labelPreviewFocusKey(previewSeed) : null
+                                }
                                 onPick={(color) => {
                                   setColorPickerID(null);
                                   void actions().setUserLabelColor(label.id, color ?? null);
-                                  queueMicrotask(() => swatchRefs.current.get(label.id)?.focus({ preventScroll: true }));
+                                  const opener = swatchRefs.current.get(label.id) ?? null;
+                                  queueMicrotask(() => restoreContextMenuFocus(opener));
                                 }}
-                                onClose={() => {
+                                onClose={(restore) => {
                                   setColorPickerID(null);
-                                  queueMicrotask(() =>
-                                    swatchRefs.current.get(label.id)?.focus({ preventScroll: true }),
-                                  );
+                                  const opener = swatchRefs.current.get(label.id) ?? null;
+                                  queueMicrotask(() => {
+                                    if (restore) restoreContextMenuFocus(opener);
+                                    else opener?.focus({ preventScroll: true });
+                                  });
                                 }}
                               />
                             ) : null}
@@ -678,16 +736,20 @@ function LabelColorPicker({
   onPick,
   onClose,
   anchorId,
+  initialKey = null,
 }: {
   selected?: GmailLabel["color"];
   onPick: (color: GmailLabel["color"] | null) => void;
-  onClose: () => void;
+  /** Esc restores the swatch presence ring. Pointer dismiss only returns focus. */
+  onClose: (restore: boolean) => void;
   anchorId: string;
+  initialKey?: string | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState({ top: 0, left: 0 });
   const [placed, setPlaced] = useState(false);
-  const [focusIndex, setFocusIndex] = useState(0);
+  const startIndex = colorIndexForKey(initialKey);
+  const [focusIndex, setFocusIndex] = useState(startIndex);
   const itemCount = GMAIL_LABEL_PALETTE.length + 1;
 
   const focusItem = (index: number) => {
@@ -717,7 +779,12 @@ function LabelColorPicker({
   }, [anchorId]);
 
   useLayoutEffect(() => {
-    focusItem(0);
+    focusItem(startIndex);
+    const id = window.requestAnimationFrame(() => {
+      const el = ref.current?.querySelector<HTMLElement>(`[data-color-index="${startIndex}"]`);
+      if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
   }, []);
 
   useEffect(() => {
@@ -725,7 +792,7 @@ function LabelColorPicker({
       const target = e.target as Node | null;
       if (ref.current?.contains(target)) return;
       if (target instanceof Element && target.closest("[data-label-swatch]")) return;
-      onClose();
+      onClose(false);
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
@@ -737,7 +804,7 @@ function LabelColorPicker({
       if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         event.stopPropagation();
-        onClose();
+        onClose(true);
         return;
       }
       if (event.key === "Tab") {
@@ -772,40 +839,64 @@ function LabelColorPicker({
       style={{ top: coords.top, left: coords.left, visibility: placed ? "visible" : "hidden" }}
     >
       <span className="label-color-kicker">Color</span>
-      <button
-        className={focusIndex === 0 ? "text-btn label-color-default is-selected" : "text-btn label-color-default"}
-        type="button"
-        data-color-index="0"
-        onFocus={() => setFocusIndex(0)}
-        onClick={() => onPick(null)}
-      >
-        Default
-      </button>
-      <div className="label-color-grid">
-        {GMAIL_LABEL_PALETTE.map((swatch, i) => {
-          const index = i + 1;
-          const active = colorsEqual(selected, swatch);
-          return (
-            <button
-              key={swatch.backgroundColor}
-              className={[
-                "label-color-dot",
-                active ? "is-active" : "",
-                focusIndex === index ? "is-selected" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              type="button"
-              data-color-index={index}
-              style={{ background: swatch.backgroundColor }}
-              title={swatch.backgroundColor}
-              aria-label={swatch.backgroundColor}
-              onFocus={() => setFocusIndex(index)}
-              onClick={() => onPick(swatch)}
-            />
-          );
-        })}
+      <div className="label-color-well">
+        <button
+          className={focusIndex === 0 ? "label-color-default is-selected" : "label-color-default"}
+          type="button"
+          data-color-index="0"
+          data-label-color-key="default"
+          onFocus={() => setFocusIndex(0)}
+          onClick={() => onPick(null)}
+        >
+          Default
+        </button>
+        <div className="label-color-grid" role="listbox" aria-label="Palette">
+          {GMAIL_LABEL_PALETTE.map((swatch, i) => {
+            const index = i + 1;
+            const active = colorsEqual(selected, swatch);
+            const key = colorKey(swatch);
+            return (
+              <button
+                key={swatch.backgroundColor}
+                className={[
+                  "label-color-dot",
+                  active ? "is-active" : "",
+                  focusIndex === index ? "is-selected" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                type="button"
+                role="option"
+                aria-selected={active}
+                data-color-index={index}
+                data-label-color-key={key}
+                style={{ background: swatch.backgroundColor }}
+                title={swatch.backgroundColor}
+                aria-label={swatch.backgroundColor}
+                onFocus={() => setFocusIndex(index)}
+                onClick={() => onPick(swatch)}
+              />
+            );
+          })}
+        </div>
       </div>
+      <p className="label-color-hints">
+        <span>
+          <ShortcutKeys binding={LEFT_BINDING} />
+          <ShortcutKeys binding={RIGHT_BINDING} />
+          <ShortcutKeys binding={UP_BINDING} />
+          <ShortcutKeys binding={DOWN_BINDING} />
+          move
+        </span>
+        <span>
+          <ShortcutKeys binding={ENTER_BINDING} />
+          pick
+        </span>
+        <span>
+          <ShortcutKeys binding={ESCAPE_BINDING} />
+          close
+        </span>
+      </p>
     </div>,
     document.body,
   );

@@ -535,3 +535,53 @@ export function grokPreviewOpener(root: ParentNode): HTMLElement | null {
 export function grokPreviewMode(): GrokPreviewMode {
   return grokPreview().mode;
 }
+
+export type LabelPreviewMode = "off" | "home" | "focus" | "return";
+
+export type LabelPreview = {
+  mode: LabelPreviewMode;
+  /** Label name substring. Empty uses the first label. */
+  name: string;
+  /** `data-label-color-key`. `home` defaults to `default`; `focus` defaults to a palette swatch. */
+  item: string;
+};
+
+const LABEL_PREVIEW_OFF: LabelPreview = { mode: "off", name: "", item: "" };
+const LABEL_PREVIEW_MODES: LabelPreviewMode[] = ["home", "focus", "return"];
+
+/**
+ * Label color picker fixtures in UI preview.
+ * `?label=home|focus|return` opens Settings → Labels (or rings the swatch for `return`).
+ * `name` picks the label (default: the first). `item` overrides the focused swatch
+ * (`default`, a palette hex without `#`, or a zero-based index including Default).
+ * `return` leaves that color swatch focused with the presence ring, as after Escape.
+ */
+export function labelPreview(): LabelPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return LABEL_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("label") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return LABEL_PREVIEW_OFF;
+  const name = (params.get("name") ?? "").trim().toLowerCase();
+  const item = (params.get("item") ?? "").trim().toLowerCase().replace(/^#/, "");
+  const mode = LABEL_PREVIEW_MODES.includes(raw as LabelPreviewMode) ? (raw as LabelPreviewMode) : "home";
+  return { mode, name, item };
+}
+
+/** Swatch key to focus inside a seeded color picker. Null keeps Default. */
+export function labelPreviewFocusKey(preview: LabelPreview): string | null {
+  if (preview.mode === "off" || preview.mode === "return") return null;
+  if (preview.mode === "focus") return preview.item || "fb4c2f";
+  return preview.item || "default";
+}
+
+/** Color swatch that a `?label=` seed should open or ring. */
+export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTMLElement | null {
+  if (preview.mode === "off") return null;
+  const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-label-opener]"));
+  if (!nodes.length) return null;
+  if (!preview.name) return nodes[0];
+  const needle = preview.name;
+  return (
+    nodes.find((el) => (el.getAttribute("aria-label") ?? "").toLowerCase().includes(needle)) ?? nodes[0]
+  );
+}

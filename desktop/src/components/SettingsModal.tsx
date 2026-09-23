@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
 import { isRecordingShortcut, type ShortcutBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
-import { settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
+import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 import { Settings } from "./Settings";
@@ -76,6 +76,7 @@ export function SettingsModal({ state }: { state: AppState }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const previewSeed = useRef(settingsPreview()).current;
+  const labelSeed = useRef(labelPreview()).current;
   const [selectedKey, setSelectedKey] = useState<string | null>("close");
   const preview = state.settingsSection === "theme";
   const sectionTitle = settingsSectionLabel(state.settingsSection);
@@ -95,6 +96,8 @@ export function SettingsModal({ state }: { state: AppState }) {
   }, []);
 
   useLayoutEffect(() => {
+    // A seeded label color picker (or its Esc return) owns focus.
+    if (labelSeed.mode !== "off") return;
     const root = dialogRef.current;
     const focusKey = settingsPreviewFocusKey(previewSeed);
     const seeded = focusKey
@@ -108,7 +111,7 @@ export function SettingsModal({ state }: { state: AppState }) {
       if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [previewSeed]);
+  }, [previewSeed, labelSeed]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

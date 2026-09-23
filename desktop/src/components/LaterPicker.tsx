@@ -71,6 +71,8 @@ const emptyDraft = {
   unit: "hours" as RelativeUnit,
 };
 
+const UP_BINDING: ShortcutBinding = { key: "arrowup" };
+const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
@@ -83,6 +85,49 @@ function laterItems(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
   return Array.from(root.querySelectorAll<HTMLElement>("[data-later-item]")).filter(
     (el) => !el.hasAttribute("disabled") && el.offsetParent !== null,
+  );
+}
+
+/** Tab trap: cycle actionable picker controls. Shift moves backward. */
+export function cycleLaterFocus(root: HTMLElement | null, direction: 1 | -1) {
+  if (!root) return;
+  const items = laterItems(root);
+  if (!items.length) return;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const current = active ? items.indexOf(active) : -1;
+  let nextIndex: number;
+  if (current >= 0) {
+    nextIndex = (current + direction + items.length) % items.length;
+  } else if (active && root.contains(active)) {
+    const following = items.findIndex(
+      (el) => (active.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    );
+    if (direction > 0) nextIndex = following >= 0 ? following : 0;
+    else if (following > 0) nextIndex = following - 1;
+    else nextIndex = items.length - 1;
+  } else {
+    nextIndex = direction > 0 ? 0 : items.length - 1;
+  }
+  items[nextIndex]?.focus({ preventScroll: true });
+}
+
+export function LaterDialogHints() {
+  return (
+    <p className="send-later-footer">
+      <span>
+        <ShortcutKeys binding={UP_BINDING} />
+        <ShortcutKeys binding={DOWN_BINDING} />
+        move
+      </span>
+      <span>
+        <ShortcutKeys binding={ENTER_BINDING} />
+        confirm
+      </span>
+      <span>
+        <ShortcutKeys binding={ESCAPE_BINDING} />
+        close
+      </span>
+    </p>
   );
 }
 

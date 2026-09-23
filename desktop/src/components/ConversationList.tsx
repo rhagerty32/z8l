@@ -125,7 +125,11 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const previewSeed = useRef(contextPreview()).current;
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
   const [renamingID, setRenamingID] = useState<string | null>(null);
-  const [customSnooze, setCustomSnooze] = useState<{ id: string; anchor: DOMRect } | null>(null);
+  const [customSnooze, setCustomSnooze] = useState<{
+    id: string;
+    anchor: DOMRect;
+    returnFocus: HTMLElement | null;
+  } | null>(null);
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
   const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
@@ -270,6 +274,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                   setCustomSnooze({
                     id: conversation.id,
                     anchor: new DOMRect(menu.x, menu.y, 1, 1),
+                    returnFocus: menu.returnTo,
                   })
                 }
               />
@@ -289,6 +294,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
             actions().unsnooze(customSnooze.id);
             setCustomSnooze(null);
           }}
+          returnFocus={customSnooze.returnFocus}
           onClose={() => setCustomSnooze(null)}
         />
       ) : null}
@@ -384,10 +390,8 @@ function PinCell({
             actions().unsnooze(conversation.id);
             setSnoozeOpen(false);
           }}
-          onClose={() => {
-            setSnoozeOpen(false);
-            snoozeBtnRef.current?.closest<HTMLElement>(".conv-row, .pin-cell")?.focus({ preventScroll: true });
-          }}
+          returnFocus={snoozeBtnRef.current}
+          onClose={() => setSnoozeOpen(false)}
         />
       ) : null}
     </div>
@@ -517,10 +521,8 @@ function ConversationRow({
             actions().unsnooze(conversation.id);
             setSnoozeOpen(false);
           }}
-          onClose={() => {
-            setSnoozeOpen(false);
-            snoozeBtnRef.current?.closest<HTMLElement>(".conv-row, .pin-cell")?.focus({ preventScroll: true });
-          }}
+          returnFocus={snoozeBtnRef.current}
+          onClose={() => setSnoozeOpen(false)}
         />
       ) : null}
     </div>

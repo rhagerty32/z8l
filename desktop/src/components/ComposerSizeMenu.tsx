@@ -101,6 +101,7 @@ export function restoreComposerTrigger(trigger: HTMLElement | null) {
   };
   paint();
   const frame = window.requestAnimationFrame(() => {
+    if (!trigger.isConnected) return;
     const current = document.activeElement;
     const lost =
       !(current instanceof HTMLElement) ||
@@ -108,6 +109,7 @@ export function restoreComposerTrigger(trigger: HTMLElement | null) {
       current === document.documentElement ||
       !current.isConnected;
     if (lost || current !== trigger) paint();
+    else trigger.classList.add(RETURN_CLASS);
   });
   const clear = () => {
     window.cancelAnimationFrame(frame);

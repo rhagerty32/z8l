@@ -7971,7 +7971,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-color-menu .composer-tool.is-active:focus,
 .composer-color-menu .composer-tool.is-active:focus-visible,
 .composer-color-menu .composer-tool.composer-format-return:focus,
-.composer-color-menu .composer-tool.composer-format-return:focus-visible {
+.composer-color-menu .composer-tool.composer-format-return:focus-visible,
+.send-later .composer-tool:focus,
+.send-later .composer-tool:focus-visible,
+.send-later .composer-tool.composer-format-return:focus,
+.send-later .composer-tool.composer-format-return:focus-visible {
   outline: none;
   color: var(--text);
   border-color: transparent;
@@ -8746,6 +8750,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-prompt-hints .shortcut-keycap,
 .compose-cancel .shortcut-keycap,
 .send-later-actions .shortcut-keycap,
+.send-later-footer .shortcut-keycap,
 .grok-bot-actions .shortcut-keycap,
 .grok-bot-hint .shortcut-keycap,
 .slack-send-actions .shortcut-keycap,
@@ -10066,6 +10071,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-menu .send-later-preset:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-image: none;
   box-shadow: none;
   color: var(--text);
   z-index: 1;
@@ -10212,6 +10218,31 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   margin-top: 2px;
   padding-top: 8px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.send-later-footer {
+  margin: 2px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.send-later-footer > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.send-later-footer .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .send-later-actions button {
@@ -11851,6 +11882,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .context-menu-return:focus-visible,
 .icon-btn.context-menu-return:focus,
 .icon-btn.context-menu-return:focus-visible,
+.conv-hover-btn.context-menu-return:focus,
+.conv-hover-btn.context-menu-return:focus-visible,
+.conv-hover-btn.context-menu-return.is-selected:focus,
+.conv-hover-btn.context-menu-return.is-selected:focus-visible,
+.thread-actions .icon-btn.context-menu-return:focus,
+.thread-actions .icon-btn.context-menu-return:focus-visible,
 .conv-row.context-menu-return:focus,
 .conv-row.context-menu-return:focus-visible,
 .conv-row.is-selected.context-menu-return:focus,

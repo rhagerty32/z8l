@@ -1,8 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { formatSnoozeWhen, getSnoozedUntil, isSnoozed } from "../snooze";
-import { placeAnchoredPopover } from "./ContextMenu";
-import { LaterPicker, type LaterPickerHandle } from "./LaterPicker";
+import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
+import { cycleLaterFocus, LaterDialogHints, LaterPicker, type LaterPickerHandle } from "./LaterPicker";
+
+/** Focus the opener after Esc/Cancel. Reveal a list-row chip before ringing it. */
+function restoreSnoozeOpener(target: HTMLElement | null) {
+  if (!target?.isConnected) return;
+  const paint = () => {
+    if (!target.isConnected) return;
+    if (target.offsetParent !== null) {
+      restoreContextMenuFocus(target);
+      return;
+    }
+    const row = target.closest<HTMLElement>(".conv-row, .pin-cell");
+    if (!row || row === target) {
+      restoreContextMenuFocus(target);
+      return;
+    }
+    row.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      if (target.isConnected) restoreContextMenuFocus(target);
+    });
+  };
+  requestAnimationFrame(paint);
+}
 
 export function SnoozePopover({
   conversationID,
@@ -10,15 +32,28 @@ export function SnoozePopover({
   onPick,
   onWake,
   onClose,
+  returnFocus,
 }: {
   conversationID: string;
   anchor: DOMRect;
   onPick: (until: Date) => void;
   onWake: () => void;
   onClose: () => void;
+  /** Opener that receives focus and the presence ring after Escape or Cancel. */
+  returnFocus?: HTMLElement | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<LaterPickerHandle>(null);
+  const returnFocusRef = useRef(returnFocus ?? null);
+  returnFocusRef.current = returnFocus ?? null;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const close = useCallback((restore: boolean) => {
+    const target = restore ? returnFocusRef.current : null;
+    onCloseRef.current();
+    if (target) restoreSnoozeOpener(target);
+  }, []);
   const snoozed = isSnoozed(conversationID);
   const until = getSnoozedUntil(conversationID);
   const [pos, setPos] = useState(() => placeAnchoredPopover(anchor, 352, 420, "end"));
@@ -45,12 +80,21 @@ export function SnoozePopover({
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (e.target instanceof Element && e.target.closest("[data-z8l-snooze]")) return;
-      onClose();
+      close(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         if (pickerRef.current?.handleEscape()) return;
-        onClose();
+        close(true);
+        return;
+      }
+      if (e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        cycleLaterFocus(ref.current, e.shiftKey ? -1 : 1);
+        return;
       }
       if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const target = e.target as HTMLElement | null;
@@ -60,12 +104,12 @@ export function SnoozePopover({
       }
     };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
-  }, [onClose]);
+  }, [close]);
 
   return createPortal(
     <div
@@ -94,8 +138,9 @@ export function SnoozePopover({
           ) : null
         }
         onConfirm={(iso) => onPick(new Date(iso))}
-        onCancel={onClose}
+        onCancel={() => close(true)}
       />
+      <LaterDialogHints />
     </div>,
     document.body,
   );

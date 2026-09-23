@@ -44,7 +44,9 @@ export function restoreContextMenuFocus(target: HTMLElement | null) {
   };
   paint();
   const frame = window.requestAnimationFrame(() => {
+    if (!target.isConnected) return;
     if (document.activeElement !== target) paint();
+    else target.classList.add(RETURN_CLASS);
   });
   const clear = () => {
     window.cancelAnimationFrame(frame);

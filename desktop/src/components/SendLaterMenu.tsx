@@ -1,9 +1,10 @@
 import { Clock } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { eventMatchesShortcut, formatShortcutLabel, getBinding, isRecordingShortcut } from "../shortcuts";
 import { placeContextMenu } from "./ContextMenu";
-import { LaterPicker, type LaterPickerHandle } from "./LaterPicker";
+import { restoreComposerTrigger } from "./ComposerSizeMenu";
+import { cycleLaterFocus, LaterDialogHints, LaterPicker, type LaterPickerHandle } from "./LaterPicker";
 
 export function SendLaterMenu({
   disabled,
@@ -19,11 +20,17 @@ export function SendLaterMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<LaterPickerHandle>(null);
+  const restoreFocus = useRef(false);
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const openRef = useRef(open);
   openRef.current = open;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+
+  const close = useCallback((restore: boolean) => {
+    restoreFocus.current = restore;
+    setOpen(false);
+  }, []);
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
@@ -57,6 +64,12 @@ export function SendLaterMenu({
     };
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (open || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    restoreComposerTrigger(triggerRef.current);
+  }, [open]);
+
   useEffect(() => {
     const onScheduleShortcut = (event: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
@@ -76,12 +89,21 @@ export function SendLaterMenu({
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
+      close(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         if (pickerRef.current?.handleEscape()) return;
-        setOpen(false);
+        close(true);
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        event.stopPropagation();
+        cycleLaterFocus(menuRef.current, event.shiftKey ? -1 : 1);
+        return;
       }
       if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const target = event.target as HTMLElement | null;
@@ -91,16 +113,16 @@ export function SendLaterMenu({
       }
     };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [open]);
+  }, [open, close]);
 
   const shortcut = formatShortcutLabel(getBinding("scheduleSend"));
 
@@ -142,10 +164,11 @@ export function SendLaterMenu({
                 disabled={disabled}
                 onConfirm={(iso) => {
                   onSchedule(iso);
-                  setOpen(false);
+                  close(false);
                 }}
-                onCancel={() => setOpen(false)}
+                onCancel={() => close(true)}
               />
+              <LaterDialogHints />
             </div>,
             document.body,
           )

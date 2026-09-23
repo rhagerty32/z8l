@@ -686,6 +686,7 @@ export function Thread({
             actions().unsnooze(conversation.id);
             setSnoozeOpen(false);
           }}
+          returnFocus={snoozeBtnRef.current}
           onClose={() => setSnoozeOpen(false)}
         />
       ) : null}

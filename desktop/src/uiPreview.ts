@@ -388,6 +388,50 @@ export function rawPreviewOpener(root: ParentNode): HTMLElement | null {
   return root.querySelector<HTMLElement>("[data-raw-opener]");
 }
 
+export type FindPreviewMode = "off" | "home" | "hits" | "empty" | "focus" | "return";
+
+export type FindPreview = {
+  mode: FindPreviewMode;
+  /** Overrides the seeded query. `hits` and `focus` default to a word in the sample thread. */
+  query: string;
+  /** Chip `data-find-key`. `focus` defaults to next. */
+  item: string;
+};
+
+const FIND_PREVIEW_OFF: FindPreview = { mode: "off", query: "", item: "" };
+const FIND_PREVIEW_MODES: FindPreviewMode[] = ["home", "hits", "empty", "focus", "return"];
+
+/**
+ * Find-in-thread fixtures in UI preview.
+ * `?find=home|hits|empty|focus|return` opens the chrome find bar (or rings the list row for `return`).
+ * `q` overrides the seeded query; `item` overrides the focused chip (`prev`, `next`, `close`).
+ * `return` leaves the selected conversation focused with the presence ring, as after Escape.
+ */
+export function findPreview(): FindPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return FIND_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("find") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return FIND_PREVIEW_OFF;
+  const query = (params.get("q") ?? "").trim();
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  const mode = FIND_PREVIEW_MODES.includes(raw as FindPreviewMode) ? (raw as FindPreviewMode) : "home";
+  return { mode, query, item };
+}
+
+/** Query a `?find=` seed should open with. */
+export function findPreviewQuery(preview: FindPreview): string {
+  if (preview.query) return preview.query;
+  if (preview.mode === "hits" || preview.mode === "focus") return "lodge";
+  if (preview.mode === "empty") return "zzzz-no-match";
+  return "";
+}
+
+/** Chip key to focus inside a seeded find bar. Null keeps the query field. */
+export function findPreviewFocusKey(preview: FindPreview): string | null {
+  if (preview.mode !== "focus") return preview.item || null;
+  return preview.item || "next";
+}
+
 export function grokPreviewMode(): GrokPreviewMode {
   if (!isUiPreviewEnv() || typeof window === "undefined") return "on";
   const raw = (new URLSearchParams(window.location.search).get("grok") ?? "").trim().toLowerCase();

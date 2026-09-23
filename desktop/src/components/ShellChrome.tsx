@@ -3,6 +3,7 @@ import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions, unreadCount, waitingCount, type AppState } from "../store";
 import { isMultiLayout } from "../threadLayout";
+import { findPreview, findPreviewFocusKey } from "../uiPreview";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { TrafficLights } from "./TrafficLights";
 import {
@@ -17,6 +18,7 @@ export function ShellChrome({ state }: { state: AppState }) {
   const sidebarShortcut = formatShortcutLabel(getBinding("toggleSidebar"));
   const inspectorShortcut = formatShortcutLabel(getBinding("toggleInspector"));
   const find = useWorkspaceFind(state);
+  const findFocusKey = findPreviewFocusKey(findPreview());
 
   return (
     <div className="shell-chrome">
@@ -47,6 +49,7 @@ export function ShellChrome({ state }: { state: AppState }) {
               currentIndex={find.index}
               total={find.hits.length}
               focusNonce={find.focusNonce}
+              initialKey={findFocusKey}
               onQuery={setWorkspaceFindQuery}
               onNext={() => stepWorkspaceFind(1, find.hits.length)}
               onPrevious={() => stepWorkspaceFind(-1, find.hits.length)}

@@ -14,6 +14,8 @@ import {
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
+import { restoreContextMenuFocus } from "./components/ContextMenu";
+import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
 import { ShellChrome } from "./components/ShellChrome";
 import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
@@ -22,7 +24,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
-import { palettePreview } from "./uiPreview";
+import { findPreview, findPreviewQuery, palettePreview } from "./uiPreview";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 import {
@@ -37,6 +39,8 @@ export function App() {
   const state = useAppState();
   const prefs = useAppPrefs();
   const paletteSeed = palettePreview();
+  const findSeed = useRef(findPreview()).current;
+  const findSeeded = useRef(false);
   const [paletteOpen, setPaletteOpen] = useState(paletteSeed.mode !== "off");
   const paletteReturn = useRef<HTMLElement | null>(null);
   const paletteWasOpen = useRef(false);
@@ -60,6 +64,20 @@ export function App() {
     paletteReturn.current = null;
     restoreCommandPaletteFocus(opener);
   }, [paletteOpen]);
+
+  useLayoutEffect(() => {
+    if (findSeeded.current || findSeed.mode === "off") return;
+    findSeeded.current = true;
+    if (findSeed.mode === "return") {
+      const row = document.querySelector<HTMLElement>(
+        ".list-pane .conv-row.is-selected, .list-pane .pin-cell.is-selected",
+      );
+      if (row) restoreContextMenuFocus(row);
+      return;
+    }
+    rememberFindOpener();
+    openWorkspaceFind(findPreviewQuery(findSeed));
+  }, [findSeed]);
 
   useEffect(() => {
     void refreshSlackStatus();
@@ -109,6 +127,7 @@ export function App() {
       if (eventMatchesShortcut(e, "findInThread")) {
         if (state.settingsOpen) return;
         e.preventDefault();
+        rememberFindOpener();
         openWorkspaceFind();
         return;
       }
@@ -135,6 +154,7 @@ export function App() {
         if (getWorkspaceFind().open) {
           e.preventDefault();
           closeWorkspaceFind();
+          restoreFindFocus();
           return;
         }
         if (state.settingsOpen) {

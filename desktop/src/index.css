@@ -6212,19 +6212,20 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   letter-spacing: 0.01em;
 }
 
-.thread-find-chip:hover:not(:disabled):not(.is-selected):not(:focus-visible) {
+.thread-find-chip:hover:not(:disabled):not(.is-selected):not(:focus):not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
+.thread-find-chip:focus,
 .thread-find-chip:focus-visible,
 .thread-find-chip.is-selected {
   outline: none;
-  background: color-mix(in srgb, var(--accent-soft) 88%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--accent);
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .thread-find-chip:disabled {
@@ -11958,6 +11959,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .inspector-person-hit.context-menu-return:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+}
+
+.thread-scroll.context-menu-return:focus,
+.thread-scroll.context-menu-return:focus-visible,
+.composer-editor.context-menu-return:focus,
+.composer-editor.context-menu-return:focus-visible {
+  outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
 }
 

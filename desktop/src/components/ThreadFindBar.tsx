@@ -2,7 +2,51 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
 import { formatShortcutLabel, type ShortcutBinding } from "../shortcuts";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
+
+let findOpener: HTMLElement | null = null;
+let findReturnArmed = false;
+
+function findFallbackOpener(): HTMLElement | null {
+  return (
+    document.querySelector<HTMLElement>(".list-pane .conv-row.is-selected, .list-pane .pin-cell.is-selected") ??
+    document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-scroll")
+  );
+}
+
+function canRestoreFindFocus(el: HTMLElement | null): el is HTMLElement {
+  if (!el?.isConnected) return false;
+  if (el === document.body || el === document.documentElement) return false;
+  if (el.closest(".thread-find-bar, .shell-chrome-find")) return false;
+  return true;
+}
+
+function ensureFocusable(el: HTMLElement) {
+  if (!el.hasAttribute("tabindex") && el.tabIndex < 0) el.tabIndex = -1;
+}
+
+/** Remember who should receive the quiet presence ring when Find closes. */
+export function rememberFindOpener(active: Element | null = document.activeElement): HTMLElement | null {
+  const candidate = active instanceof HTMLElement ? active : null;
+  const target = canRestoreFindFocus(candidate) ? candidate : findFallbackOpener();
+  if (target) ensureFocusable(target);
+  findOpener = target;
+  findReturnArmed = Boolean(target);
+  return target;
+}
+
+/** Close-path focus return. A second call in the same dismiss does nothing. */
+export function restoreFindFocus() {
+  if (!findReturnArmed) return;
+  findReturnArmed = false;
+  const target = findOpener;
+  findOpener = null;
+  const fallback = findFallbackOpener();
+  const next = canRestoreFindFocus(target) ? target : fallback;
+  if (next) ensureFocusable(next);
+  restoreContextMenuFocus(next);
+}
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
@@ -32,6 +76,7 @@ export function ThreadFindBar({
   onClose,
   focusNonce,
   compact = false,
+  initialKey = null,
 }: {
   query: string;
   currentIndex: number;
@@ -42,26 +87,36 @@ export function ThreadFindBar({
   onClose: () => void;
   focusNonce: number;
   compact?: boolean;
+  /** Chip `data-find-key` to focus instead of the query field. */
+  initialKey?: string | null;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const restoreRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const initialKeyRef = useRef(initialKey);
+  initialKeyRef.current = initialKey;
+  const [selectedKey, setSelectedKey] = useState<string | null>(initialKey);
 
   const close = () => {
-    const restore = restoreRef.current;
     onCloseRef.current();
-    restore?.focus({ preventScroll: true });
+    restoreFindFocus();
   };
 
   useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement) restoreRef.current = active;
+    rememberFindOpener();
   }, []);
 
   useEffect(() => {
+    const key = initialKeyRef.current;
+    if (key) {
+      const chip = rootRef.current?.querySelector<HTMLButtonElement>(`[data-find-key="${CSS.escape(key)}"]`);
+      if (chip && !chip.disabled) {
+        chip.focus({ preventScroll: true });
+        setSelectedKey(key);
+        return;
+      }
+    }
     input.current?.focus();
     input.current?.select();
   }, [focusNonce]);

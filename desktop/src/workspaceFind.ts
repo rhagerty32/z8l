@@ -42,8 +42,14 @@ export function visibleThreadIDs(state: AppState): string[] {
   return state.selectedID ? [state.selectedID] : [];
 }
 
-export function openWorkspaceFind() {
-  commit({ ...find, open: true, focusNonce: find.focusNonce + 1 });
+export function openWorkspaceFind(query?: string) {
+  commit({
+    ...find,
+    open: true,
+    query: query ?? find.query,
+    index: query !== undefined ? 0 : find.index,
+    focusNonce: find.focusNonce + 1,
+  });
 }
 
 export function closeWorkspaceFind() {

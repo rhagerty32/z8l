@@ -80,7 +80,8 @@ export function SnoozePopover({
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (e.target instanceof Element && e.target.closest("[data-z8l-snooze]")) return;
-      close(false);
+      e.preventDefault();
+      close(true);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -137,7 +138,10 @@ export function SnoozePopover({
             </button>
           ) : null
         }
-        onConfirm={(iso) => onPick(new Date(iso))}
+        onConfirm={(iso) => {
+          onPick(new Date(iso));
+          close(true);
+        }}
         onCancel={() => close(true)}
       />
       <LaterDialogHints />

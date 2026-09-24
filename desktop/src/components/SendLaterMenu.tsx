@@ -21,6 +21,9 @@ export function SendLaterMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<LaterPickerHandle>(null);
   const restoreFocus = useRef(false);
+  // Schedule clears the draft and disables the clock in the same turn as close.
+  // Hold it enabled for one focus so the presence ring can land, then release on blur.
+  const [returnHold, setReturnHold] = useState(false);
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const openRef = useRef(open);
   openRef.current = open;
@@ -67,8 +70,22 @@ export function SendLaterMenu({
   useLayoutEffect(() => {
     if (open || !restoreFocus.current) return;
     restoreFocus.current = false;
-    restoreComposerTrigger(triggerRef.current);
+    const trigger = triggerRef.current;
+    if (trigger?.disabled) {
+      setReturnHold(true);
+      return;
+    }
+    restoreComposerTrigger(trigger);
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (!returnHold) return;
+    const trigger = triggerRef.current;
+    restoreComposerTrigger(trigger);
+    const drop = () => setReturnHold(false);
+    trigger?.addEventListener("blur", drop);
+    return () => trigger?.removeEventListener("blur", drop);
+  }, [returnHold]);
 
   useEffect(() => {
     const onScheduleShortcut = (event: KeyboardEvent) => {
@@ -89,7 +106,8 @@ export function SendLaterMenu({
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      close(false);
+      event.preventDefault();
+      close(true);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -133,7 +151,7 @@ export function SendLaterMenu({
         className={open ? "composer-tool is-active" : "composer-tool"}
         type="button"
         data-composer-tool=""
-        disabled={disabled}
+        disabled={disabled && !returnHold}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Send later (${shortcut})`}
@@ -164,7 +182,7 @@ export function SendLaterMenu({
                 disabled={disabled}
                 onConfirm={(iso) => {
                   onSchedule(iso);
-                  close(false);
+                  close(true);
                 }}
                 onCancel={() => close(true)}
               />

@@ -604,6 +604,10 @@ export function ComposerHubSpotMenu({
                     <ShortcutKeys binding={ENTER_BINDING} />
                     {searchingNow ? "attach" : associated.length ? "toggle" : "attach"}
                   </span>
+                  <span>
+                    <ShortcutKeys binding={ESCAPE_BINDING} />
+                    close
+                  </span>
                 </p>
               </footer>
             </div>,

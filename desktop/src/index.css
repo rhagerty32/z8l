@@ -8345,28 +8345,22 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: 0.01em;
 }
 
-.composer-hubspot-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
+.composer-hubspot-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-on):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .composer-hubspot-chip:focus,
-.composer-hubspot-chip:focus-visible {
+.composer-hubspot-chip:focus-visible,
+.composer-hubspot-chip.is-on,
+.composer-hubspot-chip.is-selected {
   outline: none;
-  color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
-}
-
-.composer-hubspot-chip.is-on {
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
-  color: color-mix(in srgb, var(--accent) 72%, var(--text));
-}
-
-.composer-hubspot-chip.is-selected:not(.is-on) {
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
   color: var(--text);
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .composer-hubspot-chip-note {
@@ -8376,8 +8370,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.composer-hubspot-chip.is-on .composer-hubspot-chip-note {
-  color: color-mix(in srgb, var(--accent) 55%, var(--text-3));
+.composer-hubspot-chip.is-on .composer-hubspot-chip-note,
+.composer-hubspot-chip.is-selected .composer-hubspot-chip-note,
+.composer-hubspot-chip:focus .composer-hubspot-chip-note,
+.composer-hubspot-chip:focus-visible .composer-hubspot-chip-note {
+  color: var(--text-3);
 }
 
 .composer-hubspot-chip-kind {

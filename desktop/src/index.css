@@ -11055,7 +11055,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .reply-mode-trigger:focus,
-.reply-mode-trigger:focus-visible {
+.reply-mode-trigger:focus-visible,
+.reply-mode-trigger.composer-format-return:focus,
+.reply-mode-trigger.composer-format-return:focus-visible {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
@@ -11156,7 +11158,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .reply-mode-option.is-checked:not(:focus):not(:focus-visible) {
-  background: color-mix(in srgb, var(--accent-soft) 28%, transparent);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
 }
 
 .reply-mode-option:focus,
@@ -11192,7 +11196,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: grid;
   place-items: center;
   margin-left: auto;
-  color: var(--accent);
+  color: var(--text-2);
   flex: none;
 }
 

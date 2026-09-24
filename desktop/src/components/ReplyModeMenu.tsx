@@ -2,7 +2,9 @@ import { Check, ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ShortcutBinding } from "../shortcuts";
+import { isUiPreviewEnv, replyPreview, replyPreviewOpener, type ReplyPreview } from "../uiPreview";
 import { placeContextMenu } from "./ContextMenu";
+import { restoreComposerTrigger } from "./ComposerSizeMenu";
 import type { ReplyMode } from "./RecipientEditor";
 import { ShortcutKeys } from "./ShortcutHint";
 
@@ -17,6 +19,7 @@ const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
 const GAP = 6;
+const REPLY_PREVIEW_OFF: ReplyPreview = { mode: "off", item: "" };
 
 function placeReplyModeMenu(trigger: DOMRect, width: number, height: number) {
   const belowTop = trigger.bottom + GAP;
@@ -38,7 +41,8 @@ export function ReplyModeMenu({
   value: ReplyMode;
   onChange: (mode: ReplyMode) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const previewSeed = useRef(isUiPreviewEnv() ? replyPreview() : REPLY_PREVIEW_OFF).current;
+  const [open, setOpen] = useState(() => previewSeed.mode === "home" || previewSeed.mode === "focus");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -89,7 +93,12 @@ export function ReplyModeMenu({
     if (!open || !pos.placed) return;
     const menu = menuRef.current;
     if (!menu) return;
+    const seeded =
+      previewSeed.mode === "focus" && previewSeed.item
+        ? menu.querySelector<HTMLElement>(`[data-reply-mode-value="${previewSeed.item}"]`)
+        : null;
     const currentItem =
+      seeded ??
       menu.querySelector<HTMLElement>('[data-reply-mode-item][aria-checked="true"]') ??
       menu.querySelector<HTMLElement>("[data-reply-mode-item]");
     if (!currentItem) return;
@@ -100,19 +109,18 @@ export function ReplyModeMenu({
       if (!menu.contains(document.activeElement)) currentItem.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [open, pos.placed]);
+  }, [open, pos.placed, previewSeed]);
 
   useLayoutEffect(() => {
     if (open || !restoreFocus.current) return;
     restoreFocus.current = false;
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    trigger.focus();
-    const id = window.requestAnimationFrame(() => {
-      if (document.activeElement !== trigger) trigger.focus();
-    });
-    return () => window.cancelAnimationFrame(id);
+    restoreComposerTrigger(triggerRef.current);
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (previewSeed.mode !== "return") return;
+    restoreComposerTrigger(triggerRef.current ?? replyPreviewOpener(document));
+  }, [previewSeed]);
 
   useEffect(() => {
     if (!open) return;
@@ -211,6 +219,7 @@ export function ReplyModeMenu({
         ref={triggerRef}
         className="reply-mode-trigger"
         type="button"
+        data-reply-opener=""
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Choose Reply or Reply All"

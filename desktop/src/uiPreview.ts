@@ -670,6 +670,48 @@ export function slackPreviewOpener(root: ParentNode): HTMLElement | null {
   return root.querySelector<HTMLElement>("[data-slack-opener]");
 }
 
+export type ReplyPreviewMode = "off" | "home" | "focus" | "return";
+
+export type ReplyPreviewItem = "" | "reply" | "replyAll";
+
+export type ReplyPreview = {
+  mode: ReplyPreviewMode;
+  /** Row to highlight. `focus` defaults to Reply so the checked wash stays visible. */
+  item: ReplyPreviewItem;
+};
+
+const REPLY_PREVIEW_OFF: ReplyPreview = { mode: "off", item: "" };
+const REPLY_PREVIEW_MODES: ReplyPreviewMode[] = ["home", "focus", "return"];
+
+function replyPreviewItem(raw: string): ReplyPreviewItem {
+  const value = raw.trim().toLowerCase().replace(/[\s_-]/g, "");
+  if (value === "reply") return "reply";
+  if (value === "replyall") return "replyAll";
+  return "";
+}
+
+/**
+ * Reply / Reply all menu fixtures in UI preview.
+ * `?reply=home|focus|return` targets the composer addressing trigger.
+ * `home` opens the menu on the checked row. `focus` highlights a row
+ * (`item=reply|replyAll`; default Reply) so the checked charcoal wash stays visible.
+ * `return` leaves the trigger focused with the presence ring, as after Escape.
+ */
+export function replyPreview(): ReplyPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return REPLY_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("reply") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return REPLY_PREVIEW_OFF;
+  const mode = REPLY_PREVIEW_MODES.includes(raw as ReplyPreviewMode) ? (raw as ReplyPreviewMode) : "home";
+  const item = replyPreviewItem(params.get("item") ?? "") || (mode === "focus" ? "reply" : "");
+  return { mode, item };
+}
+
+/** Addressing trigger that a `?reply=` seed should open or ring. */
+export function replyPreviewOpener(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>("[data-reply-opener]");
+}
+
 /** Color swatch that a `?label=` seed should open or ring. */
 export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTMLElement | null {
   if (preview.mode === "off") return null;

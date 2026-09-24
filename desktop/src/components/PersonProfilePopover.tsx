@@ -122,7 +122,8 @@ export function PersonProfilePopover({
     const onDown = (event: MouseEvent) => {
       const node = event.target as Node | null;
       if (node && ref.current?.contains(node)) return;
-      close(false);
+      event.preventDefault();
+      close(true);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;

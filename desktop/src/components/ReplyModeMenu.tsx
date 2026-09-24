@@ -127,7 +127,8 @@ export function ReplyModeMenu({
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      close(false);
+      event.preventDefault();
+      close(true);
     };
     const onKey = (event: KeyboardEvent) => {
       const menu = menuRef.current;
@@ -224,7 +225,10 @@ export function ReplyModeMenu({
         aria-expanded={open}
         aria-label="Choose Reply or Reply All"
         onKeyDown={onTriggerKeyDown}
-        onClick={() => setOpen((on) => !on)}
+        onClick={() => {
+          if (open) close(true);
+          else setOpen(true);
+        }}
       >
         {current}
         <ChevronsUpDown size={12} strokeWidth={2} aria-hidden />

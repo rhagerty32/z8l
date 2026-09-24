@@ -1,10 +1,11 @@
-import { Baseline, CircleSlash, Highlighter, Palette } from "lucide-react";
+import { Baseline, Check, CircleSlash, Highlighter, Palette } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   COMPOSE_COLOR_PRESETS,
   FILL_SWATCHES,
   TEXT_SWATCHES,
+  presetPaint,
   type ComposeColorPresetId,
 } from "../composeColors";
 import {
@@ -12,11 +13,25 @@ import {
   bindFormatPopoverKeys,
   focusFormatItem,
   focusFormatItemFromPointer,
-  focusRing,
   formatItems,
   placeComposerPopover,
   restoreComposerTrigger,
 } from "./ComposerSizeMenu";
+
+function colorsEqual(a: string | null, b: string | null) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** One preset when the paint is unambiguous. Default and Code share an empty paint. */
+function matchingPresetId(color: string | null, background: string | null): ComposeColorPresetId | null {
+  const hits = COMPOSE_COLOR_PRESETS.filter((preset) => {
+    const paint = presetPaint(preset.id);
+    return colorsEqual(paint.color, color) && colorsEqual(paint.background, background);
+  });
+  return hits.length === 1 ? hits[0].id : null;
+}
 
 function SwatchRow({
   colors,
@@ -42,16 +57,18 @@ function SwatchRow({
             aria-label={color ? color : "Default"}
             aria-pressed={active}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              onPick(color);
-              focusRing(e.currentTarget);
-            }}
+            onClick={() => onPick(color)}
           >
             {color ? (
               <span className="composer-swatch-fill" style={{ background: color }} />
             ) : (
               <CircleSlash size={12} strokeWidth={2} aria-hidden />
             )}
+            {active ? (
+              <span className="composer-swatch-check">
+                <Check size={10} strokeWidth={2.5} aria-hidden />
+              </span>
+            ) : null}
           </button>
         );
       })}
@@ -81,6 +98,7 @@ export function ComposerColorMenus({
   const restoreFocus = useRef(false);
   const [position, setPosition] = useState({ left: 0, top: 0, placed: false });
   const active = Boolean(color || background);
+  const activePresetId = matchingPresetId(color, background);
 
   const close = (restore: boolean) => {
     restoreFocus.current = restore;
@@ -125,7 +143,8 @@ export function ComposerColorMenus({
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      close(false);
+      e.preventDefault();
+      close(true);
     };
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("resize", updatePosition);
@@ -220,6 +239,7 @@ export function ComposerColorMenus({
                   value={color}
                   onPick={(hex) => {
                     onForeground(hex);
+                    close(true);
                   }}
                 />
               </section>
@@ -233,28 +253,38 @@ export function ComposerColorMenus({
                   value={background}
                   onPick={(hex) => {
                     onBackground(hex);
+                    close(true);
                   }}
                 />
               </section>
               <section className="composer-color-well">
                 <span className="composer-color-section-label">Presets</span>
                 <div className="composer-size-list">
-                  {COMPOSE_COLOR_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      className="composer-size-option"
-                      type="button"
-                      data-color-item=""
-                      tabIndex={-1}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        onPreset(preset.id);
-                        close(true);
-                      }}
-                    >
-                      {preset.title}
-                    </button>
-                  ))}
+                  {COMPOSE_COLOR_PRESETS.map((preset) => {
+                    const selected = preset.id === activePresetId;
+                    return (
+                      <button
+                        key={preset.id}
+                        className={selected ? "composer-size-option is-active" : "composer-size-option"}
+                        type="button"
+                        data-color-item=""
+                        tabIndex={-1}
+                        aria-pressed={selected}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          onPreset(preset.id);
+                          close(true);
+                        }}
+                      >
+                        <span className="composer-size-sample">{preset.title}</span>
+                        {selected ? (
+                          <span className="composer-size-check">
+                            <Check size={13} strokeWidth={2.25} aria-hidden />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
               <FormatMenuHints />

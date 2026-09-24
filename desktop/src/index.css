@@ -8702,6 +8702,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-swatch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -8719,8 +8720,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-swatch.is-active:not(:focus):not(:focus-visible) {
-  background: color-mix(in srgb, var(--accent-soft) 28%, transparent);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text-2);
+}
+
+.composer-swatch-check {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+  pointer-events: none;
 }
 
 .composer-swatch:focus,

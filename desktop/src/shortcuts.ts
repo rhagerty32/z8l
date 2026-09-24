@@ -26,6 +26,7 @@ export type ShortcutId =
   | "undo"
   | "redo"
   | "archive"
+  | "openConversationMenu"
   | "dismissWaiting"
   | "spam"
   | "focusSearch"
@@ -171,6 +172,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Archive / Restore",
     description: "Archive, or restore from Archive or Spam.",
     default: { key: "e" },
+  },
+  {
+    id: "openConversationMenu",
+    section: "conversation",
+    label: "Conversation actions",
+    description: "Open the actions menu for the selected or focused thread.",
+    default: { key: "." },
   },
   {
     id: "dismissWaiting",

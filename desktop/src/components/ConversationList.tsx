@@ -10,7 +10,7 @@ import {
 } from "../format";
 import { Icon, SplitSlotIcon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
-import { formatShortcutLabel, getBinding } from "../shortcuts";
+import { eventMatchesShortcut, formatShortcutLabel, getBinding, useShortcutBindings } from "../shortcuts";
 import { resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, type AppState } from "../store";
 import type { Conversation, InboxSortMode, Person } from "../types";
@@ -18,6 +18,7 @@ import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, renamePreview } from "../uiPreview";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
+import { ShortcutHint } from "./ShortcutHint";
 import { ConversationLabelMarks } from "./LabelTag";
 import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
@@ -33,6 +34,53 @@ type Menu = {
   returnTo: HTMLElement | null;
   seeded?: boolean;
 };
+
+type OpenConversationMenu = (id: string, row: HTMLElement) => void;
+
+let openConversationMenuImpl: OpenConversationMenu | null = null;
+
+/** Focused list row, otherwise the selected thread’s row. */
+export function conversationActionsTarget(selectedId?: string | null): { id: string; row: HTMLElement } | null {
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement ? active.closest<HTMLElement>(".conv-row, .pin-cell") : null;
+  if (focused) {
+    const id = focused.getAttribute("data-conversation-id");
+    if (id) return { id, row: focused };
+  }
+  if (!selectedId) return null;
+  const row = document.querySelector<HTMLElement>(
+    `.conv-row[data-conversation-id="${CSS.escape(selectedId)}"], .pin-cell[data-conversation-id="${CSS.escape(selectedId)}"]`,
+  );
+  if (!row) return null;
+  return { id: selectedId, row };
+}
+
+/** Anchor the actions menu at the overflow control, or the row’s right edge. */
+export function rowMenuPoint(row: HTMLElement): { x: number; y: number } {
+  const more = row.querySelector<HTMLElement>("[data-row-action='more']");
+  const moreRect = more?.getBoundingClientRect();
+  if (moreRect && moreRect.width > 0 && moreRect.height > 0) {
+    return { x: Math.round(moreRect.right - 2), y: Math.round(moreRect.top + 4) };
+  }
+  const rect = row.getBoundingClientRect();
+  return { x: Math.round(rect.right - 8), y: Math.round(rect.top + 10) };
+}
+
+/** Open ConversationActionsMenu for the focused row, or the selected thread. */
+export function requestOpenConversationActions(selectedId?: string | null): boolean {
+  if (document.querySelector("[data-z8l-menu]")) return false;
+  const target = conversationActionsTarget(selectedId);
+  if (!target || !openConversationMenuImpl) return false;
+  openConversationMenuImpl(target.id, target.row);
+  return true;
+}
+
+function isConversationMenuKey(event: ReactKeyboardEvent): boolean {
+  if (event.repeat || event.nativeEvent.isComposing || event.key === "Process") return false;
+  if (event.key === "ContextMenu") return true;
+  if (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) return true;
+  return eventMatchesShortcut(event, "openConversationMenu");
+}
 
 function rowActionButtons(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -82,12 +130,26 @@ function handleRowActionKeys(
 
 function handleRowChromeKeys(
   event: ReactKeyboardEvent<HTMLElement>,
-  opts: { renaming: boolean; snoozeOpen: boolean; onOpen: () => void },
+  opts: {
+    renaming: boolean;
+    snoozeOpen: boolean;
+    onOpen: () => void;
+    onOpenMenu: (x: number, y: number, returnTo: HTMLElement) => void;
+  },
 ) {
   if (opts.renaming || event.nativeEvent.isComposing || event.key === "Process") return;
   const row = event.currentTarget;
   const target = event.target instanceof HTMLElement ? event.target : null;
   if (target?.closest("input, textarea, .name-rename")) return;
+
+  if (isConversationMenuKey(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    const opener = contextMenuReturnTarget(row) ?? row;
+    const point = rowMenuPoint(row);
+    opts.onOpenMenu(point.x, point.y, opener);
+    return;
+  }
 
   if (target?.closest(".conv-hover-actions")) {
     handleRowActionKeys(event, row, opts.snoozeOpen);
@@ -154,7 +216,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   }, [renameSeed.mode]);
 
   useLayoutEffect(() => {
-    if (previewSeed.mode === "off") return;
+    if (previewSeed.mode === "off" || previewSeed.mode === "more") return;
     const row = listRef.current?.querySelector<HTMLElement>(".conv-row, .pin-cell");
     if (!row) return;
     if (previewSeed.mode === "return") {
@@ -163,15 +225,42 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     }
     const id = row.getAttribute("data-conversation-id");
     if (!id) return;
-    const rect = row.getBoundingClientRect();
+    const point = rowMenuPoint(row);
     setMenu({
       id,
-      x: Math.round(rect.right - 8),
-      y: Math.round(rect.top + 10),
+      x: point.x,
+      y: point.y,
       returnTo: row,
       seeded: true,
     });
   }, [previewSeed.mode]);
+
+  useLayoutEffect(() => {
+    if (previewSeed.mode !== "more") return;
+    const row =
+      listRef.current?.querySelector<HTMLElement>(".conv-row.is-selected, .pin-cell.is-selected") ??
+      listRef.current?.querySelector<HTMLElement>(".conv-row, .pin-cell");
+    if (!row) return;
+    row.classList.add("is-actions-open");
+    const more = row.querySelector<HTMLElement>("[data-row-action='more']");
+    if (more) void more.offsetWidth;
+    more?.focus({ preventScroll: true });
+  }, [previewSeed.mode]);
+
+  useEffect(() => {
+    openConversationMenuImpl = (id, row) => {
+      const point = rowMenuPoint(row);
+      setMenu({
+        id,
+        x: point.x,
+        y: point.y,
+        returnTo: contextMenuReturnTarget(row) ?? row,
+      });
+    };
+    return () => {
+      openConversationMenuImpl = null;
+    };
+  }, []);
 
   useEffect(() => {
     const list = listRef.current;
@@ -244,6 +333,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                     renaming={renamingID === c.id}
                     onBeginRename={() => setRenamingID(c.id)}
                     onRenameEnd={() => setRenamingID(null)}
+                    actionsOpen={menu?.id === c.id}
                     onMenu={(x, y, returnTo) => setMenu({ id: c.id, x, y, returnTo })}
                   />
                 ))}
@@ -255,6 +345,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                 state={state}
                 conversation={c}
                 renaming={renamingID === c.id}
+                actionsOpen={menu?.id === c.id}
                 onBeginRename={() => setRenamingID(c.id)}
                 onRenameEnd={() => setRenamingID(null)}
                 onMenu={(x, y, returnTo) => setMenu({ id: c.id, x, y, returnTo })}
@@ -319,6 +410,7 @@ function PinCell({
   state,
   conversation,
   renaming,
+  actionsOpen,
   onBeginRename,
   onRenameEnd,
   onMenu,
@@ -326,6 +418,7 @@ function PinCell({
   state: AppState;
   conversation: Conversation;
   renaming: boolean;
+  actionsOpen: boolean;
   onBeginRename: () => void;
   onRenameEnd: () => void;
   onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
@@ -348,7 +441,7 @@ function PinCell({
         conversation.unread ? "is-unread" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
-        snoozeOpen ? "is-actions-open" : "",
+        snoozeOpen || actionsOpen ? "is-actions-open" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -366,7 +459,7 @@ function PinCell({
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open, onOpenMenu: onMenu })}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
       {slot ? (
@@ -388,8 +481,10 @@ function PinCell({
         state={state}
         conversation={conversation}
         snoozeOpen={snoozeOpen}
+        menuOpen={actionsOpen}
         snoozeBtnRef={snoozeBtnRef}
         onToggleSnooze={() => setSnoozeOpen((open) => !open)}
+        onOpenMenu={onMenu}
       />
       {snoozeOpen && snoozeBtnRef.current ? (
         <SnoozePopover
@@ -415,6 +510,7 @@ function ConversationRow({
   state,
   conversation,
   renaming,
+  actionsOpen,
   onBeginRename,
   onRenameEnd,
   onMenu,
@@ -422,6 +518,7 @@ function ConversationRow({
   state: AppState;
   conversation: Conversation;
   renaming: boolean;
+  actionsOpen: boolean;
   onBeginRename: () => void;
   onRenameEnd: () => void;
   onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
@@ -448,7 +545,7 @@ function ConversationRow({
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
         conversation.unread ? "is-unread" : "",
-        snoozeOpen ? "is-actions-open" : "",
+        snoozeOpen || actionsOpen ? "is-actions-open" : "",
       ].join(" ")}
       data-conversation-id={conversation.id}
       role="button"
@@ -464,7 +561,7 @@ function ConversationRow({
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open, onOpenMenu: onMenu })}
     >
       <div className="conv-top">
         {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
@@ -516,8 +613,10 @@ function ConversationRow({
             state={state}
             conversation={conversation}
             snoozeOpen={snoozeOpen}
+            menuOpen={actionsOpen}
             snoozeBtnRef={snoozeBtnRef}
             onToggleSnooze={() => setSnoozeOpen((open) => !open)}
+            onOpenMenu={onMenu}
           />
         </span>
       </div>
@@ -546,17 +645,24 @@ function RowHoverActions({
   state,
   conversation,
   snoozeOpen,
+  menuOpen,
   snoozeBtnRef,
   onToggleSnooze,
+  onOpenMenu,
 }: {
   state: AppState;
   conversation: Conversation;
   snoozeOpen: boolean;
+  menuOpen: boolean;
   snoozeBtnRef: RefObject<HTMLButtonElement | null>;
   onToggleSnooze: () => void;
+  onOpenMenu: (x: number, y: number, returnTo: HTMLElement) => void;
 }) {
+  useShortcutBindings();
   const archiveHint = formatShortcutLabel(getBinding("archive"));
   const unreadHint = formatShortcutLabel(getBinding("markUnread"));
+  const menuBinding = getBinding("openConversationMenu");
+  const menuHint = formatShortcutLabel(menuBinding);
   const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
   const archived = conversation.mailbox === "archive";
   const unread = conversation.unread;
@@ -642,6 +748,28 @@ function RowHoverActions({
         </button>
       ) : null}
       <ListRestoreActions conversation={conversation} selected={selectedKey === "restore"} onSelect={() => setSelectedKey("restore")} />
+      <ShortcutHint label="Conversation actions" binding={menuBinding} placement="bottom">
+        <button
+          className={chipClass("more", menuOpen)}
+          type="button"
+          data-row-action="more"
+          title={menuHint ? `Conversation actions (${menuHint})` : "Conversation actions"}
+          aria-label="Conversation actions"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onFocus={() => setSelectedKey("more")}
+          onPointerEnter={() => setSelectedKey("more")}
+          onClick={(event) => {
+            const row = event.currentTarget.closest<HTMLElement>(".conv-row, .pin-cell");
+            if (!row) return;
+            const opener = contextMenuReturnTarget(row) ?? row;
+            const point = rowMenuPoint(row);
+            onOpenMenu(point.x, point.y, opener);
+          }}
+        >
+          <Icon name="more" size={15} />
+        </button>
+      </ShortcutHint>
     </span>
   );
 }

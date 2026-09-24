@@ -4,6 +4,7 @@ import { RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
+import { requestOpenConversationActions } from "./ConversationList";
 import {
   formatShortcutLabel,
   getBinding,
@@ -67,6 +68,7 @@ const PIN_RANK: Record<string, number> = {
   "nav-waiting": 2,
   "dismiss-waiting": 3,
   refresh: 4,
+  "conversation-actions": 5,
   "nav-z8l-imbox": 0,
   "nav-tab-primary": 0,
   "nav-z8l-feed": 1,
@@ -478,6 +480,23 @@ function paletteCommands(state: AppState): PaletteCommand[] {
             group: "suggested" as const,
             run: () => {
               if (state.selectedID) actions().toggleWaitingDismiss(state.selectedID);
+            },
+          },
+        ]
+      : []),
+    ...(selected
+      ? [
+          {
+            id: "conversation-actions",
+            title: "Conversation actions",
+            subtitle: "Pin, mute, label, remind, archive, and more",
+            shortcut: "openConversationMenu" as const,
+            icon: <Icon name="more" size={14} />,
+            pinned: true,
+            group: "suggested" as const,
+            run: () => {
+              const id = state.selectedID;
+              window.setTimeout(() => requestOpenConversationActions(id), 0);
             },
           },
         ]

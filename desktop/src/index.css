@@ -4751,6 +4751,11 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   pointer-events: auto;
 }
 
+.conv-hover-actions .shortcut-hint-anchor {
+  display: inline-flex;
+  pointer-events: auto;
+}
+
 .conv-row:hover .conv-hover-actions,
 .conv-row:focus-within .conv-hover-actions,
 .conv-row.is-actions-open .conv-hover-actions,

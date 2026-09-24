@@ -27,6 +27,18 @@ test("send is ⌘↵ by default; Enter is not send", () => {
   assert.equal(alt?.default.key, "");
 });
 
+test("conversation actions opens with period and no modifiers", () => {
+  const item = SHORTCUTS.find((shortcut) => shortcut.id === "openConversationMenu");
+  assert.ok(item);
+  assert.equal(item.section, "conversation");
+  assert.equal(item.label, "Conversation actions");
+  assert.match(item.description, /selected or focused/);
+  assert.deepEqual(item.default, { key: "." });
+  assert.equal(formatShortcut(item.default), ".");
+  assert.deepEqual(shortcutKeyParts(item.default), ["."]);
+  assert.equal(formatShortcut(item.default).includes("Ctrl"), false);
+});
+
 test("shortcut chrome always uses Mac glyphs, never Ctrl", () => {
   assert.equal(formatShortcut({ key: "n", meta: true }), "⌘N");
   assert.equal(formatShortcut({ key: "k", meta: true }), "⌘K");

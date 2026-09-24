@@ -124,7 +124,7 @@ export function hubspotPreview(): HubSpotPreview {
   return base;
 }
 
-export type ContextPreviewMode = "off" | "home" | "focus" | "label" | "remind" | "empty" | "return";
+export type ContextPreviewMode = "off" | "home" | "focus" | "label" | "remind" | "empty" | "return" | "more";
 
 export type ContextPreview = {
   mode: ContextPreviewMode;
@@ -139,6 +139,7 @@ const CONTEXT_PREVIEW_OFF: ContextPreview = { mode: "off", item: "", panel: "lab
 /**
  * Conversation context-menu fixtures in UI preview.
  * `?context=home|focus|label|remind|empty|return` opens the menu on the first list row.
+ * `?context=more` focuses that row’s overflow button without opening the menu.
  * `item` overrides the focused row label (`Delete` for the danger row).
  * `panel=remind` with `empty` shows the Remind submenu with no presets.
  */
@@ -150,7 +151,7 @@ export function contextPreview(): ContextPreview {
   const item = (params.get("item") ?? "").trim();
   const panelRaw = (params.get("panel") ?? "").trim().toLowerCase();
   const panel = panelRaw === "remind" ? "remind" : "label";
-  const known: ContextPreviewMode[] = ["home", "focus", "label", "remind", "empty", "return"];
+  const known: ContextPreviewMode[] = ["home", "focus", "label", "remind", "empty", "return", "more"];
   const mode = known.includes(raw as ContextPreviewMode) ? (raw as ContextPreviewMode) : "home";
   return { mode, item, panel };
 }

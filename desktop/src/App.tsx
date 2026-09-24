@@ -12,7 +12,7 @@ import {
   restoreCommandPaletteFocus,
 } from "./components/CommandPalette";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
-import { ConversationList } from "./components/ConversationList";
+import { ConversationList, requestOpenConversationActions } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
@@ -307,6 +307,9 @@ export function App() {
           e.preventDefault();
           actions().archive(state.selectedID);
         }
+      } else if (eventMatchesShortcut(e, "openConversationMenu")) {
+        if (e.repeat) return;
+        if (requestOpenConversationActions(state.selectedID)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "dismissWaiting")) {
         if (prefs.waitingEnabled && state.selectedID) {
           e.preventDefault();

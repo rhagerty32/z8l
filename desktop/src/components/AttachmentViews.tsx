@@ -579,7 +579,7 @@ function AttachmentPreview({
   }
 
   return createPortal(
-    <div className="attach-preview-overlay" role="presentation" onClick={() => close(false)}>
+    <div className="attach-preview-overlay" role="presentation" onClick={() => close(true)}>
       <div
         ref={dialogRef}
         className="attach-preview-card"

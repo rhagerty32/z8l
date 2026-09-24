@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { givenNameFrom, initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
 import type { ShortcutBinding } from "../shortcuts";
 import type { Person } from "../types";
+import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
@@ -24,6 +26,30 @@ export type ReplyMode = "reply" | "replyAll";
 
 const DRAG_TYPE = "text/plain";
 const DRAG_THRESHOLD = 5;
+const RECIPIENT_PREVIEW_OFF: RecipientPreview = {
+  mode: "off",
+  lane: "to",
+  query: "",
+  active: 0,
+  item: "",
+};
+
+/** One compose surface owns a `?recipients=` seed, across collapsed and expanded mounts. */
+let recipientPreviewOwner: HTMLElement | null = null;
+
+function previewSurface(node: HTMLElement | null): HTMLElement | null {
+  if (!node || node.closest(".is-inactive")) return null;
+  return node.closest<HTMLElement>(".composer-addressing, .compose-fields") ?? node;
+}
+
+function claimRecipientPreview(node: HTMLElement | null, preview: RecipientPreview): boolean {
+  if (preview.mode === "off") return false;
+  const surface = previewSurface(node);
+  if (!surface) return false;
+  if (recipientPreviewOwner && recipientPreviewOwner !== surface) return false;
+  recipientPreviewOwner = surface;
+  return true;
+}
 
 export function recipientLaneFromPoint(x: number, y: number): RecipientLane | null {
   const node = document.elementFromPoint(x, y)?.closest("[data-recipient-lane]");
@@ -180,7 +206,10 @@ export function RecipientHeader({
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLButtonElement>(null);
+  const surfaceRef = useRef<HTMLElement | null>(null);
   const focusSummary = useRef(false);
+  const previewSeed = useRef(isUiPreviewEnv() ? recipientPreview() : RECIPIENT_PREVIEW_OFF).current;
+  const previewApplied = useRef(false);
   const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
   const bookRef = useRef(book);
   bookRef.current = book;
@@ -198,11 +227,42 @@ export function RecipientHeader({
     if (draggingEmail) onExpandedChange(true);
   }, [draggingEmail, onExpandedChange]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (expanded || !focusSummary.current) return;
     focusSummary.current = false;
-    summaryRef.current?.focus({ preventScroll: true });
+    restoreContextMenuFocus(summaryRef.current);
   }, [expanded]);
+
+  useLayoutEffect(() => {
+    if (previewApplied.current) return;
+    if (!claimRecipientPreview(surfaceRef.current, previewSeed)) return;
+    const node = surfaceRef.current;
+    if (!node) return;
+    if (previewSeed.mode === "home" || previewSeed.mode === "return") {
+      if (expanded) {
+        onExpandedChange(false);
+        return;
+      }
+      previewApplied.current = true;
+      node.scrollIntoView({ block: "center", inline: "nearest" });
+      if (previewSeed.mode === "return") restoreContextMenuFocus(summaryRef.current);
+      return;
+    }
+    if (!expanded) {
+      onExpandedChange(true);
+      return;
+    }
+    previewApplied.current = true;
+  }, [expanded, onExpandedChange, previewSeed]);
+
+  useLayoutEffect(() => {
+    if (!expanded || previewSeed.mode !== "focus" || previewSeed.item !== "done") return;
+    if (!claimRecipientPreview(surfaceRef.current, previewSeed)) return;
+    const done = headerRef.current?.querySelector<HTMLElement>("[data-recipient-key='done']");
+    if (!done) return;
+    done.focus({ preventScroll: true });
+    done.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [expanded, previewSeed]);
 
   const collapseHeader = () => {
     focusSummary.current = true;
@@ -291,9 +351,13 @@ export function RecipientHeader({
   if (!expanded) {
     return (
       <button
-        ref={summaryRef}
+        ref={(node) => {
+          summaryRef.current = node;
+          surfaceRef.current = node;
+        }}
         type="button"
         className="recipient-summary"
+        data-recipient-opener=""
         onClick={() => onExpandedChange(true)}
         aria-expanded="false"
         aria-label={summaryLabel}
@@ -323,7 +387,14 @@ export function RecipientHeader({
   const ghostName = draggingEmail ? personForEmail(draggingEmail, people).name : "";
 
   return (
-    <div ref={headerRef} className="recipient-header" onKeyDown={onHeaderKeyDown}>
+    <div
+      ref={(node) => {
+        headerRef.current = node;
+        surfaceRef.current = node;
+      }}
+      className="recipient-header"
+      onKeyDown={onHeaderKeyDown}
+    >
       <div className="recipient-row">
         <RecipientEditor
           lane="to"
@@ -341,7 +412,8 @@ export function RecipientHeader({
         <button
           type="button"
           className="recipient-done"
-          onClick={() => onExpandedChange(false)}
+          data-recipient-key="done"
+          onClick={collapseHeader}
         >
           Done
         </button>
@@ -409,10 +481,13 @@ export function RecipientEditor({
   onChange: (emails: string[]) => void;
   onEscape?: () => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [highlight, setHighlight] = useState(0);
-  const [focused, setFocused] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
+  const previewSeed = useRef(isUiPreviewEnv() ? recipientPreview() : RECIPIENT_PREVIEW_OFF).current;
+  const seedTypeahead = previewSeed.mode === "typeahead" && previewSeed.lane === lane;
+  const seedFocus = previewSeed.mode === "focus" && previewSeed.lane === lane && previewSeed.item !== "done";
+  const [query, setQuery] = useState(seedTypeahead ? previewSeed.query : "");
+  const [highlight, setHighlight] = useState(seedTypeahead ? previewSeed.active : 0);
+  const [focused, setFocused] = useState(seedTypeahead);
+  const [listOpen, setListOpen] = useState(seedTypeahead);
   const [selectedChip, setSelectedChip] = useState<number | null>(null);
   const dragEnterCount = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -438,6 +513,19 @@ export function RecipientEditor({
   useEffect(() => {
     setHighlight((index) => (matches.length ? Math.min(index, matches.length - 1) : 0));
   }, [matches.length]);
+
+  useLayoutEffect(() => {
+    if (!seedTypeahead && !seedFocus) return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    const menu = input.closest(".recipient-field")?.querySelector(".recipient-typeahead");
+    (menu ?? input).scrollIntoView({ block: "center", inline: "nearest" });
+    const id = window.requestAnimationFrame(() => {
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [seedTypeahead, seedFocus]);
 
   const commitPerson = (person: Person) => {
     const email = person.email.toLowerCase();
@@ -557,6 +645,7 @@ export function RecipientEditor({
           <input
             ref={inputRef}
             className="recipient-input"
+            data-recipient-key={lane}
             value={query}
             placeholder={emails.length ? "" : placeholder}
             role="combobox"

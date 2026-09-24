@@ -10620,6 +10620,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
+.recipient-summary.context-menu-return:focus,
+.recipient-summary.context-menu-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .recipient-summary-chevron {
   margin-left: auto;
   flex: none;
@@ -10866,7 +10875,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 12px;
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
-    0 16px 40px rgb(0 0 0 / 0.5);
+    0 14px 36px rgb(0 0 0 / 0.42);
   color: var(--text);
   overflow: hidden;
 }
@@ -10892,7 +10901,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 8px;
+  padding: 6px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
   background:
@@ -10920,14 +10929,16 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 34px;
-  padding: 5px 8px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
   text-align: left;
+  cursor: pointer;
 }
 
 .recipient-typeahead-item:last-child {
@@ -10939,10 +10950,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .recipient-typeahead-item.is-active,
+.recipient-typeahead-item[aria-selected="true"],
+.recipient-typeahead-item:focus,
 .recipient-typeahead-item:focus-visible {
   outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: none;
+  color: var(--text);
   z-index: 1;
 }
 
@@ -10980,7 +10995,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 2px;
+  margin-top: 0;
   padding: 6px 2px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }

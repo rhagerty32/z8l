@@ -574,6 +574,64 @@ export function labelPreviewFocusKey(preview: LabelPreview): string | null {
   return preview.item || "default";
 }
 
+export type RecipientPreviewMode = "off" | "home" | "focus" | "return" | "typeahead";
+
+export type RecipientPreviewLane = "to" | "cc" | "bcc";
+
+export type RecipientPreview = {
+  mode: RecipientPreviewMode;
+  /** Lane to expand or search. Defaults to To. */
+  lane: RecipientPreviewLane;
+  /** Typeahead query. Empty opens the ranked list. */
+  query: string;
+  /** Highlighted typeahead row. `typeahead` defaults to the second person. */
+  active: number;
+  /** `done` focuses the Done button in `focus`. */
+  item: string;
+};
+
+const RECIPIENT_PREVIEW_OFF: RecipientPreview = {
+  mode: "off",
+  lane: "to",
+  query: "",
+  active: 0,
+  item: "",
+};
+const RECIPIENT_PREVIEW_MODES: RecipientPreviewMode[] = ["home", "focus", "return", "typeahead"];
+const RECIPIENT_PREVIEW_LANES: RecipientPreviewLane[] = ["to", "cc", "bcc"];
+
+/**
+ * Recipient header fixtures in UI preview.
+ * `?recipients=home|focus|return|typeahead` targets the compose addressing bar.
+ * `home` leaves the collapsed summary. `focus` expands To / Cc / Bcc (`lane`, or `item=done`).
+ * `typeahead` opens the people list (`q` query, `active` row). `return` rings the summary, as after Escape.
+ */
+export function recipientPreview(): RecipientPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return RECIPIENT_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("recipients") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return RECIPIENT_PREVIEW_OFF;
+  const laneRaw = (params.get("lane") ?? "").trim().toLowerCase();
+  const lane = RECIPIENT_PREVIEW_LANES.includes(laneRaw as RecipientPreviewLane)
+    ? (laneRaw as RecipientPreviewLane)
+    : "to";
+  const query = params.get("q") ?? "";
+  const activeParam = params.get("active");
+  const activeRaw = activeParam == null || activeParam.trim() === "" ? Number.NaN : Number(activeParam);
+  const item = (params.get("item") ?? "").trim().toLowerCase();
+  const mode = RECIPIENT_PREVIEW_MODES.includes(raw as RecipientPreviewMode)
+    ? (raw as RecipientPreviewMode)
+    : "home";
+  const active =
+    Number.isFinite(activeRaw) && activeRaw >= 0 ? activeRaw : mode === "typeahead" ? 1 : 0;
+  return { mode, lane, query, active, item };
+}
+
+/** Summary button that a `?recipients=` seed should ring after Escape. */
+export function recipientPreviewOpener(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>("[data-recipient-opener]");
+}
+
 /** Color swatch that a `?label=` seed should open or ring. */
 export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTMLElement | null {
   if (preview.mode === "off") return null;

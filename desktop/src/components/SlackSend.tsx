@@ -13,9 +13,10 @@ import {
   useSlack,
 } from "../slackStore";
 import type { ShortcutBinding } from "../shortcuts";
-import { isUiPreviewEnv } from "../uiPreview";
+import { isUiPreviewEnv, slackPreview, slackPreviewOpener, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
+import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 import type { AppState } from "../store";
 
@@ -38,6 +39,14 @@ function placeSlackPopover(trigger: DOMRect, width: number, height: number) {
   if (top + height > window.innerHeight - PAD) top = trigger.top - 8 - height;
   top = Math.min(Math.max(top, PAD), maxTop);
   return { left, top };
+}
+
+function previewChannelId(preview: boolean, seed: SlackPreview): string | null {
+  if (!preview) return null;
+  const rows = SLACK_PREVIEW_CONVERSATIONS;
+  const index =
+    seed.mode === "focus" ? Math.min(Math.max(seed.active, 0), Math.max(rows.length - 1, 0)) : 0;
+  return rows[index]?.id ?? rows[0]?.id ?? null;
 }
 
 function channelButtons(root: HTMLElement | null): HTMLButtonElement[] {
@@ -109,25 +118,29 @@ export function SlackHeaderButton({
   state: AppState;
 }) {
   const slack = useSlack();
-  const [open, setOpen] = useState(false);
+  const previewSeed = useRef(isUiPreviewEnv() ? slackPreview() : null).current;
+  const seeded = previewSeed != null && previewSeed.mode !== "off";
+  const [open, setOpen] = useState(
+    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "attach",
+  );
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const wasOpen = useRef(false);
 
   useEffect(() => {
     void refreshSlackStatus();
   }, []);
 
-  useEffect(() => {
-    if (open) {
-      wasOpen.current = true;
-      return;
-    }
-    if (!wasOpen.current) return;
-    wasOpen.current = false;
-    triggerRef.current?.focus();
-  }, [open]);
+  const close = (restore: boolean) => {
+    setOpen(false);
+    if (!restore) return;
+    restoreContextMenuFocus(triggerRef.current ?? slackPreviewOpener(document));
+  };
 
-  if (!slack.configured) return null;
+  useLayoutEffect(() => {
+    if (previewSeed?.mode !== "return") return;
+    restoreContextMenuFocus(triggerRef.current ?? slackPreviewOpener(document));
+  }, [previewSeed, slack.configured]);
+
+  if (!slack.configured && !seeded) return null;
 
   return (
     <>
@@ -135,6 +148,7 @@ export function SlackHeaderButton({
         ref={triggerRef}
         className="icon-btn slack-header-btn"
         type="button"
+        data-slack-opener=""
         title="Send to Slack"
         aria-label="Send to Slack"
         aria-haspopup="dialog"
@@ -149,7 +163,7 @@ export function SlackHeaderButton({
           messages={messages}
           state={state}
           triggerRef={triggerRef}
-          onClose={() => setOpen(false)}
+          onClose={close}
         />
       ) : null}
     </>
@@ -167,18 +181,18 @@ function SlackSendPopover({
   messages: Message[];
   state: AppState;
   triggerRef: RefObject<HTMLButtonElement | null>;
-  onClose: () => void;
+  /** Esc, Cancel, and a finished send restore the header trigger. */
+  onClose: (restore: boolean) => void;
 }) {
   const preview = isUiPreviewEnv();
+  const previewSeed = useRef<SlackPreview>(preview ? slackPreview() : { mode: "off", active: 0, item: "" }).current;
   const [message, setMessage] = useState("");
-  const [includeAttachments, setIncludeAttachments] = useState(false);
+  const [includeAttachments, setIncludeAttachments] = useState(previewSeed.mode === "attach");
   const [query, setQuery] = useState("");
   const [conversations, setConversations] = useState<SlackConversation[]>(
     preview ? SLACK_PREVIEW_CONVERSATIONS : [],
   );
-  const [selectedId, setSelectedId] = useState<string | null>(
-    preview ? SLACK_PREVIEW_CONVERSATIONS[0]?.id ?? null : null,
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(() => previewChannelId(preview, previewSeed));
   const [loading, setLoading] = useState(!preview);
   const [error, setError] = useState<string | null>(null);
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -228,21 +242,34 @@ function SlackSendPopover({
 
   useLayoutEffect(() => {
     if (!pos.placed) return;
-    const el = fieldRef.current;
+    const root = popoverRef.current;
+    const rows = channelButtons(channelsRef.current);
+    let seeded: HTMLElement | null = null;
+    if (previewSeed.mode === "attach" || previewSeed.item === "attach") {
+      seeded = root?.querySelector<HTMLElement>("[data-slack-key='attach']") ?? null;
+    } else if (previewSeed.item === "cancel" || previewSeed.item === "send") {
+      seeded = root?.querySelector<HTMLElement>(`[data-slack-key='${previewSeed.item}']`) ?? null;
+    } else if (previewSeed.mode === "focus") {
+      const byId = previewSeed.item
+        ? rows.find((row) => row.dataset.slackChannel === previewSeed.item || row.dataset.slackKey === previewSeed.item)
+        : null;
+      seeded = byId ?? rows[Math.min(previewSeed.active, Math.max(rows.length - 1, 0))] ?? null;
+    }
+    const el = seeded ?? fieldRef.current;
     if (!el) return;
-    el.focus();
+    el.focus({ preventScroll: true });
     const id = requestAnimationFrame(() => {
-      if (document.activeElement !== el) el.focus();
+      if (document.activeElement !== el) el.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(id);
-  }, [pos.placed]);
+  }, [pos.placed, previewSeed]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      onClose(true);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -345,7 +372,7 @@ function SlackSendPopover({
       if (preview) {
         await new Promise((resolve) => window.setTimeout(resolve, 450));
         setSuccess(`Sent to ${channel.name}`);
-        window.setTimeout(onClose, 900);
+        window.setTimeout(() => onClose(true), 900);
         return;
       }
       const api = desktopAPI();
@@ -356,7 +383,7 @@ function SlackSendPopover({
       const payload = await buildPayload(channel.id);
       await api.slackSend(payload);
       setSuccess(`Sent to ${channel.name}`);
-      window.setTimeout(onClose, 900);
+      window.setTimeout(() => onClose(true), 900);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send to Slack.");
     } finally {
@@ -517,7 +544,7 @@ function SlackSendPopover({
 
   return createPortal(
     <div className="slack-send-root">
-      <button className="slack-send-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={onClose} />
+      <button className="slack-send-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={() => onClose(true)} />
       <div
         ref={popoverRef}
         className={pos.placed ? "slack-send-popover is-placed" : "slack-send-popover"}
@@ -548,7 +575,6 @@ function SlackSendPopover({
             <span>Message</span>
             <textarea
               ref={fieldRef}
-              autoFocus
               value={message}
               disabled={busy}
               placeholder="Add a note (optional)"
@@ -569,6 +595,7 @@ function SlackSendPopover({
               role="switch"
               aria-checked={includeAttachments}
               data-slack-option=""
+              data-slack-key="attach"
               disabled={busy || threadAttachments.length === 0}
               onClick={() => setIncludeAttachments((on) => !on)}
             >
@@ -645,6 +672,7 @@ function SlackSendPopover({
                   tabIndex={-1}
                   aria-selected={selectedChannel?.id === channel.id}
                   data-slack-channel={channel.id}
+                  data-slack-key={channel.id}
                   disabled={busy}
                   onMouseEnter={() => {
                     if (!busy) setSelectedId(channel.id);
@@ -676,6 +704,10 @@ function SlackSendPopover({
               <ShortcutKeys binding={ENTER_BINDING} />
               send
             </span>
+            <span>
+              <ShortcutKeys binding={ESCAPE_BINDING} />
+              close
+            </span>
           </p>
         </div>
 
@@ -693,13 +725,14 @@ function SlackSendPopover({
         ) : null}
 
         <footer className="slack-send-actions">
-          <button className="ghost-chip" type="button" disabled={busy} onClick={onClose}>
+          <button className="ghost-chip" type="button" data-slack-key="cancel" disabled={busy} onClick={() => onClose(true)}>
             Cancel
             <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
           <button
             className="primary-chip"
             type="button"
+            data-slack-key="send"
             disabled={busy}
             aria-label={selectedChannel ? `Send to ${selectedChannel.name}` : "Send"}
             onClick={sendSelected}

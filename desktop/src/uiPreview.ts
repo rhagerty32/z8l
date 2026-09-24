@@ -632,6 +632,44 @@ export function recipientPreviewOpener(root: ParentNode): HTMLElement | null {
   return root.querySelector<HTMLElement>("[data-recipient-opener]");
 }
 
+export type SlackPreviewMode = "off" | "home" | "focus" | "return" | "attach";
+
+export type SlackPreview = {
+  mode: SlackPreviewMode;
+  /** Channel row to highlight. `focus` defaults to the second conversation. */
+  active: number;
+  /** `attach`, `cancel`, `send`, or a channel id. */
+  item: string;
+};
+
+const SLACK_PREVIEW_OFF: SlackPreview = { mode: "off", active: 0, item: "" };
+const SLACK_PREVIEW_MODES: SlackPreviewMode[] = ["home", "focus", "return", "attach"];
+
+/**
+ * Send-to-Slack fixtures in UI preview.
+ * `?slack=home|focus|return|attach` opens the popover (or rings the header button for `return`).
+ * `focus` highlights a channel (`active`, default the second row). `attach` turns the
+ * attachments chip on. `item` overrides the focused control (`attach`, `cancel`, `send`, or a channel id).
+ * `return` leaves Send to Slack focused with the presence ring, as after Escape.
+ */
+export function slackPreview(): SlackPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return SLACK_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("slack") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return SLACK_PREVIEW_OFF;
+  const item = (params.get("item") ?? "").trim();
+  const activeParam = params.get("active");
+  const activeRaw = activeParam == null || activeParam.trim() === "" ? Number.NaN : Number(activeParam);
+  const mode = SLACK_PREVIEW_MODES.includes(raw as SlackPreviewMode) ? (raw as SlackPreviewMode) : "home";
+  const active = Number.isFinite(activeRaw) && activeRaw >= 0 ? activeRaw : mode === "focus" ? 1 : 0;
+  return { mode, active, item };
+}
+
+/** Header button that a `?slack=` seed should open or ring. */
+export function slackPreviewOpener(root: ParentNode): HTMLElement | null {
+  return root.querySelector<HTMLElement>("[data-slack-opener]");
+}
+
 /** Color swatch that a `?label=` seed should open or ring. */
 export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTMLElement | null {
   if (preview.mode === "off") return null;

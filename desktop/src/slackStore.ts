@@ -20,7 +20,15 @@ const DEFAULTS: SlackState = {
   connecting: false,
 };
 
-let snapshot: SlackState = { ...DEFAULTS };
+const PREVIEW_SLACK: SlackState = {
+  configured: true,
+  oauthConfigured: true,
+  teamName: "z8l preview",
+  userName: "ryan",
+  connecting: false,
+};
+
+let snapshot: SlackState = isUiPreviewEnv() ? { ...PREVIEW_SLACK } : { ...DEFAULTS };
 let previewOverride: boolean | null = isUiPreviewEnv() ? true : null;
 
 function emit() {

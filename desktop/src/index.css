@@ -14469,6 +14469,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
+.icon-btn.slack-header-btn.context-menu-return:focus,
+.icon-btn.slack-header-btn.context-menu-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .slack-send-root {
   position: fixed;
   inset: 0;
@@ -14668,23 +14677,22 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: 0.01em;
 }
 
-.slack-send-chip:hover:not(:disabled):not(:focus):not(:focus-visible) {
+.slack-send-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-on):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .slack-send-chip:focus,
-.slack-send-chip:focus-visible {
+.slack-send-chip:focus-visible,
+.slack-send-chip.is-on,
+.slack-send-chip.is-selected {
   outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
   color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
-}
-
-.slack-send-chip.is-on {
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
-  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .slack-send-chip:disabled {
@@ -14698,8 +14706,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.slack-send-chip.is-on .slack-send-chip-note {
-  color: color-mix(in srgb, var(--accent) 55%, var(--text-3));
+.slack-send-chip.is-on .slack-send-chip-note,
+.slack-send-chip.is-selected .slack-send-chip-note,
+.slack-send-chip:focus .slack-send-chip-note,
+.slack-send-chip:focus-visible .slack-send-chip-note {
+  color: var(--text-3);
 }
 
 .slack-send-search {

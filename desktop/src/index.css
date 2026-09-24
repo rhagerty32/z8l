@@ -8155,7 +8155,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-size-option.is-active:not(:focus):not(:focus-visible) {
-  background: color-mix(in srgb, var(--accent-soft) 28%, transparent);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
 }
 
 .composer-size-option:focus,
@@ -8165,6 +8167,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: none;
   color: var(--text);
   z-index: 1;
+}
+
+.composer-size-sample {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-size-check {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  color: var(--text-2);
+  flex: none;
 }
 
 .composer-size-sample.is-p {

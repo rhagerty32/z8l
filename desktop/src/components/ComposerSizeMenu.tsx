@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -306,7 +306,8 @@ export function ComposerSizeMenu({
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
-      close(false);
+      e.preventDefault();
+      close(true);
     };
     const onReflow = () => updatePosition();
     window.addEventListener("mousedown", onPointerDown);
@@ -410,6 +411,11 @@ export function ComposerSizeMenu({
                         }}
                       >
                         <span className={`composer-size-sample is-${option.id}`}>{option.label}</span>
+                        {active ? (
+                          <span className="composer-size-check">
+                            <Check size={13} strokeWidth={2.25} aria-hidden />
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}

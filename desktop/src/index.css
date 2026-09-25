@@ -5969,6 +5969,24 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
 }
 
+/* Header overflow. Same borderless ellipsis as list rows — the wash sits only under the glyph. */
+.thread-actions .icon-btn.thread-more {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-3);
+}
+
+.thread-actions .icon-btn.thread-more:hover,
+.thread-actions .icon-btn.thread-more:focus-visible,
+.thread-actions .icon-btn.thread-more.is-on {
+  border: 0;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
+  color: var(--text);
+}
+
 .thread-actions .ghost-chip {
   height: 28px;
   padding: 0 9px;

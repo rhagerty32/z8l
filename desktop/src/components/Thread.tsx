@@ -35,7 +35,7 @@ import {
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
-import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { actions, type AppState } from "../store";
 import {
   highlightHtmlRoot,
   highlightPlain,
@@ -79,11 +79,9 @@ import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./Attachm
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
-import { isSnoozed } from "../snooze";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ShortcutHint } from "./ShortcutHint";
 import { SnoozePopover } from "./SnoozePopover";
-import { WaitingDismissControl } from "./WaitingDismissControl";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { SlackHeaderButton } from "./SlackSend";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
@@ -160,7 +158,6 @@ export function Thread({
   } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
   const [snoozeOpen, setSnoozeOpen] = useState(false);
-  const snoozeBtnRef = useRef<HTMLButtonElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setSnoozeOpen(false);
@@ -173,7 +170,6 @@ export function Thread({
     return () => registerHeaderConversationMenu(conversation.id, null);
   }, [conversation.id]);
   const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
-  const waiting = conversationWaitingStatus(conversation, state);
 
   const names = useMemo(
     () => namesFromPeople(state.people, selfEmails),
@@ -598,20 +594,6 @@ export function Thread({
             configured={jev.configured}
             reordered={jev.reordered}
           />
-          {waiting ? (
-            <WaitingDismissControl
-              status={waiting}
-              onClick={() => actions().toggleWaitingDismiss(conversation.id)}
-            />
-          ) : null}
-          <button
-            className={conversation.pinnedAt ? "icon-btn is-on" : "icon-btn"}
-            type="button"
-            title={conversation.pinnedAt ? "Unpin" : "Pin"}
-            onClick={() => actions().togglePin(conversation.id)}
-          >
-            <Icon name="pin" />
-          </button>
           <button
             className={threadView === "files" ? "icon-btn is-on" : "icon-btn"}
             type="button"
@@ -621,59 +603,12 @@ export function Thread({
           >
             <Icon name="frame" />
           </button>
-          {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
-            <button
-              ref={snoozeBtnRef}
-              className={snoozeOpen || isSnoozed(conversation.id) ? "icon-btn is-on" : "icon-btn"}
-              type="button"
-              title="Remind me later"
-              aria-label="Remind me later"
-              aria-haspopup="dialog"
-              aria-expanded={snoozeOpen}
-              data-z8l-snooze=""
-              onClick={() => setSnoozeOpen((open) => !open)}
-            >
-              <Icon name="snooze" />
-            </button>
-          ) : null}
-          {conversation.mailbox === "spam" ? (
-            <button
-              className="ghost-chip"
-              type="button"
-              title={formatShortcutLabel(getBinding("archive"))}
-              onClick={() => actions().setSpam(conversation.id, false)}
-            >
-              Not Spam
-            </button>
-          ) : conversation.mailbox === "archive" ? (
-            <button
-              className="icon-btn"
-              type="button"
-              title="Unarchive"
-              aria-label="Unarchive"
-              onClick={() => actions().unarchive(conversation.id)}
-            >
-              <Icon name="archive" />
-            </button>
-          ) : conversation.mailbox !== "trash" ? (
-            <ShortcutHint label="Archive" binding={getBinding("archive")} placement="bottom">
-              <button
-                className="icon-btn"
-                type="button"
-                title={formatShortcutLabel(getBinding("archive")) ? `Archive (${formatShortcutLabel(getBinding("archive"))})` : "Archive"}
-                aria-label="Archive"
-                onClick={() => actions().archive(conversation.id)}
-              >
-                <Icon name="archive" />
-              </button>
-            </ShortcutHint>
-          ) : null}
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
           <ShortcutHint label="Conversation actions" binding={getBinding("openConversationMenu")} placement="bottom">
             <button
               ref={moreBtnRef}
-              className={headerMenu ? "icon-btn is-on" : "icon-btn"}
+              className={headerMenu || snoozeOpen ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
               type="button"
               data-thread-action="more"
               title={
@@ -784,10 +719,10 @@ export function Thread({
         replyMode={replyMode}
         onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
       />
-      {snoozeOpen && snoozeBtnRef.current ? (
+      {snoozeOpen && moreBtnRef.current ? (
         <SnoozePopover
           conversationID={conversation.id}
-          anchor={snoozeBtnRef.current.getBoundingClientRect()}
+          anchor={moreBtnRef.current.getBoundingClientRect()}
           onPick={(until) => {
             actions().snooze(conversation.id, until);
             setSnoozeOpen(false);
@@ -796,7 +731,7 @@ export function Thread({
             actions().unsnooze(conversation.id);
             setSnoozeOpen(false);
           }}
-          returnFocus={snoozeBtnRef.current}
+          returnFocus={moreBtnRef.current}
           onClose={() => setSnoozeOpen(false)}
         />
       ) : null}

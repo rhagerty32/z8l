@@ -763,14 +763,6 @@ struct ThreadHeader: View {
                         startEditing(title)
                     }
                 }
-                Button {
-                    appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)
-                } label: {
-                    Image(systemName: conversation.isPinned ? "pin.fill" : "pin")
-                        .foregroundStyle(conversation.isPinned ? Color.accentColor : Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .help(conversation.isPinned ? "Unpin" : "Pin")
                 Menu {
                     Picker("Reply", selection: $replyMode) {
                         Text("Reply All").tag(ReplyMode.replyAll)

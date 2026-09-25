@@ -4719,55 +4719,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   align-items: center;
   gap: 5px;
-}
-
-.conv-row-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-}
-
-.conv-hover-actions {
-  display: none;
-  position: absolute;
-  flex: none;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 3px;
-  padding: 1px;
-  white-space: nowrap;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
-  z-index: 1;
-  pointer-events: none;
-}
-
-.conv-hover-actions :is(button, a, [role="button"]) {
-  pointer-events: auto;
-}
-
-.conv-hover-actions .shortcut-hint-anchor {
-  display: inline-flex;
-  pointer-events: auto;
-}
-
-.conv-row:hover .conv-hover-actions,
-.conv-row:has(.conv-hover-actions :focus) .conv-hover-actions,
-.conv-row.is-actions-open .conv-hover-actions {
-  display: flex;
-}
-
-.conv-row .conv-hover-actions {
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
+  transition: opacity 140ms ease;
 }
 
 .pin-cell > .shortcut-hint-anchor:has(.pin-more) {
@@ -4825,136 +4777,77 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text);
 }
 
-.conv-row.is-unread .conv-hover-actions,
-.conv-row.is-selected .conv-hover-actions,
-.conv-row.is-selected:hover .conv-hover-actions,
-.conv-row.is-selected.is-actions-open .conv-hover-actions {
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-}
-
-.conv-row:hover .conv-top-meta,
-.conv-row:has(.conv-hover-actions :focus) .conv-top-meta,
-.conv-row.is-actions-open .conv-top-meta {
-  visibility: hidden;
-}
-
-/* Selected or keyboard-focused row: a borderless ellipsis beside the time.
-   Hover, More focus, and an open menu still replace the trailing metadata. */
-.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions,
-.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions {
-  display: flex;
-  position: static;
-  transform: none;
-  background: none;
-  border: none;
-  box-shadow: none;
-  padding: 0;
-  gap: 0;
+/* List-row More. Borderless ellipsis; the wash sits only under the glyph.
+   Time stays beside it on a selected or keyboard-focused row, and fades on hover,
+   More focus, or an open menu. */
+.conv-top-end > .shortcut-hint-anchor:has(.conv-more) {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  z-index: 1;
+  display: inline-flex;
+  transform: translateY(-50%);
   pointer-events: none;
 }
 
-.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions > :not(:has([data-row-action="more"])),
-.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions > :not(:has([data-row-action="more"])) {
-  display: none;
-}
-
-.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-btn,
-.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-btn {
+.conv-more {
   width: 18px;
   height: 18px;
-  border: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
   background: transparent;
-  box-shadow: none;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.conv-hover-btn,
-.conv-hover-actions .waiting-dismiss,
-.ghost-chip.conv-restore {
-  width: 22px;
-  height: 22px;
-  min-height: 22px;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+.conv-row:hover .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
+.conv-row.is-selected .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
+.conv-row:focus-within .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
+.conv-row.is-actions-open .conv-top-end > .shortcut-hint-anchor:has(.conv-more) {
+  pointer-events: auto;
+}
+
+.conv-row:hover .conv-more,
+.conv-row.is-selected .conv-more,
+.conv-row:focus-visible .conv-more,
+.conv-row:focus-within .conv-more,
+.conv-row.is-actions-open .conv-more,
+.conv-more:focus,
+.conv-more:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
   color: var(--text-2);
 }
 
-.conv-hover-actions .waiting-dismiss {
-  width: auto;
-  padding: 0 7px;
-  gap: 4px;
-  font-size: 10px;
-  font-weight: 560;
-  letter-spacing: 0.02em;
-}
-
-.ghost-chip.conv-restore {
-  width: auto;
-  padding: 0 7px;
-  font-size: 11px;
-  font-weight: 560;
-  letter-spacing: 0.01em;
-  color: var(--text-1);
-}
-
-.conv-hover-btn:hover:not(:focus-visible):not(.is-selected):not(.is-on),
-.conv-hover-actions .waiting-dismiss:hover:not(:focus-visible):not(.is-on),
-.ghost-chip.conv-restore:hover:not(:focus-visible):not(.is-selected),
-.conv-hover-waiting:not(.is-selected) .waiting-dismiss:hover:not(:focus-visible):not(.is-on) {
-  background: var(--hover);
+.conv-more:hover,
+.conv-more:focus-visible,
+.conv-more.is-on {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.conv-hover-btn:focus-visible,
-.conv-hover-btn.is-selected,
-.conv-hover-actions .waiting-dismiss:focus-visible,
-.conv-hover-waiting.is-selected .waiting-dismiss,
-.ghost-chip.conv-restore:focus-visible,
-.ghost-chip.conv-restore.is-selected {
-  outline: none;
-  background-color: color-mix(in srgb, var(--unread-accent, #d57878) 18%, var(--bg-elev));
-  box-shadow: none;
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+.conv-row:has(.name-rename) .conv-more {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
-.conv-hover-btn.is-on,
-.conv-hover-actions .waiting-dismiss.is-on {
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
-  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-more:focus)):not(:has(.name-rename)) .conv-top-end,
+.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-more:focus)):not(:has(.name-rename)) .conv-top-end {
+  padding-inline-end: 22px;
 }
 
-.conv-hover-btn.is-on:focus-visible,
-.conv-hover-btn.is-on.is-selected,
-.conv-hover-actions .waiting-dismiss.is-on:focus-visible,
-.conv-hover-waiting.is-selected .waiting-dismiss.is-on {
-  background-color: color-mix(in srgb, var(--unread-accent, #d57878) 22%, var(--bg-elev));
-  box-shadow: none;
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-}
-
-.conv-hover-waiting {
-  display: inline-flex;
-}
-
-.conv-hover-actions .waiting-dismiss-icon {
-  width: 22px;
-  height: 22px;
+.conv-row:hover .conv-top-meta,
+.conv-row.is-actions-open .conv-top-meta,
+.conv-row:has(.conv-more:focus) .conv-top-meta {
+  opacity: 0;
 }
 
 .waiting-dismiss {
@@ -4997,26 +4890,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   font-size: 10px;
   letter-spacing: 0.02em;
   border-radius: 6px;
-}
-
-.conv-hover-actions .waiting-dismiss.is-compact {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  gap: 0;
-  border-radius: 7px;
-}
-
-.conv-hover-actions .waiting-dismiss span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 .waiting-dismiss-icon.is-on {
@@ -12028,10 +11901,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .context-menu-return:focus-visible,
 .icon-btn.context-menu-return:focus,
 .icon-btn.context-menu-return:focus-visible,
-.conv-hover-btn.context-menu-return:focus,
-.conv-hover-btn.context-menu-return:focus-visible,
-.conv-hover-btn.context-menu-return.is-selected:focus,
-.conv-hover-btn.context-menu-return.is-selected:focus-visible,
+.conv-more.context-menu-return:focus,
+.conv-more.context-menu-return:focus-visible,
+.pin-more.context-menu-return:focus,
+.pin-more.context-menu-return:focus-visible,
 .thread-actions .icon-btn.context-menu-return:focus,
 .thread-actions .icon-btn.context-menu-return:focus-visible,
 .conv-row.context-menu-return:focus,

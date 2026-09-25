@@ -69,14 +69,22 @@ export function ConversationActionsMenu({
         </MenuItem>
       ) : null}
       <MenuDivider />
-      <MenuItem
-        icon={<Icon name="unread" size={14} />}
-        disabled={conversation.unread}
-        shortcut={getBinding("markUnread")}
-        onClick={() => run(() => actions().markUnread(conversation.id))}
-      >
-        Mark as unread
-      </MenuItem>
+      {conversation.unread ? (
+        <MenuItem
+          icon={<Icon name="mailOpen" size={14} />}
+          onClick={() => run(() => actions().markRead(conversation.id))}
+        >
+          Mark as read
+        </MenuItem>
+      ) : (
+        <MenuItem
+          icon={<Icon name="unread" size={14} />}
+          shortcut={getBinding("markUnread")}
+          onClick={() => run(() => actions().markUnread(conversation.id))}
+        >
+          Mark as unread
+        </MenuItem>
+      )}
       {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
         <MenuSubmenu label="Remind me later" icon={<Icon name="snooze" size={14} />}>
           <div className="menu-kicker">Remind</div>

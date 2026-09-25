@@ -12,7 +12,8 @@ import {
   restoreCommandPaletteFocus,
 } from "./components/CommandPalette";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
-import { ConversationList, requestOpenConversationActions } from "./components/ConversationList";
+import { requestOpenConversationActions } from "./conversationActions";
+import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";

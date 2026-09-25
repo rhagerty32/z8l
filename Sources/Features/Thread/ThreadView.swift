@@ -784,6 +784,19 @@ struct ThreadHeader: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("Choose Reply or Reply All")
+                Menu {
+                    ConversationActionsMenu(conversation: conversation)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                }
+                .menuIndicator(.hidden)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Conversation actions")
+                .accessibilityLabel("Conversation actions")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)

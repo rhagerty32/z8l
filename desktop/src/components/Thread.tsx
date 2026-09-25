@@ -17,11 +17,13 @@ import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscale
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { headerMenuPoint, registerHeaderConversationMenu } from "../conversationActions";
 import {
   formatShortcutLabel,
   getBinding,
   isRecordingShortcut,
   isTypingTarget,
+  useShortcutBindings,
   type ShortcutBinding,
 } from "../shortcuts";
 import { ShortcutKeys } from "./ShortcutHint";
@@ -108,6 +110,7 @@ export function Thread({
   restIndex?: number;
 }) {
   const prefs = useAppPrefs();
+  useShortcutBindings();
   const splitDrag = useSplitDrag();
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = new Set(state.account ? [state.account.email.toLowerCase()] : []);
@@ -161,6 +164,13 @@ export function Thread({
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setSnoozeOpen(false);
+  }, [conversation.id]);
+  useEffect(() => {
+    registerHeaderConversationMenu(conversation.id, (anchor) => {
+      const point = headerMenuPoint(anchor);
+      setHeaderMenu({ x: point.x, y: point.y, returnTo: anchor });
+    });
+    return () => registerHeaderConversationMenu(conversation.id, null);
   }, [conversation.id]);
   const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
   const waiting = conversationWaitingStatus(conversation, state);
@@ -660,25 +670,31 @@ export function Thread({
           ) : null}
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
-          <button
-            ref={moreBtnRef}
-            className={headerMenu ? "icon-btn is-on" : "icon-btn"}
-            type="button"
-            title="Thread actions"
-            aria-label="Thread actions"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(headerMenu)}
-            onClick={(event) => {
-              event.stopPropagation();
-              const rect = moreBtnRef.current?.getBoundingClientRect();
-              if (!rect) return;
-              setHeaderMenu((open) =>
-                open ? null : { x: rect.right, y: rect.bottom + 4, returnTo: moreBtnRef.current },
-              );
-            }}
-          >
-            <Icon name="more" />
-          </button>
+          <ShortcutHint label="Conversation actions" binding={getBinding("openConversationMenu")} placement="bottom">
+            <button
+              ref={moreBtnRef}
+              className={headerMenu ? "icon-btn is-on" : "icon-btn"}
+              type="button"
+              data-thread-action="more"
+              title={
+                formatShortcutLabel(getBinding("openConversationMenu"))
+                  ? `Conversation actions (${formatShortcutLabel(getBinding("openConversationMenu"))})`
+                  : "Conversation actions"
+              }
+              aria-label="Conversation actions"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(headerMenu)}
+              onClick={(event) => {
+                event.stopPropagation();
+                const button = moreBtnRef.current;
+                if (!button) return;
+                const point = headerMenuPoint(button);
+                setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
+              }}
+            >
+              <Icon name="more" />
+            </button>
+          </ShortcutHint>
         </div>
       </header>
       <div ref={scroller} className="thread-scroll">

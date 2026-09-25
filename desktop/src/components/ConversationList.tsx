@@ -16,6 +16,7 @@ import { actions, conversationWaitingStatus, listedConversations, userLabelsOn, 
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, renamePreview } from "../uiPreview";
+import { registerListConversationMenu } from "../conversationActions";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutHint } from "./ShortcutHint";
@@ -35,26 +36,6 @@ type Menu = {
   seeded?: boolean;
 };
 
-type OpenConversationMenu = (id: string, row: HTMLElement) => void;
-
-let openConversationMenuImpl: OpenConversationMenu | null = null;
-
-/** Focused list row, otherwise the selected thread’s row. */
-export function conversationActionsTarget(selectedId?: string | null): { id: string; row: HTMLElement } | null {
-  const active = document.activeElement;
-  const focused = active instanceof HTMLElement ? active.closest<HTMLElement>(".conv-row, .pin-cell") : null;
-  if (focused) {
-    const id = focused.getAttribute("data-conversation-id");
-    if (id) return { id, row: focused };
-  }
-  if (!selectedId) return null;
-  const row = document.querySelector<HTMLElement>(
-    `.conv-row[data-conversation-id="${CSS.escape(selectedId)}"], .pin-cell[data-conversation-id="${CSS.escape(selectedId)}"]`,
-  );
-  if (!row) return null;
-  return { id: selectedId, row };
-}
-
 /** Anchor the actions menu at the overflow control, or the row’s right edge. */
 export function rowMenuPoint(row: HTMLElement): { x: number; y: number } {
   const more = row.querySelector<HTMLElement>("[data-row-action='more']");
@@ -64,15 +45,6 @@ export function rowMenuPoint(row: HTMLElement): { x: number; y: number } {
   }
   const rect = row.getBoundingClientRect();
   return { x: Math.round(rect.right - 8), y: Math.round(rect.top + 10) };
-}
-
-/** Open ConversationActionsMenu for the focused row, or the selected thread. */
-export function requestOpenConversationActions(selectedId?: string | null): boolean {
-  if (document.querySelector("[data-z8l-menu]")) return false;
-  const target = conversationActionsTarget(selectedId);
-  if (!target || !openConversationMenuImpl) return false;
-  openConversationMenuImpl(target.id, target.row);
-  return true;
 }
 
 function isConversationMenuKey(event: ReactKeyboardEvent): boolean {
@@ -248,7 +220,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   }, [previewSeed.mode]);
 
   useEffect(() => {
-    openConversationMenuImpl = (id, row) => {
+    registerListConversationMenu((id, row) => {
       const point = rowMenuPoint(row);
       setMenu({
         id,
@@ -256,10 +228,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
         y: point.y,
         returnTo: contextMenuReturnTarget(row) ?? row,
       });
-    };
-    return () => {
-      openConversationMenuImpl = null;
-    };
+    });
+    return () => registerListConversationMenu(null);
   }, []);
 
   useEffect(() => {

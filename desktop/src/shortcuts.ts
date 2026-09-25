@@ -177,7 +177,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "openConversationMenu",
     section: "conversation",
     label: "Conversation actions",
-    description: "Open the actions menu for the selected or focused thread.",
+    description: "Open the actions menu for the selected or focused thread, from the list or the thread header.",
     default: { key: "." },
   },
   {

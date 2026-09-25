@@ -4,7 +4,7 @@ import { RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { requestOpenConversationActions } from "./ConversationList";
+import { requestOpenConversationActions } from "../conversationActions";
 import {
   formatShortcutLabel,
   getBinding,

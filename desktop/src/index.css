@@ -7821,22 +7821,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   overflow: hidden;
 }
 
+/* Flat tool row on the single composer-card frame. No second clay well. */
 .composer-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 6px 6px 0;
-  padding: 2px 3px;
+  margin: 0;
+  padding: 2px 6px;
   min-height: 30px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .composer-toolbar-frame + .composer {
@@ -7850,6 +7847,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 2px;
   flex: 1;
   min-width: 0;
+  padding: 2px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -7904,16 +7902,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
+  box-shadow: none;
   color: var(--text-2);
 }
 
-.composer-tool:hover:not(:disabled):not(:focus-visible) {
-  background: var(--hover);
+.composer-tool:hover:not(:disabled):not(:focus-visible),
+.composer-tool.is-active:not(:focus-visible) {
+  border: 0;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .composer-tool:disabled {
@@ -7922,33 +7923,29 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   cursor: default;
 }
 
-.composer-tool.is-active {
-  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-}
-
 .composer-tool:focus-visible {
   outline: none;
+  border: 0;
   color: var(--text);
-  border-color: transparent;
-  background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 90%, #fff);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
-.composer-size-trigger:focus,
 .composer-size-trigger:focus-visible,
+.composer-color-menu .composer-tool:focus-visible,
+.composer-color-menu .composer-tool.is-active:focus-visible,
+.send-later .composer-tool:focus-visible {
+  outline: none;
+  border: 0;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: var(--focus-ring);
+}
+
 .composer-size-trigger.composer-format-return:focus,
 .composer-size-trigger.composer-format-return:focus-visible,
-.composer-color-menu .composer-tool:focus,
-.composer-color-menu .composer-tool:focus-visible,
-.composer-color-menu .composer-tool.is-active:focus,
-.composer-color-menu .composer-tool.is-active:focus-visible,
 .composer-color-menu .composer-tool.composer-format-return:focus,
 .composer-color-menu .composer-tool.composer-format-return:focus-visible,
-.send-later .composer-tool:focus,
-.send-later .composer-tool:focus-visible,
 .send-later .composer-tool.composer-format-return:focus,
 .send-later .composer-tool.composer-format-return:focus-visible {
   outline: none;
@@ -7978,9 +7975,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 5px;
   padding: 0 7px;
   height: 26px;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
+  box-shadow: none;
   color: var(--text-3);
   font-size: var(--type-kicker);
   font-weight: 560;
@@ -7993,9 +7991,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .composer-size-menu.is-open .composer-size-trigger,
 .composer-size-trigger:hover:not(:focus-visible) {
-  background: var(--hover);
+  border: 0;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
 }
 
 .composer-size-label {
@@ -8155,12 +8154,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   position: relative;
 }
 
-.composer-hubspot-menu .composer-tool:focus,
 .composer-hubspot-menu .composer-tool:focus-visible,
-.composer-hubspot-menu .composer-tool.composer-hubspot-return:focus,
-.composer-hubspot-menu .composer-tool.composer-hubspot-return:focus-visible,
-.composer-hubspot-menu .composer-tool.is-active:focus,
 .composer-hubspot-menu .composer-tool.is-active:focus-visible {
+  outline: none;
+  border: 0;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: var(--focus-ring);
+}
+
+.composer-hubspot-menu .composer-tool.composer-hubspot-return:focus,
+.composer-hubspot-menu .composer-tool.composer-hubspot-return:focus-visible {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
@@ -10505,7 +10509,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .compose-new .composer-toolbar {
-  margin: 8px 12px 0 14px;
+  margin: 0;
+  padding: 4px 12px 4px 14px;
 }
 
 .compose-new .composer {

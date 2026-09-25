@@ -52,6 +52,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
     case nextConversation
     case previousConversation
     case markUnread
+    case openConversationMenu
     case searchMail
     case findInThread
     case findNext
@@ -80,6 +81,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .nextConversation: "Next conversation"
         case .previousConversation: "Previous conversation"
         case .markUnread: "Mark as unread"
+        case .openConversationMenu: "Conversation actions"
         case .searchMail: "Search mail"
         case .findInThread: "Find in thread"
         case .findNext: "Find next"
@@ -108,6 +110,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .nextConversation: "Open the next thread in the list."
         case .previousConversation: "Open the previous thread in the list."
         case .markUnread: "Keep the current thread unread."
+        case .openConversationMenu: "Open the actions menu for the selected or focused thread, from the list or the thread header."
         case .searchMail: "Focus the conversation list search."
         case .findInThread: "Search within the selected thread."
         case .findNext: "Jump to the next match in the thread."
@@ -129,7 +132,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
             .composer
         case .reply, .replyAll:
             .message
-        case .nextConversation, .previousConversation, .markUnread, .searchMail, .findInThread, .findNext, .findPrevious:
+        case .nextConversation, .previousConversation, .markUnread, .openConversationMenu, .searchMail, .findInThread, .findNext, .findPrevious:
             .conversation
         case .goInbox, .goSent, .goDrafts, .goTrash:
             .go
@@ -158,6 +161,7 @@ enum HotkeyAction: String, CaseIterable, Identifiable, Sendable {
         case .nextConversation: .special("downArrow", .command)
         case .previousConversation: .special("upArrow", .command)
         case .markUnread: .character("u", [.command, .shift])
+        case .openConversationMenu: .character(".", [])
         case .searchMail: .character("k", .command)
         case .findInThread: .character("f", .command)
         case .findNext: .character("g", .command)
@@ -550,6 +554,8 @@ enum HotkeyRouter {
             appState.selectAdjacentConversation(offset: -1)
         case .markUnread:
             appState.markSelectedUnread()
+        case .openConversationMenu:
+            Self.openConversationMenu(appState: appState, preferences: preferences, requireMailWindow: false)
         case .searchMail:
             preferences.conversationListOpen = true
             appState.focusSearch()
@@ -583,6 +589,44 @@ enum HotkeyRouter {
             preferences.inspectorOpen.toggle()
         case .refresh:
             appState.refreshCurrentAccount()
+        }
+    }
+
+    /// Period opens the same actions as ConversationActionsMenu.
+    /// A focused list uses that conversation; the thread, or a hidden list, uses the header More control.
+    @discardableResult
+    static func openConversationMenu(
+        appState: AppState,
+        preferences: AppPreferences,
+        requireMailWindow: Bool
+    ) -> Bool {
+        if requireMailWindow {
+            guard NSApp.keyWindow?.isMainWindow == true else { return false }
+        }
+        let selected = appState.selectedConversation
+        let listOpen = preferences.conversationListOpen
+        let selectedInList = selected.map { conversation in
+            appState.navigableConversations.contains { $0.id == conversation.id }
+        } ?? false
+        let region = MailFocusProbe.region(containing: NSApp.keyWindow?.firstResponder)
+        let choice = chooseConversationActionsAnchor(ConversationActionsAnchorInput(
+            focusedRow: region == .conversationList && listOpen && selected != nil,
+            focusInThread: region == .thread,
+            typing: false,
+            listRowVisible: listOpen && selectedInList,
+            headerAvailable: selected != nil && !appState.isComposing,
+            hasSelection: selected != nil
+        ))
+        guard let id = selected?.id else { return false }
+        switch choice {
+        case .focusedRow, .selectedRow:
+            appState.requestConversationMenu(id: id, place: .list)
+            return true
+        case .header:
+            appState.requestConversationMenu(id: id, place: .header)
+            return true
+        case .none:
+            return false
         }
     }
 }
@@ -653,7 +697,21 @@ final class HotkeyMonitor: @unchecked Sendable {
                 HotkeyRouter.perform(action, appState: appState, preferences: preferences)
                 return true
             }
+            if action == .openConversationMenu, isReadingThreadText {
+                return HotkeyRouter.openConversationMenu(
+                    appState: appState,
+                    preferences: preferences,
+                    requireMailWindow: true
+                )
+            }
             if isEditingText { return false }
+            if action == .openConversationMenu {
+                return HotkeyRouter.openConversationMenu(
+                    appState: appState,
+                    preferences: preferences,
+                    requireMailWindow: true
+                )
+            }
             HotkeyRouter.perform(action, appState: appState, preferences: preferences)
             return true
         }
@@ -670,6 +728,13 @@ final class HotkeyMonitor: @unchecked Sendable {
     private var isEditingText: Bool {
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
         return responder is NSTextView || responder is NSTextField || responder is NSText
+    }
+
+    /// Message bodies are non-editable text views. Period still opens conversation actions there.
+    @MainActor
+    private var isReadingThreadText: Bool {
+        guard let text = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+        return !text.isEditable
     }
 }
 

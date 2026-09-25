@@ -56,6 +56,13 @@ struct MainSplitView: View {
                 ThreadInspector()
                     .inspectorColumnWidth(min: 100, ideal: 200, max: 280)
             }
+            .onChange(of: appState.conversationMenuRequest) { _, request in
+                guard let request else { return }
+                appState.conversationMenuRequest = nil
+                Task { @MainActor in
+                    ConversationMenuPresenter.present(request, appState: appState, preferences: preferences)
+                }
+            }
     }
 
     @ViewBuilder

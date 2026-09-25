@@ -40,6 +40,8 @@ struct ThreadView: View {
             }
         }
         .frame(minWidth: 0)
+        .accessibilityIdentifier("mail-focus-thread")
+        .background { MailFocusRegionMarker(region: .thread) }
         .task {
             await Task.yield()
             revealMessages = true
@@ -711,6 +713,7 @@ enum ReplyMode: Hashable {
 
 struct ThreadHeader: View {
     @Environment(AppState.self) private var appState
+    @Environment(AppPreferences.self) private var preferences
     let conversation: Conversation
     @Binding var replyMode: ReplyMode
     @State private var editing = false
@@ -795,13 +798,21 @@ struct ThreadHeader: View {
                 .menuIndicator(.hidden)
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Conversation actions")
+                .help(conversationActionsHelp)
                 .accessibilityLabel("Conversation actions")
+                .accessibilityIdentifier(ConversationMenuPresenter.actionsIdentifier)
+                .background { ConversationMenuAnchor(id: conversation.id, place: .header) }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             Divider()
         }
+    }
+
+    private var conversationActionsHelp: String {
+        let chord = preferences.hotkeys.display(for: .openConversationMenu)
+        if chord == "None" { return "Conversation actions" }
+        return "Conversation actions (\(chord))"
     }
 
     private func startEditing(_ title: String) {

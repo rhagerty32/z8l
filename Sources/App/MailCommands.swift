@@ -81,6 +81,11 @@ struct MailCommands: Commands {
             .mailHotkey(.markUnread, bindings: preferences.hotkeys)
             .disabled(appState.selectedConversation == nil)
 
+            Button("Conversation Actions") {
+                HotkeyRouter.perform(.openConversationMenu, appState: appState, preferences: preferences)
+            }
+            .disabled(appState.selectedConversation == nil)
+
             if !appState.gmailLabels.isEmpty {
                 Menu("Label") {
                     ForEach(appState.gmailLabels) { label in

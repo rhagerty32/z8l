@@ -113,6 +113,8 @@ struct ConversationListView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { HideSplitTitlebarSeparator() }
+        .accessibilityIdentifier("mail-focus-list")
+        .background { MailFocusRegionMarker(region: .conversationList) }
         .onChange(of: appState.searchText) {
             appState.searchQueryDidChange()
         }
@@ -448,6 +450,7 @@ struct PinnedThreadCell: View {
                 appState.beginRenaming(conversation.id)
             }
         }
+        .background { ConversationMenuAnchor(id: conversation.id, place: .list) }
         .contextMenu {
             ConversationActionsMenu(conversation: conversation)
         }
@@ -589,6 +592,7 @@ struct ConversationRow: View {
                 appState.beginRenaming(conversation.id)
             }
         }
+        .background { ConversationMenuAnchor(id: conversation.id, place: .list) }
         .contextMenu {
             ConversationActionsMenu(conversation: conversation)
         }
@@ -623,76 +627,6 @@ struct ConversationRow: View {
             return preferences.unreadAccent.backgroundFill
         }
         return Color.clear
-    }
-}
-
-struct ConversationActionsMenu: View {
-    @Environment(AppState.self) private var appState
-    @Environment(AppPreferences.self) private var preferences
-    let conversation: Conversation
-
-    var body: some View {
-        Button(conversation.isPinned ? "Unpin" : "Pin") {
-            appState.setConversationPinned(conversation.id, pinned: !conversation.isPinned)
-        }
-        if conversation.isFork {
-            Button("Merge back into original thread") {
-                appState.unforkConversation(conversation.id)
-            }
-        }
-        Button(preferences.isThreadMuted(conversation.id) ? "Unmute notifications" : "Mute notifications") {
-            preferences.setThreadMuted(conversation.id, muted: !preferences.isThreadMuted(conversation.id))
-        }
-        Divider()
-        Button("Mark as Unread") {
-            appState.markConversationUnread(conversation.id)
-        }
-        .disabled(conversation.unread)
-        .mailHotkey(.markUnread, bindings: preferences.hotkeys)
-        Button("Rename") {
-            appState.beginRenaming(conversation.id)
-        }
-        if !appState.gmailLabels.isEmpty {
-            Menu("Label") {
-                ForEach(appState.gmailLabels) { label in
-                    Button {
-                        appState.toggleUserLabel(label.id, on: conversation.id)
-                    } label: {
-                        HStack {
-                            LabelTagIcon(label: label)
-                            Text(label.name)
-                            if conversation.userLabelIDs.contains(label.id) {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if conversation.localTitle?.isEmpty == false {
-            Button("Reset to Subject") {
-                appState.renameConversation(conversation.id, title: nil)
-            }
-        }
-        Divider()
-        if conversation.mailbox == .inbox || conversation.mailbox == .sent {
-            Button("Archive") {
-                appState.archiveConversation(conversation.id)
-            }
-        }
-        if conversation.mailbox == .spam {
-            Button("Not Spam") {
-                appState.setSpam(conversation.id, spam: false)
-            }
-        } else if conversation.mailbox != .trash {
-            Button("Move to Spam") {
-                appState.setSpam(conversation.id, spam: true)
-            }
-        }
-        Divider()
-        Button(conversation.mailbox == .trash ? "Delete Forever" : "Delete", role: .destructive) {
-            appState.deleteConversation(conversation.id)
-        }
     }
 }
 

@@ -59,6 +59,8 @@ final class AppState {
     var searchFocusNonce = 0
     var commandID = 0
     var lastCommand: MailHotkeyCommand?
+    var conversationMenuRequest: ConversationMenuRequest?
+    private var conversationMenuToken = 0
     var restoredDraft: RestoredDraft?
     var pendingComposerDrop: PendingComposerDrop?
     var pendingQuote: String?
@@ -411,6 +413,15 @@ final class AppState {
     func issue(_ command: MailHotkeyCommand) {
         lastCommand = command
         commandID += 1
+    }
+
+    func requestConversationMenu(id: Conversation.ID, place: ConversationMenuPlace) {
+        conversationMenuToken += 1
+        conversationMenuRequest = ConversationMenuRequest(
+            token: conversationMenuToken,
+            conversationID: id,
+            place: place
+        )
     }
 
     func selectAdjacentConversation(offset: Int) {

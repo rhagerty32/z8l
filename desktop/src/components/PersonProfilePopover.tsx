@@ -224,7 +224,7 @@ export function PersonProfilePopover({
           {person.title ? <span>{person.title}</span> : null}
         </div>
       </div>
-      <section className="person-popover-well">
+      <section className="person-popover-section">
         <div className="person-popover-kicker">Details</div>
         <div className="person-popover-list" role="list">
           {rows.map((row) =>
@@ -285,7 +285,7 @@ export function PersonProfilePopover({
         ) : null}
       </section>
       {files.length > 0 ? (
-        <section className="person-popover-well">
+        <section className="person-popover-section">
           <div className="person-popover-kicker">Files</div>
           <div className="person-popover-list person-popover-file-list">
             {files.map(({ file, message }) => {

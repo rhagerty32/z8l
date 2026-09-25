@@ -13,7 +13,6 @@ import {
   resetBindings,
   setShortcutRecording,
   useShortcutBindings,
-  type ShortcutBinding,
   type ShortcutId,
 } from "../shortcuts";
 import { useAppPrefs } from "../appPrefs";

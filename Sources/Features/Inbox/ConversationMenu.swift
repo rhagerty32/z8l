@@ -347,6 +347,8 @@ enum ConversationMenuPresenter {
             }
         case .list:
             if let anchor = ConversationMenuAnchors.view(id: request.conversationID, place: .list) {
+                // Stay inside this row. A wider walk can hit another row’s More button.
+                if openSwiftUIMenu(near: anchor, maxHops: 4) { return }
                 pop(entries, from: anchor)
                 return
             }
@@ -361,8 +363,8 @@ enum ConversationMenuPresenter {
     }
 
     @discardableResult
-    static func openSwiftUIMenu(near anchor: NSView) -> Bool {
-        guard let button = findActionsButton(near: anchor), button.menu != nil else { return false }
+    static func openSwiftUIMenu(near anchor: NSView, maxHops: Int = 12) -> Bool {
+        guard let button = findActionsButton(near: anchor, maxHops: maxHops), button.menu != nil else { return false }
         button.performClick(nil)
         return true
     }
@@ -382,6 +384,9 @@ enum ConversationMenuPresenter {
     }
 
     private static func restoreFocus(to view: NSView) {
+        if let button = findActionsButton(near: view, maxHops: 4), button.window?.makeFirstResponder(button) == true {
+            return
+        }
         var current: NSView? = view
         var hops = 0
         while let candidate = current, hops < 12 {
@@ -393,10 +398,10 @@ enum ConversationMenuPresenter {
         }
     }
 
-    private static func findActionsButton(near anchor: NSView) -> NSButton? {
+    private static func findActionsButton(near anchor: NSView, maxHops: Int = 12) -> NSButton? {
         var current: NSView? = anchor
         var hops = 0
-        while let view = current, hops < 12 {
+        while let view = current, hops < maxHops {
             if let button = actionsButton(in: view, depth: 10) { return button }
             current = view.superview
             hops += 1

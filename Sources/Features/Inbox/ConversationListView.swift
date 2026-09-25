@@ -527,6 +527,9 @@ struct ConversationRow: View {
     @Environment(AppState.self) private var appState
     @Environment(AppPreferences.self) private var preferences
     let conversation: Conversation
+    @State private var rowHovering = false
+    @State private var overflowHovering = false
+    @FocusState private var overflowFocused: Bool
 
     var body: some View {
         @Bindable var appState = appState
@@ -535,6 +538,7 @@ struct ConversationRow: View {
         let weight: Font.Weight = unread && preferences.unreadBold ? .semibold : .regular
         let renaming = appState.renamingConversationID == conversation.id
         let selected = appState.selectedConversationID == conversation.id
+        let showOverflow = !renaming && (rowHovering || overflowHovering || overflowFocused || selected)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 if unread && preferences.unreadShowDot {
@@ -569,7 +573,17 @@ struct ConversationRow: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .fixedSize()
+                    .opacity(showOverflow ? 0 : 1)
                 replyStateIcon
+                    .opacity(showOverflow ? 0 : 1)
+            }
+            .overlay(alignment: .trailing) {
+                ConversationListOverflowButton(
+                    conversation: conversation,
+                    visible: showOverflow,
+                    focused: $overflowFocused,
+                    onHoverChange: { overflowHovering = $0 }
+                )
             }
             Text(appState.store.snippet(for: conversation))
                 .font(.subheadline.weight(weight))
@@ -587,12 +601,12 @@ struct ConversationRow: View {
                 appState.selectConversation(conversation.id)
             }
         }
+        .onHover { rowHovering = $0 }
         .overlay {
             DoubleClickCatcher(enabled: !renaming) {
                 appState.beginRenaming(conversation.id)
             }
         }
-        .background { ConversationMenuAnchor(id: conversation.id, place: .list) }
         .contextMenu {
             ConversationActionsMenu(conversation: conversation)
         }
@@ -627,6 +641,54 @@ struct ConversationRow: View {
             return preferences.unreadAccent.backgroundFill
         }
         return Color.clear
+    }
+}
+
+/// List-row overflow. Same ConversationActionsMenu as the thread-header More control.
+/// Visible on hover and on the selected row, matching desktop focus-within.
+private struct ConversationListOverflowButton: View {
+    @Environment(AppPreferences.self) private var preferences
+    let conversation: Conversation
+    var visible: Bool
+    var focused: FocusState<Bool>.Binding
+    var onHoverChange: (Bool) -> Void
+    @State private var pointerInside = false
+
+    var body: some View {
+        Menu {
+            ConversationActionsMenu(conversation: conversation)
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(pointerInside && visible ? 0.08 : 0))
+                }
+                .contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .focused(focused)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+        .onHover { inside in
+            pointerInside = inside
+            onHoverChange(inside)
+        }
+        .help(help)
+        .accessibilityLabel("Conversation actions")
+        .accessibilityIdentifier(ConversationMenuPresenter.actionsIdentifier)
+        .background { ConversationMenuAnchor(id: conversation.id, place: .list) }
+    }
+
+    private var help: String {
+        let chord = preferences.hotkeys.display(for: .openConversationMenu)
+        if chord == "None" { return "Conversation actions" }
+        return "Conversation actions (\(chord))"
     }
 }
 

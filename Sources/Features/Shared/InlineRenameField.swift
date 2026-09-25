@@ -201,8 +201,22 @@ final class DoubleClickMonitorView: NSView {
         guard isEnabled, event.clickCount == 2, event.window === window else { return }
         let local = convert(event.locationInWindow, from: nil)
         guard bounds.contains(local) else { return }
+        if hitsButton(event) { return }
         Task { @MainActor in
             action()
         }
+    }
+
+    private func hitsButton(_ event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        let point = content.convert(event.locationInWindow, from: nil)
+        var view = content.hitTest(point)
+        var hops = 0
+        while let current = view, hops < 8 {
+            if current is NSButton { return true }
+            view = current.superview
+            hops += 1
+        }
+        return false
     }
 }

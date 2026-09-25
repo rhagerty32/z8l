@@ -593,7 +593,7 @@ enum HotkeyRouter {
     }
 
     /// Period opens the same actions as ConversationActionsMenu.
-    /// A focused list uses that conversation; the thread, or a hidden list, uses the header More control.
+    /// A focused list uses that row’s overflow More control; the thread, or a hidden list, uses the header More control.
     @discardableResult
     static func openConversationMenu(
         appState: AppState,

@@ -373,6 +373,8 @@ struct PinnedThreadCell: View {
     @Environment(AppPreferences.self) private var preferences
     let conversation: Conversation
     @State private var hovering = false
+    @State private var overflowHovering = false
+    @FocusState private var overflowFocused: Bool
 
     var body: some View {
         @Bindable var appState = appState
@@ -381,6 +383,7 @@ struct PinnedThreadCell: View {
         let renaming = appState.renamingConversationID == conversation.id
         let selected = appState.selectedConversationID == conversation.id
         let unread = conversation.unread
+        let showOverflow = !renaming && (hovering || overflowHovering || overflowFocused || selected)
         VStack(spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
                 PinnedAvatarCluster(people: pinPeople, diameter: 56)
@@ -450,7 +453,16 @@ struct PinnedThreadCell: View {
                 appState.beginRenaming(conversation.id)
             }
         }
-        .background { ConversationMenuAnchor(id: conversation.id, place: .list) }
+        .overlay(alignment: .topTrailing) {
+            ConversationListOverflowButton(
+                conversation: conversation,
+                visible: showOverflow,
+                focused: $overflowFocused,
+                onHoverChange: { overflowHovering = $0 },
+                compact: true
+            )
+            .padding(3)
+        }
         .contextMenu {
             ConversationActionsMenu(conversation: conversation)
         }
@@ -538,7 +550,10 @@ struct ConversationRow: View {
         let weight: Font.Weight = unread && preferences.unreadBold ? .semibold : .regular
         let renaming = appState.renamingConversationID == conversation.id
         let selected = appState.selectedConversationID == conversation.id
-        let showOverflow = !renaming && (rowHovering || overflowHovering || overflowFocused || selected)
+        // More stays discoverable on the selected row. Time and the reply mark
+        // fade only while hover or keyboard focus on More actually reveals it.
+        let revealOverflow = !renaming && (rowHovering || overflowHovering || overflowFocused)
+        let showOverflow = revealOverflow || (selected && !renaming)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 if unread && preferences.unreadShowDot {
@@ -573,10 +588,13 @@ struct ConversationRow: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .fixedSize()
-                    .opacity(showOverflow ? 0 : 1)
+                    .opacity(revealOverflow ? 0 : 1)
+                    .accessibilityHidden(revealOverflow)
                 replyStateIcon
-                    .opacity(showOverflow ? 0 : 1)
+                    .opacity(revealOverflow ? 0 : 1)
+                    .accessibilityHidden(revealOverflow)
             }
+            .padding(.trailing, showOverflow && !revealOverflow ? 26 : 0)
             .overlay(alignment: .trailing) {
                 ConversationListOverflowButton(
                     conversation: conversation,
@@ -644,14 +662,15 @@ struct ConversationRow: View {
     }
 }
 
-/// List-row overflow. Same ConversationActionsMenu as the thread-header More control.
-/// Visible on hover and on the selected row, matching desktop focus-within.
+/// List and pin overflow. Same ConversationActionsMenu as the thread-header More control.
+/// Visible on hover and on the selected conversation. Borderless; the hover wash is only under the glyph.
 private struct ConversationListOverflowButton: View {
     @Environment(AppPreferences.self) private var preferences
     let conversation: Conversation
     var visible: Bool
     var focused: FocusState<Bool>.Binding
     var onHoverChange: (Bool) -> Void
+    var compact = false
     @State private var pointerInside = false
 
     var body: some View {
@@ -659,11 +678,11 @@ private struct ConversationListOverflowButton: View {
             ConversationActionsMenu(conversation: conversation)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.subheadline.weight(.semibold))
+                .font(compact ? .caption.weight(.bold) : .subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
+                .frame(width: compact ? 18 : 22, height: compact ? 18 : 22)
                 .background {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: compact ? 4 : 6, style: .continuous)
                         .fill(Color.primary.opacity(pointerInside && visible ? 0.08 : 0))
                 }
                 .contentShape(Rectangle())

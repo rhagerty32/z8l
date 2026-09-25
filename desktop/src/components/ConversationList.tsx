@@ -54,6 +54,13 @@ function isConversationMenuKey(event: ReactKeyboardEvent): boolean {
   return eventMatchesShortcut(event, "openConversationMenu");
 }
 
+function shownControl(el: HTMLElement | null): HTMLElement | undefined {
+  if (!el || el.offsetParent === null) return undefined;
+  const style = getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden") return undefined;
+  return el;
+}
+
 function rowActionButtons(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
   return Array.from(root.querySelectorAll<HTMLElement>("button")).filter((el) => {
@@ -123,6 +130,15 @@ function handleRowChromeKeys(
     return;
   }
 
+  if (target?.closest(".pin-more")) {
+    if (event.key === "Escape" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      event.stopPropagation();
+      row.focus({ preventScroll: true });
+    }
+    return;
+  }
+
   if (target?.closest(".conv-hover-actions")) {
     handleRowActionKeys(event, row, opts.snoozeOpen);
     return;
@@ -135,7 +151,9 @@ function handleRowChromeKeys(
   }
 
   if (event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey)) {
-    const first = rowActionButtons(row.querySelector(".conv-hover-actions"))[0];
+    const first =
+      rowActionButtons(row.querySelector(".conv-hover-actions"))[0] ??
+      shownControl(row.querySelector(".pin-more"));
     if (!first) return;
     event.preventDefault();
     first.focus({ preventScroll: true });
@@ -400,8 +418,6 @@ function PinCell({
   const source = drag.active && drag.conversationID === conversation.id;
   const slot = splitSlotFor(state.threadLayout, conversation.id);
   const splitOpen = Boolean(slot);
-  const [snoozeOpen, setSnoozeOpen] = useState(false);
-  const snoozeBtnRef = useRef<HTMLButtonElement>(null);
   const open = () => actions().selectConversation(conversation.id);
   return (
     <div
@@ -411,7 +427,7 @@ function PinCell({
         conversation.unread ? "is-unread" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
-        snoozeOpen || actionsOpen ? "is-actions-open" : "",
+        actionsOpen ? "is-actions-open" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -429,7 +445,7 @@ function PinCell({
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen, onOpen: open, onOpenMenu: onMenu })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, snoozeOpen: false, onOpen: open, onOpenMenu: onMenu })}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
       {slot ? (
@@ -447,32 +463,45 @@ function PinCell({
         )}
       </span>
       <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} size={9} />
-      <RowHoverActions
-        state={state}
-        conversation={conversation}
-        snoozeOpen={snoozeOpen}
-        menuOpen={actionsOpen}
-        snoozeBtnRef={snoozeBtnRef}
-        onToggleSnooze={() => setSnoozeOpen((open) => !open)}
-        onOpenMenu={onMenu}
-      />
-      {snoozeOpen && snoozeBtnRef.current ? (
-        <SnoozePopover
-          conversationID={conversation.id}
-          anchor={snoozeBtnRef.current.getBoundingClientRect()}
-          onPick={(until) => {
-            actions().snooze(conversation.id, until);
-            setSnoozeOpen(false);
-          }}
-          onWake={() => {
-            actions().unsnooze(conversation.id);
-            setSnoozeOpen(false);
-          }}
-          returnFocus={snoozeBtnRef.current}
-          onClose={() => setSnoozeOpen(false)}
-        />
-      ) : null}
+      <PinOverflowButton menuOpen={actionsOpen} onOpenMenu={onMenu} />
     </div>
+  );
+}
+
+function PinOverflowButton({
+  menuOpen,
+  onOpenMenu,
+}: {
+  menuOpen: boolean;
+  onOpenMenu: (x: number, y: number, returnTo: HTMLElement) => void;
+}) {
+  useShortcutBindings();
+  const menuBinding = getBinding("openConversationMenu");
+  const menuHint = formatShortcutLabel(menuBinding);
+  return (
+    <ShortcutHint label="Conversation actions" binding={menuBinding} placement="bottom">
+      <button
+        className={menuOpen ? "pin-more is-on" : "pin-more"}
+        type="button"
+        data-row-action="more"
+        title={menuHint ? `Conversation actions (${menuHint})` : "Conversation actions"}
+        aria-label="Conversation actions"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onPointerDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          const button = event.currentTarget;
+          const row = button.closest<HTMLElement>(".pin-cell");
+          if (!row) return;
+          const point = rowMenuPoint(row);
+          onOpenMenu(point.x, point.y, button);
+        }}
+      >
+        <Icon name="more" size={14} />
+      </button>
+    </ShortcutHint>
   );
 }
 

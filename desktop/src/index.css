@@ -4759,11 +4759,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .conv-row:hover .conv-hover-actions,
-.conv-row:focus-within .conv-hover-actions,
-.conv-row.is-actions-open .conv-hover-actions,
-.pin-cell:hover .conv-hover-actions,
-.pin-cell:focus-within .conv-hover-actions,
-.pin-cell.is-actions-open .conv-hover-actions {
+.conv-row:has(.conv-hover-actions :focus) .conv-hover-actions,
+.conv-row.is-actions-open .conv-hover-actions {
   display: flex;
 }
 
@@ -4773,29 +4770,65 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   transform: translateY(-50%);
 }
 
-.pin-cell .conv-hover-actions {
+.pin-cell > .shortcut-hint-anchor:has(.pin-more) {
   position: absolute;
-  top: auto;
-  right: 5px;
-  left: 5px;
-  bottom: 5px;
-  justify-content: center;
+  top: 3px;
+  right: 3px;
+  z-index: 2;
+  display: inline-flex;
+  pointer-events: none;
 }
 
-.pin-cell:hover .pin-title,
-.pin-cell:focus-within .pin-title,
-.pin-cell.is-actions-open .pin-title,
-.pin-cell:hover .label-marks,
-.pin-cell:focus-within .label-marks,
-.pin-cell.is-actions-open .label-marks {
+.pin-cell:has(.pin-dot:not(.is-off)) > .shortcut-hint-anchor:has(.pin-more) {
+  right: 16px;
+}
+
+.pin-more {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
   visibility: hidden;
+  pointer-events: none;
+}
+
+.pin-cell:hover > .shortcut-hint-anchor:has(.pin-more),
+.pin-cell.is-selected > .shortcut-hint-anchor:has(.pin-more),
+.pin-cell:focus-within > .shortcut-hint-anchor:has(.pin-more),
+.pin-cell.is-actions-open > .shortcut-hint-anchor:has(.pin-more) {
+  pointer-events: auto;
+}
+
+.pin-cell:hover .pin-more,
+.pin-cell.is-selected .pin-more,
+.pin-cell:focus-within .pin-more,
+.pin-cell.is-actions-open .pin-more,
+.pin-more:focus,
+.pin-more:focus-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  color: var(--text-2);
+}
+
+.pin-more:hover,
+.pin-more:focus-visible,
+.pin-more.is-on {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
 }
 
 .conv-row.is-unread .conv-hover-actions,
 .conv-row.is-selected .conv-hover-actions,
 .conv-row.is-selected:hover .conv-hover-actions,
-.conv-row.is-selected.is-actions-open .conv-hover-actions,
-.pin-cell.is-selected .conv-hover-actions {
+.conv-row.is-selected.is-actions-open .conv-hover-actions {
   background:
     linear-gradient(
       180deg,
@@ -4805,9 +4838,38 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .conv-row:hover .conv-top-meta,
-.conv-row:focus-within .conv-top-meta,
+.conv-row:has(.conv-hover-actions :focus) .conv-top-meta,
 .conv-row.is-actions-open .conv-top-meta {
   visibility: hidden;
+}
+
+/* Selected or keyboard-focused row: a borderless ellipsis beside the time.
+   Hover, More focus, and an open menu still replace the trailing metadata. */
+.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions,
+.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions {
+  display: flex;
+  position: static;
+  transform: none;
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  gap: 0;
+  pointer-events: none;
+}
+
+.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions > :not(:has([data-row-action="more"])),
+.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-actions > :not(:has([data-row-action="more"])) {
+  display: none;
+}
+
+.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-btn,
+.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-hover-actions :focus)) .conv-hover-btn {
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
 }
 
 .conv-hover-btn,

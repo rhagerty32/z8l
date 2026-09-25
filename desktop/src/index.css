@@ -4269,25 +4269,23 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text);
 }
 
+/* Same borderless treatment as thread header tools — wash only under the glyph. */
 .icon-btn.list-header-btn {
   width: 28px;
   height: 28px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--text-2);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-3);
 }
 
-.icon-btn.list-header-btn:hover:not(:focus-visible) {
-  background: var(--hover);
+.icon-btn.list-header-btn:hover,
+.icon-btn.list-header-btn.is-on {
+  border: 0;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .icon-btn,
@@ -4344,10 +4342,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .icon-btn.list-header-btn:focus-visible {
   outline: none;
-  background-color: color-mix(in srgb, var(--unread-accent, #d57878) 18%, var(--bg-elev));
-  box-shadow: none;
+  border: 0;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
 }
 
 .settings-shortcuts .shortcut-row:focus,

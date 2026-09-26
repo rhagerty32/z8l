@@ -542,7 +542,6 @@ function AttachmentPreview({
   } else if (status === "loading") {
     body = (
       <EmptyState
-        well
         compact
         icon="paperclip"
         tone="loading"
@@ -553,7 +552,6 @@ function AttachmentPreview({
   } else if (!previewSrc) {
     body = (
       <EmptyState
-        well
         compact
         icon="paperclip"
         tone={missingTone}
@@ -568,7 +566,6 @@ function AttachmentPreview({
   } else {
     body = (
       <EmptyState
-        well
         compact
         icon="paperclip"
         kicker={attachmentTypeLabel(attachment)}
@@ -611,9 +608,7 @@ function AttachmentPreview({
             <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
-        <div className="attach-preview-well">
-          <div className="attach-preview-body">{body}</div>
-        </div>
+        <div className="attach-preview-body">{body}</div>
         <footer className="attach-preview-footer">
           <div className="attach-preview-actions">
             <button

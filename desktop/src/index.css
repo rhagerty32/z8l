@@ -13392,6 +13392,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 12px 12px 10px;
 }
 
+/* Empty copy in the preview modal sits on the card. No second clay well. */
+.attach-preview-card > .attach-preview-body .empty-state,
+.attach-preview-card > .attach-preview-body .empty-state.is-well {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
 .attach-preview-img {
   display: block;
   max-width: 100%;
@@ -13485,11 +13494,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: min(880px, calc(100vh - 56px));
 }
 
-.html-preview-card .attach-preview-well {
-  flex: 1;
-  min-height: 0;
-}
-
 .html-preview-card .attach-preview-footer {
   margin-top: 0;
 }
@@ -13510,6 +13514,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   mask-image: none;
 }
 
+.html-preview-card > .html-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
 .html-preview-body .raw-html-frame {
   flex: 1;
   width: 100%;
@@ -13518,6 +13531,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   border-radius: 6px;
   background: #fff;
+}
+
+.html-preview-card > .html-preview-body .raw-html-frame {
+  border-radius: 0;
 }
 
 .raw-preview-card {

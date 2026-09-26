@@ -232,10 +232,8 @@ export function HtmlPreviewModal({
             <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
-        <div className="attach-preview-well">
-          <div className="attach-preview-body html-preview-body">
-            <RawHtmlViewer html={html} />
-          </div>
+        <div className="attach-preview-body html-preview-body">
+          <RawHtmlViewer html={html} />
         </div>
         <footer className="attach-preview-footer">
           <p className="attach-preview-hints">

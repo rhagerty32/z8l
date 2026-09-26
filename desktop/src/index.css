@@ -10378,7 +10378,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   margin: 10px 12px 12px;
   border: 0;
   background: transparent;
@@ -10393,7 +10393,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .compose-new .compose-fields {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   flex: none;
   position: relative;
   z-index: 3;
@@ -10407,25 +10407,20 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   grid-template-columns: 56px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 4px 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  min-height: 36px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: none;
+  box-shadow: none;
   font-size: var(--type-body);
 }
 
 .compose-new .compose-subject:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 72%, #fff);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
 }
 
 .compose-fields > label > span,
@@ -10452,25 +10447,79 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .compose-new .recipient-header,
 .compose-new .recipient-summary {
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.compose-new .recipient-header {
+  gap: 0;
+}
+
+.compose-new .recipient-row,
+.compose-new .recipient-header > .recipient-lane {
+  min-height: 36px;
+  padding: 2px 12px 2px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.compose-new .recipient-row {
+  align-items: center;
+}
+
+.compose-new .recipient-lane {
+  align-items: center;
 }
 
 .compose-new .recipient-label {
   width: 56px;
+  padding-top: 0;
 }
 
 .compose-new .recipient-summary {
   align-items: center;
-  min-height: 28px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.compose-new .recipient-summary:focus,
+.compose-new .recipient-summary:focus-visible,
+.compose-new .recipient-summary.context-menu-return:focus,
+.compose-new .recipient-summary.context-menu-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+}
+
+.compose-new .recipient-row:focus-within,
+.compose-new .recipient-header > .recipient-lane:focus-within {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+}
+
+.compose-new .recipient-row .recipient-lane:focus-within {
+  background: none;
+  box-shadow: none;
+}
+
+.compose-new .recipient-lane:focus-within .recipient-field {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.compose-new .recipient-lane.is-drop {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 14%, transparent);
+}
+
+.compose-new .recipient-lane.is-drop .recipient-field {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .compose-new .compose-body {

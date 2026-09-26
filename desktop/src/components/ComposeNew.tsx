@@ -90,26 +90,26 @@ export function ComposeNew({ state }: { state: AppState }) {
         </button>
       </header>
       <div className="compose-sheet">
-        <div className="compose-fields">
-          <RecipientHeader
-            to={to}
-            cc={cc}
-            bcc={bcc}
-            people={people}
-            expanded={expanded}
-            onExpandedChange={setExpanded}
-            onChange={patchAddressing}
-          />
-          <label className="compose-subject">
-            <span>Subject</span>
-            <input
-              value={state.compose.subject}
-              onChange={(e) => actions().patchCompose({ subject: e.target.value })}
-              placeholder="Optional — leave blank for a DM-style thread"
-            />
-          </label>
-        </div>
         <div className="compose-body">
+          <div className="compose-fields">
+            <RecipientHeader
+              to={to}
+              cc={cc}
+              bcc={bcc}
+              people={people}
+              expanded={expanded}
+              onExpandedChange={setExpanded}
+              onChange={patchAddressing}
+            />
+            <label className="compose-subject">
+              <span>Subject</span>
+              <input
+                value={state.compose.subject}
+                onChange={(e) => actions().patchCompose({ subject: e.target.value })}
+                placeholder="Optional — leave blank for a DM-style thread"
+              />
+            </label>
+          </div>
           <Composer
             placeholder="Write the first message…"
             value={state.compose.body}

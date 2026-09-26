@@ -8583,6 +8583,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
+/* Close sits on the HubSpot popover. No second clay well. */
 .composer-hubspot-actions .ghost-chip {
   display: inline-flex;
   align-items: center;
@@ -8593,15 +8594,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 0 9px;
   justify-content: center;
   gap: 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: var(--type-caption);
   font-weight: 560;
@@ -8616,6 +8612,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-hubspot-actions .ghost-chip:focus-visible {
   outline: none;
   color: var(--text);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
@@ -14386,18 +14383,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 5px;
 }
 
+/* Example prompts sit on the Grok popover. No second clay well. */
 .grok-bot-chip {
   height: 22px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: 11px;
   font-weight: 560;
@@ -14407,7 +14400,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .grok-bot-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .grok-bot-chip:focus,
@@ -14416,9 +14408,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  border: 0;
 }
 
 .grok-bot-chip:disabled {
@@ -14522,18 +14514,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 6px;
 }
 
+/* Cancel sits on the Grok popover. No second clay well. */
 .grok-bot-actions .ghost-chip {
   height: 28px;
   padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
 }
 
@@ -14560,7 +14548,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .grok-bot-actions .ghost-chip:focus,
 .grok-bot-actions .ghost-chip:focus-visible,
-.grok-bot-actions .ghost-chip.is-selected,
+.grok-bot-actions .ghost-chip.is-selected {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
+  border: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .grok-bot-actions .primary-chip:focus,
 .grok-bot-actions .primary-chip:focus-visible,
 .grok-bot-actions .primary-chip.is-selected {
@@ -14569,7 +14565,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
-  box-shadow: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .grok-bot-actions .primary-chip:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) .shortcut-keycap {
@@ -15091,18 +15087,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 6px;
 }
 
+/* Cancel sits on the Slack popover. No second clay well. */
 .slack-send-actions .ghost-chip {
   height: 28px;
   padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
 }
 
@@ -15138,6 +15130,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-actions .ghost-chip:focus,
 .slack-send-actions .ghost-chip:focus-visible {
   color: var(--text);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
 }
 
 .slack-send-actions .primary-chip:focus,

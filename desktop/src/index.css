@@ -13563,13 +13563,20 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: min(640px, calc(100vh - 56px));
 }
 
-.raw-preview-card .attach-preview-well {
+/* Rendered HTML sits on the raw modal card. No second rounded stage. */
+.raw-preview-card > .html-preview-body {
   flex: 1 1 auto;
   min-height: 0;
+  height: auto;
+  max-height: none;
+  margin-inline: -8px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
-.raw-preview-card:has(.html-preview-body) .attach-preview-well {
-  flex: 1;
+.raw-preview-card > .html-preview-body .raw-html-frame {
+  border-radius: 0;
 }
 
 .raw-preview-card .attach-preview-footer {

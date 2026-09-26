@@ -2337,23 +2337,21 @@ function RawMessageSheet({
             );
           })}
         </div>
-        <div className="attach-preview-well">
-          <div className={htmlFrame ? "attach-preview-body html-preview-body" : "attach-preview-body raw-preview-body"}>
-            {section === "headers" ? (
-              <dl className="raw-headers">
-                {headers.map(([label, value]) => (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : null}
-            {section === "plain" ? <pre>{plain}</pre> : null}
-            {section === "mime" ? <pre>{message.body}</pre> : null}
-            {section === "html" && html ? <RawHtmlViewer html={html} /> : null}
-            {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
-          </div>
+        <div className={htmlFrame ? "attach-preview-body html-preview-body" : "attach-preview-body raw-preview-body"}>
+          {section === "headers" ? (
+            <dl className="raw-headers">
+              {headers.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {section === "plain" ? <pre>{plain}</pre> : null}
+          {section === "mime" ? <pre>{message.body}</pre> : null}
+          {section === "html" && html ? <RawHtmlViewer html={html} /> : null}
+          {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
         </div>
         <footer className="attach-preview-footer">
           <p className="attach-preview-hints">

@@ -7823,7 +7823,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-card:has(.slash-menu),
 .composer-card:has(.slash-menu) .composer-toolbar-frame,
 .composer-card:has(.composer-prompt),
-.composer-card:has(.composer-prompt) .composer-toolbar-frame {
+.composer-card:has(.composer-prompt) .composer-toolbar-frame,
+.composer-card:has(.recipient-typeahead) {
   overflow: visible;
 }
 
@@ -10595,26 +10596,107 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 10px 0 12px;
 }
 
+/* Reply To / Cc / Bcc sit on the composer card. No second clay well. */
 .composer-addressing {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 10px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .composer-addressing .recipient-header,
 .composer-addressing .recipient-summary {
   flex: 1;
   min-width: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.composer-addressing .recipient-header {
+  gap: 0;
+}
+
+.composer-addressing .recipient-summary {
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+}
+
+.composer-addressing .recipient-row,
+.composer-addressing .recipient-header > .recipient-lane {
+  align-items: center;
+  min-height: 36px;
+  padding: 2px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.composer-addressing:has(.reply-mode) .recipient-summary,
+.composer-addressing:has(.reply-mode) .recipient-row,
+.composer-addressing:has(.reply-mode) .recipient-header > .recipient-lane {
+  padding-right: 108px;
+}
+
+.composer-addressing .recipient-lane {
+  align-items: center;
+}
+
+.composer-addressing .recipient-label {
+  width: 48px;
+  padding-top: 0;
+}
+
+.composer-addressing .reply-mode {
+  position: absolute;
+  top: 5px;
+  right: 10px;
+  margin-left: 0;
+  z-index: 2;
+}
+
+.composer-addressing .recipient-summary:hover {
+  background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+
+.composer-addressing .recipient-summary:focus,
+.composer-addressing .recipient-summary:focus-visible,
+.composer-addressing .recipient-summary.context-menu-return:focus,
+.composer-addressing .recipient-summary.context-menu-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+}
+
+.composer-addressing .recipient-row:focus-within,
+.composer-addressing .recipient-header > .recipient-lane:focus-within {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+}
+
+.composer-addressing .recipient-row .recipient-lane:focus-within {
+  background: none;
+  box-shadow: none;
+}
+
+.composer-addressing .recipient-lane:focus-within .recipient-field,
+.composer-addressing .recipient-lane.is-drop .recipient-field {
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.composer-addressing .recipient-lane.is-drop {
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 14%, transparent);
 }
 
 .recipient-summary {

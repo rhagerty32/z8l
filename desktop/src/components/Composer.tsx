@@ -1050,22 +1050,6 @@ export function Composer({
           e.target.value = "";
         }}
       />
-      {addressing && onAddressingChange ? (
-        <div className="composer-addressing">
-          <RecipientHeader
-            to={addressing.to}
-            cc={addressing.cc}
-            bcc={addressing.bcc}
-            people={people}
-            expanded={addressingExpanded}
-            onExpandedChange={setAddressingExpanded}
-            onChange={onAddressingChange}
-          />
-          {onReplyModeChange ? (
-            <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} />
-          ) : null}
-        </div>
-      ) : null}
       {pendingLabels.length > 0 || pendingAttachments.length > 0 ? (
         <div className="composer-pending">
           {pendingLabels.length > 0 ? (
@@ -1105,6 +1089,22 @@ export function Composer({
         </div>
       ) : null}
       <div className="composer-card">
+        {addressing && onAddressingChange ? (
+          <div className="composer-addressing">
+            <RecipientHeader
+              to={addressing.to}
+              cc={addressing.cc}
+              bcc={addressing.bcc}
+              people={people}
+              expanded={addressingExpanded}
+              onExpandedChange={setAddressingExpanded}
+              onChange={onAddressingChange}
+            />
+            {onReplyModeChange ? (
+              <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} />
+            ) : null}
+          </div>
+        ) : null}
         {hasFormatButtons ? (
           <div className="composer-toolbar-frame">
             <div

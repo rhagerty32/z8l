@@ -3621,18 +3621,22 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text);
 }
 
+/* Status copy sits on the Accounts surface — hairline and a quiet tint, no inner well. */
 .settings-accounts .status-callout {
   max-width: none;
-  padding: 7px 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  margin: 0;
+  padding: 8px 1px;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  box-shadow: none;
   color: var(--text-2);
 }
 
 .settings-accounts .status-callout.is-danger {
-  border-color: color-mix(in srgb, var(--danger) 32%, var(--border));
-  background: color-mix(in srgb, var(--danger) 12%, var(--bg-elev));
+  border-top-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
   color: color-mix(in srgb, var(--danger) 55%, var(--text));
 }
 
@@ -3649,12 +3653,15 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--danger);
 }
 
+/* Status copy sits on the settings surface — hairline and a quiet tint, no inner well. */
 .status-callout {
   margin: 0;
-  padding: 9px 11px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
+  padding: 8px 1px;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  box-shadow: none;
   font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text-2);
@@ -3662,14 +3669,14 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .status-callout.is-danger,
 .settings-error.status-callout {
-  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
-  background: color-mix(in srgb, var(--danger) 8%, var(--bg-elev));
+  border-top-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
   color: color-mix(in srgb, var(--danger) 72%, var(--text));
 }
 
 .status-callout.is-success {
-  border-color: color-mix(in srgb, #2eb67d 28%, var(--border));
-  background: color-mix(in srgb, #2eb67d 10%, var(--bg-elev));
+  border-top-color: color-mix(in srgb, #2eb67d 32%, var(--border));
+  background: color-mix(in srgb, #2eb67d 8%, transparent);
   color: color-mix(in srgb, #2eb67d 70%, var(--text));
 }
 

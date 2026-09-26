@@ -15274,15 +15274,18 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text-3);
 }
 
+/* Facts sit on the plugin section. Hairline only — no second clay well. */
 .plugin-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 8px 14px;
   margin: 0;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  padding: 8px 1px 2px;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .plugin-facts div {
@@ -15311,16 +15314,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 6px;
 }
 
+/* Teammates sit on the plugin section. Hairline rows, no second clay well. */
 .plugin-people-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .plugin-people-row {
@@ -15352,6 +15358,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .plugin-people-row:focus-within,
 .plugin-people-row.is-selected {
   outline: none;
+  border-radius: 6px;
+  border-bottom-color: transparent;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
   z-index: 1;
@@ -15415,12 +15423,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   min-width: 0;
 }
 
+/* Notes sit on the plugin section. Hairline and a quiet tint, no inner well. */
 .plugin-note {
   margin: 0;
-  padding: 7px 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  padding: 8px 1px;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  box-shadow: none;
   font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text-2);
@@ -15431,15 +15442,18 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-size: 11px;
 }
 
+/* Signed-in row sits on the plugin section. No second clay well. */
 .plugin-identity {
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 36px;
-  padding: 6px 8px 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  padding: 8px 1px;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: transparent;
+  box-shadow: none;
 }
 
 .plugin-identity .primary-chip,

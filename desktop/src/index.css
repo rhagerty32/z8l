@@ -7598,26 +7598,35 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   min-width: 0;
 }
 
+/* Message chips sit on the bubble. Same borderless calm as header tools — charcoal wash only on hover or focus. */
 .attach-card {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 5px 8px 5px 5px;
-  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border: 0;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  background: transparent;
+  box-shadow: none;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
   max-width: min(232px, 100%);
   min-width: 0;
-  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  transition: background var(--motion-fast) ease, box-shadow var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
-.attach-card:hover {
-  background: color-mix(in srgb, var(--bg-elev) 82%, var(--bg));
-  border-color: color-mix(in srgb, var(--accent) 18%, var(--border));
+.attach-card:hover:not(.is-rail):not(:focus-visible) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.attach-card:focus-visible:not(.is-rail),
+.attach-card.is-selected:not(.is-rail) {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: var(--focus-ring);
+  color: var(--text);
 }
 
 .attach-card.is-rail {
@@ -7641,13 +7650,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 3px 6px 3px 3px;
   gap: 7px;
   border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: transparent;
+  box-shadow: none;
+}
+
+.attach-card.is-mini:hover,
+.attach-card.is-mini:focus-within {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .attach-card-thumb {
@@ -7726,6 +7735,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .attach-card-remove:hover {
   color: var(--text);
+}
+
+.attach-card-remove:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  color: var(--text);
+  box-shadow: var(--focus-ring);
 }
 
 .quote-block {

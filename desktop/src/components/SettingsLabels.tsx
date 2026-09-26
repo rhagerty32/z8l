@@ -686,11 +686,9 @@ function LabelDeleteDialog({
             <strong id="label-delete-title">Delete “{label.name}”?</strong>
           </div>
         </header>
-        <div className="attach-preview-well">
-          <p className="label-delete-copy">
-            The label is removed from every conversation that has it. The mail itself stays.
-          </p>
-        </div>
+        <p className="label-delete-copy">
+          The label is removed from every conversation that has it. The mail itself stays.
+        </p>
         <footer className="attach-preview-footer">
           <div className="attach-preview-actions">
             <button

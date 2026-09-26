@@ -8294,6 +8294,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 5px;
 }
 
+/* Tracking and attached records sit on the HubSpot popover. No second clay well. */
 .composer-hubspot-chip {
   display: inline-flex;
   align-items: center;
@@ -8301,15 +8302,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   max-width: 100%;
   min-height: 22px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: 11px;
   font-weight: 560;
@@ -8319,7 +8315,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-hubspot-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-on):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .composer-hubspot-chip:focus,
@@ -8329,9 +8324,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  border: 0;
+}
+
+.composer-hubspot-chip:focus,
+.composer-hubspot-chip:focus-visible,
+.composer-hubspot-chip.is-selected {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .composer-hubspot-chip-note {
@@ -14776,21 +14776,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 5px;
 }
 
+/* Send options sit on the Slack popover. No second clay well. */
 .slack-send-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 22px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: 11px;
   font-weight: 560;
@@ -14800,7 +14796,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-on):not(.is-selected) {
   background: var(--hover);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .slack-send-chip:focus,
@@ -14810,9 +14805,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+  border: 0;
+}
+
+.slack-send-chip:focus,
+.slack-send-chip:focus-visible,
+.slack-send-chip.is-selected {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .slack-send-chip:disabled {
@@ -15243,21 +15243,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   object-fit: cover;
 }
 
+/* Status sits on the plugin section. No second clay pill. */
 .plugin-status-chip {
   flex: none;
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   font-size: 10px;
   font-weight: 640;
   letter-spacing: 0.04em;
@@ -15268,12 +15264,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .plugin-status-chip.is-connected {
   color: color-mix(in srgb, #34c759 70%, var(--text));
-  border-color: color-mix(in srgb, #34c759 36%, var(--border));
 }
 
 .plugin-status-chip.is-partial {
   color: color-mix(in srgb, #e8b84a 68%, var(--text));
-  border-color: color-mix(in srgb, #e8b84a 36%, var(--border));
 }
 
 .plugin-status-chip.is-off {

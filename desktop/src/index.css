@@ -2841,24 +2841,70 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text);
 }
 
-.settings-theme .pref-segment,
 .settings-theme .theme-tabs {
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
   background: color-mix(in srgb, var(--bg) 22%, var(--bg-elev));
 }
 
-.settings-theme .pref-segment button.is-active,
 .settings-theme .theme-tab.is-active {
   background: color-mix(in srgb, var(--text) 12%, var(--bg-elev));
   color: var(--text);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--unread-accent, #d57878) 42%, transparent);
 }
 
-.settings-theme .pref-segment button.is-active:focus-visible,
 .settings-theme .theme-tab.is-active:focus-visible {
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--unread-accent, #d57878) 42%, transparent),
     0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+/* Density, preview, signature mode, and Align sit on the section. No second tray. */
+.settings-theme .pref-segment,
+.settings-signature .pref-segment {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-theme .pref-segment button,
+.settings-signature .pref-segment button {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-theme .pref-segment button + button,
+.settings-signature .pref-segment button + button {
+  position: relative;
+}
+
+.settings-theme .pref-segment button + button::before,
+.settings-signature .pref-segment button + button::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: color-mix(in srgb, var(--border) 80%, transparent);
+  pointer-events: none;
+}
+
+.settings-theme .pref-segment button.is-active,
+.settings-signature .pref-segment button.is-active {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.settings-theme .pref-segment button.is-active:focus-visible,
+.settings-signature .pref-segment button.is-active:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .settings-theme .pref-toggle-row .pref-switch:focus-visible {
@@ -12798,6 +12844,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .pref-switch:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-signature .pref-segment button:focus-visible {
+  border-radius: 6px;
+  z-index: 1;
 }
 
 .settings-signature .sig-row-main:focus-visible {

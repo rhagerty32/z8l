@@ -7456,13 +7456,49 @@ a.person-popover-row:hover span {
   gap: 8px;
 }
 
+/* Tone sits on the plugin section. No second clay tray. */
 .plugin-field[data-plugin-field="jev-tone"] .pref-segment {
   width: fit-content;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.plugin-field[data-plugin-field="jev-tone"] .pref-segment button {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.plugin-field[data-plugin-field="jev-tone"] .pref-segment button + button {
+  position: relative;
+}
+
+.plugin-field[data-plugin-field="jev-tone"] .pref-segment button + button::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.plugin-field[data-plugin-field="jev-tone"] .pref-segment button.is-active {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: none;
 }
 
 .plugin-field[data-plugin-field="jev-tone"] .pref-segment button:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
   z-index: 1;
 }
 

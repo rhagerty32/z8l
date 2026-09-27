@@ -6,6 +6,7 @@ import { SettingsLabels } from "./SettingsLabels";
 import { SettingsShortcuts } from "./SettingsShortcuts";
 import { SettingsSlash } from "./SettingsSlash";
 import { SettingsSignature } from "./SettingsSignature";
+import { SettingsReview } from "./SettingsReview";
 import { SettingsTheme } from "./SettingsTheme";
 
 export function Settings({ state }: { state: AppState }) {
@@ -19,6 +20,9 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "slash" ? <SettingsSlash /> : null}
       {state.settingsSection === "signature" ? <SettingsSignature state={state} /> : null}
       {state.settingsSection === "integrations" ? <SettingsIntegrations /> : null}
+      {state.settingsSection === "review" ? (
+        <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
+      ) : null}
     </section>
   );
 }

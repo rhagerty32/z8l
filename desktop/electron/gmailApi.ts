@@ -332,6 +332,13 @@ export class GmailAPIClient {
     return this.post<GmailDraft>("users/me/drafts", { message });
   }
 
+  updateDraft(draftId: string, rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
+    const message: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
+    const thread = threadId?.trim();
+    if (thread) message.threadId = thread;
+    return this.put<GmailDraft>(`users/me/drafts/${encodeURIComponent(draftId)}`, { id: draftId, message });
+  }
+
   deleteDraft(draftId: string): Promise<void> {
     const id = draftId.trim();
     if (!id) return Promise.resolve();
@@ -361,6 +368,22 @@ export class GmailAPIClient {
       },
     });
     await this.send(request);
+  }
+
+  private async put<T = void>(path: string, body: unknown): Promise<T> {
+    const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
+    const request = new Request(url, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${this.accessToken}`,
+        "Content-Type": "application/json",
+        "User-Agent": UA,
+      },
+      body: JSON.stringify(body),
+    });
+    const text = await this.send(request);
+    if (!text) return undefined as T;
+    return JSON.parse(text) as T;
   }
 
   private async post<T = void>(path: string, body: unknown): Promise<T> {

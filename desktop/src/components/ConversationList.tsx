@@ -23,6 +23,7 @@ import { ConversationLabelMarks } from "./LabelTag";
 import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, type EmptyTone } from "./EmptyState";
+import { ReviewBadge } from "./ReviewSurfaces";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
 import { splitSlotFor } from "../threadLayout";
 
@@ -537,6 +538,7 @@ function ConversationRow({
                     : undefined
               }
             >
+              {last ? <ReviewBadge messageId={last.id} /> : null}
               {last?.scheduledAt ? (
                 <>
                   <Icon name="snooze" size={11} />

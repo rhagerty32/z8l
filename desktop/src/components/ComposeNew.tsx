@@ -117,6 +117,11 @@ export function ComposeNew({ state }: { state: AppState }) {
             onSend={() => {
               if (canSend) actions().sendNew();
             }}
+            reviewKey="compose"
+            accountId={state.account?.email}
+            onSendReviewed={() => {
+              if (canSend) actions().sendReviewedNew();
+            }}
             scheduleHelp={scheduleHelpFor(state)}
             onScheduleLater={(sendAt) => {
               if (canSend) actions().scheduleNew(sendAt);

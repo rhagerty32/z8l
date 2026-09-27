@@ -16320,3 +16320,236 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: none;
   box-shadow: none;
 }
+
+.composer-review-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.composer-review-toggle,
+.composer-send,
+.review-quiet-accept,
+.review-banner-actions button,
+.review-confirm button,
+.review-group button,
+.review-chip,
+.review-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.composer-review-toggle.is-on,
+.composer-send,
+.review-quiet-accept {
+  color: var(--text);
+}
+
+.composer-send {
+  padding: 0 8px;
+  height: 26px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.review-bar,
+.review-banner,
+.review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.review-bar {
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.review-banner,
+.review-detail {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.mail-main:has(> .review-banner) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.mail-main > .review-banner {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.mail-main:has(> .review-banner) > :not(.review-banner) {
+  grid-row: 2;
+}
+
+.review-banner.is-warn,
+.review-detail.is-warn,
+.review-line.is-warn {
+  color: color-mix(in srgb, var(--danger, #b45309) 70%, var(--text));
+}
+
+.review-bar-row,
+.review-banner-actions,
+.review-days,
+.review-group-head,
+.review-status-list li,
+.review-concerns li,
+.review-member-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.review-field-grow {
+  flex: 1;
+  position: relative;
+}
+
+.review-field select,
+.review-field input,
+.review-group input,
+.settings-review select {
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  padding: 4px 0;
+}
+
+.review-line,
+.review-banner p,
+.review-detail p {
+  margin: 0;
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+
+.review-suggest {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: var(--bg-elev, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.review-suggest button {
+  text-align: left;
+  padding: 6px 8px;
+}
+
+.review-suggest button.is-active,
+.review-day.is-on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.review-badge {
+  margin-right: 6px;
+  font-size: 10px;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
+}
+
+.review-status-list,
+.review-concerns,
+.review-member-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.review-status-list li,
+.review-member-list li {
+  justify-content: space-between;
+  padding: 4px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.review-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.review-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-confirm-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.review-confirm-page main {
+  width: min(420px, calc(100% - 32px));
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev, var(--bg));
+}
+
+.review-confirm-page .kicker {
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.review-confirm-page h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.review-confirm-page button {
+  margin-top: 16px;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: var(--text);
+  color: var(--bg);
+  font: inherit;
+}
+
+.review-confirm-page .note {
+  margin-top: 12px;
+  color: var(--text-3);
+  font-size: 12px;
+}

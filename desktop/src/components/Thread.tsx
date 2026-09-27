@@ -83,6 +83,7 @@ import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ShortcutHint } from "./ShortcutHint";
 import { SnoozePopover } from "./SnoozePopover";
 import { GrokBotHeaderButton } from "./GrokBotSend";
+import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackSend";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
@@ -634,6 +635,7 @@ export function Thread({
       </header>
       <div ref={scroller} className="thread-scroll">
         <div className="thread-scroll-inner">
+          <ReviewDetail state={state} conversationId={conversation.id} />
           {threadView === "files" ? (
             <ThreadAttachmentRail
               files={threadFiles}
@@ -683,6 +685,9 @@ export function Thread({
         value={draft}
         onChange={(value) => actions().setThreadDraft(conversation.id, value)}
         onSend={() => actions().sendReply(conversation.id)}
+        reviewKey={conversation.id}
+        accountId={state.account?.email}
+        onSendReviewed={() => actions().sendReviewedReply(conversation.id)}
         scheduleHelp={scheduleHelpFor(state)}
         onScheduleLater={(sendAt) => actions().scheduleReply(conversation.id, sendAt)}
         hubspotDraftId={conversation.id}

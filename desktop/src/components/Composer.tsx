@@ -73,6 +73,7 @@ import {
 import {
   eventMatchesShortcut,
   formatShortcutLabel,
+  isRecordingShortcut,
   useShortcutBindings,
   type ShortcutBinding,
 } from "../shortcuts";
@@ -80,6 +81,13 @@ import { ShortcutKeys } from "./ShortcutHint";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
+import { ReviewBar } from "./ReviewBar";
+import {
+  composerReview,
+  setComposerReview,
+  toggleComposerReview,
+  useReviewWindow,
+} from "../reviewWindow";
 import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
 import { ComposerSizeMenu, focusRing, focusSibling, primeRovingTab } from "./ComposerSizeMenu";
 import { shouldWarnForgottenAttachment } from "../emailExtract";
@@ -411,6 +419,9 @@ export function Composer({
   replyMode,
   onReplyModeChange,
   hubspotDraftId = "compose",
+  reviewKey,
+  accountId,
+  onSendReviewed,
 }: {
   placeholder: string;
   value: string;
@@ -443,6 +454,9 @@ export function Composer({
   replyMode?: ReplyMode;
   onReplyModeChange?: (mode: ReplyMode) => void;
   hubspotDraftId?: string;
+  reviewKey?: string;
+  accountId?: string;
+  onSendReviewed?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
@@ -1004,6 +1018,40 @@ export function Composer({
     attachOverride.current = false;
   };
 
+  const reviewData = useReviewWindow();
+  const reviewOn = Boolean(
+    reviewKey && accountId && (reviewData.composer[reviewKey]?.enabled || composerReview(reviewKey, accountId).enabled),
+  );
+
+  useEffect(() => {
+    if (!reviewKey || !accountId || !onSendReviewed) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (isRecordingShortcut()) return;
+      if (document.querySelector(".settings-modal, .command-palette")) return;
+      if (eventMatchesShortcut(event, "toggleReview")) {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleComposerReview(reviewKey, accountId);
+        return;
+      }
+      if (eventMatchesShortcut(event, "sendWithReview")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!composerReview(reviewKey, accountId).enabled) {
+          setComposerReview(reviewKey, accountId, { enabled: true });
+        }
+        onSendReviewed();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [reviewKey, accountId, onSendReviewed]);
+
+  const deliver = () => {
+    if (reviewOn) onSendReviewed?.();
+    else onSend();
+  };
+
   const trySend = () => {
     if (isEmptyHtml(value)) return;
     if (
@@ -1019,13 +1067,13 @@ export function Composer({
       return;
     }
     setAttachWarn(false);
-    onSend();
+    deliver();
   };
 
   const sendAnyway = () => {
     attachOverride.current = true;
     setAttachWarn(false);
-    if (!isEmptyHtml(value)) onSend();
+    if (!isEmptyHtml(value)) deliver();
   };
 
   const suggestionReady = Boolean(suggestionHtml && isEmptyHtml(value));
@@ -1228,8 +1276,37 @@ export function Composer({
                   </div>
                 </>
               </div>
+              {reviewKey && accountId ? (
+                <div className="composer-review-actions">
+                  <button
+                    type="button"
+                    className={reviewOn ? "composer-review-toggle is-on" : "composer-review-toggle"}
+                    aria-pressed={reviewOn}
+                    onClick={() => toggleComposerReview(reviewKey, accountId)}
+                  >
+                    Review Window
+                    <ShortcutKeys binding={bindings.toggleReview} />
+                  </button>
+                  <button type="button" className="composer-send" onClick={() => trySend()}>
+                    {reviewOn ? "Send with review" : "Send"}
+                    <ShortcutKeys binding={reviewOn ? bindings.sendWithReview : bindings.send} />
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
+        ) : null}
+        {reviewOn && reviewKey && accountId ? (
+          <ReviewBar
+            accountId={accountId}
+            reviewKey={reviewKey}
+            recipientEmails={uniquedEmails([
+              ...(addressing?.to ?? []),
+              ...(addressing?.cc ?? []),
+              ...(addressing?.bcc ?? []),
+            ])}
+            people={people}
+          />
         ) : null}
 
         <form

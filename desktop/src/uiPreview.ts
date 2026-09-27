@@ -1,4 +1,15 @@
 /** True when Z8L_UI_PREVIEW=1 — login-free sample mailbox for nightly UI polish. */
+export type ReviewPreviewMode = "off" | "compose" | "bar" | "banner" | "scheduled" | "settings" | "confirm" | "detail";
+
+export function reviewPreview(): ReviewPreviewMode {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  const raw = (new URLSearchParams(window.location.search).get("review") ?? "").trim().toLowerCase();
+  if (raw === "compose" || raw === "bar" || raw === "banner" || raw === "scheduled" || raw === "settings" || raw === "confirm" || raw === "detail") {
+    return raw;
+  }
+  return "off";
+}
+
 export function isUiPreviewEnv(): boolean {
   const raw = import.meta.env.Z8L_UI_PREVIEW;
   return raw === true || raw === "true" || raw === "1";
@@ -445,7 +456,8 @@ export type SettingsPreviewSection =
   | "labels"
   | "signature"
   | "slash"
-  | "integrations";
+  | "integrations"
+  | "review";
 
 export type SettingsPreview = {
   mode: SettingsPreviewMode;
@@ -466,6 +478,7 @@ const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
   "signature",
   "slash",
   "integrations",
+  "review",
 ];
 
 /**

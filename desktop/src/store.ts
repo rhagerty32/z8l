@@ -3,6 +3,36 @@ import { flushSync } from "react-dom";
 import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type ScheduleMailPayload, type SendMailPayload } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { conversationTitle, snippet } from "./format";
+import {
+  absorbPreviewReplies,
+  activeReviewedSends,
+  beginReviewEdit,
+  buildPreviewText,
+  cancelledNote,
+  composerReview,
+  computeSendAt,
+  concernMailto,
+  defaultGroup,
+  finishReviewEdit,
+  groupsFor,
+  LAST_REVIEWER_NOTICE,
+  listReviewedSends,
+  openReviewEditPrompt,
+  patchReviewedSend,
+  previewSubject,
+  quietMoveOffer,
+  removeReviewedSend,
+  resolveReviewers,
+  reviewIdempotencyKey,
+  reviewSession,
+  saveReviewGroup,
+  settingsFor,
+  setComposerReview,
+  setReviewNotice,
+  updatedNote,
+  upsertReviewedSend,
+  type ReviewedSend,
+} from "./reviewWindow";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
 import { forgetOpenedUnread, noteVisibleThreads } from "./jevFocus";
 import { isUiPreviewEnv } from "./uiPreview";
@@ -102,7 +132,8 @@ export type SettingsSection =
   | "labels"
   | "signature"
   | "slash"
-  | "integrations";
+  | "integrations"
+  | "review";
 
 export type AppState = {
   account: Account | null;
@@ -1004,6 +1035,11 @@ export function actions() {
     },
 
     sendReply(conversationID: string) {
+      const editing = reviewSession().editingSendId;
+      if (editing) {
+        openReviewEditPrompt(editing);
+        return;
+      }
       const html = state.draftByThread[conversationID] ?? "";
       const body = editorPlainText(html);
       if (!body || !state.account) return;
@@ -1194,6 +1230,11 @@ export function actions() {
     },
 
     sendNew() {
+      const editing = reviewSession().editingSendId;
+      if (editing) {
+        openReviewEditPrompt(editing);
+        return;
+      }
       const toList = uniqueMailAddresses(
         state.compose.toEmails?.length
           ? state.compose.toEmails
@@ -2179,7 +2220,819 @@ export function actions() {
       delete replyBcc[threadID];
       set({ replyToEmailsByThread: replyTo, replyCcByThread: replyCc, replyBccByThread: replyBcc });
     },
+
+    sendReviewedNew() {
+      const editing = reviewSession().editingSendId;
+      if (editing) {
+        openReviewEditPrompt(editing);
+        return;
+      }
+      commitReviewedNew();
+    },
+
+    sendReviewedReply(conversationID: string) {
+      const editing = reviewSession().editingSendId;
+      if (editing) {
+        openReviewEditPrompt(editing);
+        return;
+      }
+      commitReviewedReply(conversationID);
+    },
+
+    reviewSendNow(id: string) {
+      void sendReviewedNow(id);
+    },
+
+    reviewCancel(id: string) {
+      void cancelReviewed(id);
+    },
+
+    reviewToggleHold(id: string) {
+      void toggleReviewedHold(id);
+    },
+
+    reviewBeginEdit(id: string) {
+      startReviewedEdit(id);
+    },
+
+    reviewCommitEdit(id: string, mode: "restart" | "keep") {
+      void commitReviewedEdit(id, mode);
+    },
+
+    reviewRemoveReviewer(id: string, email: string) {
+      void changeReviewedReviewers(id, email);
+    },
+
+    dismissReviewBanner(id: string) {
+      patchReviewedSend(id, { dismissedBanner: true });
+    },
+
+    dismissReviewNotice() {
+      setReviewNotice(null);
+    },
+
+    reviewRetry(id: string) {
+      void retryReviewed(id);
+    },
+
+    syncReviewedSends() {
+      void syncReviewedFromWorker();
+    },
+
+    absorbReviewedMailbox() {
+      absorbReviewedReplies();
+    },
+
+    installReviewPreview(mode: "compose" | "bar" | "banner" | "scheduled" | "settings" | "detail") {
+      const accountId = state.account?.email ?? personal.email;
+      saveReviewGroup({
+        id: "preview-review-group",
+        accountId,
+        name: "Founders",
+        memberEmails: ["maya@northline.co", "jordan@northline.co"],
+        isDefault: true,
+      });
+      if (mode === "settings") {
+        set({ settingsOpen: true, settingsSection: "review", composing: false });
+        return;
+      }
+      if (mode === "compose" || mode === "bar") {
+        setComposerReview("compose", accountId, {
+          enabled: mode === "bar",
+          groupId: "preview-review-group",
+          delay: 60,
+          extraEmails: [],
+          quietAccepted: false,
+        });
+        actions().beginCompose({
+          to: "client@acme.com",
+          toEmails: ["client@acme.com"],
+          subject: "Q3 pricing update",
+          body: "Sharing the Q3 pricing update for review before it goes to the client.",
+        });
+        return;
+      }
+      const id = "review-preview-conversation";
+      const messageId = "review-preview-message";
+      const sendAt = new Date(Date.now() + 42 * 60 * 1000).toISOString();
+      const conversation: Conversation = {
+        id,
+        accountID: accountId,
+        mailbox: "inbox",
+        inboxTab: "primary",
+        subject: "Q3 pricing update",
+        participantEmails: [accountId, "client@acme.com"],
+        lastMessageAt: new Date().toISOString(),
+        unread: false,
+        localTitle: null,
+        pinnedAt: null,
+      };
+      const message: Message = {
+        id: messageId,
+        conversationID: id,
+        from: accountId,
+        sentAt: new Date().toISOString(),
+        body: "Sharing the Q3 pricing update.",
+        recipientEmails: ["client@acme.com"],
+        attachments: [{ id: "pricing", filename: "pricing.pdf", byteCount: 12000, kind: "file" }],
+        isDraft: true,
+        scheduledAt: sendAt,
+      };
+      const events =
+        mode === "banner"
+          ? [{ type: "send_early_vote" as const, by: "maya@northline.co", at: new Date().toISOString() }]
+          : [
+              { type: "send_early_vote" as const, by: "maya@northline.co", at: new Date().toISOString() },
+              { type: "concern" as const, by: "jordan@northline.co", at: new Date().toISOString(), messageId: "concern-1" },
+            ];
+      upsertReviewedSend({
+        id: "preview-reviewed-send",
+        accountId,
+        conversationId: id,
+        scheduledMessageId: messageId,
+        subject: "Q3 pricing update",
+        reviewerEmails: ["maya@northline.co", "jordan@northline.co"],
+        previewMessageIds: [],
+        previewThreadIds: [],
+        version: 1,
+        sendAt,
+        delay: 60,
+        state: "pending_review",
+        createdAt: new Date().toISOString(),
+        events,
+      });
+      upsertScheduledSend({
+        messageID: messageId,
+        conversationID: id,
+        sendAt,
+        snippet: "sharing the q3 pricing update.",
+        createdConversation: true,
+      });
+      const rest = state.conversations.filter((item) => item.id !== id);
+      set({
+        conversations: [conversation, ...rest],
+        messages: { ...state.messages, [id]: [message] },
+        composing: false,
+        selectedID: mode === "banner" ? state.selectedID : id,
+        nav: mode === "scheduled" ? { kind: "scheduled" } : state.nav,
+        settingsOpen: false,
+      });
+    },
   };
+}
+
+function reviewAccountId(): string {
+  return getState().account?.email ?? "local";
+}
+
+function plannedReviewSendAt(key: string): { sendAt: string | null; delay: ReviewedSend["delay"]; reviewers: string[] } | null {
+  const accountId = reviewAccountId();
+  const review = composerReview(key, accountId);
+  const settings = settingsFor(accountId);
+  const group = groupsOrDefault(review.groupId, accountId);
+  const reviewers = resolveReviewers(group, review.extraEmails);
+  const now = new Date();
+  let sendAt = computeSendAt(review.delay, now, settings.timeZone);
+  if (review.quietAccepted && sendAt) {
+    const offer = quietMoveOffer(sendAt, settings.quietHours, settings.timeZone);
+    if (offer) sendAt = offer.moveTo;
+  }
+  return { sendAt: sendAt ? sendAt.toISOString() : null, delay: review.delay, reviewers };
+}
+
+function groupsOrDefault(groupId: string | null, accountId: string) {
+  const groups = groupsFor(accountId);
+  return groups.find((group) => group.id === groupId) ?? defaultGroup(accountId);
+}
+
+function commitReviewedNew() {
+  const plan = plannedReviewSendAt("compose");
+  if (!plan) return;
+  if (plan.reviewers.length === 0) {
+    if (!plan.sendAt) {
+      setReviewNotice("Add at least one reviewer, or pick a delay other than Until approved.");
+      return;
+    }
+    setReviewNotice("No reviewers, so this is a normal scheduled send.");
+    setComposerReview("compose", reviewAccountId(), { enabled: false });
+    actions().scheduleNew(plan.sendAt);
+    return;
+  }
+  const stateNow = getState();
+  if (!stateNow.account) return;
+  const toList = uniqueMailAddresses(stateNow.compose.toEmails?.length ? stateNow.compose.toEmails : [stateNow.compose.to.trim().toLowerCase()]);
+  const cc = uniqueMailAddresses(stateNow.compose.cc ?? []);
+  const bcc = uniqueMailAddresses(stateNow.compose.bcc ?? []);
+  const to = toList[0] ?? "";
+  const html = stateNow.compose.body;
+  if (!to || !editorPlainText(html)) return;
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const signed = appendedTo(getSignature(), html, false);
+  const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
+  const attachments = (stateNow.compose.attachments ?? []).map(copyAttachment);
+  const message: Message = {
+    id: crypto.randomUUID(),
+    conversationID: id,
+    from: stateNow.account.email,
+    sentAt: now,
+    body: signed,
+    htmlBody: looksLikeHtml(signed) ? signed : undefined,
+    recipientEmails: uniqueMailAddresses([...toList, ...cc, ...bcc]),
+    bccEmails: bccEmails.length ? bccEmails : undefined,
+    attachments,
+    isDraft: true,
+    scheduledAt: plan.sendAt ?? undefined,
+  };
+  const conversation: Conversation = {
+    id,
+    accountID: stateNow.account.email,
+    mailbox: "inbox",
+    inboxTab: "primary",
+    subject: stateNow.compose.subject.trim(),
+    participantEmails: uniqueMailAddresses([...toList, ...cc, stateNow.account.email]),
+    lastMessageAt: now,
+    unread: false,
+    localTitle: null,
+    pinnedAt: null,
+  };
+  const sendId = crypto.randomUUID();
+  const send: ReviewedSend = {
+    id: sendId,
+    accountId: stateNow.account.email,
+    conversationId: id,
+    scheduledMessageId: message.id,
+    subject: conversation.subject,
+    reviewerEmails: plan.reviewers,
+    previewMessageIds: [],
+    previewThreadIds: [],
+    version: 1,
+    sendAt: plan.sendAt,
+    delay: plan.delay,
+    state: "pending_review",
+    createdAt: now,
+    events: [],
+    idempotencyKey: reviewIdempotencyKey(sendId, 1),
+  };
+  set({
+    conversations: [conversation, ...stateNow.conversations],
+    messages: { ...stateNow.messages, [id]: [message] },
+    composing: false,
+    compose: emptyCompose,
+    selectedID: id,
+  });
+  upsertScheduledSend({
+    messageID: message.id,
+    conversationID: id,
+    sendAt: plan.sendAt ?? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+    snippet: scheduleSnippet(signed),
+    createdConversation: true,
+  });
+  upsertReviewedSend(send);
+  setComposerReview("compose", stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
+  if (getState().dataMode !== "real") return;
+  void publishReviewed(send, {
+    kind: "new",
+    optimisticConversationID: id,
+    optimisticMessage: slimOutgoingMessage(message),
+    conversation,
+    to: toList,
+    cc,
+    bcc: bccEmails,
+    subject: conversation.subject,
+    text: editorPlainText(signed),
+    html: looksLikeHtml(signed) ? signed : undefined,
+    attachments: outgoingAttachments(attachments),
+    sendAt: plan.sendAt,
+  });
+}
+
+function commitReviewedReply(conversationID: string) {
+  const plan = plannedReviewSendAt(conversationID);
+  if (!plan) return;
+  const stateNow = getState();
+  if (!stateNow.account) return;
+  if (plan.reviewers.length === 0) {
+    if (!plan.sendAt) {
+      setReviewNotice("Add at least one reviewer, or pick a delay other than Until approved.");
+      return;
+    }
+    setReviewNotice("No reviewers, so this is a normal scheduled send.");
+    setComposerReview(conversationID, stateNow.account.email, { enabled: false });
+    actions().scheduleReply(conversationID, plan.sendAt);
+    return;
+  }
+  const html = stateNow.draftByThread[conversationID] ?? "";
+  if (!editorPlainText(html)) return;
+  const conversation = stateNow.conversations.find((item) => item.id === conversationID);
+  if (!conversation) return;
+  const now = new Date().toISOString();
+  const signed = appendedTo(getSignature(), html, true);
+  const toEmails = recipientsForSend({
+    participantEmails: conversation.participantEmails,
+    selfEmail: stateNow.account.email,
+    replyToEmails: stateNow.replyToEmailsByThread[conversationID],
+  });
+  const ccEmails = stateNow.replyCcByThread[conversationID] ?? [];
+  const composerBcc = stateNow.replyBccByThread[conversationID] ?? [];
+  const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
+  const attachments = (stateNow.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
+  const message: Message = {
+    id: crypto.randomUUID(),
+    conversationID,
+    from: stateNow.account.email,
+    sentAt: now,
+    body: signed,
+    htmlBody: looksLikeHtml(signed) ? signed : undefined,
+    recipientEmails: uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]),
+    bccEmails: bccEmails.length ? bccEmails : undefined,
+    attachments,
+    isDraft: true,
+    scheduledAt: plan.sendAt ?? undefined,
+  };
+  set({
+    messages: { ...stateNow.messages, [conversationID]: [...(stateNow.messages[conversationID] ?? []), message] },
+    draftByThread: { ...stateNow.draftByThread, [conversationID]: "" },
+  });
+  upsertScheduledSend({
+    messageID: message.id,
+    conversationID,
+    sendAt: plan.sendAt ?? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+    snippet: scheduleSnippet(signed),
+    createdConversation: false,
+  });
+  const sendId = crypto.randomUUID();
+  const send: ReviewedSend = {
+    id: sendId,
+    accountId: stateNow.account.email,
+    conversationId: conversationID,
+    scheduledMessageId: message.id,
+    subject: conversation.subject,
+    reviewerEmails: plan.reviewers,
+    previewMessageIds: [],
+    previewThreadIds: [],
+    version: 1,
+    sendAt: plan.sendAt,
+    delay: plan.delay,
+    state: "pending_review",
+    createdAt: now,
+    events: [],
+    idempotencyKey: reviewIdempotencyKey(sendId, 1),
+  };
+  upsertReviewedSend(send);
+  setComposerReview(conversationID, stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
+  if (getState().dataMode !== "real") return;
+  const parent = conversation.forkParentID ? stateNow.conversations.find((item) => item.id === conversation.forkParentID) : undefined;
+  const threading = threadingHeaders(stateNow.messages[conversationID] ?? []);
+  void publishReviewed(send, {
+    kind: "reply",
+    optimisticConversationID: conversationID,
+    optimisticMessage: slimOutgoingMessage(message),
+    to: toEmails,
+    cc: ccEmails,
+    bcc: bccEmails,
+    subject: conversation.subject,
+    text: editorPlainText(signed),
+    html: looksLikeHtml(signed) ? signed : undefined,
+    threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+    inReplyTo: threading.inReplyTo,
+    references: threading.references,
+    attachments: outgoingAttachments(attachments),
+    sendAt: plan.sendAt,
+  });
+}
+
+async function sendReviewerNote(send: ReviewedSend, note: { subject: string; text: string }) {
+  const api = desktopAPI();
+  if (getState().dataMode !== "real" || !api?.sendReviewPreview || send.reviewerEmails.length === 0) return;
+  await Promise.all(
+    send.reviewerEmails.map((email) =>
+      api
+        .sendReviewPreview?.({
+          to: [email],
+          subject: note.subject,
+          text: note.text,
+          replyTo: send.accountId,
+          attachments: [],
+        })
+        .catch(() => undefined),
+    ),
+  );
+}
+
+async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload) {
+  const api = desktopAPI();
+  const settings = settingsFor(send.accountId);
+  if (!api?.scheduleMail || !api.sendReviewPreview || !api.patchScheduledMail) {
+    patchReviewedSend(send.id, { state: "failed", error: "Scheduled send is not configured." });
+    return;
+  }
+  const idempotencyKey = send.idempotencyKey || reviewIdempotencyKey(send.id, send.version);
+  try {
+    let scheduleId = send.scheduleId;
+    let draftId = send.draftId;
+    let sendAt = send.sendAt;
+    let actionLinks = undefined as { email: string; sendEarly: string; hold: string }[] | undefined;
+    if (!scheduleId) {
+      const scheduled = await api.scheduleMail({
+        ...payload,
+        review: {
+          kind: "review",
+          reviewerEmails: send.reviewerEmails,
+          version: send.version,
+          senderEmail: send.accountId,
+          label: send.subject,
+          untilApproved: send.sendAt == null,
+          quietHours: { ...settings.quietHours, timeZone: settings.timeZone },
+          previewThreadIds: send.previewThreadIds,
+          idempotencyKey,
+        },
+      });
+      scheduleId = scheduled.scheduleId;
+      draftId = scheduled.draftId;
+      sendAt = scheduled.sendAt ?? sendAt;
+      actionLinks = scheduled.actionLinks;
+      patchReviewedSend(send.id, { scheduleId, draftId, sendAt, idempotencyKey });
+      patchScheduledSend(send.scheduledMessageId, {
+        scheduleId,
+        draftId,
+        sendAt: sendAt ?? "",
+      });
+      if (sendAt) patchLocalMessage(send.conversationId, send.scheduledMessageId, { scheduleId, scheduledAt: sendAt });
+    }
+    const threadIds = [...send.previewThreadIds];
+    const messageIds = [...send.previewMessageIds];
+    const pending = send.reviewerEmails.slice(threadIds.length);
+    if (pending.length > 0 && !actionLinks) {
+      const patched = await api.patchScheduledMail({ scheduleId, patch: { label: send.subject } });
+      actionLinks = patched.actionLinks;
+    }
+    for (const email of pending) {
+      const links = actionLinks?.find((link) => link.email === email);
+      const text = buildPreviewText({
+        sendAt: sendAt ? new Date(sendAt) : null,
+        timeZone: settings.timeZone,
+        now: new Date(),
+        to: payload.to,
+        cc: payload.cc,
+        bcc: payload.bcc,
+        subject: payload.subject,
+        attachments: payload.attachments.map((file) => ({ name: file.filename, size: "attached" })),
+        body: payload.text,
+        version: send.version,
+        links,
+        concernMailto: concernMailto(send.accountId, payload.subject, send.version),
+      });
+      const sent = await api.sendReviewPreview({
+        to: [email],
+        subject: previewSubject(payload.subject, send.version),
+        text,
+        replyTo: send.accountId,
+        attachments: payload.attachments,
+      });
+      threadIds.push(sent.threadId);
+      messageIds.push(sent.messageId);
+      patchReviewedSend(send.id, { previewThreadIds: threadIds, previewMessageIds: messageIds, scheduleId, draftId, idempotencyKey });
+    }
+    await api.patchScheduledMail({ scheduleId, patch: { previewThreadIds: threadIds } });
+    patchReviewedSend(send.id, {
+      previewThreadIds: threadIds,
+      previewMessageIds: messageIds,
+      scheduleId,
+      draftId,
+      idempotencyKey,
+      state: "pending_review",
+      error: undefined,
+    });
+  } catch (error) {
+    const current = listReviewedSends().find((item) => item.id === send.id);
+    if (current?.scheduleId && current.previewThreadIds.length) {
+      await api.patchScheduledMail({
+        scheduleId: current.scheduleId,
+        patch: { previewThreadIds: current.previewThreadIds },
+      }).catch(() => undefined);
+    }
+    patchReviewedSend(send.id, {
+      state: "failed",
+      error: error instanceof Error ? error.message : "Could not send the review.",
+    });
+  }
+}
+
+async function sendReviewedNow(id: string) {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  patchReviewedSend(id, { state: "sending" });
+  const api = desktopAPI();
+  if (getState().dataMode !== "real" || !send.scheduleId || !api?.patchScheduledMail) {
+    patchReviewedSend(id, { state: "sent" });
+    removeScheduledSend(send.scheduledMessageId);
+    return;
+  }
+  try {
+    await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { releaseNow: true, state: "scheduled" } });
+    patchReviewedSend(id, { state: "sent" });
+    removeScheduledSend(send.scheduledMessageId);
+  } catch (error) {
+    patchReviewedSend(id, { state: "failed", error: error instanceof Error ? error.message : "Send failed." });
+  }
+}
+
+async function cancelReviewed(id: string) {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  if (send.previewThreadIds.length > 0) {
+    await sendReviewerNote(send, cancelledNote(send.subject, send.version, "cancelled"));
+  }
+  const api = desktopAPI();
+  if (send.scheduleId && api?.cancelScheduledMail && getState().dataMode === "real") {
+    await api.cancelScheduledMail({ scheduleId: send.scheduleId, draftId: send.draftId }).catch(() => undefined);
+  }
+  patchReviewedSend(id, { state: "cancelled" });
+  removeScheduledSend(send.scheduledMessageId);
+  finishReviewEdit();
+}
+
+async function toggleReviewedHold(id: string) {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  const next = send.state === "on_hold" ? "pending_review" : "on_hold";
+  const events = [
+    ...send.events,
+    { type: next === "on_hold" ? ("hold" as const) : ("release" as const), by: send.accountId, at: new Date().toISOString() },
+  ];
+  patchReviewedSend(id, { state: next, events });
+  const api = desktopAPI();
+  if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
+    await api.patchScheduledMail({
+      scheduleId: send.scheduleId,
+      patch: { state: next === "on_hold" ? "on_hold" : "scheduled" },
+    }).catch(() => undefined);
+  }
+}
+
+function startReviewedEdit(id: string) {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  const stateNow = getState();
+  const message = (stateNow.messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
+  if (!message) return;
+  beginReviewEdit(id);
+  if (send.conversationId && stateNow.conversations.some((item) => item.id === send.conversationId)) {
+    actions().setThreadDraft(send.conversationId, message.htmlBody ?? message.body);
+    actions().selectConversation(send.conversationId);
+  }
+}
+
+async function commitReviewedEdit(id: string, mode: "restart" | "keep") {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  const stateNow = getState();
+  const html = stateNow.draftByThread[send.conversationId] ?? "";
+  const text = editorPlainText(html);
+  if (!text) return;
+  const message = (stateNow.messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
+  if (message) {
+    patchLocalMessage(send.conversationId, message.id, {
+      body: html,
+      htmlBody: looksLikeHtml(html) ? html : undefined,
+    });
+  }
+  finishReviewEdit();
+  const settings = settingsFor(send.accountId);
+  if (mode === "keep") {
+    patchReviewedSend(id, { events: [...send.events, { type: "edited", by: send.accountId, at: new Date().toISOString() }] });
+    if (getState().dataMode === "real") await pushDraftAndNote(send, html, text, false);
+    return;
+  }
+  const version = send.version + 1;
+  const sendAtDate = computeSendAt(send.delay === "tomorrow_9am" ? 60 : send.delay, new Date(), settings.timeZone);
+  const sendAt = sendAtDate ? sendAtDate.toISOString() : null;
+  patchReviewedSend(id, {
+    version,
+    sendAt,
+    state: "pending_review",
+    events: [...send.events.filter((event) => event.type !== "send_early_vote"), { type: "edited", by: send.accountId, at: new Date().toISOString() }],
+  });
+  if (sendAt) {
+    patchScheduledSend(send.scheduledMessageId, { sendAt });
+    patchLocalMessage(send.conversationId, send.scheduledMessageId, { scheduledAt: sendAt });
+  }
+  if (getState().dataMode === "real") await pushDraftAndNote({ ...send, version, sendAt }, html, text, true);
+}
+
+async function pushDraftAndNote(send: ReviewedSend, html: string, text: string, restart: boolean) {
+  const api = desktopAPI();
+  const stateNow = getState();
+  const conversation = stateNow.conversations.find((item) => item.id === send.conversationId);
+  const message = (stateNow.messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
+  if (!api || !conversation || !message || !send.draftId) return;
+  const payload: ScheduleMailPayload = {
+    kind: "new",
+    optimisticConversationID: send.conversationId,
+    optimisticMessage: message,
+    to: message.recipientEmails,
+    cc: [],
+    bcc: message.bccEmails ?? [],
+    subject: conversation.subject,
+    text,
+    html: looksLikeHtml(html) ? html : undefined,
+    attachments: outgoingAttachments(message.attachments),
+    sendAt: send.sendAt,
+    threadId: conversation.gmailThreadID,
+  };
+  await api.updateScheduledDraft?.({ ...payload, draftId: send.draftId }).catch(() => undefined);
+  if (!send.scheduleId || !api.patchScheduledMail || !api.sendReviewPreview) return;
+  if (restart) {
+    const patched = await api.patchScheduledMail({
+      scheduleId: send.scheduleId,
+      patch: {
+        version: send.version,
+        sendAt: send.sendAt,
+        resetVotes: true,
+        state: "scheduled",
+        label: conversation.subject,
+      },
+    });
+    const settings = settingsFor(send.accountId);
+    const threadIds: string[] = [];
+    for (const email of send.reviewerEmails) {
+      const links = patched.actionLinks?.find((link) => link.email === email);
+      const previewText = buildPreviewText({
+        sendAt: send.sendAt ? new Date(send.sendAt) : null,
+        timeZone: settings.timeZone,
+        now: new Date(),
+        to: payload.to,
+        cc: payload.cc,
+        bcc: payload.bcc,
+        subject: payload.subject,
+        attachments: payload.attachments.map((file) => ({ name: file.filename, size: "attached" })),
+        body: text,
+        version: send.version,
+        links,
+        concernMailto: concernMailto(send.accountId, payload.subject, send.version),
+      });
+      const sent = await api.sendReviewPreview({
+        to: [email],
+        subject: previewSubject(conversation.subject, send.version),
+        text: previewText,
+        replyTo: send.accountId,
+        attachments: payload.attachments,
+      });
+      threadIds.push(sent.threadId);
+    }
+    await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { previewThreadIds: threadIds } });
+    patchReviewedSend(send.id, { previewThreadIds: threadIds });
+    if (send.version > 1 && send.previewThreadIds.length > 0) {
+      await sendReviewerNote(send, cancelledNote(conversation.subject, send.version - 1, "replaced"));
+    }
+    return;
+  }
+  const note = updatedNote(conversation.subject, send.version);
+  for (const email of send.reviewerEmails) {
+    await api.sendReviewPreview({
+      to: [email],
+      subject: previewSubject(conversation.subject, send.version),
+      text: note,
+      replyTo: send.accountId,
+      attachments: [],
+    }).catch(() => undefined);
+  }
+}
+
+async function changeReviewedReviewers(id: string, email: string) {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  const reviewerEmails = send.reviewerEmails.filter((item) => item !== email.toLowerCase());
+  if (reviewerEmails.length === 0) {
+    if (!send.sendAt) {
+      setReviewNotice("Until approved needs at least one reviewer.");
+      return;
+    }
+    const api = desktopAPI();
+    if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
+      try {
+        await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { reviewerEmails: [] } });
+      } catch (error) {
+        setReviewNotice(error instanceof Error ? error.message : "Could not update the scheduled send.");
+        return;
+      }
+    }
+    removeReviewedSend(id);
+    setReviewNotice(LAST_REVIEWER_NOTICE);
+    return;
+  }
+  patchReviewedSend(id, { reviewerEmails });
+  const api = desktopAPI();
+  if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
+    await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { reviewerEmails } }).catch(() => undefined);
+  }
+}
+
+async function retryReviewed(id: string) {
+  const send = listReviewedSends().find((item) => item.id === id);
+  if (!send) return;
+  const stateNow = getState();
+  const message = (stateNow.messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
+  const conversation = stateNow.conversations.find((item) => item.id === send.conversationId);
+  if (!message || !conversation) return;
+  await publishReviewed(send, {
+    kind: "new",
+    optimisticConversationID: send.conversationId,
+    optimisticMessage: message,
+    to: message.recipientEmails,
+    cc: [],
+    bcc: message.bccEmails ?? [],
+    subject: conversation.subject,
+    text: editorPlainText(message.body),
+    html: message.htmlBody,
+    attachments: outgoingAttachments(message.attachments),
+    sendAt: send.sendAt,
+    threadId: conversation.gmailThreadID,
+  });
+}
+
+async function syncReviewedFromWorker() {
+  const api = desktopAPI();
+  if (!api?.getScheduledMail || getState().dataMode !== "real") return;
+  for (const send of activeReviewedSends()) {
+    if (!send.scheduleId) continue;
+    try {
+      const record = await api.getScheduledMail(send.scheduleId);
+      if (!record) {
+        patchReviewedSend(send.id, { state: "sent" });
+        removeScheduledSend(send.scheduledMessageId);
+        continue;
+      }
+      const votes = Array.isArray(record.sendEarlyVotes) ? record.sendEarlyVotes.map(String) : [];
+      const events = [...send.events];
+      for (const vote of votes) {
+        if (!events.some((event) => event.type === "send_early_vote" && event.by === vote)) {
+          events.push({ type: "send_early_vote", by: vote, at: new Date().toISOString() });
+        }
+      }
+      const state = record.state === "on_hold" ? "on_hold" : send.state === "on_hold" ? "pending_review" : send.state;
+      const sendAt = typeof record.sendAt === "number" ? new Date(record.sendAt).toISOString() : send.sendAt;
+      const previousVotes = send.seenVoteCount ?? 0;
+      patchReviewedSend(send.id, {
+        events,
+        state,
+        sendAt,
+        quietDeferred: Boolean(record.quietDeferred),
+        seenVoteCount: votes.length,
+      });
+      const settings = settingsFor(send.accountId);
+      const shouldNotify = settings.notifyOnVotes || votes.length >= (record.reviewerEmails?.length ?? send.reviewerEmails.length);
+      if (shouldNotify && votes.length > previousVotes && api.showNotification) {
+        void api.showNotification({
+          title: votes.length >= send.reviewerEmails.length ? "Review approved" : "Send early vote",
+          body: `${votes.length} of ${send.reviewerEmails.length} voted send early.`,
+        });
+      }
+    } catch {
+      /* keep local state */
+    }
+  }
+}
+
+function absorbReviewedReplies() {
+  const stateNow = getState();
+  const self = stateNow.account?.email;
+  if (!self) return;
+  for (const send of activeReviewedSends()) {
+    if (!send.previewThreadIds.length) continue;
+    const ids = new Set(send.previewThreadIds);
+    const messages = stateNow.conversations.flatMap((conversation) => {
+      if (!conversation.gmailThreadID || !ids.has(conversation.gmailThreadID)) return [];
+      return (stateNow.messages[conversation.id] ?? []).map((message) => ({
+        id: message.id,
+        from: message.from,
+        body: message.body,
+        sentAt: message.sentAt,
+      }));
+    });
+    const absorbed = absorbPreviewReplies({ send, messages, selfEmail: self, now: new Date().toISOString() });
+    if (absorbed.send.events.length === send.events.length && absorbed.send.state === send.state) continue;
+    upsertReviewedSend(absorbed.send);
+    const api = desktopAPI();
+    if (send.scheduleId && api?.patchScheduledMail && stateNow.dataMode === "real") {
+      const votes = absorbed.send.events.filter((event) => event.type === "send_early_vote").map((event) => event.by);
+      void api.patchScheduledMail({
+        scheduleId: send.scheduleId,
+        patch: {
+          ...(absorbed.hold ? { state: "on_hold" } : {}),
+          sendEarlyVotes: votes,
+        },
+      }).catch(() => undefined);
+    }
+    if (absorbed.lateConcern && desktopAPI()?.showNotification) {
+      const left = send.sendAt ? Math.max(1, Math.round((Date.parse(send.sendAt) - Date.now()) / 60000)) : 0;
+      void desktopAPI()?.showNotification?.({
+        title: "Concern raised",
+        body: left ? `Concern raised, ${left} min left.` : "A reviewer raised a concern.",
+      });
+    }
+  }
 }
 
 function logHubSpotSend(args: {
@@ -2218,7 +3071,11 @@ function fireGmailSchedule(
   void api
     .scheduleMail(payload)
     .then((result) => {
-      hooks.onSuccess?.(result);
+      if (!result.sendAt) {
+        hooks.onFail();
+        return;
+      }
+      hooks.onSuccess?.({ scheduleId: result.scheduleId, sendAt: result.sendAt, draftId: result.draftId });
     })
     .catch((error: unknown) => {
       console.warn("[z8l] schedule failed", error);

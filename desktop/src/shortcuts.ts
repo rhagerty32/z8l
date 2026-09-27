@@ -14,6 +14,8 @@ export type ShortcutId =
   | "send"
   | "sendAlternate"
   | "scheduleSend"
+  | "toggleReview"
+  | "sendWithReview"
   | "newLine"
   | "attachFile"
   | "newMessage"
@@ -87,6 +89,20 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     section: "composer",
     label: "Schedule send",
     description: "Open Send later to pick a time.",
+    default: { key: "enter", meta: true, alt: true },
+  },
+  {
+    id: "toggleReview",
+    section: "composer",
+    label: "Toggle Review Window",
+    description: "Turn Review Window on or off for this draft.",
+    default: { key: "r", meta: true, shift: true },
+  },
+  {
+    id: "sendWithReview",
+    section: "composer",
+    label: "Send with review",
+    description: "Send a reviewer preview and schedule the real email. Turns review on if it is off.",
     default: { key: "enter", meta: true, shift: true },
   },
   {
@@ -129,7 +145,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     section: "message",
     label: "Reply all",
     description: "Reply to everyone on the thread.",
-    default: { key: "r", meta: true, shift: true },
+    default: { key: "r", meta: true, shift: true, alt: true },
   },
   {
     id: "nextConversation",
@@ -387,6 +403,20 @@ function loadBindings(): Record<ShortcutId, ShortcutBinding> {
       if (bindingsEqual(next.sendAlternate, legacySendAlt)) {
         next.sendAlternate = { ...defaults.sendAlternate };
       }
+    }
+    const factoryReplyAll = { key: "r", meta: true, shift: true };
+    const factorySchedule = { key: "enter", meta: true, shift: true };
+    if (!parsed.toggleReview && bindingsEqual(next.replyAll, factoryReplyAll)) {
+      next.replyAll = { ...defaults.replyAll };
+    }
+    if (!parsed.sendWithReview && bindingsEqual(next.scheduleSend, factorySchedule)) {
+      next.scheduleSend = { ...defaults.scheduleSend };
+    }
+    if (next.toggleReview.key && bindingsEqual(next.toggleReview, next.replyAll)) {
+      next.toggleReview = { key: "" };
+    }
+    if (next.sendWithReview.key && bindingsEqual(next.sendWithReview, next.scheduleSend)) {
+      next.sendWithReview = { key: "" };
     }
     return next;
   } catch {

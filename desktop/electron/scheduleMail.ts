@@ -17,6 +17,7 @@ export type ScheduleReviewMeta = {
     timeZone: string;
   };
   previewThreadIds?: string[];
+  idempotencyKey?: string;
 };
 
 export type ScheduleIngestPayload = {
@@ -37,6 +38,8 @@ export type ScheduleIngestResult = {
   id?: string;
   sendAt?: string | null;
   actionLinks?: ScheduleActionLink[];
+  draftId?: string;
+  replay?: boolean;
   status?: number;
   error?: string;
 };
@@ -93,6 +96,7 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
               untilApproved: payload.review.untilApproved,
               quietHours: payload.review.quietHours,
               previewThreadIds: payload.review.previewThreadIds,
+              idempotencyKey: payload.review.idempotencyKey,
             }
           : {}),
       }),
@@ -100,7 +104,14 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
       redirect: "error",
     });
     const text = await response.text();
-    let body: { id?: string; sendAt?: string | null; error?: string; actionLinks?: { email: string; sendEarly: string; hold: string }[] } = {};
+    let body: {
+      id?: string;
+      sendAt?: string | null;
+      draftId?: string;
+      replay?: boolean;
+      error?: string;
+      actionLinks?: { email: string; sendEarly: string; hold: string }[];
+    } = {};
     if (text) {
       try {
         body = JSON.parse(text) as typeof body;
@@ -123,6 +134,8 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
     return {
       ok: true,
       id: body.id,
+      draftId: body.draftId,
+      replay: body.replay === true,
       sendAt: body.sendAt === undefined ? sendAt : body.sendAt,
       actionLinks,
       status: response.status,

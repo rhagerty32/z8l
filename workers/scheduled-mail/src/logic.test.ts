@@ -7,6 +7,7 @@ import {
   confirmPage,
   FORBIDDEN_BODY_KEYS,
   handleReviewLink,
+  IDEM_PREFIX,
   isUnanimous,
   KV_PREFIX,
   mergeThreadSignals,
@@ -288,6 +289,84 @@ test("quiet hours move a unanimous vote instead of sending", () => {
   assert.equal(done.sendNow, false);
   assert.equal(done.deferredQuiet, true);
   assert.equal(done.record.sendAt, moved.getTime());
+});
+
+test("the same idempotency key returns the first schedule", async () => {
+  const kv = new MemoryKv();
+  const ctx = makeCtx(kv);
+  const body = {
+    draftId: "draft-v1",
+    sendAt: new Date(NOW + 3600_000).toISOString(),
+    refreshToken: "refresh-secret",
+    kind: "review",
+    reviewerEmails: ["a@firm.test"],
+    version: 1,
+    senderEmail: "ryan@z8l.app",
+    idempotencyKey: "send-1:v1",
+    label: "Q3 pricing update",
+  };
+  const first = await route(
+    new Request("https://worker.test/schedule", {
+      method: "POST",
+      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    ctx,
+  );
+  assert.equal(first.status, 201);
+  const created = (await first.json()) as { id: string; draftId: string; replay: boolean };
+  assert.equal(created.replay, false);
+  assert.equal(created.draftId, "draft-v1");
+
+  const retry = await route(
+    new Request("https://worker.test/schedule", {
+      method: "POST",
+      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, draftId: "draft-v1-retry" }),
+    }),
+    ctx,
+  );
+  assert.equal(retry.status, 200);
+  const again = (await retry.json()) as { id: string; draftId: string; replay: boolean };
+  assert.equal(again.replay, true);
+  assert.equal(again.id, created.id);
+  assert.equal(again.draftId, "draft-v1");
+  const mailKeys = [...kv.map.keys()].filter((key) => key.startsWith(KV_PREFIX));
+  const idemKeys = [...kv.map.keys()].filter((key) => key.startsWith(IDEM_PREFIX));
+  assert.equal(mailKeys.length, 1);
+  assert.equal(idemKeys.length, 1);
+  const stored = JSON.parse(kv.map.get(mailKeys[0]!) ?? "{}") as ScheduleRecord;
+  assert.equal(stored.draftId, "draft-v1");
+  assert.equal(JSON.stringify(stored).includes("Q3"), false);
+
+  const other = await route(
+    new Request("https://worker.test/schedule", {
+      method: "POST",
+      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, draftId: "draft-v2", idempotencyKey: "send-1:v2" }),
+    }),
+    ctx,
+  );
+  assert.equal(other.status, 201);
+  const second = (await other.json()) as { id: string };
+  assert.notEqual(second.id, created.id);
+  assert.equal([...kv.map.keys()].filter((key) => key.startsWith(KV_PREFIX)).length, 2);
+});
+
+test("dropping the last reviewer keeps the same send time as send later", () => {
+  const sendAt = NOW + 3600_000;
+  const dropped = applyPatch(reviewRecord({ sendAt, sendEarlyVotes: ["a@firm.test"] }), { reviewerEmails: [] }, NOW);
+  assert.equal(dropped.error, undefined);
+  assert.equal(dropped.record.kind, "send_later");
+  assert.equal(dropped.record.sendAt, sendAt);
+  assert.equal(dropped.record.reviewerEmails, undefined);
+  assert.equal(dropped.record.previewThreadIds, undefined);
+  assert.equal(dropped.sendNow, false);
+  assert.equal(dropped.record.state, "scheduled");
+
+  const waiting = applyPatch(reviewRecord({ sendAt: null, untilApproved: true }), { reviewerEmails: [] }, NOW);
+  assert.match(waiting.error ?? "", /send time/);
+  assert.equal(waiting.record.kind, "review");
 });
 
 test("confirm page is one frame and does not auto-submit", () => {

@@ -8,18 +8,22 @@ import {
   activeReviewedSends,
   beginReviewEdit,
   buildPreviewText,
+  cancelledNote,
   composerReview,
   computeSendAt,
   concernMailto,
   defaultGroup,
   finishReviewEdit,
   groupsFor,
+  LAST_REVIEWER_NOTICE,
   listReviewedSends,
   openReviewEditPrompt,
   patchReviewedSend,
   previewSubject,
   quietMoveOffer,
+  removeReviewedSend,
   resolveReviewers,
+  reviewIdempotencyKey,
   reviewSession,
   saveReviewGroup,
   settingsFor,
@@ -2452,8 +2456,9 @@ function commitReviewedNew() {
     localTitle: null,
     pinnedAt: null,
   };
+  const sendId = crypto.randomUUID();
   const send: ReviewedSend = {
-    id: crypto.randomUUID(),
+    id: sendId,
     accountId: stateNow.account.email,
     conversationId: id,
     scheduledMessageId: message.id,
@@ -2467,6 +2472,7 @@ function commitReviewedNew() {
     state: "pending_review",
     createdAt: now,
     events: [],
+    idempotencyKey: reviewIdempotencyKey(sendId, 1),
   };
   set({
     conversations: [conversation, ...stateNow.conversations],
@@ -2555,8 +2561,9 @@ function commitReviewedReply(conversationID: string) {
     snippet: scheduleSnippet(signed),
     createdConversation: false,
   });
+  const sendId = crypto.randomUUID();
   const send: ReviewedSend = {
-    id: crypto.randomUUID(),
+    id: sendId,
     accountId: stateNow.account.email,
     conversationId: conversationID,
     scheduledMessageId: message.id,
@@ -2570,6 +2577,7 @@ function commitReviewedReply(conversationID: string) {
     state: "pending_review",
     createdAt: now,
     events: [],
+    idempotencyKey: reviewIdempotencyKey(sendId, 1),
   };
   upsertReviewedSend(send);
   setComposerReview(conversationID, stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
@@ -2594,6 +2602,24 @@ function commitReviewedReply(conversationID: string) {
   });
 }
 
+async function sendReviewerNote(send: ReviewedSend, note: { subject: string; text: string }) {
+  const api = desktopAPI();
+  if (getState().dataMode !== "real" || !api?.sendReviewPreview || send.reviewerEmails.length === 0) return;
+  await Promise.all(
+    send.reviewerEmails.map((email) =>
+      api
+        .sendReviewPreview?.({
+          to: [email],
+          subject: note.subject,
+          text: note.text,
+          replyTo: send.accountId,
+          attachments: [],
+        })
+        .catch(() => undefined),
+    ),
+  );
+}
+
 async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload) {
   const api = desktopAPI();
   const settings = settingsFor(send.accountId);
@@ -2601,33 +2627,50 @@ async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload)
     patchReviewedSend(send.id, { state: "failed", error: "Scheduled send is not configured." });
     return;
   }
+  const idempotencyKey = send.idempotencyKey || reviewIdempotencyKey(send.id, send.version);
   try {
-    const scheduled = await api.scheduleMail({
-      ...payload,
-      review: {
-        kind: "review",
-        reviewerEmails: send.reviewerEmails,
-        version: send.version,
-        senderEmail: send.accountId,
-        label: send.subject,
-        untilApproved: send.sendAt == null,
-        quietHours: { ...settings.quietHours, timeZone: settings.timeZone },
-        previewThreadIds: send.previewThreadIds,
-      },
-    });
-    patchReviewedSend(send.id, { scheduleId: scheduled.scheduleId, draftId: scheduled.draftId, sendAt: scheduled.sendAt });
-    patchScheduledSend(send.scheduledMessageId, {
-      scheduleId: scheduled.scheduleId,
-      draftId: scheduled.draftId,
-      sendAt: scheduled.sendAt ?? send.sendAt ?? "",
-    });
-    if (scheduled.sendAt) patchLocalMessage(send.conversationId, send.scheduledMessageId, { scheduleId: scheduled.scheduleId, scheduledAt: scheduled.sendAt });
-    const threadIds: string[] = [];
-    const messageIds: string[] = [];
-    for (const email of send.reviewerEmails) {
-      const links = scheduled.actionLinks?.find((link) => link.email === email);
+    let scheduleId = send.scheduleId;
+    let draftId = send.draftId;
+    let sendAt = send.sendAt;
+    let actionLinks = undefined as { email: string; sendEarly: string; hold: string }[] | undefined;
+    if (!scheduleId) {
+      const scheduled = await api.scheduleMail({
+        ...payload,
+        review: {
+          kind: "review",
+          reviewerEmails: send.reviewerEmails,
+          version: send.version,
+          senderEmail: send.accountId,
+          label: send.subject,
+          untilApproved: send.sendAt == null,
+          quietHours: { ...settings.quietHours, timeZone: settings.timeZone },
+          previewThreadIds: send.previewThreadIds,
+          idempotencyKey,
+        },
+      });
+      scheduleId = scheduled.scheduleId;
+      draftId = scheduled.draftId;
+      sendAt = scheduled.sendAt ?? sendAt;
+      actionLinks = scheduled.actionLinks;
+      patchReviewedSend(send.id, { scheduleId, draftId, sendAt, idempotencyKey });
+      patchScheduledSend(send.scheduledMessageId, {
+        scheduleId,
+        draftId,
+        sendAt: sendAt ?? "",
+      });
+      if (sendAt) patchLocalMessage(send.conversationId, send.scheduledMessageId, { scheduleId, scheduledAt: sendAt });
+    }
+    const threadIds = [...send.previewThreadIds];
+    const messageIds = [...send.previewMessageIds];
+    const pending = send.reviewerEmails.slice(threadIds.length);
+    if (pending.length > 0 && !actionLinks) {
+      const patched = await api.patchScheduledMail({ scheduleId, patch: { label: send.subject } });
+      actionLinks = patched.actionLinks;
+    }
+    for (const email of pending) {
+      const links = actionLinks?.find((link) => link.email === email);
       const text = buildPreviewText({
-        sendAt: scheduled.sendAt ? new Date(scheduled.sendAt) : null,
+        sendAt: sendAt ? new Date(sendAt) : null,
         timeZone: settings.timeZone,
         now: new Date(),
         to: payload.to,
@@ -2649,10 +2692,26 @@ async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload)
       });
       threadIds.push(sent.threadId);
       messageIds.push(sent.messageId);
+      patchReviewedSend(send.id, { previewThreadIds: threadIds, previewMessageIds: messageIds, scheduleId, draftId, idempotencyKey });
     }
-    await api.patchScheduledMail({ scheduleId: scheduled.scheduleId, patch: { previewThreadIds: threadIds } });
-    patchReviewedSend(send.id, { previewThreadIds: threadIds, previewMessageIds: messageIds, state: "pending_review", error: undefined });
+    await api.patchScheduledMail({ scheduleId, patch: { previewThreadIds: threadIds } });
+    patchReviewedSend(send.id, {
+      previewThreadIds: threadIds,
+      previewMessageIds: messageIds,
+      scheduleId,
+      draftId,
+      idempotencyKey,
+      state: "pending_review",
+      error: undefined,
+    });
   } catch (error) {
+    const current = listReviewedSends().find((item) => item.id === send.id);
+    if (current?.scheduleId && current.previewThreadIds.length) {
+      await api.patchScheduledMail({
+        scheduleId: current.scheduleId,
+        patch: { previewThreadIds: current.previewThreadIds },
+      }).catch(() => undefined);
+    }
     patchReviewedSend(send.id, {
       state: "failed",
       error: error instanceof Error ? error.message : "Could not send the review.",
@@ -2682,6 +2741,9 @@ async function sendReviewedNow(id: string) {
 async function cancelReviewed(id: string) {
   const send = listReviewedSends().find((item) => item.id === id);
   if (!send) return;
+  if (send.previewThreadIds.length > 0) {
+    await sendReviewerNote(send, cancelledNote(send.subject, send.version, "cancelled"));
+  }
   const api = desktopAPI();
   if (send.scheduleId && api?.cancelScheduledMail && getState().dataMode === "real") {
     await api.cancelScheduledMail({ scheduleId: send.scheduleId, draftId: send.draftId }).catch(() => undefined);
@@ -2821,6 +2883,9 @@ async function pushDraftAndNote(send: ReviewedSend, html: string, text: string, 
     }
     await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { previewThreadIds: threadIds } });
     patchReviewedSend(send.id, { previewThreadIds: threadIds });
+    if (send.version > 1 && send.previewThreadIds.length > 0) {
+      await sendReviewerNote(send, cancelledNote(conversation.subject, send.version - 1, "replaced"));
+    }
     return;
   }
   const note = updatedNote(conversation.subject, send.version);
@@ -2840,7 +2905,22 @@ async function changeReviewedReviewers(id: string, email: string) {
   if (!send) return;
   const reviewerEmails = send.reviewerEmails.filter((item) => item !== email.toLowerCase());
   if (reviewerEmails.length === 0) {
-    setReviewNotice("Removing the last reviewer turns this into a normal scheduled send.");
+    if (!send.sendAt) {
+      setReviewNotice("Until approved needs at least one reviewer.");
+      return;
+    }
+    const api = desktopAPI();
+    if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
+      try {
+        await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { reviewerEmails: [] } });
+      } catch (error) {
+        setReviewNotice(error instanceof Error ? error.message : "Could not update the scheduled send.");
+        return;
+      }
+    }
+    removeReviewedSend(id);
+    setReviewNotice(LAST_REVIEWER_NOTICE);
+    return;
   }
   patchReviewedSend(id, { reviewerEmails });
   const api = desktopAPI();

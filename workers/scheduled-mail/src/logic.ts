@@ -5,6 +5,8 @@
  */
 
 export const KV_PREFIX = "mail:";
+/** Separate from mail rows so the cron never treats a key as a send. */
+export const IDEM_PREFIX = "idem:";
 export const MAX_ATTEMPTS = 5;
 export const PREVIEW_SCAN_WINDOW_MS = 10 * 60 * 1000;
 export const UNTIL_APPROVED_TOKEN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -38,6 +40,7 @@ const ALLOWED_KEYS = new Set([
   "label",
   "releaseNow",
   "resetVotes",
+  "idempotencyKey",
 ]);
 
 export type ScheduleKind = "send_later" | "review";
@@ -116,7 +119,9 @@ export type WorkerCtx = {
   gmail: GmailPorts;
 };
 
-type Parsed = { ok: true; record: ScheduleRecord; label?: string } | { ok: false; error: string };
+type Parsed =
+  | { ok: true; record: ScheduleRecord; label?: string; idempotencyKey?: string }
+  | { ok: false; error: string };
 
 export function parseSendAt(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -132,6 +137,19 @@ export function parseSendAt(value: unknown): number | null {
 
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
+}
+
+/** Client key for one draft and one review version. Ids only, never message content. */
+export function parseIdempotencyKey(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") return null;
+  const key = value.trim();
+  if (!/^[A-Za-z0-9:_-]{8,200}$/.test(key)) return null;
+  return key;
+}
+
+export function idempotencyIndexKey(key: string): string {
+  return `${IDEM_PREFIX}${key}`;
 }
 
 function asEmailList(value: unknown, max = 32): string[] | null {
@@ -243,7 +261,9 @@ export function parseScheduleBody(body: unknown, now: number): Parsed {
     const trimmed = raw.label.replace(/[\r\n]+/g, " ").trim().slice(0, 140);
     if (trimmed) label = trimmed;
   }
-  return { ok: true, record, label };
+  const idempotencyKey = parseIdempotencyKey(raw.idempotencyKey);
+  if (idempotencyKey === null) return { ok: false, error: "idempotencyKey is invalid" };
+  return { ok: true, record, label, idempotencyKey };
 }
 
 export function publicSchedule(record: ScheduleRecord): PublicSchedule {
@@ -556,10 +576,33 @@ export function applyPatch(record: ScheduleRecord, body: unknown, now: number): 
     if (!emails) {
       return { record, sendNow: false, held: false, deferredQuiet: false, ignored: null, error: "reviewerEmails must be emails" };
     }
-    next.reviewerEmails = emails;
-    next.sendEarlyVotes = (next.sendEarlyVotes ?? []).filter((vote) =>
-      emails.some((email) => normalizeEmail(email) === normalizeEmail(vote)),
-    );
+    if (emails.length === 0 && next.kind === "review") {
+      if (next.sendAt == null) {
+        return {
+          record,
+          sendNow: false,
+          held: false,
+          deferredQuiet: false,
+          ignored: null,
+          error: "A send time is required to drop the last reviewer",
+        };
+      }
+      next.kind = "send_later";
+      next.reviewerEmails = undefined;
+      next.sendEarlyVotes = undefined;
+      next.previewThreadIds = undefined;
+      next.untilApproved = false;
+      next.version = undefined;
+      next.senderEmail = undefined;
+      next.usedTokens = [];
+      next.state = "scheduled";
+      next.quietDeferred = false;
+    } else {
+      next.reviewerEmails = emails;
+      next.sendEarlyVotes = (next.sendEarlyVotes ?? []).filter((vote) =>
+        emails.some((email) => normalizeEmail(email) === normalizeEmail(vote)),
+      );
+    }
   }
   if (raw.sendEarlyVotes !== undefined) {
     const votes = asEmailList(raw.sendEarlyVotes);
@@ -800,6 +843,35 @@ export async function route(request: Request, ctx: WorkerCtx): Promise<Response>
   return json({ error: "Not found" }, 404);
 }
 
+async function scheduleBody(
+  ctx: WorkerCtx,
+  id: string,
+  record: ScheduleRecord,
+  label: string | undefined,
+  replay: boolean,
+): Promise<Record<string, unknown>> {
+  const actionLinks = await mintActionLinks(ctx.linkSecret, id, record, label, ctx.now());
+  return {
+    id,
+    draftId: record.draftId,
+    sendAt: record.sendAt ? new Date(record.sendAt).toISOString() : null,
+    replay,
+    actionLinks: actionLinks.map((link) => ({
+      email: link.email,
+      sendEarly: `/r/${link.sendEarly}`,
+      hold: `/r/${link.hold}`,
+    })),
+  };
+}
+
+async function existingForKey(ctx: WorkerCtx, key: string): Promise<{ id: string; record: ScheduleRecord } | null> {
+  const id = (await ctx.kv.get(idempotencyIndexKey(key)))?.trim();
+  if (!id) return null;
+  const record = await readRecord(ctx.kv, id);
+  if (!record) return null;
+  return { id, record };
+}
+
 async function handleSchedule(request: Request, ctx: WorkerCtx): Promise<Response> {
   if (!authorized(request, ctx.ingestKey)) return json({ error: "Unauthorized" }, 401);
   let body: unknown;
@@ -808,23 +880,38 @@ async function handleSchedule(request: Request, ctx: WorkerCtx): Promise<Respons
   } catch {
     return json({ error: "Invalid JSON" }, 400);
   }
+  const claimedKey = body && typeof body === "object" ? parseIdempotencyKey((body as { idempotencyKey?: unknown }).idempotencyKey) : undefined;
+  if (claimedKey === null) return json({ error: "idempotencyKey is invalid" }, 400);
+  const labelHint =
+    body && typeof body === "object" && typeof (body as { label?: unknown }).label === "string"
+      ? (body as { label: string }).label
+      : undefined;
+  if (claimedKey) {
+    const existing = await existingForKey(ctx, claimedKey);
+    if (existing) return json(await scheduleBody(ctx, existing.id, existing.record, labelHint, true), 200);
+  }
   const parsed = parseScheduleBody(body, ctx.now());
   if (!parsed.ok) return json({ error: parsed.error }, 400);
-  const id = crypto.randomUUID();
+  let id = crypto.randomUUID();
+  if (parsed.idempotencyKey) {
+    const index = idempotencyIndexKey(parsed.idempotencyKey);
+    const prior = (await ctx.kv.get(index))?.trim();
+    if (prior) {
+      const priorRecord = await readRecord(ctx.kv, prior);
+      if (priorRecord) return json(await scheduleBody(ctx, prior, priorRecord, parsed.label, true), 200);
+      id = prior;
+    } else {
+      await ctx.kv.put(index, id);
+      const winner = (await ctx.kv.get(index))?.trim();
+      if (winner && winner !== id) {
+        const winnerRecord = await readRecord(ctx.kv, winner);
+        if (winnerRecord) return json(await scheduleBody(ctx, winner, winnerRecord, parsed.label, true), 200);
+        id = winner;
+      }
+    }
+  }
   await writeRecord(ctx.kv, id, parsed.record);
-  const actionLinks = await mintActionLinks(ctx.linkSecret, id, parsed.record, parsed.label, ctx.now());
-  return json(
-    {
-      id,
-      sendAt: parsed.record.sendAt ? new Date(parsed.record.sendAt).toISOString() : null,
-      actionLinks: actionLinks.map((link) => ({
-        email: link.email,
-        sendEarly: `/r/${link.sendEarly}`,
-        hold: `/r/${link.hold}`,
-      })),
-    },
-    201,
-  );
+  return json(await scheduleBody(ctx, id, parsed.record, parsed.label, false), 201);
 }
 
 async function handleGet(request: Request, ctx: WorkerCtx, id: string): Promise<Response> {

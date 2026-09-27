@@ -120,6 +120,73 @@ test("concerns, holds, and late notices update reviewer status", () => {
   assert.match(review.bannerCopy(held.send, Date.parse("2026-09-27T18:14:00.000Z"), "UTC").text, /On hold/);
 });
 
+test("a bounce is filed on the reviewer the notice names", () => {
+  review.resetReviewWindowForTests();
+  const base = {
+    id: "s1",
+    accountId: "ryan@z8l.app",
+    conversationId: "c1",
+    scheduledMessageId: "m1",
+    subject: "Q3 pricing update",
+    reviewerEmails: ["ada@firm.test", "bo@firm.test"],
+    previewMessageIds: [],
+    previewThreadIds: ["t1"],
+    version: 1,
+    sendAt: "2026-09-27T19:14:00.000Z",
+    delay: 60 as const,
+    state: "pending_review" as const,
+    createdAt: "2026-09-27T18:00:00.000Z",
+    events: [],
+  };
+  const absorbed = review.absorbPreviewReplies({
+    send: base,
+    selfEmail: "ryan@z8l.app",
+    now: "2026-09-27T18:14:00.000Z",
+    messages: [
+      {
+        id: "b1",
+        from: "Mail Delivery Subsystem <mailer-daemon@googlemail.com>",
+        body: "Delivery incomplete\nFinal-Recipient: rfc822; ada@firm.test\nStatus: 5.1.1",
+        sentAt: "2026-09-27T18:12:00.000Z",
+      },
+    ],
+  });
+  assert.equal(absorbed.concern, false);
+  const views = review.reviewerViews(absorbed.send);
+  assert.equal(views.find((item) => item.email === "ada@firm.test")?.status, "Bounced");
+  assert.equal(views.find((item) => item.email === "bo@firm.test")?.status, "Pending");
+  assert.equal(absorbed.send.events.some((event) => event.type === "concern"), false);
+  const copy = review.bannerCopy(absorbed.send, Date.parse("2026-09-27T18:14:00.000Z"), "UTC");
+  assert.equal(copy.tone, "default");
+
+  const unnamed = review.absorbPreviewReplies({
+    send: base,
+    selfEmail: "ryan@z8l.app",
+    now: "2026-09-27T18:14:00.000Z",
+    messages: [
+      {
+        id: "b2",
+        from: "postmaster@firm.test",
+        body: "Message undeliverable",
+        sentAt: "2026-09-27T18:13:00.000Z",
+      },
+    ],
+  });
+  assert.equal(unnamed.send.events.length, 0);
+  assert.equal(review.reviewerViews(unnamed.send).every((item) => item.status === "Pending"), true);
+});
+
+test("cancellation notes name the preview version", () => {
+  const cancelled = review.cancelledNote("Q3 pricing update", 1, "cancelled");
+  assert.equal(cancelled.subject, "Cancelled: [Review] Q3 pricing update");
+  assert.match(cancelled.text, /will not go out/);
+  const replaced = review.cancelledNote("Q3 pricing update", 1, "replaced");
+  assert.match(replaced.subject, /\[Review\]/);
+  assert.match(replaced.text, /newer preview replaces this one/);
+  assert.equal(review.reviewIdempotencyKey("send-1", 2), "send-1:v2");
+  assert.equal(review.LAST_REVIEWER_NOTICE.includes("normal scheduled send"), true);
+});
+
 test("empty reviewer list is detectable and groups persist a default", () => {
   review.resetReviewWindowForTests();
   assert.deepEqual(review.resolveReviewers(null, []), []);

@@ -127,6 +127,7 @@ export type ScheduleReviewMeta = {
   untilApproved?: boolean;
   quietHours?: ScheduleQuietHours;
   previewThreadIds?: string[];
+  idempotencyKey?: string;
 };
 
 export type ScheduleMailPayload = SendMailPayload & {

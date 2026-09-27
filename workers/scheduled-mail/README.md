@@ -53,6 +53,7 @@ When both are set, the composer shows **Send later**. The main process creates a
 
 - Auth: `Authorization: Bearer <INGEST_KEY>` or `X-Ingest-Key: <INGEST_KEY>`
 - Body: `{ "draftId": "...", "sendAt": "2026-08-30T18:00:00.000Z", "refreshToken": "..." }`
+- Optional `idempotencyKey` (one client key per draft and version). A second POST with the same key returns the existing row (`replay: true`) and does not create another schedule. The key is an id, stored only as a KV index, not message content.
 - `sendAt` may also be unix milliseconds.
 - Rejects message bodies (`raw`, `body`, `text`, etc.).
 
@@ -60,7 +61,7 @@ When both are set, the composer shows **Send later**. The main process creates a
 
 `GET /schedule/:id` — the row without `refreshToken`.
 
-`PATCH /schedule/:id` — `sendAt`, `state` (`scheduled` or `on_hold`), `previewThreadIds`, `reviewerEmails`, `version` (clears votes), `resetVotes`, `releaseNow`, `quietHours`. Optional `label` is used only to mint new action links and is not stored.
+`PATCH /schedule/:id` — `sendAt`, `state` (`scheduled` or `on_hold`), `previewThreadIds`, `reviewerEmails`, `version` (clears votes), `resetVotes`, `releaseNow`, `quietHours`. Optional `label` is used only to mint new action links and is not stored. An empty `reviewerEmails` list on a review row turns it into `kind: "send_later"` at the same `sendAt`.
 
 Review rows may include `kind: "review"`, `reviewerEmails`, `senderEmail`, `version`, `untilApproved`, and `quietHours`. `untilApproved` omits `sendAt`. A short `label` may be sent so the confirm page can name the email; it is not written to KV.
 

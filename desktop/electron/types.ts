@@ -217,6 +217,7 @@ export type ScheduleMailPayload = SendMailPayload & {
       timeZone: string;
     };
     previewThreadIds?: string[];
+    idempotencyKey?: string;
   };
 };
 

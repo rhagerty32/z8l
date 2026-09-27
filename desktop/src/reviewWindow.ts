@@ -33,7 +33,7 @@ export type ReviewSettings = {
   suggestReview: boolean;
 };
 
-export type ReviewEventType = "send_early_vote" | "concern" | "hold" | "release" | "edited" | "sent" | "cancelled";
+export type ReviewEventType = "send_early_vote" | "concern" | "hold" | "release" | "edited" | "sent" | "cancelled" | "bounced";
 
 export type ReviewEvent = {
   type: ReviewEventType;
@@ -66,6 +66,8 @@ export type ReviewedSend = {
   error?: string;
   quietDeferred?: boolean;
   seenVoteCount?: number;
+  /** Stable across retries of the same draft version. The worker dedupes on it. */
+  idempotencyKey?: string;
 };
 
 export type ComposerReview = {
@@ -324,6 +326,20 @@ export function patchReviewedSend(id: string, patch: Partial<ReviewedSend>) {
   upsertReviewedSend({ ...current, ...patch, id });
 }
 
+export function removeReviewedSend(id: string) {
+  data = { ...store(), sends: store().sends.filter((item) => item.id !== id) };
+  persist();
+  emit();
+}
+
+/** One key per send id and version, so a retry cannot open a second schedule. */
+export function reviewIdempotencyKey(sendId: string, version: number): string {
+  const versionNumber = Number.isFinite(version) && version >= 1 ? Math.floor(version) : 1;
+  return `${sendId}:v${versionNumber}`;
+}
+
+export const LAST_REVIEWER_NOTICE = "Removing the last reviewer turns this into a normal scheduled send.";
+
 export function uniqueEmails(emails: string[]): string[] {
   const out: string[] = [];
   for (const email of emails) {
@@ -487,7 +503,33 @@ export function classifyReply(text: string): "hold" | "send_early" | "concern" |
 }
 
 export function isBounceSender(email: string): boolean {
-  return /mailer-daemon|postmaster/i.test(email);
+  return /mailer-daemon|postmaster|mailerdaemon/i.test(email);
+}
+
+/**
+ * Pull reviewer addresses a bounce notice names. Quoted message text is ignored
+ * unless a delivery-status field points at that address.
+ */
+export function bouncedReviewers(body: string, reviewers: string[]): string[] {
+  const known = new Set(reviewers.map(normalizeEmail));
+  const found = new Set<string>();
+  const patterns = [
+    /(?:final-recipient|original-recipient):\s*rfc822;\s*<?([^>\s,;]+)>?/gi,
+    /x-failed-recipients:\s*([^\n]+)/gi,
+    /wasn['’]t delivered to\s+<?([^>\s,;]+)>?/gi,
+    /delivery to\s+<?([^>\s,;]+)>?\s+failed/gi,
+    /<([^>\s]+@[^>\s]+)>:\s*(?:host |recipient address rejected|user unknown)/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of body.matchAll(pattern)) {
+      const chunk = match[1] ?? "";
+      for (const part of chunk.split(/[\s,;]+/)) {
+        const email = normalizeEmail(part.replace(/^<|>$/g, ""));
+        if (known.has(email)) found.add(email);
+      }
+    }
+  }
+  return [...found];
 }
 
 function listLine(label: string, emails: string[]): string | null {
@@ -566,7 +608,7 @@ export function reviewerViews(send: ReviewedSend): { email: string; status: Revi
     if (events.some((event) => event.type === "hold") || (send.state === "on_hold" && events.some((event) => event.type === "hold"))) {
       return { email, status: "Hold" };
     }
-    if (isBounceSender(email)) return { email, status: "Bounced" };
+    if (events.some((event) => event.type === "bounced")) return { email, status: "Bounced" };
     if (events.some((event) => event.type === "concern")) return { email, status: "Concern" };
     if (events.some((event) => event.type === "send_early_vote")) return { email, status: "Voted send early" };
     if (send.state === "on_hold" && events.length === 0 && send.events.some((event) => event.type === "hold" && normalizeEmail(event.by) === key)) {
@@ -615,6 +657,25 @@ export function updatedNote(subject: string, version: number): string {
   return `Updated: ${previewSubject(subject, version)}\nThe send time is unchanged. This note replaces the earlier preview.`;
 }
 
+export function cancelledNote(
+  subject: string,
+  version: number,
+  reason: "cancelled" | "replaced",
+): { subject: string; text: string } {
+  const title = previewSubject(subject, version);
+  const subjectLine = `Cancelled: ${title}`;
+  if (reason === "replaced") {
+    return {
+      subject: subjectLine,
+      text: `${subjectLine}\nA newer preview replaces this one. Ignore the earlier review email.`,
+    };
+  }
+  return {
+    subject: subjectLine,
+    text: `${subjectLine}\nThis send was cancelled and will not go out.`,
+  };
+}
+
 export type MailMessage = { id: string; from: string; body: string; sentAt: string };
 
 export function absorbPreviewReplies(args: {
@@ -637,8 +698,9 @@ export function absorbPreviewReplies(args: {
     if (!from || from === self) continue;
     const intent = classifyReply(message.body);
     if (isBounceSender(from)) {
-      events.push({ type: "concern", by: from, at: message.sentAt || args.now, messageId: message.id });
-      concern = true;
+      for (const email of bouncedReviewers(message.body, args.send.reviewerEmails)) {
+        events.push({ type: "bounced", by: email, at: message.sentAt || args.now, messageId: message.id });
+      }
       continue;
     }
     if (intent === "hold") {

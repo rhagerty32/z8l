@@ -428,11 +428,16 @@ class SyncWorker {
       throw new Error(ingest.error || "Could not queue the scheduled send.");
     }
 
-    console.log(`[z8l] scheduled draft ${draftId} for ${ingest.sendAt ?? payload.sendAt ?? "approval"}`);
+    const scheduledDraftId = ingest.replay && ingest.draftId ? ingest.draftId : draftId;
+    if (ingest.replay && scheduledDraftId !== draftId) {
+      await this.withSendClient((client) => client.deleteDraft(draftId)).catch(() => undefined);
+    }
+
+    console.log(`[z8l] scheduled draft ${scheduledDraftId} for ${ingest.sendAt ?? payload.sendAt ?? "approval"}`);
     return {
-      scheduleId: ingest.id ?? draftId,
+      scheduleId: ingest.id ?? scheduledDraftId,
       sendAt: ingest.sendAt === undefined ? payload.sendAt : ingest.sendAt,
-      draftId,
+      draftId: scheduledDraftId,
       actionLinks: ingest.actionLinks,
     };
   }

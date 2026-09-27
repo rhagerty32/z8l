@@ -2943,12 +2943,14 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
     0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 78%, var(--text));
 }
 
+/* Toggle stacks sit on the section. No second tray. */
 .settings-theme .pref-control-stack {
   gap: 0;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .settings-theme .pref-toggle-row {
@@ -2958,12 +2960,30 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .settings-theme .pref-control-stack .pref-toggle-row {
-  border-radius: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  position: relative;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
 }
 
-.settings-theme .pref-control-stack .pref-toggle-row:last-child {
-  border-bottom: 0;
+.settings-theme .pref-control-stack .pref-toggle-row + .pref-toggle-row::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--border) 70%, transparent);
+  pointer-events: none;
+}
+
+.settings-theme .pref-control-stack .pref-toggle-row:hover::before,
+.settings-theme .pref-control-stack .pref-toggle-row:focus-within::before,
+.settings-theme .pref-control-stack .pref-toggle-row:hover + .pref-toggle-row::before,
+.settings-theme .pref-control-stack .pref-toggle-row:focus-within + .pref-toggle-row::before {
+  opacity: 0;
 }
 
 .settings-theme .pref-toggle-row:hover:not(:focus-within) {

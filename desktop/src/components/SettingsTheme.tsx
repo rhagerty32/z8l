@@ -31,7 +31,6 @@ import {
   setWindowGradient,
   subscribeColorTheme,
   surpriseColors,
-  tintedFieldBackground,
   type ColorScheme,
   type ColorToken,
   type ThemeColors,
@@ -707,7 +706,7 @@ function ColorField({
         {label}
         <em>{detail}</em>
       </span>
-      <div className="theme-color-field" style={{ background: tintedFieldBackground(value) }}>
+      <div className="theme-color-field">
         <input
           ref={pickerRef}
           className="theme-color-native"

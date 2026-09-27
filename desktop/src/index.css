@@ -2526,14 +2526,16 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: var(--type-caption);
 }
 
-.theme-color-actions .ghost-chip:hover {
+.theme-color-actions .ghost-chip:hover:not(:focus-visible) {
   background: var(--hover);
   color: var(--text);
 }
@@ -2593,12 +2595,34 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  height: 36px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   min-width: 0;
   position: relative;
+}
+
+.theme-color-field::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 0;
+  height: 1px;
+  background: color-mix(in srgb, var(--border) 70%, transparent);
+  pointer-events: none;
+}
+
+.theme-color-field:hover:not(:focus-within) {
+  background: var(--hover);
+}
+
+.theme-color-field:hover:not(:focus-within)::after,
+.theme-color-field:focus-within::after {
+  opacity: 0;
 }
 
 .theme-color-native {
@@ -3087,7 +3111,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: inherit;
 }
 
-.settings-theme .ghost-chip,
 .settings-theme .settings-save {
   display: inline-flex;
   align-items: center;
@@ -3107,10 +3130,29 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   font-size: var(--type-caption);
 }
 
-.settings-theme .ghost-chip:hover,
 .settings-theme .settings-save:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
+}
+
+/* Share, Import, and Surprise sit on the section. No chip tray. */
+.settings-theme .theme-color-actions .ghost-chip {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.settings-theme .theme-color-actions .ghost-chip:hover:not(:focus-visible) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.settings-theme .theme-color-actions .ghost-chip:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
+  z-index: 1;
 }
 
 .settings-theme .settings-text-input {
@@ -3127,11 +3169,19 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .settings-theme .settings-text-input:focus,
-.settings-theme .settings-text-input:focus-visible,
-.settings-theme .theme-color-field:focus-within {
+.settings-theme .settings-text-input:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+/* Color rows sit on the section. Ring the row; do not redraw a bordered box. */
+.settings-theme .theme-color-field:focus-within {
+  outline: none;
+  border: 0;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 .settings-theme .theme-color-hex:focus,
@@ -11227,16 +11277,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .recipient-typeahead-list {
@@ -11245,9 +11290,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   min-height: 0;
   max-height: min(240px, 40vh);
   overflow-y: auto;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .recipient-typeahead-item {
@@ -11437,25 +11483,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .reply-mode-well {
   display: flex;
   flex-direction: column;
-  padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .reply-mode-list {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .reply-mode-option {

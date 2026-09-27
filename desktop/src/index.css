@@ -2179,10 +2179,11 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   flex-direction: column;
   margin-top: 4px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--hover) 35%, var(--bg-elev));
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: none;
+  box-shadow: none;
 }
 
 .unread-preview {
@@ -3062,11 +3063,19 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   box-shadow: none;
 }
 
+/* Unread and thread previews sit on the section. No second tray. */
 .settings-theme .unread-preview-well,
 .settings-theme .thread-settings-preview {
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.settings-theme .thread-settings-preview-head,
+.settings-theme .thread-settings-preview-thread {
+  background: transparent;
 }
 
 .settings-theme .settings-thread-studio {
@@ -6766,10 +6775,11 @@ mark.thread-find.is-current {
   position: sticky;
   top: 8px;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elev);
-  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
 }
 
 .thread-settings-preview-head {
@@ -6778,8 +6788,8 @@ mark.thread-find.is-current {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 42%, var(--bg-elev));
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
 }
 
 .thread-settings-preview-head strong {
@@ -6800,7 +6810,7 @@ mark.thread-find.is-current {
   max-height: min(72vh, 640px);
   overflow-x: hidden;
   overflow-y: auto;
-  background: var(--bg-thread);
+  background: transparent;
 }
 
 .thread-settings-preview-thread .sender-digest {

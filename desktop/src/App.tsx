@@ -25,7 +25,8 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
-import { findPreview, findPreviewQuery, labelPreview, palettePreview, settingsPreview } from "./uiPreview";
+import { findPreview, findPreviewQuery, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
+import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
 import {
@@ -43,6 +44,7 @@ export function App() {
   const findSeed = useRef(findPreview()).current;
   const findSeeded = useRef(false);
   const settingsSeed = useRef(settingsPreview()).current;
+  const reviewSeed = useRef(reviewPreview()).current;
   const settingsSeeded = useRef(false);
   const labelSeed = useRef(labelPreview()).current;
   const labelSeeded = useRef(false);
@@ -96,6 +98,17 @@ export function App() {
     settingsSeeded.current = true;
     actions().openSettings(settingsSeed.section);
   }, [settingsSeed, labelSeed]);
+
+  const reviewSeeded = useRef(false);
+  useLayoutEffect(() => {
+    if (reviewSeed === "off" || reviewSeed === "confirm" || reviewSeeded.current) return;
+    reviewSeeded.current = true;
+    actions().installReviewPreview(reviewSeed);
+  }, [reviewSeed]);
+
+  useEffect(() => {
+    actions().absorbReviewedMailbox();
+  }, [state.messages, state.conversations]);
 
   useLayoutEffect(() => {
     if (labelSeed.mode === "off" || labelSeeded.current) return;
@@ -363,6 +376,10 @@ export function App() {
     .filter(Boolean)
     .join(" ");
 
+  if (state.uiPreview && reviewSeed === "confirm") {
+    return <ReviewConfirmScreen />;
+  }
+
   return (
     <>
       {state.uiPreview ? (
@@ -379,6 +396,7 @@ export function App() {
         >
           <Sidebar state={state} />
           <SidebarInset className={mailMainClass}>
+            {state.account ? <ReviewBanner accountId={state.account.email} /> : null}
             {listOpen ? <ConversationList state={state} onSearch={openPalette} /> : null}
             <ThreadWorkspace state={state} />
             <ThreadInspector state={state} conversation={conversation} open={inspectorOpen} />

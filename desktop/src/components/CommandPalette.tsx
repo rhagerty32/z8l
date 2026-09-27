@@ -428,6 +428,7 @@ function paletteCommands(state: AppState): PaletteCommand[] {
     { id: "slash", title: "Slash commands" },
     { id: "signature", title: "Signature" },
     { id: "integrations", title: "Plugins" },
+    { id: "review", title: "Review Window" },
   ];
 
   return [

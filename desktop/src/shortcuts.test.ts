@@ -23,7 +23,13 @@ test("send is ⌘↵ by default; Enter is not send", () => {
   const alt = SHORTCUTS.find((item) => item.id === "sendAlternate");
   assert.deepEqual(send?.default, { key: "enter", meta: true });
   assert.deepEqual(newline?.default, { key: "enter", shift: true });
-  assert.deepEqual(later?.default, { key: "enter", meta: true, shift: true });
+  assert.deepEqual(later?.default, { key: "enter", meta: true, alt: true });
+  const reviewSend = SHORTCUTS.find((item) => item.id === "sendWithReview");
+  const toggleReview = SHORTCUTS.find((item) => item.id === "toggleReview");
+  assert.deepEqual(reviewSend?.default, { key: "enter", meta: true, shift: true });
+  assert.deepEqual(toggleReview?.default, { key: "r", meta: true, shift: true });
+  assert.equal(formatShortcut(reviewSend!.default), "⇧⌘↵");
+  assert.equal(formatShortcut(toggleReview!.default), "⇧⌘R");
   assert.equal(alt?.default.key, "");
 });
 

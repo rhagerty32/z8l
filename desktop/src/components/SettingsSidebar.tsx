@@ -1,4 +1,4 @@
-import { CircleUser, Keyboard, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag } from "lucide-react";
+import { CircleUser, Keyboard, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
 import { actions, type AppState, type SettingsSection } from "../store";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: typeof SunMoon }[] = [
@@ -9,6 +9,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: type
   { id: "labels", label: "Labels", icon: Tag },
   { id: "slash", label: "Slash commands", icon: Slash },
   { id: "signature", label: "Signature", icon: PenLine },
+  { id: "review", label: "Review Window", icon: Users },
   { id: "integrations", label: "Plugins", icon: Plug },
 ];
 

@@ -110,14 +110,86 @@ export type FetchAttachmentResult = {
   mimeType: string;
 };
 
+export type ScheduleQuietHours = {
+  enabled: boolean;
+  days: number[];
+  start: string;
+  end: string;
+  timeZone: string;
+};
+
+export type ScheduleReviewMeta = {
+  kind: "review";
+  reviewerEmails: string[];
+  version: number;
+  senderEmail: string;
+  label?: string;
+  untilApproved?: boolean;
+  quietHours?: ScheduleQuietHours;
+  previewThreadIds?: string[];
+};
+
 export type ScheduleMailPayload = SendMailPayload & {
-  sendAt: string;
+  sendAt: string | null;
+  review?: ScheduleReviewMeta;
+};
+
+export type ReviewActionLink = {
+  email: string;
+  sendEarly: string;
+  hold: string;
 };
 
 export type ScheduleMailResult = {
   scheduleId: string;
-  sendAt: string;
+  sendAt: string | null;
   draftId?: string;
+  actionLinks?: ReviewActionLink[];
+};
+
+export type ReviewPreviewPayload = {
+  to: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  replyTo: string;
+  attachments: SendMailAttachment[];
+};
+
+export type ReviewPreviewResult = {
+  messageId: string;
+  threadId: string;
+};
+
+export type SchedulePatch = {
+  sendAt?: string | null;
+  state?: "scheduled" | "on_hold";
+  previewThreadIds?: string[];
+  reviewerEmails?: string[];
+  version?: number;
+  quietHours?: ScheduleQuietHours;
+  senderEmail?: string;
+  untilApproved?: boolean;
+  resetVotes?: boolean;
+  releaseNow?: boolean;
+  label?: string;
+  sendEarlyVotes?: string[];
+  actionLinks?: ReviewActionLink[];
+};
+
+export type PublicSchedule = {
+  id?: string;
+  draftId?: string;
+  sendAt?: number | null;
+  state?: "scheduled" | "on_hold";
+  reviewerEmails?: string[];
+  sendEarlyVotes?: string[];
+  version?: number;
+  previewThreadIds?: string[];
+  untilApproved?: boolean;
+  quietDeferred?: boolean;
+  kind?: string;
+  actionLinks?: ReviewActionLink[];
 };
 
 export type CancelScheduledMailPayload = {
@@ -258,6 +330,10 @@ export type DesktopAPI = {
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
   cancelScheduledMail?: (payload: CancelScheduledMailPayload) => Promise<void>;
+  sendReviewPreview?: (payload: ReviewPreviewPayload) => Promise<ReviewPreviewResult>;
+  patchScheduledMail?: (payload: { scheduleId: string; patch: SchedulePatch }) => Promise<PublicSchedule>;
+  getScheduledMail?: (scheduleId: string) => Promise<PublicSchedule | null>;
+  updateScheduledDraft?: (payload: ScheduleMailPayload & { draftId: string }) => Promise<void>;
   archive: (id: string) => Promise<void>;
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;

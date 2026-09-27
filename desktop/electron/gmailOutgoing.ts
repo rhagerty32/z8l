@@ -21,6 +21,7 @@ export type Rfc822Args = {
   to: string[];
   cc: string[];
   bcc: string[];
+  replyTo?: string;
   subject: string;
   body: string;
   htmlBody?: string;
@@ -79,6 +80,7 @@ export function buildRfc822(args: Rfc822Args): Buffer {
   ];
   if (args.cc.length) headers.push(["Cc", args.cc.map((email) => mailbox("", email)).join(", ")]);
   if (args.bcc.length) headers.push(["Bcc", args.bcc.map((email) => mailbox("", email)).join(", ")]);
+  if (args.replyTo?.includes("@")) headers.push(["Reply-To", mailbox("", args.replyTo)]);
   headers.push(
     ["Subject", encodedWord(args.subject)],
     ["Date", rfc2822Date(new Date())],

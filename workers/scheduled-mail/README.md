@@ -20,15 +20,23 @@ npx wrangler kv namespace create SCHEDULED_MAIL
 npx wrangler secret put INGEST_KEY
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET   # if your Desktop client has one
+npx wrangler secret put REVIEW_LINK_SECRET     # signs reviewer Send early / Hold links
 ```
+
+`REVIEW_LINK_SECRET` is only required for the preview buttons. Without it, reviewers can still reply `hold` or `send`.
 
 4. Deploy:
 
 ```bash
+cd workers/scheduled-mail
+npm install
+npm test
 npm run deploy
 ```
 
-The worker exposes `POST /schedule` (ingest key required) and runs a `*/2 * * * *` UTC cron to send due drafts via `users/me/drafts/send`.
+The worker exposes `POST /schedule`, `GET /schedule/:id`, `PATCH /schedule/:id`, and `DELETE /schedule/:id` (ingest key required). Reviewer links are `GET /r/:token` (confirm page; does not vote) and `POST /r/:token` (records the vote). A `*/2 * * * *` UTC cron sends due drafts via `users/me/drafts/send`, skips `state: "on_hold"`, and reads preview threads for `hold` / `send` replies. KV still stores ids and flags only, never message content. Existing Send later rows omit the new fields and keep working.
+
+The public origin (`SCHEDULE_WORKER_URL` in `desktop/.env`) is what action links use. Set that to the deployed `*.workers.dev` URL before sending a review.
 
 ## Electron wiring
 
@@ -49,3 +57,11 @@ When both are set, the composer shows **Send later**. The main process creates a
 - Rejects message bodies (`raw`, `body`, `text`, etc.).
 
 `DELETE /schedule/:id` — cancel a queued row (same auth).
+
+`GET /schedule/:id` — the row without `refreshToken`.
+
+`PATCH /schedule/:id` — `sendAt`, `state` (`scheduled` or `on_hold`), `previewThreadIds`, `reviewerEmails`, `version` (clears votes), `resetVotes`, `releaseNow`, `quietHours`. Optional `label` is used only to mint new action links and is not stored.
+
+Review rows may include `kind: "review"`, `reviewerEmails`, `senderEmail`, `version`, `untilApproved`, and `quietHours`. `untilApproved` omits `sendAt`. A short `label` may be sent so the confirm page can name the email; it is not written to KV.
+
+`GET /r/:token` shows a confirm page and does not vote. `POST /r/:token` records Send early or Hold. Tokens are HMAC-signed with `REVIEW_LINK_SECRET`, single use, and tied to one reviewer and one version.

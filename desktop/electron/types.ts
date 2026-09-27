@@ -201,13 +201,39 @@ export type FetchAttachmentResult = {
 };
 
 export type ScheduleMailPayload = SendMailPayload & {
-  sendAt: string;
+  sendAt: string | null;
+  review?: {
+    kind: "review";
+    reviewerEmails: string[];
+    version: number;
+    senderEmail: string;
+    label?: string;
+    untilApproved?: boolean;
+    quietHours?: {
+      enabled: boolean;
+      days: number[];
+      start: string;
+      end: string;
+      timeZone: string;
+    };
+    previewThreadIds?: string[];
+  };
 };
 
 export type ScheduleMailResult = {
   scheduleId: string;
-  sendAt: string;
+  sendAt: string | null;
   draftId?: string;
+  actionLinks?: { email: string; sendEarly: string; hold: string }[];
+};
+
+export type ReviewPreviewPayload = {
+  to: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  replyTo: string;
+  attachments: { filename: string; mimeType?: string; dataURL?: string; fileURL?: string }[];
 };
 
 export type GoogleSession = {

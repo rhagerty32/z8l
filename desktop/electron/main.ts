@@ -152,6 +152,10 @@ function registerIpc() {
   ipcMain.handle("z8l:cancel-scheduled-mail", (_event, payload: { scheduleId: string; draftId?: string }) =>
     syncWorker.cancelScheduledMail(payload),
   );
+  ipcMain.handle("z8l:send-review-preview", (_event, payload) => syncWorker.sendReviewPreview(payload));
+  ipcMain.handle("z8l:patch-scheduled-mail", (_event, payload) => syncWorker.patchScheduledMail(payload));
+  ipcMain.handle("z8l:get-scheduled-mail", (_event, scheduleId: string) => syncWorker.getScheduledMail(scheduleId));
+  ipcMain.handle("z8l:update-scheduled-draft", (_event, payload) => syncWorker.updateScheduledDraft(payload));
   ipcMain.handle("z8l:archive", (_event, id: string) => syncWorker.archive(id));
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));
   ipcMain.handle("z8l:trash", (_event, id: string) => syncWorker.trash(id));

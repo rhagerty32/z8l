@@ -36,7 +36,13 @@ import {
   type Prefs,
 } from "./mailStore.js";
 import { cancelGoogleSignIn, signInWithGoogle, validAccessToken } from "./oauth.js";
-import { deleteScheduleIngest, postScheduleIngest } from "./scheduleMail.js";
+import {
+  deleteScheduleIngest,
+  getScheduleIngest,
+  patchScheduleIngest,
+  postScheduleIngest,
+  type SchedulePatchBody,
+} from "./scheduleMail.js";
 import { ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
 import type {
@@ -376,8 +382,9 @@ class SyncWorker {
       throw new Error("Not signed in to Gmail.");
     }
 
-    const sendAtMs = Date.parse(payload.sendAt);
-    if (!Number.isFinite(sendAtMs) || sendAtMs <= Date.now()) {
+    const untilApproved = payload.review?.untilApproved === true;
+    const sendAtMs = payload.sendAt ? Date.parse(payload.sendAt) : NaN;
+    if (!untilApproved && (!Number.isFinite(sendAtMs) || sendAtMs <= Date.now())) {
       throw new Error("Choose a send time in the future.");
     }
 
@@ -413,15 +420,81 @@ class SyncWorker {
 
     const ingest = await postScheduleIngest({
       draftId,
-      sendAt: new Date(sendAtMs).toISOString(),
+      sendAt: untilApproved ? null : new Date(sendAtMs).toISOString(),
       refreshToken: session.refreshToken,
+      review: payload.review,
     });
     if (!ingest.ok) {
       throw new Error(ingest.error || "Could not queue the scheduled send.");
     }
 
-    console.log(`[z8l] scheduled draft ${draftId} for ${ingest.sendAt ?? payload.sendAt}`);
-    return { scheduleId: ingest.id ?? draftId, sendAt: ingest.sendAt ?? payload.sendAt, draftId };
+    console.log(`[z8l] scheduled draft ${draftId} for ${ingest.sendAt ?? payload.sendAt ?? "approval"}`);
+    return {
+      scheduleId: ingest.id ?? draftId,
+      sendAt: ingest.sendAt === undefined ? payload.sendAt : ingest.sendAt,
+      draftId,
+      actionLinks: ingest.actionLinks,
+    };
+  }
+
+  async sendReviewPreview(payload: {
+    to: string[];
+    subject: string;
+    text: string;
+    html?: string;
+    replyTo: string;
+    attachments: { filename: string; mimeType?: string; dataURL?: string; fileURL?: string }[];
+  }): Promise<{ messageId: string; threadId: string }> {
+    const account = this.cache.account;
+    if (!account) throw new Error("Not signed in to Gmail.");
+    const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const rfc822 = buildRfc822({
+      fromName: account.displayName,
+      fromEmail: account.email,
+      to: uniquedEmails(payload.to),
+      cc: [],
+      bcc: [],
+      replyTo: payload.replyTo,
+      subject: payload.subject,
+      body: payload.text.trim() || " ",
+      htmlBody: payload.html?.trim(),
+      attachments,
+    });
+    const sent = await this.withSendClient((client) => client.sendMessage(rfc822));
+    return { messageId: sent.id, threadId: sent.threadId || sent.id };
+  }
+
+  async patchScheduledMail(payload: { scheduleId: string; patch: Record<string, unknown> }) {
+    const result = await patchScheduleIngest(payload.scheduleId, payload.patch as SchedulePatchBody);
+    if (!result.ok) throw new Error(result.error || "Could not update the scheduled send.");
+    return result;
+  }
+
+  async getScheduledMail(scheduleId: string) {
+    const result = await getScheduleIngest(scheduleId);
+    if (!result.ok) throw new Error(result.error || "Could not read the scheduled send.");
+    if (result.status === 404) return null;
+    return result.record ?? null;
+  }
+
+  async updateScheduledDraft(payload: ScheduleMailPayload & { draftId: string }): Promise<void> {
+    const account = this.cache.account;
+    if (!account) throw new Error("Not signed in to Gmail.");
+    const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const rfc822 = buildRfc822({
+      fromName: account.displayName,
+      fromEmail: account.email,
+      to: uniquedEmails(payload.to),
+      cc: uniquedEmails(payload.cc),
+      bcc: uniquedEmails(payload.bcc),
+      subject: payload.kind === "reply" ? replySubject(payload.subject) : payload.subject,
+      body: payload.text.trim() || " ",
+      htmlBody: payload.html?.trim(),
+      attachments,
+      inReplyTo: payload.inReplyTo,
+      references: payload.references,
+    });
+    await this.withSendClient((client) => client.updateDraft(payload.draftId, rfc822, payload.threadId));
   }
 
   async cancelScheduledMail(payload: { scheduleId: string; draftId?: string }): Promise<void> {

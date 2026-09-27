@@ -2260,9 +2260,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   gap: 8px;
   width: 100%;
   padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elev);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   text-align: left;
 }
@@ -2273,8 +2274,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .color-mode-card.is-active {
-  border-color: var(--accent);
-  background: var(--unread-bg);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
 }
 
@@ -2474,9 +2474,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: flex-start;
   gap: 6px;
   padding: 9px 10px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elev);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text);
   text-align: left;
 }
@@ -2486,8 +2487,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .theme-preset.is-active {
-  border-color: var(--accent);
-  background: var(--unread-bg);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
 }
 
 .theme-preset-swatches {
@@ -2687,9 +2687,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: center;
   gap: 6px;
   padding: 8px 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-elev);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-3);
   font-size: var(--type-caption);
   font-weight: 520;
@@ -2708,9 +2709,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .app-icon-option.is-active {
-  border-color: var(--accent);
-  background: var(--unread-bg);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
 }
 
 .appearance-settings-well {
@@ -2795,31 +2795,108 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   margin: 0 1px;
 }
 
-.settings-theme .color-mode-card,
-.settings-theme .theme-preset,
-.settings-theme .theme-option.pref-choice,
-.settings-theme .app-icon-option {
+.settings-theme .theme-option.pref-choice {
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
   background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
   color: var(--text-2);
 }
 
-.settings-theme .color-mode-card.is-active,
-.settings-theme .theme-preset.is-active,
-.settings-theme .theme-option.pref-choice.is-active,
-.settings-theme .app-icon-option.is-active {
+.settings-theme .theme-option.pref-choice.is-active {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
   color: var(--text);
 }
 
+.settings-theme .theme-option.pref-choice:hover:not(.is-active):not(:focus-visible) {
+  background-color: var(--hover);
+  color: var(--text);
+}
+
+/* Color mode, theme presets, and the app icon sit on the section. No second card. */
+.settings-theme .color-mode-card,
+.settings-theme .theme-preset,
+.settings-theme .app-icon-option {
+  position: relative;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-theme .color-mode-card.is-active,
+.settings-theme .theme-preset.is-active,
+.settings-theme .app-icon-option.is-active {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
+}
+
 .settings-theme .color-mode-card:hover:not(.is-active):not(:focus-visible),
 .settings-theme .theme-preset:hover:not(.is-active):not(:focus-visible),
-.settings-theme .theme-option.pref-choice:hover:not(.is-active):not(:focus-visible),
 .settings-theme .app-icon-option:hover:not(.is-active):not(:focus-visible) {
   background-color: var(--hover);
   color: var(--text);
+}
+
+.settings-theme .color-mode-picker,
+.settings-theme .app-icon-picker {
+  gap: 10px;
+}
+
+.settings-theme .color-mode-card + .color-mode-card::before,
+.settings-theme .app-icon-option + .app-icon-option::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: color-mix(in srgb, var(--border) 80%, transparent);
+  pointer-events: none;
+}
+
+.settings-theme .theme-preset-grid {
+  column-gap: 0;
+  row-gap: 1px;
+}
+
+.settings-theme .theme-preset {
+  padding: 10px 12px 11px;
+}
+
+.settings-theme .theme-preset:nth-child(n + 3)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  background: color-mix(in srgb, var(--border) 70%, transparent);
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .settings-theme .color-mode-card + .color-mode-card::before {
+    left: 8px;
+    right: 8px;
+    top: -6px;
+    bottom: auto;
+    width: auto;
+    height: 1px;
+  }
+
+  .settings-theme .theme-preset:nth-child(n + 2)::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -1px;
+    height: 1px;
+    background: color-mix(in srgb, var(--border) 70%, transparent);
+    pointer-events: none;
+  }
 }
 
 .settings-theme .color-mode-card:focus-visible,

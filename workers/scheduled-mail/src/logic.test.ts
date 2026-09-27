@@ -248,6 +248,26 @@ test("tokens sign, expire, and GET does not vote", async () => {
   assert.deepEqual(still.sendEarlyVotes, ["a@firm.test"]);
 });
 
+test("a tampered review link returns the invalid-link page", async () => {
+  const kv = new MemoryKv();
+  const ctx = makeCtx(kv);
+  const record = reviewRecord();
+  kv.map.set(`${KV_PREFIX}go`, JSON.stringify(record));
+  const links = await mintActionLinks(SECRET, "go", record, "Q3 pricing update", NOW);
+  const token = links[0]!.sendEarly;
+  const tampered = `${token}*`;
+  const verified = await verifyToken(SECRET, tampered, NOW);
+  assert.equal(verified.ok, false);
+  if (!verified.ok) assert.equal(verified.error, "bad_token");
+
+  const response = await route(new Request(`https://worker.test/r/${encodeURIComponent(tampered)}`), ctx);
+  assert.equal(response.status, 400);
+  const page = await response.text();
+  assert.match(page, /Link unavailable/);
+  assert.match(page, /This link is not valid/);
+  assert.equal(kv.map.get(`${KV_PREFIX}go`), JSON.stringify(record));
+});
+
 test("reply first lines and gmail thread text", () => {
   assert.equal(classifyReply("Hold\n"), "hold");
   assert.equal(classifyReply("  send early"), "send_early");

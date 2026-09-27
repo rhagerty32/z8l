@@ -692,7 +692,13 @@ export async function verifyToken(
   const sig = trimmed.slice(dot + 1);
   if (!secret.trim()) return { ok: false, error: "unconfigured" };
   const key = await hmacKey(secret);
-  const valid = await crypto.subtle.verify("HMAC", key, base64UrlToBytes(sig), new TextEncoder().encode(body));
+  let valid = false;
+  try {
+    // Invalid base64url makes atob throw; a bad signature length can throw from verify.
+    valid = await crypto.subtle.verify("HMAC", key, base64UrlToBytes(sig), new TextEncoder().encode(body));
+  } catch {
+    return { ok: false, error: "bad_token" };
+  }
   if (!valid) return { ok: false, error: "bad_token" };
   let payload: TokenPayload;
   try {

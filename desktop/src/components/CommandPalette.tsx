@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { RefreshCw, Settings } from "lucide-react";
+import { Keyboard, RefreshCw, Settings } from "lucide-react";
 import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
@@ -84,6 +84,7 @@ const PIN_RANK: Record<string, number> = {
   "toggle-inspector": 0,
   "toggle-list": 1,
   "toggle-sidebar": 2,
+  "keyboard-help": 3,
 };
 
 const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
@@ -162,11 +163,13 @@ export function restoreCommandPaletteFocus(target: HTMLElement | null) {
 export function CommandPalette({
   state,
   onClose,
+  onShowKeyboardHelp,
   initialQuery = "",
   initialActive = 0,
 }: {
   state: AppState;
   onClose: () => void;
+  onShowKeyboardHelp: () => void;
   initialQuery?: string;
   initialActive?: number;
 }) {
@@ -176,7 +179,10 @@ export function CommandPalette({
   const activeRef = useRef<HTMLButtonElement>(null);
   const seededQuery = useRef<string | null>(initialQuery);
   useShortcutBindings();
-  const rows = useMemo(() => buildRows(state, query), [state, query]);
+  const rows = useMemo(
+    () => buildRows(state, query, onShowKeyboardHelp),
+    [state, query, onShowKeyboardHelp],
+  );
   const searching = Boolean(query.trim());
   const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
 
@@ -379,9 +385,9 @@ function pinRank(id: string): number {
   return PIN_RANK[id] ?? 40;
 }
 
-function buildRows(state: AppState, rawQuery: string): PaletteRow[] {
+function buildRows(state: AppState, rawQuery: string, showKeyboardHelp: () => void): PaletteRow[] {
   const query = rawQuery.trim();
-  const commands = paletteCommands(state)
+  const commands = paletteCommands(state, showKeyboardHelp)
     .map((item) => ({
       kind: "command" as const,
       item,
@@ -414,7 +420,7 @@ function buildRows(state: AppState, rawQuery: string): PaletteRow[] {
   });
 }
 
-function paletteCommands(state: AppState): PaletteCommand[] {
+function paletteCommands(state: AppState, showKeyboardHelp: () => void): PaletteCommand[] {
   const prefs = getAppPrefs();
   const selected = state.conversations.find((c) => c.id === state.selectedID) ?? null;
   const selectedWaiting = selected ? conversationWaitingStatus(selected, state) : null;
@@ -632,6 +638,16 @@ function paletteCommands(state: AppState): PaletteCommand[] {
       pinned: false,
       group: "view",
       run: () => toggleSidebar(),
+    },
+    {
+      id: "keyboard-help",
+      title: "Keyboard shortcuts",
+      subtitle: "Cheat sheet",
+      shortcut: "keyboardHelp",
+      icon: <Keyboard size={14} strokeWidth={1.75} />,
+      pinned: true,
+      group: "view",
+      run: () => showKeyboardHelp(),
     },
   ];
 }

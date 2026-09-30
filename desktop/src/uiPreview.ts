@@ -56,6 +56,40 @@ export function palettePreview(): { mode: PalettePreviewMode; query: string; act
   return { mode: "home", query: query ?? "", active: 0 };
 }
 
+export type KeysPreviewMode = "off" | "home" | "focus" | "return";
+
+export type KeysPreview = {
+  mode: KeysPreviewMode;
+  /** Shortcut id to highlight. `focus` defaults to archive. */
+  item: string;
+};
+
+const KEYS_PREVIEW_OFF: KeysPreview = { mode: "off", item: "" };
+const KEYS_PREVIEW_MODES: KeysPreviewMode[] = ["home", "focus", "return"];
+
+/**
+ * Keyboard shortcut cheat sheet fixtures in UI preview.
+ * `?keys=home|focus|return` opens the overlay (or rings the search button for `return`).
+ * `item` overrides the focused shortcut id (`archive` by default for `focus`).
+ * `return` leaves Search focused with the presence ring, as after Escape.
+ */
+export function keysPreview(): KeysPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return KEYS_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("keys") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return KEYS_PREVIEW_OFF;
+  const item = (params.get("item") ?? "").trim();
+  const mode = KEYS_PREVIEW_MODES.includes(raw as KeysPreviewMode) ? (raw as KeysPreviewMode) : "home";
+  return { mode, item };
+}
+
+/** Shortcut id a `?keys=focus` seed should highlight. Empty keeps the first row. */
+export function keysPreviewFocusId(preview: KeysPreview): string {
+  if (preview.item) return preview.item;
+  if (preview.mode === "focus") return "archive";
+  return "";
+}
+
 export type HubSpotPreviewMode =
   | "off"
   | "home"

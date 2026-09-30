@@ -9045,6 +9045,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-hubspot-hint .shortcut-keycap,
 .command-palette .shortcut-keycap,
 .command-palette-footer-hints .shortcut-keycap,
+.keyboard-help .shortcut-keycap,
+.keyboard-help-hints .shortcut-keycap,
 .slash-menu .shortcut-keycap,
 .slash-menu-hints .shortcut-keycap,
 .reply-mode-popover .shortcut-keycap,
@@ -14418,10 +14420,16 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .command-palette-return:focus,
 .command-palette-return:focus-visible,
+.keyboard-help-return:focus,
+.keyboard-help-return:focus-visible,
 .icon-btn.command-palette-return:focus,
 .icon-btn.command-palette-return:focus-visible,
+.icon-btn.keyboard-help-return:focus,
+.icon-btn.keyboard-help-return:focus-visible,
 .icon-btn.list-header-btn.command-palette-return:focus,
 .icon-btn.list-header-btn.command-palette-return:focus-visible,
+.icon-btn.list-header-btn.keyboard-help-return:focus,
+.icon-btn.list-header-btn.keyboard-help-return:focus-visible,
 .conv-row.command-palette-return:focus,
 .conv-row.command-palette-return:focus-visible,
 .conv-row.is-selected.command-palette-return:focus,
@@ -14453,6 +14461,233 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.keyboard-help-root {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 16px 24px;
+  pointer-events: none;
+}
+
+.keyboard-help-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: color-mix(in srgb, var(--bg) 42%, rgb(0 0 0 / 0.55));
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.keyboard-help {
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  max-height: min(640px, 76vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 18px 50px rgb(0 0 0 / 0.28);
+  overflow: hidden;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  color: var(--text);
+}
+
+.keyboard-help-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 10px 12px 0;
+}
+
+.keyboard-help-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+
+.keyboard-help-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 36px;
+  margin: 6px 8px 0;
+  padding: 0 4px 0 2px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
+  background: none;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.keyboard-help-search:focus-within {
+  outline: none;
+  border-bottom-color: color-mix(in srgb, var(--unread-accent, #d57878) 50%, var(--border));
+}
+
+.keyboard-help-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: var(--type-display);
+  font-weight: 520;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.keyboard-help-search input::placeholder {
+  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  font-weight: 450;
+}
+
+.keyboard-help-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 6px 8px;
+  overscroll-behavior: auto;
+}
+
+.keyboard-help-section + .keyboard-help-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.keyboard-help-kicker {
+  margin: 0;
+  padding: 4px 8px 3px;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+}
+
+.keyboard-help-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.keyboard-help-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.keyboard-help-row strong {
+  min-width: 0;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keyboard-help-row .shortcut-hint-keys {
+  flex: none;
+  gap: 3px;
+}
+
+.keyboard-help-row:hover:not(.is-active):not(:focus):not(:focus-visible) {
+  background: var(--hover);
+}
+
+.keyboard-help-row.is-active,
+.keyboard-help-row:focus,
+.keyboard-help-row:focus-visible {
+  outline: none;
+  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
+  color: var(--text);
+}
+
+.keyboard-help-row:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.keyboard-help-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 0;
+  padding: 14px 14px 16px;
+}
+
+.keyboard-help-empty strong {
+  font-size: var(--type-caption);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-2);
+}
+
+.keyboard-help-empty span {
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.keyboard-help-footer {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.keyboard-help-hints {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.keyboard-help-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keyboard-help-hints .shortcut-hint-keys {
+  gap: 3px;
 }
 
 .grok-bot-header-btn img {

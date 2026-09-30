@@ -51,6 +51,7 @@ export type ShortcutId =
   | "toggleConversationList"
   | "toggleInspector"
   | "openSettings"
+  | "keyboardHelp"
   | "refresh";
 
 export type ShortcutBinding = {
@@ -74,7 +75,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "send",
     section: "composer",
     label: "Send",
-    description: "Send the draft (⌘↵ on Mac, Ctrl+Enter on Windows). Enter never sends.",
+    description: "Send the draft with ⌘↵. Enter never sends.",
     default: { key: "enter", meta: true },
   },
   {
@@ -351,6 +352,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: ",", meta: true },
   },
   {
+    id: "keyboardHelp",
+    section: "view",
+    label: "Keyboard shortcuts",
+    description: "Show the keyboard shortcuts cheat sheet.",
+    default: { key: "/", meta: true },
+  },
+  {
     id: "refresh",
     section: "view",
     label: "Refresh",
@@ -358,6 +366,36 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "r", meta: true, alt: true },
   },
 ];
+
+/** Shown above composer shortcuts. Defaults are ⌘↵ send and ⇧↵ newline. */
+export const COMPOSER_SHORTCUT_NOTE = "⌘↵ sends; ⇧↵ inserts a newline, unless you rebind them.";
+
+type ShortcutFocusRequest = { token: number; id: ShortcutId | null };
+
+let shortcutFocusRequest: ShortcutFocusRequest = { token: 0, id: null };
+const shortcutFocusListeners = new Set<() => void>();
+
+export function queueShortcutSettingsFocus(id: ShortcutId) {
+  shortcutFocusRequest = { token: shortcutFocusRequest.token + 1, id };
+  for (const listener of shortcutFocusListeners) listener();
+}
+
+export function subscribeShortcutFocus(listener: () => void) {
+  shortcutFocusListeners.add(listener);
+  return () => {
+    shortcutFocusListeners.delete(listener);
+  };
+}
+
+export function getShortcutFocusRequest(): ShortcutFocusRequest {
+  return shortcutFocusRequest;
+}
+
+/** Drop a consumed focus request without notifying, so Settings can keep its own focus later. */
+export function clearShortcutSettingsFocus(token: number) {
+  if (shortcutFocusRequest.token !== token) return;
+  shortcutFocusRequest.id = null;
+}
 
 const STORAGE_KEY = "z8l-shortcuts";
 const listeners = new Set<() => void>();

@@ -1027,7 +1027,7 @@ export function Composer({
     if (!reviewKey || !accountId || !onSendReviewed) return;
     const onKey = (event: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
-      if (document.querySelector(".settings-modal, .command-palette")) return;
+      if (document.querySelector(".settings-modal, .command-palette, .keyboard-help")) return;
       if (eventMatchesShortcut(event, "toggleReview")) {
         event.preventDefault();
         event.stopPropagation();

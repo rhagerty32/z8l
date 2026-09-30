@@ -4,6 +4,7 @@ import {
   setSidebarOpen,
   toggleConversationList,
   toggleInspector,
+  toggleSidebar,
   useAppPrefs,
 } from "./appPrefs";
 import {
@@ -11,6 +12,11 @@ import {
   rememberCommandPaletteOpener,
   restoreCommandPaletteFocus,
 } from "./components/CommandPalette";
+import {
+  KeyboardHelp,
+  rememberKeyboardHelpOpener,
+  restoreKeyboardHelpFocus,
+} from "./components/KeyboardHelp";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestOpenConversationActions } from "./conversationActions";
 import { ConversationList } from "./components/ConversationList";
@@ -22,10 +28,10 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "./shortcuts";
+import { eventMatchesBinding, eventMatchesShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
-import { findPreview, findPreviewQuery, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
+import { findPreview, findPreviewQuery, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
@@ -51,6 +57,12 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(paletteSeed.mode !== "off");
   const paletteReturn = useRef<HTMLElement | null>(null);
   const paletteWasOpen = useRef(false);
+  const suppressPaletteRestore = useRef(false);
+  const keysSeed = useRef(keysPreview()).current;
+  const [keysOpen, setKeysOpen] = useState(keysSeed.mode === "home" || keysSeed.mode === "focus");
+  const keysReturn = useRef<HTMLElement | null>(null);
+  const keysWasOpen = useRef(false);
+  const suppressKeysRestore = useRef(false);
   const find = useWorkspaceFind(state);
   useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
 
@@ -69,8 +81,42 @@ export function App() {
     paletteWasOpen.current = false;
     const opener = paletteReturn.current;
     paletteReturn.current = null;
+    if (suppressPaletteRestore.current) {
+      suppressPaletteRestore.current = false;
+      return;
+    }
     restoreCommandPaletteFocus(opener);
   }, [paletteOpen]);
+
+  useLayoutEffect(() => {
+    if (keysSeed.mode !== "return") return;
+    const opener = document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']");
+    if (opener) restoreKeyboardHelpFocus(opener);
+  }, [keysSeed]);
+
+  useLayoutEffect(() => {
+    if (keysOpen) {
+      if (!keysReturn.current) keysReturn.current = rememberKeyboardHelpOpener();
+      keysWasOpen.current = true;
+      return;
+    }
+    if (!keysWasOpen.current) return;
+    keysWasOpen.current = false;
+    const opener = keysReturn.current;
+    keysReturn.current = null;
+    if (suppressKeysRestore.current) {
+      suppressKeysRestore.current = false;
+      return;
+    }
+    restoreKeyboardHelpFocus(opener);
+  }, [keysOpen]);
+
+  const showKeyboardHelp = () => {
+    if (paletteOpen) suppressPaletteRestore.current = true;
+    keysReturn.current = (paletteOpen ? paletteReturn.current : null) ?? rememberKeyboardHelpOpener();
+    setPaletteOpen(false);
+    setKeysOpen(true);
+  };
 
   useLayoutEffect(() => {
     if (findSeeded.current || findSeed.mode === "off") return;
@@ -141,6 +187,29 @@ export function App() {
         if (typing) return;
         e.preventDefault();
         actions().redoMailbox();
+        return;
+      }
+
+      if (eventMatchesShortcut(e, "keyboardHelp")) {
+        const binding = getBinding("keyboardHelp");
+        if (typing && !binding.meta) return;
+        e.preventDefault();
+        if (keysOpen) {
+          setKeysOpen(false);
+          return;
+        }
+        if (paletteOpen) suppressPaletteRestore.current = true;
+        keysReturn.current = (paletteOpen ? paletteReturn.current : null) ?? rememberKeyboardHelpOpener();
+        if (paletteOpen) setPaletteOpen(false);
+        setKeysOpen(true);
+        return;
+      }
+
+      if (keysOpen) {
+        if (e.key === "Escape" || eventMatchesShortcut(e, "cancel")) {
+          e.preventDefault();
+          setKeysOpen(false);
+        }
         return;
       }
 
@@ -228,6 +297,11 @@ export function App() {
       if (eventMatchesShortcut(e, "toggleInspector")) {
         e.preventDefault();
         toggleInspector();
+        return;
+      }
+      if (eventMatchesShortcut(e, "toggleSidebar")) {
+        e.preventDefault();
+        toggleSidebar();
         return;
       }
       if (eventMatchesShortcut(e, "toggleConversationList")) {
@@ -362,6 +436,7 @@ export function App() {
     prefs.inboxSortMode,
     prefs.waitingEnabled,
     paletteOpen,
+    keysOpen,
     find.hits.length,
   ]);
 
@@ -410,6 +485,17 @@ export function App() {
           initialQuery={paletteSeed.query}
           initialActive={paletteSeed.active}
           onClose={() => setPaletteOpen(false)}
+          onShowKeyboardHelp={showKeyboardHelp}
+        />
+      ) : null}
+      {keysOpen ? (
+        <KeyboardHelp
+          initialId={keysPreviewFocusId(keysSeed)}
+          seedFocus={keysSeed.mode === "focus"}
+          onClose={(options) => {
+            if (options?.restore === false) suppressKeysRestore.current = true;
+            setKeysOpen(false);
+          }}
         />
       ) : null}
     </>

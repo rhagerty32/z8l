@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
-import { isRecordingShortcut, type ShortcutBinding } from "../shortcuts";
+import { getShortcutFocusRequest, isRecordingShortcut, type ShortcutBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
 import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
@@ -40,6 +40,7 @@ function settingsNavRows(root: HTMLElement | null): HTMLElement[] {
 
 function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null): boolean {
   if (isRecordingShortcut()) return true;
+  if (document.querySelector(".keyboard-help")) return true;
   if (document.querySelector(".label-color-picker")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
   if (root?.querySelector(".settings-slash.is-editing")) return true;
@@ -98,6 +99,7 @@ export function SettingsModal({ state }: { state: AppState }) {
   useLayoutEffect(() => {
     // A seeded label color picker (or its Esc return) owns focus.
     if (labelSeed.mode !== "off") return;
+    if (getShortcutFocusRequest().id) return;
     const root = dialogRef.current;
     const focusKey = settingsPreviewFocusKey(previewSeed);
     const seeded = focusKey

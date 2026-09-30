@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts, SHORTCUTS } = await import("./shortcuts.ts");
+const { formatShortcut, shortcutKeyParts, SHORTCUTS, COMPOSER_SHORTCUT_NOTE } = await import("./shortcuts.ts");
 
 test("send is ⌘↵ by default; Enter is not send", () => {
   const send = SHORTCUTS.find((item) => item.id === "send");
@@ -43,6 +43,28 @@ test("conversation actions opens with period and no modifiers", () => {
   assert.equal(formatShortcut(item.default), ".");
   assert.deepEqual(shortcutKeyParts(item.default), ["."]);
   assert.equal(formatShortcut(item.default).includes("Ctrl"), false);
+});
+
+test("keyboard help is ⌘/ and shortcut copy stays Mac-only", () => {
+  const help = SHORTCUTS.find((item) => item.id === "keyboardHelp");
+  assert.ok(help);
+  assert.equal(help.section, "view");
+  assert.equal(help.label, "Keyboard shortcuts");
+  assert.deepEqual(help.default, { key: "/", meta: true });
+  assert.equal(formatShortcut(help.default), "⌘/");
+  assert.deepEqual(shortcutKeyParts(help.default), ["⌘", "/"]);
+  const send = SHORTCUTS.find((item) => item.id === "send");
+  assert.match(send?.description ?? "", /⌘↵/);
+  assert.match(send?.description ?? "", /Enter never sends/);
+  assert.equal(/Ctrl|Windows/i.test(send?.description ?? ""), false);
+  assert.match(COMPOSER_SHORTCUT_NOTE, /⌘↵ sends/);
+  assert.match(COMPOSER_SHORTCUT_NOTE, /⇧↵/);
+  assert.equal(/Return sends|Ctrl|Windows/i.test(COMPOSER_SHORTCUT_NOTE), false);
+  for (const item of SHORTCUTS) {
+    assert.equal(/Ctrl|Windows/i.test(item.label), false, item.id);
+    assert.equal(/Ctrl|Windows/i.test(item.description), false, item.id);
+    assert.equal(/Ctrl|Windows/i.test(formatShortcut(item.default)), false, item.id);
+  }
 });
 
 test("shortcut chrome always uses Mac glyphs, never Ctrl", () => {

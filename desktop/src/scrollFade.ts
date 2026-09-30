@@ -13,6 +13,7 @@ const SCROLLER_SELECTOR = [
   ".sig-inspector",
   ".attach-preview-body",
   ".command-palette-list",
+  ".keyboard-help-list",
   ".composer-editor",
   ".composer-toolbar-groups",
   ".composer-toolbar-buttons",

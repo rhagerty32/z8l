@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Search } from "lucide-react";
 import {
+  COMPOSER_SHORTCUT_NOTE,
   SHORTCUT_SECTIONS,
   SHORTCUTS,
   assignBinding,
   bindingFromEvent,
   bindingsEqual,
+  clearShortcutSettingsFocus,
   findShortcutConflict,
   formatShortcutLabel,
   getBinding,
+  getShortcutFocusRequest,
   resetBinding,
   resetBindings,
   setShortcutRecording,
+  subscribeShortcutFocus,
   useShortcutBindings,
   type ShortcutId,
 } from "../shortcuts";
@@ -30,6 +34,8 @@ export function SettingsShortcuts() {
   const [focusedId, setFocusedId] = useState<ShortcutId | null>(null);
   const armedAt = useRef(0);
   const rowRefs = useRef(new Map<ShortcutId, HTMLButtonElement>());
+  const focusRequest = useSyncExternalStore(subscribeShortcutFocus, getShortcutFocusRequest, getShortcutFocusRequest);
+  const seenFocus = useRef(0);
 
   const startRecording = (id: ShortcutId) => {
     setNote(`Type a shortcut for ${SHORTCUTS.find((item) => item.id === id)?.label ?? "this action"}.`);
@@ -93,6 +99,36 @@ export function SettingsShortcuts() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [recording, focusedId]);
+
+  useLayoutEffect(() => {
+    const request = focusRequest;
+    if (!request.id || request.token === seenFocus.current) return;
+    if (query !== "") {
+      setQuery("");
+      return;
+    }
+    const id = request.id;
+    const token = request.token;
+    const apply = () => {
+      const row = rowRefs.current.get(id);
+      if (!row) return false;
+      setFocusedId(id);
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+      return true;
+    };
+    if (!apply()) {
+      seenFocus.current = token;
+      clearShortcutSettingsFocus(token);
+      return;
+    }
+    seenFocus.current = token;
+    const frame = window.requestAnimationFrame(() => {
+      apply();
+      clearShortcutSettingsFocus(token);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusRequest, query]);
 
   const matchesQuery = (id: ShortcutId, label: string, description: string) => {
     const q = query.trim().toLowerCase();
@@ -220,9 +256,7 @@ export function SettingsShortcuts() {
                 <div className="shortcut-section-head">
                   <h3 className="shortcut-section-kicker">{section.title}</h3>
                   {section.id === "composer" ? (
-                    <span className="shortcut-section-note">
-                      Return sends; ⇧Return inserts a newline, unless you rebind them.
-                    </span>
+                    <span className="shortcut-section-note">{COMPOSER_SHORTCUT_NOTE}</span>
                   ) : null}
                 </div>
                 <ul className="shortcut-list">

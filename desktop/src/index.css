@@ -3111,21 +3111,17 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: inherit;
 }
 
+/* Import Apply sits on the section, same as Share / Import / Surprise me. */
 .settings-theme .settings-save {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: var(--type-caption);
 }
@@ -3133,6 +3129,14 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .settings-theme .settings-save:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
+}
+
+.settings-theme .settings-save:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
+  z-index: 1;
 }
 
 /* Share, Import, and Surprise sit on the section. No chip tray. */
@@ -3155,24 +3159,35 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   z-index: 1;
 }
 
+/* Import field sits on the section. Bottom hairline, no clay tray. */
 .settings-theme .settings-text-input {
   max-width: none;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  position: relative;
+}
+
+.settings-theme .theme-import-row .settings-text-input {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 6px 6px 0 0;
+}
+
+.settings-theme .theme-import-row .settings-text-input:hover:not(:focus):not(:focus-visible) {
+  background: var(--hover);
 }
 
 .settings-theme .settings-text-input:focus,
 .settings-theme .settings-text-input:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: transparent;
+  border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 /* Color rows sit on the section. Ring the row; do not redraw a bordered box. */

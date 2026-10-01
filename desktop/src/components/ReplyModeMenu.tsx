@@ -252,36 +252,34 @@ export function ReplyModeMenu({
               }}
             >
               <div className="reply-mode-kicker">Addressing</div>
-              <div className="reply-mode-well">
-                <div className="reply-mode-list">
-                  {OPTIONS.map((option) => {
-                    const Icon = option.icon;
-                    const selected = value === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        data-reply-mode-item=""
-                        data-reply-mode-value={option.value}
-                        tabIndex={-1}
-                        className={selected ? "reply-mode-option is-checked" : "reply-mode-option"}
-                        onClick={() => select(option.value)}
-                      >
-                        <span className="reply-mode-option-icon">
-                          <Icon size={14} strokeWidth={1.75} />
+              <div className="reply-mode-list">
+                {OPTIONS.map((option) => {
+                  const Icon = option.icon;
+                  const selected = value === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      data-reply-mode-item=""
+                      data-reply-mode-value={option.value}
+                      tabIndex={-1}
+                      className={selected ? "reply-mode-option is-checked" : "reply-mode-option"}
+                      onClick={() => select(option.value)}
+                    >
+                      <span className="reply-mode-option-icon">
+                        <Icon size={14} strokeWidth={1.75} />
+                      </span>
+                      <span className="reply-mode-option-label">{option.label}</span>
+                      {selected ? (
+                        <span className="reply-mode-check">
+                          <Check size={13} strokeWidth={2.25} aria-hidden />
                         </span>
-                        <span className="reply-mode-option-label">{option.label}</span>
-                        {selected ? (
-                          <span className="reply-mode-check">
-                            <Check size={13} strokeWidth={2.25} aria-hidden />
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
               <p className="reply-mode-hints">
                 <span>

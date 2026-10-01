@@ -11428,22 +11428,16 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   letter-spacing: -0.01em;
   color: var(--text-2);
   padding: 0 8px 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
   cursor: pointer;
 }
 
 .reply-mode-trigger:hover:not([aria-expanded="true"]):not(:focus) {
   background: var(--hover);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .reply-mode-trigger:focus,
@@ -11453,15 +11447,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  border-color: transparent;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .reply-mode-trigger[aria-expanded="true"] {
   color: var(--text);
-  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: none;
+}
+
+.reply-mode-trigger[aria-expanded="true"]:focus,
+.reply-mode-trigger[aria-expanded="true"]:focus-visible,
+.reply-mode-trigger[aria-expanded="true"].composer-format-return:focus,
+.reply-mode-trigger[aria-expanded="true"].composer-format-return:focus-visible {
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .reply-mode-popover {
@@ -11495,16 +11495,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   text-transform: uppercase;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
   line-height: 1.2;
-}
-
-.reply-mode-well {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
 }
 
 .reply-mode-list {
@@ -16380,7 +16370,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-well,
 .send-later-add-form,
 .recipient-typeahead-well,
-.reply-mode-well,
 .grok-bot-well,
 .slack-send-well,
 .sig-settings-well,
@@ -16407,7 +16396,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-well,
 .send-later-add-form,
 .recipient-typeahead-well,
-.reply-mode-well,
 .grok-bot-well,
 .slack-send-well,
 .sig-settings-well,

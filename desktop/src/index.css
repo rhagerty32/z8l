@@ -3818,28 +3818,26 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-3);
 }
 
+/* Account actions sit on the Accounts surface. No second clay well. */
 .settings-accounts .ghost-chip {
   display: inline-flex;
   align-items: center;
   flex: none;
   height: 28px;
   padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border: 0;
   border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
   font-size: var(--type-caption);
   font-weight: 560;
 }
 
-.settings-accounts .ghost-chip:hover {
+.settings-accounts .ghost-chip:hover:not(:focus):not(:focus-visible) {
+  border: 0;
   background: var(--hover);
+  box-shadow: none;
   color: var(--text);
 }
 
@@ -10590,23 +10588,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 6px;
 }
 
+/* Cancel sits on the Send later menu. No second clay well. */
 .send-later-actions .ghost-chip {
   height: 28px;
   padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border: 0;
   border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 72%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 48%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
 }
 
 .send-later-actions .ghost-chip:hover:not(:focus):not(:focus-visible) {
+  border: 0;
   background: var(--hover);
+  box-shadow: none;
   color: var(--text);
 }
 

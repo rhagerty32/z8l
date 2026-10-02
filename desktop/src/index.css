@@ -11864,22 +11864,39 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   }
 }
 
+/* Empty-state actions sit on the empty-state surface. No second clay well. */
 .empty-state-actions .ghost-chip,
 .ghost-chip.empty-connect {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  border: 1px solid var(--border);
-  background: var(--bg-elev);
-  color: var(--text);
-  font-weight: 550;
-  padding: 6px 10px 6px 11px;
-  border-radius: 7px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-2);
+  font-weight: 560;
+  padding: 0 9px;
 }
 
-.empty-state-actions .ghost-chip:hover,
-.ghost-chip.empty-connect:hover {
+.empty-state-actions .ghost-chip:hover:not(:focus):not(:focus-visible),
+.ghost-chip.empty-connect:hover:not(:focus):not(:focus-visible) {
+  border: 0;
   background: var(--hover);
+  box-shadow: none;
+  color: var(--text);
+}
+
+.empty-state-actions .ghost-chip:focus,
+.empty-state-actions .ghost-chip:focus-visible,
+.ghost-chip.empty-connect:focus,
+.ghost-chip.empty-connect:focus-visible {
+  outline: none;
+  border: 0;
+  background: var(--hover);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
 }
 
 .list-pane .empty-state-actions .ghost-chip {

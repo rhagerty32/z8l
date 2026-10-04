@@ -24,6 +24,8 @@ export type ShortcutId =
   | "replyAll"
   | "nextConversation"
   | "previousConversation"
+  | "nextMessage"
+  | "previousMessage"
   | "markUnread"
   | "undo"
   | "redo"
@@ -161,6 +163,20 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Previous conversation",
     description: "Open the previous thread in the list.",
     default: { key: "k" },
+  },
+  {
+    id: "nextMessage",
+    section: "conversation",
+    label: "Next message",
+    description: "Focus the next message in the open thread. ↵ opens its actions.",
+    default: { key: "n" },
+  },
+  {
+    id: "previousMessage",
+    section: "conversation",
+    label: "Previous message",
+    description: "Focus the previous message in the open thread. ↵ opens its actions.",
+    default: { key: "p" },
   },
   {
     id: "markUnread",

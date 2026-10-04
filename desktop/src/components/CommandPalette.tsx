@@ -5,6 +5,7 @@ import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } f
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { requestOpenConversationActions } from "../conversationActions";
+import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
 import {
   formatShortcutLabel,
   getBinding,
@@ -504,6 +505,41 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void): Palette
             run: () => {
               const id = state.selectedID;
               window.setTimeout(() => requestOpenConversationActions(id), 0);
+            },
+          },
+          {
+            id: "next-message",
+            title: "Next message",
+            subtitle: "Focus the next message in this thread",
+            shortcut: "nextMessage" as const,
+            icon: <Icon name="chevronDown" size={14} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => focusMessageByDelta(1), 0);
+            },
+          },
+          {
+            id: "previous-message",
+            title: "Previous message",
+            subtitle: "Focus the previous message in this thread",
+            shortcut: "previousMessage" as const,
+            icon: <Icon name="chevronUp" size={14} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => focusMessageByDelta(-1), 0);
+            },
+          },
+          {
+            id: "message-actions",
+            title: "Message actions",
+            subtitle: "Reply, forward, copy, or view raw for this message",
+            icon: <Icon name="more" size={14} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => requestOpenMessageMenu(), 0);
             },
           },
         ]

@@ -19,6 +19,7 @@ import {
 } from "./components/KeyboardHelp";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestOpenConversationActions } from "./conversationActions";
+import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
@@ -390,6 +391,10 @@ export function App() {
       } else if (eventMatchesShortcut(e, "previousConversation")) {
         e.preventDefault();
         actions().selectRelative(-1);
+      } else if (eventMatchesShortcut(e, "nextMessage")) {
+        if (!messageNavBlocked() && focusMessageByDelta(1)) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "previousMessage")) {
+        if (!messageNavBlocked() && focusMessageByDelta(-1)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "archive")) {
         if (state.selectedID) {
           e.preventDefault();

@@ -33,6 +33,25 @@ test("send is ⌘↵ by default; Enter is not send", () => {
   assert.equal(alt?.default.key, "");
 });
 
+test("next and previous message are bare N and P", () => {
+  const next = SHORTCUTS.find((shortcut) => shortcut.id === "nextMessage");
+  const prev = SHORTCUTS.find((shortcut) => shortcut.id === "previousMessage");
+  assert.ok(next);
+  assert.ok(prev);
+  assert.equal(next.section, "conversation");
+  assert.equal(prev.section, "conversation");
+  assert.equal(next.label, "Next message");
+  assert.equal(prev.label, "Previous message");
+  assert.match(next.description, /↵ opens its actions/);
+  assert.match(prev.description, /↵ opens its actions/);
+  assert.deepEqual(next.default, { key: "n" });
+  assert.deepEqual(prev.default, { key: "p" });
+  assert.equal(formatShortcut(next.default), "N");
+  assert.equal(formatShortcut(prev.default), "P");
+  assert.deepEqual(shortcutKeyParts(next.default), ["N"]);
+  assert.deepEqual(shortcutKeyParts(prev.default), ["P"]);
+});
+
 test("conversation actions opens with period and no modifiers", () => {
   const item = SHORTCUTS.find((shortcut) => shortcut.id === "openConversationMenu");
   assert.ok(item);

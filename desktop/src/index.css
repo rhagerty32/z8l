@@ -7806,6 +7806,16 @@ a.person-popover-row:hover span {
   transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
 }
 
+.bubble.is-message-target,
+.bubble-row.is-out .bubble.is-message-target,
+.bubble.is-rich-mail.is-message-target {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 70%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+}
+
 html.is-thread-scrolling .bubble {
   transition: none;
 }

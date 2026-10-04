@@ -19,6 +19,13 @@ import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu } from "../conversationActions";
 import {
+  OPEN_MESSAGE_MENU,
+  focusMessageBubble,
+  focusMessageByDelta,
+  messageMenuPoint,
+  visibleMessageBubbles,
+} from "../messageFocus";
+import {
   formatShortcutLabel,
   getBinding,
   isRecordingShortcut,
@@ -1349,7 +1356,8 @@ function Bubble({
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
+  const [keyTarget, setKeyTarget] = useState(false);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
   const htmlSource = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
@@ -1449,6 +1457,72 @@ function Bubble({
   }, [isQuotedHit, findHit?.occurrence]);
 
   const close = () => setMenu(null);
+
+  const openMenu = (x: number, y: number, returnTo: HTMLElement | null) => {
+    setMenu({ x, y, returnTo });
+  };
+
+  useEffect(() => {
+    const el = bubbleRef.current;
+    if (!el) return;
+    const onOpen = () => {
+      const point = messageMenuPoint(el);
+      openMenu(point.x, point.y, el);
+    };
+    el.addEventListener(OPEN_MESSAGE_MENU, onOpen);
+    return () => el.removeEventListener(OPEN_MESSAGE_MENU, onOpen);
+  }, []);
+
+  const onBubbleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    const el = bubbleRef.current;
+    if (!el) return;
+
+    const plain =
+      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.repeat;
+
+    if (event.key === "Enter" && plain) {
+      event.preventDefault();
+      event.stopPropagation();
+      const point = messageMenuPoint(el);
+      openMenu(point.x, point.y, el);
+      return;
+    }
+
+    if (
+      event.key === "ContextMenu" ||
+      (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      const point = messageMenuPoint(el);
+      openMenu(point.x, point.y, el);
+      return;
+    }
+
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+
+    if ((event.key === "Home" || event.key === "End") && plain) {
+      event.preventDefault();
+      event.stopPropagation();
+      const bubbles = visibleMessageBubbles();
+      const target = event.key === "Home" ? bubbles[0] : bubbles[bubbles.length - 1];
+      if (target) focusMessageBubble(target);
+      return;
+    }
+
+    if (event.key === "Escape" && plain) {
+      event.preventDefault();
+      event.stopPropagation();
+      el.blur();
+    }
+  };
 
   return (
     <div
@@ -1569,11 +1643,15 @@ function Bubble({
         <div
           ref={bubbleRef}
           tabIndex={-1}
+          data-message-focus=""
           data-raw-opener=""
           data-raw-html={htmlAvailable ? "1" : "0"}
+          role="group"
+          aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
             richLayout ? "is-rich-mail" : "",
+            keyTarget ? "is-message-target" : "",
             prefs.jevToneStyle === "gradient" && jevChip && toneEnter ? "tone-enter" : "",
           ]
             .filter(Boolean)
@@ -1591,9 +1669,22 @@ function Bubble({
           onPointerMove={onBubblePointerMove}
           onPointerLeave={clearHoverClassify}
           onPointerCancel={clearHoverClassify}
+          onKeyDown={onBubbleKeyDown}
+          onFocus={() => setKeyTarget(true)}
+          onBlur={(event) => {
+            const el = event.currentTarget;
+            const next = event.relatedTarget;
+            if (next instanceof Element && next.closest("[data-z8l-menu]")) return;
+            requestAnimationFrame(() => {
+              const active = document.activeElement;
+              if (active instanceof Element && active.closest("[data-z8l-menu]")) return;
+              if (document.activeElement === el) return;
+              setKeyTarget(false);
+            });
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
-            setMenu({ x: e.clientX, y: e.clientY });
+            openMenu(e.clientX, e.clientY, bubbleRef.current);
           }}
         >
           {richLayout ? (
@@ -1655,7 +1746,7 @@ function Bubble({
         ) : null}
       </div>
       {menu ? (
-        <ContextMenu x={menu.x} y={menu.y} onClose={close}>
+        <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
           <MenuItem
             icon={<Reply size={14} strokeWidth={1.75} />}
             shortcut={getBinding("focusReply")}
@@ -1668,6 +1759,7 @@ function Bubble({
           </MenuItem>
           <MenuItem
             icon={<ReplyAll size={14} strokeWidth={1.75} />}
+            shortcut={getBinding("replyAll")}
             onClick={() => {
               onReply(message, "replyAll");
               close();
@@ -1689,7 +1781,9 @@ function Bubble({
             icon={<Copy size={14} strokeWidth={1.75} />}
             onClick={() => {
               void navigator.clipboard.writeText(copyMessageText(who.name, message));
+              const target = bubbleRef.current;
               close();
+              if (target) restoreContextMenuFocus(target);
             }}
           >
             Copy message
@@ -1698,7 +1792,9 @@ function Bubble({
             icon={<Quote size={14} strokeWidth={1.75} />}
             onClick={() => {
               void navigator.clipboard.writeText(quotedLines(plainBody(message)));
+              const target = bubbleRef.current;
               close();
+              if (target) restoreContextMenuFocus(target);
             }}
           >
             Copy as quote

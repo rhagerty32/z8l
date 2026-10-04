@@ -11694,21 +11694,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   text-align: left;
 }
 
+/* Mark sits on the empty-state surface. No second clay well. */
 .empty-state-mark {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   margin-bottom: 2px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 92%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 65%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-2);
 }
 
@@ -11828,8 +11824,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .empty-state.is-error .empty-state-mark {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 22%, var(--border));
+  background: transparent;
+  border: 0;
   box-shadow: none;
 }
 

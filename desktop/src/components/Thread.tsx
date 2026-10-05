@@ -1884,7 +1884,12 @@ function QuoteChrome({
     return (
       <div className="quote-block">
         <div className="quote-chips">
-          <button type="button" className={quoteOpen ? "quote-chip is-on" : "quote-chip"} onClick={onQuote}>
+          <button
+            type="button"
+            className={quoteOpen ? "quote-chip is-on" : "quote-chip"}
+            aria-expanded={quoteOpen}
+            onClick={onQuote}
+          >
             {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
           </button>
         </div>

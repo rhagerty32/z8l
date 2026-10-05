@@ -16,7 +16,7 @@ export const THREAD_RUN_STYLES: { id: ThreadRunStyle; title: string; detail: str
 ];
 
 export const THREAD_QUOTE_STYLES: { id: ThreadQuoteStyle; title: string; detail: string }[] = [
-  { id: "chips", title: "Chips", detail: "Quoted and signature as pills." },
+  { id: "chips", title: "Chips", detail: "A Quoted label on the bubble." },
   { id: "peek", title: "Peek", detail: "First quoted line plus a count." },
   { id: "none", title: "None", detail: "Hidden in the bubble. Click avatar or name for their card." },
 ];

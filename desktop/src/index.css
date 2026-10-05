@@ -6744,32 +6744,40 @@ mark.thread-find.is-current {
   margin-top: 2px;
 }
 
+/* Quoted control sits on the bubble. No second clay pill. */
 .quote-chip {
-  height: 18px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 70%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 55%, var(--bg-thread)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  height: 22px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   color: color-mix(in srgb, var(--text-3) 92%, transparent);
-  font-size: 10px;
-  font-weight: 620;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 0 8px;
-  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  padding: 0 6px;
+  border-radius: 6px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
 }
 
-.quote-chip.is-on {
-  background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
+.quote-chip:hover:not(:focus):not(:focus-visible) {
+  background: var(--hover);
   color: var(--text-2);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
+}
+
+.quote-chip.is-on:not(:focus):not(:focus-visible) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text-2);
+}
+
+.quote-chip:focus,
+.quote-chip:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  color: var(--text);
 }
 
 .bubble-quote.is-signature {
@@ -8084,13 +8092,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   cursor: pointer;
 }
 
+/* Quoted lines sit on the bubble. A hairline, not a second well. */
 .bubble-quote {
-  margin-top: 6px;
-  padding: 8px 8px 6px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-thread));
-  color: var(--text-2);
+  margin-top: 4px;
+  padding: 1px 2px 1px 8px;
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, var(--text-3) 42%, transparent);
+  border-radius: 0;
+  background: none;
+  color: color-mix(in srgb, var(--text-2) 78%, var(--text-3));
   font-size: 12.5px;
   max-width: 100%;
   min-width: 0;

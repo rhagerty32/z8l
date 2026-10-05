@@ -1,11 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Keyboard, RefreshCw, Settings } from "lucide-react";
-import { getAppPrefs, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
+import { Bell, BellOff, Keyboard, Redo2, RefreshCw, Reply, ReplyAll, Settings, Undo2 } from "lucide-react";
+import { getAppPrefs, isThreadMuted, setThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { requestOpenConversationActions } from "../conversationActions";
+import { requestOpenConversationActions, requestOpenRemind } from "../conversationActions";
 import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
+import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
+import { formatSnoozeWhen, isSnoozed } from "../snooze";
+import { findHitsInThreads } from "../threadFind";
+import { getWorkspaceFind, openWorkspaceFind, stepWorkspaceFind, visibleThreadIDs } from "../workspaceFind";
+import { rememberFindOpener } from "./ThreadFindBar";
 import {
   formatShortcutLabel,
   getBinding,
@@ -26,15 +31,18 @@ import {
 } from "../store";
 import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
-type PaletteGroup = "suggested" | "navigate" | "mailbox" | "labels" | "view" | "settings" | "mail";
+type PaletteGroup = "suggested" | "thread" | "navigate" | "mailbox" | "labels" | "view" | "settings" | "mail";
 
 type PaletteCommand = {
   id: string;
   title: string;
   subtitle: string;
   shortcut?: ShortcutId;
+  keys?: ShortcutBinding;
   icon: ReactNode;
   pinned?: boolean;
+  /** Leave focus where the command puts it, instead of returning to the opener. */
+  keepFocus?: boolean;
   group: Exclude<PaletteGroup, "mail">;
   run: () => void;
 };
@@ -51,10 +59,11 @@ type PaletteRow = { kind: "command"; item: PaletteCommand } | { kind: "mail"; it
 
 const MAIL_LIMIT = 20;
 
-const GROUP_ORDER: PaletteGroup[] = ["suggested", "navigate", "mailbox", "labels", "view", "settings", "mail"];
+const GROUP_ORDER: PaletteGroup[] = ["suggested", "thread", "navigate", "mailbox", "labels", "view", "settings", "mail"];
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
   suggested: "Suggested",
+  thread: "Thread",
   navigate: "Go to",
   mailbox: "Mailboxes",
   labels: "Labels",
@@ -66,10 +75,14 @@ const GROUP_LABEL: Record<PaletteGroup, string> = {
 const PIN_RANK: Record<string, number> = {
   compose: 0,
   "nav-unread": 1,
-  "nav-waiting": 2,
-  "dismiss-waiting": 3,
-  refresh: 4,
-  "conversation-actions": 5,
+  reply: 2,
+  "archive-thread": 3,
+  "mark-thread": 4,
+  remind: 5,
+  "nav-waiting": 6,
+  "dismiss-waiting": 7,
+  refresh: 8,
+  "conversation-actions": 9,
   "nav-z8l-imbox": 0,
   "nav-tab-primary": 0,
   "nav-z8l-feed": 1,
@@ -169,7 +182,7 @@ export function CommandPalette({
   initialActive = 0,
 }: {
   state: AppState;
-  onClose: () => void;
+  onClose: (options?: { restore?: boolean }) => void;
   onShowKeyboardHelp: () => void;
   initialQuery?: string;
   initialActive?: number;
@@ -215,7 +228,7 @@ export function CommandPalette({
   const run = (index: number) => {
     const row = rows[index];
     if (!row) return;
-    onClose();
+    onClose(row.kind === "command" && row.item.keepFocus ? { restore: false } : undefined);
     if (row.kind === "command") row.item.run();
     else actions().openConversation(row.item.conversation.id);
   };
@@ -231,7 +244,7 @@ export function CommandPalette({
         type="button"
         tabIndex={-1}
         aria-label="Close command bar"
-        onClick={onClose}
+        onClick={() => onClose()}
       />
       <div
         className="command-palette"
@@ -332,9 +345,9 @@ export function CommandPalette({
                           <strong>{row.item.title}</strong>
                           <em>{row.item.subtitle}</em>
                         </span>
-                        {row.kind === "command" && row.item.shortcut ? (
+                        {row.kind === "command" && commandKeys(row.item) ? (
                           <span className="command-palette-keys">
-                            <ShortcutKeys binding={getBinding(row.item.shortcut)} />
+                            <ShortcutKeys binding={commandKeys(row.item)!} />
                           </span>
                         ) : null}
                         {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
@@ -371,6 +384,298 @@ export function CommandPalette({
 
 function rowDomId(row: PaletteRow): string {
   return row.kind === "command" ? `command-palette-cmd-${row.item.id}` : `command-palette-mail-${row.item.id}`;
+}
+
+function commandKeys(item: PaletteCommand): ShortcutBinding | null {
+  const binding = item.keys ?? (item.shortcut ? getBinding(item.shortcut) : null);
+  if (!binding?.key) return null;
+  return binding;
+}
+
+function focusReply(id: string, mode: "reply" | "replyAll") {
+  window.setTimeout(() => {
+    actions().applyReplyMode(id, mode);
+    document.querySelector<HTMLElement>(".composer-editor")?.focus();
+  }, 0);
+}
+
+function stepFind(state: AppState, delta: number) {
+  const find = getWorkspaceFind();
+  if (!find.open) {
+    rememberFindOpener();
+    openWorkspaceFind();
+    return;
+  }
+  const hits = findHitsInThreads(
+    visibleThreadIDs(state).map((conversationID) => ({
+      conversationID,
+      messages: state.messages[conversationID] ?? [],
+    })),
+    find.query,
+  );
+  stepWorkspaceFind(delta, hits.length);
+}
+
+function threadPaletteCommands(state: AppState, selected: Conversation | null): PaletteCommand[] {
+  const id = selected?.id ?? null;
+  const commands: PaletteCommand[] = [
+    {
+      id: "undo",
+      title: "Undo",
+      subtitle: "Undo the last mailbox action",
+      shortcut: "undo",
+      icon: <Undo2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: () => actions().undoMailbox(),
+    },
+    {
+      id: "redo",
+      title: "Redo",
+      subtitle: "Redo the last undone mailbox action",
+      shortcut: "redo",
+      icon: <Redo2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: () => actions().redoMailbox(),
+    },
+    {
+      id: "find-in-thread",
+      title: "Find in threads",
+      subtitle: "Search the open reading pane",
+      shortcut: "findInThread",
+      icon: <Icon name="search" size={14} />,
+      keepFocus: true,
+      group: "thread",
+      run: () => {
+        window.setTimeout(() => {
+          rememberFindOpener();
+          openWorkspaceFind();
+        }, 0);
+      },
+    },
+    {
+      id: "find-next",
+      title: "Find next",
+      subtitle: "Jump to the next match",
+      shortcut: "findNext",
+      icon: <Icon name="chevronDown" size={14} />,
+      keepFocus: true,
+      group: "thread",
+      run: () => {
+        window.setTimeout(() => stepFind(state, 1), 0);
+      },
+    },
+    {
+      id: "find-previous",
+      title: "Find previous",
+      subtitle: "Jump to the previous match",
+      shortcut: "findPrevious",
+      icon: <Icon name="chevronUp" size={14} />,
+      keepFocus: true,
+      group: "thread",
+      run: () => {
+        window.setTimeout(() => stepFind(state, -1), 0);
+      },
+    },
+  ];
+
+  if (!selected || !id) return commands;
+
+  const mailbox = selected.mailbox;
+  const canRemind = mailbox !== "trash" && mailbox !== "spam";
+  const muted = isThreadMuted(id);
+  const applied = new Set(selected.userLabelIDs ?? []);
+
+  commands.push(
+    {
+      id: "reply",
+      title: "Reply",
+      subtitle: "Reply to the last sender",
+      shortcut: "focusReply",
+      icon: <Reply size={14} strokeWidth={1.75} />,
+      pinned: true,
+      keepFocus: true,
+      group: "suggested",
+      run: () => focusReply(id, "reply"),
+    },
+    {
+      id: "reply-all",
+      title: "Reply all",
+      subtitle: "Reply to everyone on this thread",
+      shortcut: "replyAll",
+      icon: <ReplyAll size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: () => focusReply(id, "replyAll"),
+    },
+    {
+      id: "next-conversation",
+      title: "Next conversation",
+      subtitle: "Open the next thread in the list",
+      shortcut: "nextConversation",
+      icon: <Icon name="chevronDown" size={14} />,
+      group: "thread",
+      run: () => actions().selectRelative(1),
+    },
+    {
+      id: "previous-conversation",
+      title: "Previous conversation",
+      subtitle: "Open the previous thread in the list",
+      shortcut: "previousConversation",
+      icon: <Icon name="chevronUp" size={14} />,
+      group: "thread",
+      run: () => actions().selectRelative(-1),
+    },
+  );
+
+  if (mailbox === "spam") {
+    commands.push({
+      id: "archive-thread",
+      title: "Not spam",
+      subtitle: "Restore this thread from Spam",
+      shortcut: "archive",
+      icon: <Icon name="spam" size={14} />,
+      pinned: true,
+      group: "suggested",
+      run: () => actions().archive(id),
+    });
+  } else if (mailbox === "archive") {
+    commands.push({
+      id: "archive-thread",
+      title: "Unarchive",
+      subtitle: "Restore this thread to the inbox",
+      shortcut: "archive",
+      icon: <Icon name="archive" size={14} />,
+      pinned: true,
+      group: "suggested",
+      run: () => actions().archive(id),
+    });
+  } else if (mailbox !== "trash") {
+    commands.push({
+      id: "archive-thread",
+      title: "Archive",
+      subtitle: "Archive this thread",
+      shortcut: "archive",
+      icon: <Icon name="archive" size={14} />,
+      pinned: true,
+      group: "suggested",
+      run: () => actions().archive(id),
+    });
+  }
+
+  commands.push(
+    selected.unread
+      ? {
+          id: "mark-thread",
+          title: "Mark as read",
+          subtitle: "Clear the unread mark",
+          icon: <Icon name="mailOpen" size={14} />,
+          pinned: true,
+          group: "suggested",
+          run: () => actions().markRead(id),
+        }
+      : {
+          id: "mark-thread",
+          title: "Mark as unread",
+          subtitle: "Keep this thread unread",
+          shortcut: "markUnread",
+          icon: <Icon name="unread" size={14} />,
+          pinned: true,
+          group: "suggested",
+          run: () => actions().markUnread(id),
+        },
+  );
+
+  if (mailbox !== "trash" && mailbox !== "spam") {
+    commands.push({
+      id: "spam-thread",
+      title: "Move to spam",
+      subtitle: "Send this thread to Spam",
+      shortcut: "spam",
+      icon: <Icon name="spam" size={14} />,
+      group: "thread",
+      run: () => actions().setSpam(id, true),
+    });
+  }
+
+  commands.push(
+    {
+      id: "pin-thread",
+      title: selected.pinnedAt ? "Unpin" : "Pin",
+      subtitle: selected.pinnedAt ? "Remove this thread from the top" : "Keep this thread at the top",
+      icon: <Icon name="pin" size={14} />,
+      group: "thread",
+      run: () => actions().togglePin(id),
+    },
+    {
+      id: "mute-thread",
+      title: muted ? "Unmute notifications" : "Mute notifications",
+      subtitle: muted ? "Allow banners for this thread again" : "Silence banners for this thread",
+      icon: muted ? <Bell size={14} strokeWidth={1.75} /> : <BellOff size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: () => setThreadMuted(id, !muted),
+    },
+    {
+      id: "delete-thread",
+      title: mailbox === "trash" ? "Delete forever" : "Delete",
+      subtitle: mailbox === "trash" ? "Remove this thread permanently" : "Move this thread to Trash",
+      icon: <Icon name="trash" size={14} />,
+      group: "thread",
+      run: () => actions().trash(id),
+    },
+  );
+
+  if (canRemind) {
+    commands.push({
+      id: "remind",
+      title: "Remind me later",
+      subtitle: "Pick when this thread comes back",
+      shortcut: "remindLater",
+      icon: <Icon name="snooze" size={14} />,
+      pinned: true,
+      keepFocus: true,
+      group: "suggested",
+      run: () => {
+        window.setTimeout(() => requestOpenRemind(id), 0);
+      },
+    });
+    if (isSnoozed(id)) {
+      commands.push({
+        id: "wake-thread",
+        title: "Wake now",
+        subtitle: "End the remind and bring this thread back",
+        icon: <Icon name="snooze" size={14} />,
+        group: "thread",
+        run: () => actions().unsnooze(id),
+      });
+    }
+    for (const preset of listSchedulePresets()) {
+      const until = resolveSchedulePreset(preset);
+      commands.push({
+        id: `remind-${preset.id}`,
+        title: `Remind · ${preset.label}`,
+        subtitle: `Bring this thread back ${formatSnoozeWhen(until)}`,
+        icon: <Icon name="snooze" size={14} />,
+        group: "thread",
+        run: () => actions().snooze(id, until),
+      });
+    }
+  }
+
+  for (const label of state.gmailLabels) {
+    const on = applied.has(label.id);
+    const hotkey = state.labelHotkeys[label.id];
+    commands.push({
+      id: `apply-label-${label.id}`,
+      title: `Label ${label.name}`,
+      subtitle: on ? "Remove this label from the thread" : "Add this label to the thread",
+      keys: hotkey?.key ? hotkey : undefined,
+      icon: <Icon name="tag" size={14} />,
+      group: "thread",
+      run: () => actions().toggleUserLabel(label.id, id),
+    });
+  }
+
+  return commands;
 }
 
 function groupOf(row: PaletteRow): PaletteGroup {
@@ -439,6 +744,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void): Palette
   ];
 
   return [
+    ...threadPaletteCommands(state, selected),
     {
       id: "compose",
       title: "New message",

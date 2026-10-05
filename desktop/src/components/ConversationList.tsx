@@ -15,7 +15,7 @@ import { actions, listedConversations, userLabelsOn, type AppState } from "../st
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, renamePreview } from "../uiPreview";
-import { registerListConversationMenu } from "../conversationActions";
+import { registerListConversationMenu, registerListRemind } from "../conversationActions";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutHint } from "./ShortcutHint";
@@ -193,7 +193,17 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
         returnTo: contextMenuReturnTarget(row) ?? row,
       });
     });
-    return () => registerListConversationMenu(null);
+    registerListRemind((id, anchor) => {
+      setCustomSnooze({
+        id,
+        anchor: anchor.getBoundingClientRect(),
+        returnFocus: anchor,
+      });
+    });
+    return () => {
+      registerListConversationMenu(null);
+      registerListRemind(null);
+    };
   }, []);
 
   useEffect(() => {

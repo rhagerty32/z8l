@@ -17,7 +17,7 @@ import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscale
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
-import { headerMenuPoint, registerHeaderConversationMenu } from "../conversationActions";
+import { headerMenuPoint, registerHeaderConversationMenu, registerHeaderRemind } from "../conversationActions";
 import {
   OPEN_MESSAGE_MENU,
   focusMessageBubble,
@@ -175,7 +175,11 @@ export function Thread({
       const point = headerMenuPoint(anchor);
       setHeaderMenu({ x: point.x, y: point.y, returnTo: anchor });
     });
-    return () => registerHeaderConversationMenu(conversation.id, null);
+    registerHeaderRemind(conversation.id, () => setSnoozeOpen(true));
+    return () => {
+      registerHeaderConversationMenu(conversation.id, null);
+      registerHeaderRemind(conversation.id, null);
+    };
   }, [conversation.id]);
   const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
 

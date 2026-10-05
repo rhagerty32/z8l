@@ -111,6 +111,38 @@ export function registerHeaderConversationMenu(id: string, opener: HeaderOpener 
   else headerOpeners.delete(id);
 }
 
+type RemindOpener = (id: string, anchor: HTMLElement) => void;
+type HeaderRemindOpener = (anchor: HTMLElement) => void;
+
+let listRemind: RemindOpener | null = null;
+const headerRemind = new Map<string, HeaderRemindOpener>();
+
+export function registerListRemind(opener: RemindOpener | null) {
+  listRemind = opener;
+}
+
+export function registerHeaderRemind(id: string, opener: HeaderRemindOpener | null) {
+  if (opener) headerRemind.set(id, opener);
+  else headerRemind.delete(id);
+}
+
+/** Open the remind picker for the focused row, or the selected thread. */
+export function requestOpenRemind(selectedId?: string | null): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return false;
+  const target = conversationActionsAnchor(selectedId);
+  if (!target) return false;
+  if (target.kind === "header") {
+    const open = headerRemind.get(target.id);
+    if (!open) return false;
+    open(target.anchor);
+    return true;
+  }
+  if (!listRemind) return false;
+  listRemind(target.id, target.anchor);
+  return true;
+}
+
 /** Open ConversationActionsMenu for the focused row, or the selected thread. */
 export function requestOpenConversationActions(selectedId?: string | null): boolean {
   if (typeof document === "undefined") return false;

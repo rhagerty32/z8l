@@ -18,7 +18,7 @@ import {
   restoreKeyboardHelpFocus,
 } from "./components/KeyboardHelp";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
-import { requestOpenConversationActions } from "./conversationActions";
+import { requestOpenConversationActions, requestOpenRemind } from "./conversationActions";
 import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
@@ -408,6 +408,13 @@ export function App() {
           e.preventDefault();
           actions().toggleWaitingDismiss(state.selectedID);
         }
+      } else if (eventMatchesShortcut(e, "remindLater")) {
+        if (state.selectedID) {
+          const mailbox = state.conversations.find((c) => c.id === state.selectedID)?.mailbox;
+          if (mailbox !== "trash" && mailbox !== "spam" && requestOpenRemind(state.selectedID)) {
+            e.preventDefault();
+          }
+        }
       } else if (eventMatchesShortcut(e, "spam")) {
         if (state.selectedID) {
           e.preventDefault();
@@ -489,7 +496,10 @@ export function App() {
           state={state}
           initialQuery={paletteSeed.query}
           initialActive={paletteSeed.active}
-          onClose={() => setPaletteOpen(false)}
+          onClose={(options) => {
+            if (options?.restore === false) suppressPaletteRestore.current = true;
+            setPaletteOpen(false);
+          }}
           onShowKeyboardHelp={showKeyboardHelp}
         />
       ) : null}

@@ -32,6 +32,7 @@ export type ShortcutId =
   | "archive"
   | "openConversationMenu"
   | "dismissWaiting"
+  | "remindLater"
   | "spam"
   | "focusSearch"
   | "findInThread"
@@ -219,6 +220,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Done",
     description: "Drop the current thread from Waiting until you send again.",
     default: { key: "w" },
+  },
+  {
+    id: "remindLater",
+    section: "conversation",
+    label: "Remind me later",
+    description: "Open remind times for the selected thread.",
+    default: { key: "h" },
   },
   {
     id: "spam",

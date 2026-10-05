@@ -14360,9 +14360,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-row:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
   color: var(--text);
   z-index: 1;
+}
+
+.command-palette-row.is-active,
+.command-palette-row:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .command-palette-icon {

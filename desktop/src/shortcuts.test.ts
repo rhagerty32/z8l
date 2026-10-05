@@ -52,6 +52,32 @@ test("next and previous message are bare N and P", () => {
   assert.deepEqual(shortcutKeyParts(prev.default), ["P"]);
 });
 
+test("remind me later is bare H and does not collide with other defaults", () => {
+  const remind = SHORTCUTS.find((item) => item.id === "remindLater");
+  assert.ok(remind);
+  assert.equal(remind.section, "conversation");
+  assert.equal(remind.label, "Remind me later");
+  assert.match(remind.description, /selected thread/);
+  assert.deepEqual(remind.default, { key: "h" });
+  assert.equal(formatShortcut(remind.default), "H");
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(remind.default)), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "remindLater" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === remind.default.key &&
+      Boolean(other.meta) === Boolean(remind.default.meta) &&
+      Boolean(other.ctrl) === Boolean(remind.default.ctrl) &&
+      Boolean(other.shift) === Boolean(remind.default.shift) &&
+      Boolean(other.alt) === Boolean(remind.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("conversation actions opens with period and no modifiers", () => {
   const item = SHORTCUTS.find((shortcut) => shortcut.id === "openConversationMenu");
   assert.ok(item);

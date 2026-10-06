@@ -20,6 +20,8 @@ export function clamp(value: number, min: number, max: number) {
 
 export function readPanelWidth(raw: unknown, panel: ResizablePanel): number {
   const spec = PANEL_LAYOUT[panel];
+  // Unset storage is null. Number(null) is 0, which would clamp to the minimum.
+  if (raw == null || raw === "") return spec.default;
   const value = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(value)) return spec.default;
   return Math.round(clamp(value, spec.min, spec.max));

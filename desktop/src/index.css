@@ -6075,6 +6075,16 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   z-index: 1;
 }
 
+.inspector-person.is-selected .inspector-person-hit:focus-visible,
+.inspector-person-hit:focus-visible,
+.inspector-label-row.is-selected:focus-visible,
+.inspector-label-row:focus-visible,
+.inspector-file-list .attach-card.is-rail.is-selected:focus-visible,
+.inspector-file-list .attach-card.is-rail:focus-visible,
+.inspector-pane:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .inspector-file-list .attach-card.is-rail {
   border-radius: 6px;
   border: 0;

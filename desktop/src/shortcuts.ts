@@ -53,6 +53,8 @@ export type ShortcutId =
   | "toggleSidebar"
   | "toggleConversationList"
   | "toggleInspector"
+  | "focusPreviousSurface"
+  | "focusNextSurface"
   | "openSettings"
   | "keyboardHelp"
   | "refresh";
@@ -369,6 +371,20 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "i", meta: true, shift: true },
   },
   {
+    id: "focusPreviousSurface",
+    section: "view",
+    label: "Previous surface",
+    description: "Focus the mailbox, list, thread, or inspector to the left.",
+    default: { key: "[" },
+  },
+  {
+    id: "focusNextSurface",
+    section: "view",
+    label: "Next surface",
+    description: "Focus the mailbox, list, thread, or inspector to the right.",
+    default: { key: "]" },
+  },
+  {
     id: "openSettings",
     section: "view",
     label: "Settings",
@@ -680,6 +696,7 @@ const KEY_LABELS: Record<string, string> = {
   space: "Space",
   ",": ",",
   "[": "[",
+  "]": "]",
 };
 
 function formatKey(key: string): string {

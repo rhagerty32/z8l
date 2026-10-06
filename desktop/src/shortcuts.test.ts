@@ -90,6 +90,42 @@ test("conversation actions opens with period and no modifiers", () => {
   assert.equal(formatShortcut(item.default).includes("Ctrl"), false);
 });
 
+test("surface focus is bare [ and ] and does not collide", () => {
+  const prev = SHORTCUTS.find((item) => item.id === "focusPreviousSurface");
+  const next = SHORTCUTS.find((item) => item.id === "focusNextSurface");
+  assert.ok(prev);
+  assert.ok(next);
+  assert.equal(prev.section, "view");
+  assert.equal(next.section, "view");
+  assert.equal(prev.label, "Previous surface");
+  assert.equal(next.label, "Next surface");
+  assert.match(prev.description, /mailbox, list, thread, or inspector/);
+  assert.match(next.description, /mailbox, list, thread, or inspector/);
+  assert.deepEqual(prev.default, { key: "[" });
+  assert.deepEqual(next.default, { key: "]" });
+  assert.equal(formatShortcut(prev.default), "[");
+  assert.equal(formatShortcut(next.default), "]");
+  assert.deepEqual(shortcutKeyParts(prev.default), ["["]);
+  assert.deepEqual(shortcutKeyParts(next.default), ["]"]);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (!item.default.key) return false;
+    return SHORTCUTS.some((other) => {
+      if (other.id === item.id || !other.default.key) return false;
+      return (
+        other.default.key === item.default.key &&
+        Boolean(other.default.meta) === Boolean(item.default.meta) &&
+        Boolean(other.default.ctrl) === Boolean(item.default.ctrl) &&
+        Boolean(other.default.shift) === Boolean(item.default.shift) &&
+        Boolean(other.default.alt) === Boolean(item.default.alt)
+      );
+    });
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("keyboard help is ⌘/ and shortcut copy stays Mac-only", () => {
   const help = SHORTCUTS.find((item) => item.id === "keyboardHelp");
   assert.ok(help);

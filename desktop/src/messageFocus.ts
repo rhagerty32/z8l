@@ -51,7 +51,7 @@ export function messageMenuPoint(bubble: HTMLElement): { x: number; y: number } 
 export function focusMessageBubble(el: HTMLElement) {
   document.querySelectorAll(`.${TARGET_CLASS}`).forEach((node) => node.classList.remove(TARGET_CLASS));
   el.classList.add(TARGET_CLASS);
-  el.focus({ preventScroll: true });
+  el.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 

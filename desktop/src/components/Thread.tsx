@@ -25,6 +25,7 @@ import {
   messageMenuPoint,
   visibleMessageBubbles,
 } from "../messageFocus";
+import { focusMailSurface, rememberSurfaceFocus } from "../surfaceFocus";
 import {
   formatShortcutLabel,
   getBinding,
@@ -1524,7 +1525,8 @@ function Bubble({
     if (event.key === "Escape" && plain) {
       event.preventDefault();
       event.stopPropagation();
-      el.blur();
+      rememberSurfaceFocus(el);
+      if (!focusMailSurface("list")) el.blur();
     }
   };
 

@@ -20,6 +20,7 @@ import {
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestOpenConversationActions, requestOpenRemind } from "./conversationActions";
 import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
+import { focusAdjacentSurface } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
@@ -385,7 +386,13 @@ export function App() {
         }
       }
 
-      if (eventMatchesShortcut(e, "nextConversation")) {
+      if (eventMatchesShortcut(e, "focusNextSurface")) {
+        if (e.repeat || messageNavBlocked() || composeNestedOverlayOpen()) return;
+        if (focusAdjacentSurface(1)) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "focusPreviousSurface")) {
+        if (e.repeat || messageNavBlocked() || composeNestedOverlayOpen()) return;
+        if (focusAdjacentSurface(-1)) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "nextConversation")) {
         e.preventDefault();
         actions().selectRelative(1);
       } else if (eventMatchesShortcut(e, "previousConversation")) {

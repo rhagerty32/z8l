@@ -32,6 +32,7 @@ export function Icon({
     | "expand"
     | "chevronUp"
     | "chevronDown"
+    | "chevronLeft"
     | "chevronRight"
     | "mailOpen"
     | "snooze"
@@ -269,6 +270,12 @@ export function Icon({
       return (
         <svg {...props}>
           <path d="m6 10 6 6 6-6" />
+        </svg>
+      );
+    case "chevronLeft":
+      return (
+        <svg {...props}>
+          <path d="m14 6-6 6 6 6" />
         </svg>
       );
     case "chevronRight":

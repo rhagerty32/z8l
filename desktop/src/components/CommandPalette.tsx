@@ -6,6 +6,7 @@ import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenRemind } from "../conversationActions";
 import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
+import { focusAdjacentSurface } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { findHitsInThreads } from "../threadFind";
@@ -98,7 +99,9 @@ const PIN_RANK: Record<string, number> = {
   "toggle-inspector": 0,
   "toggle-list": 1,
   "toggle-sidebar": 2,
-  "keyboard-help": 3,
+  "focus-previous-surface": 3,
+  "focus-next-surface": 4,
+  "keyboard-help": 5,
 };
 
 const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
@@ -951,6 +954,32 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void): Palette
       group: "settings" as const,
       run: () => actions().openSettings(section.id),
     })),
+    {
+      id: "focus-previous-surface",
+      title: "Previous surface",
+      subtitle: "Focus mailbox, list, thread, or inspector",
+      shortcut: "focusPreviousSurface",
+      icon: <Icon name="chevronLeft" size={14} />,
+      pinned: true,
+      keepFocus: true,
+      group: "view",
+      run: () => {
+        window.setTimeout(() => focusAdjacentSurface(-1), 0);
+      },
+    },
+    {
+      id: "focus-next-surface",
+      title: "Next surface",
+      subtitle: "Focus mailbox, list, thread, or inspector",
+      shortcut: "focusNextSurface",
+      icon: <Icon name="chevronRight" size={14} />,
+      pinned: true,
+      keepFocus: true,
+      group: "view",
+      run: () => {
+        window.setTimeout(() => focusAdjacentSurface(1), 0);
+      },
+    },
     {
       id: "toggle-inspector",
       title: prefs.inspectorOpen ? "Hide inspector" : "Show inspector",

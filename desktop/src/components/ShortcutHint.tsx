@@ -8,16 +8,18 @@ const HOVER_DELAY_MS = 600;
 const GAP = 8;
 const MARGIN = 10;
 
-export function ShortcutKeys({ binding }: { binding: ShortcutBinding }) {
-  const keys = shortcutKeyParts(binding);
-
+export function Keycaps({ parts }: { parts: string[] }) {
   return (
     <span className="shortcut-hint-keys">
-      {keys.map((key, i) => (
+      {parts.map((key, i) => (
         <kbd key={`${key}-${i}`} className="shortcut-keycap">{key}</kbd>
       ))}
     </span>
   );
+}
+
+export function ShortcutKeys({ binding }: { binding: ShortcutBinding }) {
+  return <Keycaps parts={shortcutKeyParts(binding)} />;
 }
 
 function placeHint(

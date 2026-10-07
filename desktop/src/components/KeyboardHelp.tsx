@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAppPrefs } from "../appPrefs";
+import { goAction, goSequenceParts, goTargetForShortcut, goTargetLabel, visibleGoTargets, type GoContext } from "../goTo";
 import { shortcutNavLabel } from "../inboxSort";
 import { stepPersonItem } from "../personPopoverNav";
 import {
@@ -17,7 +18,7 @@ import {
 } from "../shortcuts";
 import { actions } from "../store";
 import { Icon } from "../icons";
-import { ShortcutKeys } from "./ShortcutHint";
+import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
@@ -26,7 +27,7 @@ const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const SETTINGS_BINDING: ShortcutBinding = { key: ",", meta: true };
 const RETURN_CLASS = "keyboard-help-return";
 
-type HelpRow = { id: ShortcutId; label: string };
+type HelpRow = { id: string; label: string; shortcutId: ShortcutId | null; sequenceKey: string | null };
 type HelpSection = { id: string; title: string; rows: HelpRow[] };
 
 type KeyboardHelpController = {
@@ -156,7 +157,14 @@ export function restoreKeyboardHelpFocus(target: HTMLElement | null) {
   el.addEventListener("blur", clear);
 }
 
-function helpSections(query: string, waitingEnabled: boolean, inboxSortMode: ReturnType<typeof useAppPrefs>["inboxSortMode"]): {
+function sequenceHaystack(sequenceKey: string | null): string {
+  if (!sequenceKey) return "";
+  const parts = goSequenceParts(getBinding("openGo"), sequenceKey);
+  if (!parts.length) return "";
+  return `${parts.join("")} ${parts.join(" ")}`.toLowerCase();
+}
+
+function helpSections(query: string, ctx: GoContext): {
   sections: HelpSection[];
   flat: HelpRow[];
 } {
@@ -164,22 +172,44 @@ function helpSections(query: string, waitingEnabled: boolean, inboxSortMode: Ret
   const sections = SHORTCUT_SECTIONS.map((section) => {
     const rows = SHORTCUTS.filter((shortcut) => {
       if (shortcut.section !== section.id) return false;
-      if (!waitingEnabled && (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting")) return false;
-      const label = shortcutNavLabel(shortcut.id, inboxSortMode) ?? shortcut.label;
+      if (!ctx.waitingEnabled && (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting")) return false;
+      const label = shortcutNavLabel(shortcut.id, ctx.inboxSortMode) ?? shortcut.label;
+      const sequenceKey = goTargetForShortcut(shortcut.id, ctx)?.key ?? null;
       if (!q) return true;
       const bindingLabel = formatShortcutLabel(getBinding(shortcut.id)).toLowerCase();
+      const sequence = sequenceHaystack(sequenceKey);
       return (
         label.toLowerCase().includes(q) ||
         shortcut.description.toLowerCase().includes(q) ||
         bindingLabel.includes(q) ||
+        sequence.includes(q) ||
         section.title.toLowerCase().includes(q)
       );
-    }).map((shortcut) => ({
+    }).map((shortcut): HelpRow => ({
       id: shortcut.id,
-      label: shortcutNavLabel(shortcut.id, inboxSortMode) ?? shortcut.label,
+      label: shortcutNavLabel(shortcut.id, ctx.inboxSortMode) ?? shortcut.label,
+      shortcutId: shortcut.id,
+      sequenceKey: goTargetForShortcut(shortcut.id, ctx)?.key ?? null,
     }));
     return { id: section.id, title: section.title, rows };
   }).filter((section) => section.rows.length > 0);
+
+  const go = sections.find((section) => section.id === "go");
+  if (go) {
+    for (const target of visibleGoTargets(ctx)) {
+      if (target.shortcut) continue;
+      const label = goTargetLabel(target, ctx.inboxSortMode);
+      const sequence = sequenceHaystack(target.key);
+      if (q && !label.toLowerCase().includes(q) && !sequence.includes(q) && !go.title.toLowerCase().includes(q)) continue;
+      go.rows.push({
+        id: `go-${target.id}`,
+        label,
+        shortcutId: null,
+        sequenceKey: target.key,
+      });
+    }
+  }
+
   return { sections, flat: sections.flatMap((section) => section.rows) };
 }
 
@@ -195,9 +225,14 @@ export function KeyboardHelp({
   const prefs = useAppPrefs();
   const bindings = useShortcutBindings();
   const [query, setQuery] = useState("");
+  const goCtx: GoContext = {
+    inboxSortMode: prefs.inboxSortMode,
+    waitingEnabled: prefs.waitingEnabled,
+    legacySentMailbox: prefs.legacySentMailbox,
+  };
   const entries = useMemo(
-    () => helpSections(query, prefs.waitingEnabled, prefs.inboxSortMode),
-    [query, prefs.waitingEnabled, prefs.inboxSortMode, bindings],
+    () => helpSections(query, goCtx),
+    [query, prefs.waitingEnabled, prefs.inboxSortMode, prefs.legacySentMailbox, bindings],
   );
   const [active, setActive] = useState(() => {
     if (!initialId) return 0;
@@ -213,7 +248,16 @@ export function KeyboardHelp({
   const openInSettings = (index: number) => {
     const item = entries.flat[index];
     if (!item) return;
-    queueShortcutSettingsFocus(item.id);
+    if (!item.shortcutId) {
+      const target = visibleGoTargets(goCtx).find((entry) => entry.key === item.sequenceKey);
+      if (!target) return;
+      const action = goAction(target, goCtx);
+      onClose();
+      if (action.kind === "settings") actions().openSettings();
+      else actions().selectNav(action.nav);
+      return;
+    }
+    queueShortcutSettingsFocus(item.shortcutId);
     onClose({ restore: false });
     actions().openSettings("shortcuts");
   };
@@ -348,7 +392,12 @@ export function KeyboardHelp({
                         onClick={() => openInSettings(index)}
                       >
                         <strong>{row.label}</strong>
-                        <ShortcutKeys binding={getBinding(row.id)} />
+                        <span className="keyboard-help-bindings">
+                          {row.shortcutId ? <ShortcutKeys binding={getBinding(row.shortcutId)} /> : null}
+                          {row.sequenceKey && goSequenceParts(getBinding("openGo"), row.sequenceKey).length ? (
+                            <Keycaps parts={goSequenceParts(getBinding("openGo"), row.sequenceKey)} />
+                          ) : null}
+                        </span>
                       </button>
                     );
                   })}

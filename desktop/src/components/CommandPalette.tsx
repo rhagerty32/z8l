@@ -20,7 +20,8 @@ import {
   useShortcutBindings,
 } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
-import { ShortcutKeys } from "./ShortcutHint";
+import { Keycaps, ShortcutKeys } from "./ShortcutHint";
+import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
 import {
   actions,
@@ -39,6 +40,8 @@ type PaletteCommand = {
   title: string;
   subtitle: string;
   shortcut?: ShortcutId;
+  /** Second key of a G then key jump, when this command has no shortcut id. */
+  sequenceKey?: string;
   keys?: ShortcutBinding;
   icon: ReactNode;
   pinned?: boolean;
@@ -102,6 +105,7 @@ const PIN_RANK: Record<string, number> = {
   "focus-previous-surface": 3,
   "focus-next-surface": 4,
   "keyboard-help": 5,
+  "go-menu": 0,
 };
 
 const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
@@ -181,12 +185,14 @@ export function CommandPalette({
   state,
   onClose,
   onShowKeyboardHelp,
+  onOpenGo,
   initialQuery = "",
   initialActive = 0,
 }: {
   state: AppState;
   onClose: (options?: { restore?: boolean }) => void;
   onShowKeyboardHelp: () => void;
+  onOpenGo: () => void;
   initialQuery?: string;
   initialActive?: number;
 }) {
@@ -197,8 +203,8 @@ export function CommandPalette({
   const seededQuery = useRef<string | null>(initialQuery);
   useShortcutBindings();
   const rows = useMemo(
-    () => buildRows(state, query, onShowKeyboardHelp),
-    [state, query, onShowKeyboardHelp],
+    () => buildRows(state, query, onShowKeyboardHelp, onOpenGo),
+    [state, query, onShowKeyboardHelp, onOpenGo],
   );
   const searching = Boolean(query.trim());
   const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
@@ -348,9 +354,10 @@ export function CommandPalette({
                           <strong>{row.item.title}</strong>
                           <em>{row.item.subtitle}</em>
                         </span>
-                        {row.kind === "command" && commandKeys(row.item) ? (
+                        {row.kind === "command" && commandHasKeys(row.item) ? (
                           <span className="command-palette-keys">
-                            <ShortcutKeys binding={commandKeys(row.item)!} />
+                            {commandSequence(row.item).length ? <Keycaps parts={commandSequence(row.item)} /> : null}
+                            {commandKeys(row.item) ? <ShortcutKeys binding={commandKeys(row.item)!} /> : null}
                           </span>
                         ) : null}
                         {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
@@ -393,6 +400,31 @@ function commandKeys(item: PaletteCommand): ShortcutBinding | null {
   const binding = item.keys ?? (item.shortcut ? getBinding(item.shortcut) : null);
   if (!binding?.key) return null;
   return binding;
+}
+
+function paletteGoContext(): GoContext {
+  const prefs = getAppPrefs();
+  return {
+    inboxSortMode: prefs.inboxSortMode,
+    waitingEnabled: prefs.waitingEnabled,
+    legacySentMailbox: prefs.legacySentMailbox,
+  };
+}
+
+function commandSequence(item: PaletteCommand): string[] {
+  if (item.shortcut === "openGo") return [];
+  const second =
+    item.sequenceKey ?? (item.shortcut ? goTargetForShortcut(item.shortcut, paletteGoContext())?.key : undefined);
+  if (!second) return [];
+  return goSequenceParts(getBinding("openGo"), second);
+}
+
+function commandHasKeys(item: PaletteCommand): boolean {
+  return Boolean(commandKeys(item) || commandSequence(item).length);
+}
+
+function commandSearchText(item: PaletteCommand): string {
+  return commandSequence(item).join(" ");
 }
 
 function focusReply(id: string, mode: "reply" | "replyAll") {
@@ -694,13 +726,18 @@ function pinRank(id: string): number {
   return PIN_RANK[id] ?? 40;
 }
 
-function buildRows(state: AppState, rawQuery: string, showKeyboardHelp: () => void): PaletteRow[] {
+function buildRows(
+  state: AppState,
+  rawQuery: string,
+  showKeyboardHelp: () => void,
+  onOpenGo: () => void,
+): PaletteRow[] {
   const query = rawQuery.trim();
-  const commands = paletteCommands(state, showKeyboardHelp)
+  const commands = paletteCommands(state, showKeyboardHelp, onOpenGo)
     .map((item) => ({
       kind: "command" as const,
       item,
-      score: Math.max(matchScore(item.title, query), matchScore(item.subtitle, query)),
+      score: Math.max(matchScore(item.title, query), matchScore(item.subtitle, query), matchScore(commandSearchText(item), query)),
     }))
     .filter((entry) => (query ? entry.score > 0 : entry.item.pinned));
 
@@ -729,7 +766,7 @@ function buildRows(state: AppState, rawQuery: string, showKeyboardHelp: () => vo
   });
 }
 
-function paletteCommands(state: AppState, showKeyboardHelp: () => void): PaletteCommand[] {
+function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo: () => void): PaletteCommand[] {
   const prefs = getAppPrefs();
   const selected = state.conversations.find((c) => c.id === state.selectedID) ?? null;
   const selectedWaiting = selected ? conversationWaitingStatus(selected, state) : null;
@@ -863,6 +900,17 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void): Palette
       group: "suggested",
       run: () => void actions().resync(),
     },
+    {
+      id: "go-menu",
+      title: "Go to",
+      subtitle: "Then I for Inbox, S for Sent, or comma for Settings",
+      shortcut: "openGo",
+      icon: <Icon name="chevronRight" size={14} />,
+      pinned: true,
+      keepFocus: true,
+      group: "navigate",
+      run: () => onOpenGo(),
+    },
     ...(prefs.inboxSortMode === "z8l"
       ? Z8L_BUCKETS.map((bucket) => ({
           id: `nav-z8l-${bucket.id}`,
@@ -912,6 +960,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void): Palette
       id: "nav-snoozed",
       title: "Snoozed",
       subtitle: "Threads coming back later",
+      sequenceKey: "z",
       icon: <Icon name="snooze" size={14} />,
       pinned: false,
       group: "mailbox",
@@ -921,6 +970,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void): Palette
       id: "nav-scheduled",
       title: "Scheduled",
       subtitle: "Messages waiting to send",
+      sequenceKey: "c",
       icon: <Icon name="schedule" size={14} />,
       pinned: false,
       group: "mailbox",

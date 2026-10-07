@@ -18,6 +18,7 @@ import {
   restoreKeyboardHelpFocus,
 } from "./components/KeyboardHelp";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
+import { GoHint } from "./components/GoHint";
 import { requestOpenConversationActions, requestOpenRemind } from "./conversationActions";
 import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
 import { focusAdjacentSurface } from "./surfaceFocus";
@@ -33,7 +34,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { actions, unreadCount, useAppState } from "./store";
-import { findPreview, findPreviewQuery, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
+import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
 import { useTailscaleIdentitySync } from "./tailscaleStore";
@@ -62,6 +63,8 @@ export function App() {
   const suppressPaletteRestore = useRef(false);
   const keysSeed = useRef(keysPreview()).current;
   const [keysOpen, setKeysOpen] = useState(keysSeed.mode === "home" || keysSeed.mode === "focus");
+  const goSeed = useRef(goPreview()).current;
+  const [goOpen, setGoOpen] = useState(goSeed);
   const keysReturn = useRef<HTMLElement | null>(null);
   const keysWasOpen = useRef(false);
   const suppressKeysRestore = useRef(false);
@@ -296,6 +299,18 @@ export function App() {
 
       if (state.settingsOpen) return;
 
+      if (
+        eventMatchesShortcut(e, "openGo") &&
+        !e.repeat &&
+        !messageNavBlocked() &&
+        !composeNestedOverlayOpen() &&
+        !Object.values(state.labelHotkeys).some((binding) => eventMatchesBinding(e, binding))
+      ) {
+        e.preventDefault();
+        setGoOpen(true);
+        return;
+      }
+
       if (eventMatchesShortcut(e, "toggleInspector")) {
         e.preventDefault();
         toggleInspector();
@@ -508,8 +523,13 @@ export function App() {
             setPaletteOpen(false);
           }}
           onShowKeyboardHelp={showKeyboardHelp}
+          onOpenGo={() => {
+            suppressPaletteRestore.current = true;
+            setGoOpen(true);
+          }}
         />
       ) : null}
+      {goOpen ? <GoHint state={state} onClose={() => setGoOpen(false)} /> : null}
       {keysOpen ? (
         <KeyboardHelp
           initialId={keysPreviewFocusId(keysSeed)}

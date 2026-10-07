@@ -38,6 +38,7 @@ export type ShortcutId =
   | "findInThread"
   | "findNext"
   | "findPrevious"
+  | "openGo"
   | "navUnread"
   | "navWaiting"
   | "navPrimary"
@@ -264,6 +265,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Find previous",
     description: "Jump to the previous match across visible threads.",
     default: { key: "g", meta: true, shift: true },
+  },
+  {
+    id: "openGo",
+    section: "go",
+    label: "Go to",
+    description: "Show the go-to list. Then I for Inbox, S for Sent, or comma for Settings.",
+    default: { key: "g" },
   },
   {
     id: "navUnread",

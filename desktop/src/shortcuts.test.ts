@@ -126,6 +126,20 @@ test("surface focus is bare [ and ] and does not collide", () => {
   );
 });
 
+test("go to is bare G and names Inbox, Sent, and Settings", () => {
+  const go = SHORTCUTS.find((item) => item.id === "openGo");
+  assert.ok(go);
+  assert.equal(go.section, "go");
+  assert.equal(go.label, "Go to");
+  assert.match(go.description, /I for Inbox/);
+  assert.match(go.description, /S for Sent/);
+  assert.match(go.description, /comma for Settings/);
+  assert.deepEqual(go.default, { key: "g" });
+  assert.equal(formatShortcut(go.default), "G");
+  assert.deepEqual(shortcutKeyParts(go.default), ["G"]);
+  assert.equal(/Ctrl|Windows/i.test(go.description), false);
+});
+
 test("keyboard help is ⌘/ and shortcut copy stays Mac-only", () => {
   const help = SHORTCUTS.find((item) => item.id === "keyboardHelp");
   assert.ok(help);

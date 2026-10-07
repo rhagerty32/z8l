@@ -4475,19 +4475,11 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   min-width: 0;
 }
 
+/* Count sits in the title, not in a second chip. */
 .list-count {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   line-height: 1;
@@ -4679,7 +4671,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 4px 0 8px;
+  padding: 0 0 8px;
   border-radius: 0 0 var(--well-radius) var(--well-radius);
 }
 
@@ -4691,14 +4683,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   border-bottom: 1px solid var(--border);
 }
 
+/* Pins sit on the list. Hover and selection are a wash, not a card. */
 .pin-cell {
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 55%, var(--bg-elev)) 100%
-    );
+  border: 0;
+  background: transparent;
   border-radius: 8px;
   padding: 7px 6px 6px;
   text-align: center;
@@ -4709,29 +4697,25 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   min-height: 0;
   cursor: pointer;
   position: relative;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  box-shadow: none;
+  transition: background var(--motion-fast) ease;
 }
 
 .pin-cell:hover {
-  background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
-  border-color: color-mix(in srgb, var(--border) 100%, var(--text) 6%);
+  background: var(--hover);
 }
 
 .pin-cell:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  box-shadow: var(--focus-ring);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 48%, transparent);
 }
 
 .pin-cell.is-selected {
-  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 88%, var(--bg-elev));
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
 }
 
 .pin-cell.is-selected:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  box-shadow: var(--focus-ring);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .pin-title {
@@ -4796,7 +4780,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   position: absolute;
   top: 6px;
   right: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  box-shadow: 0 0 0 2px var(--bg-list);
 }
 
 .pin-split-slot {
@@ -4815,17 +4799,19 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   box-shadow: none;
 }
 
+/* Rows sit on the list pane. A hairline separates them; selection is a wash. */
 .conv-row {
   display: block;
   width: auto;
-  margin: 1px 7px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 0;
   background: transparent;
   text-align: left;
-  padding: 6px 10px 6px 8px;
+  padding: 7px 12px 8px;
   cursor: pointer;
-  transition: background var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  transition: background var(--motion-fast) ease;
 }
 
 .conv-row:hover {
@@ -4834,21 +4820,16 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .conv-row:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: var(--focus-ring);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 48%, transparent);
 }
 
 .conv-row.is-selected {
   background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  box-shadow: none;
 }
 
 .conv-row.is-selected:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent),
-    var(--focus-ring);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .conv-row.is-unread {
@@ -4861,8 +4842,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .conv-row.is-unread.is-selected {
   background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  box-shadow: none;
 }
 
 .conv-top {
@@ -4881,9 +4861,9 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--type-body);
-  font-weight: 500;
-  letter-spacing: -0.014em;
-  color: color-mix(in srgb, var(--text) 74%, var(--text-2));
+  font-weight: 520;
+  letter-spacing: -0.018em;
+  color: var(--text-2);
 }
 
 .conv-fork {
@@ -5134,11 +5114,11 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .conv-snippet {
-  margin: 2px 0 0 12px;
-  font-size: var(--type-caption);
-  font-weight: 400;
-  line-height: 1.3;
-  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  margin: 1px 0 0 12px;
+  font-size: 12px;
+  font-weight: 430;
+  line-height: 1.35;
+  color: var(--text-3);
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -5146,8 +5126,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .conv-row.is-unread .conv-snippet {
-  color: var(--text-2);
-  font-weight: 400;
+  color: color-mix(in srgb, var(--text-2) 78%, var(--text-3));
+  font-weight: 450;
 }
 
 .thread-workspace {
@@ -5611,13 +5591,26 @@ html.is-thread-splitting iframe {
   pointer-events: none;
 }
 
-.conv-row.is-split {
-  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+.conv-row.is-split,
+.conv-row.is-split.is-selected {
+  box-shadow: inset 2px 0 0 var(--theme-presence, var(--unread-accent, var(--accent)));
+}
+
+.conv-row.is-split:focus-visible,
+.conv-row.is-split.is-selected:focus-visible {
+  box-shadow:
+    inset 2px 0 0 var(--theme-presence, var(--unread-accent, var(--accent))),
+    inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .pin-cell.is-split {
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
   outline: none;
+}
+
+.pin-cell.is-split:focus-visible,
+.pin-cell.is-split.is-selected:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .conv-row.is-split-source,
@@ -12378,7 +12371,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .pin-more.context-menu-return:focus,
 .pin-more.context-menu-return:focus-visible,
 .thread-actions .icon-btn.context-menu-return:focus,
-.thread-actions .icon-btn.context-menu-return:focus-visible,
+.thread-actions .icon-btn.context-menu-return:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, var(--hover));
+  background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
+  border-color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
 .conv-row.context-menu-return:focus,
 .conv-row.context-menu-return:focus-visible,
 .conv-row.is-selected.context-menu-return:focus,
@@ -12390,7 +12391,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
 }
 
 .bubble.context-menu-return:focus,

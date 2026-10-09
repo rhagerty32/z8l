@@ -52,6 +52,34 @@ test("next and previous message are bare N and P", () => {
   assert.deepEqual(shortcutKeyParts(prev.default), ["P"]);
 });
 
+test("pin and unpin is bare S and does not collide with other defaults", () => {
+  const pin = SHORTCUTS.find((item) => item.id === "togglePin");
+  assert.ok(pin);
+  assert.equal(pin.section, "conversation");
+  assert.equal(pin.label, "Pin / Unpin");
+  assert.match(pin.description, /focused list row/);
+  assert.match(pin.description, /selected thread/);
+  assert.deepEqual(pin.default, { key: "s" });
+  assert.equal(formatShortcut(pin.default), "S");
+  assert.deepEqual(shortcutKeyParts(pin.default), ["S"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(pin.default) + pin.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "togglePin" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === pin.default.key &&
+      Boolean(other.meta) === Boolean(pin.default.meta) &&
+      Boolean(other.ctrl) === Boolean(pin.default.ctrl) &&
+      Boolean(other.shift) === Boolean(pin.default.shift) &&
+      Boolean(other.alt) === Boolean(pin.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("remind me later is bare H and does not collide with other defaults", () => {
   const remind = SHORTCUTS.find((item) => item.id === "remindLater");
   assert.ok(remind);

@@ -19,7 +19,7 @@ import {
 } from "./components/KeyboardHelp";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { GoHint } from "./components/GoHint";
-import { requestOpenConversationActions, requestOpenRemind } from "./conversationActions";
+import { pinTargetConversationId, requestOpenConversationActions, requestOpenRemind } from "./conversationActions";
 import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
 import { focusAdjacentSurface } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
@@ -422,6 +422,14 @@ export function App() {
           e.preventDefault();
           actions().archive(state.selectedID);
         }
+      } else if (eventMatchesShortcut(e, "togglePin")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        e.preventDefault();
+        actions().togglePin(id);
       } else if (eventMatchesShortcut(e, "openConversationMenu")) {
         if (e.repeat) return;
         if (requestOpenConversationActions(state.selectedID)) e.preventDefault();

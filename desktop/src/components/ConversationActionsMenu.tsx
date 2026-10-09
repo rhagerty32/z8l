@@ -41,6 +41,7 @@ export function ConversationActionsMenu({
     <>
       <MenuItem
         icon={<Icon name="pin" size={14} />}
+        shortcut={getBinding("togglePin")}
         onClick={() => run(() => actions().togglePin(conversation.id))}
       >
         {conversation.pinnedAt ? "Unpin" : "Pin"}

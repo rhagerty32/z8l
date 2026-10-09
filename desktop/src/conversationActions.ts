@@ -6,6 +6,17 @@ export type ConversationActionsAnchorKind = "focused-row" | "header" | "selected
 
 export type ConversationActionsChoice = ConversationActionsAnchorKind | "none";
 
+type PinFocus = {
+  closest(selector: string): { getAttribute(name: string): string | null } | null;
+} | null;
+
+/** Focused list row’s conversation, otherwise the selected thread. */
+export function pinTargetConversationId(selectedId?: string | null, active: PinFocus = null): string | null {
+  const focusedId = active?.closest(".conv-row, .pin-cell")?.getAttribute("data-conversation-id") ?? null;
+  if (focusedId) return focusedId;
+  return selectedId || null;
+}
+
 /** Where "." and the command palette should anchor ConversationActionsMenu. */
 export function chooseConversationActionsAnchor(input: {
   focusedRow: boolean;

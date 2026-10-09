@@ -30,6 +30,7 @@ export type ShortcutId =
   | "undo"
   | "redo"
   | "archive"
+  | "togglePin"
   | "openConversationMenu"
   | "dismissWaiting"
   | "remindLater"
@@ -209,6 +210,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Archive / Restore",
     description: "Archive, or restore from Archive or Spam.",
     default: { key: "e" },
+  },
+  {
+    id: "togglePin",
+    section: "conversation",
+    label: "Pin / Unpin",
+    description: "Pin the focused list row, or the selected thread, to the top. Press again to unpin.",
+    default: { key: "s" },
   },
   {
     id: "openConversationMenu",

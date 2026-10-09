@@ -637,6 +637,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       id: "pin-thread",
       title: selected.pinnedAt ? "Unpin" : "Pin",
       subtitle: selected.pinnedAt ? "Remove this thread from the top" : "Keep this thread at the top",
+      shortcut: "togglePin",
       icon: <Icon name="pin" size={14} />,
       group: "thread",
       run: () => actions().togglePin(id),

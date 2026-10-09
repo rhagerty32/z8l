@@ -52,6 +52,34 @@ test("next and previous message are bare N and P", () => {
   assert.deepEqual(shortcutKeyParts(prev.default), ["P"]);
 });
 
+test("mute and unmute is bare M and does not collide with other defaults", () => {
+  const mute = SHORTCUTS.find((item) => item.id === "toggleMute");
+  assert.ok(mute);
+  assert.equal(mute.section, "conversation");
+  assert.equal(mute.label, "Mute / Unmute");
+  assert.match(mute.description, /focused list row/);
+  assert.match(mute.description, /selected thread/);
+  assert.deepEqual(mute.default, { key: "m" });
+  assert.equal(formatShortcut(mute.default), "M");
+  assert.deepEqual(shortcutKeyParts(mute.default), ["M"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(mute.default) + mute.label + mute.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "toggleMute" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === mute.default.key &&
+      Boolean(other.meta) === Boolean(mute.default.meta) &&
+      Boolean(other.ctrl) === Boolean(mute.default.ctrl) &&
+      Boolean(other.shift) === Boolean(mute.default.shift) &&
+      Boolean(other.alt) === Boolean(mute.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("pin and unpin is bare S and does not collide with other defaults", () => {
   const pin = SHORTCUTS.find((item) => item.id === "togglePin");
   assert.ok(pin);

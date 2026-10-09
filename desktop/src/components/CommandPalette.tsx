@@ -646,6 +646,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       id: "mute-thread",
       title: muted ? "Unmute notifications" : "Mute notifications",
       subtitle: muted ? "Allow banners for this thread again" : "Silence banners for this thread",
+      shortcut: "toggleMute",
       icon: muted ? <Bell size={14} strokeWidth={1.75} /> : <BellOff size={14} strokeWidth={1.75} />,
       group: "thread",
       run: () => setThreadMuted(id, !muted),

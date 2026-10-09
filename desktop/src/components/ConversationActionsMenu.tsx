@@ -56,6 +56,7 @@ export function ConversationActionsMenu({
       ) : null}
       <MenuItem
         icon={muted ? <Bell size={14} strokeWidth={1.75} /> : <BellOff size={14} strokeWidth={1.75} />}
+        shortcut={getBinding("toggleMute")}
         onClick={() => run(() => setThreadMuted(conversation.id, !muted))}
       >
         {muted ? "Unmute notifications" : "Mute notifications"}

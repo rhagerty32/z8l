@@ -31,6 +31,7 @@ export type ShortcutId =
   | "redo"
   | "archive"
   | "togglePin"
+  | "toggleMute"
   | "openConversationMenu"
   | "dismissWaiting"
   | "remindLater"
@@ -217,6 +218,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Pin / Unpin",
     description: "Pin the focused list row, or the selected thread, to the top. Press again to unpin.",
     default: { key: "s" },
+  },
+  {
+    id: "toggleMute",
+    section: "conversation",
+    label: "Mute / Unmute",
+    description: "Mute notifications for the focused list row, or the selected thread. Press again to unmute.",
+    default: { key: "m" },
   },
   {
     id: "openConversationMenu",

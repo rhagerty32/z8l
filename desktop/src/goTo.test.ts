@@ -25,6 +25,15 @@ const z8l = {
   legacySentMailbox: true,
 };
 
+test("M is not a go-to second key", () => {
+  assert.equal(
+    GO_TARGETS.some((target) => target.key === "m"),
+    false,
+  );
+  assert.equal(matchGoTarget("m", z8l), null);
+  assert.equal(matchGoTarget("M", z8l), null);
+});
+
 test("go to sequences use one second key each", () => {
   const keys = visibleGoTargets(z8l).map((target) => target.key);
   assert.equal(new Set(keys).size, keys.length);

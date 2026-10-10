@@ -80,6 +80,39 @@ test("mute and unmute is bare M and does not collide with other defaults", () =>
   );
 });
 
+test("mark as read is ⇧I like Gmail and does not collide with other defaults", () => {
+  const read = SHORTCUTS.find((item) => item.id === "markRead");
+  assert.ok(read);
+  assert.equal(read.section, "conversation");
+  assert.equal(read.label, "Mark as read");
+  assert.match(read.description, /focused list row/);
+  assert.match(read.description, /selected thread/);
+  assert.match(read.description, /as read/);
+  assert.deepEqual(read.default, { key: "i", shift: true });
+  assert.equal(formatShortcut(read.default), "⇧I");
+  assert.deepEqual(shortcutKeyParts(read.default), ["⇧", "I"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(read.default) + read.label + read.description), false);
+  const inspector = SHORTCUTS.find((item) => item.id === "toggleInspector");
+  assert.ok(inspector);
+  assert.equal(inspector.default.key, "i");
+  assert.equal(Boolean(inspector.default.meta), true);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "markRead" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === read.default.key &&
+      Boolean(other.meta) === Boolean(read.default.meta) &&
+      Boolean(other.ctrl) === Boolean(read.default.ctrl) &&
+      Boolean(other.shift) === Boolean(read.default.shift) &&
+      Boolean(other.alt) === Boolean(read.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("delete is ⇧# like Gmail and does not collide with other defaults", () => {
   const trash = SHORTCUTS.find((item) => item.id === "trash");
   assert.ok(trash);

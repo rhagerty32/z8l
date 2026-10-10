@@ -74,6 +74,7 @@ export function ConversationActionsMenu({
       {conversation.unread ? (
         <MenuItem
           icon={<Icon name="mailOpen" size={14} />}
+          shortcut={getBinding("markRead")}
           onClick={() => run(() => actions().markRead(conversation.id))}
         >
           Mark as read

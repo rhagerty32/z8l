@@ -448,6 +448,14 @@ export function App() {
         if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
         e.preventDefault();
         actions().trash(id);
+      } else if (eventMatchesShortcut(e, "markRead")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        e.preventDefault();
+        actions().markRead(id);
       } else if (eventMatchesShortcut(e, "openConversationMenu")) {
         if (e.repeat) return;
         if (requestOpenConversationActions(state.selectedID)) e.preventDefault();

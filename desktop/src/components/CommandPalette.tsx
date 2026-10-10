@@ -603,6 +603,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
           id: "mark-thread",
           title: "Mark as read",
           subtitle: "Clear the unread mark",
+          shortcut: "markRead",
           icon: <Icon name="mailOpen" size={14} />,
           pinned: true,
           group: "suggested",

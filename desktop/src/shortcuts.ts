@@ -26,6 +26,7 @@ export type ShortcutId =
   | "previousConversation"
   | "nextMessage"
   | "previousMessage"
+  | "markRead"
   | "markUnread"
   | "undo"
   | "redo"
@@ -184,6 +185,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Previous message",
     description: "Focus the previous message in the open thread. ↵ opens its actions.",
     default: { key: "p" },
+  },
+  {
+    id: "markRead",
+    section: "conversation",
+    label: "Mark as read",
+    description: "Mark the focused list row, or the selected thread, as read.",
+    default: { key: "i", shift: true },
   },
   {
     id: "markUnread",

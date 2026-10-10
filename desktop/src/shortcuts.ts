@@ -36,6 +36,7 @@ export type ShortcutId =
   | "dismissWaiting"
   | "remindLater"
   | "spam"
+  | "trash"
   | "focusSearch"
   | "findInThread"
   | "findNext"
@@ -253,6 +254,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Spam",
     description: "Move the selected conversation to Spam, or mark it Not Spam.",
     default: { key: "!", shift: true },
+  },
+  {
+    id: "trash",
+    section: "conversation",
+    label: "Delete",
+    description: "Move the focused list row, or the selected thread, to Trash. In Trash, delete it forever.",
+    default: { key: "#", shift: true },
   },
   {
     id: "focusSearch",

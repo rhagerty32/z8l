@@ -80,6 +80,36 @@ test("mute and unmute is bare M and does not collide with other defaults", () =>
   );
 });
 
+test("delete is ⇧# like Gmail and does not collide with other defaults", () => {
+  const trash = SHORTCUTS.find((item) => item.id === "trash");
+  assert.ok(trash);
+  assert.equal(trash.section, "conversation");
+  assert.equal(trash.label, "Delete");
+  assert.match(trash.description, /focused list row/);
+  assert.match(trash.description, /selected thread/);
+  assert.match(trash.description, /Trash/);
+  assert.match(trash.description, /delete it forever/);
+  assert.deepEqual(trash.default, { key: "#", shift: true });
+  assert.equal(formatShortcut(trash.default), "⇧#");
+  assert.deepEqual(shortcutKeyParts(trash.default), ["⇧", "#"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(trash.default) + trash.label + trash.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "trash" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === trash.default.key &&
+      Boolean(other.meta) === Boolean(trash.default.meta) &&
+      Boolean(other.ctrl) === Boolean(trash.default.ctrl) &&
+      Boolean(other.shift) === Boolean(trash.default.shift) &&
+      Boolean(other.alt) === Boolean(trash.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("pin and unpin is bare S and does not collide with other defaults", () => {
   const pin = SHORTCUTS.find((item) => item.id === "togglePin");
   assert.ok(pin);

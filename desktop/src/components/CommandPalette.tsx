@@ -655,6 +655,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       id: "delete-thread",
       title: mailbox === "trash" ? "Delete forever" : "Delete",
       subtitle: mailbox === "trash" ? "Remove this thread permanently" : "Move this thread to Trash",
+      shortcut: "trash",
       icon: <Icon name="trash" size={14} />,
       group: "thread",
       run: () => actions().trash(id),

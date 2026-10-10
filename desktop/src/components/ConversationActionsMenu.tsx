@@ -195,6 +195,7 @@ export function ConversationActionsMenu({
       <MenuItem
         danger
         icon={<Icon name="trash" size={14} />}
+        shortcut={getBinding("trash")}
         onClick={() => run(() => actions().trash(conversation.id))}
       >
         {conversation.mailbox === "trash" ? "Delete forever" : "Delete"}

@@ -10,7 +10,7 @@ type PinFocus = {
   closest(selector: string): { getAttribute(name: string): string | null } | null;
 } | null;
 
-/** Focused list row’s conversation, otherwise the selected thread. Shared by Pin and Mute. */
+/** Focused list row’s conversation, otherwise the selected thread. Shared by Pin, Mute, and Delete. */
 export function pinTargetConversationId(selectedId?: string | null, active: PinFocus = null): string | null {
   const focusedId = active?.closest(".conv-row, .pin-cell")?.getAttribute("data-conversation-id") ?? null;
   if (focusedId) return focusedId;

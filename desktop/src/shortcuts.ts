@@ -36,6 +36,7 @@ export type ShortcutId =
   | "openConversationMenu"
   | "dismissWaiting"
   | "remindLater"
+  | "openLabel"
   | "spam"
   | "trash"
   | "focusSearch"
@@ -255,6 +256,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Remind me later",
     description: "Open remind times for the selected thread.",
     default: { key: "h" },
+  },
+  {
+    id: "openLabel",
+    section: "conversation",
+    label: "Label",
+    description: "Open labels for the focused list row, or the selected thread.",
+    default: { key: "l" },
   },
   {
     id: "spam",

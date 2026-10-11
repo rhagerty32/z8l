@@ -4,7 +4,7 @@ import { Bell, BellOff, Keyboard, Redo2, RefreshCw, Reply, ReplyAll, Settings, U
 import { getAppPrefs, isThreadMuted, setThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { requestOpenConversationActions, requestOpenRemind } from "../conversationActions";
+import { requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "../conversationActions";
 import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
 import { focusAdjacentSurface } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
@@ -83,6 +83,7 @@ const PIN_RANK: Record<string, number> = {
   "archive-thread": 3,
   "mark-thread": 4,
   remind: 5,
+  "open-label": 6,
   "nav-waiting": 6,
   "dismiss-waiting": 7,
   refresh: 8,
@@ -699,6 +700,20 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       });
     }
   }
+
+  commands.push({
+    id: "open-label",
+    title: "Label",
+    subtitle: "Open labels for the focused row or this thread",
+    shortcut: "openLabel",
+    icon: <Icon name="tag" size={14} />,
+    pinned: true,
+    keepFocus: true,
+    group: "thread",
+    run: () => {
+      window.setTimeout(() => requestOpenLabel(id), 0);
+    },
+  });
 
   for (const label of state.gmailLabels) {
     const on = applied.has(label.id);

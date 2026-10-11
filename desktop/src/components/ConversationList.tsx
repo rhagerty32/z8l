@@ -33,6 +33,7 @@ type Menu = {
   y: number;
   returnTo: HTMLElement | null;
   seeded?: boolean;
+  submenu?: string | null;
 };
 
 /** Anchor the actions menu at the overflow control, or the row’s right edge. */
@@ -184,13 +185,14 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   }, [previewSeed.mode]);
 
   useEffect(() => {
-    registerListConversationMenu((id, row) => {
+    registerListConversationMenu((id, row, seed) => {
       const point = rowMenuPoint(row);
       setMenu({
         id,
         x: point.x,
         y: point.y,
         returnTo: contextMenuReturnTarget(row) ?? row,
+        submenu: seed?.submenu ?? null,
       });
     });
     registerListRemind((id, anchor) => {
@@ -309,7 +311,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
               y={menu.y}
               returnTo={menu.returnTo}
               initialItemLabel={menu.seeded ? menuSeed.item : null}
-              openSubmenuLabel={menu.seeded ? menuSeed.submenu : null}
+              openSubmenuLabel={menu.submenu ?? (menu.seeded ? menuSeed.submenu : null)}
               onClose={() => setMenu(null)}
             >
               <ConversationActionsMenu

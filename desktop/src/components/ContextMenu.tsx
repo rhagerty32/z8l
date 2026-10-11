@@ -564,15 +564,18 @@ export function MenuItem({
 export function MenuSubmenu({
   label,
   icon,
+  shortcut,
   children,
 }: {
   label: string;
   icon?: ReactNode;
+  shortcut?: ShortcutBinding;
   children: ReactNode;
 }) {
   const id = useId();
   const nav = useContext(MenuActiveContext);
   const active = nav?.activeId === id;
+  const keys = shortcut?.key ? <ShortcutKeys binding={shortcut} /> : null;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -661,6 +664,7 @@ export function MenuSubmenu({
       >
         {icon ? <span className="menu-icon">{icon}</span> : null}
         <span className="menu-label">{label}</span>
+        {keys}
         <span className="menu-caret">
           <Icon name="chevronRight" size={12} />
         </span>

@@ -7,6 +7,7 @@ import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation } from "../types";
+import { LABEL_MENU_LABEL } from "../conversationActions";
 import { LabelTagIcon } from "./LabelTag";
 import { MenuDivider, MenuEmpty, MenuItem, MenuSubmenu } from "./ContextMenu";
 
@@ -131,7 +132,7 @@ export function ConversationActionsMenu({
       <MenuItem icon={<Pencil size={14} strokeWidth={1.75} />} onClick={() => run(onRename)}>
         Rename
       </MenuItem>
-      <MenuSubmenu label="Label" icon={<Icon name="tag" size={14} />}>
+      <MenuSubmenu label={LABEL_MENU_LABEL} icon={<Icon name="tag" size={14} />} shortcut={getBinding("openLabel")}>
         <div className="menu-kicker">Label</div>
         {labels.length === 0 ? (
           <MenuEmpty title="No labels yet" detail="Create labels in Settings to file this thread." />

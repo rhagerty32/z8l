@@ -21,7 +21,7 @@ import {
 } from "./components/KeyboardHelp";
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { GoHint } from "./components/GoHint";
-import { pinTargetConversationId, requestOpenConversationActions, requestOpenRemind } from "./conversationActions";
+import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "./conversationActions";
 import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
 import { focusAdjacentSurface } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
@@ -471,6 +471,10 @@ export function App() {
             e.preventDefault();
           }
         }
+      } else if (eventMatchesShortcut(e, "openLabel")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        if (requestOpenLabel(state.selectedID)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "spam")) {
         if (state.selectedID) {
           e.preventDefault();

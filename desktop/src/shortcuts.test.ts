@@ -208,6 +208,34 @@ test("pin and unpin is bare S and does not collide with other defaults", () => {
   );
 });
 
+test("label is bare L and does not collide with other defaults", () => {
+  const label = SHORTCUTS.find((item) => item.id === "openLabel");
+  assert.ok(label);
+  assert.equal(label.section, "conversation");
+  assert.equal(label.label, "Label");
+  assert.match(label.description, /focused list row/);
+  assert.match(label.description, /selected thread/);
+  assert.deepEqual(label.default, { key: "l" });
+  assert.equal(formatShortcut(label.default), "L");
+  assert.deepEqual(shortcutKeyParts(label.default), ["L"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(label.default) + label.label + label.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "openLabel" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === label.default.key &&
+      Boolean(other.meta) === Boolean(label.default.meta) &&
+      Boolean(other.ctrl) === Boolean(label.default.ctrl) &&
+      Boolean(other.shift) === Boolean(label.default.shift) &&
+      Boolean(other.alt) === Boolean(label.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("remind me later is bare H and does not collide with other defaults", () => {
   const remind = SHORTCUTS.find((item) => item.id === "remindLater");
   assert.ok(remind);

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseConversationActionsAnchor, pinTargetConversationId } from "./conversationActions.ts";
+import {
+  chooseConversationActionsAnchor,
+  LABEL_MENU_LABEL,
+  pinTargetConversationId,
+  registerListConversationMenu,
+  requestOpenLabel,
+} from "./conversationActions.ts";
 
 const base = {
   focusedRow: false,
@@ -79,4 +85,88 @@ test("nothing to anchor returns none", () => {
     }),
     "none",
   );
+});
+
+test("requestOpenLabel opens the Label submenu for the focused row", () => {
+  assert.equal(LABEL_MENU_LABEL, "Label");
+  assert.equal(requestOpenLabel("thread-7"), false);
+
+  class Element {
+    attrs: Record<string, string> = {};
+    parent: Element | null = null;
+    getAttribute(name: string) {
+      return this.attrs[name] ?? null;
+    }
+    matches(selector: string) {
+      const cls = selector.startsWith(".") ? selector.slice(1) : "";
+      return cls.length > 0 && (this.attrs.class ?? "").split(/\s+/).includes(cls);
+    }
+    closest(selector: string): Element | null {
+      const parts = selector.split(",").map((part) => part.trim());
+      let node: Element | null = this;
+      while (node) {
+        if (parts.some((part) => node!.matches(part))) return node;
+        node = node.parent;
+      }
+      return null;
+    }
+    querySelector(): Element | null {
+      return null;
+    }
+    getBoundingClientRect() {
+      return { width: 48, height: 28, right: 120, bottom: 40, top: 12, left: 72 };
+    }
+  }
+  class HTMLElement extends Element {}
+
+  const row = new HTMLElement();
+  row.attrs = { class: "conv-row", "data-conversation-id": "thread-7" };
+
+  const calls: Array<{ id: string; submenu: string | null }> = [];
+  const prev = {
+    document: globalThis.document,
+    Element: globalThis.Element,
+    HTMLElement: globalThis.HTMLElement,
+    CSS: globalThis.CSS,
+  };
+  Object.assign(globalThis, {
+    Element,
+    HTMLElement,
+    CSS: { escape: (value: string) => value },
+    document: {
+      activeElement: row,
+      querySelector(selector: string) {
+        if (selector.includes("data-z8l-menu") || selector.includes("data-z8l-snooze")) return null;
+        if (selector.includes("thread-pane")) return null;
+        if (selector.includes("thread-7")) return row;
+        return null;
+      },
+    },
+  });
+  registerListConversationMenu((id, _anchor, seed) => {
+    calls.push({ id, submenu: seed?.submenu ?? null });
+  });
+
+  try {
+    assert.equal(requestOpenLabel("other"), true);
+    assert.deepEqual(calls, [{ id: "thread-7", submenu: "Label" }]);
+
+    calls.length = 0;
+    const blocked = {
+      activeElement: row,
+      querySelector(selector: string) {
+        if (selector.includes("data-z8l-menu")) return row;
+        return null;
+      },
+    };
+    Object.assign(globalThis, { document: blocked });
+    assert.equal(requestOpenLabel("thread-7"), false);
+    assert.deepEqual(calls, []);
+  } finally {
+    registerListConversationMenu(null);
+    globalThis.document = prev.document;
+    globalThis.Element = prev.Element;
+    globalThis.HTMLElement = prev.HTMLElement;
+    globalThis.CSS = prev.CSS;
+  }
 });

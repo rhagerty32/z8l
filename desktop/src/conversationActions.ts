@@ -107,8 +107,15 @@ export function conversationActionsAnchor(selectedId?: string | null): Conversat
   return null;
 }
 
-type ListOpener = (id: string, row: HTMLElement) => void;
-type HeaderOpener = (anchor: HTMLElement) => void;
+/** Submenu the Label shortcut opens inside ConversationActionsMenu. */
+export const LABEL_MENU_LABEL = "Label";
+
+export type ConversationMenuSeed = {
+  submenu?: string | null;
+};
+
+type ListOpener = (id: string, row: HTMLElement, seed?: ConversationMenuSeed) => void;
+type HeaderOpener = (anchor: HTMLElement, seed?: ConversationMenuSeed) => void;
 
 let listOpener: ListOpener | null = null;
 const headerOpeners = new Map<string, HeaderOpener>();
@@ -135,6 +142,24 @@ export function registerListRemind(opener: RemindOpener | null) {
 export function registerHeaderRemind(id: string, opener: HeaderRemindOpener | null) {
   if (opener) headerRemind.set(id, opener);
   else headerRemind.delete(id);
+}
+
+/** Open the Label submenu for the focused row, or the selected thread. */
+export function requestOpenLabel(selectedId?: string | null): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return false;
+  const target = conversationActionsAnchor(selectedId);
+  if (!target) return false;
+  const seed: ConversationMenuSeed = { submenu: LABEL_MENU_LABEL };
+  if (target.kind === "header") {
+    const open = headerOpeners.get(target.id);
+    if (!open) return false;
+    open(target.anchor, seed);
+    return true;
+  }
+  if (!listOpener) return false;
+  listOpener(target.id, target.anchor, seed);
+  return true;
 }
 
 /** Open the remind picker for the focused row, or the selected thread. */

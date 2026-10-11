@@ -158,7 +158,12 @@ export function Thread({
   const findQuery = workspaceFind.query;
   const [expandedBranchIDs, setExpandedBranchIDs] = useState<Set<string>>(new Set());
   const [expandedDigestIDs, setExpandedDigestIDs] = useState<Set<string>>(new Set());
-  const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<{
+    x: number;
+    y: number;
+    returnTo: HTMLElement | null;
+    submenu?: string | null;
+  } | null>(null);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [rawView, setRawView] = useState<{
     message: Message;
@@ -172,9 +177,9 @@ export function Thread({
     setSnoozeOpen(false);
   }, [conversation.id]);
   useEffect(() => {
-    registerHeaderConversationMenu(conversation.id, (anchor) => {
+    registerHeaderConversationMenu(conversation.id, (anchor, seed) => {
       const point = headerMenuPoint(anchor);
-      setHeaderMenu({ x: point.x, y: point.y, returnTo: anchor });
+      setHeaderMenu({ x: point.x, y: point.y, returnTo: anchor, submenu: seed?.submenu ?? null });
     });
     registerHeaderRemind(conversation.id, () => setSnoozeOpen(true));
     return () => {
@@ -757,6 +762,7 @@ export function Thread({
           x={headerMenu.x}
           y={headerMenu.y}
           returnTo={headerMenu.returnTo}
+          openSubmenuLabel={headerMenu.submenu}
           onClose={() => setHeaderMenu(null)}
         >
           <ConversationActionsMenu

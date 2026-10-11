@@ -197,8 +197,8 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "markUnread",
     section: "conversation",
     label: "Mark as unread",
-    description: "Keep the current thread unread.",
-    default: { key: "u", meta: true, shift: true },
+    description: "Mark the focused list row, or the selected thread, as unread.",
+    default: { key: "u" },
   },
   {
     id: "undo",

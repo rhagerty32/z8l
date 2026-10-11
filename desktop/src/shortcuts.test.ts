@@ -80,6 +80,43 @@ test("mute and unmute is bare M and does not collide with other defaults", () =>
   );
 });
 
+test("mark as unread is bare U like Gmail and does not collide with other defaults", () => {
+  const unread = SHORTCUTS.find((item) => item.id === "markUnread");
+  assert.ok(unread);
+  assert.equal(unread.section, "conversation");
+  assert.equal(unread.label, "Mark as unread");
+  assert.match(unread.description, /focused list row/);
+  assert.match(unread.description, /selected thread/);
+  assert.match(unread.description, /as unread/);
+  assert.deepEqual(unread.default, { key: "u" });
+  assert.equal(formatShortcut(unread.default), "U");
+  assert.deepEqual(shortcutKeyParts(unread.default), ["U"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(unread.default) + unread.label + unread.description), false);
+  const goUnread = SHORTCUTS.find((item) => item.id === "navUnread");
+  const nextMessage = SHORTCUTS.find((item) => item.id === "nextMessage");
+  const previousMessage = SHORTCUTS.find((item) => item.id === "previousMessage");
+  assert.ok(goUnread);
+  assert.equal(goUnread.default.key, "1");
+  assert.equal(Boolean(goUnread.default.meta), true);
+  assert.equal(nextMessage?.default.key, "n");
+  assert.equal(previousMessage?.default.key, "p");
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "markUnread" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === unread.default.key &&
+      Boolean(other.meta) === Boolean(unread.default.meta) &&
+      Boolean(other.ctrl) === Boolean(unread.default.ctrl) &&
+      Boolean(other.shift) === Boolean(unread.default.shift) &&
+      Boolean(other.alt) === Boolean(unread.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("mark as read is ⇧I like Gmail and does not collide with other defaults", () => {
   const read = SHORTCUTS.find((item) => item.id === "markRead");
   assert.ok(read);

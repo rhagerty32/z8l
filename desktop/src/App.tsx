@@ -479,7 +479,13 @@ export function App() {
           actions().setSpam(state.selectedID, mailbox !== "spam");
         }
       } else if (eventMatchesShortcut(e, "markUnread")) {
-        if (state.selectedID) actions().markUnread(state.selectedID);
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        e.preventDefault();
+        actions().markUnread(id);
       } else if (eventMatchesShortcut(e, "replyAll")) {
         if (state.selectedID) {
           e.preventDefault();

@@ -420,10 +420,13 @@ export function App() {
       } else if (eventMatchesShortcut(e, "previousMessage")) {
         if (!messageNavBlocked() && focusMessageByDelta(-1)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "archive")) {
-        if (state.selectedID) {
-          e.preventDefault();
-          actions().archive(state.selectedID);
-        }
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        e.preventDefault();
+        actions().archive(id);
       } else if (eventMatchesShortcut(e, "togglePin")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;

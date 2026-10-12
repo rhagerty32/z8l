@@ -219,7 +219,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "archive",
     section: "conversation",
     label: "Archive / Restore",
-    description: "Archive, or restore from Archive or Spam.",
+    description: "Archive the focused list row, or the selected thread. Restore from Archive or Spam.",
     default: { key: "e" },
   },
   {

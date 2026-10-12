@@ -567,7 +567,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     commands.push({
       id: "archive-thread",
       title: "Not spam",
-      subtitle: "Restore this thread from Spam",
+      subtitle: "Restore the focused row, or this thread, from Spam",
       shortcut: "archive",
       icon: <Icon name="spam" size={14} />,
       pinned: true,
@@ -578,7 +578,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     commands.push({
       id: "archive-thread",
       title: "Unarchive",
-      subtitle: "Restore this thread to the inbox",
+      subtitle: "Restore the focused row, or this thread, to the inbox",
       shortcut: "archive",
       icon: <Icon name="archive" size={14} />,
       pinned: true,
@@ -589,7 +589,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     commands.push({
       id: "archive-thread",
       title: "Archive",
-      subtitle: "Archive this thread",
+      subtitle: "Archive the focused row, or this thread",
       shortcut: "archive",
       icon: <Icon name="archive" size={14} />,
       pinned: true,

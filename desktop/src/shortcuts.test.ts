@@ -180,6 +180,35 @@ test("delete is ⇧# like Gmail and does not collide with other defaults", () =>
   );
 });
 
+test("archive and restore is bare E and reaches the focused row or selected thread", () => {
+  const archive = SHORTCUTS.find((item) => item.id === "archive");
+  assert.ok(archive);
+  assert.equal(archive.section, "conversation");
+  assert.equal(archive.label, "Archive / Restore");
+  assert.match(archive.description, /focused list row/);
+  assert.match(archive.description, /selected thread/);
+  assert.match(archive.description, /Restore from Archive or Spam/);
+  assert.deepEqual(archive.default, { key: "e" });
+  assert.equal(formatShortcut(archive.default), "E");
+  assert.deepEqual(shortcutKeyParts(archive.default), ["E"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(archive.default) + archive.label + archive.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "archive" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === archive.default.key &&
+      Boolean(other.meta) === Boolean(archive.default.meta) &&
+      Boolean(other.ctrl) === Boolean(archive.default.ctrl) &&
+      Boolean(other.shift) === Boolean(archive.default.shift) &&
+      Boolean(other.alt) === Boolean(archive.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("pin and unpin is bare S and does not collide with other defaults", () => {
   const pin = SHORTCUTS.find((item) => item.id === "togglePin");
   assert.ok(pin);

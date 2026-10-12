@@ -24,6 +24,8 @@ import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, type EmptyTone } from "./EmptyState";
 import { ReviewBadge } from "./ReviewSurfaces";
+import { listFocusAction } from "../listFocus";
+import { rememberSurfaceFocus } from "../surfaceFocus";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
 import { splitSlotFor } from "../threadLayout";
 
@@ -35,6 +37,21 @@ type Menu = {
   seeded?: boolean;
   submenu?: string | null;
 };
+
+function rowById(list: ParentNode, id: string | null): HTMLElement | null {
+  if (!id) return null;
+  return list.querySelector<HTMLElement>(
+    `.conv-row[data-conversation-id="${CSS.escape(id)}"], .pin-cell[data-conversation-id="${CSS.escape(id)}"]`,
+  );
+}
+
+function placeListFocus(el: HTMLElement) {
+  if (document.activeElement !== el) {
+    el.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+  }
+  rememberSurfaceFocus(el);
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
 /** Anchor the actions menu at the overflow control, or the row’s right edge. */
 export function rowMenuPoint(row: HTMLElement): { x: number; y: number } {
@@ -133,6 +150,9 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
   const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
+  const rowFocusId = useRef<string | null>(null);
+  const rowFocusEl = useRef<HTMLElement | null>(null);
+  const listedIds = useRef<Set<string> | null>(null);
   const drag = useSplitDrag();
 
   useEffect(() => {
@@ -210,17 +230,94 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
 
   useEffect(() => {
     const list = listRef.current;
-    if (!list || !state.selectedID) return;
+    if (!list) return;
+    let recover = 0;
+    const onFocusIn = (event: FocusEvent) => {
+      const row =
+        event.target instanceof Element ? event.target.closest<HTMLElement>(".conv-row, .pin-cell") : null;
+      if (!row || !list.contains(row)) return;
+      rowFocusId.current = row.getAttribute("data-conversation-id");
+      rowFocusEl.current = row;
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && list.contains(next)) return;
+      if (next instanceof HTMLElement && next !== document.body && next !== document.documentElement) {
+        rowFocusId.current = null;
+        rowFocusEl.current = null;
+        return;
+      }
+      const id = rowFocusId.current;
+      const el = rowFocusEl.current;
+      window.cancelAnimationFrame(recover);
+      // Pin replaces the row without changing which conversations are listed, so the
+      // selection effect does not run. Follow the same conversation once the new row exists.
+      recover = window.requestAnimationFrame(() => {
+        if (!id || rowFocusId.current !== id) return;
+        const active = document.activeElement;
+        const lost =
+          !(active instanceof HTMLElement) ||
+          !active.isConnected ||
+          active === document.body ||
+          active === document.documentElement;
+        if (!lost || el?.isConnected) return;
+        const replacement = rowById(list, id);
+        if (!replacement) return;
+        placeListFocus(replacement);
+        rowFocusId.current = id;
+        rowFocusEl.current = replacement;
+      });
+    };
+    list.addEventListener("focusin", onFocusIn);
+    list.addEventListener("focusout", onFocusOut);
+    return () => {
+      window.cancelAnimationFrame(recover);
+      list.removeEventListener("focusin", onFocusIn);
+      list.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+
+  const listedKey = listed.map((conversation) => conversation.id).join("\n");
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const ids = listedKey ? listedKey.split("\n") : [];
+    const previous = listedIds.current;
+    listedIds.current = new Set(ids);
+    const rowRemoved = previous ? [...previous].some((id) => !listedIds.current?.has(id)) : false;
     const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || !list.contains(active)) return;
-    const fromRow = active.closest<HTMLElement>(".conv-row, .pin-cell");
-    if (!fromRow) return;
-    const next = list.querySelector<HTMLElement>(
-      `[data-conversation-id="${CSS.escape(state.selectedID)}"]`,
-    );
-    if (!next || next === fromRow || next.contains(active)) return;
-    next.focus({ preventScroll: true });
-  }, [state.selectedID]);
+    const activeEl = active instanceof HTMLElement ? active : null;
+    const fromRow =
+      activeEl && list.contains(activeEl) ? activeEl.closest<HTMLElement>(".conv-row, .pin-cell") : null;
+    const focusLost =
+      !activeEl ||
+      !activeEl.isConnected ||
+      activeEl === document.body ||
+      activeEl === document.documentElement;
+    const selectedRow = rowById(list, state.selectedID);
+    const action = listFocusAction({
+      activeInRow: Boolean(fromRow),
+      activeIsSelected: Boolean(fromRow && selectedRow && fromRow === selectedRow),
+      hadRowFocus: Boolean(rowFocusId.current),
+      rowRemoved,
+      focusLost,
+      hasSelectedRow: Boolean(selectedRow),
+    });
+    if (action === "focus-selected" && selectedRow) {
+      placeListFocus(selectedRow);
+      rowFocusId.current = state.selectedID;
+      rowFocusEl.current = selectedRow;
+      return;
+    }
+    if (action === "focus-landing") {
+      const landing =
+        list.querySelector<HTMLElement>(".empty-connect") ??
+        list.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']");
+      if (landing) placeListFocus(landing);
+      rowFocusId.current = null;
+      rowFocusEl.current = null;
+    }
+  }, [listedKey, state.selectedID]);
 
   return (
     <section

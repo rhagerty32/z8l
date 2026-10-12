@@ -4707,7 +4707,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .pin-cell:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 48%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .pin-cell.is-selected {
@@ -4715,7 +4715,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .pin-cell.is-selected:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .pin-title {
@@ -4818,9 +4818,10 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   background: color-mix(in srgb, var(--hover) 92%, transparent);
 }
 
+/* Presence, not --accent: a theme stores the selection gray in --accent, so a ring mixed from it vanishes into the selected row. */
 .conv-row:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 48%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .conv-row.is-selected {
@@ -4829,7 +4830,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .conv-row.is-selected:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .conv-row.is-unread {
@@ -4843,6 +4844,12 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .conv-row.is-unread.is-selected {
   background: color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent);
   box-shadow: none;
+}
+
+.conv-row.is-unread.is-selected:focus-visible,
+.conv-row.is-selected:focus-visible,
+.pin-cell.is-selected:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .conv-top {
@@ -5600,7 +5607,7 @@ html.is-thread-splitting iframe {
 .conv-row.is-split.is-selected:focus-visible {
   box-shadow:
     inset 2px 0 0 var(--theme-presence, var(--unread-accent, var(--accent))),
-    inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+    inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .pin-cell.is-split {
@@ -5610,7 +5617,7 @@ html.is-thread-splitting iframe {
 
 .pin-cell.is-split:focus-visible,
 .pin-cell.is-split.is-selected:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
 }
 
 .conv-row.is-split-source,

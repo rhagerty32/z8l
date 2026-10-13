@@ -479,12 +479,15 @@ export function App() {
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         if (requestOpenLabel(state.selectedID)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "spam")) {
-        if (state.selectedID) {
-          e.preventDefault();
-          const mailbox = state.conversations.find((c) => c.id === state.selectedID)?.mailbox;
-          if (mailbox === "trash") return;
-          actions().setSpam(state.selectedID, mailbox !== "spam");
-        }
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const mailbox = state.conversations.find((c) => c.id === id)?.mailbox;
+        if (mailbox === "trash") return;
+        e.preventDefault();
+        actions().setSpam(id, mailbox !== "spam");
       } else if (eventMatchesShortcut(e, "markUnread")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;

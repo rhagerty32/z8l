@@ -179,7 +179,7 @@ export function ConversationActionsMenu({
       {conversation.mailbox === "spam" ? (
         <MenuItem
           icon={<Icon name="spam" size={14} />}
-          shortcut={getBinding("archive")}
+          shortcut={getBinding("spam")}
           onClick={() => run(() => actions().setSpam(conversation.id, false))}
         >
           Not spam

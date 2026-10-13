@@ -209,6 +209,35 @@ test("archive and restore is bare E and reaches the focused row or selected thre
   );
 });
 
+test("spam is ⇧! and reaches the focused row or selected thread", () => {
+  const spam = SHORTCUTS.find((item) => item.id === "spam");
+  assert.ok(spam);
+  assert.equal(spam.section, "conversation");
+  assert.equal(spam.label, "Spam");
+  assert.match(spam.description, /focused list row/);
+  assert.match(spam.description, /selected thread/);
+  assert.match(spam.description, /Not spam/);
+  assert.deepEqual(spam.default, { key: "!", shift: true });
+  assert.equal(formatShortcut(spam.default), "⇧!");
+  assert.deepEqual(shortcutKeyParts(spam.default), ["⇧", "!"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(spam.default) + spam.label + spam.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "spam" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === spam.default.key &&
+      Boolean(other.meta) === Boolean(spam.default.meta) &&
+      Boolean(other.ctrl) === Boolean(spam.default.ctrl) &&
+      Boolean(other.shift) === Boolean(spam.default.shift) &&
+      Boolean(other.alt) === Boolean(spam.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("pin and unpin is bare S and does not collide with other defaults", () => {
   const pin = SHORTCUTS.find((item) => item.id === "togglePin");
   assert.ok(pin);

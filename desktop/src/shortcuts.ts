@@ -268,7 +268,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "spam",
     section: "conversation",
     label: "Spam",
-    description: "Move the selected conversation to Spam, or mark it Not Spam.",
+    description: "Move the focused list row, or the selected thread, to Spam. In Spam, mark it Not spam.",
     default: { key: "!", shift: true },
   },
   {

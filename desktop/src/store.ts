@@ -299,28 +299,8 @@ function applyUnarchiveMove(id: string) {
 }
 
 function applySetSpamMove(id: string, spam: boolean) {
-  if (state.dataMode === "real") {
-    void desktopAPI()?.setSpam?.(id, spam);
-    return;
-  }
-  if (spam) {
-    moveMailbox(id, "spam");
-    return;
-  }
-  set((prev) => {
-    const updated: AppState = {
-      ...prev,
-      composing: false,
-      conversations: prev.conversations.map((c) =>
-        c.id === id ? { ...c, mailbox: "inbox", inboxTab: c.inboxTab ?? "primary" } : c,
-      ),
-    };
-    const still = listedConversations(updated);
-    return {
-      ...updated,
-      selectedID: still.some((c) => c.id === id) ? id : (still[0]?.id ?? null),
-    };
-  });
+  if (state.dataMode === "real") void desktopAPI()?.setSpam?.(id, spam);
+  moveMailbox(id, spam ? "spam" : "inbox");
 }
 
 function dropQueuedMessage(conversationID: string, messageID: string, createdConversation: boolean) {

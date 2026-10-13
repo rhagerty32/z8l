@@ -17,7 +17,7 @@ const base = {
   hasSelection: true,
 };
 
-test("archive, pin, mute, trash, and mark share the focused list row, otherwise the selected thread", () => {
+test("archive, pin, mute, trash, spam, and mark share the focused list row, otherwise the selected thread", () => {
   const row = {
     closest(selector: string) {
       if (!selector.includes("conv-row")) return null;

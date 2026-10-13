@@ -16875,6 +16875,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   flex: none;
 }
 
+.shortcut-or {
+  font-size: 10px;
+  font-weight: 520;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
 .go-hint {
   position: fixed;
   z-index: 75;

@@ -90,7 +90,11 @@ export function ConversationActionsMenu({
         </MenuItem>
       )}
       {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
-        <MenuSubmenu label="Remind me later" icon={<Icon name="snooze" size={14} />}>
+        <MenuSubmenu
+          label="Remind me later"
+          icon={<Icon name="snooze" size={14} />}
+          shortcut={getBinding("remindLater")}
+        >
           <div className="menu-kicker">Remind</div>
           {isSnoozed(conversation.id) ? (
             <MenuItem

@@ -14,7 +14,8 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts, SHORTCUTS, COMPOSER_SHORTCUT_NOTE } = await import("./shortcuts.ts");
+const { formatShortcut, shortcutKeyParts, eventMatchesBinding, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
+  await import("./shortcuts.ts");
 
 test("send is ⌘↵ by default; Enter is not send", () => {
   const send = SHORTCUTS.find((item) => item.id === "send");
@@ -38,8 +39,8 @@ test("next and previous message are bare N and P", () => {
   const prev = SHORTCUTS.find((shortcut) => shortcut.id === "previousMessage");
   assert.ok(next);
   assert.ok(prev);
-  assert.equal(next.section, "conversation");
-  assert.equal(prev.section, "conversation");
+  assert.equal(next.section, "navigation");
+  assert.equal(prev.section, "navigation");
   assert.equal(next.label, "Next message");
   assert.equal(prev.label, "Previous message");
   assert.match(next.description, /↵ opens its actions/);
@@ -55,7 +56,7 @@ test("next and previous message are bare N and P", () => {
 test("mute and unmute is bare M and does not collide with other defaults", () => {
   const mute = SHORTCUTS.find((item) => item.id === "toggleMute");
   assert.ok(mute);
-  assert.equal(mute.section, "conversation");
+  assert.equal(mute.section, "thread");
   assert.equal(mute.label, "Mute / Unmute");
   assert.match(mute.description, /focused list row/);
   assert.match(mute.description, /selected thread/);
@@ -83,7 +84,7 @@ test("mute and unmute is bare M and does not collide with other defaults", () =>
 test("mark as unread is bare U like Gmail and does not collide with other defaults", () => {
   const unread = SHORTCUTS.find((item) => item.id === "markUnread");
   assert.ok(unread);
-  assert.equal(unread.section, "conversation");
+  assert.equal(unread.section, "thread");
   assert.equal(unread.label, "Mark as unread");
   assert.match(unread.description, /focused list row/);
   assert.match(unread.description, /selected thread/);
@@ -120,7 +121,7 @@ test("mark as unread is bare U like Gmail and does not collide with other defaul
 test("mark as read is ⇧I like Gmail and does not collide with other defaults", () => {
   const read = SHORTCUTS.find((item) => item.id === "markRead");
   assert.ok(read);
-  assert.equal(read.section, "conversation");
+  assert.equal(read.section, "thread");
   assert.equal(read.label, "Mark as read");
   assert.match(read.description, /focused list row/);
   assert.match(read.description, /selected thread/);
@@ -153,7 +154,7 @@ test("mark as read is ⇧I like Gmail and does not collide with other defaults",
 test("delete is ⇧# like Gmail and does not collide with other defaults", () => {
   const trash = SHORTCUTS.find((item) => item.id === "trash");
   assert.ok(trash);
-  assert.equal(trash.section, "conversation");
+  assert.equal(trash.section, "thread");
   assert.equal(trash.label, "Delete");
   assert.match(trash.description, /focused list row/);
   assert.match(trash.description, /selected thread/);
@@ -183,7 +184,7 @@ test("delete is ⇧# like Gmail and does not collide with other defaults", () =>
 test("archive and restore is bare E and reaches the focused row or selected thread", () => {
   const archive = SHORTCUTS.find((item) => item.id === "archive");
   assert.ok(archive);
-  assert.equal(archive.section, "conversation");
+  assert.equal(archive.section, "thread");
   assert.equal(archive.label, "Archive / Restore");
   assert.match(archive.description, /focused list row/);
   assert.match(archive.description, /selected thread/);
@@ -212,7 +213,7 @@ test("archive and restore is bare E and reaches the focused row or selected thre
 test("spam is ⇧! and reaches the focused row or selected thread", () => {
   const spam = SHORTCUTS.find((item) => item.id === "spam");
   assert.ok(spam);
-  assert.equal(spam.section, "conversation");
+  assert.equal(spam.section, "thread");
   assert.equal(spam.label, "Spam");
   assert.match(spam.description, /focused list row/);
   assert.match(spam.description, /selected thread/);
@@ -241,7 +242,7 @@ test("spam is ⇧! and reaches the focused row or selected thread", () => {
 test("pin and unpin is bare S and does not collide with other defaults", () => {
   const pin = SHORTCUTS.find((item) => item.id === "togglePin");
   assert.ok(pin);
-  assert.equal(pin.section, "conversation");
+  assert.equal(pin.section, "thread");
   assert.equal(pin.label, "Pin / Unpin");
   assert.match(pin.description, /focused list row/);
   assert.match(pin.description, /selected thread/);
@@ -269,7 +270,7 @@ test("pin and unpin is bare S and does not collide with other defaults", () => {
 test("label is bare L and does not collide with other defaults", () => {
   const label = SHORTCUTS.find((item) => item.id === "openLabel");
   assert.ok(label);
-  assert.equal(label.section, "conversation");
+  assert.equal(label.section, "thread");
   assert.equal(label.label, "Label");
   assert.match(label.description, /focused list row/);
   assert.match(label.description, /selected thread/);
@@ -297,8 +298,9 @@ test("label is bare L and does not collide with other defaults", () => {
 test("remind me later is bare H and does not collide with other defaults", () => {
   const remind = SHORTCUTS.find((item) => item.id === "remindLater");
   assert.ok(remind);
-  assert.equal(remind.section, "conversation");
+  assert.equal(remind.section, "thread");
   assert.equal(remind.label, "Remind me later");
+  assert.match(remind.description, /focused list row/);
   assert.match(remind.description, /selected thread/);
   assert.deepEqual(remind.default, { key: "h" });
   assert.equal(formatShortcut(remind.default), "H");
@@ -323,7 +325,7 @@ test("remind me later is bare H and does not collide with other defaults", () =>
 test("conversation actions opens with period and no modifiers", () => {
   const item = SHORTCUTS.find((shortcut) => shortcut.id === "openConversationMenu");
   assert.ok(item);
-  assert.equal(item.section, "conversation");
+  assert.equal(item.section, "thread");
   assert.equal(item.label, "Conversation actions");
   assert.match(item.description, /selected or focused/);
   assert.deepEqual(item.default, { key: "." });
@@ -337,8 +339,8 @@ test("surface focus is bare [ and ] and does not collide", () => {
   const next = SHORTCUTS.find((item) => item.id === "focusNextSurface");
   assert.ok(prev);
   assert.ok(next);
-  assert.equal(prev.section, "view");
-  assert.equal(next.section, "view");
+  assert.equal(prev.section, "navigation");
+  assert.equal(next.section, "navigation");
   assert.equal(prev.label, "Previous surface");
   assert.equal(next.label, "Next surface");
   assert.match(prev.description, /mailbox, list, thread, or inspector/);
@@ -382,14 +384,18 @@ test("go to is bare G and names Inbox, Sent, and Settings", () => {
   assert.equal(/Ctrl|Windows/i.test(go.description), false);
 });
 
-test("keyboard help is ⌘/ and shortcut copy stays Mac-only", () => {
+test("keyboard help is ⇧/ and shortcut copy stays Mac-only", () => {
   const help = SHORTCUTS.find((item) => item.id === "keyboardHelp");
   assert.ok(help);
   assert.equal(help.section, "view");
   assert.equal(help.label, "Keyboard shortcuts");
-  assert.deepEqual(help.default, { key: "/", meta: true });
-  assert.equal(formatShortcut(help.default), "⌘/");
-  assert.deepEqual(shortcutKeyParts(help.default), ["⌘", "/"]);
+  assert.match(help.description, /⇧\//);
+  assert.deepEqual(help.default, { key: "?", shift: true });
+  assert.equal(Boolean(help.default.meta), false);
+  assert.equal(Boolean(help.default.ctrl), false);
+  assert.equal(Boolean(help.default.alt), false);
+  assert.equal(formatShortcut(help.default), "⇧/");
+  assert.deepEqual(shortcutKeyParts(help.default), ["⇧", "/"]);
   const send = SHORTCUTS.find((item) => item.id === "send");
   assert.match(send?.description ?? "", /⌘↵/);
   assert.match(send?.description ?? "", /Enter never sends/);
@@ -415,4 +421,60 @@ test("shortcut chrome always uses Mac glyphs, never Ctrl", () => {
   assert.deepEqual(shortcutKeyParts({ key: "1", meta: true, shift: true }), ["⇧", "⌘", "1"]);
   assert.ok(!formatShortcut({ key: "n", meta: true }).includes("Ctrl"));
   assert.ok(!shortcutKeyParts({ key: "n", meta: true }).includes("Ctrl"));
+});
+
+function press(partial: Partial<KeyboardEvent>): KeyboardEvent {
+  return {
+    key: "",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    ...partial,
+  } as KeyboardEvent;
+}
+
+test("shortcut reference lists the live mailbox chords in Navigation, Thread actions, and Go to", () => {
+  assert.deepEqual(
+    SHORTCUT_SECTIONS.map((section) => section.title),
+    ["Navigation", "Thread actions", "Go to", "Message", "Composer", "View"],
+  );
+
+  const expectKey = (id: string, section: string, binding: { key: string; shift?: boolean; meta?: boolean }) => {
+    const item = SHORTCUTS.find((shortcut) => shortcut.id === id);
+    assert.ok(item, id);
+    assert.equal(item.section, section, id);
+    assert.equal(item.default.key, binding.key, id);
+    assert.equal(Boolean(item.default.shift), Boolean(binding.shift), id);
+    assert.equal(Boolean(item.default.meta), Boolean(binding.meta), id);
+    assert.equal(/Ctrl|Windows/i.test(formatShortcut(item.default)), false, id);
+  };
+
+  expectKey("nextConversation", "navigation", { key: "j" });
+  expectKey("previousConversation", "navigation", { key: "k" });
+  expectKey("nextMessage", "navigation", { key: "n" });
+  expectKey("previousMessage", "navigation", { key: "p" });
+  expectKey("focusPreviousSurface", "navigation", { key: "[" });
+  expectKey("focusNextSurface", "navigation", { key: "]" });
+  expectKey("togglePin", "thread", { key: "s" });
+  expectKey("toggleMute", "thread", { key: "m" });
+  expectKey("markRead", "thread", { key: "i", shift: true });
+  expectKey("markUnread", "thread", { key: "u" });
+  expectKey("openLabel", "thread", { key: "l" });
+  expectKey("archive", "thread", { key: "e" });
+  expectKey("spam", "thread", { key: "!", shift: true });
+  expectKey("trash", "thread", { key: "#", shift: true });
+  expectKey("remindLater", "thread", { key: "h" });
+  expectKey("openConversationMenu", "thread", { key: "." });
+  expectKey("openMessageMenu", "thread", { key: "enter" });
+  expectKey("selectThread", "thread", { key: "a", meta: true });
+  expectKey("openGo", "go", { key: "g" });
+  expectKey("keyboardHelp", "view", { key: "?", shift: true });
+
+  const help = SHORTCUTS.find((item) => item.id === "keyboardHelp")!;
+  assert.equal(eventMatchesBinding(press({ key: "?", shiftKey: true }), help.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "/", shiftKey: true }), help.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "?" }), help.default), false);
+  assert.equal(eventMatchesBinding(press({ key: "?", shiftKey: true, metaKey: true }), help.default), false);
+  assert.equal(formatShortcut(help.default).includes("Ctrl"), false);
 });

@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
 
-export type ShortcutSection = "composer" | "message" | "conversation" | "go" | "view";
+export type ShortcutSection = "navigation" | "thread" | "go" | "message" | "composer" | "view";
 
 export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
-  { id: "composer", title: "Composer" },
+  { id: "navigation", title: "Navigation" },
+  { id: "thread", title: "Thread actions" },
+  { id: "go", title: "Go to" },
   { id: "message", title: "Message" },
-  { id: "conversation", title: "Conversation" },
-  { id: "go", title: "Go" },
+  { id: "composer", title: "Composer" },
   { id: "view", title: "View" },
 ];
 
@@ -34,6 +35,8 @@ export type ShortcutId =
   | "togglePin"
   | "toggleMute"
   | "openConversationMenu"
+  | "openMessageMenu"
+  | "selectThread"
   | "dismissWaiting"
   | "remindLater"
   | "openLabel"
@@ -161,147 +164,161 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   },
   {
     id: "nextConversation",
-    section: "conversation",
+    section: "navigation",
     label: "Next conversation",
-    description: "Open the next thread in the list.",
+    description: "Open the next thread in the list. ↓ does the same when a row is focused.",
     default: { key: "j" },
   },
   {
     id: "previousConversation",
-    section: "conversation",
+    section: "navigation",
     label: "Previous conversation",
-    description: "Open the previous thread in the list.",
+    description: "Open the previous thread in the list. ↑ does the same when a row is focused.",
     default: { key: "k" },
   },
   {
     id: "nextMessage",
-    section: "conversation",
+    section: "navigation",
     label: "Next message",
-    description: "Focus the next message in the open thread. ↵ opens its actions.",
+    description: "Focus the next message in the open thread. ↓ does the same when a message is focused. ↵ opens its actions.",
     default: { key: "n" },
   },
   {
     id: "previousMessage",
-    section: "conversation",
+    section: "navigation",
     label: "Previous message",
-    description: "Focus the previous message in the open thread. ↵ opens its actions.",
+    description: "Focus the previous message in the open thread. ↑ does the same when a message is focused. ↵ opens its actions.",
     default: { key: "p" },
   },
   {
     id: "markRead",
-    section: "conversation",
+    section: "thread",
     label: "Mark as read",
     description: "Mark the focused list row, or the selected thread, as read.",
     default: { key: "i", shift: true },
   },
   {
     id: "markUnread",
-    section: "conversation",
+    section: "thread",
     label: "Mark as unread",
     description: "Mark the focused list row, or the selected thread, as unread.",
     default: { key: "u" },
   },
   {
     id: "undo",
-    section: "conversation",
+    section: "thread",
     label: "Undo",
     description: "Undo the last mailbox action (archive, label, send, and similar).",
     default: { key: "z", meta: true },
   },
   {
     id: "redo",
-    section: "conversation",
+    section: "thread",
     label: "Redo",
     description: "Redo the last undone mailbox action.",
     default: { key: "z", meta: true, shift: true },
   },
   {
     id: "archive",
-    section: "conversation",
+    section: "thread",
     label: "Archive / Restore",
     description: "Archive the focused list row, or the selected thread. Restore from Archive or Spam.",
     default: { key: "e" },
   },
   {
     id: "togglePin",
-    section: "conversation",
+    section: "thread",
     label: "Pin / Unpin",
     description: "Pin the focused list row, or the selected thread, to the top. Press again to unpin.",
     default: { key: "s" },
   },
   {
     id: "toggleMute",
-    section: "conversation",
+    section: "thread",
     label: "Mute / Unmute",
     description: "Mute notifications for the focused list row, or the selected thread. Press again to unmute.",
     default: { key: "m" },
   },
   {
     id: "openConversationMenu",
-    section: "conversation",
+    section: "thread",
     label: "Conversation actions",
     description: "Open the actions menu for the selected or focused thread, from the list or the thread header.",
     default: { key: "." },
   },
   {
+    id: "openMessageMenu",
+    section: "thread",
+    label: "Message actions",
+    description: "Open reply, forward, and copy for the focused message.",
+    default: { key: "enter" },
+  },
+  {
+    id: "selectThread",
+    section: "thread",
+    label: "Select thread",
+    description: "Select the text in the open reading pane.",
+    default: { key: "a", meta: true },
+  },
+  {
     id: "dismissWaiting",
-    section: "conversation",
+    section: "thread",
     label: "Done",
     description: "Drop the current thread from Waiting until you send again.",
     default: { key: "w" },
   },
   {
     id: "remindLater",
-    section: "conversation",
+    section: "thread",
     label: "Remind me later",
-    description: "Open remind times for the selected thread.",
+    description: "Open remind times for the focused list row, or the selected thread. Unavailable in Trash and Spam.",
     default: { key: "h" },
   },
   {
     id: "openLabel",
-    section: "conversation",
+    section: "thread",
     label: "Label",
     description: "Open labels for the focused list row, or the selected thread.",
     default: { key: "l" },
   },
   {
     id: "spam",
-    section: "conversation",
+    section: "thread",
     label: "Spam",
     description: "Move the focused list row, or the selected thread, to Spam. In Spam, mark it Not spam.",
     default: { key: "!", shift: true },
   },
   {
     id: "trash",
-    section: "conversation",
+    section: "thread",
     label: "Delete",
     description: "Move the focused list row, or the selected thread, to Trash. In Trash, delete it forever.",
     default: { key: "#", shift: true },
   },
   {
     id: "focusSearch",
-    section: "conversation",
+    section: "view",
     label: "Command bar",
     description: "Open the command bar to search mail and run commands.",
     default: { key: "k", meta: true },
   },
   {
     id: "findInThread",
-    section: "conversation",
+    section: "view",
     label: "Find in threads",
     description: "Search every thread visible in the reading pane, including a split.",
     default: { key: "f", meta: true },
   },
   {
     id: "findNext",
-    section: "conversation",
+    section: "view",
     label: "Find next",
     description: "Jump to the next match across visible threads.",
     default: { key: "g", meta: true },
   },
   {
     id: "findPrevious",
-    section: "conversation",
+    section: "view",
     label: "Find previous",
     description: "Jump to the previous match across visible threads.",
     default: { key: "g", meta: true, shift: true },
@@ -420,14 +437,14 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   },
   {
     id: "focusPreviousSurface",
-    section: "view",
+    section: "navigation",
     label: "Previous surface",
     description: "Focus the mailbox, list, thread, or inspector to the left.",
     default: { key: "[" },
   },
   {
     id: "focusNextSurface",
-    section: "view",
+    section: "navigation",
     label: "Next surface",
     description: "Focus the mailbox, list, thread, or inspector to the right.",
     default: { key: "]" },
@@ -443,8 +460,8 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "keyboardHelp",
     section: "view",
     label: "Keyboard shortcuts",
-    description: "Show the keyboard shortcuts cheat sheet.",
-    default: { key: "/", meta: true },
+    description: "Show this cheat sheet. ? is ⇧/.",
+    default: { key: "?", shift: true },
   },
   {
     id: "refresh",
@@ -673,10 +690,18 @@ export function bindingFromEvent(e: KeyboardEvent): ShortcutBinding | null {
   };
 }
 
+/** Shift+/ is "?" on a US keyboard and sometimes still "/". Treat those as one chord. */
+function sameShortcutKey(eventKey: string, bindingKey: string, eventShift: boolean, bindingShift: boolean): boolean {
+  if (eventKey === bindingKey) return true;
+  if (!eventShift || !bindingShift) return false;
+  const slash = (key: string) => key === "?" || key === "/";
+  return slash(eventKey) && slash(bindingKey);
+}
+
 export function eventMatchesBinding(e: KeyboardEvent, binding: ShortcutBinding): boolean {
   if (!binding.key) return false;
   const key = normalizeKey(e.key);
-  if (key !== binding.key) return false;
+  if (!sameShortcutKey(key, binding.key, e.shiftKey, Boolean(binding.shift))) return false;
 
   const mac = isMacPlatform();
   const wantsMeta = binding.meta ?? false;
@@ -747,13 +772,14 @@ const KEY_LABELS: Record<string, string> = {
   "]": "]",
 };
 
-function formatKey(key: string): string {
+function formatKey(key: string, shift = false): string {
+  if (shift && key === "?") return "/";
   return KEY_LABELS[key] ?? (key.length === 1 ? key.toUpperCase() : key);
 }
 
 export function formatShortcut(binding: ShortcutBinding): string {
   if (!binding.key) return "None";
-  return [...macModifierParts(binding), formatKey(binding.key)].join("");
+  return [...macModifierParts(binding), formatKey(binding.key, Boolean(binding.shift))].join("");
 }
 
 export function formatShortcutLabel(binding: ShortcutBinding): string {
@@ -762,5 +788,5 @@ export function formatShortcutLabel(binding: ShortcutBinding): string {
 
 export function shortcutKeyParts(binding: ShortcutBinding): string[] {
   if (!binding.key) return ["None"];
-  return [...macModifierParts(binding), formatKey(binding.key)];
+  return [...macModifierParts(binding), formatKey(binding.key, Boolean(binding.shift))];
 }

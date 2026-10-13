@@ -22,6 +22,27 @@ export function ShortcutKeys({ binding }: { binding: ShortcutBinding }) {
   return <Keycaps parts={shortcutKeyParts(binding)} />;
 }
 
+/** Direct chord, then a go-to sequence when that action has both. */
+export function ShortcutAlternates({
+  binding,
+  sequence = [],
+}: {
+  binding?: ShortcutBinding | null;
+  sequence?: string[];
+}) {
+  const parts = sequence.filter((part) => part.length > 0);
+  const showBinding = binding != null;
+  const showSequence = parts.length > 0;
+  if (!showBinding && !showSequence) return null;
+  return (
+    <>
+      {showBinding ? <ShortcutKeys binding={binding} /> : null}
+      {showBinding && showSequence ? <span className="shortcut-or">or</span> : null}
+      {showSequence ? <Keycaps parts={parts} /> : null}
+    </>
+  );
+}
+
 function placeHint(
   anchor: DOMRect,
   hintWidth: number,

@@ -9,6 +9,7 @@ import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
 import { focusAdjacentSurface } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
+import { selectNodeContents } from "../threadCopy";
 import { findHitsInThreads } from "../threadFind";
 import { getWorkspaceFind, openWorkspaceFind, stepWorkspaceFind, visibleThreadIDs } from "../workspaceFind";
 import { rememberFindOpener } from "./ThreadFindBar";
@@ -20,7 +21,7 @@ import {
   useShortcutBindings,
 } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
-import { Keycaps, ShortcutKeys } from "./ShortcutHint";
+import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
 import {
@@ -357,8 +358,10 @@ export function CommandPalette({
                         </span>
                         {row.kind === "command" && commandHasKeys(row.item) ? (
                           <span className="command-palette-keys">
-                            {commandSequence(row.item).length ? <Keycaps parts={commandSequence(row.item)} /> : null}
-                            {commandKeys(row.item) ? <ShortcutKeys binding={commandKeys(row.item)!} /> : null}
+                            <ShortcutAlternates
+                              binding={commandKeys(row.item)}
+                              sequence={commandSequence(row.item)}
+                            />
                           </span>
                         ) : null}
                         {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
@@ -512,6 +515,18 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
         window.setTimeout(() => stepFind(state, -1), 0);
       },
     },
+    {
+      id: "select-thread",
+      title: "Select thread",
+      subtitle: "Select the text in the open reading pane",
+      shortcut: "selectThread",
+      icon: <Icon name="mailOpen" size={14} />,
+      group: "thread",
+      run: () => {
+        const scroller = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-scroll");
+        if (scroller) selectNodeContents(scroller);
+      },
+    },
   ];
 
   if (!selected || !id) return commands;
@@ -567,12 +582,12 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     commands.push({
       id: "archive-thread",
       title: "Not spam",
-      subtitle: "Restore the focused row, or this thread, from Spam",
-      shortcut: "archive",
+      subtitle: "Mark the focused row, or this thread, as not spam",
+      shortcut: "spam",
       icon: <Icon name="spam" size={14} />,
       pinned: true,
       group: "suggested",
-      run: () => actions().archive(id),
+      run: () => actions().setSpam(id, false),
     });
   } else if (mailbox === "archive") {
     commands.push({
@@ -900,6 +915,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             id: "message-actions",
             title: "Message actions",
             subtitle: "Reply, forward, copy, or view raw for this message",
+            shortcut: "openMessageMenu" as const,
             icon: <Icon name="more" size={14} />,
             pinned: false,
             group: "suggested" as const,

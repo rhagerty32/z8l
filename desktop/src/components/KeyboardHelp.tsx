@@ -18,7 +18,7 @@ import {
 } from "../shortcuts";
 import { actions } from "../store";
 import { Icon } from "../icons";
-import { Keycaps, ShortcutKeys } from "./ShortcutHint";
+import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
@@ -393,10 +393,12 @@ export function KeyboardHelp({
                       >
                         <strong>{row.label}</strong>
                         <span className="keyboard-help-bindings">
-                          {row.shortcutId ? <ShortcutKeys binding={getBinding(row.shortcutId)} /> : null}
-                          {row.sequenceKey && goSequenceParts(getBinding("openGo"), row.sequenceKey).length ? (
-                            <Keycaps parts={goSequenceParts(getBinding("openGo"), row.sequenceKey)} />
-                          ) : null}
+                          <ShortcutAlternates
+                            binding={row.shortcutId ? getBinding(row.shortcutId) : null}
+                            sequence={
+                              row.sequenceKey ? goSequenceParts(getBinding("openGo"), row.sequenceKey) : []
+                            }
+                          />
                         </span>
                       </button>
                     );

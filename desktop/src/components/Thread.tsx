@@ -27,6 +27,7 @@ import {
 } from "../messageFocus";
 import { focusMailSurface, rememberSurfaceFocus } from "../surfaceFocus";
 import {
+  eventMatchesShortcut,
   formatShortcutLabel,
   getBinding,
   isRecordingShortcut,
@@ -415,10 +416,7 @@ export function Thread({
     const onKey = (e: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
       if (
-        (e.key === "a" || e.key === "A") &&
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        !e.shiftKey &&
+        eventMatchesShortcut(e, "selectThread") &&
         !isTypingTarget(e.target) &&
         !document.querySelector(".command-palette") &&
         scroller.current
@@ -1493,7 +1491,7 @@ function Bubble({
     const plain =
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.repeat;
 
-    if (event.key === "Enter" && plain) {
+    if (eventMatchesShortcut(event, "openMessageMenu") && !event.repeat) {
       event.preventDefault();
       event.stopPropagation();
       const point = messageMenuPoint(el);

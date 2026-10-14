@@ -7435,26 +7435,21 @@ a.person-popover-row:hover span {
   }
 }
 
+/* Tone sits on the sender line. No second clay pill. */
 .tone-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 70%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 55%, var(--bg-thread)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
-  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  display: inline;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--text-3) 88%, transparent);
   font-size: 10px;
   font-weight: 620;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  line-height: 1;
+  line-height: inherit;
   pointer-events: none;
   user-select: none;
 }
@@ -7493,10 +7488,10 @@ a.person-popover-row:hover span {
 
 .tone-chip.is-high,
 .tone-chip[data-high] {
-  border-color: color-mix(in srgb, #c47a4a 28%, var(--border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
-    inset 2px 0 0 color-mix(in srgb, #c47a4a 55%, transparent);
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-weight: 680;
 }
 
 .bubble[data-jev-high] {
@@ -7507,13 +7502,6 @@ a.person-popover-row:hover span {
 
 .tone-chip[data-tone="calm"] {
   color: color-mix(in srgb, #7d9a86 72%, var(--text));
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, #7d9a86 16%, var(--bg-elev)) 0%,
-      color-mix(in srgb, #7d9a86 10%, var(--bg-thread)) 100%
-    );
-  border-color: color-mix(in srgb, #7d9a86 28%, var(--border));
 }
 
 .tone-chip[data-tone="neutral"] {
@@ -7522,46 +7510,18 @@ a.person-popover-row:hover span {
 
 .tone-chip[data-tone="positive"] {
   color: color-mix(in srgb, #6f8f86 74%, var(--text));
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, #6f8f86 16%, var(--bg-elev)) 0%,
-      color-mix(in srgb, #6f8f86 10%, var(--bg-thread)) 100%
-    );
-  border-color: color-mix(in srgb, #6f8f86 28%, var(--border));
 }
 
 .tone-chip[data-tone="frustrated"] {
   color: color-mix(in srgb, #b08968 76%, var(--text));
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, #b08968 16%, var(--bg-elev)) 0%,
-      color-mix(in srgb, #b08968 10%, var(--bg-thread)) 100%
-    );
-  border-color: color-mix(in srgb, #b08968 30%, var(--border));
 }
 
 .tone-chip[data-tone="urgent"] {
   color: color-mix(in srgb, #c47a4a 78%, var(--text));
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, #c47a4a 16%, var(--bg-elev)) 0%,
-      color-mix(in srgb, #c47a4a 10%, var(--bg-thread)) 100%
-    );
-  border-color: color-mix(in srgb, #c47a4a 32%, var(--border));
 }
 
 .tone-chip[data-tone="angry"] {
   color: color-mix(in srgb, #b56868 74%, var(--text));
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, #b56868 14%, var(--bg-elev)) 0%,
-      color-mix(in srgb, #b56868 9%, var(--bg-thread)) 100%
-    );
-  border-color: color-mix(in srgb, #b56868 30%, var(--border));
 }
 
 @keyframes tone-pending-pulse {

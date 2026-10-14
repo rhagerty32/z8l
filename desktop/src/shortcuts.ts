@@ -138,7 +138,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "newMessage",
     section: "composer",
     label: "New message",
-    description: "Start a new message.",
+    description: "Start a new message. The cursor lands in To.",
     default: { key: "n", meta: true },
   },
   {

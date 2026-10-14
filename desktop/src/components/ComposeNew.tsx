@@ -1,7 +1,8 @@
-import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { editorPlainText } from "../editorSettings";
 import { getBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
+import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
 import { ShortcutKeys } from "./ShortcutHint";
@@ -49,6 +50,17 @@ function onCancelKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
   cancelComposeKeepingFocus();
 }
 
+/** Put the caret in To, or in the body when a recipient is already there. */
+function focusComposeEntry(hasRecipient: boolean) {
+  const root = document.querySelector(".compose-new");
+  if (!root) return;
+  const toField = root.querySelector<HTMLElement>("[data-recipient-key='to']");
+  const editor = root.querySelector<HTMLElement>(".composer-editor");
+  const target = hasRecipient ? (editor ?? toField) : (toField ?? editor);
+  if (!target || document.activeElement === target) return;
+  target.focus({ preventScroll: true });
+}
+
 export function ComposeNew({ state }: { state: AppState }) {
   const [expanded, setExpanded] = useState(true);
   const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
@@ -59,6 +71,16 @@ export function ComposeNew({ state }: { state: AppState }) {
   const cc = uniquedEmails(state.compose.cc ?? []);
   const bcc = uniquedEmails(state.compose.bcc ?? []);
   const canSend = Boolean(to.length && editorPlainText(state.compose.body));
+  const hasRecipientRef = useRef(to.length > 0);
+  hasRecipientRef.current = to.length > 0;
+
+  useLayoutEffect(() => {
+    if (isUiPreviewEnv() && recipientPreview().mode !== "off") return;
+    const place = () => focusComposeEntry(hasRecipientRef.current);
+    place();
+    const frame = requestAnimationFrame(place);
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   const patchAddressing = (next: AddressBook) => {
     actions().patchCompose({
@@ -106,7 +128,7 @@ export function ComposeNew({ state }: { state: AppState }) {
               <input
                 value={state.compose.subject}
                 onChange={(e) => actions().patchCompose({ subject: e.target.value })}
-                placeholder="Optional — leave blank for a DM-style thread"
+                placeholder="Optional. Leave blank for a DM-style thread."
               />
             </label>
           </div>

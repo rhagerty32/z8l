@@ -822,10 +822,11 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
     {
       id: "compose",
       title: "New message",
-      subtitle: "Start a new email",
+      subtitle: "Start a new email in To",
       shortcut: "newMessage",
       icon: <Icon name="compose" size={14} />,
       pinned: true,
+      keepFocus: true,
       group: "suggested",
       run: () => actions().beginCompose(),
     },

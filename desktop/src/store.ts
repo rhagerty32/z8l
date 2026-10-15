@@ -35,7 +35,7 @@ import {
 } from "./reviewWindow";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
 import { forgetOpenedUnread, noteVisibleThreads } from "./jevFocus";
-import { isUiPreviewEnv } from "./uiPreview";
+import { isUiPreviewEnv, listStatePreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -753,7 +753,15 @@ function startSnoozeClock() {
 export async function boot() {
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
-    set({ electron: false, dataMode: "dummy", uiPreview: isUiPreviewEnv(), ...dummyMailbox() });
+    const mail = dummyMailbox();
+    const blankList = listStatePreview() !== "off";
+    set({
+      electron: false,
+      dataMode: "dummy",
+      uiPreview: isUiPreviewEnv(),
+      ...mail,
+      selectedID: blankList ? null : mail.selectedID,
+    });
     applyDueSnoozes();
     startSnoozeClock();
     syncAllSnoozeNotifications();

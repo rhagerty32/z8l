@@ -172,14 +172,7 @@ export function ThreadInspector({
       <aside {...paneProps}>
         <PanelResizeHandle panel="inspector" edge="start" />
         <div className="inspector-scroll">
-          <EmptyState
-            well
-            align="start"
-            icon="inspector"
-            kicker="Inspector"
-            title="Nothing to inspect"
-            detail="Open a thread to see people, labels, and files."
-          />
+          <EmptyState title="Nothing open" detail="Select a thread to see people and files." />
         </div>
       </aside>
     );
@@ -273,13 +266,7 @@ export function ThreadInspector({
         <section className="inspector-section">
           <div className="inspector-kicker">Files</div>
           {files.length === 0 ? (
-            <EmptyState
-              compact
-              align="start"
-              icon="paperclip"
-              title="No files"
-              detail="Attachments in this thread appear here."
-            />
+            <EmptyState quiet align="start" title="No files" />
           ) : (
             <div className="inspector-rows inspector-file-list">
               {files.map(({ file, message }) => {

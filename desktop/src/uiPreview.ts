@@ -15,6 +15,20 @@ export function isUiPreviewEnv(): boolean {
   return raw === true || raw === "true" || raw === "1";
 }
 
+export type ListStatePreview = "off" | "loading" | "error";
+
+/**
+ * Force the mailbox list into a sync state in UI preview.
+ * `?list=loading` shows row skeletons. `?list=error` shows the refresh failure.
+ */
+export function listStatePreview(): ListStatePreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  const raw = (new URLSearchParams(window.location.search).get("list") ?? "").trim().toLowerCase();
+  if (raw === "loading" || raw === "sync") return "loading";
+  if (raw === "error" || raw === "offline") return "error";
+  return "off";
+}
+
 /** Jev fixtures in UI preview. Default is on so chips and order chrome are reachable. */
 export type JevPreviewMode = "on" | "off" | "pending";
 

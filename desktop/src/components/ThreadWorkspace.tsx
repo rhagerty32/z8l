@@ -83,29 +83,24 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
     }
   }, [layout, state.conversations]);
 
+  const needsAccount = state.dataMode === "real" && !state.google && !state.uiPreview;
   const empty = (
     <section className="thread-pane empty-thread">
       <EmptyState
-        well
-        icon="mailOpen"
-        kicker="Reading pane"
         title="Nothing selected"
-        detail={
-          state.dataMode === "real" && !state.google && !state.uiPreview
-            ? "Connect Google in Settings → Accounts to load your mail."
-            : "Choose a thread from the list, or start a new message."
-        }
+        detail={needsAccount ? "Sign in to load your mail." : "Choose a thread, or start a new one."}
         action={
-          <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
-            New message
-            <ShortcutKeys binding={getBinding("newMessage")} />
-          </button>
-        }
-        hint={
-          <span>
-            <ShortcutKeys binding={getBinding("focusSearch")} />
-            search mail
-          </span>
+          needsAccount ? (
+            <button className="ghost-chip empty-connect" type="button" onClick={() => actions().openSettings("accounts")}>
+              Open Accounts
+              <ShortcutKeys binding={getBinding("openSettings")} />
+            </button>
+          ) : (
+            <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
+              New message
+              <ShortcutKeys binding={getBinding("newMessage")} />
+            </button>
+          )
         }
       />
     </section>

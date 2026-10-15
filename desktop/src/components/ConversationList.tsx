@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { useAppPrefs } from "../appPrefs";
+import { getAppPrefs, useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
   conversationTitle,
@@ -10,15 +10,16 @@ import {
 } from "../format";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, formatShortcutLabel, getBinding, useShortcutBindings } from "../shortcuts";
-import { resolveNav, z8lBucketLabel } from "../inboxSort";
+import { goSequenceParts } from "../goTo";
+import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
-import { contextMenuSeed, contextPreview, renamePreview } from "../uiPreview";
+import { contextMenuSeed, contextPreview, listStatePreview, renamePreview, type ListStatePreview } from "../uiPreview";
 import { registerListConversationMenu, registerListRemind } from "../conversationActions";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutHint } from "./ShortcutHint";
+import { Keycaps, ShortcutHint, ShortcutKeys } from "./ShortcutHint";
 import { ConversationLabelMarks } from "./LabelTag";
 import { SnoozePopover } from "./SnoozePopover";
 import { PanelResizeHandle } from "./PanelResizeHandle";
@@ -132,11 +133,12 @@ function handleRowChromeKeys(
 
 export function ConversationList({ state, onSearch }: { state: AppState; onSearch: () => void }) {
   const prefs = useAppPrefs();
-  const listed = listedConversations(state);
+  const listState = useRef(listStatePreview()).current;
+  const listed = listState === "off" ? listedConversations(state) : [];
   const pinned = listed.filter((c) => c.pinnedAt);
   const rest = listed.filter((c) => !c.pinnedAt);
   const title = listTitle(state, prefs.inboxSortMode);
-  const vacant = emptyView(state, prefs.inboxSortMode);
+  const vacant = emptyView(state, prefs.inboxSortMode, listState);
   const [menu, setMenu] = useState<Menu | null>(null);
   const previewSeed = useRef(contextPreview()).current;
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
@@ -353,17 +355,18 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       </header>
       <div className="list-scroll">
         {listed.length === 0 ? (
-          <div className="empty">
-            <EmptyState
-              well
-              icon={vacant.icon}
-              kicker={vacant.kicker}
-              tone={vacant.tone}
-              title={vacant.title}
-              detail={vacant.detail}
-              action={emptyAction(state, vacant.compose)}
-            />
-          </div>
+          vacant.tone === "loading" ? (
+            <ListSkeleton label={vacant.detail || vacant.title} />
+          ) : (
+            <div className="empty">
+              <EmptyState
+                tone={vacant.tone}
+                title={vacant.title}
+                detail={vacant.detail}
+                action={emptyAction(state, vacant.action)}
+              />
+            </div>
+          )
         ) : (
           <>
             {pinned.length > 0 ? (
@@ -821,15 +824,18 @@ function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
   return [];
 }
 
-function emptyAction(state: AppState, compose?: boolean) {
-  if (state.dataMode === "real" && !state.uiPreview && !state.google) {
+type EmptyActionKind = "compose" | "inbox" | "accounts" | "retry";
+
+function emptyAction(state: AppState, kind?: EmptyActionKind) {
+  if (kind === "accounts") {
     return (
       <button className="ghost-chip empty-connect" type="button" onClick={() => actions().openSettings("accounts")}>
         Open Accounts
+        <ShortcutKeys binding={getBinding("openSettings")} />
       </button>
     );
   }
-  if (state.dataMode === "real" && !state.uiPreview && state.google) {
+  if (kind === "retry") {
     return (
       <button
         className="ghost-chip empty-connect"
@@ -837,184 +843,200 @@ function emptyAction(state: AppState, compose?: boolean) {
         onClick={() => void actions().resync()}
         disabled={Boolean(state.syncLabel)}
       >
-        {state.syncLabel ? "Syncing…" : "Resync"}
+        Retry
       </button>
     );
   }
-  if (!compose) return null;
-  return (
-    <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
-      New message
-    </button>
-  );
+  if (kind === "compose") {
+    return (
+      <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
+        New message
+        <ShortcutKeys binding={getBinding("newMessage")} />
+      </button>
+    );
+  }
+  if (kind === "inbox") {
+    const parts = goSequenceParts(getBinding("openGo"), "i");
+    return (
+      <button
+        className="ghost-chip empty-connect"
+        type="button"
+        onClick={() => actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode))}
+      >
+        Go to Inbox
+        {parts.length > 0 ? <Keycaps parts={parts} /> : null}
+      </button>
+    );
+  }
+  return null;
 }
 
 function emptyView(
   state: AppState,
   mode: InboxSortMode,
+  preview: ListStatePreview,
 ): {
   title: string;
   detail: string;
-  kicker?: string;
-  compose?: boolean;
   tone: EmptyTone;
-  icon: Parameters<typeof EmptyState>[0]["icon"];
+  action?: EmptyActionKind;
 } {
+  if (preview === "loading" || (state.dataMode === "real" && !state.uiPreview && state.syncLabel && !state.authError)) {
+    return {
+      title: "Syncing mail",
+      detail: state.syncLabel || "Syncing mail",
+      tone: "loading",
+    };
+  }
+  if (preview === "error" || (state.dataMode === "real" && !state.uiPreview && state.authError)) {
+    return {
+      title: "Couldn’t refresh mail",
+      detail: state.authError || "You’re offline. Mail couldn’t refresh.",
+      tone: "error",
+      action: "retry",
+    };
+  }
   if (state.dataMode === "real" && !state.uiPreview && !state.google) {
     return {
-      kicker: "Accounts",
       title: "Connect Google",
-      detail: "Load your mailbox from Settings → Accounts.",
+      detail: "Sign in to load your mail.",
       tone: "default",
-      icon: "imbox",
-    };
-  }
-  if (state.dataMode === "real" && !state.uiPreview && state.authError) {
-    return {
-      kicker: "Sync",
-      title: "Sync paused",
-      detail: state.authError,
-      tone: "error",
-      icon: "noReply",
-    };
-  }
-  if (state.dataMode === "real" && !state.uiPreview && state.syncLabel) {
-    return {
-      kicker: "Sync",
-      title: "Syncing mail",
-      detail: state.syncLabel,
-      tone: "loading",
-      icon: "unread",
+      action: "accounts",
     };
   }
 
   const nav = resolveNav(state.nav, mode);
   if (nav.kind === "unread") {
     return {
-      kicker: "Unread",
       title: "You’re caught up",
-      detail: "Nothing unread in this mailbox.",
+      detail: "Nothing unread.",
       tone: "default",
-      icon: "unread",
     };
   }
   if (nav.kind === "waiting") {
     return {
-      kicker: "Waiting",
-      title: "Inbox is clear",
-      detail: "Nobody you’re waiting on right now.",
+      title: "Nothing waiting",
+      detail: "No one to follow up with.",
       tone: "default",
-      icon: "noReply",
     };
   }
   if (nav.kind === "snoozed") {
     return {
-      kicker: "Snoozed",
-      title: "Nothing due",
-      detail: "Remind-later threads return here when they’re due.",
+      title: "Nothing snoozed",
+      detail: "Reminders come back here.",
       tone: "default",
-      icon: "snooze",
+      action: "inbox",
     };
   }
   if (nav.kind === "scheduled") {
     return {
-      kicker: "Scheduled",
-      title: "None queued",
-      detail: "Later sends wait here until they go out.",
+      title: "Nothing scheduled",
+      detail: "Later sends wait here.",
       tone: "default",
-      icon: "schedule",
+      action: "inbox",
     };
   }
   if (nav.kind === "z8l") {
     if (nav.bucket === "imbox") {
       return {
-        kicker: "Inbox",
         title: "Inbox is empty",
-        detail: "New mail will land here.",
-        compose: true,
+        detail: "New mail lands here.",
+        action: "compose",
         tone: "default",
-        icon: "imbox",
       };
     }
     if (nav.bucket === "feed") {
       return {
-        kicker: "Feed",
         title: "Feed is empty",
-        detail: "Newsletters and updates land here.",
+        detail: "Newsletters land here.",
         tone: "default",
-        icon: "feed",
+        action: "inbox",
       };
     }
     return {
-      kicker: "Paper Trail",
       title: "Paper Trail is empty",
-      detail: "Receipts and records land here.",
+      detail: "Receipts land here.",
       tone: "default",
-      icon: "paperTrail",
+      action: "inbox",
     };
   }
   if (nav.kind === "tab") {
+    if (nav.tab === "primary") {
+      return {
+        title: "Inbox is empty",
+        detail: "New mail lands here.",
+        action: "compose",
+        tone: "default",
+      };
+    }
+    const name = nav.tab[0].toUpperCase() + nav.tab.slice(1);
     return {
-      kicker: nav.tab[0].toUpperCase() + nav.tab.slice(1),
-      title: `Nothing in ${nav.tab}`,
-      detail: "This tab is caught up.",
+      title: `${name} is empty`,
+      detail: "Nothing in this tab.",
       tone: "default",
-      icon: nav.tab,
+      action: "inbox",
     };
   }
   if (nav.kind === "label") {
-    const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "that label";
+    const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "this label";
     return {
-      kicker: "Label",
-      title: `Nothing labeled ${name}`,
-      detail: "Labeled threads will show up here.",
+      title: `Nothing in ${name}`,
+      detail: "Labeled mail shows up here.",
       tone: "default",
-      icon: "tag",
+      action: "inbox",
     };
   }
   if (nav.mailbox === "drafts") {
     return {
-      kicker: "Drafts",
-      title: "No unsent mail",
-      detail: "Drafts stay here until you send or discard them.",
-      compose: true,
+      title: "No drafts",
+      detail: "Unsent mail stays here.",
+      action: "compose",
       tone: "default",
-      icon: "drafts",
     };
   }
   if (nav.mailbox === "trash") {
     return {
-      kicker: "Trash",
-      title: "Nothing to empty",
-      detail: "Deleted threads land here before they’re gone for good.",
+      title: "Trash is empty",
+      detail: "Deleted mail lands here.",
       tone: "default",
-      icon: "trash",
+      action: "inbox",
     };
   }
   if (nav.mailbox === "spam") {
     return {
-      kicker: "Spam",
-      title: "Inbox looks clean",
-      detail: "Junk and phishing land here.",
+      title: "Spam is empty",
+      detail: "Junk mail lands here.",
       tone: "default",
-      icon: "spam",
+      action: "inbox",
     };
   }
   if (nav.mailbox === "archive") {
     return {
-      kicker: "Archive",
-      title: "Nothing archived",
-      detail: "Archived threads stay out of the inbox here.",
+      title: "Archive is empty",
+      detail: "Archived mail stays here.",
       tone: "default",
-      icon: "archive",
+      action: "inbox",
     };
   }
+  const name = nav.mailbox[0].toUpperCase() + nav.mailbox.slice(1);
   return {
-    kicker: nav.mailbox[0].toUpperCase() + nav.mailbox.slice(1),
-    title: `Nothing in ${nav.mailbox}`,
-    detail: "This mailbox is empty.",
-    compose: nav.mailbox === "inbox",
+    title: `${name} is empty`,
+    detail: "Nothing in this mailbox.",
+    action: nav.mailbox === "inbox" ? "compose" : "inbox",
     tone: "default",
-    icon: nav.mailbox === "inbox" ? "imbox" : nav.mailbox,
   };
+}
+
+function ListSkeleton({ label }: { label: string }) {
+  return (
+    <div className="list-skeleton" role="status" aria-busy="true" aria-label={label}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: 8 }, (_, index) => (
+        <div className="list-skeleton-row" key={index} aria-hidden>
+          <span className="list-skeleton-line is-title" />
+          <span className="list-skeleton-line is-meta" />
+        </div>
+      ))}
+    </div>
+  );
 }

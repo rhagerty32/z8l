@@ -201,6 +201,7 @@ export function CommandPalette({
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(initialActive);
   const inputRef = useRef<HTMLInputElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
   const seededQuery = useRef<string | null>(initialQuery);
   useShortcutBindings();
@@ -246,7 +247,18 @@ export function CommandPalette({
 
   const activeRow = rows[activeIndex];
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
-  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} run, ${formatShortcutLabel(ESCAPE_BINDING)} close`;
+  const canClear = searching && rows.length === 0;
+  const enterLabel = canClear ? "clear" : "run";
+  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} ${enterLabel}, ${formatShortcutLabel(ESCAPE_BINDING)} close`;
+
+  const clearSearch = () => {
+    setQuery("");
+    inputRef.current?.focus();
+  };
+
+  const focusClear = () => {
+    clearRef.current?.focus();
+  };
 
   return createPortal(
     <div className="command-palette-root" role="presentation">
@@ -271,7 +283,13 @@ export function CommandPalette({
           }
           if (e.key === "Tab") {
             e.preventDefault();
-            inputRef.current?.focus();
+            if (!canClear) {
+              inputRef.current?.focus();
+              return;
+            }
+            const onClear = document.activeElement === clearRef.current;
+            if (onClear) inputRef.current?.focus();
+            else focusClear();
             return;
           }
           if (e.key === "Home") {
@@ -283,6 +301,14 @@ export function CommandPalette({
             e.preventDefault();
             setActive(rows.length === 0 ? 0 : rows.length - 1);
             return;
+          }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (canClear) {
+              e.preventDefault();
+              if (document.activeElement === clearRef.current) inputRef.current?.focus();
+              else focusClear();
+              return;
+            }
           }
           if (e.key === "ArrowDown") {
             e.preventDefault();
@@ -296,6 +322,10 @@ export function CommandPalette({
           }
           if (e.key === "Enter") {
             e.preventDefault();
+            if (canClear) {
+              clearSearch();
+              return;
+            }
             run(activeIndex);
           }
         }}
@@ -322,10 +352,19 @@ export function CommandPalette({
               <div className="command-palette-empty" id="command-palette-list" role="status">
                 <strong className="command-palette-empty-title">No matches</strong>
                 <span className="command-palette-empty-detail">
-                  {searching
-                    ? `Nothing for “${query.trim()}”. Try a name, subject, or command.`
-                    : "No commands available right now."}
+                  {searching ? `Nothing for “${query.trim()}”.` : "Nothing to run right now."}
                 </span>
+                {canClear ? (
+                  <button
+                    ref={clearRef}
+                    className="command-palette-clear"
+                    type="button"
+                    onClick={clearSearch}
+                  >
+                    Clear search
+                    <ShortcutKeys binding={ENTER_BINDING} />
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
@@ -382,7 +421,7 @@ export function CommandPalette({
             </span>
             <span>
               <ShortcutKeys binding={ENTER_BINDING} />
-              run
+              {enterLabel}
             </span>
             <span>
               <ShortcutKeys binding={ESCAPE_BINDING} />

@@ -36,8 +36,8 @@ export const GO_TARGETS: GoTarget[] = [
   { id: "archive", key: "a", shortcut: "navArchive" },
   { id: "spam", key: "j", shortcut: "navSpam" },
   { id: "trash", key: "t", shortcut: "navTrash" },
-  { id: "snoozed", key: "z", shortcut: null },
-  { id: "scheduled", key: "c", shortcut: null },
+  { id: "snoozed", key: "z", shortcut: "goSnoozed" },
+  { id: "scheduled", key: "c", shortcut: "goScheduled" },
   { id: "settings", key: ",", shortcut: "openSettings" },
 ];
 
@@ -93,6 +93,9 @@ export function matchGoTarget(key: string, ctx: GoContext): GoTarget | null {
   const normalized = key.toLowerCase();
   return visibleGoTargets(ctx).find((target) => target.key === normalized) ?? null;
 }
+
+/** How long the go-to hint stays up with no further key. */
+export const GO_HINT_IDLE_MS = 1500;
 
 /** Leader keycaps, then the second key. Empty when Go to is unbound. */
 export function goSequenceParts(leader: ShortcutBinding, second: string): string[] {

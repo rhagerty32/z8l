@@ -14,9 +14,8 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { GO_TARGETS, goAction, goSequenceParts, goTargetLabel, matchGoTarget, visibleGoTargets } = await import(
-  "./goTo.ts"
-);
+const { GO_HINT_IDLE_MS, GO_TARGETS, goAction, goSequenceParts, goTargetLabel, matchGoTarget, visibleGoTargets } =
+  await import("./goTo.ts");
 const { SHORTCUTS, formatShortcut } = await import("./shortcuts.ts");
 
 const z8l = {
@@ -68,6 +67,22 @@ test("Sent and Waiting drop out of the list when those mailboxes are hidden", ()
     false,
   );
   assert.equal(matchGoTarget("s", { inboxSortMode: "z8l", waitingEnabled: true, legacySentMailbox: false }), null);
+});
+
+test("go hint closes after a short idle pause", () => {
+  assert.equal(GO_HINT_IDLE_MS, 1500);
+});
+
+test("Snoozed and Scheduled are G chords, not a second bare letter", () => {
+  assert.equal(GO_TARGETS.find((target) => target.id === "snoozed")?.shortcut, "goSnoozed");
+  assert.equal(GO_TARGETS.find((target) => target.id === "scheduled")?.shortcut, "goScheduled");
+  const snoozed = SHORTCUTS.find((item) => item.id === "goSnoozed");
+  const scheduled = SHORTCUTS.find((item) => item.id === "goScheduled");
+  assert.equal(snoozed?.section, "go");
+  assert.equal(scheduled?.section, "go");
+  assert.equal(snoozed?.default.key, "");
+  assert.equal(scheduled?.default.key, "");
+  assert.equal(/Ctrl|Windows/i.test(`${snoozed?.description} ${scheduled?.description}`), false);
 });
 
 test("sequence keycaps stay Mac glyphs", () => {

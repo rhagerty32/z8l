@@ -892,15 +892,16 @@ export function actions() {
       }
     },
 
-    selectNav(nav: Nav) {
+    selectNav(nav: Nav, options?: { landOnFirst?: boolean }) {
       if (nav.kind === "waiting" && !getAppPrefs().waitingEnabled) {
         nav = defaultInboxNav(getAppPrefs().inboxSortMode);
       }
       const next = { ...state, nav, composing: false, settingsOpen: false };
       const listed = listedConversations(next);
+      const preserveSelection = !options?.landOnFirst && listed.some((c) => c.id === state.selectedID);
       const selectedID = isMultiLayout(state.threadLayout)
         ? state.selectedID
-        : listed.some((c) => c.id === state.selectedID)
+        : preserveSelection
           ? state.selectedID
           : (listed[0]?.id ?? null);
       if (selectedID) dismissSnoozeUnread(selectedID);

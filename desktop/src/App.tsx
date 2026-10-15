@@ -35,6 +35,7 @@ import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
+import { arriveAtNav } from "./mailboxLanding";
 import { actions, unreadCount, useAppState } from "./store";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
@@ -67,6 +68,7 @@ export function App() {
   const [keysOpen, setKeysOpen] = useState(keysSeed.mode === "home" || keysSeed.mode === "focus");
   const goSeed = useRef(goPreview()).current;
   const [goOpen, setGoOpen] = useState(goSeed);
+  const [goHold, setGoHold] = useState(goSeed);
   const keysReturn = useRef<HTMLElement | null>(null);
   const keysWasOpen = useRef(false);
   const suppressKeysRestore = useRef(false);
@@ -309,6 +311,7 @@ export function App() {
         !Object.values(state.labelHotkeys).some((binding) => eventMatchesBinding(e, binding))
       ) {
         e.preventDefault();
+        setGoHold(false);
         setGoOpen(true);
         return;
       }
@@ -392,6 +395,16 @@ export function App() {
       if (eventMatchesShortcut(e, "navTrash")) {
         e.preventDefault();
         actions().selectNav({ kind: "mailbox", mailbox: "trash" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "goSnoozed")) {
+        e.preventDefault();
+        arriveAtNav({ kind: "snoozed" });
+        return;
+      }
+      if (eventMatchesShortcut(e, "goScheduled")) {
+        e.preventDefault();
+        arriveAtNav({ kind: "scheduled" });
         return;
       }
 
@@ -579,7 +592,7 @@ export function App() {
           }}
         />
       ) : null}
-      {goOpen ? <GoHint state={state} onClose={() => setGoOpen(false)} /> : null}
+      {goOpen ? <GoHint state={state} hold={goHold} onClose={() => setGoOpen(false)} /> : null}
       {keysOpen ? (
         <KeyboardHelp
           initialId={keysPreviewFocusId(keysSeed)}

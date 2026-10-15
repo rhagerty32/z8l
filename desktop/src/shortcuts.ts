@@ -59,6 +59,8 @@ export type ShortcutId =
   | "navSpam"
   | "navArchive"
   | "navTrash"
+  | "goSnoozed"
+  | "goScheduled"
   | "toggleSidebar"
   | "toggleConversationList"
   | "toggleInspector"
@@ -327,7 +329,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "openGo",
     section: "go",
     label: "Go to",
-    description: "Show the go-to list. Then I for Inbox, S for Sent, or comma for Settings.",
+    description: "Show the go-to list. Then I for Inbox, S for Sent, or comma for Settings. It closes after a short pause.",
     default: { key: "g" },
   },
   {
@@ -413,6 +415,20 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Trash",
     description: "Show Trash.",
     default: { key: "4", meta: true },
+  },
+  {
+    id: "goSnoozed",
+    section: "go",
+    label: "Snoozed",
+    description: "Show Snoozed. G then Z.",
+    default: { key: "" },
+  },
+  {
+    id: "goScheduled",
+    section: "go",
+    label: "Scheduled",
+    description: "Show Scheduled. G then C.",
+    default: { key: "" },
   },
   {
     id: "toggleSidebar",

@@ -394,7 +394,9 @@ export function KeyboardHelp({
                         <strong>{row.label}</strong>
                         <span className="keyboard-help-bindings">
                           <ShortcutAlternates
-                            binding={row.shortcutId ? getBinding(row.shortcutId) : null}
+                            binding={
+                              row.shortcutId && getBinding(row.shortcutId).key ? getBinding(row.shortcutId) : null
+                            }
                             sequence={
                               row.sequenceKey ? goSequenceParts(getBinding("openGo"), row.sequenceKey) : []
                             }

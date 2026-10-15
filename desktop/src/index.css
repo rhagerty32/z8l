@@ -4399,6 +4399,18 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-2);
 }
 
+.shortcut-actions.has-sequence {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.shortcut-sequence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .shortcut-listening-pill {
   display: inline-flex;
   align-items: center;

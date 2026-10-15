@@ -107,10 +107,12 @@ export function SettingsModal({ state }: { state: AppState }) {
       : null;
     const closeChip = root?.querySelector<HTMLElement>("[data-settings-key='close']");
     const target = seeded ?? closeChip ?? root;
-    target?.focus({ preventScroll: true });
+    target?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     setSelectedKey(target?.dataset.settingsKey ?? null);
     const id = window.requestAnimationFrame(() => {
-      if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+      if (target && document.activeElement !== target) {
+        target.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+      }
     });
     return () => window.cancelAnimationFrame(id);
   }, [previewSeed, labelSeed]);

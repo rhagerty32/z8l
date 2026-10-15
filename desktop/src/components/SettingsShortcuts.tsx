@@ -20,10 +20,11 @@ import {
   type ShortcutId,
 } from "../shortcuts";
 import { useAppPrefs } from "../appPrefs";
+import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { shortcutNavLabel } from "../inboxSort";
 import { stepPersonItem } from "../personPopoverNav";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
+import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 
 export function SettingsShortcuts() {
   useShortcutBindings();
@@ -130,11 +131,31 @@ export function SettingsShortcuts() {
     return () => window.cancelAnimationFrame(frame);
   }, [focusRequest, query]);
 
+  const goCtx: GoContext = {
+    inboxSortMode: prefs.inboxSortMode,
+    waitingEnabled: prefs.waitingEnabled,
+    legacySentMailbox: prefs.legacySentMailbox,
+  };
+
+  const sequenceFor = (id: ShortcutId) => {
+    const second = goTargetForShortcut(id, goCtx)?.key;
+    if (!second) return [];
+    return goSequenceParts(getBinding("openGo"), second);
+  };
+
   const matchesQuery = (id: ShortcutId, label: string, description: string) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
     const bindingLabel = formatShortcutLabel(getBinding(id)).toLowerCase();
-    return label.toLowerCase().includes(q) || description.toLowerCase().includes(q) || bindingLabel.includes(q);
+    const sequence = sequenceFor(id).join(" ").toLowerCase();
+    const sequenceTight = sequenceFor(id).join("").toLowerCase();
+    return (
+      label.toLowerCase().includes(q) ||
+      description.toLowerCase().includes(q) ||
+      bindingLabel.includes(q) ||
+      sequence.includes(q) ||
+      sequenceTight.includes(q)
+    );
   };
 
   const sections = SHORTCUT_SECTIONS.map((section) => {
@@ -262,6 +283,7 @@ export function SettingsShortcuts() {
                 <ul className="shortcut-list">
                   {actions.map((shortcut) => {
                     const binding = getBinding(shortcut.id);
+                    const sequence = sequenceFor(shortcut.id);
                     const isDefault = bindingsEqual(binding, shortcut.default);
                     const isListening = recording === shortcut.id;
                     const conflict = findShortcutConflict(shortcut.id, binding);
@@ -303,11 +325,19 @@ export function SettingsShortcuts() {
                             </div>
                             <span className="shortcut-desc">{shortcut.description}</span>
                           </div>
-                          <div className="shortcut-actions">
+                          <div className={sequence.length ? "shortcut-actions has-sequence" : "shortcut-actions"}>
                             {isListening ? (
                               <span className="shortcut-listening-pill">Listening</span>
                             ) : (
-                              <ShortcutKeys binding={binding} />
+                              <>
+                                {binding.key || sequence.length === 0 ? <ShortcutKeys binding={binding} /> : null}
+                                {sequence.length ? (
+                                  <span className="shortcut-sequence">
+                                    {binding.key ? <span className="shortcut-or">or</span> : null}
+                                    <Keycaps parts={sequence} />
+                                  </span>
+                                ) : null}
+                              </>
                             )}
                           </div>
                         </button>

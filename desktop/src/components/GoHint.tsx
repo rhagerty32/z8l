@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getAppPrefs } from "../appPrefs";
 import {
+  GO_HINT_IDLE_MS,
   goAction,
   goTargetLabel,
   initialGoIndex,
@@ -10,6 +11,7 @@ import {
   type GoContext,
   type GoTarget,
 } from "../goTo";
+import { arriveAtNav } from "../mailboxLanding";
 import { stepPersonItem } from "../personPopoverNav";
 import { getBinding, shortcutKeyParts, type ShortcutBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
@@ -29,18 +31,16 @@ function goContext(): GoContext {
   };
 }
 
-function focusMailboxList() {
-  const paint = () => {
-    const row =
-      document.querySelector<HTMLElement>(".list-pane .conv-row.is-selected, .list-pane .pin-cell.is-selected") ??
-      document.querySelector<HTMLElement>(".list-pane .conv-row, .list-pane .pin-cell") ??
-      document.querySelector<HTMLElement>(".list-pane");
-    row?.focus({ preventScroll: true });
-  };
-  window.requestAnimationFrame(paint);
-}
-
-export function GoHint({ state, onClose }: { state: AppState; onClose: () => void }) {
+export function GoHint({
+  state,
+  onClose,
+  hold = false,
+}: {
+  state: AppState;
+  onClose: () => void;
+  /** Keep the hint up. Used when a preview URL opens it for a screenshot. */
+  hold?: boolean;
+}) {
   const ctx = goContext();
   const targets = visibleGoTargets(ctx);
   const leader = getBinding("openGo");
@@ -51,8 +51,24 @@ export function GoHint({ state, onClose }: { state: AppState; onClose: () => voi
   const activeIndex = targets.length === 0 ? 0 : Math.min(active, targets.length - 1);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const idleRef = useRef<number | null>(null);
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
+
+  const clearIdle = () => {
+    if (idleRef.current == null) return;
+    window.clearTimeout(idleRef.current);
+    idleRef.current = null;
+  };
+
+  const armIdle = () => {
+    clearIdle();
+    if (holdRef.current) return;
+    idleRef.current = window.setTimeout(() => close(true), GO_HINT_IDLE_MS);
+  };
 
   const close = (restore: boolean) => {
+    clearIdle();
     const target = restoreRef.current;
     onCloseRef.current();
     if (!restore || !target?.isConnected) return;
@@ -62,14 +78,14 @@ export function GoHint({ state, onClose }: { state: AppState; onClose: () => voi
   };
 
   const activate = (target: GoTarget) => {
+    clearIdle();
     const action = goAction(target, ctx);
     onCloseRef.current();
     if (action.kind === "settings") {
       actions().openSettings();
       return;
     }
-    actions().selectNav(action.nav);
-    focusMailboxList();
+    arriveAtNav(action.nav);
   };
 
   useLayoutEffect(() => {
@@ -84,6 +100,17 @@ export function GoHint({ state, onClose }: { state: AppState; onClose: () => voi
     }
     row?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
+
+  useEffect(() => {
+    armIdle();
+    const hint = document.querySelector(".go-hint");
+    const onPointerMove = () => armIdle();
+    hint?.addEventListener("pointermove", onPointerMove);
+    return () => {
+      clearIdle();
+      hint?.removeEventListener("pointermove", onPointerMove);
+    };
+  }, [hold]);
 
   useEffect(() => {
     const onPointer = (event: PointerEvent) => {
@@ -107,6 +134,7 @@ export function GoHint({ state, onClose }: { state: AppState; onClose: () => voi
         event.preventDefault();
         event.stopImmediatePropagation();
         setActive((current) => stepPersonItem(targets.length, Math.min(current, targets.length - 1), event.key, event.shiftKey));
+        armIdle();
         return;
       }
       if (event.key === "Enter") {

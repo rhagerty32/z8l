@@ -23,3 +23,21 @@ export function listFocusAction(input: {
   if (!input.rowRemoved && !input.hadRowFocus) return "stay";
   return input.hasSelectedRow ? "focus-selected" : "focus-landing";
 }
+
+const FOCUS_VISIBLE = { preventScroll: true, focusVisible: true } as FocusOptions;
+
+/** Put the keyboard on the first list row, or the empty-state action, with the focus ring. */
+export function focusFirstMailboxRow() {
+  const paint = () => {
+    const row = document.querySelector<HTMLElement>(".list-pane .pin-cell, .list-pane .conv-row");
+    const landing =
+      row ??
+      document.querySelector<HTMLElement>(
+        ".list-pane .empty-connect, .list-pane .empty-state-actions button, .list-pane .empty-state-actions a",
+      );
+    if (!landing) return;
+    landing.focus(FOCUS_VISIBLE);
+    landing.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+  window.requestAnimationFrame(paint);
+}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Check, Keyboard, Redo2, RefreshCw, Reply, ReplyAll, Settings, Undo2 } from "lucide-react";
+import { Bell, BellOff, Check, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Undo2 } from "lucide-react";
 import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
@@ -24,7 +24,16 @@ import {
   toggleFocusedRow,
 } from "../threadBulk";
 import { getThreadMultiSelect } from "../threadMultiSelect";
-import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
+import {
+  focusLatestMessage,
+  focusMessageByDelta,
+  forwardFocusedMessage,
+  openFocusedAttachment,
+  replyToFocusedMessage,
+  requestOpenMessageMenu,
+  toggleAllMessages,
+  toggleFocusedMessage,
+} from "../messageFocus";
 import { focusAdjacentSurface } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
@@ -492,6 +501,7 @@ function commandSearchText(item: PaletteCommand): string {
 
 function focusReply(id: string, mode: "reply" | "replyAll") {
   window.setTimeout(() => {
+    if (replyToFocusedMessage(mode)) return;
     actions().applyReplyMode(id, mode);
     document.querySelector<HTMLElement>(".composer-editor")?.focus();
   }, 0);
@@ -654,7 +664,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     {
       id: "reply",
       title: "Reply",
-      subtitle: "Reply to the last sender",
+      subtitle: "Reply to the focused message",
       shortcut: "focusReply",
       icon: <Reply size={14} strokeWidth={1.75} />,
       pinned: true,
@@ -665,12 +675,24 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     {
       id: "reply-all",
       title: "Reply all",
-      subtitle: "Reply to everyone on this thread",
+      subtitle: "Reply all on the focused message",
       shortcut: "replyAll",
       icon: <ReplyAll size={14} strokeWidth={1.75} />,
       keepFocus: true,
       group: "thread",
       run: () => focusReply(id, "replyAll"),
+    },
+    {
+      id: "forward",
+      title: "Forward",
+      subtitle: "Forward the focused message",
+      shortcut: "forwardMessage",
+      icon: <Forward size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: () => {
+        window.setTimeout(() => forwardFocusedMessage(), 0);
+      },
     },
     {
       id: "next-conversation",
@@ -1039,6 +1061,54 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             group: "suggested" as const,
             run: () => {
               window.setTimeout(() => requestOpenMessageMenu(), 0);
+            },
+          },
+          {
+            id: "newest-message",
+            title: "Newest message",
+            subtitle: "Focus the newest message in this thread",
+            shortcut: "latestMessage" as const,
+            icon: <Icon name="chevronDown" size={14} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => focusLatestMessage(), 0);
+            },
+          },
+          {
+            id: "toggle-message",
+            title: "Expand or collapse",
+            subtitle: "Toggle the quote or collapsed group on the focused message",
+            shortcut: "toggleMessage" as const,
+            icon: <Icon name="chevronRight" size={14} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => toggleFocusedMessage(), 0);
+            },
+          },
+          {
+            id: "toggle-all-messages",
+            title: "Expand or collapse all",
+            subtitle: "Expand every quote and collapsed group, or collapse them",
+            shortcut: "toggleAllMessages" as const,
+            icon: <Icon name="chevronDown" size={14} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => toggleAllMessages(), 0);
+            },
+          },
+          {
+            id: "open-attachment",
+            title: "Open attachment",
+            subtitle: "Open the first attachment on the focused message",
+            shortcut: "openAttachment" as const,
+            icon: <Paperclip size={14} strokeWidth={1.75} />,
+            pinned: false,
+            group: "suggested" as const,
+            run: () => {
+              window.setTimeout(() => openFocusedAttachment(), 0);
             },
           },
         ]

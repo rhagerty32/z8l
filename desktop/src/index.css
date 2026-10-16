@@ -6817,6 +6817,13 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-2);
 }
 
+.branch-toggle.is-message-target {
+  outline: none;
+  color: var(--text);
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+}
+
 .branch-toggle svg {
   width: 12px;
   height: 12px;
@@ -7009,6 +7016,14 @@ mark.thread-find.is-current {
 .sender-digest-head:hover {
   background: var(--hover);
   border-color: color-mix(in srgb, var(--text-3) 18%, var(--border));
+}
+
+.sender-digest-head.is-message-target {
+  outline: none;
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 70%, var(--border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
 }
 
 .sender-digest-title {

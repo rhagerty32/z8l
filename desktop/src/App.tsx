@@ -38,8 +38,18 @@ import {
   toggleFocusedRow,
 } from "./threadBulk";
 import { getThreadMultiSelect, listPaneHasFocus, shiftArrowDelta } from "./threadMultiSelect";
-import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
-import { focusAdjacentSurface } from "./surfaceFocus";
+import {
+  focusLatestMessage,
+  focusMessageByDelta,
+  forwardFocusedMessage,
+  messageNavBlocked,
+  openFocusedAttachment,
+  readingPaneOwnsKey,
+  replyToFocusedMessage,
+  toggleAllMessages,
+  toggleFocusedMessage,
+} from "./messageFocus";
+import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
@@ -64,6 +74,23 @@ import {
   stepWorkspaceFind,
   useWorkspaceFind,
 } from "./workspaceFind";
+
+function returnReadingFocusToList(event: KeyboardEvent): boolean {
+  if (messageNavBlocked() || !readingPaneOwnsKey(event.target)) return false;
+  event.preventDefault();
+  if (event.target instanceof HTMLElement) rememberSurfaceFocus(event.target);
+  focusMailSurface("list");
+  return true;
+}
+
+/** ↑↓ move the message ring while the reading pane is focused. The bubble handles its own arrows. */
+function readingPaneArrow(event: KeyboardEvent): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) return false;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return false;
+  if (messageNavBlocked() || !readingPaneOwnsKey(event.target)) return false;
+  if (event.target instanceof Element && event.target.matches(".bubble[data-message-focus]")) return false;
+  return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
+}
 
 export function App() {
   const state = useAppState();
@@ -299,6 +326,7 @@ export function App() {
           cancelComposeKeepingFocus();
           return;
         }
+        if (returnReadingFocusToList(e)) return;
         if (eventMatchesShortcut(e, "clearRowSelection") && getThreadMultiSelect().ids.length > 0) {
           e.preventDefault();
           clearRowSelection(state.selectedID);
@@ -488,6 +516,18 @@ export function App() {
         if (!messageNavBlocked() && focusMessageByDelta(1)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "previousMessage")) {
         if (!messageNavBlocked() && focusMessageByDelta(-1)) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "latestMessage")) {
+        if (!messageNavBlocked() && focusLatestMessage()) e.preventDefault();
+      } else if (readingPaneArrow(e)) {
+        e.preventDefault();
+      } else if (eventMatchesShortcut(e, "toggleMessage")) {
+        if (!messageNavBlocked() && toggleFocusedMessage()) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "toggleAllMessages")) {
+        if (!messageNavBlocked() && toggleAllMessages()) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "openAttachment")) {
+        if (!messageNavBlocked() && openFocusedAttachment()) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "forwardMessage")) {
+        if (!messageNavBlocked() && forwardFocusedMessage()) e.preventDefault();
       } else if (eventMatchesShortcut(e, "archive")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
@@ -572,15 +612,19 @@ export function App() {
         e.preventDefault();
         bulkMarkUnread(ids);
       } else if (eventMatchesShortcut(e, "replyAll")) {
-        if (state.selectedID) {
+        if (replyToFocusedMessage("replyAll")) {
+          e.preventDefault();
+        } else if (state.selectedID) {
           e.preventDefault();
           actions().applyReplyMode(state.selectedID, "replyAll");
           document.querySelector<HTMLElement>(".composer-editor")?.focus();
         }
       } else if (eventMatchesShortcut(e, "focusReply")) {
         e.preventDefault();
-        if (state.selectedID) actions().applyReplyMode(state.selectedID, "reply");
-        document.querySelector<HTMLElement>(".composer-editor")?.focus();
+        if (!replyToFocusedMessage("reply")) {
+          if (state.selectedID) actions().applyReplyMode(state.selectedID, "reply");
+          document.querySelector<HTMLElement>(".composer-editor")?.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey);

@@ -2,7 +2,13 @@
 
 export const MESSAGE_FOCUS = "[data-message-focus]";
 export const OPEN_MESSAGE_MENU = "z8l-open-message-menu";
+export const REPLY_FOCUSED = "z8l-reply-focused";
+export const FORWARD_FOCUSED = "z8l-forward-focused";
 const TARGET_CLASS = "is-message-target";
+const QUOTE_TOGGLE = "[data-quote-toggle]";
+const BRANCH_TOGGLE = "[data-branch-toggle]:not(:disabled)";
+const DIGEST_TOGGLE = "[data-digest-toggle]";
+const ATTACH_OPENER = "[data-attach-opener]";
 
 const BLOCKING =
   "[data-z8l-menu], .person-popover, .attach-preview-overlay, .settings-overlay, .command-palette, .keyboard-help, .slack-send-root, .grok-bot-root";
@@ -67,13 +73,166 @@ export function focusMessageByDelta(delta: 1 | -1, root: ParentNode = document):
   return true;
 }
 
+/** Prefer the focused row. Otherwise the newest one. */
+export function messageActionTarget(bubbles: HTMLElement[], current: HTMLElement | null): HTMLElement | null {
+  if (bubbles.length === 0) return null;
+  if (current && bubbles.includes(current)) return current;
+  return bubbles[bubbles.length - 1] ?? null;
+}
+
+export type CollapseDirection = "expand" | "collapse" | "none";
+
+/** Expand when anything is still closed. Collapse only when every control is open. */
+export function collapseAllDirection(expanded: boolean[]): CollapseDirection {
+  if (expanded.length === 0) return "none";
+  return expanded.some((open) => !open) ? "expand" : "collapse";
+}
+
+export function readingPaneOwnsKey(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest(".composer-wrap, .name-rename, [data-z8l-menu], [data-z8l-snooze], .attach-preview-overlay, .person-popover")) {
+    return false;
+  }
+  return Boolean(target.closest(".thread-pane"));
+}
+
+function messageBubbles(root: ParentNode = document): HTMLElement[] {
+  return visibleMessageBubbles(root).filter((el) => el.classList.contains("bubble"));
+}
+
+/** Focused message bubble, or the newest visible one. A collapsed group uses its newest visible message. */
+export function focusedOrLatestMessage(root: ParentNode = document): HTMLElement | null {
+  const bubbles = messageBubbles(root);
+  const current = focusedMessageBubble();
+  if (current?.classList.contains("bubble") && bubbles.includes(current)) return current;
+  if (current) {
+    const group = current.closest(".sender-digest, .branch-run");
+    if (group) {
+      const inside = bubbles.filter((bubble) => group.contains(bubble));
+      if (inside.length) return inside[inside.length - 1] ?? null;
+    }
+  }
+  return bubbles[bubbles.length - 1] ?? null;
+}
+
+function clickControl(el: HTMLElement | null | undefined): boolean {
+  if (!el) return false;
+  el.click();
+  return true;
+}
+
+/** Expand or collapse the quote on the focused message, or the collapsed group that holds focus. */
+export function toggleFocusedMessage(root: ParentNode = document): boolean {
+  const stops = visibleMessageBubbles(root);
+  const current = focusedMessageBubble();
+  const target = messageActionTarget(stops, current && stops.includes(current) ? current : null);
+  if (!target) return false;
+  if (document.activeElement !== target) focusMessageBubble(target);
+
+  if (target.matches("[data-digest-toggle], [data-branch-toggle]")) {
+    target.click();
+    return true;
+  }
+
+  const quote = target.querySelector<HTMLElement>(QUOTE_TOGGLE);
+  if (quote) {
+    quote.click();
+    focusMessageBubble(target);
+    return true;
+  }
+  const branch = target.closest(".branch-run")?.querySelector<HTMLElement>(BRANCH_TOGGLE) ?? null;
+  if (clickControl(branch)) return true;
+  const digest = target.closest(".sender-digest")?.querySelector<HTMLElement>(DIGEST_TOGGLE) ?? null;
+  if (digest) {
+    digest.click();
+    if (digest.isConnected) focusMessageBubble(digest);
+    return true;
+  }
+  return true;
+}
+
+function collapsibleIn(pane: ParentNode) {
+  return {
+    quotes: [...pane.querySelectorAll<HTMLElement>(QUOTE_TOGGLE)],
+    branches: [...pane.querySelectorAll<HTMLElement>(BRANCH_TOGGLE)],
+    digests: [...pane.querySelectorAll<HTMLElement>(DIGEST_TOGGLE)],
+  };
+}
+
+function clickExpanded(elements: HTMLElement[], expanded: "true" | "false") {
+  for (const el of elements) {
+    if (el.getAttribute("aria-expanded") === expanded) el.click();
+  }
+}
+
+/** Expand every closed quote and group, or collapse them when they are all open. */
+export function toggleAllMessages(root: ParentNode = document): boolean {
+  const pane = activeThreadPane(root);
+  if (!pane) return false;
+  const first = collapsibleIn(pane);
+  const all = [...first.quotes, ...first.branches, ...first.digests];
+  if (!all.length) return false;
+  const direction = collapseAllDirection(all.map((el) => el.getAttribute("aria-expanded") === "true"));
+  if (direction === "none") return false;
+  const want = direction === "expand" ? "false" : "true";
+  const active = document.activeElement;
+  if (direction === "expand") {
+    clickExpanded(first.branches, want);
+    clickExpanded(first.digests, want);
+    clickExpanded(first.quotes, want);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        clickExpanded(collapsibleIn(pane).quotes, "false");
+      });
+    }
+  } else {
+    clickExpanded(first.quotes, want);
+    clickExpanded(first.branches, want);
+    clickExpanded(first.digests, want);
+  }
+  if (active instanceof HTMLElement && active.isConnected) active.focus({ preventScroll: true });
+  return true;
+}
+
+export function focusLatestMessage(root: ParentNode = document): boolean {
+  const target = messageBubbles(root).at(-1);
+  if (!target) return false;
+  focusMessageBubble(target);
+  return true;
+}
+
+export function openFocusedAttachment(root: ParentNode = document): boolean {
+  const target = focusedOrLatestMessage(root);
+  if (!target) return false;
+  const opener = target.querySelector<HTMLElement>(ATTACH_OPENER);
+  if (!opener) return false;
+  focusMessageBubble(target);
+  opener.click();
+  return true;
+}
+
+export function replyToFocusedMessage(mode: "reply" | "replyAll", root: ParentNode = document): boolean {
+  const target = focusedOrLatestMessage(root);
+  if (!target) return false;
+  focusMessageBubble(target);
+  target.dispatchEvent(new CustomEvent(REPLY_FOCUSED, { detail: { mode } }));
+  return true;
+}
+
+export function forwardFocusedMessage(root: ParentNode = document): boolean {
+  const target = focusedOrLatestMessage(root);
+  if (!target) return false;
+  focusMessageBubble(target);
+  target.dispatchEvent(new CustomEvent(FORWARD_FOCUSED));
+  return true;
+}
+
 /** Open the actions menu for the focused message, or the latest one in the thread. */
 export function requestOpenMessageMenu(): boolean {
   if (document.querySelector("[data-z8l-menu]")) return false;
-  const bubbles = visibleMessageBubbles();
-  if (!bubbles.length) return false;
-  const current = focusedMessageBubble();
-  const target = current && bubbles.includes(current) ? current : bubbles[bubbles.length - 1];
+  const bubbles = messageBubbles();
+  const target = messageActionTarget(bubbles, focusedMessageBubble());
+  if (!target) return false;
   focusMessageBubble(target);
   target.dispatchEvent(new CustomEvent(OPEN_MESSAGE_MENU));
   return true;

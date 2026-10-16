@@ -27,6 +27,11 @@ export type ShortcutId =
   | "previousConversation"
   | "nextMessage"
   | "previousMessage"
+  | "latestMessage"
+  | "toggleMessage"
+  | "toggleAllMessages"
+  | "forwardMessage"
+  | "openAttachment"
   | "markRead"
   | "markUnread"
   | "undo"
@@ -159,15 +164,43 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "focusReply",
     section: "message",
     label: "Reply",
-    description: "Reply to the last sender.",
+    description: "Reply to the focused message. Uses the newest message when none is focused.",
     default: { key: "r", meta: true },
   },
   {
     id: "replyAll",
     section: "message",
     label: "Reply all",
-    description: "Reply to everyone on the thread.",
+    description: "Reply all on the focused message. Uses the newest message when none is focused.",
     default: { key: "r", meta: true, shift: true, alt: true },
+  },
+  {
+    id: "forwardMessage",
+    section: "message",
+    label: "Forward",
+    description: "Forward the focused message. Uses the newest message when none is focused.",
+    default: { key: "f" },
+  },
+  {
+    id: "toggleMessage",
+    section: "message",
+    label: "Expand or collapse",
+    description: "Expand or collapse the quote on the focused message. On a collapsed branch or digest, expands that group.",
+    default: { key: "o" },
+  },
+  {
+    id: "toggleAllMessages",
+    section: "message",
+    label: "Expand or collapse all",
+    description: "Expand every quote and collapsed group in the open thread. Press again to collapse them.",
+    default: { key: "o", shift: true },
+  },
+  {
+    id: "openAttachment",
+    section: "message",
+    label: "Open attachment",
+    description: "Open the first attachment on the focused message.",
+    default: { key: "a", shift: true },
   },
   {
     id: "nextConversation",
@@ -187,15 +220,22 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "nextMessage",
     section: "navigation",
     label: "Next message",
-    description: "Focus the next message in the open thread. ↓ does the same when a message is focused. ↵ opens its actions.",
+    description: "Focus the next message in the open thread. ↓ does the same in the reading pane. ↵ opens its actions.",
     default: { key: "n" },
   },
   {
     id: "previousMessage",
     section: "navigation",
     label: "Previous message",
-    description: "Focus the previous message in the open thread. ↑ does the same when a message is focused. ↵ opens its actions.",
+    description: "Focus the previous message in the open thread. ↑ does the same in the reading pane. ↵ opens its actions.",
     default: { key: "p" },
+  },
+  {
+    id: "latestMessage",
+    section: "navigation",
+    label: "Newest message",
+    description: "Focus the newest message in the open thread.",
+    default: { key: "n", shift: true },
   },
   {
     id: "markRead",

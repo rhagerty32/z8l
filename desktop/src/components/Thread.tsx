@@ -20,7 +20,9 @@ import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, registerHeaderRemind } from "../conversationActions";
 import { bulkSnooze, bulkUnsnooze } from "../threadBulk";
 import {
+  FORWARD_FOCUSED,
   OPEN_MESSAGE_MENU,
+  REPLY_FOCUSED,
   focusMessageBubble,
   focusMessageByDelta,
   messageMenuPoint,
@@ -1115,6 +1117,9 @@ function TimelineRow({
                 <button
                   type="button"
                   className="branch-toggle"
+                  data-branch-toggle=""
+                  data-message-focus={run.entries.length >= 3 ? "" : undefined}
+                  aria-expanded={run.entries.length >= 3 ? !collapsed : undefined}
                   onClick={() => onToggle(run)}
                   disabled={run.entries.length < 3}
                 >
@@ -1223,7 +1228,14 @@ function SenderDigest({
     .join(" · ");
   return (
     <div className="sender-digest">
-      <button type="button" className="sender-digest-head" onClick={onToggle}>
+      <button
+        type="button"
+        className="sender-digest-head"
+        data-digest-toggle=""
+        data-message-focus=""
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
         <Avatar person={person ?? { name, email: item.from, initials: name.slice(0, 1).toUpperCase(), color: "gray" }} size={22} />
         <span className="sender-digest-title">
           {name} · {item.messages.length} messages
@@ -1481,9 +1493,20 @@ function Bubble({
       const point = messageMenuPoint(el);
       openMenu(point.x, point.y, el);
     };
+    const onReplyEvent = (event: Event) => {
+      const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode === "replyAll" ? "replyAll" : "reply";
+      onReply(message, mode);
+    };
+    const onForwardEvent = () => onForward(message);
     el.addEventListener(OPEN_MESSAGE_MENU, onOpen);
-    return () => el.removeEventListener(OPEN_MESSAGE_MENU, onOpen);
-  }, []);
+    el.addEventListener(REPLY_FOCUSED, onReplyEvent);
+    el.addEventListener(FORWARD_FOCUSED, onForwardEvent);
+    return () => {
+      el.removeEventListener(OPEN_MESSAGE_MENU, onOpen);
+      el.removeEventListener(REPLY_FOCUSED, onReplyEvent);
+      el.removeEventListener(FORWARD_FOCUSED, onForwardEvent);
+    };
+  }, [message, onForward, onReply]);
 
   const onBubbleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -1782,6 +1805,7 @@ function Bubble({
           </MenuItem>
           <MenuItem
             icon={<Forward size={14} strokeWidth={1.75} />}
+            shortcut={getBinding("forwardMessage")}
             onClick={() => {
               onForward(message);
               close();
@@ -1896,6 +1920,7 @@ function QuoteChrome({
           <button
             type="button"
             className={quoteOpen ? "quote-chip is-on" : "quote-chip"}
+            data-quote-toggle=""
             aria-expanded={quoteOpen}
             onClick={onQuote}
           >
@@ -1910,7 +1935,7 @@ function QuoteChrome({
   if (style === "peek") {
     return (
       <div className="quote-block">
-        <button type="button" className="quote-toggle" onClick={onQuote}>
+        <button type="button" className="quote-toggle" data-quote-toggle="" aria-expanded={quoteOpen} onClick={onQuote}>
           <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
           {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
         </button>
@@ -1921,7 +1946,7 @@ function QuoteChrome({
 
   return (
     <div className="quote-block">
-      <button type="button" className="quote-toggle" onClick={onQuote}>
+      <button type="button" className="quote-toggle" data-quote-toggle="" aria-expanded={quoteOpen} onClick={onQuote}>
         <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
         {quoteOpen ? "Hide quoted text" : "Show quoted text"}
       </button>

@@ -481,7 +481,7 @@ export function Composer({
     ...(addressing?.cc ?? []),
     ...(replyToEmails ?? []),
   ]);
-  const lastValue = useRef(value);
+  const lastValue = useRef<string | null>(null);
   const acceptedSuggestion = useRef(false);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);

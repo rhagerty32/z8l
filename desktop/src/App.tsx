@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   applyDockBadge,
-  isThreadMuted,
   setSidebarOpen,
-  setThreadMuted,
   toggleConversationList,
   toggleInspector,
   toggleSidebar,
@@ -22,6 +20,24 @@ import {
 import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
 import { GoHint } from "./components/GoHint";
 import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "./conversationActions";
+import {
+  alignLabel,
+  alignMute,
+  alignPin,
+  bulkArchive,
+  bulkMarkRead,
+  bulkMarkUnread,
+  bulkSpam,
+  bulkTrash,
+  bulkWaiting,
+  clearRowSelection,
+  currentActionIds,
+  knownConversationIds,
+  extendFocusedSelection,
+  selectAllVisibleRows,
+  toggleFocusedRow,
+} from "./threadBulk";
+import { getThreadMultiSelect, listPaneHasFocus, shiftArrowDelta } from "./threadMultiSelect";
 import { focusMessageByDelta, messageNavBlocked } from "./messageFocus";
 import { focusAdjacentSurface } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
@@ -283,7 +299,23 @@ export function App() {
           cancelComposeKeepingFocus();
           return;
         }
+        if (eventMatchesShortcut(e, "clearRowSelection") && getThreadMultiSelect().ids.length > 0) {
+          e.preventDefault();
+          clearRowSelection(state.selectedID);
+          return;
+        }
         if (typing) target?.blur();
+        return;
+      }
+
+      if (
+        !typing &&
+        eventMatchesShortcut(e, "clearRowSelection") &&
+        getThreadMultiSelect().ids.length > 0 &&
+        !document.querySelector("[data-z8l-menu], [data-z8l-snooze]")
+      ) {
+        e.preventDefault();
+        clearRowSelection(state.selectedID);
         return;
       }
 
@@ -410,8 +442,12 @@ export function App() {
 
       for (const [labelID, binding] of Object.entries(state.labelHotkeys)) {
         if (eventMatchesBinding(e, binding)) {
+          const ids = currentActionIds(state.selectedID);
+          const anchor = ids[0];
+          if (!anchor) return;
           e.preventDefault();
-          actions().toggleUserLabel(labelID, state.selectedID);
+          const adding = !(state.conversations.find((conversation) => conversation.id === anchor)?.userLabelIDs ?? []).includes(labelID);
+          alignLabel(ids, labelID, adding);
           return;
         }
       }
@@ -422,6 +458,26 @@ export function App() {
       } else if (eventMatchesShortcut(e, "focusPreviousSurface")) {
         if (e.repeat || messageNavBlocked() || composeNestedOverlayOpen()) return;
         if (focusAdjacentSurface(-1)) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "toggleRowSelect")) {
+        if (e.repeat || !listPaneHasFocus()) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        toggleFocusedRow(state.selectedID);
+      } else if (eventMatchesShortcut(e, "extendSelectionDown") || shiftArrowDelta(e) === 1) {
+        if (!listPaneHasFocus()) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        extendFocusedSelection(1, state.selectedID);
+      } else if (eventMatchesShortcut(e, "extendSelectionUp") || shiftArrowDelta(e) === -1) {
+        if (!listPaneHasFocus()) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        extendFocusedSelection(-1, state.selectedID);
+      } else if (eventMatchesShortcut(e, "selectAllVisible")) {
+        if (!listPaneHasFocus()) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        selectAllVisibleRows(state.selectedID);
       } else if (eventMatchesShortcut(e, "nextConversation")) {
         e.preventDefault();
         actions().selectRelative(1);
@@ -437,48 +493,54 @@ export function App() {
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        actions().archive(id);
+        bulkArchive(ids);
       } else if (eventMatchesShortcut(e, "togglePin")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        actions().togglePin(id);
+        alignPin(ids, id);
       } else if (eventMatchesShortcut(e, "toggleMute")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        setThreadMuted(id, !isThreadMuted(id));
+        alignMute(ids, id);
       } else if (eventMatchesShortcut(e, "trash")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        actions().trash(id);
+        bulkTrash(ids);
       } else if (eventMatchesShortcut(e, "markRead")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        actions().markRead(id);
+        bulkMarkRead(ids);
       } else if (eventMatchesShortcut(e, "openConversationMenu")) {
         if (e.repeat) return;
         if (requestOpenConversationActions(state.selectedID)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "dismissWaiting")) {
-        if (prefs.waitingEnabled && state.selectedID) {
+        const ids = knownConversationIds(currentActionIds(state.selectedID), state.conversations);
+        if (prefs.waitingEnabled && ids.length > 0) {
           e.preventDefault();
-          actions().toggleWaitingDismiss(state.selectedID);
+          bulkWaiting(ids, state.nav.kind === "waiting");
         }
       } else if (eventMatchesShortcut(e, "remindLater")) {
         if (state.selectedID) {
@@ -496,19 +558,19 @@ export function App() {
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
-        const mailbox = state.conversations.find((c) => c.id === id)?.mailbox;
-        if (mailbox === "trash") return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        actions().setSpam(id, mailbox !== "spam");
+        bulkSpam(ids);
       } else if (eventMatchesShortcut(e, "markUnread")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
-        if (!id || !state.conversations.some((conversation) => conversation.id === id)) return;
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
         e.preventDefault();
-        actions().markUnread(id);
+        bulkMarkUnread(ids);
       } else if (eventMatchesShortcut(e, "replyAll")) {
         if (state.selectedID) {
           e.preventDefault();

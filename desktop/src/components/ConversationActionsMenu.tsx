@@ -1,10 +1,24 @@
 import { Bell, BellOff, Clock, Pencil, RotateCcw } from "lucide-react";
-import { isThreadMuted, setThreadMuted } from "../appPrefs";
+import { isThreadMuted } from "../appPrefs";
 import { Icon } from "../icons";
 import { getBinding } from "../shortcuts";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
+import {
+  alignLabel,
+  alignMute,
+  alignPin,
+  bulkArchive,
+  bulkMarkRead,
+  bulkMarkUnread,
+  bulkSnooze,
+  bulkSpam,
+  bulkTrash,
+  bulkUnsnooze,
+  bulkWaiting,
+  idsTouching,
+} from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation } from "../types";
 import { LABEL_MENU_LABEL } from "../conversationActions";
@@ -43,7 +57,7 @@ export function ConversationActionsMenu({
       <MenuItem
         icon={<Icon name="pin" size={14} />}
         shortcut={getBinding("togglePin")}
-        onClick={() => run(() => actions().togglePin(conversation.id))}
+        onClick={() => run(() => alignPin(idsTouching(conversation.id), conversation.id))}
       >
         {conversation.pinnedAt ? "Unpin" : "Pin"}
       </MenuItem>
@@ -58,7 +72,7 @@ export function ConversationActionsMenu({
       <MenuItem
         icon={muted ? <Bell size={14} strokeWidth={1.75} /> : <BellOff size={14} strokeWidth={1.75} />}
         shortcut={getBinding("toggleMute")}
-        onClick={() => run(() => setThreadMuted(conversation.id, !muted))}
+        onClick={() => run(() => alignMute(idsTouching(conversation.id), conversation.id))}
       >
         {muted ? "Unmute notifications" : "Mute notifications"}
       </MenuItem>
@@ -66,7 +80,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="noReply" size={14} />}
           shortcut={getBinding("dismissWaiting")}
-          onClick={() => run(() => actions().toggleWaitingDismiss(conversation.id))}
+          onClick={() => run(() => bulkWaiting(idsTouching(conversation.id), state.nav.kind === "waiting"))}
         >
           {waitingDismissLabel(waiting)}
         </MenuItem>
@@ -76,7 +90,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="mailOpen" size={14} />}
           shortcut={getBinding("markRead")}
-          onClick={() => run(() => actions().markRead(conversation.id))}
+          onClick={() => run(() => bulkMarkRead(idsTouching(conversation.id)))}
         >
           Mark as read
         </MenuItem>
@@ -84,7 +98,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="unread" size={14} />}
           shortcut={getBinding("markUnread")}
-          onClick={() => run(() => actions().markUnread(conversation.id))}
+          onClick={() => run(() => bulkMarkUnread(idsTouching(conversation.id)))}
         >
           Mark as unread
         </MenuItem>
@@ -99,7 +113,7 @@ export function ConversationActionsMenu({
           {isSnoozed(conversation.id) ? (
             <MenuItem
               icon={<Icon name="snooze" size={14} />}
-              onClick={() => run(() => actions().unsnooze(conversation.id))}
+              onClick={() => run(() => bulkUnsnooze(conversation.id))}
             >
               Wake now
             </MenuItem>
@@ -113,7 +127,7 @@ export function ConversationActionsMenu({
                 <MenuItem
                   key={preset.id}
                   hint={formatSnoozeWhen(until)}
-                  onClick={() => run(() => actions().snooze(conversation.id, until))}
+                  onClick={() => run(() => bulkSnooze(conversation.id, until))}
                 >
                   {preset.label}
                 </MenuItem>
@@ -146,7 +160,7 @@ export function ConversationActionsMenu({
               key={label.id}
               icon={<LabelTagIcon label={label} />}
               checked={applied.has(label.id)}
-              onClick={() => run(() => actions().toggleUserLabel(label.id, conversation.id))}
+              onClick={() => run(() => alignLabel(idsTouching(conversation.id), label.id, !applied.has(label.id)))}
             >
               {label.name}
             </MenuItem>
@@ -166,7 +180,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="archive" size={14} />}
           shortcut={getBinding("archive")}
-          onClick={() => run(() => actions().archive(conversation.id))}
+          onClick={() => run(() => bulkArchive(idsTouching(conversation.id)))}
         >
           Archive
         </MenuItem>
@@ -175,7 +189,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="archive" size={14} />}
           shortcut={getBinding("archive")}
-          onClick={() => run(() => actions().unarchive(conversation.id))}
+          onClick={() => run(() => bulkArchive(idsTouching(conversation.id)))}
         >
           Unarchive
         </MenuItem>
@@ -184,7 +198,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="spam" size={14} />}
           shortcut={getBinding("spam")}
-          onClick={() => run(() => actions().setSpam(conversation.id, false))}
+          onClick={() => run(() => bulkSpam(idsTouching(conversation.id)))}
         >
           Not spam
         </MenuItem>
@@ -192,7 +206,7 @@ export function ConversationActionsMenu({
         <MenuItem
           icon={<Icon name="spam" size={14} />}
           shortcut={getBinding("spam")}
-          onClick={() => run(() => actions().setSpam(conversation.id, true))}
+          onClick={() => run(() => bulkSpam(idsTouching(conversation.id)))}
         >
           Move to spam
         </MenuItem>
@@ -202,7 +216,7 @@ export function ConversationActionsMenu({
         danger
         icon={<Icon name="trash" size={14} />}
         shortcut={getBinding("trash")}
-        onClick={() => run(() => actions().trash(conversation.id))}
+        onClick={() => run(() => bulkTrash(idsTouching(conversation.id)))}
       >
         {conversation.mailbox === "trash" ? "Delete forever" : "Delete"}
       </MenuItem>

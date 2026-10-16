@@ -225,7 +225,7 @@ export function SettingsShortcuts() {
       <header className="settings-header">
         <div>
           <h2>Keyboard shortcuts</h2>
-          <p>Click or ↵ a row to rebind. Esc cancels. ⌫ restores the default.</p>
+          <p>Click or ↵ a row to rebind. ⎋ cancels. ⌫ restores the default.</p>
         </div>
         <div className="settings-header-actions">
           <button

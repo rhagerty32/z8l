@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   isThreadMuted,
-  setThreadMuted,
   useAppPrefs,
 } from "../appPrefs";
 import { labelSwatch } from "../labelStorage";
 import { initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Conversation, Message, Person } from "../types";
@@ -210,7 +210,7 @@ export function ThreadInspector({
               type="button"
               data-inspector-item=""
               data-inspector-key="mute"
-              onClick={() => setThreadMuted(conversation.id, !muted)}
+              onClick={() => alignMute(idsTouching(conversation.id), conversation.id)}
               onFocus={() => setSelectedKey("mute")}
               onPointerEnter={() => setSelectedKey("mute")}
             >
@@ -222,7 +222,7 @@ export function ThreadInspector({
                 type="button"
                 data-inspector-item=""
                 data-inspector-key="waiting"
-                onClick={() => actions().toggleWaitingDismiss(conversation.id)}
+                onClick={() => bulkWaiting(idsTouching(conversation.id), state.nav.kind === "waiting")}
                 onFocus={() => setSelectedKey("waiting")}
                 onPointerEnter={() => setSelectedKey("waiting")}
               >
@@ -253,7 +253,7 @@ export function ThreadInspector({
                       type="checkbox"
                       tabIndex={-1}
                       checked={on}
-                      onChange={() => actions().toggleUserLabel(label.id, conversation.id)}
+                      onChange={() => alignLabel(idsTouching(conversation.id), label.id, !on)}
                     />
                     <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
                     <span>{label.name}</span>

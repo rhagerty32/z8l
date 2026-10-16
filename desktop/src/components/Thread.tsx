@@ -18,6 +18,7 @@ import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, registerHeaderRemind } from "../conversationActions";
+import { bulkSnooze, bulkUnsnooze } from "../threadBulk";
 import {
   OPEN_MESSAGE_MENU,
   focusMessageBubble,
@@ -415,8 +416,10 @@ export function Thread({
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
+      const inList = e.target instanceof Element && Boolean(e.target.closest(".list-pane"));
       if (
         eventMatchesShortcut(e, "selectThread") &&
+        !inList &&
         !isTypingTarget(e.target) &&
         !document.querySelector(".command-palette") &&
         scroller.current
@@ -744,11 +747,11 @@ export function Thread({
           conversationID={conversation.id}
           anchor={moreBtnRef.current.getBoundingClientRect()}
           onPick={(until) => {
-            actions().snooze(conversation.id, until);
+            bulkSnooze(conversation.id, until);
             setSnoozeOpen(false);
           }}
           onWake={() => {
-            actions().unsnooze(conversation.id);
+            bulkUnsnooze(conversation.id);
             setSnoozeOpen(false);
           }}
           returnFocus={moreBtnRef.current}

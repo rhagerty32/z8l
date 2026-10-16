@@ -37,6 +37,11 @@ export type ShortcutId =
   | "openConversationMenu"
   | "openMessageMenu"
   | "selectThread"
+  | "toggleRowSelect"
+  | "extendSelectionDown"
+  | "extendSelectionUp"
+  | "selectAllVisible"
+  | "clearRowSelection"
   | "dismissWaiting"
   | "remindLater"
   | "openLabel"
@@ -259,8 +264,43 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "selectThread",
     section: "thread",
     label: "Select thread",
-    description: "Select the text in the open reading pane.",
+    description: "Select the text in the open reading pane. In the list, ⌘A selects every visible row.",
     default: { key: "a", meta: true },
+  },
+  {
+    id: "toggleRowSelect",
+    section: "thread",
+    label: "Select row",
+    description: "Toggle the focused list row in the selection. Thread actions then apply to every selected row.",
+    default: { key: "x" },
+  },
+  {
+    id: "extendSelectionDown",
+    section: "thread",
+    label: "Extend selection down",
+    description: "Add the next visible row to the selection and move there. ⇧↓ does the same.",
+    default: { key: "j", shift: true },
+  },
+  {
+    id: "extendSelectionUp",
+    section: "thread",
+    label: "Extend selection up",
+    description: "Add the previous visible row to the selection and move there. ⇧↑ does the same.",
+    default: { key: "k", shift: true },
+  },
+  {
+    id: "selectAllVisible",
+    section: "thread",
+    label: "Select all visible",
+    description: "Select every visible list row when the list has focus.",
+    default: { key: "a", meta: true },
+  },
+  {
+    id: "clearRowSelection",
+    section: "thread",
+    label: "Clear selection",
+    description: "Clear the list selection. The open thread stays put.",
+    default: { key: "escape" },
   },
   {
     id: "dismissWaiting",
@@ -654,13 +694,22 @@ export function resetBinding(id: ShortcutId) {
   emit();
 }
 
+/** Same chord, different surface: list versus reading pane, or compose versus a list selection. */
+const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[]>> = {
+  selectThread: ["selectAllVisible"],
+  selectAllVisible: ["selectThread"],
+  cancel: ["clearRowSelection"],
+  clearRowSelection: ["cancel"],
+};
+
 export function findShortcutConflict(
   id: ShortcutId,
   binding: ShortcutBinding,
 ): ShortcutDefinition | null {
   if (!binding.key) return null;
+  const peers = CONTEXTUAL_SHORTCUT_PEERS[id] ?? [];
   for (const def of SHORTCUTS) {
-    if (def.id === id) continue;
+    if (def.id === id || peers.includes(def.id)) continue;
     if (bindingsEqual(bindings[def.id], binding)) return def;
   }
   return null;
@@ -774,7 +823,7 @@ export function bindingsEqual(a: ShortcutBinding, b: ShortcutBinding): boolean {
 
 const KEY_LABELS: Record<string, string> = {
   enter: "↵",
-  escape: "Esc",
+  escape: "⎋",
   arrowup: "↑",
   arrowdown: "↓",
   arrowleft: "←",

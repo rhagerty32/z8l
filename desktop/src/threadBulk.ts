@@ -1,0 +1,147 @@
+import { isThreadMuted, setThreadMuted } from "./appPrefs";
+import { actions, getState, listedConversations } from "./store";
+import {
+  clearThreadMultiSelect,
+  currentSelectionIds,
+  extendSelection,
+  focusListRow,
+  focusedListConversationId,
+  getThreadMultiSelect,
+  listPaneHasFocus,
+  nextFocusAfterRemoval,
+  selectAllVisible,
+  setThreadMultiSelect,
+  toggleRow,
+} from "./threadMultiSelect";
+
+export function currentActionIds(fallback: string | null): string[] {
+  return currentSelectionIds(fallback);
+}
+
+export function knownConversationIds(ids: string[], conversations: { id: string }[]): string[] {
+  const known = new Set(conversations.map((conversation) => conversation.id));
+  return ids.filter((id) => known.has(id));
+}
+
+/** Menu and inspector actions fan out only when their row is part of the check set. */
+export function idsTouching(anchorId: string): string[] {
+  const selected = getThreadMultiSelect().ids;
+  if (selected.length > 0 && selected.includes(anchorId)) return [...selected];
+  return [anchorId];
+}
+
+export function toggleFocusedRow(fallback: string | null) {
+  const id = focusedListConversationId(fallback);
+  if (!id) return;
+  setThreadMultiSelect(toggleRow(getThreadMultiSelect(), id));
+}
+
+export function extendFocusedSelection(delta: 1 | -1, fallback: string | null) {
+  const visible = listedConversations().map((conversation) => conversation.id);
+  const focusId = focusedListConversationId(fallback);
+  if (!focusId) return;
+  const result = extendSelection(getThreadMultiSelect(), visible, focusId, delta);
+  setThreadMultiSelect(result.selection);
+  if (result.focusId !== getState().selectedID) actions().selectConversation(result.focusId);
+  focusListRow(result.focusId);
+}
+
+export function selectAllVisibleRows(fallback: string | null) {
+  const visible = listedConversations().map((conversation) => conversation.id);
+  setThreadMultiSelect(selectAllVisible(visible, focusedListConversationId(fallback)));
+}
+
+export function clearRowSelection(fallback: string | null) {
+  const inList = listPaneHasFocus();
+  const focusId = focusedListConversationId(fallback);
+  clearThreadMultiSelect();
+  if (inList) focusListRow(focusId);
+}
+
+export function runBulk(ids: string[], apply: (id: string) => void, removes: boolean) {
+  if (ids.length === 0) return;
+  const visible = listedConversations().map((conversation) => conversation.id);
+  const openId = getState().selectedID;
+  const focusedBefore = focusedListConversationId(openId);
+  const listFocused = listPaneHasFocus();
+  const removed = new Set(ids);
+  for (const id of ids) apply(id);
+  if (!removes) return;
+  const kept = getThreadMultiSelect().ids.filter((id) => !removed.has(id));
+  setThreadMultiSelect(kept.length === 0 ? { ids: [], anchor: null } : { ids: kept, anchor: kept[kept.length - 1] ?? null });
+  const focusedGone = focusedBefore != null && removed.has(focusedBefore);
+  const openGone = openId != null && removed.has(openId);
+  if (!focusedGone && !openGone) {
+    if (listFocused) focusListRow(openId);
+    return;
+  }
+  const next = nextFocusAfterRemoval(visible, ids);
+  if (next && listedConversations().some((conversation) => conversation.id === next)) {
+    if (getState().selectedID !== next) actions().selectConversation(next);
+    if (listFocused) focusListRow(next);
+    return;
+  }
+  if (listFocused) focusListRow(listedConversations()[0]?.id ?? null);
+}
+
+export function bulkArchive(ids: string[]) {
+  runBulk(ids, (id) => actions().archive(id), true);
+}
+
+export function bulkTrash(ids: string[]) {
+  runBulk(ids, (id) => actions().trash(id), true);
+}
+
+export function bulkSpam(ids: string[]) {
+  const sample = ids
+    .map((id) => getState().conversations.find((conversation) => conversation.id === id))
+    .find((conversation) => conversation && conversation.mailbox !== "trash");
+  if (!sample) return;
+  const spam = sample.mailbox !== "spam";
+  const targets = ids.filter((id) => getState().conversations.find((conversation) => conversation.id === id)?.mailbox !== "trash");
+  runBulk(targets, (id) => actions().setSpam(id, spam), true);
+}
+
+export function bulkMarkRead(ids: string[]) {
+  runBulk(ids, (id) => actions().markRead(id), false);
+}
+
+export function bulkMarkUnread(ids: string[]) {
+  runBulk(ids, (id) => actions().markUnread(id), false);
+}
+
+export function alignPin(ids: string[], anchorId: string | null) {
+  if (ids.length === 0) return;
+  const anchor = anchorId && ids.includes(anchorId) ? anchorId : ids[0]!;
+  const want = !getState().conversations.find((conversation) => conversation.id === anchor)?.pinnedAt;
+  runBulk(ids, (id) => {
+    const pinned = Boolean(getState().conversations.find((conversation) => conversation.id === id)?.pinnedAt);
+    if (pinned !== want) actions().togglePin(id);
+  }, false);
+}
+
+export function alignMute(ids: string[], anchorId: string | null) {
+  if (ids.length === 0) return;
+  const anchor = anchorId && ids.includes(anchorId) ? anchorId : ids[0]!;
+  const want = !isThreadMuted(anchor);
+  for (const id of ids) setThreadMuted(id, want);
+}
+
+export function alignLabel(ids: string[], labelId: string, adding: boolean) {
+  runBulk(ids, (id) => {
+    const has = (getState().conversations.find((conversation) => conversation.id === id)?.userLabelIDs ?? []).includes(labelId);
+    if (has !== adding) actions().toggleUserLabel(labelId, id);
+  }, false);
+}
+
+export function bulkSnooze(anchorId: string, until: Date) {
+  runBulk(idsTouching(anchorId), (id) => actions().snooze(id, until), true);
+}
+
+export function bulkUnsnooze(anchorId: string) {
+  runBulk(idsTouching(anchorId), (id) => actions().unsnooze(id), true);
+}
+
+export function bulkWaiting(ids: string[], removes: boolean) {
+  runBulk(ids, (id) => actions().toggleWaitingDismiss(id), removes);
+}

@@ -1,10 +1,29 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Keyboard, Redo2, RefreshCw, Reply, ReplyAll, Settings, Undo2 } from "lucide-react";
-import { getAppPrefs, isThreadMuted, setThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
+import { Bell, BellOff, Check, Keyboard, Redo2, RefreshCw, Reply, ReplyAll, Settings, Undo2 } from "lucide-react";
+import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "../conversationActions";
+import {
+  alignLabel,
+  alignMute,
+  alignPin,
+  bulkArchive,
+  bulkMarkRead,
+  bulkMarkUnread,
+  bulkSnooze,
+  bulkSpam,
+  bulkTrash,
+  bulkUnsnooze,
+  bulkWaiting,
+  clearRowSelection,
+  currentActionIds,
+  extendFocusedSelection,
+  selectAllVisibleRows,
+  toggleFocusedRow,
+} from "../threadBulk";
+import { getThreadMultiSelect } from "../threadMultiSelect";
 import { focusMessageByDelta, requestOpenMessageMenu } from "../messageFocus";
 import { focusAdjacentSurface } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
@@ -567,6 +586,61 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
         if (scroller) selectNodeContents(scroller);
       },
     },
+    {
+      id: "toggle-row-select",
+      title: "Select row",
+      subtitle: "Toggle the focused list row. Actions apply to every selected row.",
+      shortcut: "toggleRowSelect",
+      icon: <Check size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      pinned: getThreadMultiSelect().ids.length > 0,
+      group: "thread",
+      run: () => toggleFocusedRow(id),
+    },
+    {
+      id: "extend-selection-down",
+      title: "Extend selection down",
+      subtitle: "Add the next visible row and move there",
+      shortcut: "extendSelectionDown",
+      icon: <Icon name="chevronDown" size={14} />,
+      keepFocus: true,
+      pinned: getThreadMultiSelect().ids.length > 0,
+      group: "thread",
+      run: () => extendFocusedSelection(1, id),
+    },
+    {
+      id: "extend-selection-up",
+      title: "Extend selection up",
+      subtitle: "Add the previous visible row and move there",
+      shortcut: "extendSelectionUp",
+      icon: <Icon name="chevronUp" size={14} />,
+      keepFocus: true,
+      pinned: getThreadMultiSelect().ids.length > 0,
+      group: "thread",
+      run: () => extendFocusedSelection(-1, id),
+    },
+    {
+      id: "select-all-visible",
+      title: "Select all visible",
+      subtitle: "Select every row in the list",
+      shortcut: "selectAllVisible",
+      icon: <Check size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      pinned: getThreadMultiSelect().ids.length > 0,
+      group: "thread",
+      run: () => selectAllVisibleRows(id),
+    },
+    {
+      id: "clear-row-selection",
+      title: "Clear selection",
+      subtitle: "Drop the checked rows. The open thread stays put.",
+      shortcut: "clearRowSelection",
+      icon: <Icon name="close" size={14} />,
+      keepFocus: true,
+      pinned: getThreadMultiSelect().ids.length > 0,
+      group: "thread",
+      run: () => clearRowSelection(id),
+    },
   ];
 
   if (!selected || !id) return commands;
@@ -627,7 +701,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       icon: <Icon name="spam" size={14} />,
       pinned: true,
       group: "suggested",
-      run: () => actions().setSpam(id, false),
+      run: () => bulkSpam(currentActionIds(id)),
     });
   } else if (mailbox === "archive") {
     commands.push({
@@ -638,7 +712,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       icon: <Icon name="archive" size={14} />,
       pinned: true,
       group: "suggested",
-      run: () => actions().archive(id),
+      run: () => bulkArchive(currentActionIds(id)),
     });
   } else if (mailbox !== "trash") {
     commands.push({
@@ -649,7 +723,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       icon: <Icon name="archive" size={14} />,
       pinned: true,
       group: "suggested",
-      run: () => actions().archive(id),
+      run: () => bulkArchive(currentActionIds(id)),
     });
   }
 
@@ -663,7 +737,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
           icon: <Icon name="mailOpen" size={14} />,
           pinned: true,
           group: "suggested",
-          run: () => actions().markRead(id),
+          run: () => bulkMarkRead(currentActionIds(id)),
         }
       : {
           id: "mark-thread",
@@ -673,7 +747,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
           icon: <Icon name="unread" size={14} />,
           pinned: true,
           group: "suggested",
-          run: () => actions().markUnread(id),
+          run: () => bulkMarkUnread(currentActionIds(id)),
         },
   );
 
@@ -685,7 +759,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "spam",
       icon: <Icon name="spam" size={14} />,
       group: "thread",
-      run: () => actions().setSpam(id, true),
+      run: () => bulkSpam(currentActionIds(id)),
     });
   }
 
@@ -697,7 +771,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "togglePin",
       icon: <Icon name="pin" size={14} />,
       group: "thread",
-      run: () => actions().togglePin(id),
+      run: () => alignPin(currentActionIds(id), id),
     },
     {
       id: "mute-thread",
@@ -706,7 +780,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "toggleMute",
       icon: muted ? <Bell size={14} strokeWidth={1.75} /> : <BellOff size={14} strokeWidth={1.75} />,
       group: "thread",
-      run: () => setThreadMuted(id, !muted),
+      run: () => alignMute(currentActionIds(id), id),
     },
     {
       id: "delete-thread",
@@ -715,7 +789,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "trash",
       icon: <Icon name="trash" size={14} />,
       group: "thread",
-      run: () => actions().trash(id),
+      run: () => bulkTrash(currentActionIds(id)),
     },
   );
 
@@ -740,7 +814,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
         subtitle: "End the remind and bring this thread back",
         icon: <Icon name="snooze" size={14} />,
         group: "thread",
-        run: () => actions().unsnooze(id),
+        run: () => bulkUnsnooze(id),
       });
     }
     for (const preset of listSchedulePresets()) {
@@ -751,7 +825,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
         subtitle: `Bring this thread back ${formatSnoozeWhen(until)}`,
         icon: <Icon name="snooze" size={14} />,
         group: "thread",
-        run: () => actions().snooze(id, until),
+        run: () => bulkSnooze(id, until),
       });
     }
   }
@@ -780,7 +854,7 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       keys: hotkey?.key ? hotkey : undefined,
       icon: <Icon name="tag" size={14} />,
       group: "thread",
-      run: () => actions().toggleUserLabel(label.id, id),
+      run: () => alignLabel(currentActionIds(id), label.id, !applied.has(label.id)),
     });
   }
 
@@ -910,7 +984,8 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             pinned: true,
             group: "suggested" as const,
             run: () => {
-              if (state.selectedID) actions().toggleWaitingDismiss(state.selectedID);
+              const ids = currentActionIds(state.selectedID);
+              if (ids.length > 0) bulkWaiting(ids, state.nav.kind === "waiting");
             },
           },
         ]

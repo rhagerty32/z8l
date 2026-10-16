@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts, eventMatchesBinding, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
+const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, getBinding, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
   await import("./shortcuts.ts");
 
 test("send is ⌘↵ by default; Enter is not send", () => {
@@ -351,10 +351,16 @@ test("surface focus is bare [ and ] and does not collide", () => {
   assert.equal(formatShortcut(next.default), "]");
   assert.deepEqual(shortcutKeyParts(prev.default), ["["]);
   assert.deepEqual(shortcutKeyParts(next.default), ["]"]);
+  const contextualPeer: Record<string, string> = {
+    selectThread: "selectAllVisible",
+    selectAllVisible: "selectThread",
+    cancel: "clearRowSelection",
+    clearRowSelection: "cancel",
+  };
   const collisions = SHORTCUTS.filter((item) => {
     if (!item.default.key) return false;
     return SHORTCUTS.some((other) => {
-      if (other.id === item.id || !other.default.key) return false;
+      if (other.id === item.id || !other.default.key || contextualPeer[item.id] === other.id) return false;
       return (
         other.default.key === item.default.key &&
         Boolean(other.default.meta) === Boolean(item.default.meta) &&
@@ -468,6 +474,11 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   expectKey("openConversationMenu", "thread", { key: "." });
   expectKey("openMessageMenu", "thread", { key: "enter" });
   expectKey("selectThread", "thread", { key: "a", meta: true });
+  expectKey("toggleRowSelect", "thread", { key: "x" });
+  expectKey("extendSelectionDown", "thread", { key: "j", shift: true });
+  expectKey("extendSelectionUp", "thread", { key: "k", shift: true });
+  expectKey("selectAllVisible", "thread", { key: "a", meta: true });
+  expectKey("clearRowSelection", "thread", { key: "escape" });
   expectKey("openGo", "go", { key: "g" });
   expectKey("keyboardHelp", "view", { key: "?", shift: true });
 
@@ -477,4 +488,26 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   assert.equal(eventMatchesBinding(press({ key: "?" }), help.default), false);
   assert.equal(eventMatchesBinding(press({ key: "?", shiftKey: true, metaKey: true }), help.default), false);
   assert.equal(formatShortcut(help.default).includes("Ctrl"), false);
+
+  const extendDown = SHORTCUTS.find((item) => item.id === "extendSelectionDown")!;
+  const extendUp = SHORTCUTS.find((item) => item.id === "extendSelectionUp")!;
+  const toggleRow = SHORTCUTS.find((item) => item.id === "toggleRowSelect")!;
+  const selectAll = SHORTCUTS.find((item) => item.id === "selectAllVisible")!;
+  const clearRows = SHORTCUTS.find((item) => item.id === "clearRowSelection")!;
+  assert.equal(formatShortcut(extendDown.default), "⇧J");
+  assert.equal(formatShortcut(extendUp.default), "⇧K");
+  assert.equal(formatShortcut(toggleRow.default), "X");
+  assert.equal(formatShortcut(selectAll.default), "⌘A");
+  assert.equal(formatShortcut(clearRows.default), "⎋");
+  assert.deepEqual(shortcutKeyParts(extendDown.default), ["⇧", "J"]);
+  assert.equal(eventMatchesBinding(press({ key: "j", shiftKey: true }), extendDown.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "j" }), extendDown.default), false);
+  assert.equal(eventMatchesBinding(press({ key: "x" }), toggleRow.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "x", shiftKey: true }), toggleRow.default), false);
+  const next = SHORTCUTS.find((item) => item.id === "nextConversation")!;
+  assert.equal(eventMatchesBinding(press({ key: "j", shiftKey: true }), next.default), false);
+  assert.equal(findShortcutConflict("selectAllVisible", getBinding("selectAllVisible")), null);
+  assert.equal(findShortcutConflict("clearRowSelection", getBinding("clearRowSelection")), null);
+  assert.equal(findShortcutConflict("toggleRowSelect", getBinding("toggleRowSelect")), null);
+  assert.equal(findShortcutConflict("selectAllVisible", { key: "e" })?.id, "archive");
 });

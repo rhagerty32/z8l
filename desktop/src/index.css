@@ -4473,6 +4473,79 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   overflow: hidden;
 }
 
+.list-header.is-selecting {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.list-select-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.list-select-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.list-select-count {
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.list-select-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 0;
+}
+
+.list-select-action,
+.list-select-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 6px;
+  padding: 2px 5px;
+  font-size: 12px;
+  font-weight: 520;
+  letter-spacing: -0.01em;
+}
+
+.list-select-action:hover,
+.list-select-clear:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.list-select-action:focus-visible,
+.list-select-clear:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  color: var(--text);
+}
+
+.list-select-bar .shortcut-keycap {
+  height: 18px;
+  min-width: 18px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
 .list-header-leading {
   display: flex;
   align-items: center;
@@ -4926,6 +4999,35 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .conv-row.is-selected:focus-visible,
 .pin-cell.is-selected:focus-visible {
   box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
+}
+
+/* Checked rows are a quiet wash and a left bar. The focus ring stays the inset stroke. */
+.conv-row.is-checked:not(.is-selected),
+.pin-cell.is-checked:not(.is-selected) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.conv-row.is-unread.is-checked:not(.is-selected) {
+  background: color-mix(in srgb, var(--text) 8%, var(--unread-row-bg, transparent));
+}
+
+.conv-row.is-checked,
+.pin-cell.is-checked {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--text-2) 70%, transparent);
+}
+
+.conv-row.is-selected.is-checked,
+.pin-cell.is-selected.is-checked {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--text-2) 72%, transparent);
+}
+
+.conv-row.is-checked:focus-visible,
+.pin-cell.is-checked:focus-visible,
+.conv-row.is-selected.is-checked:focus-visible,
+.pin-cell.is-selected.is-checked:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff)),
+    inset 3px 0 0 color-mix(in srgb, var(--text) 78%, transparent);
 }
 
 .conv-top {

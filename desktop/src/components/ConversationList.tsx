@@ -16,7 +16,18 @@ import { actions, listedConversations, userLabelsOn, type AppState } from "../st
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, listStatePreview, renamePreview, type ListStatePreview } from "../uiPreview";
-import { registerListConversationMenu, registerListRemind } from "../conversationActions";
+import { registerListConversationMenu, registerListRemind, requestOpenLabel } from "../conversationActions";
+import {
+  bulkArchive,
+  bulkMarkRead,
+  bulkMarkUnread,
+  bulkSnooze,
+  bulkSpam,
+  bulkTrash,
+  bulkUnsnooze,
+  clearRowSelection,
+} from "../threadBulk";
+import { pruneToVisible, useThreadMultiSelect } from "../threadMultiSelect";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { Keycaps, ShortcutHint, ShortcutKeys } from "./ShortcutHint";
@@ -125,7 +136,13 @@ function handleRowChromeKeys(
     return;
   }
 
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  if (
+    (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.ctrlKey
+  ) {
     event.preventDefault();
     actions().selectRelative(event.key === "ArrowDown" ? 1 : -1);
   }
@@ -135,6 +152,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const prefs = useAppPrefs();
   const listState = useRef(listStatePreview()).current;
   const listed = listState === "off" ? listedConversations(state) : [];
+  const multi = useThreadMultiSelect();
+  const checkedIds = new Set(multi.ids);
   const pinned = listed.filter((c) => c.pinnedAt);
   const rest = listed.filter((c) => !c.pinnedAt);
   const title = listTitle(state, prefs.inboxSortMode);
@@ -281,6 +300,9 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
 
   const listedKey = listed.map((conversation) => conversation.id).join("\n");
   useLayoutEffect(() => {
+    pruneToVisible(listedKey ? listedKey.split("\n") : []);
+  }, [listedKey]);
+  useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const ids = listedKey ? listedKey.split("\n") : [];
@@ -327,7 +349,11 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       className={drag.zone?.type === "eject" ? "list-pane is-eject-target" : "list-pane"}
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
-      <header className="list-header">
+      <header className={multi.ids.length > 0 ? "list-header is-selecting" : "list-header"}>
+        {multi.ids.length > 0 ? (
+          <SelectionBar state={state} ids={multi.ids} />
+        ) : (
+          <>
         <div className="list-title-block">
           <div className="list-title">{title}</div>
           {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
@@ -352,6 +378,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
             <Icon name="compose" />
           </button>
         </div>
+          </>
+        )}
       </header>
       <div className="list-scroll">
         {listed.length === 0 ? (
@@ -376,6 +404,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                     key={c.id}
                     state={state}
                     conversation={c}
+                    checked={checkedIds.has(c.id)}
                     renaming={renamingID === c.id}
                     onBeginRename={() => setRenamingID(c.id)}
                     onRenameEnd={() => setRenamingID(null)}
@@ -390,6 +419,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                 key={c.id}
                 state={state}
                 conversation={c}
+                checked={checkedIds.has(c.id)}
                 renaming={renamingID === c.id}
                 actionsOpen={menu?.id === c.id}
                 onBeginRename={() => setRenamingID(c.id)}
@@ -437,11 +467,11 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           conversationID={customSnooze.id}
           anchor={customSnooze.anchor}
           onPick={(until) => {
-            actions().snooze(customSnooze.id, until);
+            bulkSnooze(customSnooze.id, until);
             setCustomSnooze(null);
           }}
           onWake={() => {
-            actions().unsnooze(customSnooze.id);
+            bulkUnsnooze(customSnooze.id);
             setCustomSnooze(null);
           }}
           returnFocus={customSnooze.returnFocus}
@@ -452,9 +482,61 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   );
 }
 
+function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
+  useShortcutBindings();
+  const mailbox = state.conversations.find((conversation) => conversation.id === ids[0])?.mailbox;
+  const archiveLabel = mailbox === "archive" ? "Restore" : mailbox === "spam" ? "Not spam" : "Archive";
+  return (
+    <div className="list-select-bar" role="toolbar" aria-label="Selection">
+      <div className="list-select-top">
+        <div className="list-select-count">{ids.length === 1 ? "1 selected" : `${ids.length} selected`}</div>
+        <button
+          className="list-select-clear"
+          type="button"
+          aria-label="Clear selection"
+          onClick={() => clearRowSelection(state.selectedID)}
+        >
+          <ShortcutKeys binding={getBinding("clearRowSelection")} />
+        </button>
+      </div>
+      <div className="list-select-actions">
+        {mailbox !== "trash" ? (
+          <button className="list-select-action" type="button" onClick={() => bulkArchive(ids)}>
+            <ShortcutKeys binding={getBinding("archive")} />
+            {archiveLabel}
+          </button>
+        ) : null}
+        <button className="list-select-action" type="button" onClick={() => bulkMarkUnread(ids)}>
+          <ShortcutKeys binding={getBinding("markUnread")} />
+          Unread
+        </button>
+        <button className="list-select-action" type="button" onClick={() => bulkMarkRead(ids)}>
+          <ShortcutKeys binding={getBinding("markRead")} />
+          Read
+        </button>
+        <button className="list-select-action" type="button" onClick={() => requestOpenLabel(ids[0] ?? state.selectedID)}>
+          <ShortcutKeys binding={getBinding("openLabel")} />
+          Label
+        </button>
+        {mailbox !== "trash" && mailbox !== "spam" ? (
+          <button className="list-select-action" type="button" onClick={() => bulkSpam(ids)}>
+            <ShortcutKeys binding={getBinding("spam")} />
+            Spam
+          </button>
+        ) : null}
+        <button className="list-select-action" type="button" onClick={() => bulkTrash(ids)}>
+          <ShortcutKeys binding={getBinding("trash")} />
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function PinCell({
   state,
   conversation,
+  checked,
   renaming,
   actionsOpen,
   onBeginRename,
@@ -463,6 +545,7 @@ function PinCell({
 }: {
   state: AppState;
   conversation: Conversation;
+  checked: boolean;
   renaming: boolean;
   actionsOpen: boolean;
   onBeginRename: () => void;
@@ -482,6 +565,7 @@ function PinCell({
       className={[
         "pin-cell",
         selected || splitOpen ? "is-selected" : "",
+        checked ? "is-checked" : "",
         conversation.unread ? "is-unread" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
@@ -492,6 +576,7 @@ function PinCell({
       data-conversation-id={conversation.id}
       role="button"
       tabIndex={0}
+      aria-selected={checked}
       onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, "")}
       onClick={() => {
         if (renaming || consumeSplitDragClick()) return;
@@ -568,6 +653,7 @@ function OverflowMoreButton({
 function ConversationRow({
   state,
   conversation,
+  checked,
   renaming,
   actionsOpen,
   onBeginRename,
@@ -576,6 +662,7 @@ function ConversationRow({
 }: {
   state: AppState;
   conversation: Conversation;
+  checked: boolean;
   renaming: boolean;
   actionsOpen: boolean;
   onBeginRename: () => void;
@@ -599,6 +686,7 @@ function ConversationRow({
       className={[
         "conv-row",
         selected || splitOpen ? "is-selected" : "",
+        checked ? "is-checked" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
         conversation.unread ? "is-unread" : "",
@@ -607,6 +695,7 @@ function ConversationRow({
       data-conversation-id={conversation.id}
       role="button"
       tabIndex={0}
+      aria-selected={checked}
       onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, preview)}
       onClick={() => {
         if (renaming || consumeSplitDragClick()) return;

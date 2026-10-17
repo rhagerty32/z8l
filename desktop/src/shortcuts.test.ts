@@ -422,6 +422,10 @@ test("shortcut chrome always uses Mac glyphs, never Ctrl", () => {
   assert.equal(formatShortcut({ key: "enter", meta: true, shift: true }), "⇧⌘↵");
   assert.equal(formatShortcut({ key: "s", meta: true, ctrl: true }), "⌃⌘S");
   assert.equal(formatShortcut({ key: "r", meta: true, alt: true }), "⌥⌘R");
+  assert.equal(formatShortcut({ key: "tab", shift: true }), "⇧⇥");
+  assert.deepEqual(shortcutKeyParts({ key: "tab", shift: true }), ["⇧", "⇥"]);
+  assert.equal(formatShortcut({ key: "arrowleft" }), "←");
+  assert.equal(formatShortcut({ key: "escape" }), "⎋");
   assert.deepEqual(shortcutKeyParts({ key: "n", meta: true }), ["⌘", "N"]);
   assert.deepEqual(shortcutKeyParts({ key: "k", meta: true }), ["⌘", "K"]);
   assert.deepEqual(shortcutKeyParts({ key: "1", meta: true, shift: true }), ["⇧", "⌘", "1"]);
@@ -443,7 +447,7 @@ function press(partial: Partial<KeyboardEvent>): KeyboardEvent {
 test("shortcut reference lists the live mailbox chords in Navigation, Thread actions, and Go to", () => {
   assert.deepEqual(
     SHORTCUT_SECTIONS.map((section) => section.title),
-    ["Navigation", "Thread actions", "Go to", "Message", "Composer", "View"],
+    ["Navigation", "Thread actions", "Go to", "Message", "Composer", "View", "Settings"],
   );
 
   const expectKey = (id: string, section: string, binding: { key: string; shift?: boolean; meta?: boolean }) => {
@@ -488,6 +492,11 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   expectKey("clearRowSelection", "thread", { key: "escape" });
   expectKey("openGo", "go", { key: "g" });
   expectKey("keyboardHelp", "view", { key: "?", shift: true });
+  expectKey("openSettings", "view", { key: ",", meta: true });
+  expectKey("settingsNextSection", "settings", { key: "arrowdown" });
+  expectKey("settingsPreviousSection", "settings", { key: "arrowup" });
+  expectKey("settingsOpenSection", "settings", { key: "arrowright" });
+  expectKey("settingsBackToSections", "settings", { key: "arrowleft" });
 
   const help = SHORTCUTS.find((item) => item.id === "keyboardHelp")!;
   assert.equal(eventMatchesBinding(press({ key: "?", shiftKey: true }), help.default), true);

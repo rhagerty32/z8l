@@ -716,7 +716,13 @@ function ColorField({
           aria-label={`${label} color`}
           onChange={(event) => setColorToken(token, event.target.value, scheme)}
         />
-        <span className="theme-color-swatch" style={{ background: value }} onClick={() => pickerRef.current?.click()} />
+        <button
+          className="theme-color-swatch"
+          type="button"
+          style={{ background: value }}
+          aria-label={`${label} color`}
+          onClick={() => pickerRef.current?.click()}
+        />
         <input
           ref={hexRef}
           className="theme-color-hex"

@@ -433,6 +433,14 @@ html.electron .settings-pane {
   padding: 10px 12px 18px;
 }
 
+.settings-modal .attach-preview-chip {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-modal .attach-preview-chip:hover:not(:focus):not(:focus-visible),
 .settings-modal .attach-preview-chip:focus,
 .settings-modal .attach-preview-chip:focus-visible,
 .settings-modal .attach-preview-chip.is-selected {
@@ -441,6 +449,10 @@ html.electron .settings-pane {
   color: var(--text);
   border-color: transparent;
   box-shadow: none;
+}
+
+.settings-modal .attach-preview-chip:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .settings-modal .settings-nav-row.is-active:not(:focus):not(:focus-visible):not(.is-selected) {
@@ -455,8 +467,12 @@ html.electron .settings-pane {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
   color: var(--text);
+}
+
+.settings-modal .settings-nav-row:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  z-index: 1;
 }
 
 .settings-modal-footer {
@@ -2636,11 +2652,19 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .theme-color-swatch {
   width: 18px;
   height: 18px;
+  padding: 0;
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.12);
   flex: none;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
   cursor: pointer;
+}
+
+button.theme-color-swatch:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .theme-color-hex {
@@ -3601,21 +3625,23 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 
 .settings-general .pref-add-row.general-add-row {
   height: 32px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .settings-general .pref-add-row.general-add-row:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+}
+
+.settings-pane .pref-add-row .pref-add-action,
+.settings-pane .label-add-row .pref-add-action {
+  border-left: 0;
 }
 
 .settings-general .theme-option.pref-choice.is-active {
@@ -4241,9 +4267,12 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  padding: 8px 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
 
 .sig-toggle-row {
@@ -13057,16 +13086,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .sig-template-select {
   height: 28px;
-  padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--text);
   font-size: 12px;
   outline: none;
@@ -13114,13 +13139,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   width: 100%;
   flex: 1;
   min-height: 80px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--text);
   font-family: var(--mono);
   font-size: 12px;
-  padding: 10px 12px;
+  padding: 10px 2px;
   resize: vertical;
 }
 
@@ -13148,15 +13175,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   height: 22px;
   padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border: 0;
   border-radius: 6px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--text);
   font: inherit;
   font-size: 11px;
@@ -13285,13 +13307,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .sig-fields input,
 .sig-fields select,
 .sig-fields textarea {
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 18%, var(--bg-elev));
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
+  box-shadow: none;
   color: var(--text);
   font: inherit;
   font-size: var(--type-body);
-  padding: 6px 8px;
+  padding: 6px 2px;
   outline: none;
 }
 
@@ -13313,9 +13337,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .sig-preview .sig-frame {
   width: 100%;
   height: 96px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: #fff;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
+  box-shadow: none;
+}
+
+.sig-preview .sig-frame:focus,
+.sig-preview .sig-frame:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .sig-preview .sig-frame:focus,
@@ -13616,20 +13648,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: 32px;
   margin-top: 0;
   color: var(--text-3);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   overflow: hidden;
 }
 
 .label-add-row:focus-within {
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
@@ -17029,6 +17058,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 4px;
   padding: 8px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.review-group:focus-visible,
+.settings-review [data-review-row]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
 }
 
 .review-confirm {

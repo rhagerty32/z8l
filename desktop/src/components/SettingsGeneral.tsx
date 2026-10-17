@@ -301,7 +301,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
                 <h4 className="general-settings-kicker">Done control</h4>
                 <p className="general-settings-note">How you mark a waiting thread as not needing a reply.</p>
               </div>
-              <div className="theme-picker pref-choice-grid">
+              <div className="theme-picker pref-choice-grid" role="radiogroup" aria-label="Done control">
                 {WAITING_DISMISS_CONTROLS.map((option) => (
                   <button
                     key={option.id}
@@ -311,6 +311,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
                         : "theme-option pref-choice"
                     }
                     type="button"
+                    role="radio"
+                    aria-checked={prefs.waitingDismissControl === option.id}
                     onClick={() => patchAppPrefs({ waitingDismissControl: option.id })}
                   >
                     {option.title}
@@ -409,7 +411,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           kicker="Inbox sort"
           note="z8l keeps people in Inbox, newsletters in Feed, and receipts or codes in Paper Trail. Gmail tabs (legacy) keeps Primary, Social, Promotions, Updates, and Forums."
         >
-          <div className="theme-picker pref-choice-grid">
+          <div className="theme-picker pref-choice-grid" role="radiogroup" aria-label="Inbox sort">
             {INBOX_SORT_MODES.map((option) => (
               <button
                 key={option.id}
@@ -417,6 +419,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
                   prefs.inboxSortMode === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"
                 }
                 type="button"
+                role="radio"
+                aria-checked={prefs.inboxSortMode === option.id}
                 onClick={() => applyInboxSort(option.id, state.nav)}
               >
                 {option.title}

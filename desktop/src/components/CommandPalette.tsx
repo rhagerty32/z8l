@@ -58,6 +58,7 @@ import { waitingDismissLabel } from "./WaitingDismissControl";
 import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { arriveAtNav } from "../mailboxLanding";
+import { requestSettingsNav } from "../settingsKeyboard";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
 import {
   actions,
@@ -1401,6 +1402,68 @@ function paletteCommands(
       group: "settings" as const,
       run: () => actions().openSettings(section.id),
     })),
+    {
+      id: "settings-next-section",
+      title: "Next settings section",
+      subtitle: "Move down the settings section list",
+      shortcut: "settingsNextSection" as const,
+      icon: <Icon name="chevronDown" size={14} />,
+      keepFocus: true,
+      group: "settings" as const,
+      run: () => {
+        const ids = settingsSections.map((section) => section.id);
+        const current = state.settingsOpen ? state.settingsSection : "general";
+        const index = Math.max(0, ids.indexOf(current));
+        const next = ids[(index + 1) % ids.length];
+        if (state.settingsOpen) actions().selectSettingsSection(next);
+        else actions().openSettings(next);
+        requestSettingsNav("nav");
+      },
+    },
+    {
+      id: "settings-previous-section",
+      title: "Previous settings section",
+      subtitle: "Move up the settings section list",
+      shortcut: "settingsPreviousSection" as const,
+      icon: <Icon name="chevronUp" size={14} />,
+      keepFocus: true,
+      group: "settings" as const,
+      run: () => {
+        const ids = settingsSections.map((section) => section.id);
+        const current = state.settingsOpen ? state.settingsSection : "general";
+        const index = Math.max(0, ids.indexOf(current));
+        const previous = ids[(index - 1 + ids.length) % ids.length];
+        if (state.settingsOpen) actions().selectSettingsSection(previous);
+        else actions().openSettings(previous);
+        requestSettingsNav("nav");
+      },
+    },
+    {
+      id: "settings-open-section",
+      title: "Open settings section",
+      subtitle: "Move into the first control of the open section",
+      shortcut: "settingsOpenSection" as const,
+      icon: <Icon name="chevronRight" size={14} />,
+      keepFocus: true,
+      group: "settings" as const,
+      run: () => {
+        if (!state.settingsOpen) actions().openSettings();
+        requestSettingsNav("enter");
+      },
+    },
+    {
+      id: "settings-back-to-sections",
+      title: "Settings section list",
+      subtitle: "Focus the settings section list",
+      shortcut: "settingsBackToSections" as const,
+      icon: <Icon name="chevronLeft" size={14} />,
+      keepFocus: true,
+      group: "settings" as const,
+      run: () => {
+        if (!state.settingsOpen) actions().openSettings();
+        requestSettingsNav("nav");
+      },
+    },
     {
       id: "focus-previous-surface",
       title: "Previous surface",

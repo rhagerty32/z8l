@@ -12,6 +12,7 @@ import {
   type GoTarget,
 } from "../goTo";
 import { arriveAtNav } from "../mailboxLanding";
+import { rememberSettingsReturn } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import { getBinding, shortcutKeyParts, type ShortcutBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
@@ -82,6 +83,7 @@ export function GoHint({
     const action = goAction(target, ctx);
     onCloseRef.current();
     if (action.kind === "settings") {
+      rememberSettingsReturn(restoreRef.current);
       actions().openSettings();
       return;
     }

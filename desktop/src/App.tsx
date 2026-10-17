@@ -52,6 +52,7 @@ import {
 import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
+import { rememberSettingsReturn } from "./settingsKeyboard";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
 import { ShellChrome } from "./components/ShellChrome";
@@ -304,6 +305,8 @@ export function App() {
 
       if (eventMatchesShortcut(e, "openSettings")) {
         e.preventDefault();
+        if (state.settingsOpen) return;
+        rememberSettingsReturn(document.activeElement);
         actions().openSettings();
         return;
       }
@@ -688,7 +691,10 @@ export function App() {
           initialQuery={paletteSeed.query}
           initialActive={paletteSeed.active}
           onClose={(options) => {
-            if (options?.restore === false) suppressPaletteRestore.current = true;
+            if (options?.restore === false) {
+              suppressPaletteRestore.current = true;
+              rememberSettingsReturn(paletteReturn.current);
+            }
             setPaletteOpen(false);
           }}
           onShowKeyboardHelp={showKeyboardHelp}
@@ -704,7 +710,10 @@ export function App() {
           initialId={keysPreviewFocusId(keysSeed)}
           seedFocus={keysSeed.mode === "focus"}
           onClose={(options) => {
-            if (options?.restore === false) suppressKeysRestore.current = true;
+            if (options?.restore === false) {
+              suppressKeysRestore.current = true;
+              rememberSettingsReturn(keysReturn.current);
+            }
             setKeysOpen(false);
           }}
         />

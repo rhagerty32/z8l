@@ -33,6 +33,7 @@ export function SettingsSidebar({
           const Icon = section.icon;
           const active = state.settingsSection === section.id;
           const selected = selectedKey === section.id;
+          const tabStop = selected || ((selectedKey == null || selectedKey === "close") && active);
           return (
             <button
               key={section.id}
@@ -40,6 +41,7 @@ export function SettingsSidebar({
                 .filter(Boolean)
                 .join(" ")}
               type="button"
+              tabIndex={tabStop ? 0 : -1}
               data-settings-nav=""
               data-settings-key={section.id}
               aria-current={active ? "page" : undefined}

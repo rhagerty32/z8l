@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type ShortcutSection = "navigation" | "thread" | "go" | "message" | "composer" | "view";
+export type ShortcutSection = "navigation" | "thread" | "go" | "message" | "composer" | "view" | "settings";
 
 export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
   { id: "navigation", title: "Navigation" },
@@ -9,6 +9,7 @@ export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
   { id: "message", title: "Message" },
   { id: "composer", title: "Composer" },
   { id: "view", title: "View" },
+  { id: "settings", title: "Settings" },
 ];
 
 export type ShortcutId =
@@ -77,6 +78,10 @@ export type ShortcutId =
   | "focusPreviousSurface"
   | "focusNextSurface"
   | "openSettings"
+  | "settingsNextSection"
+  | "settingsPreviousSection"
+  | "settingsOpenSection"
+  | "settingsBackToSections"
   | "keyboardHelp"
   | "refresh";
 
@@ -549,8 +554,36 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "openSettings",
     section: "view",
     label: "Settings",
-    description: "Open settings.",
+    description: "Open settings. ⎋ closes it and returns focus to where you were.",
     default: { key: ",", meta: true },
+  },
+  {
+    id: "settingsNextSection",
+    section: "settings",
+    label: "Next settings section",
+    description: "Move to the next section while the settings section list is focused. J does the same.",
+    default: { key: "arrowdown" },
+  },
+  {
+    id: "settingsPreviousSection",
+    section: "settings",
+    label: "Previous settings section",
+    description: "Move to the previous section while the settings section list is focused. K does the same.",
+    default: { key: "arrowup" },
+  },
+  {
+    id: "settingsOpenSection",
+    section: "settings",
+    label: "Open settings section",
+    description: "Open the focused settings section and move into its first control. ↵ does the same.",
+    default: { key: "arrowright" },
+  },
+  {
+    id: "settingsBackToSections",
+    section: "settings",
+    label: "Settings section list",
+    description: "Return to the settings section list. ⇧⇥ does the same from the first control.",
+    default: { key: "arrowleft" },
   },
   {
     id: "keyboardHelp",
@@ -870,7 +903,7 @@ const KEY_LABELS: Record<string, string> = {
   arrowright: "→",
   backspace: "⌫",
   delete: "Del",
-  tab: "Tab",
+  tab: "⇥",
   space: "Space",
   ",": ",",
   "[": "[",

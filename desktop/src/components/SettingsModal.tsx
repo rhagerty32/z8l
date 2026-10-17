@@ -1,8 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
-import { getShortcutFocusRequest, isRecordingShortcut, type ShortcutBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import {
+  clearSettingsNav,
+  clearSettingsReturn,
+  consumeSettingsNav,
+  peekSettingsNav,
+  resolveSettingsReturn,
+  subscribeSettingsNav,
+  type SettingsNavRequest,
+} from "../settingsKeyboard";
+import {
+  eventMatchesShortcut,
+  getShortcutFocusRequest,
+  isRecordingShortcut,
+  isTypingTarget,
+  type ShortcutBinding,
+} from "../shortcuts";
+import { actions, type AppState, type SettingsSection } from "../store";
 import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
@@ -12,6 +27,11 @@ import { SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
+const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const TAB_BINDING: ShortcutBinding = { key: "tab", shift: true };
+const J_BINDING: ShortcutBinding = { key: "j" };
+const K_BINDING: ShortcutBinding = { key: "k" };
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -19,13 +39,21 @@ const FOCUSABLE_SELECTOR = [
   "input:not([disabled]):not([type=hidden])",
   "select:not([disabled])",
   "textarea:not([disabled])",
+  "iframe",
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
+
+function focusSettingsTarget(el: HTMLElement | null | undefined) {
+  if (!el) return;
+  el.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+  el.scrollIntoView({ block: "nearest" });
+}
 
 function isVisibleFocusable(el: HTMLElement): boolean {
   if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
   if (el.getAttribute("aria-hidden") === "true") return false;
-  return el.offsetParent !== null;
+  if (el.getAttribute("tabindex") === "-1") return false;
+  return el.offsetParent !== null || el === document.activeElement;
 }
 
 function settingsFocusables(root: HTMLElement | null): HTMLElement[] {
@@ -35,7 +63,19 @@ function settingsFocusables(root: HTMLElement | null): HTMLElement[] {
 
 function settingsNavRows(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
-  return Array.from(root.querySelectorAll<HTMLElement>("[data-settings-nav]")).filter(isVisibleFocusable);
+  return Array.from(root.querySelectorAll<HTMLElement>("[data-settings-nav]")).filter(
+    (el) => el.getAttribute("aria-hidden") !== "true" && !("disabled" in el && (el as HTMLButtonElement).disabled),
+  );
+}
+
+function activeNavRow(root: HTMLElement | null): HTMLElement | null {
+  return root?.querySelector<HTMLElement>(".settings-nav-row.is-active") ?? settingsNavRows(root)[0] ?? null;
+}
+
+function firstPaneControl(root: HTMLElement | null): HTMLElement | null {
+  const pane = root?.querySelector<HTMLElement>(".settings-pane");
+  if (!pane) return null;
+  return settingsFocusables(pane)[0] ?? null;
 }
 
 function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null): boolean {
@@ -58,6 +98,18 @@ function shouldDeferSettingsTab(root: HTMLElement | null): boolean {
   if (document.querySelector(".label-color-picker")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
   return false;
+}
+
+function isFieldTarget(target: EventTarget | null): boolean {
+  return isTypingTarget(target);
+}
+
+function radioItems(group: HTMLElement): HTMLElement[] {
+  return Array.from(group.querySelectorAll<HTMLElement>("[role='radio']")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    if (el.getAttribute("aria-hidden") === "true") return false;
+    return true;
+  });
 }
 
 /** Opener that should receive the presence ring when Settings closes. */
@@ -84,16 +136,47 @@ export function SettingsModal({ state }: { state: AppState }) {
 
   const close = () => {
     const restore = settingsReturnTarget(restoreRef.current);
+    clearSettingsReturn();
+    clearSettingsNav();
     actions().closeSettings();
     restoreContextMenuFocus(restore);
   };
 
+  const focusNav = (row: HTMLElement | null | undefined) => {
+    if (!row) return;
+    focusSettingsTarget(row);
+    setSelectedKey(row.dataset.settingsKey ?? null);
+  };
+
+  const enterSection = (section: SettingsSection | null) => {
+    if (section) actions().selectSettingsSection(section);
+    window.requestAnimationFrame(() => {
+      const first = firstPaneControl(dialogRef.current);
+      if (!first) {
+        focusNav(activeNavRow(dialogRef.current));
+        return;
+      }
+      focusSettingsTarget(first);
+      setSelectedKey(null);
+    });
+  };
+
+  const openNav = (row: HTMLElement | null | undefined) => {
+    const section = row?.dataset.settingsKey as SettingsSection | undefined;
+    enterSection(section ?? null);
+  };
+
+  const runNavRequest = (kind: SettingsNavRequest) => {
+    const root = dialogRef.current;
+    if (kind === "enter") {
+      openNav(activeNavRow(root));
+      return;
+    }
+    focusNav(activeNavRow(root));
+  };
+
   useLayoutEffect(() => {
-    const active = document.activeElement;
-    if (!(active instanceof HTMLElement)) return;
-    if (active === document.body || active === document.documentElement) return;
-    if (dialogRef.current?.contains(active) || active.closest(".settings-overlay")) return;
-    restoreRef.current = active;
+    restoreRef.current = resolveSettingsReturn(document.activeElement);
   }, []);
 
   useLayoutEffect(() => {
@@ -106,20 +189,88 @@ export function SettingsModal({ state }: { state: AppState }) {
       ? root?.querySelector<HTMLElement>(`[data-settings-key="${CSS.escape(focusKey)}"]`)
       : null;
     const closeChip = root?.querySelector<HTMLElement>("[data-settings-key='close']");
-    const target = seeded ?? closeChip ?? root;
-    target?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    const activeNav = activeNavRow(root);
+    const target =
+      seeded ?? (previewSeed.mode === "off" ? activeNav : null) ?? closeChip ?? root;
+    focusSettingsTarget(target ?? null);
     setSelectedKey(target?.dataset.settingsKey ?? null);
     const id = window.requestAnimationFrame(() => {
-      if (target && document.activeElement !== target) {
-        target.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
-      }
+      if (target && document.activeElement !== target) focusSettingsTarget(target);
     });
     return () => window.cancelAnimationFrame(id);
   }, [previewSeed, labelSeed]);
 
+  const runNavRef = useRef(runNavRequest);
+  runNavRef.current = runNavRequest;
+
+  useLayoutEffect(() => {
+    let frame = 0;
+    const apply = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const kind = consumeSettingsNav();
+        if (kind) runNavRef.current(kind);
+      });
+    };
+    if (peekSettingsNav()) apply();
+    const unsubscribe = subscribeSettingsNav(apply);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      unsubscribe();
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
+      if (isRecordingShortcut()) return;
+
+      if (eventMatchesShortcut(event, "openSettings")) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
+
+      if (!isFieldTarget(event.target) && !event.repeat) {
+        if (eventMatchesShortcut(event, "settingsNextSection") && event.key !== "ArrowDown") {
+          event.preventDefault();
+          event.stopPropagation();
+          const navs = settingsNavRows(dialogRef.current);
+          const current = navs.findIndex((el) => el.classList.contains("is-active"));
+          const next = navs[stepPersonItem(navs.length, current, "ArrowDown")];
+          if (next?.dataset.settingsKey) {
+            actions().selectSettingsSection(next.dataset.settingsKey as SettingsSection);
+          }
+          window.requestAnimationFrame(() => focusNav(activeNavRow(dialogRef.current)));
+          return;
+        }
+        if (eventMatchesShortcut(event, "settingsPreviousSection") && event.key !== "ArrowUp") {
+          event.preventDefault();
+          event.stopPropagation();
+          const navs = settingsNavRows(dialogRef.current);
+          const current = navs.findIndex((el) => el.classList.contains("is-active"));
+          const next = navs[stepPersonItem(navs.length, current, "ArrowUp")];
+          if (next?.dataset.settingsKey) {
+            actions().selectSettingsSection(next.dataset.settingsKey as SettingsSection);
+          }
+          window.requestAnimationFrame(() => focusNav(activeNavRow(dialogRef.current)));
+          return;
+        }
+        if (eventMatchesShortcut(event, "settingsOpenSection") && event.key !== "ArrowRight") {
+          event.preventDefault();
+          event.stopPropagation();
+          openNav(activeNavRow(dialogRef.current));
+          return;
+        }
+        if (eventMatchesShortcut(event, "settingsBackToSections") && event.key !== "ArrowLeft") {
+          event.preventDefault();
+          event.stopPropagation();
+          focusNav(activeNavRow(dialogRef.current));
+          return;
+        }
+      }
+
       if (event.key === "Escape") {
         if (shouldIgnoreEscape(event.target, dialogRef.current)) return;
         event.preventDefault();
@@ -129,17 +280,28 @@ export function SettingsModal({ state }: { state: AppState }) {
       }
       if (event.key !== "Tab") return;
       if (shouldDeferSettingsTab(dialogRef.current)) return;
+      const root = dialogRef.current;
+      const pane = root?.querySelector<HTMLElement>(".settings-pane") ?? null;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (event.shiftKey && target && pane?.contains(target)) {
+        const paneStops = settingsFocusables(pane);
+        if (paneStops[0] === target) {
+          event.preventDefault();
+          event.stopPropagation();
+          focusNav(activeNavRow(root));
+          return;
+        }
+      }
       event.preventDefault();
       event.stopPropagation();
-      const focusables = settingsFocusables(dialogRef.current);
+      const focusables = settingsFocusables(root);
       if (!focusables.length) {
-        dialogRef.current?.focus({ preventScroll: true });
+        root?.focus({ preventScroll: true });
         return;
       }
-      const target = event.target instanceof HTMLElement ? event.target : null;
       const active = target ? focusables.indexOf(target) : -1;
       const next = focusables[stepPersonItem(focusables.length, active, "Tab", event.shiftKey)];
-      next?.focus({ preventScroll: true });
+      focusSettingsTarget(next);
       const key = next?.closest("[data-settings-key]");
       setSelectedKey(key instanceof HTMLElement ? (key.dataset.settingsKey ?? null) : null);
     };
@@ -149,36 +311,101 @@ export function SettingsModal({ state }: { state: AppState }) {
 
   const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
-    const navs = settingsNavRows(dialogRef.current);
+    if (!target || isFieldTarget(target)) return;
+
+    const group = target.closest<HTMLElement>("[role='radiogroup']");
+    if (group && dialogRef.current?.contains(group) && !target.closest("[data-settings-nav]")) {
+      const items = radioItems(group);
+      if (
+        items.length > 1 &&
+        (event.key === "ArrowRight" ||
+          event.key === "ArrowLeft" ||
+          event.key === "ArrowDown" ||
+          event.key === "ArrowUp" ||
+          event.key === "Home" ||
+          event.key === "End")
+      ) {
+        const current = items.findIndex((el) => el === target || el.contains(target));
+        const index =
+          current >= 0 ? current : Math.max(0, items.findIndex((el) => el.getAttribute("aria-checked") === "true"));
+        const atStart = index <= 0;
+        if ((event.key === "ArrowLeft" || event.key === "ArrowUp") && atStart && event.key === "ArrowLeft") {
+          event.preventDefault();
+          event.stopPropagation();
+          focusNav(activeNavRow(dialogRef.current));
+          return;
+        }
+        if ((event.key === "ArrowLeft" || event.key === "ArrowUp") && atStart) return;
+        const atEnd = index >= items.length - 1;
+        if ((event.key === "ArrowRight" || event.key === "ArrowDown") && atEnd) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const moveKey =
+          event.key === "ArrowUp" ? "ArrowLeft" : event.key === "ArrowDown" ? "ArrowRight" : event.key;
+        const next = items[stepPersonItem(items.length, index, moveKey)];
+        if (!next || next === items[index]) return;
+        focusSettingsTarget(next);
+        next.click();
+        return;
+      }
+    }
+
+    const pane = dialogRef.current?.querySelector(".settings-pane");
     if (
-      target?.dataset.settingsKey === "close" &&
-      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
-      navs.length
+      event.key === "ArrowLeft" &&
+      pane?.contains(target) &&
+      !target.closest("[data-settings-nav]") &&
+      !target.closest("[role='radiogroup']")
     ) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusNav(activeNavRow(dialogRef.current));
+      return;
+    }
+
+    const navs = settingsNavRows(dialogRef.current);
+    const letter = event.key.toLowerCase();
+    const down =
+      event.key === "ArrowDown" ||
+      (!event.shiftKey && letter === "j") ||
+      eventMatchesShortcut(event.nativeEvent, "settingsNextSection");
+    const up =
+      event.key === "ArrowUp" ||
+      (!event.shiftKey && letter === "k") ||
+      eventMatchesShortcut(event.nativeEvent, "settingsPreviousSection");
+
+    if (target.dataset.settingsKey === "close" && (down || up) && navs.length) {
       event.preventDefault();
       event.stopPropagation();
       const current = navs.findIndex((el) => el.classList.contains("is-active"));
-      const next = event.key === "ArrowUp" ? navs[navs.length - 1] : navs[Math.max(current, 0)];
-      next?.focus({ preventScroll: true });
-      setSelectedKey(next?.dataset.settingsKey ?? null);
+      const next = up && !down ? navs[navs.length - 1] : navs[Math.max(current, 0)];
+      focusNav(next);
       return;
     }
-    const activeNav = target ? navs.indexOf(target) : -1;
+
+    const activeNav = navs.indexOf(target);
     if (activeNav < 0) return;
+
     if (
-      event.key === "ArrowDown" ||
-      event.key === "ArrowUp" ||
-      event.key === "ArrowRight" ||
-      event.key === "ArrowLeft" ||
-      event.key === "Home" ||
-      event.key === "End"
+      (event.key === "Enter" || event.key === " " || event.key === "ArrowRight") &&
+      !event.shiftKey
     ) {
       event.preventDefault();
       event.stopPropagation();
-      const next = navs[stepPersonItem(navs.length, activeNav, event.key)] ?? null;
-      next?.focus({ preventScroll: true });
-      setSelectedKey(next?.dataset.settingsKey ?? null);
+      openNav(navs[activeNav]);
+      return;
+    }
+
+    if (down || up || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      const moveKey = down && event.key !== "Home" && event.key !== "End" ? "ArrowDown" : up ? "ArrowUp" : event.key;
+      const next = navs[stepPersonItem(navs.length, activeNav, moveKey)] ?? null;
+      const section = next?.dataset.settingsKey as SettingsSection | undefined;
+      if (section) actions().selectSettingsSection(section);
+      focusNav(next);
     }
   };
 
@@ -233,7 +460,18 @@ export function SettingsModal({ state }: { state: AppState }) {
           <span>
             <ShortcutKeys binding={UP_BINDING} />
             <ShortcutKeys binding={DOWN_BINDING} />
+            <ShortcutKeys binding={J_BINDING} />
+            <ShortcutKeys binding={K_BINDING} />
             sections
+          </span>
+          <span>
+            <ShortcutKeys binding={ENTER_BINDING} />
+            open
+          </span>
+          <span>
+            <ShortcutKeys binding={LEFT_BINDING} />
+            <ShortcutKeys binding={TAB_BINDING} />
+            list
           </span>
           <span>
             <ShortcutKeys binding={ESCAPE_BINDING} />

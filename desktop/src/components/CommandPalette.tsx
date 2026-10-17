@@ -23,7 +23,13 @@ import {
   selectAllVisibleRows,
   toggleFocusedRow,
 } from "../threadBulk";
-import { getThreadMultiSelect } from "../threadMultiSelect";
+import { useThreadMultiSelect } from "../threadMultiSelect";
+import {
+  paletteContextLabel,
+  readPaletteRecent,
+  rememberPaletteCommand,
+  scoreFields,
+} from "../commandPaletteMatch";
 import {
   focusLatestMessage,
   focusMessageByDelta,
@@ -63,7 +69,7 @@ import {
 } from "../store";
 import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
-type PaletteGroup = "suggested" | "thread" | "navigate" | "mailbox" | "labels" | "view" | "settings" | "mail";
+type PaletteGroup = "recent" | "context" | "navigate" | "compose" | "view" | "settings" | "thread" | "labels" | "mail";
 
 type PaletteCommand = {
   id: string;
@@ -74,7 +80,8 @@ type PaletteCommand = {
   sequenceKey?: string;
   keys?: ShortcutBinding;
   icon: ReactNode;
-  pinned?: boolean;
+  /** Shown when the query is empty. Search still finds commands that are not on the home list. */
+  home?: boolean;
   /** Leave focus where the command puts it, instead of returning to the opener. */
   keepFocus?: boolean;
   group: Exclude<PaletteGroup, "mail">;
@@ -89,54 +96,90 @@ type PaletteMail = {
   conversation: Conversation;
 };
 
-type PaletteRow = { kind: "command"; item: PaletteCommand } | { kind: "mail"; item: PaletteMail };
+type PaletteRow = { kind: "command"; item: PaletteCommand; titleIndexes: number[] } | { kind: "mail"; item: PaletteMail; titleIndexes: number[] };
 
 const MAIL_LIMIT = 20;
 
-const GROUP_ORDER: PaletteGroup[] = ["suggested", "thread", "navigate", "mailbox", "labels", "view", "settings", "mail"];
+const GROUP_ORDER: PaletteGroup[] = ["recent", "context", "navigate", "compose", "view", "settings", "thread", "labels", "mail"];
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
-  suggested: "Suggested",
-  thread: "Thread",
+  recent: "Recent",
+  context: "Thread",
   navigate: "Go to",
-  mailbox: "Mailboxes",
-  labels: "Labels",
+  compose: "Compose",
   view: "View",
-  settings: "Preferences",
+  settings: "Settings",
+  thread: "Thread",
+  labels: "Labels",
   mail: "Mail",
 };
 
+const COMMAND_ALIASES: Record<string, string[]> = {
+  compose: ["compose", "write", "new mail", "nm"],
+  "archive-thread": ["done", "archive", "unarchive", "not spam"],
+  "delete-thread": ["trash", "delete"],
+  "spam-thread": ["junk", "spam"],
+  "mark-read": ["read", "mark read"],
+  "mark-unread": ["unread", "mark unread"],
+  reply: ["respond"],
+  "reply-all": ["reply all", "replyall"],
+  forward: ["fwd", "forward"],
+  settings: ["preferences", "prefs"],
+  "keyboard-help": ["help", "shortcuts", "cheat sheet"],
+  refresh: ["sync", "reload"],
+  "go-menu": ["jump", "navigate"],
+  "nav-unread": ["unread"],
+  "nav-waiting": ["waiting"],
+  remind: ["snooze", "later", "remind"],
+  "open-label": ["tag", "label"],
+  "pin-thread": ["pin", "unpin"],
+  "mute-thread": ["mute", "silence"],
+  "dismiss-waiting": ["waiting", "done waiting"],
+  "clear-row-selection": ["deselect", "clear"],
+};
+
 const PIN_RANK: Record<string, number> = {
-  compose: 0,
-  "nav-unread": 1,
-  reply: 2,
+  reply: 0,
+  "reply-all": 1,
+  forward: 2,
   "archive-thread": 3,
-  "mark-thread": 4,
-  remind: 5,
-  "open-label": 6,
-  "nav-waiting": 6,
-  "dismiss-waiting": 7,
-  refresh: 8,
-  "conversation-actions": 9,
-  "nav-z8l-imbox": 0,
-  "nav-tab-primary": 0,
-  "nav-z8l-feed": 1,
-  "nav-tab-social": 1,
-  "nav-z8l-paperTrail": 2,
-  settings: 0,
-  "nav-archive": 0,
-  "nav-spam": 1,
-  "nav-drafts": 2,
-  "nav-trash": 3,
-  "nav-snoozed": 4,
-  "nav-scheduled": 5,
-  "toggle-inspector": 0,
-  "toggle-list": 1,
-  "toggle-sidebar": 2,
-  "focus-previous-surface": 3,
-  "focus-next-surface": 4,
-  "keyboard-help": 5,
+  "delete-thread": 4,
+  "spam-thread": 5,
+  "mark-read": 6,
+  "mark-unread": 7,
+  remind: 8,
+  "open-label": 9,
+  "pin-thread": 10,
+  "mute-thread": 11,
+  "dismiss-waiting": 12,
+  "clear-row-selection": 13,
+  compose: 0,
   "go-menu": 0,
+  "nav-unread": 1,
+  "nav-waiting": 2,
+  "nav-z8l-imbox": 3,
+  "nav-tab-primary": 3,
+  "nav-z8l-feed": 4,
+  "nav-tab-social": 4,
+  "nav-z8l-paperTrail": 5,
+  "nav-tab-promotions": 5,
+  "nav-tab-updates": 6,
+  "nav-tab-forums": 7,
+  "nav-drafts": 8,
+  "nav-sent": 9,
+  "nav-archive": 10,
+  "nav-spam": 11,
+  "nav-trash": 12,
+  "nav-snoozed": 13,
+  "nav-scheduled": 14,
+  "focus-previous-surface": 0,
+  "focus-next-surface": 1,
+  "toggle-inspector": 2,
+  "toggle-list": 3,
+  "toggle-sidebar": 4,
+  refresh: 5,
+  settings: 0,
+  "keyboard-help": 1,
 };
 
 const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
@@ -233,11 +276,14 @@ export function CommandPalette({
   const clearRef = useRef<HTMLButtonElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
   const seededQuery = useRef<string | null>(initialQuery);
+  const multi = useThreadMultiSelect();
   useShortcutBindings();
+  const multiKey = multi.ids.join("\0");
   const rows = useMemo(
-    () => buildRows(state, query, onShowKeyboardHelp, onOpenGo),
-    [state, query, onShowKeyboardHelp, onOpenGo],
+    () => buildRows(state, query, onShowKeyboardHelp, onOpenGo, multi.ids),
+    [state, query, onShowKeyboardHelp, onOpenGo, multiKey],
   );
+  const contextLabel = useMemo(() => paletteTarget(state, multi.ids)?.label ?? "", [state, multiKey]);
   const searching = Boolean(query.trim());
   const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
 
@@ -270,8 +316,10 @@ export function CommandPalette({
     const row = rows[index];
     if (!row) return;
     onClose(row.kind === "command" && row.item.keepFocus ? { restore: false } : undefined);
-    if (row.kind === "command") row.item.run();
-    else actions().openConversation(row.item.conversation.id);
+    if (row.kind === "command") {
+      rememberPaletteCommand(row.item.id);
+      row.item.run();
+    } else actions().openConversation(row.item.conversation.id);
   };
 
   const activeRow = rows[activeIndex];
@@ -401,11 +449,15 @@ export function CommandPalette({
                   const selected = index === activeIndex;
                   const group = groupOf(row);
                   const prev = index > 0 ? groupOf(rows[index - 1]) : null;
-                  const section = group !== prev ? GROUP_LABEL[group] : null;
+                  const section = group !== prev ? sectionLabel(group, contextLabel) : null;
                   const id = rowDomId(row);
                   return (
                     <div key={id} className="command-palette-item">
-                      {section ? <div className="command-palette-section">{section}</div> : null}
+                      {section ? (
+                        <div className={group === "context" ? "command-palette-section is-context" : "command-palette-section"}>
+                          {section}
+                        </div>
+                      ) : null}
                       <button
                         id={id}
                         ref={selected ? activeRef : undefined}
@@ -421,7 +473,7 @@ export function CommandPalette({
                           {row.kind === "command" ? row.item.icon : <Icon name="mailOpen" size={14} />}
                         </span>
                         <span className="command-palette-copy">
-                          <strong>{row.item.title}</strong>
+                          <strong>{highlightedText(row.item.title, row.titleIndexes)}</strong>
                           <em>{row.item.subtitle}</em>
                         </span>
                         {row.kind === "command" && commandHasKeys(row.item) ? (
@@ -465,7 +517,34 @@ export function CommandPalette({
 }
 
 function rowDomId(row: PaletteRow): string {
-  return row.kind === "command" ? `command-palette-cmd-${row.item.id}` : `command-palette-mail-${row.item.id}`;
+  const base = row.kind === "command" ? `command-palette-cmd-${row.item.id}` : `command-palette-mail-${row.item.id}`;
+  return row.kind === "command" && row.item.group === "recent" ? `${base}-recent` : base;
+}
+
+function sectionLabel(group: PaletteGroup, contextLabel: string): string {
+  if (group === "context" && contextLabel) return contextLabel;
+  return GROUP_LABEL[group];
+}
+
+function highlightedText(text: string, indexes: number[]): ReactNode {
+  if (indexes.length === 0) return text;
+  const marks = new Set(indexes);
+  const nodes: ReactNode[] = [];
+  let buffer = "";
+  let marking = false;
+  const flush = (key: string) => {
+    if (!buffer) return;
+    nodes.push(marking ? <span key={key} className="command-palette-hit">{buffer}</span> : buffer);
+    buffer = "";
+  };
+  for (let i = 0; i < text.length; i++) {
+    const next = marks.has(i);
+    if (next !== marking) flush(`h-${i}`);
+    marking = next;
+    buffer += text[i];
+  }
+  flush("end");
+  return nodes;
 }
 
 function commandKeys(item: PaletteCommand): ShortcutBinding | null {
@@ -524,8 +603,41 @@ function stepFind(state: AppState, delta: number) {
   stepWorkspaceFind(delta, hits.length);
 }
 
-function threadPaletteCommands(state: AppState, selected: Conversation | null): PaletteCommand[] {
+function paletteTarget(state: AppState, multiIds: string[]): {
+  ids: string[];
+  conversations: Conversation[];
+  anchor: Conversation | null;
+  label: string;
+} | null {
+  const byId = new Map(state.conversations.map((conversation) => [conversation.id, conversation]));
+  const selected = state.selectedID ? byId.get(state.selectedID) ?? null : null;
+  const multi = multiIds.map((id) => byId.get(id)).filter((conversation): conversation is Conversation => Boolean(conversation));
+  const self = new Set(state.account ? [state.account.email] : []);
+  if (multi.length > 1) {
+    const anchor = selected && multi.some((conversation) => conversation.id === selected.id) ? selected : multi[0] ?? null;
+    return {
+      ids: multi.map((conversation) => conversation.id),
+      conversations: multi,
+      anchor,
+      label: paletteContextLabel(multi.length, anchor ? conversationTitle(anchor, state.people, self) : ""),
+    };
+  }
+  const one = multi[0] ?? selected;
+  if (!one) return null;
+  return {
+    ids: [one.id],
+    conversations: [one],
+    anchor: one,
+    label: paletteContextLabel(1, conversationTitle(one, state.people, self)),
+  };
+}
+
+function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteCommand[] {
+  const target = paletteTarget(state, multiIds);
+  const selected = target?.anchor ?? null;
   const id = selected?.id ?? null;
+  const count = target?.ids.length ?? 0;
+  const single = count <= 1;
   const commands: PaletteCommand[] = [
     {
       id: "undo",
@@ -603,7 +715,6 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "toggleRowSelect",
       icon: <Check size={14} strokeWidth={1.75} />,
       keepFocus: true,
-      pinned: getThreadMultiSelect().ids.length > 0,
       group: "thread",
       run: () => toggleFocusedRow(id),
     },
@@ -614,7 +725,6 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "extendSelectionDown",
       icon: <Icon name="chevronDown" size={14} />,
       keepFocus: true,
-      pinned: getThreadMultiSelect().ids.length > 0,
       group: "thread",
       run: () => extendFocusedSelection(1, id),
     },
@@ -625,7 +735,6 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "extendSelectionUp",
       icon: <Icon name="chevronUp" size={14} />,
       keepFocus: true,
-      pinned: getThreadMultiSelect().ids.length > 0,
       group: "thread",
       run: () => extendFocusedSelection(-1, id),
     },
@@ -636,19 +745,18 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       shortcut: "selectAllVisible",
       icon: <Check size={14} strokeWidth={1.75} />,
       keepFocus: true,
-      pinned: getThreadMultiSelect().ids.length > 0,
       group: "thread",
       run: () => selectAllVisibleRows(id),
     },
     {
       id: "clear-row-selection",
       title: "Clear selection",
-      subtitle: "Drop the checked rows. The open thread stays put.",
+      subtitle: count > 1 ? "Drop the checked rows" : "Drop the checked rows. The open thread stays put.",
       shortcut: "clearRowSelection",
       icon: <Icon name="close" size={14} />,
       keepFocus: true,
-      pinned: getThreadMultiSelect().ids.length > 0,
-      group: "thread",
+      home: count > 1,
+      group: count > 1 ? "context" : "thread",
       run: () => clearRowSelection(id),
     },
   ];
@@ -667,9 +775,9 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: "Reply to the focused message",
       shortcut: "focusReply",
       icon: <Reply size={14} strokeWidth={1.75} />,
-      pinned: true,
+      home: single,
       keepFocus: true,
-      group: "suggested",
+      group: single ? "context" : "thread",
       run: () => focusReply(id, "reply"),
     },
     {
@@ -678,8 +786,9 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: "Reply all on the focused message",
       shortcut: "replyAll",
       icon: <ReplyAll size={14} strokeWidth={1.75} />,
+      home: single,
       keepFocus: true,
-      group: "thread",
+      group: single ? "context" : "thread",
       run: () => focusReply(id, "replyAll"),
     },
     {
@@ -688,8 +797,9 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: "Forward the focused message",
       shortcut: "forwardMessage",
       icon: <Forward size={14} strokeWidth={1.75} />,
+      home: single,
       keepFocus: true,
-      group: "thread",
+      group: single ? "context" : "thread",
       run: () => {
         window.setTimeout(() => forwardFocusedMessage(), 0);
       },
@@ -718,69 +828,73 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     commands.push({
       id: "archive-thread",
       title: "Not spam",
-      subtitle: "Mark the focused row, or this thread, as not spam",
+      subtitle: count > 1 ? "Mark the selection as not spam" : "Mark this thread as not spam",
       shortcut: "spam",
       icon: <Icon name="spam" size={14} />,
-      pinned: true,
-      group: "suggested",
+      home: true,
+      group: "context",
       run: () => bulkSpam(currentActionIds(id)),
     });
   } else if (mailbox === "archive") {
     commands.push({
       id: "archive-thread",
       title: "Unarchive",
-      subtitle: "Restore the focused row, or this thread, to the inbox",
+      subtitle: count > 1 ? "Restore the selection to the inbox" : "Restore this thread to the inbox",
       shortcut: "archive",
       icon: <Icon name="archive" size={14} />,
-      pinned: true,
-      group: "suggested",
+      home: true,
+      group: "context",
       run: () => bulkArchive(currentActionIds(id)),
     });
   } else if (mailbox !== "trash") {
     commands.push({
       id: "archive-thread",
       title: "Archive",
-      subtitle: "Archive the focused row, or this thread",
+      subtitle: count > 1 ? "Archive the selection" : "Archive this thread",
       shortcut: "archive",
       icon: <Icon name="archive" size={14} />,
-      pinned: true,
-      group: "suggested",
+      home: true,
+      group: "context",
       run: () => bulkArchive(currentActionIds(id)),
     });
   }
 
-  commands.push(
-    selected.unread
-      ? {
-          id: "mark-thread",
-          title: "Mark as read",
-          subtitle: "Clear the unread mark",
-          shortcut: "markRead",
-          icon: <Icon name="mailOpen" size={14} />,
-          pinned: true,
-          group: "suggested",
-          run: () => bulkMarkRead(currentActionIds(id)),
-        }
-      : {
-          id: "mark-thread",
-          title: "Mark as unread",
-          subtitle: "Keep this thread unread",
-          shortcut: "markUnread",
-          icon: <Icon name="unread" size={14} />,
-          pinned: true,
-          group: "suggested",
-          run: () => bulkMarkUnread(currentActionIds(id)),
-        },
-  );
+  const unreadCount = target?.conversations.filter((conversation) => conversation.unread).length ?? 0;
+  const readCount = (target?.conversations.length ?? 0) - unreadCount;
+  if (unreadCount > 0) {
+    commands.push({
+      id: "mark-read",
+      title: "Mark as read",
+      subtitle: count > 1 ? "Clear the unread mark on the selection" : "Clear the unread mark",
+      shortcut: "markRead",
+      icon: <Icon name="mailOpen" size={14} />,
+      home: true,
+      group: "context",
+      run: () => bulkMarkRead(currentActionIds(id)),
+    });
+  }
+  if (readCount > 0) {
+    commands.push({
+      id: "mark-unread",
+      title: "Mark as unread",
+      subtitle: count > 1 ? "Keep the selection unread" : "Keep this thread unread",
+      shortcut: "markUnread",
+      icon: <Icon name="unread" size={14} />,
+      home: true,
+      group: "context",
+      run: () => bulkMarkUnread(currentActionIds(id)),
+    });
+  }
 
   if (mailbox !== "trash" && mailbox !== "spam") {
     commands.push({
       id: "spam-thread",
       title: "Move to spam",
-      subtitle: "Send this thread to Spam",
+      subtitle: count > 1 ? "Send the selection to Spam" : "Send this thread to Spam",
       shortcut: "spam",
       icon: <Icon name="spam" size={14} />,
-      group: "thread",
+      home: true,
+      group: "context",
       run: () => bulkSpam(currentActionIds(id)),
     });
   }
@@ -792,7 +906,8 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: selected.pinnedAt ? "Remove this thread from the top" : "Keep this thread at the top",
       shortcut: "togglePin",
       icon: <Icon name="pin" size={14} />,
-      group: "thread",
+      home: true,
+      group: "context",
       run: () => alignPin(currentActionIds(id), id),
     },
     {
@@ -801,7 +916,8 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: muted ? "Allow banners for this thread again" : "Silence banners for this thread",
       shortcut: "toggleMute",
       icon: muted ? <Bell size={14} strokeWidth={1.75} /> : <BellOff size={14} strokeWidth={1.75} />,
-      group: "thread",
+      home: true,
+      group: "context",
       run: () => alignMute(currentActionIds(id), id),
     },
     {
@@ -810,7 +926,8 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: mailbox === "trash" ? "Remove this thread permanently" : "Move this thread to Trash",
       shortcut: "trash",
       icon: <Icon name="trash" size={14} />,
-      group: "thread",
+      home: true,
+      group: "context",
       run: () => bulkTrash(currentActionIds(id)),
     },
   );
@@ -822,9 +939,9 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
       subtitle: "Pick when this thread comes back",
       shortcut: "remindLater",
       icon: <Icon name="snooze" size={14} />,
-      pinned: true,
+      home: single,
       keepFocus: true,
-      group: "suggested",
+      group: single ? "context" : "thread",
       run: () => {
         window.setTimeout(() => requestOpenRemind(id), 0);
       },
@@ -858,9 +975,9 @@ function threadPaletteCommands(state: AppState, selected: Conversation | null): 
     subtitle: "Open labels for the focused row or this thread",
     shortcut: "openLabel",
     icon: <Icon name="tag" size={14} />,
-    pinned: true,
+    home: true,
     keepFocus: true,
-    group: "thread",
+    group: "context",
     run: () => {
       window.setTimeout(() => requestOpenLabel(id), 0);
     },
@@ -896,32 +1013,69 @@ function pinRank(id: string): number {
   return PIN_RANK[id] ?? 40;
 }
 
+function commandMatch(item: PaletteCommand, query: string) {
+  return scoreFields(
+    [
+      { text: item.title, weight: 1, highlight: true },
+      { text: item.subtitle, weight: 0.62 },
+      { text: (COMMAND_ALIASES[item.id] ?? []).join(" "), weight: 0.92 },
+      { text: commandSearchText(item), weight: 0.45 },
+    ],
+    query,
+  );
+}
+
 function buildRows(
   state: AppState,
   rawQuery: string,
   showKeyboardHelp: () => void,
   onOpenGo: () => void,
+  multiIds: string[],
 ): PaletteRow[] {
   const query = rawQuery.trim();
-  const commands = paletteCommands(state, showKeyboardHelp, onOpenGo)
-    .map((item) => ({
-      kind: "command" as const,
-      item,
-      score: Math.max(matchScore(item.title, query), matchScore(item.subtitle, query), matchScore(commandSearchText(item), query)),
-    }))
-    .filter((entry) => (query ? entry.score > 0 : entry.item.pinned));
+  const matched = paletteCommands(state, showKeyboardHelp, onOpenGo, multiIds)
+    .map((item) => {
+      const hit = commandMatch(item, query);
+      return hit ? { item, score: hit.score, titleIndexes: query ? hit.indexes : [] } : null;
+    })
+    .filter((entry): entry is { item: PaletteCommand; score: number; titleIndexes: number[] } => entry !== null);
+  const visible = matched.filter((entry) => (query ? entry.score > 0 : Boolean(entry.item.home)));
 
   const mail = query
     ? searchMail(state, query)
         .slice(0, MAIL_LIMIT)
-        .map((entry) => ({ kind: "mail" as const, item: entry.item, score: entry.score }))
+        .map((entry) => ({
+          kind: "mail" as const,
+          item: entry.item,
+          score: entry.score,
+          titleIndexes: entry.titleIndexes,
+        }))
     : [];
 
-  return [...commands, ...mail].sort((a, b) => {
-    const groupA = groupOf(a);
-    const groupB = groupOf(b);
-    const byGroup = groupRank(groupA) - groupRank(groupB);
-    if (byGroup) return byGroup;
+  const pool = [
+    ...visible.map((entry) => ({
+      kind: "command" as const,
+      item: entry.item,
+      score: entry.score,
+      titleIndexes: entry.titleIndexes,
+    })),
+    ...mail,
+  ];
+  const bestScore = new Map<PaletteGroup, number>();
+  if (query) {
+    for (const row of pool) {
+      const group = groupOf(row);
+      bestScore.set(group, Math.max(bestScore.get(group) ?? 0, row.score));
+    }
+  }
+  const sorted = pool.sort((a, b) => {
+    if (query) {
+      const byBest = (bestScore.get(groupOf(b)) ?? 0) - (bestScore.get(groupOf(a)) ?? 0);
+      if (byBest) return byBest;
+    } else {
+      const byGroup = groupRank(groupOf(a)) - groupRank(groupOf(b));
+      if (byGroup) return byGroup;
+    }
     if (b.score !== a.score) return b.score - a.score;
     if (a.kind === "command" && b.kind === "command") {
       const byPin = pinRank(a.item.id) - pinRank(b.item.id);
@@ -934,11 +1088,34 @@ function buildRows(
     }
     return a.item.title.localeCompare(b.item.title);
   });
+
+  const rows: PaletteRow[] = sorted.map((entry) =>
+    entry.kind === "command"
+      ? { kind: "command", item: entry.item, titleIndexes: entry.titleIndexes }
+      : { kind: "mail", item: entry.item, titleIndexes: entry.titleIndexes },
+  );
+  if (query) return rows;
+
+  const byId = new Map(matched.map((entry) => [entry.item.id, entry]));
+  const recent: PaletteRow[] = [];
+  for (const id of readPaletteRecent()) {
+    const entry = byId.get(id);
+    if (!entry) continue;
+    recent.push({ kind: "command", item: { ...entry.item, group: "recent" }, titleIndexes: [] });
+  }
+  return [...recent, ...rows];
 }
 
-function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo: () => void): PaletteCommand[] {
+function paletteCommands(
+  state: AppState,
+  showKeyboardHelp: () => void,
+  onOpenGo: () => void,
+  multiIds: string[],
+): PaletteCommand[] {
   const prefs = getAppPrefs();
-  const selected = state.conversations.find((c) => c.id === state.selectedID) ?? null;
+  const target = paletteTarget(state, multiIds);
+  const selected = target?.anchor ?? null;
+  const singleTarget = target?.ids.length === 1;
   const selectedWaiting = selected ? conversationWaitingStatus(selected, state) : null;
 
   const settingsSections: { id: SettingsSection; title: string }[] = [
@@ -954,16 +1131,16 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
   ];
 
   return [
-    ...threadPaletteCommands(state, selected),
+    ...threadPaletteCommands(state, multiIds),
     {
       id: "compose",
       title: "New message",
       subtitle: "Start a new email in To",
       shortcut: "newMessage",
       icon: <Icon name="compose" size={14} />,
-      pinned: true,
+      home: true,
       keepFocus: true,
-      group: "suggested",
+      group: "compose",
       run: () => actions().beginCompose(),
     },
     {
@@ -972,9 +1149,9 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Show unread mail",
       shortcut: "navUnread",
       icon: <Icon name="unread" size={14} />,
-      pinned: true,
+      home: true,
       keepFocus: true,
-      group: "suggested",
+      group: "navigate",
       run: () => arriveAtNav({ kind: "unread" }),
     },
     ...(prefs.waitingEnabled
@@ -985,9 +1162,9 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Threads waiting on a reply",
             shortcut: "navWaiting" as const,
             icon: <Icon name="sent" size={14} />,
-            pinned: true,
+            home: true,
             keepFocus: true,
-            group: "suggested" as const,
+            group: "navigate" as const,
             run: () => arriveAtNav({ kind: "waiting" }),
           },
         ]
@@ -1003,8 +1180,8 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
                 : "Drop this thread from Waiting until you send again",
             shortcut: "dismissWaiting" as const,
             icon: <Icon name="noReply" size={14} />,
-            pinned: true,
-            group: "suggested" as const,
+            home: singleTarget,
+            group: singleTarget ? ("context" as const) : ("thread" as const),
             run: () => {
               const ids = currentActionIds(state.selectedID);
               if (ids.length > 0) bulkWaiting(ids, state.nav.kind === "waiting");
@@ -1020,8 +1197,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Pin, mute, label, remind, archive, and more",
             shortcut: "openConversationMenu" as const,
             icon: <Icon name="more" size={14} />,
-            pinned: true,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               const id = state.selectedID;
               window.setTimeout(() => requestOpenConversationActions(id), 0);
@@ -1033,8 +1209,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Focus the next message in this thread",
             shortcut: "nextMessage" as const,
             icon: <Icon name="chevronDown" size={14} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => focusMessageByDelta(1), 0);
             },
@@ -1045,8 +1220,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Focus the previous message in this thread",
             shortcut: "previousMessage" as const,
             icon: <Icon name="chevronUp" size={14} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => focusMessageByDelta(-1), 0);
             },
@@ -1057,8 +1231,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Reply, forward, copy, or view raw for this message",
             shortcut: "openMessageMenu" as const,
             icon: <Icon name="more" size={14} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => requestOpenMessageMenu(), 0);
             },
@@ -1069,8 +1242,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Focus the newest message in this thread",
             shortcut: "latestMessage" as const,
             icon: <Icon name="chevronDown" size={14} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => focusLatestMessage(), 0);
             },
@@ -1081,8 +1253,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Toggle the quote or collapsed group on the focused message",
             shortcut: "toggleMessage" as const,
             icon: <Icon name="chevronRight" size={14} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => toggleFocusedMessage(), 0);
             },
@@ -1093,8 +1264,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Expand every quote and collapsed group, or collapse them",
             shortcut: "toggleAllMessages" as const,
             icon: <Icon name="chevronDown" size={14} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => toggleAllMessages(), 0);
             },
@@ -1105,8 +1275,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Open the first attachment on the focused message",
             shortcut: "openAttachment" as const,
             icon: <Paperclip size={14} strokeWidth={1.75} />,
-            pinned: false,
-            group: "suggested" as const,
+            group: "thread" as const,
             run: () => {
               window.setTimeout(() => openFocusedAttachment(), 0);
             },
@@ -1119,8 +1288,8 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Resync this account",
       shortcut: "refresh",
       icon: <RefreshCw size={14} strokeWidth={1.75} />,
-      pinned: true,
-      group: "suggested",
+      home: true,
+      group: "view",
       run: () => void actions().resync(),
     },
     {
@@ -1129,7 +1298,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Then I for Inbox, S for Sent, or comma for Settings",
       shortcut: "openGo",
       icon: <Icon name="chevronRight" size={14} />,
-      pinned: true,
+      home: true,
       keepFocus: true,
       group: "navigate",
       run: () => onOpenGo(),
@@ -1141,7 +1310,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
           subtitle: bucket.detail,
           shortcut: Z8L_SHORTCUT[bucket.id],
           icon: <Icon name={bucket.id} size={14} />,
-          pinned: bucket.id === "imbox",
+          home: true,
           keepFocus: true,
           group: "navigate" as const,
           run: () => arriveAtNav({ kind: "z8l", bucket: bucket.id }),
@@ -1152,7 +1321,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
           subtitle: tab.label,
           shortcut: TAB_SHORTCUT[tab.id],
           icon: <Icon name={tab.id} size={14} />,
-          pinned: tab.id === "primary",
+          home: true,
           keepFocus: true,
           group: "navigate" as const,
           run: () => arriveAtNav({ kind: "tab", tab: tab.id }),
@@ -1165,9 +1334,9 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
             subtitle: "Mail you sent",
             shortcut: "goSent" as const,
             icon: <Icon name="sent" size={14} />,
-            pinned: false,
+            home: true,
             keepFocus: true,
-            group: "mailbox" as const,
+            group: "navigate" as const,
             run: () => arriveAtNav({ kind: "mailbox", mailbox: "sent" }),
           },
         ]
@@ -1178,9 +1347,9 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: folder.label,
       shortcut: FOLDER_SHORTCUT[folder.id],
       icon: <Icon name={folder.id} size={14} />,
-      pinned: folder.id === "archive" || folder.id === "spam",
+      home: true,
       keepFocus: true,
-      group: "mailbox" as const,
+      group: "navigate" as const,
       run: () => arriveAtNav({ kind: "mailbox", mailbox: folder.id }),
     })),
     {
@@ -1189,9 +1358,9 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Threads coming back later",
       shortcut: "goSnoozed" as const,
       icon: <Icon name="snooze" size={14} />,
-      pinned: false,
+      home: true,
       keepFocus: true,
-      group: "mailbox",
+      group: "navigate",
       run: () => arriveAtNav({ kind: "snoozed" }),
     },
     {
@@ -1200,9 +1369,9 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Messages waiting to send",
       shortcut: "goScheduled" as const,
       icon: <Icon name="schedule" size={14} />,
-      pinned: false,
+      home: true,
       keepFocus: true,
-      group: "mailbox",
+      group: "navigate",
       run: () => arriveAtNav({ kind: "scheduled" }),
     },
     ...state.gmailLabels.map((label) => ({
@@ -1210,7 +1379,6 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       title: label.name,
       subtitle: "Go to label",
       icon: <Icon name="tag" size={14} />,
-      pinned: false,
       group: "labels" as const,
       run: () => actions().selectNav({ kind: "label", id: label.id }),
     })),
@@ -1220,7 +1388,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Open settings",
       shortcut: "openSettings",
       icon: <Settings size={14} strokeWidth={1.75} />,
-      pinned: true,
+      home: true,
       keepFocus: true,
       group: "settings",
       run: () => actions().openSettings(),
@@ -1230,7 +1398,6 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       title: section.title,
       subtitle: "Preferences",
       icon: <Settings size={14} strokeWidth={1.75} />,
-      pinned: false,
       group: "settings" as const,
       run: () => actions().openSettings(section.id),
     })),
@@ -1240,7 +1407,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Focus mailbox, list, thread, or inspector",
       shortcut: "focusPreviousSurface",
       icon: <Icon name="chevronLeft" size={14} />,
-      pinned: true,
+      home: true,
       keepFocus: true,
       group: "view",
       run: () => {
@@ -1253,7 +1420,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Focus mailbox, list, thread, or inspector",
       shortcut: "focusNextSurface",
       icon: <Icon name="chevronRight" size={14} />,
-      pinned: true,
+      home: true,
       keepFocus: true,
       group: "view",
       run: () => {
@@ -1266,7 +1433,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "People and files for the open thread",
       shortcut: "toggleInspector",
       icon: <Icon name="inspector" size={14} />,
-      pinned: false,
+      home: true,
       group: "view",
       run: () => toggleInspector(),
     },
@@ -1276,7 +1443,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Toggle the thread list",
       shortcut: "toggleConversationList",
       icon: <Icon name="unread" size={14} />,
-      pinned: false,
+      home: true,
       group: "view",
       run: () => toggleConversationList(),
     },
@@ -1286,7 +1453,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Toggle the mailbox sidebar",
       shortcut: "toggleSidebar",
       icon: <Icon name="sidebar" size={14} />,
-      pinned: false,
+      home: true,
       group: "view",
       run: () => toggleSidebar(),
     },
@@ -1296,8 +1463,8 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
       subtitle: "Cheat sheet",
       shortcut: "keyboardHelp",
       icon: <Keyboard size={14} strokeWidth={1.75} />,
-      pinned: true,
-      group: "view",
+      home: true,
+      group: "settings",
       run: () => showKeyboardHelp(),
     },
   ];
@@ -1306,7 +1473,7 @@ function paletteCommands(state: AppState, showKeyboardHelp: () => void, onOpenGo
 function searchMail(
   state: AppState,
   query: string,
-): { score: number; item: PaletteMail }[] {
+): { score: number; titleIndexes: number[]; item: PaletteMail }[] {
   const self = new Set(state.account ? [state.account.email] : []);
   const mode = getAppPrefs().inboxSortMode;
   return state.conversations
@@ -1318,8 +1485,17 @@ function searchMail(
         .map((email) => state.people[email]?.name ?? email)
         .join(", ");
       const hay = `${title} ${preview} ${names} ${conversation.subject}`;
+      const hit = scoreFields(
+        [
+          { text: title, weight: 1, highlight: true },
+          { text: hay, weight: 0.75 },
+        ],
+        query,
+      );
+      if (!hit) return null;
       return {
-        score: matchScore(hay, query),
+        score: hit.score,
+        titleIndexes: hit.indexes,
         item: {
           id: conversation.id,
           title,
@@ -1329,7 +1505,7 @@ function searchMail(
         } satisfies PaletteMail,
       };
     })
-    .filter((entry) => entry.score > 0)
+    .filter((entry): entry is { score: number; titleIndexes: number[]; item: PaletteMail } => entry !== null)
     .sort(
       (a, b) =>
         b.score - a.score ||
@@ -1350,14 +1526,3 @@ function mailboxLabel(
   return conversation.mailbox[0].toUpperCase() + conversation.mailbox.slice(1);
 }
 
-function matchScore(haystack: string, query: string): number {
-  const n = query.trim().toLowerCase();
-  if (!n) return 1;
-  const h = haystack.toLowerCase();
-  if (h === n) return 6;
-  if (h.startsWith(n)) return 5;
-  if (h.includes(n)) return 4;
-  const parts = n.split(/\s+/).filter(Boolean);
-  if (parts.length > 1 && parts.every((part) => h.includes(part))) return 3;
-  return 0;
-}

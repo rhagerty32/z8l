@@ -246,6 +246,21 @@ export function renamePreview(): RenamePreview {
 }
 
 /** How a context-menu preview seed should open the menu. */
+/** `?sidebar=focus` rings the current mailbox row. */
+export function sidebarPreview(): "off" | "focus" {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  const raw = (new URLSearchParams(window.location.search).get("sidebar") ?? "").trim().toLowerCase();
+  if (raw === "focus" || raw === "1" || raw === "open") return "focus";
+  return "off";
+}
+
+/** `?accounts=open` opens the account switcher on load. */
+export function accountsPreview(): boolean {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return false;
+  const raw = (new URLSearchParams(window.location.search).get("accounts") ?? "").trim().toLowerCase();
+  return raw === "1" || raw === "open" || raw === "home" || raw === "focus";
+}
+
 export function contextMenuSeed(preview: ContextPreview): {
   submenu: string | null;
   item: string | null;

@@ -1537,6 +1537,7 @@ function Bubble({
 
     if (
       event.key === "ContextMenu" ||
+      eventMatchesShortcut(event, "openContextMenu") ||
       (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey)
     ) {
       event.preventDefault();

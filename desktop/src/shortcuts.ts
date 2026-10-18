@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
 
-export type ShortcutSection = "navigation" | "thread" | "go" | "message" | "composer" | "view" | "settings";
+export type ShortcutSection = "navigation" | "sidebar" | "thread" | "go" | "message" | "composer" | "view" | "settings";
 
 export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
   { id: "navigation", title: "Navigation" },
+  { id: "sidebar", title: "Sidebar" },
   { id: "thread", title: "Thread actions" },
   { id: "go", title: "Go to" },
   { id: "message", title: "Message" },
@@ -45,6 +46,8 @@ export type ShortcutId =
   | "toggleMute"
   | "openConversationMenu"
   | "openMessageMenu"
+  | "openContextMenu"
+  | "openSidebarMenu"
   | "selectThread"
   | "toggleRowSelect"
   | "extendSelectionDown"
@@ -75,6 +78,13 @@ export type ShortcutId =
   | "navTrash"
   | "goSnoozed"
   | "goScheduled"
+  | "focusSidebar"
+  | "sidebarNext"
+  | "sidebarPrevious"
+  | "sidebarOpen"
+  | "sidebarCollapse"
+  | "sidebarExpand"
+  | "openAccountSwitcher"
   | "toggleSidebar"
   | "toggleConversationList"
   | "toggleInspector"
@@ -330,6 +340,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "enter" },
   },
   {
+    id: "openContextMenu",
+    section: "thread",
+    label: "Open context menu",
+    description: "Open the menu for the focused thread, message, or sidebar row. The menu key does the same.",
+    default: { key: "f10", shift: true },
+  },
+  {
     id: "selectThread",
     section: "thread",
     label: "Select thread",
@@ -538,6 +555,62 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Scheduled",
     description: "Show Scheduled. G then C.",
     default: { key: "" },
+  },
+  {
+    id: "focusSidebar",
+    section: "sidebar",
+    label: "Focus sidebar",
+    description: "Move focus into the mailbox sidebar. Press again to focus the thread list. ⎋ returns to where you came from.",
+    default: { key: "\\", meta: true },
+  },
+  {
+    id: "sidebarNext",
+    section: "sidebar",
+    label: "Next mailbox",
+    description: "Move to the next mailbox, label, or account while the sidebar is focused. J does the same.",
+    default: { key: "arrowdown" },
+  },
+  {
+    id: "sidebarPrevious",
+    section: "sidebar",
+    label: "Previous mailbox",
+    description: "Move to the previous mailbox, label, or account while the sidebar is focused. K does the same.",
+    default: { key: "arrowup" },
+  },
+  {
+    id: "sidebarOpen",
+    section: "sidebar",
+    label: "Open mailbox",
+    description: "Open the focused mailbox. On a section header, expand or collapse it. On the account row, open the account switcher.",
+    default: { key: "enter" },
+  },
+  {
+    id: "sidebarCollapse",
+    section: "sidebar",
+    label: "Collapse section",
+    description: "Collapse the section that contains the focused mailbox.",
+    default: { key: "arrowleft" },
+  },
+  {
+    id: "sidebarExpand",
+    section: "sidebar",
+    label: "Expand section",
+    description: "Expand the focused section and move to its first mailbox.",
+    default: { key: "arrowright" },
+  },
+  {
+    id: "openAccountSwitcher",
+    section: "sidebar",
+    label: "Account switcher",
+    description: "Open the account switcher. ↑↓ pick an account, ↵ switches, ⎋ closes.",
+    default: { key: "9", meta: true },
+  },
+  {
+    id: "openSidebarMenu",
+    section: "sidebar",
+    label: "Sidebar menu",
+    description: "Open the menu for the focused sidebar row. ⇧F10 and the menu key do the same.",
+    default: { key: "." },
   },
   {
     id: "toggleSidebar",
@@ -763,7 +836,7 @@ export function assignBinding(id: ShortcutId, binding: ShortcutBinding): Shortcu
   const next = { ...bindings };
   if (binding.key) {
     for (const def of SHORTCUTS) {
-      if (def.id === id) continue;
+      if (def.id === id || isContextualPeer(id, def.id)) continue;
       if (bindingsEqual(next[def.id], binding)) {
         next[def.id] = { key: "" };
         displaced = def;
@@ -797,7 +870,23 @@ const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[
   selectAllVisible: ["selectThread"],
   cancel: ["clearRowSelection"],
   clearRowSelection: ["cancel"],
+  openConversationMenu: ["openSidebarMenu"],
+  openSidebarMenu: ["openConversationMenu"],
+  openMessageMenu: ["sidebarOpen"],
+  sidebarOpen: ["openMessageMenu"],
+  settingsNextSection: ["sidebarNext"],
+  sidebarNext: ["settingsNextSection"],
+  settingsPreviousSection: ["sidebarPrevious"],
+  sidebarPrevious: ["settingsPreviousSection"],
+  settingsOpenSection: ["sidebarExpand"],
+  sidebarExpand: ["settingsOpenSection"],
+  settingsBackToSections: ["sidebarCollapse"],
+  sidebarCollapse: ["settingsBackToSections"],
 };
+
+function isContextualPeer(id: ShortcutId, other: ShortcutId) {
+  return (CONTEXTUAL_SHORTCUT_PEERS[id] ?? []).includes(other);
+}
 
 export function findShortcutConflict(
   id: ShortcutId,
@@ -806,7 +895,7 @@ export function findShortcutConflict(
   if (!binding.key) return null;
   const peers = CONTEXTUAL_SHORTCUT_PEERS[id] ?? [];
   for (const def of SHORTCUTS) {
-    if (def.id === id || peers.includes(def.id)) continue;
+    if (def.id === id || peers.includes(def.id) || isContextualPeer(id, def.id)) continue;
     if (bindingsEqual(bindings[def.id], binding)) return def;
   }
   return null;
@@ -929,6 +1018,7 @@ const KEY_LABELS: Record<string, string> = {
   delete: "Del",
   tab: "⇥",
   space: "Space",
+  f10: "F10",
   ",": ",",
   "[": "[",
   "]": "]",

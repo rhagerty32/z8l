@@ -40,7 +40,7 @@ import {
   toggleAllMessages,
   toggleFocusedMessage,
 } from "../messageFocus";
-import { focusAdjacentSurface } from "../surfaceFocus";
+import { focusAdjacentSurface, focusMailSurface, surfaceOf } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { selectNodeContents } from "../threadCopy";
@@ -1609,6 +1609,130 @@ function paletteCommands(
       home: true,
       group: "view",
       run: () => toggleSidebar(),
+    },
+    {
+      id: "focus-sidebar",
+      title: "Focus sidebar",
+      subtitle: "Move into the mailbox sidebar. Press again for the thread list",
+      shortcut: "focusSidebar",
+      icon: <Icon name="sidebar" size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => {
+          if (surfaceOf(document.activeElement) === "sidebar") focusMailSurface("list");
+          else focusMailSurface("sidebar");
+        }, 0);
+      },
+    },
+    {
+      id: "sidebar-next",
+      title: "Next mailbox",
+      subtitle: "Move down the sidebar",
+      shortcut: "sidebarNext",
+      icon: <Icon name="chevronDown" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-sidebar-command", { detail: "ArrowDown" })), 0);
+      },
+    },
+    {
+      id: "sidebar-previous",
+      title: "Previous mailbox",
+      subtitle: "Move up the sidebar",
+      shortcut: "sidebarPrevious",
+      icon: <Icon name="chevronUp" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-sidebar-command", { detail: "ArrowUp" })), 0);
+      },
+    },
+    {
+      id: "sidebar-open",
+      title: "Open mailbox",
+      subtitle: "Open the focused sidebar row",
+      shortcut: "sidebarOpen",
+      icon: <Icon name="chevronRight" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-sidebar-command", { detail: "Enter" })), 0);
+      },
+    },
+    {
+      id: "sidebar-collapse",
+      title: "Collapse section",
+      subtitle: "Collapse the focused sidebar section",
+      shortcut: "sidebarCollapse",
+      icon: <Icon name="chevronLeft" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-sidebar-command", { detail: "ArrowLeft" })), 0);
+      },
+    },
+    {
+      id: "sidebar-expand",
+      title: "Expand section",
+      subtitle: "Expand the focused sidebar section",
+      shortcut: "sidebarExpand",
+      icon: <Icon name="chevronRight" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-sidebar-command", { detail: "ArrowRight" })), 0);
+      },
+    },
+    {
+      id: "account-switcher",
+      title: "Account switcher",
+      subtitle: "Pick an account",
+      shortcut: "openAccountSwitcher",
+      icon: <Users size={14} strokeWidth={1.75} />,
+      home: true,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-open-account-switcher")), 0);
+      },
+    },
+    {
+      id: "sidebar-menu",
+      title: "Sidebar menu",
+      subtitle: "Actions for the focused mailbox",
+      shortcut: "openSidebarMenu",
+      icon: <Icon name="more" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => {
+          focusMailSurface("sidebar");
+          window.dispatchEvent(new CustomEvent("z8l-open-sidebar-menu"));
+        }, 0);
+      },
+    },
+    {
+      id: "context-menu",
+      title: "Open context menu",
+      subtitle: "Menu for the focused thread, message, or mailbox",
+      shortcut: "openContextMenu",
+      icon: <Icon name="more" size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "thread",
+      run: () => {
+        window.setTimeout(() => {
+          const active = document.activeElement;
+          if (active instanceof Element && active.closest(".sidebar-nav-shell")) {
+            window.dispatchEvent(new CustomEvent("z8l-open-sidebar-menu"));
+            return;
+          }
+          if (!requestOpenMessageMenu()) requestOpenConversationActions(state.selectedID);
+        }, 0);
+      },
     },
     {
       id: "keyboard-help",

@@ -80,7 +80,7 @@ function isConversationMenuKey(event: ReactKeyboardEvent): boolean {
   if (event.repeat || event.nativeEvent.isComposing || event.key === "Process") return false;
   if (event.key === "ContextMenu") return true;
   if (event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) return true;
-  return eventMatchesShortcut(event, "openConversationMenu");
+  return eventMatchesShortcut(event, "openConversationMenu") || eventMatchesShortcut(event, "openContextMenu");
 }
 
 function shownControl(el: HTMLElement | null): HTMLElement | undefined {

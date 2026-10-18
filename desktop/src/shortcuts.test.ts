@@ -351,16 +351,28 @@ test("surface focus is bare [ and ] and does not collide", () => {
   assert.equal(formatShortcut(next.default), "]");
   assert.deepEqual(shortcutKeyParts(prev.default), ["["]);
   assert.deepEqual(shortcutKeyParts(next.default), ["]"]);
-  const contextualPeer: Record<string, string> = {
-    selectThread: "selectAllVisible",
-    selectAllVisible: "selectThread",
-    cancel: "clearRowSelection",
-    clearRowSelection: "cancel",
+  const contextualPeer: Record<string, string[]> = {
+    selectThread: ["selectAllVisible"],
+    selectAllVisible: ["selectThread"],
+    cancel: ["clearRowSelection"],
+    clearRowSelection: ["cancel"],
+    openConversationMenu: ["openSidebarMenu"],
+    openSidebarMenu: ["openConversationMenu"],
+    openMessageMenu: ["sidebarOpen"],
+    sidebarOpen: ["openMessageMenu"],
+    settingsNextSection: ["sidebarNext"],
+    sidebarNext: ["settingsNextSection"],
+    settingsPreviousSection: ["sidebarPrevious"],
+    sidebarPrevious: ["settingsPreviousSection"],
+    settingsOpenSection: ["sidebarExpand"],
+    sidebarExpand: ["settingsOpenSection"],
+    settingsBackToSections: ["sidebarCollapse"],
+    sidebarCollapse: ["settingsBackToSections"],
   };
   const collisions = SHORTCUTS.filter((item) => {
     if (!item.default.key) return false;
     return SHORTCUTS.some((other) => {
-      if (other.id === item.id || !other.default.key || contextualPeer[item.id] === other.id) return false;
+      if (other.id === item.id || !other.default.key || contextualPeer[item.id]?.includes(other.id)) return false;
       return (
         other.default.key === item.default.key &&
         Boolean(other.default.meta) === Boolean(item.default.meta) &&
@@ -447,7 +459,7 @@ function press(partial: Partial<KeyboardEvent>): KeyboardEvent {
 test("shortcut reference lists the live mailbox chords in Navigation, Thread actions, and Go to", () => {
   assert.deepEqual(
     SHORTCUT_SECTIONS.map((section) => section.title),
-    ["Navigation", "Thread actions", "Go to", "Message", "Composer", "View", "Settings"],
+    ["Navigation", "Sidebar", "Thread actions", "Go to", "Message", "Composer", "View", "Settings"],
   );
 
   const expectKey = (id: string, section: string, binding: { key: string; shift?: boolean; meta?: boolean }) => {
@@ -576,4 +588,41 @@ test("composer Cc, Bcc, and discard chords do not collide", () => {
   assert.equal(close?.label, "Close composer");
   assert.match(close?.description ?? "", /keep the draft/);
   assert.equal(formatShortcut(close!.default), "⎋");
+});
+
+test("sidebar, account switcher, and context menu chords do not collide", () => {
+  const expectKey = (
+    id: string,
+    section: string,
+    binding: { key: string; meta?: boolean; shift?: boolean },
+  ) => {
+    const item = SHORTCUTS.find((shortcut) => shortcut.id === id);
+    assert.ok(item, id);
+    assert.equal(item.section, section, id);
+    assert.equal(item.default.key, binding.key, id);
+    assert.equal(Boolean(item.default.meta), Boolean(binding.meta), id);
+    assert.equal(Boolean(item.default.shift), Boolean(binding.shift), id);
+    assert.equal(/Ctrl|Cmd|Windows/i.test(item.label + item.description + formatShortcut(item.default)), false, id);
+    assert.equal(findShortcutConflict(id, getBinding(id)), null, id);
+  };
+
+  expectKey("focusSidebar", "sidebar", { key: "\\", meta: true });
+  expectKey("sidebarNext", "sidebar", { key: "arrowdown" });
+  expectKey("sidebarPrevious", "sidebar", { key: "arrowup" });
+  expectKey("sidebarOpen", "sidebar", { key: "enter" });
+  expectKey("sidebarCollapse", "sidebar", { key: "arrowleft" });
+  expectKey("sidebarExpand", "sidebar", { key: "arrowright" });
+  expectKey("openAccountSwitcher", "sidebar", { key: "9", meta: true });
+  expectKey("openSidebarMenu", "sidebar", { key: "." });
+  expectKey("openContextMenu", "thread", { key: "f10", shift: true });
+
+  assert.equal(formatShortcut(getBinding("focusSidebar")), "⌘\\");
+  assert.equal(formatShortcut(getBinding("openAccountSwitcher")), "⌘9");
+  assert.equal(formatShortcut(getBinding("openContextMenu")), "⇧F10");
+  assert.deepEqual(shortcutKeyParts(getBinding("openContextMenu")), ["⇧", "F10"]);
+  assert.deepEqual(shortcutKeyParts(getBinding("focusSidebar")), ["⌘", "\\"]);
+  assert.equal(eventMatchesBinding(press({ key: "\\", metaKey: true }), getBinding("focusSidebar")), true);
+  assert.equal(eventMatchesBinding(press({ key: "9", metaKey: true }), getBinding("openAccountSwitcher")), true);
+  assert.equal(eventMatchesBinding(press({ key: "F10", shiftKey: true }), getBinding("openContextMenu")), true);
+  assert.equal(eventMatchesBinding(press({ key: "f10", shiftKey: true }), getBinding("openContextMenu")), true);
 });

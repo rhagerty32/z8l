@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { accountChoices, type AccountChoice } from "../accountSwitcher";
 import { accountPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
-import { stepPersonItem } from "../personPopoverNav";
-import { formatShortcutLabel, getBinding, isTypingTarget } from "../shortcuts";
+import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
+import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
+import { accountsPreview, sidebarPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
+import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { ShortcutKeys } from "./ShortcutHint";
@@ -24,27 +27,37 @@ import {
   useSidebar,
 } from "./ui/sidebar";
 
-function visibleItems(root: HTMLElement | null, selector: string): HTMLElement[] {
+function readStops(root: HTMLElement | null): SidebarStop[] {
   if (!root) return [];
-  return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((el) => el.offsetParent !== null);
+  return [...root.querySelectorAll<HTMLElement>("[data-sidebar-stop]")].flatMap((el) => {
+    if (el.offsetParent === null) return [];
+    const id = el.dataset.sidebarStop;
+    if (!id) return [];
+    const kind = el.dataset.sidebarKind;
+    return [
+      {
+        id,
+        kind: kind === "header" || kind === "account" ? kind : "item",
+        groupId: el.dataset.sidebarGroup || null,
+        label: el.dataset.sidebarLabel || "",
+      } satisfies SidebarStop,
+    ];
+  });
 }
 
-function navRows(root: HTMLElement | null): HTMLElement[] {
-  return visibleItems(root, "[data-sidebar-nav-item]");
+function focusStop(root: HTMLElement, el: HTMLElement | null) {
+  root.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
+  if (!el) return;
+  el.classList.add("is-kb-focus");
+  el.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+  const rect = el.getBoundingClientRect();
+  if (rect.right > 0) el.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function groupStops(root: HTMLElement | null): HTMLElement[] {
-  if (!root) return [];
-  const stops: HTMLElement[] = [];
-  for (const group of root.querySelectorAll<HTMLElement>("[data-sidebar-nav-group]")) {
-    const first = Array.from(group.querySelectorAll<HTMLElement>("[data-sidebar-nav-item]")).find(
-      (el) => el.offsetParent !== null,
-    );
-    if (first) stops.push(first);
-  }
-  const account = root.querySelector<HTMLElement>("[data-sidebar-account]");
-  if (account && account.offsetParent !== null) stops.push(account);
-  return stops;
+function isSidebarMenuKey(event: ReactKeyboardEvent) {
+  if (event.repeat || event.nativeEvent.isComposing || event.key === "Process") return false;
+  if (event.key === "ContextMenu") return true;
+  return eventMatchesShortcut(event, "openContextMenu") || eventMatchesShortcut(event, "openSidebarMenu");
 }
 
 function restoreMailFocus(restore: HTMLElement | null) {
@@ -74,8 +87,16 @@ export function Sidebar({ state }: { state: AppState }) {
     state.syncLabel ||
     account?.email ||
     (state.uiPreview ? "UI preview" : state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
-  const accountsBinding = getBinding("openSettings");
-  const accountsShortcut = formatShortcutLabel(accountsBinding);
+  const accountsBinding = getBinding("openAccountSwitcher");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [switcher, setSwitcher] = useState<{ x: number; y: number; returnTo: HTMLElement } | null>(null);
+  const [sideMenu, setSideMenu] = useState<{
+    x: number;
+    y: number;
+    returnTo: HTMLElement;
+    kind: "header" | "item" | "account";
+    groupId: string | null;
+  } | null>(null);
   const [peeking, setPeeking] = useState(false);
   const [hoverHost, setHoverHost] = useState<Element | null>(null);
   const peekingRef = useRef(false);
@@ -83,6 +104,8 @@ export function Sidebar({ state }: { state: AppState }) {
   const peekLockedRef = useRef(false);
   const restoreRef = useRef<HTMLElement | null>(null);
   const navRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<string | null>(null);
+  const typeBuffer = useRef("");
   const peekLeave = useRef(0);
   const peekExit = useRef(0);
   const sidebarWidth = prefs.sidebarWidth;
@@ -169,8 +192,10 @@ export function Sidebar({ state }: { state: AppState }) {
           peekOpen = true;
         }
       });
+      if (document.querySelector("[data-z8l-menu]")) return;
       const inSidebar = Boolean(navRef.current?.contains(event.target as Node));
       if (!inSidebar && !peekOpen) return;
+      navRef.current?.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
       event.preventDefault();
       event.stopPropagation();
       focusedRef.current = false;
@@ -221,61 +246,191 @@ export function Sidebar({ state }: { state: AppState }) {
     return () => document.removeEventListener("pointermove", onMove);
   }, [open, sidebarWidth]);
 
-  const activate = (item: HTMLElement | null) => {
-    if (!item) return;
-    item.focus({ preventScroll: true });
+  const openSwitcher = (from?: HTMLElement | null) => {
+    const btn = from ?? navRef.current?.querySelector<HTMLElement>("[data-sidebar-account]");
+    const root = navRef.current;
+    if (!(btn instanceof HTMLElement) || !root) return;
+    if (!open) startPeek();
+    focusStop(root, btn);
+    const place = () => {
+      const rect = btn.getBoundingClientRect();
+      setSideMenu(null);
+      setSwitcher({ x: Math.max(12, rect.left + 4), y: Math.round(rect.bottom + 6), returnTo: btn });
+    };
+    if (btn.getBoundingClientRect().right <= 8) window.setTimeout(place, 180);
+    else place();
+  };
+
+  const openSideMenu = (el: HTMLElement, x?: number, y?: number) => {
+    const rect = el.getBoundingClientRect();
+    const kind = el.dataset.sidebarKind;
+    setSwitcher(null);
+    setSideMenu({
+      x: x ?? Math.round(rect.right - 8),
+      y: y ?? Math.round(rect.top + 6),
+      returnTo: el,
+      kind: kind === "header" || kind === "account" ? kind : "item",
+      groupId: el.dataset.sidebarGroup || null,
+    });
+  };
+
+  const toggleGroup = (group: string) => {
+    setCollapsed((prev) => {
+      const nextCollapsed = !prev[group];
+      pendingFocus.current = nextCollapsed ? `header:${group}` : `first:${group}`;
+      return { ...prev, [group]: nextCollapsed };
+    });
+  };
+
+  const applyCommand = (command: SidebarCommand, current: HTMLElement | null) => {
+    const root = navRef.current;
+    if (!root) return;
+    if (command.type === "move") {
+      focusStop(root, root.querySelector<HTMLElement>(`[data-sidebar-stop="${CSS.escape(command.id)}"]`));
+      return;
+    }
+    if (command.type === "open") {
+      if (!current) return;
+      if (current.dataset.sidebarKind === "header" && current.dataset.sidebarGroup) {
+        toggleGroup(current.dataset.sidebarGroup);
+        return;
+      }
+      if (current.dataset.sidebarKind === "account") {
+        openSwitcher(current);
+        return;
+      }
+      current.click();
+      return;
+    }
+    if (command.type === "collapse" && current?.dataset.sidebarGroup) {
+      const group = current.dataset.sidebarGroup;
+      if (collapsed[group]) {
+        focusStop(root, root.querySelector<HTMLElement>(`[data-sidebar-stop="header:${group}"]`));
+        return;
+      }
+      pendingFocus.current = `header:${group}`;
+      setCollapsed((prev) => ({ ...prev, [group]: true }));
+      return;
+    }
+    if (command.type === "expand" && current?.dataset.sidebarGroup) {
+      const group = current.dataset.sidebarGroup;
+      if (!collapsed[group]) {
+        if (current.dataset.sidebarKind === "header") {
+          focusStop(root, root.querySelector<HTMLElement>(`[data-sidebar-kind="item"][data-sidebar-group="${group}"]`));
+        }
+        return;
+      }
+      pendingFocus.current = `first:${group}`;
+      setCollapsed((prev) => ({ ...prev, [group]: false }));
+      return;
+    }
+    if (command.type === "back") {
+      focusedRef.current = false;
+      root.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
+      restoreMailFocus(restoreRef.current);
+    }
   };
 
   const onNavKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     const root = navRef.current;
     if (!root?.contains(event.target as Node)) return;
+    if (document.querySelector("[data-z8l-menu]")) return;
     if (!interactive && event.key !== "Escape") return;
-
-    const rows = navRows(root);
-    const stops = groupStops(root);
     const target = event.target instanceof HTMLElement ? event.target : null;
-    const currentRow = target?.closest<HTMLElement>("[data-sidebar-nav-item]") ?? null;
-    const currentAccount = target?.closest<HTMLElement>("[data-sidebar-account]") ?? null;
-    const current = currentRow ?? currentAccount;
-
-    if (event.key === "Tab" && stops.length) {
+    const current = target?.closest<HTMLElement>("[data-sidebar-stop]") ?? null;
+    if (isSidebarMenuKey(event)) {
+      if (!current) return;
       event.preventDefault();
       event.stopPropagation();
-      let idx = current ? stops.indexOf(current) : -1;
-      if (idx < 0 && currentRow) {
-        const group = currentRow.closest("[data-sidebar-nav-group]");
-        const groupFirst = group ? stops.find((stop) => group.contains(stop)) : null;
-        idx = groupFirst ? stops.indexOf(groupFirst) : -1;
-      }
-      activate(stops[stepPersonItem(stops.length, idx, "Tab", event.shiftKey)] ?? null);
+      openSideMenu(current);
       return;
     }
-
-    if (
-      event.key === "ArrowDown" ||
-      event.key === "ArrowUp" ||
-      event.key === "Home" ||
-      event.key === "End"
-    ) {
-      if (!rows.length) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (currentAccount && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-        activate(event.key === "ArrowUp" ? rows[rows.length - 1] ?? null : rows[0] ?? null);
-        return;
-      }
-      const active = currentRow ? rows.indexOf(currentRow) : -1;
-      activate(rows[stepPersonItem(rows.length, active, event.key)] ?? null);
-      return;
-    }
-
-    if ((event.key === "Enter" || event.key === " ") && current && (rows.includes(current) || current === currentAccount)) {
-      event.preventDefault();
-      event.stopPropagation();
-      current.click();
-    }
+    const result = sidebarKeyAction(
+      readStops(root),
+      current?.dataset.sidebarStop ?? null,
+      {
+        key: event.key,
+        shift: event.shiftKey,
+        meta: event.metaKey,
+        alt: event.altKey,
+        ctrl: event.ctrlKey,
+      },
+      typeBuffer.current,
+    );
+    if (!result.handled) return;
+    typeBuffer.current = result.buffer;
+    event.preventDefault();
+    event.stopPropagation();
+    if (result.command.type === "noop") return;
+    applyCommand(result.command, current);
   };
+
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    const root = navRef.current;
+    if (!pending || !root) return;
+    pendingFocus.current = null;
+    if (pending.startsWith("first:")) {
+      const group = pending.slice("first:".length);
+      focusStop(root, root.querySelector<HTMLElement>(`[data-sidebar-kind="item"][data-sidebar-group="${group}"]`));
+      return;
+    }
+    focusStop(root, root.querySelector<HTMLElement>(`[data-sidebar-stop="${pending}"]`));
+  }, [collapsed]);
+
+  useLayoutEffect(() => {
+    if (sidebarPreview() !== "focus") return;
+    const root = navRef.current;
+    if (!root) return;
+    const active =
+      root.querySelector<HTMLElement>('[data-sidebar-kind="item"][data-active], [data-sidebar-kind="item"][data-active="true"]') ??
+      root.querySelector<HTMLElement>('[data-sidebar-kind="item"]');
+    focusStop(root, active);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!accountsPreview()) return;
+    openSwitcher();
+    // Seed once for the preview screenshot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onOpenAccounts = () => openSwitcher();
+    const onOpenMenu = () => {
+      const root = navRef.current;
+      const current =
+        root?.querySelector<HTMLElement>("[data-sidebar-stop].is-kb-focus") ??
+        (document.activeElement instanceof HTMLElement
+          ? document.activeElement.closest<HTMLElement>("[data-sidebar-stop]")
+          : null);
+      if (current) openSideMenu(current);
+    };
+    const onCommand = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      const root = navRef.current;
+      if (!root || !key) return;
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      let current = active?.closest<HTMLElement>("[data-sidebar-stop]") ?? null;
+      if (!current || !root.contains(current)) {
+        current =
+          root.querySelector<HTMLElement>('[data-sidebar-kind="item"][data-active], [data-sidebar-kind="item"][data-active="true"]') ??
+          root.querySelector<HTMLElement>('[data-sidebar-kind="item"]');
+        focusStop(root, current);
+      }
+      const result = sidebarKeyAction(readStops(root), current?.dataset.sidebarStop ?? null, { key });
+      if (result.command.type !== "noop") applyCommand(result.command, current);
+    };
+    window.addEventListener("z8l-open-account-switcher", onOpenAccounts);
+    window.addEventListener("z8l-open-sidebar-menu", onOpenMenu);
+    window.addEventListener("z8l-sidebar-command", onCommand as EventListener);
+    return () => {
+      window.removeEventListener("z8l-open-account-switcher", onOpenAccounts);
+      window.removeEventListener("z8l-open-sidebar-menu", onOpenMenu);
+      window.removeEventListener("z8l-sidebar-command", onCommand as EventListener);
+    };
+  });
 
   const onNavFocus = (event: React.FocusEvent<HTMLDivElement>) => {
     const root = navRef.current;
@@ -285,6 +440,13 @@ export function Sidebar({ state }: { state: AppState }) {
       restoreRef.current = prev;
     }
     focusedRef.current = true;
+    const stop = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-sidebar-stop]") : null;
+    if (stop && root) {
+      root.querySelectorAll(".is-kb-focus").forEach((node) => {
+        if (node !== stop) node.classList.remove("is-kb-focus");
+      });
+      stop.classList.add("is-kb-focus");
+    }
     if (!open) startPeek();
   };
 
@@ -293,6 +455,32 @@ export function Sidebar({ state }: { state: AppState }) {
     if (next instanceof HTMLElement && navRef.current?.contains(next)) return;
     focusedRef.current = false;
     if (!open) endPeek();
+  };
+
+  const choices = accountChoices({
+    uiPreview: state.uiPreview,
+    dataMode: state.dataMode,
+    accountName: headerName,
+    accountEmail: account?.email || headerEmail,
+    google: state.google ? { displayName: state.google.displayName, email: state.google.email } : null,
+  });
+
+  const chooseAccount = (choice: AccountChoice) => {
+    const returnTo = switcher?.returnTo ?? null;
+    setSwitcher(null);
+    if (choice.action === "stay") {
+      if (returnTo) focusStop(navRef.current ?? returnTo, returnTo);
+      return;
+    }
+    if (choice.action === "sample") {
+      void actions().setDataMode("dummy");
+      return;
+    }
+    if (choice.action === "google") {
+      void actions().setDataMode("real");
+      return;
+    }
+    actions().openSettings("accounts");
   };
 
   return (
@@ -304,17 +492,26 @@ export function Sidebar({ state }: { state: AppState }) {
         onKeyDown={onNavKeyDown}
         onFocus={onNavFocus}
         onBlur={onNavBlur}
+        onContextMenu={(event) => {
+          const stop = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sidebar-stop]") : null;
+          if (!stop || !navRef.current?.contains(stop)) return;
+          event.preventDefault();
+          openSideMenu(stop, event.clientX, event.clientY);
+        }}
       >
         <SidebarContent>
           <SidebarGroup className="sidebar-nav-group">
             <SidebarGroupContent className="sidebar-nav-groups">
               <section className="sidebar-nav-well" data-sidebar-nav-group="views">
-                <div className="sidebar-nav-kicker">Go to</div>
+                <GroupHeading id="views" label="Go to" collapsed={Boolean(collapsed.views)} interactive={interactive} onToggle={() => toggleGroup("views")} />
+                {collapsed.views ? null : (
                 <SidebarMenu>
                   {z8lMode
                     ? Z8L_BUCKETS.map((bucket) => (
                         <NavRow
                           key={bucket.id}
+                          stopId={`view:${bucket.id}`}
+                          group="views"
                           active={resolved.kind === "z8l" && resolved.bucket === bucket.id}
                           icon={bucket.id}
                           label={bucket.label}
@@ -327,6 +524,8 @@ export function Sidebar({ state }: { state: AppState }) {
                     : TABS.map((tab) => (
                         <NavRow
                           key={tab.id}
+                          stopId={`view:${tab.id}`}
+                          group="views"
                           active={resolved.kind === "tab" && resolved.tab === tab.id}
                           icon={tab.id}
                           label={tab.label}
@@ -336,13 +535,17 @@ export function Sidebar({ state }: { state: AppState }) {
                         />
                       ))}
                 </SidebarMenu>
+                )}
               </section>
               <section className="sidebar-nav-well" data-sidebar-nav-group="mailboxes">
-                <div className="sidebar-nav-kicker">Mailboxes</div>
+                <GroupHeading id="mailboxes" label="Mailboxes" collapsed={Boolean(collapsed.mailboxes)} interactive={interactive} onToggle={() => toggleGroup("mailboxes")} />
+                {collapsed.mailboxes ? null : (
                 <SidebarMenu>
                   {folders.map((folder) => (
                     <NavRow
                       key={folder.id}
+                      stopId={`box:${folder.id}`}
+                      group="mailboxes"
                       active={state.nav.kind === "mailbox" && state.nav.mailbox === folder.id}
                       icon={folder.id}
                       label={folder.label}
@@ -352,6 +555,8 @@ export function Sidebar({ state }: { state: AppState }) {
                     />
                   ))}
                   <NavRow
+                    stopId="box:snoozed"
+                    group="mailboxes"
                     active={state.nav.kind === "snoozed"}
                     icon="snooze"
                     label="Snoozed"
@@ -360,6 +565,8 @@ export function Sidebar({ state }: { state: AppState }) {
                     onClick={() => actions().selectNav({ kind: "snoozed" })}
                   />
                   <NavRow
+                    stopId="box:scheduled"
+                    group="mailboxes"
                     active={state.nav.kind === "scheduled"}
                     icon="schedule"
                     label="Scheduled"
@@ -368,14 +575,18 @@ export function Sidebar({ state }: { state: AppState }) {
                     onClick={() => actions().selectNav({ kind: "scheduled" })}
                   />
                 </SidebarMenu>
+                )}
               </section>
               {state.gmailLabels.length > 0 ? (
                 <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
-                  <div className="sidebar-nav-kicker">Labels</div>
+                  <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
+                  {collapsed.labels ? null : (
                   <SidebarMenu>
                     {state.gmailLabels.map((label) => (
                       <NavRow
                         key={label.id}
+                        stopId={`label:${label.id}`}
+                        group="labels"
                         active={state.nav.kind === "label" && state.nav.id === label.id}
                         icon="tag"
                         label={label.name}
@@ -386,6 +597,7 @@ export function Sidebar({ state }: { state: AppState }) {
                       />
                     ))}
                   </SidebarMenu>
+                  )}
                 </section>
               ) : null}
             </SidebarGroupContent>
@@ -393,12 +605,17 @@ export function Sidebar({ state }: { state: AppState }) {
         </SidebarContent>
         <SidebarFooter className="sidebar-dock-wrap p-0">
           <button
-            className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
+            className={switcher || state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
             type="button"
-            onClick={() => actions().openSettings("accounts")}
+            onClick={() => openSwitcher()}
             aria-label="Accounts"
-            title={accountsShortcut ? `${headerName} · Accounts (${accountsShortcut})` : `${headerName} · Accounts`}
+            aria-haspopup="menu"
+            aria-expanded={Boolean(switcher)}
+            title={`${headerName} · Accounts`}
             data-sidebar-account=""
+            data-sidebar-stop="account"
+            data-sidebar-kind="account"
+            data-sidebar-label={headerName}
             tabIndex={interactive ? 0 : -1}
           >
             {account ? (
@@ -433,11 +650,105 @@ export function Sidebar({ state }: { state: AppState }) {
           />,
           hoverHost,
         )}
+    {switcher ? (
+      <ContextMenu x={switcher.x} y={switcher.y} returnTo={switcher.returnTo} onClose={() => setSwitcher(null)}>
+        {choices.map((choice) => (
+          <Fragment key={choice.id}>
+            {choice.id === "manage" ? <MenuDivider /> : null}
+            <MenuItem
+              checked={choice.checked}
+              hint={choice.id === "manage" ? undefined : choice.detail}
+              shortcut={choice.id === "manage" ? getBinding("openSettings") : undefined}
+              onClick={() => chooseAccount(choice)}
+            >
+              {choice.label}
+            </MenuItem>
+          </Fragment>
+        ))}
+      </ContextMenu>
+    ) : null}
+    {sideMenu ? (
+      <ContextMenu x={sideMenu.x} y={sideMenu.y} returnTo={sideMenu.returnTo} onClose={() => setSideMenu(null)}>
+        {sideMenu.kind === "account" ? (
+          <MenuItem
+            shortcut={getBinding("openAccountSwitcher")}
+            onClick={() => {
+              const target = sideMenu.returnTo;
+              setSideMenu(null);
+              openSwitcher(target);
+            }}
+          >
+            Switch account
+          </MenuItem>
+        ) : (
+          <>
+            {sideMenu.kind === "item" ? (
+              <MenuItem
+                shortcut={getBinding("sidebarOpen")}
+                onClick={() => {
+                  sideMenu.returnTo.click();
+                  setSideMenu(null);
+                }}
+              >
+                Open
+              </MenuItem>
+            ) : null}
+            {sideMenu.groupId ? (
+              <MenuItem
+                shortcut={getBinding(collapsed[sideMenu.groupId] ? "sidebarExpand" : "sidebarCollapse")}
+                onClick={() => {
+                  const group = sideMenu.groupId;
+                  setSideMenu(null);
+                  if (group) toggleGroup(group);
+                }}
+              >
+                {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
+              </MenuItem>
+            ) : null}
+          </>
+        )}
+      </ContextMenu>
+    ) : null}
     </>
   );
 }
 
+function GroupHeading({
+  id,
+  label,
+  collapsed,
+  interactive,
+  onToggle,
+}: {
+  id: string;
+  label: string;
+  collapsed: boolean;
+  interactive: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="sidebar-group-toggle"
+      data-sidebar-stop={`header:${id}`}
+      data-sidebar-kind="header"
+      data-sidebar-group={id}
+      data-sidebar-label={label}
+      aria-expanded={!collapsed}
+      tabIndex={interactive ? 0 : -1}
+      onClick={onToggle}
+    >
+      <span className="sidebar-group-chevron" aria-hidden>
+        <Icon name={collapsed ? "chevronRight" : "chevronDown"} size={10} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
 function NavRow({
+  stopId,
+  group,
   active,
   icon,
   label,
@@ -447,6 +758,8 @@ function NavRow({
   onClick,
   mark,
 }: {
+  stopId: string;
+  group: string;
   active: boolean;
   icon: Parameters<typeof Icon>[0]["name"];
   label: string;
@@ -464,6 +777,10 @@ function NavRow({
         onClick={onClick}
         type="button"
         data-sidebar-nav-item=""
+        data-sidebar-stop={stopId}
+        data-sidebar-kind="item"
+        data-sidebar-group={group}
+        data-sidebar-label={label}
         tabIndex={interactive ? 0 : -1}
       >
         {mark ?? <Icon name={icon} />}

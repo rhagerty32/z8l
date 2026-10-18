@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import type { ShortcutBinding } from "../shortcuts";
 import { EmptyState } from "./EmptyState";
+import { menuTypeaheadIndex } from "../menuTypeahead";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const RETURN_CLASS = "context-menu-return";
@@ -72,6 +73,12 @@ type MenuLayer = {
 };
 
 const layers: MenuLayer[] = [];
+let typeBuffer = "";
+let typeAt = 0;
+
+function menuLabel(el: HTMLElement): string {
+  return el.querySelector(".menu-label")?.textContent?.trim() ?? "";
+}
 
 function samePos(a: { left: number; top: number }, b: { left: number; top: number }) {
   return a.left === b.left && a.top === b.top;
@@ -195,8 +202,33 @@ function onMenuKey(event: KeyboardEvent) {
   if (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End") {
     event.preventDefault();
     event.stopPropagation();
+    typeBuffer = "";
     if (!items.length) return;
     activate(layer, items[stepIndex(items.length, index, key)]);
+    return;
+  }
+
+  if (
+    key.length === 1 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    /[a-z0-9]/i.test(key)
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    const now = Date.now();
+    if (now - typeAt > 700) typeBuffer = "";
+    typeAt = now;
+    typeBuffer += key.toLowerCase();
+    const labels = items.map(menuLabel);
+    let hit = menuTypeaheadIndex(labels, index, typeBuffer);
+    if (hit < 0 && typeBuffer.length > 1) {
+      typeBuffer = key.toLowerCase();
+      hit = menuTypeaheadIndex(labels, index, typeBuffer);
+    }
+    if (hit >= 0) activate(layer, items[hit]);
     return;
   }
 
@@ -418,9 +450,7 @@ function MenuSurface({
         onPointerLeave={onPointerLeave}
         onContextMenu={(event) => event.preventDefault()}
       >
-        <div className="menu-well">
-          <div className="menu-list">{children}</div>
-        </div>
+        {children}
         {hints ? <MenuHints /> : null}
       </div>
     </MenuActiveContext.Provider>

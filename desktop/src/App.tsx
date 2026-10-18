@@ -50,7 +50,7 @@ import {
   toggleAllMessages,
   toggleFocusedMessage,
 } from "./messageFocus";
-import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus } from "./surfaceFocus";
+import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { rememberSettingsReturn } from "./settingsKeyboard";
@@ -394,6 +394,20 @@ export function App() {
 
       if (state.settingsOpen) return;
 
+      if (eventMatchesShortcut(e, "focusSidebar")) {
+        if (e.repeat || document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        if (surfaceOf(document.activeElement) === "sidebar") focusMailSurface("list");
+        else focusMailSurface("sidebar");
+        return;
+      }
+      if (eventMatchesShortcut(e, "openAccountSwitcher")) {
+        if (e.repeat || document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("z8l-open-account-switcher"));
+        return;
+      }
+
       if (
         eventMatchesShortcut(e, "openGo") &&
         !e.repeat &&
@@ -604,8 +618,13 @@ export function App() {
         if (ids.length === 0) return;
         e.preventDefault();
         bulkMarkRead(ids);
-      } else if (eventMatchesShortcut(e, "openConversationMenu")) {
+      } else if (
+        eventMatchesShortcut(e, "openConversationMenu") ||
+        eventMatchesShortcut(e, "openContextMenu") ||
+        e.key === "ContextMenu"
+      ) {
         if (e.repeat) return;
+        if (surfaceOf(document.activeElement) === "sidebar") return;
         if (requestOpenConversationActions(state.selectedID)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "dismissWaiting")) {
         const ids = knownConversationIds(currentActionIds(state.selectedID), state.conversations);

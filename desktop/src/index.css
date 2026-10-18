@@ -1180,16 +1180,10 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 }
 
 .sidebar-account-keys {
-  display: none;
+  display: inline-flex;
   align-items: center;
   flex: none;
   opacity: 0.7;
-}
-
-@container (min-width: 280px) {
-  .sidebar-account-keys {
-    display: inline-flex;
-  }
 }
 
 .sidebar-account-keys .shortcut-hint-keys {
@@ -1394,7 +1388,8 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 [data-collapsible="icon"] .sidebar-nav-kicker,
-[data-collapsible="icon"] .sidebar-nav-section {
+[data-collapsible="icon"] .sidebar-nav-section,
+[data-collapsible="icon"] .sidebar-group-toggle {
   display: none;
 }
 
@@ -1439,9 +1434,46 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   font-weight: 560;
 }
 
-[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
-  z-index: 1;
+[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible,
+[data-sidebar="menu-button"].sidebar-nav-btn.is-kb-focus,
+.sidebar-group-toggle:focus-visible,
+.sidebar-group-toggle.is-kb-focus,
+button.sidebar-account-btn:focus-visible,
+button.sidebar-account-btn.is-kb-focus {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--bg, #1c1c1c),
+    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 82%, white);
+  z-index: 2;
+}
+
+.sidebar-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 2px 8px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 72%, transparent);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-group-toggle .sidebar-group-chevron {
+  display: grid;
+  place-items: center;
+  width: 10px;
+  height: 10px;
+  opacity: 0.7;
 }
 
 .sidebar-nav-label {
@@ -12384,7 +12416,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
 }
 
-.menu:has(.menu-well) {
+.menu:has(.menu-hints) {
   gap: 0;
   padding: 6px 6px 4px;
   min-width: 236px;
@@ -12420,7 +12452,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .menu-sub.is-open > .menu-sub-trigger {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
   color: var(--text);
   z-index: 1;
 }
@@ -12529,57 +12561,25 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-weight: 560;
 }
 
-.menu-well {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-
-.menu-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  overflow: visible;
-  border: 0;
-  border-radius: 0;
-  background: none;
-}
-
-.menu-list > .menu-kicker {
+.menu > .menu-kicker {
   padding: 6px 8px 2px;
 }
 
-.menu-list:has(> .empty-state) {
+.menu:has(> .empty-state) {
   gap: 6px;
-  overflow: visible;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
 }
 
-.menu-list:has(> .empty-state) > button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add),
-.menu-list:has(> .empty-state) > .menu-sub > .menu-sub-trigger:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add) {
-  border-radius: 7px;
-}
-
-.menu-list > .empty-state.is-well {
+.menu > .empty-state.is-well {
   width: 100%;
   max-width: none;
   padding: 14px 12px 12px;
 }
 
-.menu-list > .empty-state.is-well .empty-state-title {
+.menu > .empty-state.is-well .empty-state-title {
   font-size: var(--type-caption);
 }
 
-.menu-list > .empty-state.is-well .empty-state-detail {
+.menu > .empty-state.is-well .empty-state-detail {
   max-width: 210px;
   font-size: var(--type-caption);
 }

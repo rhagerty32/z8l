@@ -1,5 +1,5 @@
-import { applyLayoutVars, DEFAULT_RATIOS, THREAD_LAYOUT, type LayoutRatios } from "./threadLayout";
-import { clamp } from "./panelLayout";
+import { applyLayoutVars, DEFAULT_RATIOS, THREAD_LAYOUT, type LayoutRatios } from "./threadLayout.ts";
+import { clamp } from "./panelLayout.ts";
 
 export type SplitSide = "left" | "right";
 export type SplitZone = SplitSide | null;

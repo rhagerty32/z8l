@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { focusComposerOrigin } from "../composerCommands";
 import { editorPlainText } from "../editorSettings";
 import { getBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
@@ -15,22 +16,19 @@ export function composeNestedOverlayOpen(): boolean {
   return Boolean(document.querySelector(NESTED_OVERLAY));
 }
 
-function focusAfterComposeCancel() {
+function focusAfterComposeClose() {
   const restore = () => {
     const active = document.activeElement;
     if (
       active instanceof HTMLElement &&
       active !== document.body &&
       active !== document.documentElement &&
-      active.isConnected
+      active.isConnected &&
+      !active.closest(".compose-new")
     ) {
       return;
     }
-    const next =
-      document.querySelector<HTMLElement>(".empty-thread .empty-connect") ??
-      document.querySelector<HTMLElement>(".list-header-actions [aria-label='New message']") ??
-      document.querySelector<HTMLElement>(".conv-row");
-    next?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    focusComposerOrigin();
   };
   requestAnimationFrame(() => {
     restore();
@@ -38,16 +36,21 @@ function focusAfterComposeCancel() {
   });
 }
 
-export function cancelComposeKeepingFocus() {
-  actions().cancelCompose();
-  focusAfterComposeCancel();
+export function minimizeComposeKeepingFocus() {
+  actions().minimizeCompose();
+  focusAfterComposeClose();
 }
 
-function onCancelKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+export function discardComposeKeepingFocus() {
+  actions().cancelCompose();
+  focusAfterComposeClose();
+}
+
+function onCloseKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
   if (event.nativeEvent.isComposing || event.key === "Process") return;
   if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
   event.preventDefault();
-  cancelComposeKeepingFocus();
+  minimizeComposeKeepingFocus();
 }
 
 /** Put the caret in To, or in the body when a recipient is already there. */
@@ -71,6 +74,15 @@ export function ComposeNew({ state }: { state: AppState }) {
   const cc = uniquedEmails(state.compose.cc ?? []);
   const bcc = uniquedEmails(state.compose.bcc ?? []);
   const canSend = Boolean(to.length && editorPlainText(state.compose.body));
+  const canDiscard = Boolean(
+    to.length ||
+      cc.length ||
+      bcc.length ||
+      state.compose.subject.trim() ||
+      editorPlainText(state.compose.body) ||
+      state.compose.attachments?.length ||
+      state.compose.pendingLabels?.length,
+  );
   const hasRecipientRef = useRef(to.length > 0);
   hasRecipientRef.current = to.length > 0;
 
@@ -104,10 +116,10 @@ export function ComposeNew({ state }: { state: AppState }) {
         <button
           className="ghost-chip compose-cancel"
           type="button"
-          onClick={() => cancelComposeKeepingFocus()}
-          onKeyDown={onCancelKeyDown}
+          onClick={() => minimizeComposeKeepingFocus()}
+          onKeyDown={onCloseKeyDown}
         >
-          Cancel
+          Close
           <ShortcutKeys binding={getBinding("cancel")} />
         </button>
       </header>
@@ -180,6 +192,11 @@ export function ComposeNew({ state }: { state: AppState }) {
               }
               setExpanded(true);
             }}
+            dock="new"
+            canDiscard={canDiscard}
+            onDiscard={() => discardComposeKeepingFocus()}
+            onMinimize={() => minimizeComposeKeepingFocus()}
+            noticeKey="compose"
           />
         </div>
       </div>

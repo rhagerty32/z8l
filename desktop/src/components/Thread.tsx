@@ -743,6 +743,16 @@ export function Thread({
         onAddressingChange={(next) => actions().setReplyAddressing(conversation.id, next)}
         replyMode={replyMode}
         onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
+        dock="reply"
+        canDiscard={Boolean(
+          editorPlainText(draft) ||
+            state.draftAttachmentsByThread[conversation.id]?.length ||
+            state.pendingLabelsByThread[conversation.id]?.length ||
+            addressingCustomized,
+        )}
+        onDiscard={() => actions().clearReplyDraft(conversation.id)}
+        sending={(state.messages[conversation.id] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
+        noticeKey={conversation.id}
       />
       {snoozeOpen && moreBtnRef.current ? (
         <SnoozePopover

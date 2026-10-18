@@ -85,6 +85,7 @@ import { appendedTo } from "./mailSignature";
 import { getSignature } from "./signatureStore";
 import { mergeHubSpotBcc } from "./hubspotStore";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
+import { noteComposerSendFailure } from "./composerNotice";
 import { editorPlainText } from "./editorSettings";
 import { looksLikeHtml } from "./emailHtml";
 import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
@@ -145,6 +146,8 @@ export type AppState = {
   threadLayout: ThreadLayout | null;
   search: string;
   composing: boolean;
+  /** Thread to restore when the new-message composer closes. */
+  composeReturnId: string | null;
   compose: ComposeDraft;
   draftByThread: Record<string, string>;
   draftAttachmentsByThread: Record<string, Attachment[]>;
@@ -171,6 +174,19 @@ export type AppState = {
   queuedSendIDs: string[];
 };
 
+function composeHasContent(draft: ComposeDraft): boolean {
+  return Boolean(
+    draft.to.trim() ||
+      draft.toEmails?.length ||
+      draft.cc?.length ||
+      draft.bcc?.length ||
+      draft.subject.trim() ||
+      editorPlainText(draft.body) ||
+      draft.attachments?.length ||
+      draft.pendingLabels?.length,
+  );
+}
+
 const emptyCompose: ComposeDraft = {
   to: "",
   toEmails: [],
@@ -192,6 +208,7 @@ let state: AppState = {
   threadLayout: null,
   search: "",
   composing: false,
+  composeReturnId: null,
   compose: emptyCompose,
   draftByThread: {},
   draftAttachmentsByThread: {},
@@ -1154,7 +1171,10 @@ export function actions() {
             },
             {
               onSuccess: () => logHubSpotSend(hubSpot),
-              onFail: restoreReply,
+              onFail: () => {
+                restoreReply();
+                noteComposerSendFailure(conversationID);
+              },
             },
           );
         },
@@ -1196,22 +1216,63 @@ export function actions() {
         set({ settingsOpen: true, settingsSection: "accounts" });
         return;
       }
+      const resume = !seed && composeHasContent(state.compose);
       set({
         composing: true,
         selectedID: null,
         threadLayout: null,
-        compose: {
-          ...emptyCompose,
-          ...seed,
-          attachments: (seed?.attachments ?? []).map(copyAttachment),
-          pendingLabels: seed?.pendingLabels ?? [],
-        },
+        composeReturnId: state.selectedID ?? state.composeReturnId,
+        compose: resume
+          ? state.compose
+          : {
+              ...emptyCompose,
+              ...seed,
+              attachments: (seed?.attachments ?? []).map(copyAttachment),
+              pendingLabels: seed?.pendingLabels ?? [],
+            },
         settingsOpen: false,
       });
     },
 
+    /** Leave the new-message surface and keep whatever was typed. */
+    minimizeCompose() {
+      set({
+        composing: false,
+        selectedID: state.composeReturnId ?? state.selectedID,
+        composeReturnId: null,
+      });
+    },
+
     cancelCompose() {
-      set({ composing: false, compose: emptyCompose });
+      set({
+        composing: false,
+        compose: emptyCompose,
+        selectedID: state.composeReturnId ?? state.selectedID,
+        composeReturnId: null,
+      });
+    },
+
+    clearReplyDraft(threadID: string) {
+      const draftByThread = { ...state.draftByThread };
+      delete draftByThread[threadID];
+      const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
+      delete draftAttachmentsByThread[threadID];
+      const pendingLabelsByThread = { ...state.pendingLabelsByThread };
+      delete pendingLabelsByThread[threadID];
+      const replyToEmailsByThread = { ...state.replyToEmailsByThread };
+      delete replyToEmailsByThread[threadID];
+      const replyCcByThread = { ...state.replyCcByThread };
+      delete replyCcByThread[threadID];
+      const replyBccByThread = { ...state.replyBccByThread };
+      delete replyBccByThread[threadID];
+      set({
+        draftByThread,
+        draftAttachmentsByThread,
+        pendingLabelsByThread,
+        replyToEmailsByThread,
+        replyCcByThread,
+        replyBccByThread,
+      });
     },
 
     patchCompose(patch: Partial<ComposeDraft>) {
@@ -1348,7 +1409,10 @@ export function actions() {
                 }
                 logHubSpotSend(hubSpot);
               },
-              onFail: restoreNew,
+              onFail: () => {
+                restoreNew();
+                noteComposerSendFailure("compose");
+              },
             },
           );
         },
@@ -1486,7 +1550,10 @@ export function actions() {
               scheduledAt: result.sendAt,
             });
           },
-          onFail: restoreReply,
+          onFail: () => {
+            restoreReply();
+            noteComposerSendFailure(conversationID);
+          },
         },
       );
     },
@@ -1612,7 +1679,10 @@ export function actions() {
               scheduledAt: result.sendAt,
             });
           },
-          onFail: restoreNew,
+          onFail: () => {
+            restoreNew();
+            noteComposerSendFailure("compose");
+          },
         },
       );
     },

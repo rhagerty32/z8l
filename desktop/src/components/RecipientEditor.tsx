@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, X } from "lucide-react";
+import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
 import { givenNameFrom, initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
+import { formatShortcutLabel, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
 import type { Person } from "../types";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
@@ -11,6 +12,7 @@ import { ShortcutKeys } from "./ShortcutHint";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const TAB_BINDING: ShortcutBinding = { key: "tab" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
@@ -212,6 +214,12 @@ export function RecipientHeader({
   const previewApplied = useRef(false);
   const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
   const bookRef = useRef(book);
+  const bindings = useShortcutBindings();
+  const seedLane =
+    previewSeed.mode === "focus" || previewSeed.mode === "typeahead" ? previewSeed.lane : null;
+  const [ccOpen, setCcOpen] = useState(book.cc.length > 0 || seedLane === "cc");
+  const [bccOpen, setBccOpen] = useState(book.bcc.length > 0 || seedLane === "bcc");
+  const pendingFocus = useRef<RecipientLane | null>(null);
   bookRef.current = book;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -226,6 +234,43 @@ export function RecipientHeader({
   useEffect(() => {
     if (draggingEmail) onExpandedChange(true);
   }, [draggingEmail, onExpandedChange]);
+
+  useEffect(() => {
+    if (book.cc.length > 0) setCcOpen(true);
+  }, [book.cc.length]);
+
+  useEffect(() => {
+    if (book.bcc.length > 0) setBccOpen(true);
+  }, [book.bcc.length]);
+
+  const revealLane = (lane: "cc" | "bcc") => {
+    if (lane === "cc") setCcOpen(true);
+    else setBccOpen(true);
+    pendingFocus.current = lane;
+    if (!expanded) onExpandedChange(true);
+  };
+
+  useLayoutEffect(() => {
+    const lane = pendingFocus.current;
+    if (!lane || !expanded) return;
+    const input = headerRef.current?.querySelector<HTMLElement>(`[data-recipient-key='${lane}']`);
+    if (!input) return;
+    pendingFocus.current = null;
+    input.focus({ preventScroll: true });
+  }, [expanded, ccOpen, bccOpen]);
+
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const name = (event as CustomEvent<ComposerCommand>).detail;
+      if (name !== "reveal-cc" && name !== "reveal-bcc") return;
+      const node = surfaceRef.current;
+      const wrap = node?.closest<HTMLElement>(".composer-wrap") ?? null;
+      if (!composerIsActive(wrap)) return;
+      revealLane(name === "reveal-cc" ? "cc" : "bcc");
+    };
+    window.addEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+  });
 
   useLayoutEffect(() => {
     if (expanded || !focusSummary.current) return;
@@ -409,6 +454,36 @@ export function RecipientHeader({
           onChange={(emails) => onChange({ ...book, to: emails })}
           onEscape={collapseHeader}
         />
+        {!ccOpen || !bccOpen ? (
+          <div className="recipient-reveals">
+            {!ccOpen ? (
+              <button
+                type="button"
+                className="recipient-reveal"
+                title={`Cc (${formatShortcutLabel(bindings.revealCc)})`}
+                onClick={() => revealLane("cc")}
+              >
+                Cc
+                <span className="recipient-reveal-hint">
+                  <ShortcutKeys binding={bindings.revealCc} />
+                </span>
+              </button>
+            ) : null}
+            {!bccOpen ? (
+              <button
+                type="button"
+                className="recipient-reveal"
+                title={`Bcc (${formatShortcutLabel(bindings.revealBcc)})`}
+                onClick={() => revealLane("bcc")}
+              >
+                Bcc
+                <span className="recipient-reveal-hint">
+                  <ShortcutKeys binding={bindings.revealBcc} />
+                </span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <button
           type="button"
           className="recipient-done"
@@ -418,33 +493,37 @@ export function RecipientHeader({
           Done
         </button>
       </div>
-      <RecipientEditor
-        lane="cc"
-        label="Cc"
-        emails={book.cc}
-        people={people}
-        excluding={[...book.to, ...book.bcc]}
-        draggingEmail={draggingEmail}
-        dropTargeted={hoverLane === "cc"}
-        onChipPointerDown={beginChipPointer}
-        onReceive={(email) => dropOnLane(email, "cc")}
-        onChange={(emails) => onChange({ ...book, cc: emails })}
-        onEscape={collapseHeader}
-      />
-      <RecipientEditor
-        lane="bcc"
-        label="Bcc"
-        emails={book.bcc}
-        placeholder="Hidden from other recipients"
-        people={people}
-        excluding={[...book.to, ...book.cc]}
-        draggingEmail={draggingEmail}
-        dropTargeted={hoverLane === "bcc"}
-        onChipPointerDown={beginChipPointer}
-        onReceive={(email) => dropOnLane(email, "bcc")}
-        onChange={(emails) => onChange({ ...book, bcc: emails })}
-        onEscape={collapseHeader}
-      />
+      {ccOpen ? (
+        <RecipientEditor
+          lane="cc"
+          label="Cc"
+          emails={book.cc}
+          people={people}
+          excluding={[...book.to, ...book.bcc]}
+          draggingEmail={draggingEmail}
+          dropTargeted={hoverLane === "cc"}
+          onChipPointerDown={beginChipPointer}
+          onReceive={(email) => dropOnLane(email, "cc")}
+          onChange={(emails) => onChange({ ...book, cc: emails })}
+          onEscape={collapseHeader}
+        />
+      ) : null}
+      {bccOpen ? (
+        <RecipientEditor
+          lane="bcc"
+          label="Bcc"
+          emails={book.bcc}
+          placeholder="Hidden from other recipients"
+          people={people}
+          excluding={[...book.to, ...book.cc]}
+          draggingEmail={draggingEmail}
+          dropTargeted={hoverLane === "bcc"}
+          onChipPointerDown={beginChipPointer}
+          onReceive={(email) => dropOnLane(email, "bcc")}
+          onChange={(emails) => onChange({ ...book, bcc: emails })}
+          onEscape={collapseHeader}
+        />
+      ) : null}
       {ghost && draggingEmail ? (
         <div className="recipient-drag-ghost" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>
           {ghostName}
@@ -695,15 +774,16 @@ export function RecipientEditor({
                 return;
               }
 
+              if (event.key === "Tab" && !event.shiftKey && (showPicker || query.trim())) {
+                event.preventDefault();
+                commitHighlighted();
+                return;
+              }
+
               if (showPicker && matches.length) {
                 if (event.key === "ArrowUp" || event.key === "ArrowDown") {
                   event.preventDefault();
                   setHighlight((index) => stepPersonItem(matches.length, index, event.key));
-                  return;
-                }
-                if (event.key === "Tab") {
-                  event.preventDefault();
-                  setHighlight((index) => stepPersonItem(matches.length, index, "Tab", event.shiftKey));
                   return;
                 }
                 if (event.key === "Enter") {
@@ -796,6 +876,7 @@ export function RecipientEditor({
                 </span>
                 <span>
                   <ShortcutKeys binding={ENTER_BINDING} />
+                  <ShortcutKeys binding={TAB_BINDING} />
                   add
                 </span>
                 <span>

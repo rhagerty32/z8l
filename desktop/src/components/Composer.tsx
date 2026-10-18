@@ -44,13 +44,20 @@ import {
   markdownToHtml,
   normalizeMarkdown,
 } from "../composerPasteMarkdown";
+import {
+  COMPOSER_COMMAND_EVENT,
+  composerIsActive,
+  focusComposerOrigin,
+  requestComposerCommand,
+  type ComposerCommand,
+} from "../composerCommands";
+import { clearComposerSendFailure, composerSendFailed, subscribeComposerSendFailure } from "../composerNotice";
 import { previewFromHTML } from "../replyDraft";
 import {
   applyBackground,
   applyForeground,
   applyInlineCode,
   caretAnchor,
-  clearTypingFormatting,
   emptyInlineFlags,
   emptyTypingPaint,
   flagsAtNode,
@@ -422,6 +429,12 @@ export function Composer({
   reviewKey,
   accountId,
   onSendReviewed,
+  dock = "reply",
+  canDiscard = false,
+  onDiscard,
+  onMinimize,
+  sending = false,
+  noticeKey,
 }: {
   placeholder: string;
   value: string;
@@ -457,8 +470,18 @@ export function Composer({
   reviewKey?: string;
   accountId?: string;
   onSendReviewed?: () => void;
+  /** Reply parks in place. New message closes the surface and keeps the draft. */
+  dock?: "reply" | "new";
+  canDiscard?: boolean;
+  onDiscard?: () => void;
+  onMinimize?: () => void;
+  sending?: boolean;
+  noticeKey?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const discardRef = useRef<HTMLButtonElement>(null);
+  const originRef = useRef<HTMLElement | null>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
   const slashActiveRef = useRef<HTMLButtonElement>(null);
   const slashDismissedQuery = useRef<string | null>(null);
@@ -487,6 +510,13 @@ export function Composer({
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
   const [slashHighlight, setSlashHighlight] = useState(0);
   const [addressingExpanded, setAddressingExpanded] = useState(false);
+  const [parked, setParked] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const sendFailed = useSyncExternalStore(
+    subscribeComposerSendFailure,
+    () => (noticeKey ? composerSendFailed(noticeKey) : false),
+    () => false,
+  );
   const [markdownPasteOpen, setMarkdownPasteOpen] = useState(false);
   const pendingMarkdown = useRef<string | null>(null);
   const [attachWarn, setAttachWarn] = useState(false);
@@ -606,6 +636,7 @@ export function Composer({
   const emitHtmlChange = () => {
     const el = ref.current;
     if (!el) return;
+    if (noticeKey) clearComposerSendFailure(noticeKey);
     const html = normalizeHtml(el.innerHTML);
     lastValue.current = html;
     onChange(html);
@@ -950,15 +981,6 @@ export function Composer({
     syncFormatStateNow();
   };
 
-  const resetTypingToDefault = () => {
-    const el = ref.current;
-    if (!el) return;
-    clearTypingFormatting(el);
-    rememberTyping({ ...emptyInlineFlags });
-    rememberPaint({ ...emptyTypingPaint, plain: true });
-    syncFormatStateNow();
-  };
-
   const runFormat = (command: string, value?: string) => {
     const el = ref.current;
     if (!el) return;
@@ -1053,6 +1075,7 @@ export function Composer({
   };
 
   const trySend = () => {
+    if (noticeKey) clearComposerSendFailure(noticeKey);
     if (isEmptyHtml(value)) return;
     if (
       pendingAttachments.length === 0 &&
@@ -1076,6 +1099,99 @@ export function Composer({
     if (!isEmptyHtml(value)) deliver();
   };
 
+  const canDiscardRef = useRef(canDiscard);
+  canDiscardRef.current = canDiscard;
+  const onDiscardRef = useRef(onDiscard);
+  onDiscardRef.current = onDiscard;
+  const onMinimizeRef = useRef(onMinimize);
+  onMinimizeRef.current = onMinimize;
+  const trySendRef = useRef(trySend);
+  trySendRef.current = trySend;
+  const discardOpenRef = useRef(discardOpen);
+  discardOpenRef.current = discardOpen;
+  const parkedRef = useRef(parked);
+  parkedRef.current = parked;
+
+  const rememberOrigin = (event: { relatedTarget: EventTarget | null; currentTarget: Node }) => {
+    const prev = event.relatedTarget;
+    if (!(prev instanceof HTMLElement) || event.currentTarget.contains(prev)) return;
+    const bubble = prev.closest<HTMLElement>(".bubble");
+    const row = prev.closest<HTMLElement>(".conv-row, .pin-cell");
+    originRef.current = bubble ?? row ?? prev;
+  };
+
+  const resumeParked = () => {
+    setParked(false);
+    window.requestAnimationFrame(() => ref.current?.focus());
+  };
+
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const name = (event as CustomEvent<ComposerCommand>).detail;
+      if (!wrapRef.current || !composerIsActive(wrapRef.current)) return;
+      if (name === "open") {
+        setParked(false);
+        return;
+      }
+      if (name === "keep-draft") {
+        setDiscardOpen(false);
+        ref.current?.focus();
+        return;
+      }
+      if (name === "discard") {
+        setParked(false);
+        if (!canDiscardRef.current) {
+          if (dock === "new") onDiscardRef.current?.();
+          else {
+            setParked(true);
+            const origin = originRef.current;
+            window.requestAnimationFrame(() => focusComposerOrigin(origin));
+          }
+          return;
+        }
+        setDiscardOpen(true);
+        return;
+      }
+      if (name === "minimize") {
+        if (discardOpenRef.current) {
+          setDiscardOpen(false);
+          ref.current?.focus();
+          return;
+        }
+        if (dock === "new") {
+          onMinimizeRef.current?.();
+          return;
+        }
+        if (parkedRef.current) {
+          focusComposerOrigin(originRef.current);
+          return;
+        }
+        setDiscardOpen(false);
+        setParked(true);
+        const origin = originRef.current;
+        window.requestAnimationFrame(() => focusComposerOrigin(origin));
+        return;
+      }
+      if (name === "send") {
+        setParked(false);
+        trySendRef.current();
+        return;
+      }
+      if (name === "attach") {
+        setParked(false);
+        window.setTimeout(() => attachInputRef.current?.click(), 0);
+      }
+    };
+    window.addEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+  }, [dock]);
+
+  useEffect(() => {
+    if (!discardOpen) return;
+    const frame = window.requestAnimationFrame(() => discardRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [discardOpen]);
+
   const suggestionReady = Boolean(suggestionHtml && isEmptyHtml(value));
   const suggestionPlaceholder =
     suggestionPending && isEmptyHtml(value) && !suggestionHtml
@@ -1084,9 +1200,11 @@ export function Composer({
         ? previewFromHTML(suggestionHtml).replace(/\s+/g, " ")
         : null;
   const shownPlaceholder = suggestionPlaceholder ?? placeholder;
+  const parkedPreview = editorPlainText(value).replace(/\s+/g, " ").trim();
+  const parkedText = parkedPreview || pendingAttachments[0]?.filename || "Write a reply";
 
   return (
-    <div className="composer-wrap">
+    <div className="composer-wrap" ref={wrapRef} onFocusCapture={rememberOrigin}>
       <input
         ref={attachInputRef}
         className="composer-attach-input"
@@ -1098,45 +1216,55 @@ export function Composer({
           e.target.value = "";
         }}
       />
-      {pendingLabels.length > 0 || pendingAttachments.length > 0 ? (
-        <div className="composer-pending">
-          {pendingLabels.length > 0 ? (
-            <div className="composer-pending-labels">
-              {pendingLabels.map((label) => (
-                <span key={`${label.id}-${label.name}`} className="composer-pending-label">
-                  <LabelTagIcon label={label} size={9} />
-                  {label.name}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${label.name}`}
-                    onClick={() =>
-                      onPendingLabelsChange?.(
-                        pendingLabels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase()),
-                      )
-                    }
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {pendingAttachments.length > 0 ? (
-            <div className="composer-pending-files">
-              {pendingAttachments.map((file) => (
-                <ComposerAttachmentChip
-                  key={file.id}
-                  file={file}
-                  onRemove={() =>
-                    onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
-                  }
-                />
-              ))}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
       <div className="composer-card">
+        {parked ? (
+          <button type="button" className="composer-parked" onClick={resumeParked}>
+            <span className="composer-parked-kicker">Reply</span>
+            <span className="composer-parked-text">{parkedText}</span>
+            <span className="composer-parked-hint">
+              <ShortcutKeys binding={bindings.focusReply} />
+            </span>
+          </button>
+        ) : null}
+        <div className="composer-card-body" hidden={parked}>
+        {pendingLabels.length > 0 || pendingAttachments.length > 0 ? (
+          <div className="composer-pending">
+            {pendingLabels.length > 0 ? (
+              <div className="composer-pending-labels">
+                {pendingLabels.map((label) => (
+                  <span key={`${label.id}-${label.name}`} className="composer-pending-label">
+                    <LabelTagIcon label={label} size={9} />
+                    {label.name}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${label.name}`}
+                      onClick={() =>
+                        onPendingLabelsChange?.(
+                          pendingLabels.filter((item) => item.name.toLowerCase() !== label.name.toLowerCase()),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {pendingAttachments.length > 0 ? (
+              <div className="composer-pending-files">
+                {pendingAttachments.map((file) => (
+                  <ComposerAttachmentChip
+                    key={file.id}
+                    file={file}
+                    onRemove={() =>
+                      onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {addressing && onAddressingChange ? (
           <div className="composer-addressing">
             <RecipientHeader
@@ -1182,6 +1310,9 @@ export function Composer({
                       onClick={() => attachInputRef.current?.click()}
                     >
                       <Paperclip size={15} strokeWidth={1.75} aria-hidden />
+                      <span className="composer-tool-hint">
+                        <ShortcutKeys binding={bindings.attachFile} />
+                      </span>
                     </button>
                   ) : null}
                   {onDraftReply ? (
@@ -1228,6 +1359,9 @@ export function Composer({
                           onClick={() => runFormat("bold")}
                         >
                           <Bold size={15} strokeWidth={1.75} aria-hidden />
+                          <span className="composer-tool-hint">
+                            <ShortcutKeys binding={BOLD_BINDING} />
+                          </span>
                         </button>
                       ) : null}
                       {editorSettings.showItalic ? (
@@ -1245,6 +1379,9 @@ export function Composer({
                           onClick={() => runFormat("italic")}
                         >
                           <Italic size={15} strokeWidth={1.75} aria-hidden />
+                          <span className="composer-tool-hint">
+                            <ShortcutKeys binding={ITALIC_BINDING} />
+                          </span>
                         </button>
                       ) : null}
                     </div>
@@ -1309,6 +1446,56 @@ export function Composer({
           />
         ) : null}
 
+        {discardOpen ? (
+          <div
+            className="composer-confirm"
+            role="alertdialog"
+            aria-label="Discard this draft?"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setDiscardOpen(false);
+                ref.current?.focus();
+                return;
+              }
+              focusSibling(event, "button");
+            }}
+          >
+            <p>Discard this draft?</p>
+            <button
+              type="button"
+              className="composer-confirm-keep"
+              onClick={() => {
+                setDiscardOpen(false);
+                ref.current?.focus();
+              }}
+            >
+              Keep
+            </button>
+            <button
+              ref={discardRef}
+              type="button"
+              className="composer-confirm-discard"
+              onClick={() => {
+                setDiscardOpen(false);
+                onDiscard?.();
+                if (dock === "reply") {
+                  setParked(true);
+                  const origin = originRef.current;
+                  window.requestAnimationFrame(() => focusComposerOrigin(origin));
+                }
+              }}
+            >
+              Discard
+              <ShortcutKeys binding={ENTER_BINDING} />
+            </button>
+          </div>
+        ) : null}
+        {sending ? <p className="composer-status">Sending…</p> : null}
+        {sendFailed && !sending ? (
+          <p className="composer-status is-failed">Couldn&apos;t send. The draft is still here.</p>
+        ) : null}
         <form
           className="composer"
           onSubmit={(e) => {
@@ -1617,9 +1804,15 @@ export function Composer({
                 !e.altKey &&
                 !e.shiftKey
               ) {
-                if (document.querySelector(".composer-color-popover, .composer-size-popover, .composer-hubspot-popover")) return;
+                if (
+                  document.querySelector(
+                    ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .slash-menu, .recipient-typeahead, .send-later-menu, .reply-mode-popover, .composer-confirm",
+                  )
+                ) {
+                  return;
+                }
                 e.preventDefault();
-                resetTypingToDefault();
+                requestComposerCommand("minimize");
                 return;
               }
               const markdownKey = markdownCharFromKey(e.key, {
@@ -1648,7 +1841,7 @@ export function Composer({
                 onAcceptSuggestion();
                 return;
               }
-              if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
                 const kind = inlineFormatFromKey(e.key.toLowerCase());
               if (kind) {
                 if (e.repeat) return;
@@ -1702,6 +1895,7 @@ export function Composer({
             ))}
           </div>
         ) : null}
+        </div>
       </div>
     </div>
   );

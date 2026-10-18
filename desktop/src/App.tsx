@@ -17,7 +17,8 @@ import {
   rememberKeyboardHelpOpener,
   restoreKeyboardHelpFocus,
 } from "./components/KeyboardHelp";
-import { cancelComposeKeepingFocus, composeNestedOverlayOpen } from "./components/ComposeNew";
+import { composeNestedOverlayOpen } from "./components/ComposeNew";
+import { requestComposerCommand } from "./composerCommands";
 import { GoHint } from "./components/GoHint";
 import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "./conversationActions";
 import {
@@ -323,10 +324,15 @@ export function App() {
           actions().closeSettings();
           return;
         }
-        if (state.composing) {
-          if (composeNestedOverlayOpen()) return;
+        if (document.querySelector(".composer-confirm")) {
           e.preventDefault();
-          cancelComposeKeepingFocus();
+          requestComposerCommand("keep-draft");
+          return;
+        }
+        if (composeNestedOverlayOpen()) return;
+        if (state.composing || target?.closest(".composer-wrap, .compose-new")) {
+          e.preventDefault();
+          requestComposerCommand("minimize");
           return;
         }
         if (returnReadingFocusToList(e)) return;
@@ -354,6 +360,28 @@ export function App() {
         e.preventDefault();
         document.querySelector<HTMLInputElement>(".composer-attach-input")?.click();
         return;
+      }
+
+      if (
+        !state.settingsOpen &&
+        target?.closest(".composer-wrap, .compose-new") &&
+        !document.querySelector(".command-palette, .keyboard-help")
+      ) {
+        if (eventMatchesShortcut(e, "revealCc")) {
+          e.preventDefault();
+          requestComposerCommand("reveal-cc");
+          return;
+        }
+        if (eventMatchesShortcut(e, "revealBcc")) {
+          e.preventDefault();
+          requestComposerCommand("reveal-bcc");
+          return;
+        }
+        if (eventMatchesShortcut(e, "discardDraft")) {
+          e.preventDefault();
+          requestComposerCommand("discard");
+          return;
+        }
       }
 
       if (typing) return;
@@ -615,19 +643,28 @@ export function App() {
         e.preventDefault();
         bulkMarkUnread(ids);
       } else if (eventMatchesShortcut(e, "replyAll")) {
-        if (replyToFocusedMessage("replyAll")) {
-          e.preventDefault();
-        } else if (state.selectedID) {
-          e.preventDefault();
+        if (messageNavBlocked()) return;
+        e.preventDefault();
+        requestComposerCommand("open");
+        if (!replyToFocusedMessage("replyAll") && state.selectedID) {
           actions().applyReplyMode(state.selectedID, "replyAll");
-          document.querySelector<HTMLElement>(".composer-editor")?.focus();
         }
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(".composer-editor")?.focus();
+          });
+        });
       } else if (eventMatchesShortcut(e, "focusReply")) {
         e.preventDefault();
-        if (!replyToFocusedMessage("reply")) {
-          if (state.selectedID) actions().applyReplyMode(state.selectedID, "reply");
-          document.querySelector<HTMLElement>(".composer-editor")?.focus();
+        requestComposerCommand("open");
+        if (!replyToFocusedMessage("reply") && state.selectedID) {
+          actions().applyReplyMode(state.selectedID, "reply");
         }
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            document.querySelector<HTMLElement>(".composer-editor")?.focus();
+          });
+        });
       }
     };
     window.addEventListener("keydown", onKey);

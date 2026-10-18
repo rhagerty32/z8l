@@ -8342,10 +8342,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.composer-card-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.composer-card-body[hidden] {
+  display: none;
 }
 
 .composer-card:has(.slash-menu),
@@ -8436,6 +8445,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-tool {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -8446,6 +8456,54 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
+}
+
+.composer-tool-hint,
+.recipient-reveal-hint,
+.composer-parked-hint {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  display: none;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.composer-tool-hint {
+  bottom: calc(100% + 6px);
+}
+
+.recipient-reveal-hint,
+.composer-parked-hint {
+  top: calc(100% + 6px);
+}
+
+.composer-tool:hover .composer-tool-hint,
+.composer-tool:focus-visible .composer-tool-hint,
+.recipient-reveal:hover .recipient-reveal-hint,
+.recipient-reveal:focus-visible .recipient-reveal-hint,
+.composer-parked:hover .composer-parked-hint,
+.composer-parked:focus-visible .composer-parked-hint {
+  display: flex;
+}
+
+.composer-tool-hint .shortcut-keycap,
+.recipient-reveal-hint .shortcut-keycap,
+.composer-parked-hint .shortcut-keycap {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.composer-card:has(.composer-tool:hover),
+.composer-card:has(.composer-tool:focus-visible),
+.composer-card:has(.recipient-reveal:hover),
+.composer-card:has(.recipient-reveal:focus-visible),
+.composer-card:has(.composer-parked:hover),
+.composer-card:has(.composer-parked:focus-visible) {
+  overflow: visible;
 }
 
 .composer-tool:hover:not(:disabled):not(:focus-visible),
@@ -9354,10 +9412,16 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   max-height: 160px;
   font-size: 14px;
   line-height: 20px;
-  padding: 8px 0;
+  padding: 8px 0 8px 2px;
   overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.composer-editor:focus,
+.composer-editor:focus-visible {
+  outline: none;
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
 }
 
 .composer-editor:empty::before {
@@ -9536,13 +9600,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 0 2px;
+  padding: 8px 14px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .composer-pending {
   align-items: flex-start;
   gap: 8px;
-  padding: 0 2px 2px;
+  padding: 8px 14px 6px;
 }
 
 .composer-pending-labels,
@@ -9588,6 +9653,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slash-chip button:hover,
 .composer-pending-label button:hover {
   color: var(--text);
+}
+
+.slash-chip button:focus-visible,
+.composer-pending-label button:focus-visible {
+  outline: none;
+  border-radius: 4px;
+  color: var(--text);
+  box-shadow: var(--focus-ring);
 }
 
 .composer-editor a {
@@ -9648,16 +9721,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-prompt-well {
-  padding: 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 2px 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .composer-prompt-well p {
@@ -11079,17 +11147,22 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .compose-new .composer-pending {
-  padding: 8px 12px 0;
+  padding: 8px 14px 6px;
 }
 
-.compose-new .composer-card {
+.compose-new .composer-card,
+.compose-new .composer-card-body {
   flex: 1 1 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.compose-new .composer-card,
+.compose-new .composer-card-body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
 }
 
 .compose-new .composer-card:focus-within {
@@ -11307,36 +11380,61 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .recipient-done {
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--text-2);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-3);
   font-size: 10px;
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  padding: 0 8px;
+  padding: 0 6px;
   height: 22px;
   min-height: 22px;
-  border-radius: 7px;
+  border-radius: 6px;
   flex: none;
 }
 
 .recipient-done:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
 .recipient-done:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
+}
+
+.recipient-reveals {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.recipient-reveal {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.recipient-reveal:hover,
+.recipient-reveal:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .recipient-lane {
@@ -11585,7 +11683,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: none;
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
   color: var(--text);
   z-index: 1;
 }
@@ -16916,6 +17014,119 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: 26px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.composer-send:focus-visible,
+.composer-review-toggle:focus-visible {
+  outline: none;
+  color: var(--text);
+  box-shadow: var(--focus-ring);
+}
+
+.composer-parked {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.composer-parked-kicker {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+  font-weight: 640;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.composer-parked-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-body);
+  color: var(--text);
+}
+
+.composer-parked:hover {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+}
+
+.composer-parked:focus-visible {
+  outline: none;
+  color: var(--text);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+}
+
+.composer-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 12px 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.composer-confirm p {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+
+.composer-confirm-keep,
+.composer-confirm-discard {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.composer-confirm-discard {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.composer-confirm-keep:hover,
+.composer-confirm-discard:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.composer-confirm-keep:focus-visible,
+.composer-confirm-discard:focus-visible {
+  outline: none;
+  color: var(--text);
+  box-shadow: var(--focus-ring);
+}
+
+.composer-status {
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.composer-status.is-failed {
+  color: color-mix(in srgb, var(--text-2) 88%, var(--unread-accent, #d57878));
 }
 
 .review-bar,

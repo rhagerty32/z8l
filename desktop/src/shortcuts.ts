@@ -20,6 +20,9 @@ export type ShortcutId =
   | "sendWithReview"
   | "newLine"
   | "attachFile"
+  | "revealCc"
+  | "revealBcc"
+  | "discardDraft"
   | "newMessage"
   | "cancel"
   | "focusReply"
@@ -152,6 +155,27 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "a", meta: true, shift: true },
   },
   {
+    id: "revealCc",
+    section: "composer",
+    label: "Show Cc",
+    description: "Reveal the Cc field and move the cursor there.",
+    default: { key: "c", meta: true, shift: true },
+  },
+  {
+    id: "revealBcc",
+    section: "composer",
+    label: "Show Bcc",
+    description: "Reveal the Bcc field and move the cursor there.",
+    default: { key: "b", meta: true, shift: true },
+  },
+  {
+    id: "discardDraft",
+    section: "composer",
+    label: "Discard draft",
+    description: "Ask before throwing away the open draft.",
+    default: { key: "d", meta: true, shift: true },
+  },
+  {
     id: "newMessage",
     section: "composer",
     label: "New message",
@@ -161,8 +185,8 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   {
     id: "cancel",
     section: "composer",
-    label: "Cancel compose",
-    description: "Close the new-message composer.",
+    label: "Close composer",
+    description: "Close or minimize the composer and keep the draft. Focus returns to the list or message.",
     default: { key: "escape" },
   },
   {

@@ -550,3 +550,30 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   assert.equal(findShortcutConflict("openAttachment", getBinding("openAttachment")), null);
   assert.equal(findShortcutConflict("forwardMessage", { key: "e" })?.id, "archive");
 });
+
+test("composer Cc, Bcc, and discard chords do not collide", () => {
+  const expectKey = (id: string, binding: { key: string; meta?: boolean; shift?: boolean }) => {
+    const item = SHORTCUTS.find((shortcut) => shortcut.id === id);
+    assert.ok(item, id);
+    assert.equal(item.section, "composer", id);
+    assert.equal(item.default.key, binding.key, id);
+    assert.equal(Boolean(item.default.meta), Boolean(binding.meta), id);
+    assert.equal(Boolean(item.default.shift), Boolean(binding.shift), id);
+    assert.equal(Boolean(item.default.alt), false, id);
+    assert.equal(/Ctrl|Windows/i.test(item.label + item.description + formatShortcut(item.default)), false, id);
+    assert.equal(findShortcutConflict(id, getBinding(id)), null, id);
+  };
+
+  expectKey("revealCc", { key: "c", meta: true, shift: true });
+  expectKey("revealBcc", { key: "b", meta: true, shift: true });
+  expectKey("discardDraft", { key: "d", meta: true, shift: true });
+  assert.equal(formatShortcut(getBinding("revealCc")), "⇧⌘C");
+  assert.equal(formatShortcut(getBinding("revealBcc")), "⇧⌘B");
+  assert.equal(formatShortcut(getBinding("discardDraft")), "⇧⌘D");
+  assert.deepEqual(shortcutKeyParts(getBinding("revealCc")), ["⇧", "⌘", "C"]);
+
+  const close = SHORTCUTS.find((item) => item.id === "cancel");
+  assert.equal(close?.label, "Close composer");
+  assert.match(close?.description ?? "", /keep the draft/);
+  assert.equal(formatShortcut(close!.default), "⎋");
+});

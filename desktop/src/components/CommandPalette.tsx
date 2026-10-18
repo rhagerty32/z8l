@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Check, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Undo2 } from "lucide-react";
+import { Bell, BellOff, Check, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Trash2, Undo2, Users } from "lucide-react";
 import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
@@ -57,6 +57,7 @@ import {
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
+import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
 import { arriveAtNav } from "../mailboxLanding";
 import { requestSettingsNav } from "../settingsKeyboard";
 import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
@@ -117,6 +118,12 @@ const GROUP_LABEL: Record<PaletteGroup, string> = {
 
 const COMMAND_ALIASES: Record<string, string[]> = {
   compose: ["compose", "write", "new mail", "nm"],
+  "send-draft": ["send", "send message"],
+  "attach-file": ["attach", "attachment", "paperclip"],
+  "show-cc": ["cc", "carbon copy"],
+  "show-bcc": ["bcc", "blind copy"],
+  "close-composer": ["close composer", "minimize"],
+  "discard-draft": ["discard", "delete draft"],
   "archive-thread": ["done", "archive", "unarchive", "not spam"],
   "delete-thread": ["trash", "delete"],
   "spam-thread": ["junk", "spam"],
@@ -155,6 +162,12 @@ const PIN_RANK: Record<string, number> = {
   "dismiss-waiting": 12,
   "clear-row-selection": 13,
   compose: 0,
+  "send-draft": 1,
+  "attach-file": 2,
+  "show-cc": 3,
+  "show-bcc": 4,
+  "close-composer": 5,
+  "discard-draft": 6,
   "go-menu": 0,
   "nav-unread": 1,
   "nav-waiting": 2,
@@ -1107,6 +1120,82 @@ function buildRows(
   return [...recent, ...rows];
 }
 
+function composerPaletteCommands(state: AppState): PaletteCommand[] {
+  if (!state.composing && !state.selectedID) return [];
+  const home = state.composing;
+  const later = (command: ComposerCommand) => () => {
+    window.setTimeout(() => requestComposerCommand(command), 0);
+  };
+  return [
+    {
+      id: "send-draft",
+      title: "Send",
+      subtitle: "Send the open draft",
+      shortcut: "send",
+      icon: <Icon name="compose" size={14} />,
+      home,
+      keepFocus: true,
+      group: "compose",
+      run: later("send"),
+    },
+    {
+      id: "attach-file",
+      title: "Attach file",
+      subtitle: "Add a file to the open draft",
+      shortcut: "attachFile",
+      icon: <Paperclip size={14} strokeWidth={1.75} />,
+      home,
+      keepFocus: true,
+      group: "compose",
+      run: later("attach"),
+    },
+    {
+      id: "show-cc",
+      title: "Show Cc",
+      subtitle: "Reveal Cc and move the cursor there",
+      shortcut: "revealCc",
+      icon: <Users size={14} strokeWidth={1.75} />,
+      home,
+      keepFocus: true,
+      group: "compose",
+      run: later("reveal-cc"),
+    },
+    {
+      id: "show-bcc",
+      title: "Show Bcc",
+      subtitle: "Reveal Bcc and move the cursor there",
+      shortcut: "revealBcc",
+      icon: <Users size={14} strokeWidth={1.75} />,
+      home,
+      keepFocus: true,
+      group: "compose",
+      run: later("reveal-bcc"),
+    },
+    {
+      id: "close-composer",
+      title: "Close composer",
+      subtitle: "Keep the draft and return to the list or message",
+      shortcut: "cancel",
+      icon: <Icon name="close" size={14} />,
+      home,
+      keepFocus: true,
+      group: "compose",
+      run: later("minimize"),
+    },
+    {
+      id: "discard-draft",
+      title: "Discard draft",
+      subtitle: "Ask before throwing the open draft away",
+      shortcut: "discardDraft",
+      icon: <Trash2 size={14} strokeWidth={1.75} />,
+      home,
+      keepFocus: true,
+      group: "compose",
+      run: later("discard"),
+    },
+  ];
+}
+
 function paletteCommands(
   state: AppState,
   showKeyboardHelp: () => void,
@@ -1144,6 +1233,7 @@ function paletteCommands(
       group: "compose",
       run: () => actions().beginCompose(),
     },
+    ...composerPaletteCommands(state),
     {
       id: "nav-unread",
       title: "Go to Unread",

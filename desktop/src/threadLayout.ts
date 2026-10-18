@@ -1,4 +1,4 @@
-import { PANEL_LAYOUT, clamp } from "./panelLayout";
+import { PANEL_LAYOUT, clamp } from "./panelLayout.ts";
 
 export const THREAD_LAYOUT = {
   minPane: PANEL_LAYOUT.threadMin,

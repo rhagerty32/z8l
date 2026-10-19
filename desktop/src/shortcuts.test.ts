@@ -655,3 +655,34 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   assert.equal(eventMatchesBinding(press({ key: "F10", shiftKey: true }), getBinding("openContextMenu")), true);
   assert.equal(eventMatchesBinding(press({ key: "f10", shiftKey: true }), getBinding("openContextMenu")), true);
 });
+
+test("undo and focus toast use Mac keycaps and do not collide", () => {
+  const undo = SHORTCUTS.find((item) => item.id === "undo");
+  const redo = SHORTCUTS.find((item) => item.id === "redo");
+  const focus = SHORTCUTS.find((item) => item.id === "focusToast");
+  assert.ok(undo);
+  assert.ok(redo);
+  assert.ok(focus);
+  assert.equal(undo.section, "thread");
+  assert.equal(undo.label, "Undo last action");
+  assert.match(undo.description, /text field/);
+  assert.match(undo.description, /⌘Z/);
+  assert.deepEqual(undo.default, { key: "z", meta: true });
+  assert.equal(formatShortcut(undo.default), "⌘Z");
+  assert.deepEqual(shortcutKeyParts(undo.default), ["⌘", "Z"]);
+  assert.equal(focus.label, "Focus latest toast");
+  assert.match(focus.description, /⇥/);
+  assert.match(focus.description, /↵/);
+  assert.match(focus.description, /⎋/);
+  assert.deepEqual(focus.default, { key: "z" });
+  assert.equal(formatShortcut(focus.default), "Z");
+  assert.equal(formatShortcut(redo.default), "⇧⌘Z");
+  assert.equal(/Ctrl|Windows/i.test(undo.label + undo.description + focus.label + focus.description), false);
+  assert.equal(findShortcutConflict("undo", getBinding("undo")), null);
+  assert.equal(findShortcutConflict("focusToast", getBinding("focusToast")), null);
+  assert.equal(findShortcutConflict("redo", getBinding("redo")), null);
+  assert.equal(eventMatchesBinding(press({ key: "z", metaKey: true }), undo.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "z" }), undo.default), false);
+  assert.equal(eventMatchesBinding(press({ key: "z" }), focus.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "z", metaKey: true }), focus.default), false);
+});

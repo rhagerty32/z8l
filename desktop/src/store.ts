@@ -123,7 +123,16 @@ import {
   soonestScheduledAt,
   upsertScheduledSend,
 } from "./scheduledSends";
-import { createUndoStack, type UndoEntry } from "./undoStack";
+import { dismissActionToast, pushActionToast } from "./actionToast";
+import {
+  focusListRow,
+  focusedListConversationId,
+  getThreadMultiSelect,
+  listPaneHasFocus,
+  setThreadMultiSelect,
+  type ThreadMultiSelect,
+} from "./threadMultiSelect";
+import { createUndoStack, mergeUndoEntries, type UndoEntry } from "./undoStack";
 
 export type SettingsSection =
   | "general"
@@ -241,15 +250,89 @@ const queuedSends = new Map<string, QueuedSend>();
 const SEND_UNDO_MS = 5000;
 const mailboxUndo = createUndoStack();
 let skipMailboxUndo = false;
+let actionSeq = 0;
+let batchDepth = 0;
 
-function recordMailboxUndo(entry: UndoEntry) {
+type SelectionSnap = {
+  selectedID: string | null;
+  multi: ThreadMultiSelect;
+  listFocused: boolean;
+  focusedId: string | null;
+};
+
+let batch: { snap: SelectionSnap; entries: UndoEntry[] } | null = null;
+
+function captureSelection(): SelectionSnap {
+  const multi = getThreadMultiSelect();
+  return {
+    selectedID: state.selectedID,
+    multi: { ids: [...multi.ids], anchor: multi.anchor },
+    listFocused: listPaneHasFocus(),
+    focusedId: focusedListConversationId(state.selectedID),
+  };
+}
+
+function restoreSelection(snap: SelectionSnap) {
+  const known = new Set(state.conversations.map((conversation) => conversation.id));
+  const ids = snap.multi.ids.filter((id) => known.has(id));
+  const anchor = snap.multi.anchor && ids.includes(snap.multi.anchor) ? snap.multi.anchor : (ids.at(-1) ?? null);
+  setThreadMultiSelect(ids.length === 0 ? { ids: [], anchor: null } : { ids, anchor });
+  if (snap.selectedID && known.has(snap.selectedID) && snap.selectedID !== state.selectedID) {
+    actions().selectConversation(snap.selectedID);
+  }
+  if (!snap.listFocused) return;
+  const focusId = snap.focusedId && known.has(snap.focusedId) ? snap.focusedId : snap.selectedID;
+  focusListRow(focusId);
+}
+
+function commitUndo(entry: UndoEntry, snap: SelectionSnap | null) {
+  const toastId = `action-${++actionSeq}`;
+  const count = entry.count ?? 1;
+  const wrapped: UndoEntry = {
+    ...entry,
+    toastId,
+    count,
+    undo: () => {
+      entry.undo();
+      if (snap) restoreSelection(snap);
+    },
+  };
+  mailboxUndo.push(wrapped);
+  pushActionToast({ id: toastId, verb: entry.label, count, undoable: true });
+}
+
+function recordMailboxUndo(entry: UndoEntry, snap: SelectionSnap | null) {
   if (skipMailboxUndo) return;
-  mailboxUndo.push(entry);
+  if (batchDepth > 0 && batch) {
+    batch.entries.push(entry);
+    return;
+  }
+  commitUndo(entry, snap);
+}
+
+/** Group the undo entries recorded inside `fn` into one toast and one ⌘Z step. */
+export function beginMailboxAction() {
+  if (batchDepth === 0) batch = { snap: captureSelection(), entries: [] };
+  batchDepth += 1;
+}
+
+export function endMailboxAction() {
+  if (batchDepth === 0) return;
+  batchDepth -= 1;
+  if (batchDepth > 0) return;
+  const current = batch;
+  batch = null;
+  if (!current || current.entries.length === 0) return;
+  const merged = mergeUndoEntries(current.entries);
+  if (!merged) return;
+  commitUndo(merged, current.snap);
 }
 
 function forgetMailboxUndo(key: string) {
   if (skipMailboxUndo) return;
-  mailboxUndo.drop(key);
+  for (const entry of mailboxUndo.drop(key)) {
+    if (entry.toastId) dismissActionToast(entry.toastId);
+  }
 }
 
 type QueuedSend = {
@@ -278,7 +361,7 @@ function enqueueSend(job: Omit<QueuedSend, "timer">) {
     if (!current) return;
     queuedSends.delete(job.messageID);
     syncQueuedSendIDs();
-    mailboxUndo.drop(`send:${job.messageID}`);
+    forgetMailboxUndo(`send:${job.messageID}`);
     current.flush();
   }, SEND_UNDO_MS);
   queuedSends.set(job.messageID, { ...job, timer });
@@ -286,21 +369,27 @@ function enqueueSend(job: Omit<QueuedSend, "timer">) {
 }
 
 function recordSendUndo(messageID: string) {
-  recordMailboxUndo({
-    key: `send:${messageID}`,
-    label: "Send",
-    undo: () => actions().unsend(messageID),
-    redo: () => {},
-  });
+  recordMailboxUndo(
+    {
+      key: `send:${messageID}`,
+      label: "Sent",
+      undo: () => actions().unsend(messageID),
+      redo: () => {},
+    },
+    null,
+  );
 }
 
 function recordScheduleUndo(messageID: string) {
-  recordMailboxUndo({
-    key: `schedule:${messageID}`,
-    label: "Schedule send",
-    undo: () => actions().cancelScheduled(messageID),
-    redo: () => {},
-  });
+  recordMailboxUndo(
+    {
+      key: `schedule:${messageID}`,
+      label: "Scheduled",
+      undo: () => actions().cancelScheduled(messageID),
+      redo: () => {},
+    },
+    null,
+  );
 }
 
 function applyArchiveMove(id: string) {
@@ -1691,7 +1780,18 @@ export function actions() {
       if (!mailboxUndo.peekUndo()) return;
       skipMailboxUndo = true;
       try {
-        mailboxUndo.undo();
+        const entry = mailboxUndo.undo();
+        if (entry?.toastId) dismissActionToast(entry.toastId);
+      } finally {
+        skipMailboxUndo = false;
+      }
+    },
+
+    undoToast(toastId: string) {
+      skipMailboxUndo = true;
+      try {
+        const entry = mailboxUndo.undoByToast(toastId);
+        dismissActionToast(entry?.toastId ?? toastId);
       } finally {
         skipMailboxUndo = false;
       }
@@ -1701,7 +1801,14 @@ export function actions() {
       if (!mailboxUndo.peekRedo()) return;
       skipMailboxUndo = true;
       try {
-        mailboxUndo.redo();
+        const entry = mailboxUndo.redo();
+        if (!entry) return;
+        pushActionToast({
+          id: entry.toastId,
+          verb: entry.label,
+          count: entry.count ?? 1,
+          undoable: Boolean(entry.toastId),
+        });
       } finally {
         skipMailboxUndo = false;
       }
@@ -1718,23 +1825,31 @@ export function actions() {
         actions().unarchive(id);
         return;
       }
+      const snap = captureSelection();
       applyArchiveMove(id);
-      recordMailboxUndo({
-        label: "Archive",
-        undo: () => applyUnarchiveMove(id),
-        redo: () => applyArchiveMove(id),
-      });
+      recordMailboxUndo(
+        {
+          label: "Archived",
+          undo: () => applyUnarchiveMove(id),
+          redo: () => applyArchiveMove(id),
+        },
+        snap,
+      );
     },
 
     unarchive(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || conversation.mailbox !== "archive") return;
+      const snap = captureSelection();
       applyUnarchiveMove(id);
-      recordMailboxUndo({
-        label: "Unarchive",
-        undo: () => applyArchiveMove(id),
-        redo: () => applyUnarchiveMove(id),
-      });
+      recordMailboxUndo(
+        {
+          label: "Restored",
+          undo: () => applyArchiveMove(id),
+          redo: () => applyUnarchiveMove(id),
+        },
+        snap,
+      );
     },
 
     trash(id: string) {
@@ -1750,24 +1865,32 @@ export function actions() {
         removeConversation(id);
         return;
       }
+      const snap = captureSelection();
       moveMailbox(id, "trash");
-      recordMailboxUndo({
-        label: "Trash",
-        undo: () => moveMailbox(id, prevMailbox),
-        redo: () => actions().trash(id),
-      });
+      recordMailboxUndo(
+        {
+          label: "Trashed",
+          undo: () => moveMailbox(id, prevMailbox),
+          redo: () => actions().trash(id),
+        },
+        snap,
+      );
     },
 
     setSpam(id: string, spam: boolean) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
       if (spam ? conversation.mailbox === "spam" : conversation.mailbox !== "spam") return;
+      const snap = captureSelection();
       applySetSpamMove(id, spam);
-      recordMailboxUndo({
-        label: spam ? "Spam" : "Not spam",
-        undo: () => applySetSpamMove(id, !spam),
-        redo: () => applySetSpamMove(id, spam),
-      });
+      recordMailboxUndo(
+        {
+          label: spam ? "Marked as spam" : "Marked not spam",
+          undo: () => applySetSpamMove(id, !spam),
+          redo: () => applySetSpamMove(id, spam),
+        },
+        snap,
+      );
     },
 
     renameConversation(id: string, title: string | null) {
@@ -1870,6 +1993,7 @@ export function actions() {
     markUnread(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || conversation.unread) return;
+      const snap = captureSelection();
       const self = state.account?.email.trim().toLowerCase() ?? "";
       const list = (state.messages[id] ?? []).map((message) => {
         if (message.isDraft || (self && message.from.trim().toLowerCase() === self)) {
@@ -1888,16 +2012,20 @@ export function actions() {
         ),
       });
       if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
-      recordMailboxUndo({
-        label: "Mark unread",
-        undo: () => actions().markRead(id),
-        redo: () => actions().markUnread(id),
-      });
+      recordMailboxUndo(
+        {
+          label: "Marked unread",
+          undo: () => actions().markRead(id),
+          redo: () => actions().markUnread(id),
+        },
+        snap,
+      );
     },
 
     markRead(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation || !conversation.unread) return;
+      const snap = captureSelection();
       dismissSnoozeUnread(id);
       forgetOpenedUnread(id);
       const list = state.messages[id] ?? [];
@@ -1909,16 +2037,20 @@ export function actions() {
         },
       });
       if (state.dataMode === "real") void desktopAPI()?.markRead(id);
-      recordMailboxUndo({
-        label: "Mark read",
-        undo: () => actions().markUnread(id),
-        redo: () => actions().markRead(id),
-      });
+      recordMailboxUndo(
+        {
+          label: "Marked read",
+          undo: () => actions().markUnread(id),
+          redo: () => actions().markRead(id),
+        },
+        snap,
+      );
     },
 
     snooze(id: string, until: Date) {
       if (until.getTime() <= Date.now()) return;
       const previous = getSnoozedUntil(id);
+      const snap = captureSelection();
       setSnoozeUntil(id, until);
       pushSnoozeNotification(id);
       if (state.selectedID === id || layoutHasID(state.threadLayout, id)) {
@@ -1928,22 +2060,26 @@ export function actions() {
           return { ...next, selectedID: listedConversations(next)[0]?.id ?? null };
         });
       }
-      recordMailboxUndo({
-        label: "Snooze",
-        undo: () => {
-          if (previous && new Date(previous).getTime() > Date.now()) {
-            actions().snooze(id, new Date(previous));
-          } else {
-            actions().unsnooze(id);
-          }
+      recordMailboxUndo(
+        {
+          label: "Snoozed",
+          undo: () => {
+            if (previous && new Date(previous).getTime() > Date.now()) {
+              actions().snooze(id, new Date(previous));
+            } else {
+              actions().unsnooze(id);
+            }
+          },
+          redo: () => actions().snooze(id, until),
         },
-        redo: () => actions().snooze(id, until),
-      });
+        snap,
+      );
     },
 
     unsnooze(id: string) {
       const previous = getSnoozedUntil(id);
       if (!isSnoozed(id) || !previous) return;
+      const snap = captureSelection();
       clearSnoozeUntil(id);
       void desktopAPI()?.cancelSnoozeNotification?.(id);
       if (state.selectedID === id) {
@@ -1952,11 +2088,14 @@ export function actions() {
           set({ selectedID: listed[0]?.id ?? null, composing: false });
         }
       }
-      recordMailboxUndo({
-        label: "Unsnooze",
-        undo: () => actions().snooze(id, new Date(previous)),
-        redo: () => actions().unsnooze(id),
-      });
+      recordMailboxUndo(
+        {
+          label: "Unsnoozed",
+          undo: () => actions().snooze(id, new Date(previous)),
+          redo: () => actions().unsnooze(id),
+        },
+        snap,
+      );
     },
 
     toggleWaitingDismiss(id: string) {
@@ -1966,13 +2105,17 @@ export function actions() {
       const status = waitingStatus(conversation, waitingCtx(state));
       if (!status) return;
       const last = state.messages[id]?.at(-1);
+      const snap = captureSelection();
       if (status === "dismissed") {
         clearWaitingDismiss(id);
-        recordMailboxUndo({
-          label: "Waiting",
-          undo: () => dismissWaiting(id, last?.sentAt),
-          redo: () => clearWaitingDismiss(id),
-        });
+        recordMailboxUndo(
+          {
+            label: "Marked waiting",
+            undo: () => dismissWaiting(id, last?.sentAt),
+            redo: () => clearWaitingDismiss(id),
+          },
+          snap,
+        );
         return;
       }
       dismissWaiting(id, last?.sentAt);
@@ -1983,11 +2126,14 @@ export function actions() {
           return { ...next, selectedID: listedConversations(next)[0]?.id ?? null };
         });
       }
-      recordMailboxUndo({
-        label: "Done",
-        undo: () => clearWaitingDismiss(id),
-        redo: () => dismissWaiting(id, last?.sentAt),
-      });
+      recordMailboxUndo(
+        {
+          label: "Marked done",
+          undo: () => clearWaitingDismiss(id),
+          redo: () => dismissWaiting(id, last?.sentAt),
+        },
+        snap,
+      );
     },
 
     resurfaceSnoozed(ids: string[]) {
@@ -2036,13 +2182,24 @@ export function actions() {
 
     togglePin(id: string) {
       const conversation = state.conversations.find((c) => c.id === id);
-      const nextPinned = conversation?.pinnedAt ? null : new Date().toISOString();
+      if (!conversation) return;
+      const wasPinned = Boolean(conversation.pinnedAt);
+      const nextPinned = wasPinned ? null : new Date().toISOString();
+      const snap = captureSelection();
       set({
         conversations: state.conversations.map((c) =>
           c.id === id ? { ...c, pinnedAt: nextPinned } : c,
         ),
       });
       if (state.dataMode === "real") void desktopAPI()?.pin(id, Boolean(nextPinned));
+      recordMailboxUndo(
+        {
+          label: wasPinned ? "Unpinned" : "Pinned",
+          undo: () => actions().togglePin(id),
+          redo: () => actions().togglePin(id),
+        },
+        snap,
+      );
     },
 
     renamePerson(email: string, name: string) {
@@ -2082,15 +2239,19 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
       const previous = conversation.userLabelIDs ?? [];
+      const snap = captureSelection();
       persistConversationLabels(id, userLabelIDs);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
       });
-      recordMailboxUndo({
-        label: "Labels",
-        undo: () => actions().setConversationLabels(id, previous),
-        redo: () => actions().setConversationLabels(id, userLabelIDs),
-      });
+      recordMailboxUndo(
+        {
+          label: "Labeled",
+          undo: () => actions().setConversationLabels(id, previous),
+          redo: () => actions().setConversationLabels(id, userLabelIDs),
+        },
+        snap,
+      );
     },
 
     openSettings(section: SettingsSection = "general") {
@@ -2184,16 +2345,20 @@ export function actions() {
       const userLabelIDs = adding
         ? [...current, labelID]
         : current.filter((existing) => existing !== labelID);
+      const snap = captureSelection();
       persistConversationLabels(id, userLabelIDs);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
       });
       const name = state.gmailLabels.find((label) => label.id === labelID)?.name ?? "label";
-      recordMailboxUndo({
-        label: adding ? `Label ${name}` : `Unlabel ${name}`,
-        undo: () => actions().toggleUserLabel(labelID, id),
-        redo: () => actions().toggleUserLabel(labelID, id),
-      });
+      recordMailboxUndo(
+        {
+          label: adding ? `Labeled ${name}` : `Removed ${name}`,
+          undo: () => actions().toggleUserLabel(labelID, id),
+          redo: () => actions().toggleUserLabel(labelID, id),
+        },
+        snap,
+      );
     },
 
     assignLabelHotkey(labelID: string, binding: ShortcutBinding): string | null {

@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  TOAST_CAP,
+  TOAST_MS,
+  dismissActionToast,
+  getActionToasts,
+  getToastAnnouncement,
+  pauseActionToasts,
+  pushActionToast,
+  resetActionToasts,
+  resumeActionToasts,
+  sweepActionToasts,
+  toastAnnouncement,
+  toastCopy,
+} from "./actionToast.ts";
+
+test("toast copy names the verb and the count", () => {
+  assert.equal(toastCopy("Archived", 1), "Archived");
+  assert.equal(toastCopy("Archived", 3), "Archived 3");
+  assert.equal(toastAnnouncement("Trashed", 2, true), "Trashed 2. Undo.");
+  assert.equal(toastAnnouncement("Sent", 1, true), "Sent. Undo.");
+});
+
+test("the stack caps at the newest toasts", () => {
+  resetActionToasts();
+  for (let i = 1; i <= TOAST_CAP + 2; i += 1) {
+    pushActionToast({ id: `t${i}`, verb: `Did ${i}`, count: i }, 0);
+  }
+  const visible = getActionToasts();
+  assert.equal(visible.length, TOAST_CAP);
+  assert.deepEqual(
+    visible.map((toast) => toast.id),
+    ["t3", "t4", "t5"],
+  );
+  assert.equal(visible.at(-1)?.verb, "Did 5");
+});
+
+test("hover pause holds the timer, then it dismisses from the remaining time", () => {
+  resetActionToasts();
+  pushActionToast({ id: "hold", verb: "Snoozed" }, 1_000);
+  pauseActionToasts(1_000 + 1_000);
+  assert.equal(sweepActionToasts(1_000 + TOAST_MS + 10_000), false);
+  assert.equal(getActionToasts().length, 1);
+  resumeActionToasts(20_000);
+  const remaining = TOAST_MS - 1_000;
+  assert.equal(sweepActionToasts(20_000 + remaining - 1), false);
+  assert.equal(sweepActionToasts(20_000 + remaining), true);
+  assert.deepEqual(getActionToasts(), []);
+});
+
+test("dismiss removes one toast and a fresh push replaces the same id", () => {
+  resetActionToasts();
+  pushActionToast({ id: "a", verb: "Archived" }, 0);
+  pushActionToast({ id: "b", verb: "Trashed", count: 2 }, 0);
+  dismissActionToast("a");
+  assert.deepEqual(getActionToasts().map((toast) => toast.id), ["b"]);
+  pushActionToast({ id: "b", verb: "Trashed", count: 2 }, 0);
+  assert.deepEqual(getActionToasts().map((toast) => toast.id), ["b"]);
+});
+
+test("a push announces on the live region after the current turn", async () => {
+  resetActionToasts();
+  pushActionToast({ verb: "Pinned", count: 4 }, 0);
+  assert.equal(getToastAnnouncement(), "");
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(getToastAnnouncement(), "Pinned 4. Undo.");
+  resetActionToasts();
+});

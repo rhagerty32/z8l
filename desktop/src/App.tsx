@@ -52,6 +52,7 @@ import {
   toggleFocusedMessage,
 } from "./messageFocus";
 import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
+import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { rememberSettingsReturn } from "./settingsKeyboard";
@@ -533,6 +534,14 @@ export function App() {
         }
       }
 
+      if (!typing && eventMatchesShortcut(e, "focusToast")) {
+        if (goOpen || keysOpen || paletteOpen || state.settingsOpen) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        focusLatestActionToast();
+        return;
+      }
+
       if (eventMatchesShortcut(e, "focusNextSurface")) {
         if (e.repeat || messageNavBlocked() || composeNestedOverlayOpen()) return;
         if (focusAdjacentSurface(1)) e.preventDefault();
@@ -707,6 +716,7 @@ export function App() {
     prefs.waitingEnabled,
     paletteOpen,
     keysOpen,
+    goOpen,
     find.hits.length,
   ]);
 
@@ -782,6 +792,7 @@ export function App() {
           }}
         />
       ) : null}
+      <ActionToasts />
     </>
   );
 }

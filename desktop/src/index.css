@@ -17484,3 +17484,93 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-size: 11px;
   color: var(--text-3);
 }
+
+/* One frame per toast. The stack itself has no well. Sits on the list, clear of the composer. */
+.action-toasts {
+  position: fixed;
+  z-index: 55;
+  left: calc(var(--sidebar-width, 216px) + var(--shell-inset) + 10px);
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(280px, calc(var(--list-width, 292px) - 20px));
+  pointer-events: none;
+}
+
+.action-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 36px;
+  margin: 0;
+  padding: 4px 4px 4px 14px;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 12px 28px rgb(0 0 0 / 0.28);
+  color: var(--text);
+  outline: none;
+}
+
+.action-toast:focus-visible {
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 12px 28px rgb(0 0 0 / 0.28),
+    0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.action-toast-copy {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--type-body);
+  font-weight: 520;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.action-toast-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+}
+
+.action-toast-undo:hover {
+  background: var(--hover);
+}
+
+.action-toast-undo:focus,
+.action-toast-undo:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 11%, var(--hover));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
+}
+
+.action-toast .shortcut-keycap {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 11px;
+}

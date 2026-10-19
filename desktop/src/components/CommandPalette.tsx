@@ -56,6 +56,7 @@ import {
   useShortcutBindings,
 } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
+import { focusLatestActionToast } from "./ActionToasts";
 import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
@@ -656,12 +657,26 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
   const commands: PaletteCommand[] = [
     {
       id: "undo",
-      title: "Undo",
-      subtitle: "Undo the last mailbox action",
+      title: "Undo last action",
+      subtitle: "Undo the last archive, move, label, snooze, pin, or send",
       shortcut: "undo",
       icon: <Undo2 size={14} strokeWidth={1.75} />,
+      home: true,
       group: "thread",
       run: () => actions().undoMailbox(),
+    },
+    {
+      id: "focus-toast",
+      title: "Focus latest toast",
+      subtitle: "Move to the newest toast. ↵ undoes, ⎋ dismisses",
+      shortcut: "focusToast",
+      icon: <Keyboard size={14} strokeWidth={1.75} />,
+      home: true,
+      keepFocus: true,
+      group: "thread",
+      run: () => {
+        window.setTimeout(() => focusLatestActionToast(), 0);
+      },
     },
     {
       id: "redo",

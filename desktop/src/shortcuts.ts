@@ -42,6 +42,7 @@ export type ShortcutId =
   | "markUnread"
   | "undo"
   | "redo"
+  | "focusToast"
   | "archive"
   | "togglePin"
   | "toggleMute"
@@ -298,8 +299,8 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   {
     id: "undo",
     section: "thread",
-    label: "Undo",
-    description: "Undo the last mailbox action (archive, label, send, and similar).",
+    label: "Undo last action",
+    description: "Undo the last archive, trash, move, label, read state, snooze, pin, or send. In a text field, ⌘Z edits text.",
     default: { key: "z", meta: true },
   },
   {
@@ -308,6 +309,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Redo",
     description: "Redo the last undone mailbox action.",
     default: { key: "z", meta: true, shift: true },
+  },
+  {
+    id: "focusToast",
+    section: "thread",
+    label: "Focus latest toast",
+    description: "Move focus to the newest toast. ⇥ reaches Undo, ↵ undoes, and ⎋ dismisses and returns focus.",
+    default: { key: "z" },
   },
   {
     id: "archive",

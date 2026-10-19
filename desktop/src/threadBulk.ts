@@ -1,5 +1,5 @@
 import { isThreadMuted, setThreadMuted } from "./appPrefs";
-import { actions, getState, listedConversations } from "./store";
+import { actions, beginMailboxAction, endMailboxAction, getState, listedConversations } from "./store";
 import {
   clearThreadMultiSelect,
   currentSelectionIds,
@@ -65,23 +65,28 @@ export function runBulk(ids: string[], apply: (id: string) => void, removes: boo
   const focusedBefore = focusedListConversationId(openId);
   const listFocused = listPaneHasFocus();
   const removed = new Set(ids);
-  for (const id of ids) apply(id);
-  if (!removes) return;
-  const kept = getThreadMultiSelect().ids.filter((id) => !removed.has(id));
-  setThreadMultiSelect(kept.length === 0 ? { ids: [], anchor: null } : { ids: kept, anchor: kept[kept.length - 1] ?? null });
-  const focusedGone = focusedBefore != null && removed.has(focusedBefore);
-  const openGone = openId != null && removed.has(openId);
-  if (!focusedGone && !openGone) {
-    if (listFocused) focusListRow(openId);
-    return;
+  beginMailboxAction();
+  try {
+    for (const id of ids) apply(id);
+    if (!removes) return;
+    const kept = getThreadMultiSelect().ids.filter((id) => !removed.has(id));
+    setThreadMultiSelect(kept.length === 0 ? { ids: [], anchor: null } : { ids: kept, anchor: kept[kept.length - 1] ?? null });
+    const focusedGone = focusedBefore != null && removed.has(focusedBefore);
+    const openGone = openId != null && removed.has(openId);
+    if (!focusedGone && !openGone) {
+      if (listFocused) focusListRow(openId);
+      return;
+    }
+    const next = nextFocusAfterRemoval(visible, ids);
+    if (next && listedConversations().some((conversation) => conversation.id === next)) {
+      if (getState().selectedID !== next) actions().selectConversation(next);
+      if (listFocused) focusListRow(next);
+      return;
+    }
+    if (listFocused) focusListRow(listedConversations()[0]?.id ?? null);
+  } finally {
+    endMailboxAction();
   }
-  const next = nextFocusAfterRemoval(visible, ids);
-  if (next && listedConversations().some((conversation) => conversation.id === next)) {
-    if (getState().selectedID !== next) actions().selectConversation(next);
-    if (listFocused) focusListRow(next);
-    return;
-  }
-  if (listFocused) focusListRow(listedConversations()[0]?.id ?? null);
 }
 
 export function bulkArchive(ids: string[]) {

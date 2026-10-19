@@ -358,12 +358,15 @@ test("surface focus is bare [ and ] and does not collide", () => {
     clearRowSelection: ["cancel"],
     openConversationMenu: ["openSidebarMenu"],
     openSidebarMenu: ["openConversationMenu"],
-    openMessageMenu: ["sidebarOpen"],
-    sidebarOpen: ["openMessageMenu"],
-    settingsNextSection: ["sidebarNext"],
-    sidebarNext: ["settingsNextSection"],
-    settingsPreviousSection: ["sidebarPrevious"],
-    sidebarPrevious: ["settingsPreviousSection"],
+    openMessageMenu: ["sidebarOpen", "inspectorOpen"],
+    sidebarOpen: ["openMessageMenu", "inspectorOpen"],
+    inspectorOpen: ["openMessageMenu", "sidebarOpen"],
+    settingsNextSection: ["sidebarNext", "inspectorNext"],
+    sidebarNext: ["settingsNextSection", "inspectorNext"],
+    inspectorNext: ["sidebarNext", "settingsNextSection"],
+    settingsPreviousSection: ["sidebarPrevious", "inspectorPrevious"],
+    sidebarPrevious: ["settingsPreviousSection", "inspectorPrevious"],
+    inspectorPrevious: ["sidebarPrevious", "settingsPreviousSection"],
     settingsOpenSection: ["sidebarExpand"],
     sidebarExpand: ["settingsOpenSection"],
     settingsBackToSections: ["sidebarCollapse"],
@@ -459,7 +462,7 @@ function press(partial: Partial<KeyboardEvent>): KeyboardEvent {
 test("shortcut reference lists the live mailbox chords in Navigation, Thread actions, and Go to", () => {
   assert.deepEqual(
     SHORTCUT_SECTIONS.map((section) => section.title),
-    ["Navigation", "Sidebar", "Thread actions", "Go to", "Message", "Composer", "View", "Settings"],
+    ["Navigation", "Sidebar", "Inspector", "Thread actions", "Go to", "Message", "Composer", "View", "Settings"],
   );
 
   const expectKey = (id: string, section: string, binding: { key: string; shift?: boolean; meta?: boolean }) => {
@@ -622,6 +625,32 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   assert.deepEqual(shortcutKeyParts(getBinding("openContextMenu")), ["⇧", "F10"]);
   assert.deepEqual(shortcutKeyParts(getBinding("focusSidebar")), ["⌘", "\\"]);
   assert.equal(eventMatchesBinding(press({ key: "\\", metaKey: true }), getBinding("focusSidebar")), true);
+
+  const expectInspector = (
+    id: string,
+    binding: { key: string; meta?: boolean },
+  ) => {
+    const item = SHORTCUTS.find((shortcut) => shortcut.id === id);
+    assert.ok(item, id);
+    assert.equal(item.section, "inspector", id);
+    assert.equal(item.default.key, binding.key, id);
+    assert.equal(Boolean(item.default.meta), Boolean(binding.meta), id);
+    assert.equal(Boolean(item.default.shift), false, id);
+    assert.equal(/Ctrl|Cmd|Windows/i.test(item.label + item.description + formatShortcut(item.default)), false, id);
+    assert.equal(findShortcutConflict(id, getBinding(id)), null, id);
+  };
+
+  expectInspector("focusInspector", { key: "]", meta: true });
+  expectInspector("inspectorNext", { key: "arrowdown" });
+  expectInspector("inspectorPrevious", { key: "arrowup" });
+  expectInspector("inspectorOpen", { key: "enter" });
+  assert.equal(formatShortcut(getBinding("focusInspector")), "⌘]");
+  assert.deepEqual(shortcutKeyParts(getBinding("focusInspector")), ["⌘", "]"]);
+  assert.match(SHORTCUTS.find((item) => item.id === "focusInspector")?.description ?? "", /⎋/);
+  assert.match(SHORTCUTS.find((item) => item.id === "inspectorNext")?.description ?? "", /J does the same/);
+  assert.match(SHORTCUTS.find((item) => item.id === "inspectorPrevious")?.description ?? "", /K does the same/);
+  assert.equal(eventMatchesBinding(press({ key: "]", metaKey: true }), getBinding("focusInspector")), true);
+  assert.equal(eventMatchesBinding(press({ key: "]" }), getBinding("focusInspector")), false);
   assert.equal(eventMatchesBinding(press({ key: "9", metaKey: true }), getBinding("openAccountSwitcher")), true);
   assert.equal(eventMatchesBinding(press({ key: "F10", shiftKey: true }), getBinding("openContextMenu")), true);
   assert.equal(eventMatchesBinding(press({ key: "f10", shiftKey: true }), getBinding("openContextMenu")), true);

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from "react-dom";
 import { Bell, BellOff, Check, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Trash2, Undo2, Users } from "lucide-react";
 import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
+import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "../conversationActions";
@@ -1624,6 +1625,58 @@ function paletteCommands(
           if (surfaceOf(document.activeElement) === "sidebar") focusMailSurface("list");
           else focusMailSurface("sidebar");
         }, 0);
+      },
+    },
+    {
+      id: "focus-inspector",
+      title: "Focus inspector",
+      subtitle: "Move into people, labels, and files. Press again for the thread list",
+      shortcut: "focusInspector",
+      icon: <Icon name="inspector" size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => {
+          if (surfaceOf(document.activeElement) === "inspector") focusMailSurface("list");
+          else requestInspectorFocus();
+        }, 0);
+      },
+    },
+    {
+      id: "inspector-next",
+      title: "Next inspector row",
+      subtitle: "Move down the inspector",
+      shortcut: "inspectorNext",
+      icon: <Icon name="chevronDown" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => dispatchInspectorCommand("ArrowDown"), 0);
+      },
+    },
+    {
+      id: "inspector-previous",
+      title: "Previous inspector row",
+      subtitle: "Move up the inspector",
+      shortcut: "inspectorPrevious",
+      icon: <Icon name="chevronUp" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => dispatchInspectorCommand("ArrowUp"), 0);
+      },
+    },
+    {
+      id: "inspector-open",
+      title: "Open inspector row",
+      subtitle: "Run the focused person, label, or file",
+      shortcut: "inspectorOpen",
+      icon: <Icon name="chevronRight" size={14} />,
+      keepFocus: true,
+      group: "navigate",
+      run: () => {
+        window.setTimeout(() => dispatchInspectorCommand("Enter"), 0);
       },
     },
     {

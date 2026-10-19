@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 
-export type ShortcutSection = "navigation" | "sidebar" | "thread" | "go" | "message" | "composer" | "view" | "settings";
+export type ShortcutSection = "navigation" | "sidebar" | "inspector" | "thread" | "go" | "message" | "composer" | "view" | "settings";
 
 export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
   { id: "navigation", title: "Navigation" },
   { id: "sidebar", title: "Sidebar" },
+  { id: "inspector", title: "Inspector" },
   { id: "thread", title: "Thread actions" },
   { id: "go", title: "Go to" },
   { id: "message", title: "Message" },
@@ -79,6 +80,10 @@ export type ShortcutId =
   | "goSnoozed"
   | "goScheduled"
   | "focusSidebar"
+  | "focusInspector"
+  | "inspectorNext"
+  | "inspectorPrevious"
+  | "inspectorOpen"
   | "sidebarNext"
   | "sidebarPrevious"
   | "sidebarOpen"
@@ -613,6 +618,34 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     default: { key: "." },
   },
   {
+    id: "focusInspector",
+    section: "inspector",
+    label: "Focus inspector",
+    description: "Move focus into the inspector, opening it if it is hidden. Press again to focus the thread list. ⎋ returns to where you came from.",
+    default: { key: "]", meta: true },
+  },
+  {
+    id: "inspectorNext",
+    section: "inspector",
+    label: "Next inspector row",
+    description: "Move to the next person, label, or file while the inspector is focused. J does the same.",
+    default: { key: "arrowdown" },
+  },
+  {
+    id: "inspectorPrevious",
+    section: "inspector",
+    label: "Previous inspector row",
+    description: "Move to the previous person, label, or file while the inspector is focused. K does the same.",
+    default: { key: "arrowup" },
+  },
+  {
+    id: "inspectorOpen",
+    section: "inspector",
+    label: "Open inspector row",
+    description: "Run the focused person, label, mute, or file. Space does the same.",
+    default: { key: "enter" },
+  },
+  {
     id: "toggleSidebar",
     section: "view",
     label: "Toggle sidebar",
@@ -872,16 +905,19 @@ const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[
   clearRowSelection: ["cancel"],
   openConversationMenu: ["openSidebarMenu"],
   openSidebarMenu: ["openConversationMenu"],
-  openMessageMenu: ["sidebarOpen"],
-  sidebarOpen: ["openMessageMenu"],
-  settingsNextSection: ["sidebarNext"],
-  sidebarNext: ["settingsNextSection"],
-  settingsPreviousSection: ["sidebarPrevious"],
-  sidebarPrevious: ["settingsPreviousSection"],
+  settingsNextSection: ["sidebarNext", "inspectorNext"],
+  sidebarNext: ["settingsNextSection", "inspectorNext"],
+  inspectorNext: ["sidebarNext", "settingsNextSection"],
+  settingsPreviousSection: ["sidebarPrevious", "inspectorPrevious"],
+  sidebarPrevious: ["settingsPreviousSection", "inspectorPrevious"],
+  inspectorPrevious: ["sidebarPrevious", "settingsPreviousSection"],
   settingsOpenSection: ["sidebarExpand"],
   sidebarExpand: ["settingsOpenSection"],
   settingsBackToSections: ["sidebarCollapse"],
   sidebarCollapse: ["settingsBackToSections"],
+  openMessageMenu: ["sidebarOpen", "inspectorOpen"],
+  sidebarOpen: ["openMessageMenu", "inspectorOpen"],
+  inspectorOpen: ["openMessageMenu", "sidebarOpen"],
 };
 
 function isContextualPeer(id: ShortcutId, other: ShortcutId) {

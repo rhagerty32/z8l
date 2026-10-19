@@ -6055,6 +6055,30 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   gap: 14px;
 }
 
+.inspector-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 8px 12px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.inspector-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.inspector-hints .shortcut-hint-keys {
+  gap: 3px;
+}
+
 .inspector-section {
   display: flex;
   flex-direction: column;
@@ -6208,11 +6232,14 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   z-index: 1;
 }
 
-.ghost-chip.inspector-chip:focus-visible {
+.ghost-chip.inspector-chip:focus-visible,
+.ghost-chip.inspector-chip.is-kb-focus {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow:
+    0 0 0 2px var(--bg-elev, #1c1c1c),
+    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 82%, white);
   color: var(--text);
   z-index: 1;
 }
@@ -6323,13 +6350,22 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .inspector-person.is-selected .inspector-person-hit:focus-visible,
+.inspector-person.is-selected .inspector-person-hit.is-kb-focus,
 .inspector-person-hit:focus-visible,
+.inspector-person-hit.is-kb-focus,
 .inspector-label-row.is-selected:focus-visible,
+.inspector-label-row.is-selected.is-kb-focus,
 .inspector-label-row:focus-visible,
+.inspector-label-row.is-kb-focus,
 .inspector-file-list .attach-card.is-rail.is-selected:focus-visible,
+.inspector-file-list .attach-card.is-rail.is-selected.is-kb-focus,
 .inspector-file-list .attach-card.is-rail:focus-visible,
+.inspector-file-list .attach-card.is-rail.is-kb-focus,
+.ghost-chip.inspector-chip.is-selected.is-kb-focus,
 .inspector-pane:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow:
+    0 0 0 2px var(--bg-elev, #1c1c1c),
+    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 82%, white);
 }
 
 .inspector-file-list .attach-card.is-rail {

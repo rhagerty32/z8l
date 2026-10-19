@@ -7,6 +7,7 @@ import {
   toggleSidebar,
   useAppPrefs,
 } from "./appPrefs";
+import { requestInspectorFocus } from "./inspectorFocus";
 import {
   CommandPalette,
   rememberCommandPaletteOpener,
@@ -399,6 +400,13 @@ export function App() {
         e.preventDefault();
         if (surfaceOf(document.activeElement) === "sidebar") focusMailSurface("list");
         else focusMailSurface("sidebar");
+        return;
+      }
+      if (eventMatchesShortcut(e, "focusInspector")) {
+        if (e.repeat || document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        e.preventDefault();
+        if (surfaceOf(document.activeElement) === "inspector") focusMailSurface("list");
+        else requestInspectorFocus();
         return;
       }
       if (eventMatchesShortcut(e, "openAccountSwitcher")) {

@@ -4,11 +4,13 @@ import {
   useAppPrefs,
 } from "../appPrefs";
 import { labelSwatch } from "../labelStorage";
+import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
-import { stepPersonItem } from "../personPopoverNav";
+import { useShortcutBindings } from "../shortcuts";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
+import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Conversation, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
@@ -88,7 +90,11 @@ export function ThreadInspector({
     if (!pane || !open) return;
     const onFocusIn = (event: FocusEvent) => {
       const prev = event.relatedTarget;
-      if (prev instanceof HTMLElement && !pane.contains(prev)) {
+      if (
+        prev instanceof HTMLElement &&
+        !pane.contains(prev) &&
+        !prev.closest(".person-popover, .attach-preview, .attach-preview-card, [data-z8l-menu], .menu")
+      ) {
         restoreRef.current = prev;
       }
       const item = event.target instanceof HTMLElement
@@ -101,9 +107,40 @@ export function ThreadInspector({
   }, [open, conversation?.id, vacant]);
 
   const activate = (item: HTMLElement | null) => {
+    const pane = paneRef.current;
+    pane?.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
     if (!item) return;
-    item.focus({ preventScroll: true });
+    item.classList.add("is-kb-focus");
+    item.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    item.scrollIntoView({ block: "nearest", inline: "nearest" });
     setSelectedKey(itemKeyOf(item));
+  };
+
+  const runItem = (item: HTMLElement | null) => {
+    if (!item) return;
+    const box = item.matches("label") ? item.querySelector<HTMLInputElement>("input[type='checkbox']") : null;
+    if (box) {
+      box.click();
+      return;
+    }
+    item.click();
+  };
+
+  const applyCommand = (items: HTMLElement[], command: InspectorCommand) => {
+    if (command.type === "back") {
+      paneRef.current?.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
+      restoreReadingFocus(restoreRef.current);
+      return;
+    }
+    if (command.type === "move") {
+      activate(items[command.index] ?? null);
+      return;
+    }
+    if (command.type === "open") {
+      const item = items[command.index] ?? null;
+      activate(item);
+      runItem(item);
+    }
   };
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -112,48 +149,42 @@ export function ThreadInspector({
 
     const pane = paneRef.current;
     if (!pane?.contains(event.target as Node)) return;
-
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      restoreReadingFocus(restoreRef.current);
-      return;
-    }
+    if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
 
     const items = inspectorItems(pane);
-    if (!items.length) return;
-
     const target = event.target instanceof HTMLElement ? event.target : null;
     const current = target?.closest<HTMLElement>("[data-inspector-item]") ?? null;
     const active = current ? items.indexOf(current) : -1;
-
-    if (event.key === "Tab") {
-      event.preventDefault();
-      event.stopPropagation();
-      activate(items[stepPersonItem(items.length, active, "Tab", event.shiftKey)] ?? null);
-      return;
-    }
-
-    if (
-      event.key === "ArrowDown" ||
-      event.key === "ArrowUp" ||
-      event.key === "ArrowRight" ||
-      event.key === "ArrowLeft" ||
-      event.key === "Home" ||
-      event.key === "End"
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      activate(items[stepPersonItem(items.length, active, event.key)] ?? null);
-      return;
-    }
-
-    if ((event.key === "Enter" || event.key === " ") && current && items.includes(current)) {
-      event.preventDefault();
-      event.stopPropagation();
-      current.click();
-    }
+    const result = inspectorKeyAction(items.length, active, {
+      key: event.key,
+      shift: event.shiftKey,
+      meta: event.metaKey,
+      alt: event.altKey,
+      ctrl: event.ctrlKey,
+    });
+    if (!result.handled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    applyCommand(items, result.command);
   };
+
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      const pane = paneRef.current;
+      if (!key || !pane || pane.hasAttribute("inert") || pane.getAttribute("aria-hidden") === "true") return;
+      const items = inspectorItems(pane);
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      let current = active?.closest<HTMLElement>("[data-inspector-item]") ?? null;
+      if (!current || !pane.contains(current)) current = null;
+      const index = current ? items.indexOf(current) : -1;
+      const result = inspectorKeyAction(items.length, index, { key });
+      if (result.command.type === "noop") return;
+      applyCommand(items, result.command);
+    };
+    window.addEventListener("z8l-inspector-command", onCommand as EventListener);
+    return () => window.removeEventListener("z8l-inspector-command", onCommand as EventListener);
+  });
 
   const paneClass = vacant ? "inspector-pane inspector-vacant" : "inspector-pane";
   const paneProps = {
@@ -174,6 +205,7 @@ export function ThreadInspector({
         <div className="inspector-scroll">
           <EmptyState title="Nothing open" detail="Select a thread to see people and files." />
         </div>
+        <InspectorHints />
       </aside>
     );
   }
@@ -286,7 +318,33 @@ export function ThreadInspector({
           )}
         </section>
       </div>
+      <InspectorHints />
     </aside>
+  );
+}
+
+function InspectorHints() {
+  const bindings = useShortcutBindings();
+  return (
+    <div className="inspector-hints" aria-hidden="true">
+      <span>
+        <ShortcutKeys binding={bindings.focusInspector} />
+        focus
+      </span>
+      <span>
+        <Keycaps parts={["J"]} />
+        <Keycaps parts={["K"]} />
+        move
+      </span>
+      <span>
+        <ShortcutKeys binding={bindings.inspectorOpen} />
+        open
+      </span>
+      <span>
+        <Keycaps parts={["⎋"]} />
+        back
+      </span>
+    </div>
   );
 }
 

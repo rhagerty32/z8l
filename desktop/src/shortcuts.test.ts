@@ -685,6 +685,31 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   assert.equal(eventMatchesBinding(press({ key: "f10", shiftKey: true }), getBinding("openContextMenu")), true);
 });
 
+test("search mail is / and does not collide with keyboard help", () => {
+  const search = SHORTCUTS.find((item) => item.id === "searchMail");
+  const help = SHORTCUTS.find((item) => item.id === "keyboardHelp");
+  const bar = SHORTCUTS.find((item) => item.id === "focusSearch");
+  assert.ok(search);
+  assert.ok(help);
+  assert.ok(bar);
+  assert.equal(search.section, "view");
+  assert.equal(search.label, "Search mail");
+  assert.equal(formatShortcut(search.default), "/");
+  assert.deepEqual(shortcutKeyParts(search.default), ["/"]);
+  assert.match(search.description, /↑↓/);
+  assert.match(search.description, /↵/);
+  assert.match(search.description, /⌘↵/);
+  assert.match(search.description, /⎋/);
+  assert.equal(/Ctrl|Windows/i.test(search.label + search.description + formatShortcut(search.default)), false);
+  assert.equal(findShortcutConflict("searchMail", getBinding("searchMail")), null);
+  assert.equal(eventMatchesBinding(press({ key: "/" }), search.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "/", shiftKey: true }), search.default), false);
+  assert.equal(eventMatchesBinding(press({ key: "?" }), search.default), false);
+  assert.equal(eventMatchesBinding(press({ key: "/", shiftKey: true }), help.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "k", metaKey: true }), bar.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "/" }), bar.default), false);
+});
+
 test("undo and focus toast use Mac keycaps and do not collide", () => {
   const undo = SHORTCUTS.find((item) => item.id === "undo");
   const redo = SHORTCUTS.find((item) => item.id === "redo");

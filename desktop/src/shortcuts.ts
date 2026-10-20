@@ -62,6 +62,7 @@ export type ShortcutId =
   | "moveToFolder"
   | "spam"
   | "trash"
+  | "searchMail"
   | "focusSearch"
   | "findInThread"
   | "findNext"
@@ -445,6 +446,13 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Delete",
     description: "Move the focused list row, or the selected thread, to Trash. In Trash, delete it forever.",
     default: { key: "#", shift: true },
+  },
+  {
+    id: "searchMail",
+    section: "view",
+    label: "Search mail",
+    description: "Focus search from anywhere outside a text field. ↑↓ move, ↵ opens a thread, ⌘↵ filters the list, ⎋ clears then closes.",
+    default: { key: "/" },
   },
   {
     id: "focusSearch",

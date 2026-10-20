@@ -1,0 +1,346 @@
+import { scoreFields } from "./commandPaletteMatch.ts";
+import { conversationTitle } from "./format.ts";
+import type { Conversation, GmailLabel, Message, Person } from "./types";
+
+const RECENT_KEY = "z8l.mailSearchRecent";
+
+export const MAIL_SEARCH_RECENT_LIMIT = 5;
+
+const OPERATORS = ["from", "to", "subject", "label", "has", "is", "in"] as const;
+
+export type MailOperator = (typeof OPERATORS)[number];
+
+export type MailQueryToken =
+  | { kind: "text"; value: string }
+  | { kind: "op"; op: MailOperator; value: string };
+
+export type MailSuggestion = {
+  id: string;
+  title: string;
+  subtitle: string;
+  insert: string;
+  icon: "search" | "tag" | "folder";
+};
+
+export type MailSearchScope = {
+  people: Record<string, Person>;
+  labels: GmailLabel[];
+  selfEmails: string[];
+  snoozed: boolean;
+};
+
+export type MailHit = {
+  score: number;
+  titleIndexes: number[];
+};
+
+const OPERATOR_HINT: Record<MailOperator, string> = {
+  from: "Sender",
+  to: "Recipient",
+  subject: "Words in the subject",
+  label: "Label name",
+  has: "attachment",
+  is: "unread, read, or pinned",
+  in: "Mailbox",
+};
+
+const IS_VALUES = ["unread", "read", "pinned"] as const;
+const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed"] as const;
+
+export function readRecentSearches(): string[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, MAIL_SEARCH_RECENT_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function rememberRecentSearch(query: string) {
+  const trimmed = query.trim();
+  if (!trimmed || typeof localStorage === "undefined") return;
+  const next = [trimmed, ...readRecentSearches().filter((item) => item !== trimmed)].slice(0, MAIL_SEARCH_RECENT_LIMIT);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // Storage can be full or blocked. Search still runs.
+  }
+}
+
+export function tokenizeMailQuery(query: string): MailQueryToken[] {
+  const raw = query.trim();
+  if (!raw) return [];
+  return raw.split(/\s+/).map((part) => {
+    const match = /^(from|to|subject|label|has|is|in):(.*)$/i.exec(part);
+    if (!match) return { kind: "text", value: part };
+    return { kind: "op", op: match[1].toLowerCase() as MailOperator, value: match[2] };
+  });
+}
+
+/** The token still being typed. A trailing space means the next token has not started. */
+export function activeMailToken(query: string): string {
+  if (!query || query.endsWith(" ")) return "";
+  const parts = query.split(/\s+/);
+  return parts[parts.length - 1] ?? "";
+}
+
+export function replaceActiveToken(query: string, insert: string): string {
+  const match = /^(.*?)(\S*)$/.exec(query);
+  return `${match?.[1] ?? ""}${insert}`;
+}
+
+function isOperator(value: string): value is MailOperator {
+  return (OPERATORS as readonly string[]).includes(value);
+}
+
+export function mailOperatorSuggestions(
+  query: string,
+  input: {
+    people: { name: string; email: string }[];
+    labels: string[];
+    self?: { name: string; email: string } | null;
+  },
+): MailSuggestion[] {
+  const token = activeMailToken(query);
+  if (!token) return [];
+  const split = /^(from|to|subject|label|has|is|in):(.*)$/i.exec(token);
+  if (!split) {
+    const prefix = token.toLowerCase();
+    return OPERATORS.filter((op) => op.startsWith(prefix)).map((op) => ({
+      id: `op-${op}`,
+      title: `${op}:`,
+      subtitle: OPERATOR_HINT[op],
+      insert: `${op}:`,
+      icon: op === "label" ? "tag" : op === "in" ? "folder" : "search",
+    }));
+  }
+
+  const op = split[1].toLowerCase();
+  if (!isOperator(op)) return [];
+  const value = split[2].toLowerCase();
+  if (op === "from" || op === "to") return personSuggestions(op, value, input);
+  if (op === "label") return labelSuggestions(value, input.labels);
+  if (op === "has") return enumSuggestions(op, value, [{ id: "attachment", title: "attachment", subtitle: "Threads with a file" }]);
+  if (op === "is") {
+    return enumSuggestions(
+      op,
+      value,
+      IS_VALUES.map((id) => ({ id, title: id, subtitle: id === "pinned" ? "Pinned threads" : id === "unread" ? "Unread threads" : "Read threads" })),
+    );
+  }
+  if (op === "in") {
+    return enumSuggestions(
+      op,
+      value,
+      IN_VALUES.map((id) => ({ id, title: id, subtitle: id === "snoozed" ? "Snoozed threads" : id[0].toUpperCase() + id.slice(1) })),
+    );
+  }
+  return [];
+}
+
+function enumSuggestions(
+  op: MailOperator,
+  value: string,
+  options: { id: string; title: string; subtitle: string }[],
+): MailSuggestion[] {
+  return options
+    .filter((option) => !value || option.id.startsWith(value) || (op === "has" && value === "file" && option.id === "attachment"))
+    .map((option) => ({
+      id: `op-${op}-${option.id}`,
+      title: option.title,
+      subtitle: option.subtitle,
+      insert: `${op}:${option.id} `,
+      icon: op === "in" ? "folder" : op === "label" ? "tag" : "search",
+    }));
+}
+
+function personSuggestions(
+  op: "from" | "to",
+  value: string,
+  input: { people: { name: string; email: string }[]; self?: { name: string; email: string } | null },
+): MailSuggestion[] {
+  const selfEmail = input.self?.email.toLowerCase() ?? "";
+  const ranked = input.people
+    .filter((person) => person.email.toLowerCase() !== selfEmail)
+    .map((person) => ({ person, rank: personRank(person, value) }))
+    .filter((entry) => entry.rank > 0)
+    .sort((a, b) => b.rank - a.rank || a.person.name.localeCompare(b.person.name))
+    .slice(0, 6)
+    .map((entry) => ({
+      id: `op-${op}-${entry.person.email.toLowerCase()}`,
+      title: entry.person.name || entry.person.email,
+      subtitle: entry.person.email,
+      insert: `${op}:${entry.person.email} `,
+      icon: "search" as const,
+    }));
+
+  if (!input.self) return ranked;
+  const me = input.self;
+  const meRank = value === "" || "me".startsWith(value) || personRank(me, value) > 0;
+  if (!meRank) return ranked;
+  const meRow: MailSuggestion = {
+    id: `op-${op}-me`,
+    title: "Me",
+    subtitle: me.email,
+    insert: `${op}:${me.email} `,
+    icon: "search",
+  };
+  return [meRow, ...ranked].slice(0, 6);
+}
+
+function personRank(person: { name: string; email: string }, value: string): number {
+  if (!value) return 1;
+  const name = person.name.toLowerCase();
+  const email = person.email.toLowerCase();
+  if (name.startsWith(value)) return 5;
+  if (email.startsWith(value)) return 4;
+  if (name.includes(value)) return 3;
+  if (email.includes(value)) return 2;
+  return 0;
+}
+
+function labelSuggestions(value: string, labels: string[]): MailSuggestion[] {
+  return labels
+    .filter((name) => !value || name.toLowerCase().includes(value))
+    .slice(0, 6)
+    .map((name) => ({
+      id: `op-label-${name.toLowerCase()}`,
+      title: name,
+      subtitle: "Label",
+      insert: `label:${name} `,
+      icon: "tag" as const,
+    }));
+}
+
+export function mailSearchDirectory(input: {
+  people: Record<string, Person>;
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+}): { name: string; email: string }[] {
+  const seen = new Map<string, { name: string; email: string }>();
+  const add = (email: string | undefined, name?: string) => {
+    const trimmed = email?.trim() ?? "";
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    const existing = seen.get(key);
+    const label = name?.trim() || existing?.name || input.people[trimmed]?.name || trimmed;
+    seen.set(key, { email: trimmed, name: label });
+  };
+  for (const [email, person] of Object.entries(input.people)) add(email, person.name);
+  for (const conversation of input.conversations) {
+    for (const email of conversation.participantEmails) add(email, input.people[email]?.name);
+  }
+  for (const messages of Object.values(input.messages)) {
+    for (const message of messages) {
+      add(message.from, input.people[message.from]?.name);
+      for (const email of message.recipientEmails) add(email, input.people[email]?.name);
+    }
+  }
+  return [...seen.values()];
+}
+
+/** Operator-aware match. An empty trailing operator is ignored when other tokens remain. */
+export function mailMatches(
+  conversation: Conversation,
+  messages: Message[],
+  scope: MailSearchScope,
+  query: string,
+): MailHit | null {
+  const tokens = tokensForMatch(query);
+  if (tokens.length === 0) return null;
+
+  const self = new Set(scope.selfEmails.filter(Boolean));
+  const title = conversationTitle(conversation, scope.people, self);
+  const preview = messages.map((message) => message.body).join(" ");
+  const names = conversation.participantEmails.map((email) => scope.people[email]?.name ?? email).join(" ");
+  const hay = `${title} ${preview} ${names} ${conversation.subject} ${conversation.participantEmails.join(" ")}`;
+
+  let score = 0;
+  const indexes = new Set<number>();
+  for (const token of tokens) {
+    if (token.kind === "text") {
+      const hit = scoreFields(
+        [
+          { text: title, weight: 1, highlight: true },
+          { text: hay, weight: 0.75 },
+        ],
+        token.value,
+      );
+      if (!hit) return null;
+      score += hit.score;
+      for (const index of hit.indexes) indexes.add(index);
+      continue;
+    }
+    if (!operatorMatches(conversation, messages, scope, token.op, token.value)) return null;
+    score += 36;
+  }
+  return { score, titleIndexes: [...indexes].sort((a, b) => a - b) };
+}
+
+function tokensForMatch(query: string): MailQueryToken[] {
+  const tokens = tokenizeMailQuery(query);
+  if (tokens.length === 0) return [];
+  const last = tokens[tokens.length - 1];
+  if (last?.kind === "op" && !last.value && tokens.length > 1) return tokens.slice(0, -1);
+  return tokens;
+}
+
+function operatorMatches(
+  conversation: Conversation,
+  messages: Message[],
+  scope: MailSearchScope,
+  op: MailOperator,
+  value: string,
+): boolean {
+  const needle = value.trim().toLowerCase();
+  if (!needle) return false;
+  if (op === "from") return addressMatch(messages.map((message) => message.from), scope, needle);
+  if (op === "to") return addressMatch(messages.flatMap((message) => message.recipientEmails), scope, needle);
+  if (op === "subject") {
+    return `${conversation.subject} ${conversation.localTitle ?? ""}`.toLowerCase().includes(needle);
+  }
+  if (op === "label") {
+    const names = (conversation.userLabelIDs ?? []).map((id) => scope.labels.find((label) => label.id === id)?.name ?? "");
+    return names.some((name) => name.toLowerCase().includes(needle));
+  }
+  if (op === "has") {
+    const attachment = "attachment".startsWith(needle) || needle === "file" || needle === "files" || "file".startsWith(needle);
+    if (!attachment) return false;
+    return messages.some((message) => message.attachments.length > 0);
+  }
+  if (op === "is") return isMatch(conversation, needle);
+  return inMatch(conversation, scope.snoozed, needle);
+}
+
+function addressMatch(emails: string[], scope: MailSearchScope, needle: string): boolean {
+  const self = new Set(scope.selfEmails.map((email) => email.toLowerCase()));
+  if ((needle === "me" || needle === "myself") && emails.some((email) => self.has(email.toLowerCase()))) return true;
+  return emails.some((email) => {
+    const person = scope.people[email];
+    return `${person?.name ?? ""} ${email}`.toLowerCase().includes(needle);
+  });
+}
+
+function uniquePrefix(options: readonly string[], needle: string): string | null {
+  const hits = options.filter((option) => option.startsWith(needle));
+  return hits.length === 1 ? hits[0] : null;
+}
+
+function isMatch(conversation: Conversation, needle: string): boolean {
+  const id = uniquePrefix(IS_VALUES, needle);
+  if (id === "unread") return conversation.unread;
+  if (id === "read") return !conversation.unread;
+  if (id === "pinned") return Boolean(conversation.pinnedAt);
+  return false;
+}
+
+function inMatch(conversation: Conversation, snoozed: boolean, needle: string): boolean {
+  const id = uniquePrefix(IN_VALUES, needle);
+  if (!id) return false;
+  if (id === "snoozed") return snoozed;
+  return conversation.mailbox === id;
+}

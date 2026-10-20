@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Bell, BellOff, Check, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Trash2, Undo2, Users } from "lucide-react";
 import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
-import { conversationTitle, relativeListTime, snippet } from "../format";
+import { conversationTitle, relativeListTime } from "../format";
 import { Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
 import {
@@ -32,6 +32,17 @@ import {
   scoreFields,
 } from "../commandPaletteMatch";
 import {
+  MAIL_SEARCH_RECENT_LIMIT,
+  mailMatches,
+  mailOperatorSuggestions,
+  mailSearchDirectory,
+  readRecentSearches,
+  rememberRecentSearch,
+  replaceActiveToken,
+  type MailSuggestion,
+} from "../mailSearch";
+import { recentSearchPreview } from "../uiPreview";
+import {
   focusLatestMessage,
   focusMessageByDelta,
   forwardFocusedMessage,
@@ -49,6 +60,7 @@ import { findHitsInThreads } from "../threadFind";
 import { getWorkspaceFind, openWorkspaceFind, stepWorkspaceFind, visibleThreadIDs } from "../workspaceFind";
 import { rememberFindOpener } from "./ThreadFindBar";
 import {
+  eventMatchesBinding,
   formatShortcutLabel,
   getBinding,
   type ShortcutBinding,
@@ -73,7 +85,7 @@ import {
 } from "../store";
 import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
-type PaletteGroup = "recent" | "context" | "navigate" | "compose" | "view" | "settings" | "thread" | "labels" | "mail";
+type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "compose" | "view" | "settings" | "thread" | "labels" | "mail";
 
 type PaletteCommand = {
   id: string;
@@ -88,7 +100,7 @@ type PaletteCommand = {
   home?: boolean;
   /** Leave focus where the command puts it, instead of returning to the opener. */
   keepFocus?: boolean;
-  group: Exclude<PaletteGroup, "mail">;
+  group: Exclude<PaletteGroup, "mail" | "filters" | "searches">;
   run: () => void;
 };
 
@@ -100,14 +112,25 @@ type PaletteMail = {
   conversation: Conversation;
 };
 
-type PaletteRow = { kind: "command"; item: PaletteCommand; titleIndexes: number[] } | { kind: "mail"; item: PaletteMail; titleIndexes: number[] };
+type PaletteRecentSearch = {
+  id: string;
+  query: string;
+};
+
+type PaletteRow =
+  | { kind: "command"; item: PaletteCommand; titleIndexes: number[] }
+  | { kind: "mail"; item: PaletteMail; titleIndexes: number[] }
+  | { kind: "suggestion"; item: MailSuggestion }
+  | { kind: "recentSearch"; item: PaletteRecentSearch };
 
 const MAIL_LIMIT = 20;
 
-const GROUP_ORDER: PaletteGroup[] = ["recent", "context", "navigate", "compose", "view", "settings", "thread", "labels", "mail"];
+const GROUP_ORDER: PaletteGroup[] = ["searches", "recent", "filters", "context", "navigate", "compose", "view", "settings", "thread", "labels", "mail"];
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
+  searches: "Recent searches",
   recent: "Recent",
+  filters: "Filters",
   context: "Thread",
   navigate: "Go to",
   compose: "Compose",
@@ -222,6 +245,7 @@ const FOLDER_SHORTCUT: Record<(typeof FOLDERS)[number]["id"], ShortcutId> = {
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
+const FILTER_BINDING: ShortcutBinding = { key: "enter", meta: true };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const RETURN_CLASS = "command-palette-return";
 
@@ -286,12 +310,13 @@ export function CommandPalette({
   initialQuery?: string;
   initialActive?: number;
 }) {
-  const [query, setQuery] = useState(initialQuery);
+  const openingQuery = initialQuery || state.search;
+  const [query, setQuery] = useState(openingQuery);
   const [active, setActive] = useState(initialActive);
   const inputRef = useRef<HTMLInputElement>(null);
   const clearRef = useRef<HTMLButtonElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
-  const seededQuery = useRef<string | null>(initialQuery);
+  const seededQuery = useRef<string | null>(openingQuery);
   const multi = useThreadMultiSelect();
   useShortcutBindings();
   const multiKey = multi.ids.join("\0");
@@ -328,9 +353,49 @@ export function CommandPalette({
     activeRef.current?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, rows]);
 
+  const focusQuery = (next: string) => {
+    setQuery(next);
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      const end = next.length;
+      el.setSelectionRange(end, end);
+    });
+  };
+
+  const applyQuery = (next: string) => {
+    const trimmed = next.trim();
+    if (!trimmed) return;
+    rememberRecentSearch(trimmed);
+    actions().setSearch(trimmed);
+    onClose({ restore: false });
+    window.setTimeout(() => {
+      const row = document.querySelector<HTMLElement>(".list-pane .conv-row, .list-pane .pin-cell");
+      if (row) {
+        row.focus({ preventScroll: true });
+        return;
+      }
+      document.querySelector<HTMLElement>("[data-clear-search]")?.focus();
+    }, 0);
+  };
+
   const run = (index: number) => {
     const row = rows[index];
     if (!row) return;
+    if (row.kind === "suggestion") {
+      focusQuery(replaceActiveToken(query, row.item.insert));
+      return;
+    }
+    if (row.kind === "recentSearch") {
+      focusQuery(row.item.query);
+      return;
+    }
+    if (row.kind === "command" && row.item.id === "search-mail") {
+      focusQuery("");
+      return;
+    }
+    if (query.trim()) rememberRecentSearch(query);
     onClose(row.kind === "command" && row.item.keepFocus ? { restore: false } : undefined);
     if (row.kind === "command") {
       rememberPaletteCommand(row.item.id);
@@ -341,8 +406,17 @@ export function CommandPalette({
   const activeRow = rows[activeIndex];
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
   const canClear = searching && rows.length === 0;
-  const enterLabel = canClear ? "clear" : "run";
-  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} ${enterLabel}, ${formatShortcutLabel(ESCAPE_BINDING)} close`;
+  const enterLabel = enterWord(activeRow, canClear);
+  const escapeLabel = searching ? "clear" : "close";
+  const filterQuery = queryToApply(query, activeRow);
+  const footerLabel = [
+    `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move`,
+    `${formatShortcutLabel(ENTER_BINDING)} ${enterLabel}`,
+    filterQuery ? `${formatShortcutLabel(FILTER_BINDING)} filter` : "",
+    `${formatShortcutLabel(ESCAPE_BINDING)} ${escapeLabel}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   const clearSearch = () => {
     setQuery("");
@@ -371,6 +445,10 @@ export function CommandPalette({
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
+            if (query.trim()) {
+              clearSearch();
+              return;
+            }
             onClose();
             return;
           }
@@ -413,7 +491,12 @@ export function CommandPalette({
             setActive((i) => (rows.length === 0 ? 0 : (i - 1 + rows.length) % rows.length));
             return;
           }
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && eventMatchesBinding(e.nativeEvent, FILTER_BINDING)) {
+            e.preventDefault();
+            if (filterQuery) applyQuery(filterQuery);
+            return;
+          }
+          if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
             e.preventDefault();
             if (canClear) {
               clearSearch();
@@ -424,90 +507,93 @@ export function CommandPalette({
         }}
       >
         <div className="command-palette-body">
-          <div className="command-palette-well">
-            <label className="command-palette-search">
-              <Icon name="search" size={15} />
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search mail and commands"
-                spellCheck={false}
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded
-                aria-controls="command-palette-list"
-                aria-activedescendant={activeId}
-                aria-label="Search mail and commands"
-              />
-            </label>
-            {rows.length === 0 ? (
-              <div className="command-palette-empty" id="command-palette-list" role="status">
-                <strong className="command-palette-empty-title">No matches</strong>
-                <span className="command-palette-empty-detail">
-                  {searching ? `Nothing for “${query.trim()}”.` : "Nothing to run right now."}
-                </span>
-                {canClear ? (
-                  <button
-                    ref={clearRef}
-                    className="command-palette-clear"
-                    type="button"
-                    onClick={clearSearch}
-                  >
-                    Clear search
-                    <ShortcutKeys binding={ENTER_BINDING} />
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
-                {rows.map((row, index) => {
-                  const selected = index === activeIndex;
-                  const group = groupOf(row);
-                  const prev = index > 0 ? groupOf(rows[index - 1]) : null;
-                  const section = group !== prev ? sectionLabel(group, contextLabel) : null;
-                  const id = rowDomId(row);
-                  return (
-                    <div key={id} className="command-palette-item">
-                      {section ? (
-                        <div className={group === "context" ? "command-palette-section is-context" : "command-palette-section"}>
-                          {section}
-                        </div>
+          <label className="command-palette-search">
+            <Icon name="search" size={15} />
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search mail and commands"
+              spellCheck={false}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded
+              aria-controls="command-palette-list"
+              aria-activedescendant={activeId}
+              aria-label="Search mail and commands"
+            />
+          </label>
+          {rows.length === 0 ? (
+            <div className="command-palette-empty" id="command-palette-list" role="status">
+              <strong className="command-palette-empty-title">
+                {state.syncLabel && searching ? "Looking through mail" : "No matches"}
+              </strong>
+              <span className="command-palette-empty-detail">
+                {state.syncLabel && searching
+                  ? "Matches update as mail arrives. ⎋ clears the query."
+                  : searching
+                    ? `Nothing for “${query.trim()}”. Try from:, label:, or has:attachment.`
+                    : "Nothing to run right now."}
+              </span>
+              {canClear ? (
+                <button
+                  ref={clearRef}
+                  className="command-palette-clear"
+                  type="button"
+                  onClick={clearSearch}
+                >
+                  Clear search
+                  <ShortcutKeys binding={ESCAPE_BINDING} />
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
+              {rows.map((row, index) => {
+                const selected = index === activeIndex;
+                const group = groupOf(row);
+                const prev = index > 0 ? groupOf(rows[index - 1]) : null;
+                const section = group !== prev ? sectionLabel(group, contextLabel) : null;
+                const id = rowDomId(row);
+                const copy = rowCopy(row);
+                return (
+                  <div key={id} className="command-palette-item">
+                    {section ? (
+                      <div className={group === "context" ? "command-palette-section is-context" : "command-palette-section"}>
+                        {section}
+                      </div>
+                    ) : null}
+                    <button
+                      id={id}
+                      ref={selected ? activeRef : undefined}
+                      type="button"
+                      tabIndex={-1}
+                      role="option"
+                      aria-selected={selected}
+                      className={selected ? "command-palette-row is-active" : "command-palette-row"}
+                      onMouseEnter={() => setActive(index)}
+                      onClick={() => run(index)}
+                    >
+                      <span className="command-palette-icon">{rowIcon(row)}</span>
+                      <span className="command-palette-copy">
+                        <strong>{highlightedText(copy.title, copy.indexes)}</strong>
+                        <em>{copy.subtitle}</em>
+                      </span>
+                      {row.kind === "command" && commandHasKeys(row.item) ? (
+                        <span className="command-palette-keys">
+                          <ShortcutAlternates
+                            binding={commandKeys(row.item)}
+                            sequence={commandSequence(row.item)}
+                          />
+                        </span>
                       ) : null}
-                      <button
-                        id={id}
-                        ref={selected ? activeRef : undefined}
-                        type="button"
-                        tabIndex={-1}
-                        role="option"
-                        aria-selected={selected}
-                        className={selected ? "command-palette-row is-active" : "command-palette-row"}
-                        onMouseEnter={() => setActive(index)}
-                        onClick={() => run(index)}
-                      >
-                        <span className="command-palette-icon">
-                          {row.kind === "command" ? row.item.icon : <Icon name="mailOpen" size={14} />}
-                        </span>
-                        <span className="command-palette-copy">
-                          <strong>{highlightedText(row.item.title, row.titleIndexes)}</strong>
-                          <em>{row.item.subtitle}</em>
-                        </span>
-                        {row.kind === "command" && commandHasKeys(row.item) ? (
-                          <span className="command-palette-keys">
-                            <ShortcutAlternates
-                              binding={commandKeys(row.item)}
-                              sequence={commandSequence(row.item)}
-                            />
-                          </span>
-                        ) : null}
-                        {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                      {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
         <footer className="command-palette-footer">
           <p className="command-palette-footer-hints" aria-label={footerLabel}>
@@ -520,9 +606,15 @@ export function CommandPalette({
               <ShortcutKeys binding={ENTER_BINDING} />
               {enterLabel}
             </span>
+            {filterQuery ? (
+              <span>
+                <ShortcutKeys binding={FILTER_BINDING} />
+                filter
+              </span>
+            ) : null}
             <span>
               <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
+              {escapeLabel}
             </span>
           </p>
         </footer>
@@ -533,8 +625,41 @@ export function CommandPalette({
 }
 
 function rowDomId(row: PaletteRow): string {
+  if (row.kind === "suggestion") return `command-palette-suggest-${row.item.id}`;
+  if (row.kind === "recentSearch") return `command-palette-recent-search-${row.item.id}`;
   const base = row.kind === "command" ? `command-palette-cmd-${row.item.id}` : `command-palette-mail-${row.item.id}`;
   return row.kind === "command" && row.item.group === "recent" ? `${base}-recent` : base;
+}
+
+function rowCopy(row: PaletteRow): { title: string; subtitle: string; indexes: number[] } {
+  if (row.kind === "suggestion") return { title: row.item.title, subtitle: row.item.subtitle, indexes: [] };
+  if (row.kind === "recentSearch") return { title: row.item.query, subtitle: "Recent search", indexes: [] };
+  return { title: row.item.title, subtitle: row.item.subtitle, indexes: row.titleIndexes };
+}
+
+function rowIcon(row: PaletteRow): ReactNode {
+  if (row.kind === "command") return row.item.icon;
+  if (row.kind === "suggestion") return <Icon name={row.item.icon} size={14} />;
+  if (row.kind === "recentSearch") return <Icon name="search" size={14} />;
+  return <Icon name="mailOpen" size={14} />;
+}
+
+function enterWord(row: PaletteRow | undefined, canClear: boolean): string {
+  if (!row) return canClear ? "clear" : "run";
+  if (row.kind === "mail") return "open";
+  if (row.kind === "suggestion") return "insert";
+  if (row.kind === "recentSearch") return "search";
+  return "run";
+}
+
+function queryToApply(query: string, row: PaletteRow | undefined): string {
+  const typed = query.trim();
+  if (typed) {
+    if (row?.kind === "suggestion") return replaceActiveToken(query, row.item.insert).trim();
+    return typed;
+  }
+  if (row?.kind === "recentSearch") return row.item.query.trim();
+  return "";
 }
 
 function sectionLabel(group: PaletteGroup, contextLabel: string): string {
@@ -1046,7 +1171,10 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
 }
 
 function groupOf(row: PaletteRow): PaletteGroup {
-  return row.kind === "mail" ? "mail" : row.item.group;
+  if (row.kind === "mail") return "mail";
+  if (row.kind === "suggestion") return "filters";
+  if (row.kind === "recentSearch") return "searches";
+  return row.item.group;
 }
 
 function groupRank(group: PaletteGroup): number {
@@ -1085,6 +1213,14 @@ function buildRows(
     })
     .filter((entry): entry is { item: PaletteCommand; score: number; titleIndexes: number[] } => entry !== null);
   const visible = matched.filter((entry) => (query ? entry.score > 0 : Boolean(entry.item.home)));
+
+  const suggestions: PaletteRow[] = query
+    ? mailOperatorSuggestions(query, {
+        people: mailSearchDirectory(state),
+        labels: state.gmailLabels.map((label) => label.name),
+        self: state.account ? { name: state.account.displayName, email: state.account.email } : null,
+      }).map((item) => ({ kind: "suggestion", item }))
+    : [];
 
   const mail = query
     ? searchMail(state, query)
@@ -1139,7 +1275,7 @@ function buildRows(
       ? { kind: "command", item: entry.item, titleIndexes: entry.titleIndexes }
       : { kind: "mail", item: entry.item, titleIndexes: entry.titleIndexes },
   );
-  if (query) return rows;
+  if (query) return [...suggestions, ...rows];
 
   const byId = new Map(matched.map((entry) => [entry.item.id, entry]));
   const recent: PaletteRow[] = [];
@@ -1148,7 +1284,16 @@ function buildRows(
     if (!entry) continue;
     recent.push({ kind: "command", item: { ...entry.item, group: "recent" }, titleIndexes: [] });
   }
-  return [...recent, ...rows];
+  const seen = new Set<string>();
+  const recentSearches: PaletteRow[] = [];
+  for (const text of [...recentSearchPreview(), ...readRecentSearches()]) {
+    const trimmed = text.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    recentSearches.push({ kind: "recentSearch", item: { id: encodeURIComponent(trimmed), query: trimmed } });
+    if (recentSearches.length >= MAIL_SEARCH_RECENT_LIMIT) break;
+  }
+  return [...recentSearches, ...recent, ...rows];
 }
 
 function composerPaletteCommands(state: AppState): PaletteCommand[] {
@@ -1404,6 +1549,15 @@ function paletteCommands(
           },
         ]
       : []),
+    {
+      id: "search-mail",
+      title: "Search mail",
+      subtitle: "Focus search. ↑↓ move, ↵ opens, ⌘↵ filters the list",
+      shortcut: "searchMail",
+      icon: <Icon name="search" size={14} />,
+      group: "view",
+      run: () => {},
+    },
     {
       id: "refresh",
       title: "Refresh",
@@ -1834,28 +1988,32 @@ function searchMail(
   state: AppState,
   query: string,
 ): { score: number; titleIndexes: number[]; item: PaletteMail }[] {
-  const self = new Set(state.account ? [state.account.email] : []);
+  const self = new Set([state.account?.email, state.google?.email].filter((email): email is string => Boolean(email)));
+  const selfEmails = [...self];
   const mode = getAppPrefs().inboxSortMode;
   return state.conversations
     .map((conversation) => {
+      const messages = state.messages[conversation.id] ?? [];
+      const hit = mailMatches(
+        conversation,
+        messages,
+        {
+          people: state.people,
+          labels: state.gmailLabels,
+          selfEmails,
+          snoozed: isSnoozed(conversation.id),
+        },
+        query,
+      );
+      if (!hit) return null;
       const title = conversationTitle(conversation, state.people, self);
-      const preview = snippet(state.messages[conversation.id] ?? []);
       const names = conversation.participantEmails
         .filter((email) => !self.has(email))
         .map((email) => state.people[email]?.name ?? email)
         .join(", ");
-      const hay = `${title} ${preview} ${names} ${conversation.subject}`;
-      const hit = scoreFields(
-        [
-          { text: title, weight: 1, highlight: true },
-          { text: hay, weight: 0.75 },
-        ],
-        query,
-      );
-      if (!hit) return null;
       return {
         score: hit.score,
-        titleIndexes: hit.indexes,
+        titleIndexes: hit.titleIndexes,
         item: {
           id: conversation.id,
           title,

@@ -1,4 +1,4 @@
-import { editorPlainText } from "./editorSettings";
+import { editorPlainText } from "./editorSettings.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 import type { Account, Conversation, Message, Person } from "./types";
 

@@ -270,6 +270,15 @@ export function App() {
         return;
       }
 
+      if (eventMatchesShortcut(e, "searchMail")) {
+        if (typing || e.repeat || goOpen) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
+        e.preventDefault();
+        if (!paletteOpen) paletteReturn.current = rememberCommandPaletteOpener();
+        setPaletteOpen(true);
+        return;
+      }
+
       if (eventMatchesShortcut(e, "focusSearch")) {
         e.preventDefault();
         setPaletteOpen((open) => {
@@ -342,6 +351,12 @@ export function App() {
         if (eventMatchesShortcut(e, "clearRowSelection") && getThreadMultiSelect().ids.length > 0) {
           e.preventDefault();
           clearRowSelection(state.selectedID);
+          return;
+        }
+        if (state.search.trim() && target?.closest(".list-pane")) {
+          e.preventDefault();
+          actions().setSearch("");
+          document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']")?.focus();
           return;
         }
         if (typing) target?.blur();
@@ -717,6 +732,7 @@ export function App() {
     state.selectedID,
     state.composing,
     state.settingsOpen,
+    state.search,
     state.labelHotkeys,
     prefs.legacySentMailbox,
     prefs.inboxSortMode,

@@ -4632,6 +4632,17 @@ button.theme-color-swatch:focus-visible {
   color: var(--text-3);
 }
 
+.list-search-query {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 520;
+  letter-spacing: -0.01em;
+  color: var(--text-3);
+}
+
 .list-header-actions {
   display: flex;
   align-items: center;
@@ -4721,7 +4732,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: var(--focus-ring);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
   color: var(--text);
 }
 
@@ -14665,24 +14676,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 8px;
-}
-
-.command-palette-well {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-height: 0;
-  padding: 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
-  border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 55%, transparent) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-list)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
+  padding: 0;
 }
 
 .command-palette-search {
@@ -14690,21 +14684,20 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 32px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
-  color: color-mix(in srgb, var(--text-3) 86%, transparent);
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 10%, transparent);
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
+  box-shadow: none;
 }
 
 .command-palette-search:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow:
-    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-bottom-color: transparent;
+  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
 }
 
 .command-palette-search input {
@@ -14727,14 +14720,16 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-list {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   flex: 1 1 auto;
   min-height: 0;
   max-height: min(320px, 48vh);
   overflow-y: auto;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
+  padding: 4px 6px 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
   overscroll-behavior: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -14804,7 +14799,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .command-palette-row.is-active,
 .command-palette-row:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
 }
 
 .command-palette-icon {
@@ -14873,12 +14868,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 4px;
   min-height: 88px;
   margin: 0;
-  padding: 16px 14px 14px;
+  padding: 18px 16px 16px;
   text-align: center;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 40%, var(--bg-elev));
-  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .command-palette-empty-title {
@@ -14919,7 +14914,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-clear:focus-visible {
   outline: none;
   background: var(--hover);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
   color: var(--text);
 }
 
@@ -16896,7 +16891,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .sig-settings-well,
 .label-color-well,
 .attach-preview-well,
-.command-palette-well,
 .thread-find-well,
 .thread-find-well:focus-within,
 .thread-find-bar.is-chrome .thread-find-well,
@@ -16922,7 +16916,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .sig-settings-well,
 .label-color-well,
 .attach-preview-well,
-.command-palette-well,
 .thread-find-well,
 .thread-find-bar.is-chrome .thread-find-well {
   padding: 0;
@@ -17022,10 +17015,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: none;
 }
 
-.command-palette-search:focus-within,
 .composer-hubspot-search:focus-within,
 .slack-send-search:focus-within {
   border-bottom-color: color-mix(in srgb, var(--unread-accent, #d57878) 50%, var(--border));
+}
+
+.command-palette .command-palette-search:focus-within {
+  border-bottom-color: transparent;
+  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
 }
 
 .command-palette-icon,

@@ -155,6 +155,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const pinned = listed.filter((c) => c.pinnedAt);
   const rest = listed.filter((c) => !c.pinnedAt);
   const title = listTitle(state, prefs.inboxSortMode);
+  const searchQuery = state.search.trim();
   const vacant = emptyView(state, prefs.inboxSortMode, listState);
   const [menu, setMenu] = useState<Menu | null>(null);
   const previewSeed = useRef(contextPreview()).current;
@@ -350,10 +351,23 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
         ) : (
           <>
         <div className="list-title-block">
-          <div className="list-title">{title}</div>
+          <div className="list-title">{searchQuery ? "Search" : title}</div>
+          {searchQuery ? <div className="list-search-query">{searchQuery}</div> : null}
           {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
         </div>
         <div className="list-header-actions">
+          {searchQuery ? (
+            <button
+              className="icon-btn list-header-btn"
+              type="button"
+              aria-label="Clear search"
+              data-clear-search=""
+              title="Clear search (⎋)"
+              onClick={() => actions().setSearch("")}
+            >
+              <Icon name="close" />
+            </button>
+          ) : null}
           <button
             className="icon-btn list-header-btn"
             type="button"
@@ -914,7 +928,7 @@ function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
   return [];
 }
 
-type EmptyActionKind = "compose" | "inbox" | "accounts" | "retry";
+type EmptyActionKind = "compose" | "inbox" | "accounts" | "retry" | "clearSearch";
 
 function emptyAction(state: AppState, kind?: EmptyActionKind) {
   if (kind === "accounts") {
@@ -942,6 +956,14 @@ function emptyAction(state: AppState, kind?: EmptyActionKind) {
       <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
         New message
         <ShortcutKeys binding={getBinding("newMessage")} />
+      </button>
+    );
+  }
+  if (kind === "clearSearch") {
+    return (
+      <button className="ghost-chip empty-connect" type="button" data-clear-search="" onClick={() => actions().setSearch("")}>
+        Clear search
+        <ShortcutKeys binding={{ key: "escape" }} />
       </button>
     );
   }
@@ -992,6 +1014,15 @@ function emptyView(
       detail: "Sign in to load your mail.",
       tone: "default",
       action: "accounts",
+    };
+  }
+
+  if (state.search.trim()) {
+    return {
+      title: "No matches",
+      detail: `Nothing for “${state.search.trim()}”.`,
+      tone: "default",
+      action: "clearSearch",
     };
   }
 

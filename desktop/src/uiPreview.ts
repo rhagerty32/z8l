@@ -70,6 +70,20 @@ export function palettePreview(): { mode: PalettePreviewMode; query: string; act
   return { mode: "home", query: query ?? "", active: 0 };
 }
 
+/** `?search=` applies a mail query to the thread list in UI preview. */
+export function mailSearchPreview(): string {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return "";
+  return (new URLSearchParams(window.location.search).get("search") ?? "").trim();
+}
+
+/** `?recent=1` shows sample recent searches when the field is empty. */
+export function recentSearchPreview(): string[] {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return [];
+  const raw = (new URLSearchParams(window.location.search).get("recent") ?? "").trim().toLowerCase();
+  if (raw !== "1" && raw !== "on") return [];
+  return ["from:maya@northline.co", "has:attachment"];
+}
+
 export type KeysPreviewMode = "off" | "home" | "focus" | "return";
 
 export type KeysPreview = {

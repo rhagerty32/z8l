@@ -35,7 +35,8 @@ import {
 } from "./reviewWindow";
 import { peopleMap, personal, seedPersonal } from "./fixtures";
 import { forgetOpenedUnread, noteVisibleThreads } from "./jevFocus";
-import { isUiPreviewEnv, listStatePreview } from "./uiPreview";
+import { mailMatches } from "./mailSearch";
+import { isUiPreviewEnv, listStatePreview, mailSearchPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -553,6 +554,26 @@ function conversationSortTime(c: Conversation): number {
 }
 
 export function listedConversations(s: AppState = state): Conversation[] {
+  const query = s.search.trim();
+  if (query) {
+    const selfEmails = [s.account?.email, s.google?.email].filter((email): email is string => Boolean(email));
+    return s.conversations
+      .map((conversation) => {
+        const hit = mailMatches(conversation, s.messages[conversation.id] ?? [], {
+          people: s.people,
+          labels: s.gmailLabels,
+          selfEmails,
+          snoozed: isSnoozed(conversation.id),
+        }, query);
+        return hit ? { conversation, score: hit.score } : null;
+      })
+      .filter((entry): entry is { conversation: Conversation; score: number } => entry !== null)
+      .sort(
+        (a, b) =>
+          b.score - a.score || conversationSortTime(b.conversation) - conversationSortTime(a.conversation),
+      )
+      .map((entry) => entry.conversation);
+  }
   const matches = s.conversations.filter((c) => inNav(c, s.nav, s));
   const snoozedNav = s.nav.kind === "snoozed";
   const scheduledNav = s.nav.kind === "scheduled";
@@ -861,12 +882,14 @@ export async function boot() {
   if (!api || typeof api.bootstrap !== "function") {
     const mail = dummyMailbox();
     const blankList = listStatePreview() !== "off";
+    const previewSearch = mailSearchPreview();
     set({
       electron: false,
       dataMode: "dummy",
       uiPreview: isUiPreviewEnv(),
       ...mail,
       selectedID: blankList ? null : mail.selectedID,
+      ...(previewSearch ? { search: previewSearch } : {}),
     });
     applyDueSnoozes();
     startSnoozeClock();

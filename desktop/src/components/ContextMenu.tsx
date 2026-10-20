@@ -104,7 +104,7 @@ export function placeContextMenu(x: number, y: number, width: number, height: nu
 
 /** Place a profile popover under an avatar. `end` aligns to the right edge (outgoing). */
 export function placeAnchoredPopover(
-  anchor: DOMRect,
+  anchor: { left: number; right: number; top: number; bottom: number },
   width: number,
   height: number,
   align: "start" | "end" | "auto" = "auto",

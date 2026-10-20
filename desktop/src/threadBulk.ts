@@ -139,6 +139,29 @@ export function alignLabel(ids: string[], labelId: string, adding: boolean) {
   }, false);
 }
 
+/** Apply the anchor thread's label picks to every selected thread that touches it. */
+export function applyLabelSelection(anchorId: string, nextOnAnchor: string[]) {
+  const anchor = getState().conversations.find((conversation) => conversation.id === anchorId);
+  if (!anchor) return;
+  const original = anchor.userLabelIDs ?? [];
+  const add = nextOnAnchor.filter((id) => !original.includes(id));
+  const remove = original.filter((id) => !nextOnAnchor.includes(id));
+  if (add.length === 0 && remove.length === 0) return;
+  runBulk(idsTouching(anchorId), (id) => {
+    const current = getState().conversations.find((conversation) => conversation.id === id)?.userLabelIDs ?? [];
+    const next = current.filter((labelId) => !remove.includes(labelId));
+    for (const labelId of add) {
+      if (!next.includes(labelId)) next.push(labelId);
+    }
+    const same = next.length === current.length && next.every((labelId, index) => labelId === current[index]);
+    if (!same) actions().setConversationLabels(id, next);
+  }, false);
+}
+
+export function bulkMove(anchorId: string, mailbox: "inbox" | "sent" | "drafts" | "trash" | "spam" | "archive") {
+  runBulk(idsTouching(anchorId), (id) => actions().moveToMailbox(id, mailbox), true);
+}
+
 export function bulkSnooze(anchorId: string, until: Date) {
   runBulk(idsTouching(anchorId), (id) => actions().snooze(id, until), true);
 }

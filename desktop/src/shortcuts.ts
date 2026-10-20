@@ -59,6 +59,7 @@ export type ShortcutId =
   | "dismissWaiting"
   | "remindLater"
   | "openLabel"
+  | "moveToFolder"
   | "spam"
   | "trash"
   | "focusSearch"
@@ -412,15 +413,24 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "remindLater",
     section: "thread",
     label: "Remind me later",
-    description: "Open remind times for the focused list row, or the selected thread. Unavailable in Trash and Spam.",
+    description:
+      "Open the remind picker for the focused list row, or the selected thread. Type a preset or a time like tomorrow or 2h. Unavailable in Trash and Spam.",
     default: { key: "h" },
   },
   {
     id: "openLabel",
     section: "thread",
     label: "Label",
-    description: "Open labels for the focused list row, or the selected thread.",
+    description:
+      "Open the label picker for the focused list row, or the selected thread. Type to filter. Space or X toggles, ↵ applies.",
     default: { key: "l" },
+  },
+  {
+    id: "moveToFolder",
+    section: "thread",
+    label: "Move",
+    description: "Open the folder picker for the focused list row, or the selected thread.",
+    default: { key: "v" },
   },
   {
     id: "spam",

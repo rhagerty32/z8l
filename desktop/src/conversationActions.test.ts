@@ -4,9 +4,10 @@ import {
   chooseConversationActionsAnchor,
   LABEL_MENU_LABEL,
   pinTargetConversationId,
-  registerListConversationMenu,
   requestOpenLabel,
+  requestOpenMove,
 } from "./conversationActions.ts";
+import { closeThreadPicker, getThreadPicker } from "./threadPicker.ts";
 
 const base = {
   focusedRow: false,
@@ -87,7 +88,7 @@ test("nothing to anchor returns none", () => {
   );
 });
 
-test("requestOpenLabel opens the Label submenu for the focused row", () => {
+test("requestOpenLabel opens the label picker for the focused row", () => {
   assert.equal(LABEL_MENU_LABEL, "Label");
   assert.equal(requestOpenLabel("thread-7"), false);
 
@@ -114,7 +115,7 @@ test("requestOpenLabel opens the Label submenu for the focused row", () => {
       return null;
     }
     getBoundingClientRect() {
-      return { width: 48, height: 28, right: 120, bottom: 40, top: 12, left: 72 };
+      return { x: 72, y: 12, width: 48, height: 28, right: 120, bottom: 40, top: 12, left: 72 };
     }
   }
   class HTMLElement extends Element {}
@@ -122,7 +123,6 @@ test("requestOpenLabel opens the Label submenu for the focused row", () => {
   const row = new HTMLElement();
   row.attrs = { class: "conv-row", "data-conversation-id": "thread-7" };
 
-  const calls: Array<{ id: string; submenu: string | null }> = [];
   const prev = {
     document: globalThis.document,
     Element: globalThis.Element,
@@ -136,22 +136,27 @@ test("requestOpenLabel opens the Label submenu for the focused row", () => {
     document: {
       activeElement: row,
       querySelector(selector: string) {
-        if (selector.includes("data-z8l-menu") || selector.includes("data-z8l-snooze")) return null;
+        if (selector.includes("data-z8l-menu") || selector.includes("data-z8l-snooze") || selector.includes("data-z8l-picker")) {
+          return null;
+        }
         if (selector.includes("thread-pane")) return null;
         if (selector.includes("thread-7")) return row;
         return null;
       },
     },
   });
-  registerListConversationMenu((id, _anchor, seed) => {
-    calls.push({ id, submenu: seed?.submenu ?? null });
-  });
 
   try {
+    closeThreadPicker(false);
     assert.equal(requestOpenLabel("other"), true);
-    assert.deepEqual(calls, [{ id: "thread-7", submenu: "Label" }]);
+    assert.equal(getThreadPicker()?.kind, "label");
+    assert.equal(getThreadPicker()?.conversationId, "thread-7");
+    closeThreadPicker(false);
 
-    calls.length = 0;
+    assert.equal(requestOpenMove("other"), true);
+    assert.equal(getThreadPicker()?.kind, "move");
+    closeThreadPicker(false);
+
     const blocked = {
       activeElement: row,
       querySelector(selector: string) {
@@ -161,9 +166,9 @@ test("requestOpenLabel opens the Label submenu for the focused row", () => {
     };
     Object.assign(globalThis, { document: blocked });
     assert.equal(requestOpenLabel("thread-7"), false);
-    assert.deepEqual(calls, []);
+    assert.equal(getThreadPicker(), null);
   } finally {
-    registerListConversationMenu(null);
+    closeThreadPicker(false);
     globalThis.document = prev.document;
     globalThis.Element = prev.Element;
     globalThis.HTMLElement = prev.HTMLElement;

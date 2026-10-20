@@ -5,7 +5,7 @@ import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, to
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime, snippet } from "../format";
 import { Icon } from "../icons";
-import { requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "../conversationActions";
+import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
 import {
   alignLabel,
   alignMute,
@@ -966,7 +966,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     commands.push({
       id: "remind",
       title: "Remind me later",
-      subtitle: "Pick when this thread comes back",
+      subtitle: "Pick a preset or type a time like tomorrow or 2h",
       shortcut: "remindLater",
       icon: <Icon name="snooze" size={14} />,
       home: single,
@@ -999,19 +999,34 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     }
   }
 
-  commands.push({
-    id: "open-label",
-    title: "Label",
-    subtitle: "Open labels for the focused row or this thread",
-    shortcut: "openLabel",
-    icon: <Icon name="tag" size={14} />,
-    home: true,
-    keepFocus: true,
-    group: "context",
-    run: () => {
-      window.setTimeout(() => requestOpenLabel(id), 0);
+  commands.push(
+    {
+      id: "open-label",
+      title: "Label",
+      subtitle: "Filter labels, toggle with Space, apply with Enter",
+      shortcut: "openLabel",
+      icon: <Icon name="tag" size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "context",
+      run: () => {
+        window.setTimeout(() => requestOpenLabel(id), 0);
+      },
     },
-  });
+    {
+      id: "move-thread",
+      title: "Move",
+      subtitle: "Choose Inbox, Archive, Spam, or Trash",
+      shortcut: "moveToFolder",
+      icon: <Icon name="folder" size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "context",
+      run: () => {
+        window.setTimeout(() => requestOpenMove(id), 0);
+      },
+    },
+  );
 
   for (const label of state.gmailLabels) {
     const on = applied.has(label.id);

@@ -15,16 +15,14 @@ import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
 import type { Conversation, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
-import { contextMenuSeed, contextPreview, listStatePreview, renamePreview, type ListStatePreview } from "../uiPreview";
-import { registerListConversationMenu, registerListRemind, requestOpenLabel } from "../conversationActions";
+import { contextMenuSeed, contextPreview, listStatePreview, pickerPreview, renamePreview, type ListStatePreview } from "../uiPreview";
+import { registerListConversationMenu, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
 import {
   bulkArchive,
   bulkMarkRead,
   bulkMarkUnread,
-  bulkSnooze,
   bulkSpam,
   bulkTrash,
-  bulkUnsnooze,
   clearRowSelection,
 } from "../threadBulk";
 import { pruneToVisible, useThreadMultiSelect } from "../threadMultiSelect";
@@ -32,7 +30,7 @@ import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { Keycaps, ShortcutHint, ShortcutKeys } from "./ShortcutHint";
 import { ConversationLabelMarks } from "./LabelTag";
-import { SnoozePopover } from "./SnoozePopover";
+import { openThreadPicker, type ThreadPickerKind } from "../threadPicker";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, type EmptyTone } from "./EmptyState";
 import { ReviewBadge } from "./ReviewSurfaces";
@@ -163,11 +161,6 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
   const renameSeed = useRef(renamePreview()).current;
   const [renamingID, setRenamingID] = useState<string | null>(null);
-  const [customSnooze, setCustomSnooze] = useState<{
-    id: string;
-    anchor: DOMRect;
-    returnFocus: HTMLElement | null;
-  } | null>(null);
   const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
   const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
@@ -194,6 +187,16 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   }, [renameSeed.mode]);
 
   useLayoutEffect(() => {
+    const picker = pickerPreview();
+    const contextKind =
+      previewSeed.mode === "remind" ? "snooze" : previewSeed.mode === "label" || previewSeed.mode === "empty" ? "label" : null;
+    const kind = picker.kind === "off" ? contextKind : picker.kind;
+    if (kind) {
+      const row = listRef.current?.querySelector<HTMLElement>(".conv-row, .pin-cell");
+      const id = row?.getAttribute("data-conversation-id");
+      if (row && id) openThreadPicker(kind, id, row, { query: picker.query });
+      return;
+    }
     if (previewSeed.mode === "off" || previewSeed.mode === "more") return;
     const row = listRef.current?.querySelector<HTMLElement>(".conv-row, .pin-cell");
     if (!row) return;
@@ -236,16 +239,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
         submenu: seed?.submenu ?? null,
       });
     });
-    registerListRemind((id, anchor) => {
-      setCustomSnooze({
-        id,
-        anchor: anchor.getBoundingClientRect(),
-        returnFocus: anchor,
-      });
-    });
     return () => {
       registerListConversationMenu(null);
-      registerListRemind(null);
     };
   }, []);
 
@@ -447,39 +442,23 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
               <ConversationActionsMenu
                 state={state}
                 conversation={conversation}
-                emptyPanel={menu.seeded ? menuSeed.emptyPanel : null}
                 onClose={() => setMenu(null)}
                 onRename={() => setRenamingID(menu.id)}
-                onCustomRemind={() =>
-                  setCustomSnooze({
-                    id: conversation.id,
-                    anchor: new DOMRect(menu.x, menu.y, 1, 1),
-                    returnFocus: menu.returnTo,
-                  })
-                }
+                onOpenPicker={(kind) => openPickerFrom(kind, conversation.id, menu.returnTo)}
               />
             </ContextMenu>
           );
         })()
       ) : null}
-      {customSnooze ? (
-        <SnoozePopover
-          conversationID={customSnooze.id}
-          anchor={customSnooze.anchor}
-          onPick={(until) => {
-            bulkSnooze(customSnooze.id, until);
-            setCustomSnooze(null);
-          }}
-          onWake={() => {
-            bulkUnsnooze(customSnooze.id);
-            setCustomSnooze(null);
-          }}
-          returnFocus={customSnooze.returnFocus}
-          onClose={() => setCustomSnooze(null)}
-        />
-      ) : null}
     </section>
   );
+}
+
+function openPickerFrom(kind: ThreadPickerKind, id: string, anchor: HTMLElement | null) {
+  if (anchor && openThreadPicker(kind, id, anchor)) return;
+  if (kind === "label") requestOpenLabel(id);
+  else if (kind === "snooze") requestOpenRemind(id);
+  else requestOpenMove(id);
 }
 
 function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
@@ -514,9 +493,31 @@ function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
           <ShortcutKeys binding={getBinding("markRead")} />
           Read
         </button>
-        <button className="list-select-action" type="button" onClick={() => requestOpenLabel(ids[0] ?? state.selectedID)}>
+        <button
+          className="list-select-action"
+          type="button"
+          onClick={(event) => openPickerFrom("label", ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!, event.currentTarget)}
+        >
           <ShortcutKeys binding={getBinding("openLabel")} />
           Label
+        </button>
+        {mailbox !== "trash" && mailbox !== "spam" ? (
+          <button
+            className="list-select-action"
+            type="button"
+            onClick={(event) => openPickerFrom("snooze", ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!, event.currentTarget)}
+          >
+            <ShortcutKeys binding={getBinding("remindLater")} />
+            Remind
+          </button>
+        ) : null}
+        <button
+          className="list-select-action"
+          type="button"
+          onClick={(event) => openPickerFrom("move", ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!, event.currentTarget)}
+        >
+          <ShortcutKeys binding={getBinding("moveToFolder")} />
+          Move
         </button>
         {mailbox !== "trash" && mailbox !== "spam" ? (
           <button className="list-select-action" type="button" onClick={() => bulkSpam(ids)}>

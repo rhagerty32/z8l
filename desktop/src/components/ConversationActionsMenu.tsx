@@ -1,45 +1,36 @@
-import { Bell, BellOff, Clock, Pencil, RotateCcw } from "lucide-react";
+import { Bell, BellOff, Pencil, RotateCcw } from "lucide-react";
 import { isThreadMuted } from "../appPrefs";
 import { Icon } from "../icons";
 import { getBinding } from "../shortcuts";
-import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
-import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import {
-  alignLabel,
   alignMute,
   alignPin,
   bulkArchive,
   bulkMarkRead,
   bulkMarkUnread,
-  bulkSnooze,
   bulkSpam,
   bulkTrash,
-  bulkUnsnooze,
   bulkWaiting,
   idsTouching,
 } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation } from "../types";
-import { LABEL_MENU_LABEL } from "../conversationActions";
-import { LabelTagIcon } from "./LabelTag";
-import { MenuDivider, MenuEmpty, MenuItem, MenuSubmenu } from "./ContextMenu";
+import type { ThreadPickerKind } from "../threadPicker";
+import { MenuDivider, MenuItem } from "./ContextMenu";
 
 export function ConversationActionsMenu({
   state,
   conversation,
   onClose,
   onRename,
-  onCustomRemind,
-  emptyPanel,
+  onOpenPicker,
 }: {
   state: AppState;
   conversation: Conversation;
   onClose: () => void;
   onRename: () => void;
-  onCustomRemind?: () => void;
-  /** Preview-only: render Label or Remind with nothing to pick. */
-  emptyPanel?: "label" | "remind" | null;
+  onOpenPicker?: (kind: ThreadPickerKind) => void;
 }) {
   const run = (fn: () => void) => {
     fn();
@@ -47,10 +38,8 @@ export function ConversationActionsMenu({
   };
   const muted = isThreadMuted(conversation.id);
   const waiting = conversationWaitingStatus(conversation, state);
-  const labels = emptyPanel === "label" ? [] : state.gmailLabels;
-  const presets = emptyPanel === "remind" ? [] : listSchedulePresets();
-  const applied = new Set(conversation.userLabelIDs ?? []);
   const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
+  const canRemind = conversation.mailbox !== "trash" && conversation.mailbox !== "spam";
 
   return (
     <>
@@ -103,70 +92,32 @@ export function ConversationActionsMenu({
           Mark as unread
         </MenuItem>
       )}
-      {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
-        <MenuSubmenu
-          label="Remind me later"
+      {canRemind ? (
+        <MenuItem
           icon={<Icon name="snooze" size={14} />}
           shortcut={getBinding("remindLater")}
+          onClick={() => run(() => onOpenPicker?.("snooze"))}
         >
-          <div className="menu-kicker">Remind</div>
-          {isSnoozed(conversation.id) ? (
-            <MenuItem
-              icon={<Icon name="snooze" size={14} />}
-              onClick={() => run(() => bulkUnsnooze(conversation.id))}
-            >
-              Wake now
-            </MenuItem>
-          ) : null}
-          {presets.length === 0 ? (
-            <MenuEmpty title="No presets yet" detail="Open Remind me later to add the times you use most." />
-          ) : (
-            presets.map((preset) => {
-              const until = resolveSchedulePreset(preset);
-              return (
-                <MenuItem
-                  key={preset.id}
-                  hint={formatSnoozeWhen(until)}
-                  onClick={() => run(() => bulkSnooze(conversation.id, until))}
-                >
-                  {preset.label}
-                </MenuItem>
-              );
-            })
-          )}
-          {onCustomRemind ? (
-            <>
-              <MenuDivider />
-              <MenuItem
-                icon={<Clock size={14} strokeWidth={1.75} />}
-                onClick={() => run(() => onCustomRemind())}
-              >
-                Custom time…
-              </MenuItem>
-            </>
-          ) : null}
-        </MenuSubmenu>
+          Remind me later
+        </MenuItem>
       ) : null}
       <MenuItem icon={<Pencil size={14} strokeWidth={1.75} />} onClick={() => run(onRename)}>
         Rename
       </MenuItem>
-      <MenuSubmenu label={LABEL_MENU_LABEL} icon={<Icon name="tag" size={14} />} shortcut={getBinding("openLabel")}>
-        <div className="menu-kicker">Label</div>
-        {labels.length === 0 ? (
-          <MenuEmpty title="No labels yet" detail="Create labels in Settings to file this thread." />
-        ) : (
-          labels.map((label) => (
-            <MenuItem
-              key={label.id}
-              icon={<LabelTagIcon label={label} />}
-              checked={applied.has(label.id)}
-              onClick={() => run(() => alignLabel(idsTouching(conversation.id), label.id, !applied.has(label.id)))}
-            >
-              {label.name}
-            </MenuItem>
-          ))
-        )}
-      </MenuSubmenu>
+      <MenuItem
+        icon={<Icon name="tag" size={14} />}
+        shortcut={getBinding("openLabel")}
+        onClick={() => run(() => onOpenPicker?.("label"))}
+      >
+        Label
+      </MenuItem>
+      <MenuItem
+        icon={<Icon name="folder" size={14} />}
+        shortcut={getBinding("moveToFolder")}
+        onClick={() => run(() => onOpenPicker?.("move"))}
+      >
+        Move
+      </MenuItem>
       {conversation.localTitle?.trim() ? (
         <MenuItem
           icon={<RotateCcw size={14} strokeWidth={1.75} />}

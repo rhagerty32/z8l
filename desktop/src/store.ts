@@ -1877,6 +1877,50 @@ export function actions() {
       );
     },
 
+    moveToMailbox(id: string, mailbox: Mailbox) {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || conversation.mailbox === mailbox) return;
+      if (mailbox === "drafts" || mailbox === "sent") return;
+      const prev = conversation.mailbox;
+      if (mailbox === "trash") {
+        actions().trash(id);
+        return;
+      }
+      if (mailbox === "spam") {
+        actions().setSpam(id, true);
+        return;
+      }
+      if (mailbox === "inbox" && prev === "spam") {
+        actions().setSpam(id, false);
+        return;
+      }
+      if (mailbox === "inbox" && prev === "archive") {
+        actions().unarchive(id);
+        return;
+      }
+      if (mailbox === "archive" && prev !== "trash" && prev !== "spam") {
+        actions().archive(id);
+        return;
+      }
+      const snap = captureSelection();
+      if (state.dataMode === "real") {
+        if (prev === "spam") void desktopAPI()?.setSpam?.(id, false);
+        if (mailbox === "archive") void desktopAPI()?.archive?.(id);
+        if (mailbox === "inbox") void desktopAPI()?.unarchive?.(id);
+      }
+      moveMailbox(id, mailbox);
+      const label =
+        mailbox === "inbox" ? "Moved to Inbox" : mailbox === "archive" ? "Archived" : mailbox === "spam" ? "Marked as spam" : "Moved";
+      recordMailboxUndo(
+        {
+          label,
+          undo: () => moveMailbox(id, prev),
+          redo: () => moveMailbox(id, mailbox),
+        },
+        snap,
+      );
+    },
+
     setSpam(id: string, spam: boolean) {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;

@@ -295,6 +295,34 @@ test("label is bare L and does not collide with other defaults", () => {
   );
 });
 
+test("move is bare V and does not collide with other defaults", () => {
+  const move = SHORTCUTS.find((item) => item.id === "moveToFolder");
+  assert.ok(move);
+  assert.equal(move.section, "thread");
+  assert.equal(move.label, "Move");
+  assert.match(move.description, /focused list row/);
+  assert.match(move.description, /selected thread/);
+  assert.deepEqual(move.default, { key: "v" });
+  assert.equal(formatShortcut(move.default), "V");
+  assert.deepEqual(shortcutKeyParts(move.default), ["V"]);
+  assert.equal(/Ctrl|Windows/i.test(formatShortcut(move.default) + move.label + move.description), false);
+  const collisions = SHORTCUTS.filter((item) => {
+    if (item.id === "moveToFolder" || !item.default.key) return false;
+    const other = item.default;
+    return (
+      other.key === move.default.key &&
+      Boolean(other.meta) === Boolean(move.default.meta) &&
+      Boolean(other.ctrl) === Boolean(move.default.ctrl) &&
+      Boolean(other.shift) === Boolean(move.default.shift) &&
+      Boolean(other.alt) === Boolean(move.default.alt)
+    );
+  });
+  assert.deepEqual(
+    collisions.map((item) => item.id),
+    [],
+  );
+});
+
 test("remind me later is bare H and does not collide with other defaults", () => {
   const remind = SHORTCUTS.find((item) => item.id === "remindLater");
   assert.ok(remind);
@@ -493,6 +521,7 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   expectKey("markRead", "thread", { key: "i", shift: true });
   expectKey("markUnread", "thread", { key: "u" });
   expectKey("openLabel", "thread", { key: "l" });
+  expectKey("moveToFolder", "thread", { key: "v" });
   expectKey("archive", "thread", { key: "e" });
   expectKey("spam", "thread", { key: "!", shift: true });
   expectKey("trash", "thread", { key: "#", shift: true });

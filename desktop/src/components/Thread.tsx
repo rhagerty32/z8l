@@ -17,8 +17,8 @@ import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscale
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
-import { headerMenuPoint, registerHeaderConversationMenu, registerHeaderRemind } from "../conversationActions";
-import { bulkSnooze, bulkUnsnooze } from "../threadBulk";
+import { headerMenuPoint, registerHeaderConversationMenu } from "../conversationActions";
+import { openThreadPicker } from "../threadPicker";
 import {
   FORWARD_FOCUSED,
   OPEN_MESSAGE_MENU,
@@ -93,7 +93,6 @@ import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover"
 import { Composer, scheduleHelpFor } from "./Composer";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ShortcutHint } from "./ShortcutHint";
-import { SnoozePopover } from "./SnoozePopover";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackSend";
@@ -175,20 +174,14 @@ export function Thread({
     returnTo: HTMLElement | null;
   } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
-  const [snoozeOpen, setSnoozeOpen] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    setSnoozeOpen(false);
-  }, [conversation.id]);
   useEffect(() => {
     registerHeaderConversationMenu(conversation.id, (anchor, seed) => {
       const point = headerMenuPoint(anchor);
       setHeaderMenu({ x: point.x, y: point.y, returnTo: anchor, submenu: seed?.submenu ?? null });
     });
-    registerHeaderRemind(conversation.id, () => setSnoozeOpen(true));
     return () => {
       registerHeaderConversationMenu(conversation.id, null);
-      registerHeaderRemind(conversation.id, null);
     };
   }, [conversation.id]);
   const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
@@ -629,7 +622,7 @@ export function Thread({
           <ShortcutHint label="Conversation actions" binding={getBinding("openConversationMenu")} placement="bottom">
             <button
               ref={moreBtnRef}
-              className={headerMenu || snoozeOpen ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
+              className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
               type="button"
               data-thread-action="more"
               title={
@@ -754,22 +747,6 @@ export function Thread({
         sending={(state.messages[conversation.id] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={conversation.id}
       />
-      {snoozeOpen && moreBtnRef.current ? (
-        <SnoozePopover
-          conversationID={conversation.id}
-          anchor={moreBtnRef.current.getBoundingClientRect()}
-          onPick={(until) => {
-            bulkSnooze(conversation.id, until);
-            setSnoozeOpen(false);
-          }}
-          onWake={() => {
-            bulkUnsnooze(conversation.id);
-            setSnoozeOpen(false);
-          }}
-          returnFocus={moreBtnRef.current}
-          onClose={() => setSnoozeOpen(false)}
-        />
-      ) : null}
       {headerMenu ? (
         <ContextMenu
           x={headerMenu.x}
@@ -783,7 +760,10 @@ export function Thread({
             conversation={conversation}
             onClose={() => setHeaderMenu(null)}
             onRename={() => setRenamingTitle(true)}
-            onCustomRemind={() => setSnoozeOpen(true)}
+            onOpenPicker={(kind) => {
+              const anchor = headerMenu.returnTo ?? moreBtnRef.current;
+              if (anchor) openThreadPicker(kind, conversation.id, anchor);
+            }}
           />
         </ContextMenu>
       ) : null}

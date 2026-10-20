@@ -36,6 +36,7 @@ export function Icon({
     | "chevronRight"
     | "mailOpen"
     | "snooze"
+    | "folder"
     | "schedule"
     | "noReply"
     | "more";
@@ -297,6 +298,12 @@ export function Icon({
         <svg {...props}>
           <circle cx="12" cy="12" r="8" />
           <path d="M12 8v4l3 2" />
+        </svg>
+      );
+    case "folder":
+      return (
+        <svg {...props}>
+          <path d="M3.5 8.2V7.1A1.1 1.1 0 0 1 4.6 6h3.4l1.7 1.6h9.2a1.1 1.1 0 0 1 1.1 1.1v8.2a1.1 1.1 0 0 1-1.1 1.1H4.6a1.1 1.1 0 0 1-1.1-1.1Z" />
         </svg>
       );
     case "schedule":

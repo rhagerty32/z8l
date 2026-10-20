@@ -209,6 +209,29 @@ const CONTEXT_PREVIEW_OFF: ContextPreview = { mode: "off", item: "", panel: "lab
  * `item` overrides the focused row label (`Delete` for the danger row).
  * `panel=remind` with `empty` shows the Remind submenu with no presets.
  */
+export type PickerPreviewKind = "off" | "label" | "snooze" | "move";
+
+export type PickerPreview = {
+  kind: PickerPreviewKind;
+  query: string;
+};
+
+/**
+ * Thread action picker fixtures in UI preview.
+ * `?picker=label|snooze|move` opens that picker on the first list row.
+ * `q` seeds the filter (`tomorrow`, `2h`, or a new label name).
+ */
+export function pickerPreview(): PickerPreview {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return { kind: "off", query: "" };
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("picker") ?? "").trim().toLowerCase();
+  const query = params.get("q") ?? "";
+  if (raw === "label" || raw === "labels") return { kind: "label", query };
+  if (raw === "snooze" || raw === "remind" || raw === "later") return { kind: "snooze", query };
+  if (raw === "move" || raw === "folder" || raw === "folders") return { kind: "move", query };
+  return { kind: "off", query: "" };
+}
+
 export function contextPreview(): ContextPreview {
   if (!isUiPreviewEnv() || typeof window === "undefined") return CONTEXT_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);

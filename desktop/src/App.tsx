@@ -21,7 +21,7 @@ import {
 import { composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestComposerCommand } from "./composerCommands";
 import { GoHint } from "./components/GoHint";
-import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenRemind } from "./conversationActions";
+import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "./conversationActions";
 import {
   alignLabel,
   alignMute,
@@ -53,6 +53,7 @@ import {
 } from "./messageFocus";
 import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
+import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/SettingsModal";
 import { rememberSettingsReturn } from "./settingsKeyboard";
@@ -650,16 +651,22 @@ export function App() {
           bulkWaiting(ids, state.nav.kind === "waiting");
         }
       } else if (eventMatchesShortcut(e, "remindLater")) {
-        if (state.selectedID) {
-          const mailbox = state.conversations.find((c) => c.id === state.selectedID)?.mailbox;
-          if (mailbox !== "trash" && mailbox !== "spam" && requestOpenRemind(state.selectedID)) {
-            e.preventDefault();
-          }
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        const mailbox = state.conversations.find((conversation) => conversation.id === id)?.mailbox;
+        if (mailbox && mailbox !== "trash" && mailbox !== "spam" && requestOpenRemind(id)) {
+          e.preventDefault();
         }
       } else if (eventMatchesShortcut(e, "openLabel")) {
         if (e.repeat) return;
-        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
         if (requestOpenLabel(state.selectedID)) e.preventDefault();
+      } else if (eventMatchesShortcut(e, "moveToFolder")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
+        if (requestOpenMove(state.selectedID)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "spam")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
@@ -792,6 +799,7 @@ export function App() {
           }}
         />
       ) : null}
+      <ThreadActionPicker state={state} />
       <ActionToasts />
     </>
   );

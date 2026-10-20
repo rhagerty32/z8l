@@ -1,4 +1,5 @@
 import { isTypingTarget } from "./shortcuts.ts";
+import { closeThreadPicker, openThreadPicker, type ThreadPickerKind } from "./threadPicker.ts";
 
 const HEADER_MORE = "[data-thread-action='more']";
 
@@ -107,7 +108,7 @@ export function conversationActionsAnchor(selectedId?: string | null): Conversat
   return null;
 }
 
-/** Submenu the Label shortcut opens inside ConversationActionsMenu. */
+/** Name of the Label row. L opens the label picker for this action. */
 export const LABEL_MENU_LABEL = "Label";
 
 export type ConversationMenuSeed = {
@@ -129,54 +130,36 @@ export function registerHeaderConversationMenu(id: string, opener: HeaderOpener 
   else headerOpeners.delete(id);
 }
 
-type RemindOpener = (id: string, anchor: HTMLElement) => void;
-type HeaderRemindOpener = (anchor: HTMLElement) => void;
-
-let listRemind: RemindOpener | null = null;
-const headerRemind = new Map<string, HeaderRemindOpener>();
-
-export function registerListRemind(opener: RemindOpener | null) {
-  listRemind = opener;
+function pickerBlocked(): boolean {
+  return Boolean(document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]"));
 }
 
-export function registerHeaderRemind(id: string, opener: HeaderRemindOpener | null) {
-  if (opener) headerRemind.set(id, opener);
-  else headerRemind.delete(id);
-}
-
-/** Open the Label submenu for the focused row, or the selected thread. */
-export function requestOpenLabel(selectedId?: string | null): boolean {
+/** Open a thread action picker on the focused row, or the selected thread. */
+export function requestOpenThreadPicker(kind: ThreadPickerKind, selectedId?: string | null): boolean {
   if (typeof document === "undefined") return false;
-  if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return false;
+  if (pickerBlocked()) return false;
   const target = conversationActionsAnchor(selectedId);
   if (!target) return false;
-  const seed: ConversationMenuSeed = { submenu: LABEL_MENU_LABEL };
-  if (target.kind === "header") {
-    const open = headerOpeners.get(target.id);
-    if (!open) return false;
-    open(target.anchor, seed);
-    return true;
-  }
-  if (!listOpener) return false;
-  listOpener(target.id, target.anchor, seed);
-  return true;
+  return openThreadPicker(kind, target.id, target.anchor);
+}
+
+/** Open the label picker for the focused row, or the selected thread. */
+export function requestOpenLabel(selectedId?: string | null): boolean {
+  return requestOpenThreadPicker("label", selectedId);
 }
 
 /** Open the remind picker for the focused row, or the selected thread. */
 export function requestOpenRemind(selectedId?: string | null): boolean {
-  if (typeof document === "undefined") return false;
-  if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return false;
-  const target = conversationActionsAnchor(selectedId);
-  if (!target) return false;
-  if (target.kind === "header") {
-    const open = headerRemind.get(target.id);
-    if (!open) return false;
-    open(target.anchor);
-    return true;
-  }
-  if (!listRemind) return false;
-  listRemind(target.id, target.anchor);
-  return true;
+  return requestOpenThreadPicker("snooze", selectedId);
+}
+
+/** Open the move picker for the focused row, or the selected thread. */
+export function requestOpenMove(selectedId?: string | null): boolean {
+  return requestOpenThreadPicker("move", selectedId);
+}
+
+export function requestCloseThreadPicker() {
+  closeThreadPicker(true);
 }
 
 /** Open ConversationActionsMenu for the focused row, or the selected thread. */

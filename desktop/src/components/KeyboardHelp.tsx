@@ -18,6 +18,7 @@ import {
 } from "../shortcuts";
 import { actions } from "../store";
 import { Icon } from "../icons";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
@@ -32,6 +33,7 @@ type HelpSection = { id: string; title: string; rows: HelpRow[] };
 
 type KeyboardHelpController = {
   close: () => void;
+  dismiss: () => void;
   move: (key: string) => void;
   activate: () => void;
   tab: (shift: boolean) => void;
@@ -65,7 +67,7 @@ function onKeyboardHelpCapture(event: KeyboardEvent) {
   if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    controller.close();
+    controller.dismiss();
     return;
   }
 
@@ -240,6 +242,7 @@ export function KeyboardHelp({
     return index >= 0 ? index : 0;
   });
   const inputRef = useRef<HTMLInputElement>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
   const querySeed = useRef(query);
   const didFocus = useRef(false);
   const activeIndex = entries.flat.length === 0 ? 0 : Math.min(active, entries.flat.length - 1);
@@ -262,14 +265,26 @@ export function KeyboardHelp({
     actions().openSettings("shortcuts");
   };
 
+  const clearQuery = () => {
+    setQuery("");
+    inputRef.current?.focus();
+  };
   const apiRef = useRef({
     close: () => onClose(),
+    dismiss: () => onClose(),
     move: (_key: string) => {},
     activate: () => openInSettings(activeIndex),
     tab: (_shift: boolean) => {},
   });
   apiRef.current = {
     close: () => onClose(),
+    dismiss: () => {
+      if (query.trim()) {
+        clearQuery();
+        return;
+      }
+      onClose();
+    },
     move: (key: string) => {
       if (!entries.flat.length) return;
       const next = stepPersonItem(entries.flat.length, activeIndex, key);
@@ -279,9 +294,21 @@ export function KeyboardHelp({
         document.activeElement instanceof HTMLElement && document.activeElement.classList.contains("keyboard-help-row");
       if (onRow) row?.focus({ preventScroll: true });
     },
-    activate: () => openInSettings(activeIndex),
+    activate: () => {
+      if (!entries.flat.length && query.trim()) {
+        clearQuery();
+        return;
+      }
+      openInSettings(activeIndex);
+    },
     tab: (shift: boolean) => {
       const input = inputRef.current;
+      const clear = clearRef.current;
+      if (clear) {
+        if (shift || document.activeElement === clear) input?.focus();
+        else clear.focus({ preventScroll: true });
+        return;
+      }
       const onRow =
         document.activeElement instanceof HTMLElement && document.activeElement.classList.contains("keyboard-help-row");
       if (shift || onRow) {
@@ -297,6 +324,7 @@ export function KeyboardHelp({
   useLayoutEffect(() => {
     keyboardHelpController = {
       close: () => apiRef.current.close(),
+      dismiss: () => apiRef.current.dismiss(),
       move: (key) => apiRef.current.move(key),
       activate: () => apiRef.current.activate(),
       tab: (shift) => apiRef.current.tab(shift),
@@ -331,7 +359,7 @@ export function KeyboardHelp({
     document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
 
-  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} rebind, ${formatShortcutLabel(ESCAPE_BINDING)} close, ${formatShortcutLabel(SETTINGS_BINDING)} settings`;
+  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} rebind, ${formatShortcutLabel(ESCAPE_BINDING)} ${query.trim() ? "clear" : "close"}, ${formatShortcutLabel(SETTINGS_BINDING)} settings`;
 
   return createPortal(
     <div className="keyboard-help-root" role="presentation">
@@ -363,12 +391,17 @@ export function KeyboardHelp({
           />
         </label>
         {entries.flat.length === 0 ? (
-          <p className="keyboard-help-empty" id="keyboard-help-list" role="status">
-            <strong>No shortcuts match</strong>
-            <span>
-              {query.trim() ? `Nothing for “${query.trim()}”. Try a name or key.` : "No shortcuts available right now."}
-            </span>
-          </p>
+          <EmptyState
+            id="keyboard-help-list"
+            className="keyboard-help-empty"
+            align="start"
+            title="No shortcuts match"
+            hint={
+              query.trim() ? (
+                <SurfaceHint label="Clear" binding={ESCAPE_BINDING} buttonRef={clearRef} onClick={clearQuery} />
+              ) : null
+            }
+          />
         ) : (
           <div className="keyboard-help-list" id="keyboard-help-list" role="listbox" aria-label="Keyboard shortcuts">
             {entries.sections.map((section) => (

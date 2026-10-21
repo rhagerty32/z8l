@@ -69,6 +69,7 @@ import {
 } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { focusLatestActionToast } from "./ActionToasts";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
@@ -376,7 +377,7 @@ export function CommandPalette({
         row.focus({ preventScroll: true });
         return;
       }
-      document.querySelector<HTMLElement>("[data-clear-search]")?.focus();
+      document.querySelector<HTMLElement>(".list-pane .empty-connect, .list-pane [data-clear-search]")?.focus();
     }, 0);
   };
 
@@ -524,29 +525,23 @@ export function CommandPalette({
             />
           </label>
           {rows.length === 0 ? (
-            <div className="command-palette-empty" id="command-palette-list" role="status">
-              <strong className="command-palette-empty-title">
-                {state.syncLabel && searching ? "Looking through mail" : "No matches"}
-              </strong>
-              <span className="command-palette-empty-detail">
-                {state.syncLabel && searching
-                  ? "Matches update as mail arrives. ⎋ clears the query."
-                  : searching
-                    ? `Nothing for “${query.trim()}”. Try from:, label:, or has:attachment.`
-                    : "Nothing to run right now."}
-              </span>
-              {canClear ? (
-                <button
-                  ref={clearRef}
-                  className="command-palette-clear"
-                  type="button"
-                  onClick={clearSearch}
-                >
-                  Clear search
-                  <ShortcutKeys binding={ESCAPE_BINDING} />
-                </button>
-              ) : null}
-            </div>
+            <EmptyState
+              id="command-palette-list"
+              className="command-palette-empty"
+              tone={state.syncLabel && searching ? "loading" : "default"}
+              align="start"
+              title={state.syncLabel && searching ? "Looking through mail" : searching ? "No matches" : "Nothing to run"}
+              hint={
+                canClear ? (
+                  <SurfaceHint
+                    label="Clear"
+                    binding={ESCAPE_BINDING}
+                    buttonRef={clearRef}
+                    onClick={clearSearch}
+                  />
+                ) : null
+              }
+            />
           ) : (
             <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
               {rows.map((row, index) => {

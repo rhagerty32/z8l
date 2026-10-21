@@ -121,6 +121,7 @@ function listTarget(root: ParentNode): HTMLElement | null {
     host.querySelector<HTMLElement>(".conv-row.is-selected") ??
     host.querySelector<HTMLElement>(".pin-cell.is-selected") ??
     host.querySelector<HTMLElement>(".conv-row, .pin-cell") ??
+    host.querySelector<HTMLElement>(".empty-connect") ??
     host.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']")
   );
 }
@@ -157,7 +158,7 @@ function inspectorTarget(root: ParentNode): HTMLElement | null {
     const row = el.closest(".inspector-person, .inspector-label-row, .attach-card");
     return Boolean(row?.classList.contains("is-selected"));
   });
-  return selected ?? items[0] ?? host;
+  return selected ?? items[0] ?? host.querySelector<HTMLElement>(".empty-connect") ?? host;
 }
 
 function placeFocus(el: HTMLElement) {

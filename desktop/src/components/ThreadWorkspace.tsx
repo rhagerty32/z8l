@@ -8,8 +8,7 @@ import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { getBinding } from "../shortcuts";
 import { useWorkspaceFind } from "../workspaceFind";
 import { ComposeNew } from "./ComposeNew";
-import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
@@ -87,19 +86,16 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
   const empty = (
     <section className="thread-pane empty-thread">
       <EmptyState
-        title="Nothing selected"
-        detail={needsAccount ? "Sign in to load your mail." : "Choose a thread, or start a new one."}
-        action={
+        title={needsAccount ? "Connect Google" : "Nothing selected"}
+        hint={
           needsAccount ? (
-            <button className="ghost-chip empty-connect" type="button" onClick={() => actions().openSettings("accounts")}>
-              Open Accounts
-              <ShortcutKeys binding={getBinding("openSettings")} />
-            </button>
+            <SurfaceHint
+              label="Accounts"
+              binding={getBinding("openSettings")}
+              onClick={() => actions().openSettings("accounts")}
+            />
           ) : (
-            <button className="ghost-chip empty-connect" type="button" onClick={() => actions().beginCompose()}>
-              New message
-              <ShortcutKeys binding={getBinding("newMessage")} />
-            </button>
+            <SurfaceHint label="Compose" binding={getBinding("newMessage")} onClick={() => actions().beginCompose()} />
           )
         }
       />

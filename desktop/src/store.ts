@@ -1009,9 +1009,14 @@ export function actions() {
     },
 
     async resync() {
+      const api = desktopAPI();
+      if (!api?.resync) {
+        set({ syncLabel: "", syncFraction: 0, authError: null });
+        return;
+      }
       set({ syncLabel: state.syncLabel || "Starting resync…", syncFraction: Math.max(state.syncFraction, 0.02), authError: null });
       try {
-        await desktopAPI()?.resync();
+        await api.resync();
       } catch (error) {
         set({
           syncLabel: "",

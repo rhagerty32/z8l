@@ -27,7 +27,7 @@ import {
   type LabelPreview,
 } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
-import { EmptyState } from "./EmptyState";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { LabelTagIcon } from "./LabelTag";
 import { ShortcutKeys } from "./ShortcutHint";
 
@@ -275,6 +275,12 @@ export function SettingsLabels({ state }: { state: AppState }) {
   };
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && filter.trim() && !recordingID && !colorPickerID && !pendingDelete) {
+      event.preventDefault();
+      event.stopPropagation();
+      setFilter("");
+      return;
+    }
     if (recordingID || colorPickerID || pendingDelete) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.nativeEvent.isComposing || event.key === "Process") return;
@@ -340,13 +346,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
   };
 
   const empty = visible.length === 0;
-  const emptyTitle = state.gmailLabels.length === 0 ? "No labels yet" : "No labels match";
-  const emptyDetail =
-    state.gmailLabels.length === 0
-      ? "Add one below. Colors and shortcuts stay on this device."
-      : query
-        ? `Nothing for “${filter.trim()}”. Try a different name.`
-        : "No labels available right now.";
+  const emptyTitle = state.gmailLabels.length === 0 ? "No labels" : "No labels match";
 
   return (
     <div
@@ -391,7 +391,16 @@ export function SettingsLabels({ state }: { state: AppState }) {
             <h3 className="label-settings-kicker">Your labels</h3>
           </div>
           {empty ? (
-            <EmptyState quiet align="start" title={emptyTitle} detail={emptyDetail} />
+            <EmptyState
+              quiet
+              align="start"
+              title={emptyTitle}
+              hint={
+                query ? (
+                  <SurfaceHint label="Clear" binding={{ key: "escape" }} onClick={() => setFilter("")} />
+                ) : null
+              }
+            />
           ) : (
               <ul className="label-settings-list">
                 {visible.map((label) => {

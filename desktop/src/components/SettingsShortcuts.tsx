@@ -23,7 +23,7 @@ import { useAppPrefs } from "../appPrefs";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { shortcutNavLabel } from "../inboxSort";
 import { stepPersonItem } from "../personPopoverNav";
-import { EmptyState } from "./EmptyState";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 
 export function SettingsShortcuts() {
@@ -180,6 +180,12 @@ export function SettingsShortcuts() {
   };
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && query.trim() && !recording) {
+      event.preventDefault();
+      event.stopPropagation();
+      setQuery("");
+      return;
+    }
     if (recording) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (
@@ -264,10 +270,10 @@ export function SettingsShortcuts() {
             quiet
             align="start"
             title="No shortcuts match"
-            detail={
-              query.trim()
-                ? `Nothing for “${query.trim()}”. Try a name, description, or key.`
-                : "No shortcuts available right now."
+            hint={
+              query.trim() ? (
+                <SurfaceHint label="Clear" binding={{ key: "escape" }} onClick={() => setQuery("")} />
+              ) : null
             }
           />
         ) : (

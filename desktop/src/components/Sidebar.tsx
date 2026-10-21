@@ -14,6 +14,7 @@ import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
 import { PanelResizeHandle } from "./PanelResizeHandle";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { ShortcutKeys } from "./ShortcutHint";
 import {
   Sidebar as SidebarRoot,
@@ -577,10 +578,9 @@ export function Sidebar({ state }: { state: AppState }) {
                 </SidebarMenu>
                 )}
               </section>
-              {state.gmailLabels.length > 0 ? (
-                <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
-                  <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
-                  {collapsed.labels ? null : (
+              <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
+                <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
+                {collapsed.labels ? null : state.gmailLabels.length > 0 ? (
                   <SidebarMenu>
                     {state.gmailLabels.map((label) => (
                       <NavRow
@@ -597,9 +597,29 @@ export function Sidebar({ state }: { state: AppState }) {
                       />
                     ))}
                   </SidebarMenu>
-                  )}
-                </section>
-              ) : null}
+                ) : (
+                  <EmptyState
+                    className="sidebar-section-empty"
+                    quiet
+                    align="start"
+                    title="No labels"
+                    hint={
+                      <SurfaceHint
+                        label="Add"
+                        binding={getBinding("openSettings")}
+                        buttonProps={{
+                          "data-sidebar-stop": "label:empty",
+                          "data-sidebar-kind": "item",
+                          "data-sidebar-group": "labels",
+                          "data-sidebar-label": "Add label",
+                          tabIndex: interactive ? 0 : -1,
+                        }}
+                        onClick={() => actions().openSettings("labels")}
+                      />
+                    }
+                  />
+                )}
+              </section>
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>

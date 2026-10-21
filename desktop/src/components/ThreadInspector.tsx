@@ -6,7 +6,7 @@ import {
 import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
-import { useShortcutBindings } from "../shortcuts";
+import { getBinding, useShortcutBindings } from "../shortcuts";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
@@ -16,7 +16,7 @@ import type { Attachment, Conversation, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
 import { AttachmentView, filesInMessages } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
-import { EmptyState } from "./EmptyState";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { restoreContextMenuFocus } from "./ContextMenu";
@@ -203,7 +203,16 @@ export function ThreadInspector({
       <aside {...paneProps}>
         <PanelResizeHandle panel="inspector" edge="start" />
         <div className="inspector-scroll">
-          <EmptyState title="Nothing open" detail="Select a thread to see people and files." />
+          <EmptyState
+            title="Nothing open"
+            hint={
+              <SurfaceHint
+                label="Compose"
+                binding={getBinding("newMessage")}
+                onClick={() => actions().beginCompose()}
+              />
+            }
+          />
         </div>
         <InspectorHints />
       </aside>

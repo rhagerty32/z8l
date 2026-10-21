@@ -43,8 +43,9 @@ test("next and previous message are bare N and P", () => {
   assert.equal(prev.section, "navigation");
   assert.equal(next.label, "Next message");
   assert.equal(prev.label, "Previous message");
-  assert.match(next.description, /↵ opens its actions/);
-  assert.match(prev.description, /↵ opens its actions/);
+  assert.match(next.description, /↓ does the same in the reading pane/);
+  assert.match(prev.description, /↑ does the same in the reading pane/);
+  assert.equal(/↵ opens its actions/.test(next.description + prev.description), false);
   assert.deepEqual(next.default, { key: "n" });
   assert.deepEqual(prev.default, { key: "p" });
   assert.equal(formatShortcut(next.default), "N");
@@ -382,13 +383,15 @@ test("surface focus is bare [ and ] and does not collide", () => {
   const contextualPeer: Record<string, string[]> = {
     selectThread: ["selectAllVisible"],
     selectAllVisible: ["selectThread"],
-    cancel: ["clearRowSelection"],
-    clearRowSelection: ["cancel"],
+    cancel: ["clearRowSelection", "backToThreadList"],
+    clearRowSelection: ["cancel", "backToThreadList"],
+    backToThreadList: ["cancel", "clearRowSelection"],
     openConversationMenu: ["openSidebarMenu"],
     openSidebarMenu: ["openConversationMenu"],
-    openMessageMenu: ["sidebarOpen", "inspectorOpen"],
-    sidebarOpen: ["openMessageMenu", "inspectorOpen"],
-    inspectorOpen: ["openMessageMenu", "sidebarOpen"],
+    openMessageMenu: ["sidebarOpen", "inspectorOpen", "openThread"],
+    sidebarOpen: ["openMessageMenu", "inspectorOpen", "openThread"],
+    inspectorOpen: ["openMessageMenu", "sidebarOpen", "openThread"],
+    openThread: ["openMessageMenu", "sidebarOpen", "inspectorOpen"],
     settingsNextSection: ["sidebarNext", "inspectorNext"],
     sidebarNext: ["settingsNextSection", "inspectorNext"],
     inspectorNext: ["sidebarNext", "settingsNextSection"],
@@ -505,6 +508,8 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
 
   expectKey("nextConversation", "navigation", { key: "j" });
   expectKey("previousConversation", "navigation", { key: "k" });
+  expectKey("openThread", "navigation", { key: "enter" });
+  expectKey("backToThreadList", "message", { key: "escape" });
   expectKey("nextMessage", "navigation", { key: "n" });
   expectKey("previousMessage", "navigation", { key: "p" });
   expectKey("latestMessage", "navigation", { key: "n", shift: true });

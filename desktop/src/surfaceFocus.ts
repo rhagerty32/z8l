@@ -1,6 +1,6 @@
 /** Keyboard focus across the mailbox, list, thread, and inspector. */
 
-import { focusMessageBubble, visibleMessageBubbles } from "./messageFocus.ts";
+import { focusLatestMessage, focusMessageBubble, visibleMessageBubbles } from "./messageFocus.ts";
 
 export type MailSurface = "sidebar" | "list" | "thread" | "inspector";
 
@@ -159,6 +159,37 @@ function inspectorTarget(root: ParentNode): HTMLElement | null {
     return Boolean(row?.classList.contains("is-selected"));
   });
   return selected ?? items[0] ?? host.querySelector<HTMLElement>(".empty-connect") ?? host;
+}
+
+/** After J or K in the reading pane, land on the newest message of the thread that just opened. */
+export function focusReadingAfterThreadChange() {
+  const paint = () => {
+    if (focusLatestMessage()) return;
+    const pane =
+      document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive)") ??
+      document.querySelector<HTMLElement>(".thread-pane");
+    if (!pane) return;
+    placeFocus(pane);
+  };
+  if (typeof requestAnimationFrame !== "function") {
+    paint();
+    return;
+  }
+  requestAnimationFrame(() => requestAnimationFrame(paint));
+}
+
+/** ⎋ from the reading pane returns to the open thread's row, not an older list focus. */
+export function focusSelectedListRow(root: ParentNode = document): boolean {
+  const host = root.querySelector<HTMLElement>(".list-pane");
+  if (!host) return false;
+  const row =
+    host.querySelector<HTMLElement>(".conv-row.is-selected, .pin-cell.is-selected") ??
+    host.querySelector<HTMLElement>(".conv-row, .pin-cell");
+  if (!row) return false;
+  memory.set("list", new WeakRef(row));
+  placeFocus(row);
+  const active = document.activeElement;
+  return active === row || (active instanceof Node && row.contains(active));
 }
 
 function placeFocus(el: HTMLElement) {

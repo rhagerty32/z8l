@@ -35,7 +35,7 @@ import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, ListSkeleton, SurfaceHint, type EmptyTone } from "./EmptyState";
 import { ReviewBadge } from "./ReviewSurfaces";
 import { listFocusAction } from "../listFocus";
-import { rememberSurfaceFocus } from "../surfaceFocus";
+import { focusReadingAfterThreadChange, rememberSurfaceFocus } from "../surfaceFocus";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
 import { splitSlotFor } from "../threadLayout";
 
@@ -119,8 +119,9 @@ function handleRowChromeKeys(
     return;
   }
 
-  if (event.key === "Enter") {
+  if (eventMatchesShortcut(event, "openThread") && !event.repeat) {
     event.preventDefault();
+    event.stopPropagation();
     opts.onOpen();
     return;
   }
@@ -568,6 +569,10 @@ function PinCell({
   const slot = splitSlotFor(state.threadLayout, conversation.id);
   const splitOpen = Boolean(slot);
   const open = () => actions().selectConversation(conversation.id);
+  const openFromKeys = () => {
+    open();
+    focusReadingAfterThreadChange();
+  };
   return (
     <div
       className={[
@@ -596,7 +601,7 @@ function PinCell({
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: open, onOpenMenu: onMenu })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: openFromKeys, onOpenMenu: onMenu })}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
       {slot ? (
@@ -688,6 +693,10 @@ function ConversationRow({
   const last = state.messages[conversation.id]?.at(-1);
   const outgoing = last ? last.from === state.account?.email : false;
   const open = () => actions().selectConversation(conversation.id);
+  const openFromKeys = () => {
+    open();
+    focusReadingAfterThreadChange();
+  };
 
   return (
     <div
@@ -715,7 +724,7 @@ function ConversationRow({
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: open, onOpenMenu: onMenu })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: openFromKeys, onOpenMenu: onMenu })}
     >
       <div className="conv-top">
         {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}

@@ -4,6 +4,8 @@ export const MESSAGE_FOCUS = "[data-message-focus]";
 export const OPEN_MESSAGE_MENU = "z8l-open-message-menu";
 export const REPLY_FOCUSED = "z8l-reply-focused";
 export const FORWARD_FOCUSED = "z8l-forward-focused";
+export const TOGGLE_MESSAGE = "z8l-toggle-message";
+export const FRAME_FOCUS = "z8l-frame-focus";
 const TARGET_CLASS = "is-message-target";
 const QUOTE_TOGGLE = "[data-quote-toggle]";
 const BRANCH_TOGGLE = "[data-branch-toggle]:not(:disabled)";
@@ -18,6 +20,18 @@ export function stepMessageIndex(count: number, current: number, delta: 1 | -1):
   if (count <= 0) return -1;
   if (current < 0) return delta > 0 ? 0 : count - 1;
   return Math.min(count - 1, Math.max(0, current + delta));
+}
+
+/** True when a link or control inside a sandboxed mail frame has focus. The frame's document is a separate tree, so the parent bubble does not match :focus-within. Nodes in that document fail the parent's `instanceof Element`. */
+export function frameDocumentHasFocus(doc: Document | null | undefined): boolean {
+  const active = doc?.activeElement;
+  if (!doc || !active || active.nodeType !== 1) return false;
+  return active !== doc.body && active !== doc.documentElement;
+}
+
+/** Tell the message bubble that focus entered or left its rendered HTML frame. */
+export function publishFrameFocus(frame: HTMLElement, focused: boolean): void {
+  frame.closest(MESSAGE_FOCUS)?.dispatchEvent(new CustomEvent(FRAME_FOCUS, { detail: focused }));
 }
 
 export function activeThreadPane(root: ParentNode = document): HTMLElement | null {
@@ -121,23 +135,38 @@ function clickControl(el: HTMLElement | null | undefined): boolean {
   return true;
 }
 
-/** Expand or collapse the quote on the focused message, or the collapsed group that holds focus. */
+function isExpandedControl(el: HTMLElement): boolean {
+  if (el.hasAttribute("data-message-expand")) return el.getAttribute("data-message-expand") === "open";
+  return el.getAttribute("aria-expanded") === "true";
+}
+
+function setExpandedControl(el: HTMLElement, open: boolean) {
+  if (isExpandedControl(el) === open) return;
+  if (el.hasAttribute("data-message-expand")) {
+    el.dispatchEvent(new CustomEvent(TOGGLE_MESSAGE));
+    return;
+  }
+  el.click();
+}
+
+/** Expand or collapse the focused message, its quote, or the collapsed group that holds focus. */
 export function toggleFocusedMessage(root: ParentNode = document): boolean {
   const stops = visibleMessageBubbles(root);
   const current = focusedMessageBubble();
   const target = messageActionTarget(stops, current && stops.includes(current) ? current : null);
   if (!target) return false;
-  if (document.activeElement !== target) focusMessageBubble(target);
 
   if (target.matches("[data-digest-toggle], [data-branch-toggle]")) {
+    if (target.getAttribute("aria-expanded") == null) return false;
+    if (document.activeElement !== target) focusMessageBubble(target);
     target.click();
     return true;
   }
 
   const quote = target.querySelector<HTMLElement>(QUOTE_TOGGLE);
-  if (quote) {
-    quote.click();
-    focusMessageBubble(target);
+  if (target.hasAttribute("data-message-expand") || quote) {
+    if (document.activeElement !== target) focusMessageBubble(target);
+    target.dispatchEvent(new CustomEvent(TOGGLE_MESSAGE));
     return true;
   }
   const branch = target.closest(".branch-run")?.querySelector<HTMLElement>(BRANCH_TOGGLE) ?? null;
@@ -148,47 +177,43 @@ export function toggleFocusedMessage(root: ParentNode = document): boolean {
     if (digest.isConnected) focusMessageBubble(digest);
     return true;
   }
-  return true;
+  return false;
 }
 
 function collapsibleIn(pane: ParentNode) {
   return {
+    messages: [...pane.querySelectorAll<HTMLElement>("[data-message-expand]")],
     quotes: [...pane.querySelectorAll<HTMLElement>(QUOTE_TOGGLE)],
     branches: [...pane.querySelectorAll<HTMLElement>(BRANCH_TOGGLE)],
     digests: [...pane.querySelectorAll<HTMLElement>(DIGEST_TOGGLE)],
   };
 }
 
-function clickExpanded(elements: HTMLElement[], expanded: "true" | "false") {
-  for (const el of elements) {
-    if (el.getAttribute("aria-expanded") === expanded) el.click();
-  }
-}
-
-/** Expand every closed quote and group, or collapse them when they are all open. */
+/** Expand every closed message, quote, and group, or collapse them when they are all open. */
 export function toggleAllMessages(root: ParentNode = document): boolean {
   const pane = activeThreadPane(root);
   if (!pane) return false;
   const first = collapsibleIn(pane);
-  const all = [...first.quotes, ...first.branches, ...first.digests];
+  const all = [...first.messages, ...first.quotes, ...first.branches, ...first.digests];
   if (!all.length) return false;
-  const direction = collapseAllDirection(all.map((el) => el.getAttribute("aria-expanded") === "true"));
+  const direction = collapseAllDirection(all.map(isExpandedControl));
   if (direction === "none") return false;
-  const want = direction === "expand" ? "false" : "true";
+  const open = direction === "expand";
   const active = document.activeElement;
-  if (direction === "expand") {
-    clickExpanded(first.branches, want);
-    clickExpanded(first.digests, want);
-    clickExpanded(first.quotes, want);
+  const apply = (groups: HTMLElement[][]) => {
+    for (const group of groups) {
+      for (const el of group) setExpandedControl(el, open);
+    }
+  };
+  if (open) {
+    apply([first.messages, first.branches, first.digests, first.quotes]);
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {
-        clickExpanded(collapsibleIn(pane).quotes, "false");
+        for (const el of collapsibleIn(pane).quotes) setExpandedControl(el, true);
       });
     }
   } else {
-    clickExpanded(first.quotes, want);
-    clickExpanded(first.branches, want);
-    clickExpanded(first.digests, want);
+    apply([first.quotes, first.messages, first.branches, first.digests]);
   }
   if (active instanceof HTMLElement && active.isConnected) active.focus({ preventScroll: true });
   return true;

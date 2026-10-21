@@ -137,6 +137,14 @@ export const PREVIEW_LENGTHS: { id: MessagePreviewLength; title: string; lines: 
   { id: "unlimited", title: "Unlimited", lines: null },
 ];
 
+/** Pixel cap for a collapsed message body. Matches the reading-view CSS. */
+export function previewBodyCap(length: MessagePreviewLength): number | null {
+  if (length === "small") return 140;
+  if (length === "medium") return 260;
+  if (length === "large") return 440;
+  return null;
+}
+
 const DEFAULTS: AppPrefs = {
   sidebarOpen: true,
   conversationListOpen: true,

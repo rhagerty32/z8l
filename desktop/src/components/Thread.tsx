@@ -11,7 +11,7 @@ import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
 import { initialsFrom } from "../person";
-import { patchAppPrefs, useAppPrefs } from "../appPrefs";
+import { patchAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
 import { isJevClassifiable, useJevMessageUi, useThreadJev } from "../useThreadJev";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
@@ -21,14 +21,17 @@ import { headerMenuPoint, registerHeaderConversationMenu } from "../conversation
 import { openThreadPicker } from "../threadPicker";
 import {
   FORWARD_FOCUSED,
+  FRAME_FOCUS,
   OPEN_MESSAGE_MENU,
   REPLY_FOCUSED,
+  TOGGLE_MESSAGE,
   focusMessageBubble,
   focusMessageByDelta,
   messageMenuPoint,
   visibleMessageBubbles,
 } from "../messageFocus";
-import { focusMailSurface, rememberSurfaceFocus } from "../surfaceFocus";
+import { linkSegments } from "../messageLinks";
+import { focusSelectedListRow, rememberSurfaceFocus } from "../surfaceFocus";
 import {
   eventMatchesShortcut,
   formatShortcutLabel,
@@ -1372,6 +1375,9 @@ function Bubble({
   const avatarRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   const [keyTarget, setKeyTarget] = useState(false);
+  const isLatest = threadMessages.at(-1)?.id === message.id;
+  const [bodyOpen, setBodyOpen] = useState(isLatest);
+  const [bodyOverflows, setBodyOverflows] = useState(false);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
   const htmlSource = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
@@ -1397,6 +1403,7 @@ function Bubble({
   const showRail = runStyle === "spine" && (grouped || runRole === "first");
   const showAvatar = !grouped;
   const prefs = useAppPrefs();
+  const previewCap = previewBodyCap(prefs.messagePreviewLength);
   const jev = useContext(ThreadJevContext);
   const { chip: jevChip, classifying } = useJevMessageUi(message, jev.enabled);
   const toneEnter = useToneEnter(jevChip?.tone);
@@ -1488,15 +1495,56 @@ function Bubble({
       onReply(message, mode);
     };
     const onForwardEvent = () => onForward(message);
+    const onToggle = () => {
+      if (el.hasAttribute("data-message-expand")) {
+        setBodyOpen((open) => !open);
+        return;
+      }
+      const quote = el.querySelector<HTMLElement>("[data-quote-toggle]");
+      if (!quote) return;
+      quote.click();
+      focusMessageBubble(el);
+    };
+    const onFrameFocus = (event: Event) => {
+      if ((event as CustomEvent<boolean>).detail === true) {
+        setKeyTarget(true);
+        return;
+      }
+      const active = document.activeElement;
+      const frame = el.querySelector("iframe");
+      if (active instanceof Element && el.contains(active) && active !== frame) return;
+      setKeyTarget(false);
+    };
     el.addEventListener(OPEN_MESSAGE_MENU, onOpen);
     el.addEventListener(REPLY_FOCUSED, onReplyEvent);
     el.addEventListener(FORWARD_FOCUSED, onForwardEvent);
+    el.addEventListener(TOGGLE_MESSAGE, onToggle);
+    el.addEventListener(FRAME_FOCUS, onFrameFocus);
     return () => {
       el.removeEventListener(OPEN_MESSAGE_MENU, onOpen);
       el.removeEventListener(REPLY_FOCUSED, onReplyEvent);
       el.removeEventListener(FORWARD_FOCUSED, onForwardEvent);
+      el.removeEventListener(TOGGLE_MESSAGE, onToggle);
+      el.removeEventListener(FRAME_FOCUS, onFrameFocus);
     };
   }, [message, onForward, onReply]);
+
+  useLayoutEffect(() => {
+    const root = bubbleRef.current;
+    const body = root?.querySelector<HTMLElement>(".message-clamp, .bubble-rich-mail");
+    if (!root || !body || previewCap == null) {
+      setBodyOverflows(false);
+      return;
+    }
+    const measure = () => {
+      if (root.classList.contains("is-clamped")) return;
+      setBodyOverflows(body.scrollHeight > previewCap + 16);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [previewCap, message.id, message.body, message.htmlBody, visibleBody, showingQuote, richLayout]);
 
   const onBubbleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -1506,6 +1554,20 @@ function Bubble({
 
     const plain =
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.repeat;
+
+    const canToggle =
+      event.currentTarget.hasAttribute("data-message-expand") ||
+      Boolean(event.currentTarget.querySelector("[data-quote-toggle]"));
+    if (
+      canToggle &&
+      !event.repeat &&
+      ((event.key === "Enter" && plain) || eventMatchesShortcut(event, "toggleMessage"))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.dispatchEvent(new CustomEvent(TOGGLE_MESSAGE));
+      return;
+    }
 
     if (eventMatchesShortcut(event, "openMessageMenu") && !event.repeat) {
       event.preventDefault();
@@ -1543,13 +1605,16 @@ function Bubble({
       return;
     }
 
-    if (event.key === "Escape" && plain) {
+    if ((event.key === "Escape" && plain) || eventMatchesShortcut(event, "backToThreadList")) {
       event.preventDefault();
       event.stopPropagation();
       rememberSurfaceFocus(el);
-      if (!focusMailSurface("list")) el.blur();
+      if (!focusSelectedListRow()) el.blur();
     }
   };
+
+  const expandable = previewCap != null && bodyOverflows;
+  const clamped = expandable && !bodyOpen;
 
   return (
     <div
@@ -1678,11 +1743,14 @@ function Bubble({
           className={[
             "bubble",
             richLayout ? "is-rich-mail" : "",
+            clamped ? "is-clamped" : "",
             keyTarget ? "is-message-target" : "",
             prefs.jevToneStyle === "gradient" && jevChip && toneEnter ? "tone-enter" : "",
           ]
             .filter(Boolean)
             .join(" ")}
+          data-message-expand={expandable ? (bodyOpen ? "open" : "closed") : undefined}
+          aria-expanded={expandable ? bodyOpen : undefined}
           data-tone={
             prefs.jevToneStyle === "gradient" && jevChip
               ? jevChip.tone
@@ -1697,13 +1765,21 @@ function Bubble({
           onPointerLeave={clearHoverClassify}
           onPointerCancel={clearHoverClassify}
           onKeyDown={onBubbleKeyDown}
+          onClick={(event) => {
+            if (!clamped) return;
+            const hit = event.target;
+            if (hit instanceof Element && hit.closest("a, button, input, textarea")) return;
+            setBodyOpen(true);
+          }}
           onFocus={() => setKeyTarget(true)}
           onBlur={(event) => {
             const el = event.currentTarget;
             const next = event.relatedTarget;
+            if (next instanceof Node && el.contains(next)) return;
             if (next instanceof Element && next.closest("[data-z8l-menu]")) return;
             requestAnimationFrame(() => {
               const active = document.activeElement;
+              if (active instanceof Node && el.contains(active)) return;
               if (active instanceof Element && active.closest("[data-z8l-menu]")) return;
               if (document.activeElement === el) return;
               setKeyTarget(false);
@@ -1737,6 +1813,7 @@ function Bubble({
             richLayout={richLayout}
             senderName={who.name}
             knownSignature={who.signatureText}
+            clamped={clamped}
           />
           <QuoteChrome
             quoted={quoted}
@@ -1954,6 +2031,7 @@ function MessageBody({
   richLayout,
   senderName,
   knownSignature,
+  clamped = false,
 }: {
   message: Message;
   findQuery: string;
@@ -1962,13 +2040,16 @@ function MessageBody({
   richLayout?: boolean;
   senderName?: string;
   knownSignature?: string;
+  clamped?: boolean;
 }) {
+  const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
   if (richLayout) {
     const full = fullHtmlBody(message);
     if (full) {
       return (
         <div className="bubble-rich-mail">
           <RawHtmlViewer html={full} variant="inline" />
+          {fade}
         </div>
       );
     }
@@ -1983,7 +2064,14 @@ function MessageBody({
         peelSignature: hideSignature,
       })
     : "";
-  if (safe) return <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} />;
+  if (safe) {
+    return (
+      <div className="message-clamp">
+        <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} />
+        {fade}
+      </div>
+    );
+  }
   const plain = peelEmail(looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body, {
     senderName,
     senderEmail: message.from,
@@ -1994,20 +2082,42 @@ function MessageBody({
   const bodyHit = findHit?.field === "body" && findHit.messageID === message.id ? findHit : null;
   const parts = highlightPlain(plain, findQuery, bodyHit, "body", message.id);
   return (
-    <div className="bubble-body is-plain">
-      <p>
-        {parts.map((part, i) =>
-          part.kind === "mark" ? (
-            <mark key={i} className={part.current ? "thread-find is-current" : "thread-find"}>
-              {part.value}
-            </mark>
-          ) : (
-            <span key={i}>{part.value}</span>
-          ),
-        )}
-      </p>
+    <div className="message-clamp">
+      <div className="bubble-body is-plain">
+        <p>
+          <LinkedParts parts={parts} />
+        </p>
+      </div>
+      {fade}
     </div>
   );
+}
+
+function LinkedParts({
+  parts,
+}: {
+  parts: { kind: "text" | "mark"; value: string; current: boolean }[];
+}) {
+  return parts.map((part, i) => {
+    const segments = linkSegments(part.value);
+    const nodes = segments.map((segment, j) =>
+      segment.href ? (
+        <a key={j} href={segment.href} target="_blank" rel="noreferrer noopener">
+          {segment.text}
+        </a>
+      ) : (
+        <span key={j}>{segment.text}</span>
+      ),
+    );
+    if (part.kind === "mark") {
+      return (
+        <mark key={i} className={part.current ? "thread-find is-current" : "thread-find"}>
+          {nodes}
+        </mark>
+      );
+    }
+    return <span key={i}>{nodes}</span>;
+  });
 }
 
 function HtmlBody({
@@ -2047,15 +2157,7 @@ function QuotedBody({
   return (
     <div className="bubble-quote">
       <p>
-        {parts.map((part, i) =>
-          part.kind === "mark" ? (
-            <mark key={i} className={part.current ? "thread-find is-current" : "thread-find"}>
-              {part.value}
-            </mark>
-          ) : (
-            <span key={i}>{part.value}</span>
-          ),
-        )}
+        <LinkedParts parts={parts} />
       </p>
     </div>
   );

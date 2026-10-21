@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { emailHtmlForRawDocument } from "../emailHtml";
+import { frameDocumentHasFocus, publishFrameFocus } from "../messageFocus";
+import { focusSelectedListRow } from "../surfaceFocus";
 import { stepPersonItem } from "../personPopoverNav";
 import type { ShortcutBinding } from "../shortcuts";
 import { restoreContextMenuFocus } from "./ContextMenu";
@@ -57,6 +59,27 @@ export function RawHtmlViewer({ html, variant = "sheet" }: Props) {
       measure();
       const doc = frame.contentDocument;
       if (!doc) return;
+      if (inline) {
+        const onFrameKey = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          event.preventDefault();
+          focusSelectedListRow();
+        };
+        const syncFrameFocus = () => {
+          requestAnimationFrame(() => {
+            publishFrameFocus(frame, frameDocumentHasFocus(doc));
+          });
+        };
+        doc.addEventListener("keydown", onFrameKey);
+        doc.addEventListener("focusin", syncFrameFocus);
+        doc.addEventListener("focusout", syncFrameFocus);
+        cleanups.push(() => {
+          doc.removeEventListener("keydown", onFrameKey);
+          doc.removeEventListener("focusin", syncFrameFocus);
+          doc.removeEventListener("focusout", syncFrameFocus);
+          publishFrameFocus(frame, false);
+        });
+      }
       for (const img of doc.images) {
         img.addEventListener("load", measure);
         img.addEventListener("error", measure);

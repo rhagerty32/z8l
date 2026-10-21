@@ -52,7 +52,7 @@ import {
   toggleAllMessages,
   toggleFocusedMessage,
 } from "../messageFocus";
-import { focusAdjacentSurface, focusMailSurface, surfaceOf } from "../surfaceFocus";
+import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, surfaceOf } from "../surfaceFocus";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { selectNodeContents } from "../threadCopy";
@@ -249,6 +249,11 @@ const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const FILTER_BINDING: ShortcutBinding = { key: "enter", meta: true };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const RETURN_CLASS = "command-palette-return";
+let paletteFromThread = false;
+
+export function commandPaletteOpenedFromThread() {
+  return paletteFromThread;
+}
 
 function isReturnable(el: HTMLElement): boolean {
   if (!el.isConnected) return false;
@@ -263,7 +268,8 @@ function isReturnable(el: HTMLElement): boolean {
 
 export function rememberCommandPaletteOpener(active: Element | null = document.activeElement): HTMLElement | null {
   document.querySelectorAll(`.${RETURN_CLASS}`).forEach((node) => node.classList.remove(RETURN_CLASS));
-  if (active instanceof HTMLElement && isReturnable(active)) return active;
+  paletteFromThread = surfaceOf(active) === "thread";
+  if (active instanceof HTMLElement && (isReturnable(active) || active.matches("[data-message-focus]"))) return active;
   return document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']");
 }
 
@@ -957,20 +963,32 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "next-conversation",
       title: "Next conversation",
-      subtitle: "Open the next thread in the list",
+      subtitle: "Open the next thread. Stay in the reading pane when you are already there",
       shortcut: "nextConversation",
       icon: <Icon name="chevronDown" size={14} />,
+      keepFocus: true,
       group: "thread",
-      run: () => actions().selectRelative(1),
+      run: () => {
+        const fromThread = commandPaletteOpenedFromThread();
+        actions().selectRelative(1);
+        if (fromThread) focusReadingAfterThreadChange();
+        else focusSelectedListRow();
+      },
     },
     {
       id: "previous-conversation",
       title: "Previous conversation",
-      subtitle: "Open the previous thread in the list",
+      subtitle: "Open the previous thread. Stay in the reading pane when you are already there",
       shortcut: "previousConversation",
       icon: <Icon name="chevronUp" size={14} />,
+      keepFocus: true,
       group: "thread",
-      run: () => actions().selectRelative(-1),
+      run: () => {
+        const fromThread = commandPaletteOpenedFromThread();
+        actions().selectRelative(-1);
+        if (fromThread) focusReadingAfterThreadChange();
+        else focusSelectedListRow();
+      },
     },
   );
 
@@ -1466,6 +1484,26 @@ function paletteCommands(
             },
           },
           {
+            id: "open-thread",
+            title: "Open thread",
+            subtitle: "Focus the newest message in this thread",
+            shortcut: "openThread" as const,
+            icon: <Icon name="mailOpen" size={14} />,
+            keepFocus: true,
+            group: "thread" as const,
+            run: () => focusReadingAfterThreadChange(),
+          },
+          {
+            id: "back-to-list",
+            title: "Back to list",
+            subtitle: "Focus this thread in the list",
+            shortcut: "backToThreadList" as const,
+            icon: <Icon name="chevronLeft" size={14} />,
+            keepFocus: true,
+            group: "thread" as const,
+            run: () => focusSelectedListRow(),
+          },
+          {
             id: "next-message",
             title: "Next message",
             subtitle: "Focus the next message in this thread",
@@ -1512,7 +1550,7 @@ function paletteCommands(
           {
             id: "toggle-message",
             title: "Expand or collapse",
-            subtitle: "Toggle the quote or collapsed group on the focused message",
+            subtitle: "Expand or collapse the focused message. ↵ does the same",
             shortcut: "toggleMessage" as const,
             icon: <Icon name="chevronRight" size={14} />,
             group: "thread" as const,
@@ -1523,7 +1561,7 @@ function paletteCommands(
           {
             id: "toggle-all-messages",
             title: "Expand or collapse all",
-            subtitle: "Expand every quote and collapsed group, or collapse them",
+            subtitle: "Expand every message, quote, and collapsed group, or collapse them",
             shortcut: "toggleAllMessages" as const,
             icon: <Icon name="chevronDown" size={14} />,
             group: "thread" as const,

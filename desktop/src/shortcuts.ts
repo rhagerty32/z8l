@@ -31,6 +31,8 @@ export type ShortcutId =
   | "replyAll"
   | "nextConversation"
   | "previousConversation"
+  | "openThread"
+  | "backToThreadList"
   | "nextMessage"
   | "previousMessage"
   | "latestMessage"
@@ -232,14 +234,14 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "toggleMessage",
     section: "message",
     label: "Expand or collapse",
-    description: "Expand or collapse the quote on the focused message. On a collapsed branch or digest, expands that group.",
+    description: "Expand or collapse the focused message. ↵ does the same. On a collapsed branch or digest, expands that group.",
     default: { key: "o" },
   },
   {
     id: "toggleAllMessages",
     section: "message",
     label: "Expand or collapse all",
-    description: "Expand every quote and collapsed group in the open thread. Press again to collapse them.",
+    description: "Expand every message, quote, and collapsed group in the open thread. Press again to collapse them.",
     default: { key: "o", shift: true },
   },
   {
@@ -253,28 +255,42 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "nextConversation",
     section: "navigation",
     label: "Next conversation",
-    description: "Open the next thread in the list. ↓ does the same when a row is focused.",
+    description: "Open the next thread. From the reading pane, focus stays on its newest message. ↓ does the same in the list.",
     default: { key: "j" },
   },
   {
     id: "previousConversation",
     section: "navigation",
     label: "Previous conversation",
-    description: "Open the previous thread in the list. ↑ does the same when a row is focused.",
+    description: "Open the previous thread. From the reading pane, focus stays on its newest message. ↑ does the same in the list.",
     default: { key: "k" },
+  },
+  {
+    id: "openThread",
+    section: "navigation",
+    label: "Open thread",
+    description: "Move focus from the list into the open thread, on the newest message.",
+    default: { key: "enter" },
+  },
+  {
+    id: "backToThreadList",
+    section: "message",
+    label: "Back to list",
+    description: "Return focus to this thread's row in the list.",
+    default: { key: "escape" },
   },
   {
     id: "nextMessage",
     section: "navigation",
     label: "Next message",
-    description: "Focus the next message in the open thread. ↓ does the same in the reading pane. ↵ opens its actions.",
+    description: "Focus the next message in the open thread. ↓ does the same in the reading pane.",
     default: { key: "n" },
   },
   {
     id: "previousMessage",
     section: "navigation",
     label: "Previous message",
-    description: "Focus the previous message in the open thread. ↑ does the same in the reading pane. ↵ opens its actions.",
+    description: "Focus the previous message in the open thread. ↑ does the same in the reading pane.",
     default: { key: "p" },
   },
   {
@@ -351,7 +367,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "openMessageMenu",
     section: "thread",
     label: "Message actions",
-    description: "Open reply, forward, and copy for the focused message.",
+    description: "Open reply, forward, and copy for the focused message. ↵ does this when the message is already open.",
     default: { key: "enter" },
   },
   {
@@ -927,8 +943,9 @@ export function resetBinding(id: ShortcutId) {
 const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[]>> = {
   selectThread: ["selectAllVisible"],
   selectAllVisible: ["selectThread"],
-  cancel: ["clearRowSelection"],
-  clearRowSelection: ["cancel"],
+  cancel: ["clearRowSelection", "backToThreadList"],
+  clearRowSelection: ["cancel", "backToThreadList"],
+  backToThreadList: ["cancel", "clearRowSelection"],
   openConversationMenu: ["openSidebarMenu"],
   openSidebarMenu: ["openConversationMenu"],
   settingsNextSection: ["sidebarNext", "inspectorNext"],
@@ -941,9 +958,10 @@ const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[
   sidebarExpand: ["settingsOpenSection"],
   settingsBackToSections: ["sidebarCollapse"],
   sidebarCollapse: ["settingsBackToSections"],
-  openMessageMenu: ["sidebarOpen", "inspectorOpen"],
-  sidebarOpen: ["openMessageMenu", "inspectorOpen"],
-  inspectorOpen: ["openMessageMenu", "sidebarOpen"],
+  openMessageMenu: ["sidebarOpen", "inspectorOpen", "openThread"],
+  sidebarOpen: ["openMessageMenu", "inspectorOpen", "openThread"],
+  inspectorOpen: ["openMessageMenu", "sidebarOpen", "openThread"],
+  openThread: ["openMessageMenu", "sidebarOpen", "inspectorOpen"],
 };
 
 function isContextualPeer(id: ShortcutId, other: ShortcutId) {

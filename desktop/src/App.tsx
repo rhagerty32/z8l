@@ -51,7 +51,7 @@ import {
   toggleAllMessages,
   toggleFocusedMessage,
 } from "./messageFocus";
-import { focusAdjacentSurface, focusMailSurface, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
+import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -84,7 +84,7 @@ function returnReadingFocusToList(event: KeyboardEvent): boolean {
   if (messageNavBlocked() || !readingPaneOwnsKey(event.target)) return false;
   event.preventDefault();
   if (event.target instanceof HTMLElement) rememberSurfaceFocus(event.target);
-  focusMailSurface("list");
+  focusSelectedListRow();
   return true;
 }
 
@@ -363,6 +363,10 @@ export function App() {
         return;
       }
 
+      if (!typing && eventMatchesShortcut(e, "backToThreadList")) {
+        if (returnReadingFocusToList(e)) return;
+      }
+
       if (
         !typing &&
         eventMatchesShortcut(e, "clearRowSelection") &&
@@ -585,11 +589,17 @@ export function App() {
         e.preventDefault();
         selectAllVisibleRows(state.selectedID);
       } else if (eventMatchesShortcut(e, "nextConversation")) {
+        if (e.repeat) return;
         e.preventDefault();
+        const reading = readingPaneOwnsKey(e.target);
         actions().selectRelative(1);
+        if (reading) focusReadingAfterThreadChange();
       } else if (eventMatchesShortcut(e, "previousConversation")) {
+        if (e.repeat) return;
         e.preventDefault();
+        const reading = readingPaneOwnsKey(e.target);
         actions().selectRelative(-1);
+        if (reading) focusReadingAfterThreadChange();
       } else if (eventMatchesShortcut(e, "nextMessage")) {
         if (!messageNavBlocked() && focusMessageByDelta(1)) e.preventDefault();
       } else if (eventMatchesShortcut(e, "previousMessage")) {

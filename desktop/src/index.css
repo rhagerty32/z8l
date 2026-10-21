@@ -6955,7 +6955,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-2);
 }
 
-.branch-toggle.is-message-target {
+.branch-toggle.is-message-target,
+.branch-toggle:focus,
+.branch-toggle:focus-visible {
   outline: none;
   color: var(--text);
   border-radius: 6px;
@@ -7156,7 +7158,9 @@ mark.thread-find.is-current {
   border-color: color-mix(in srgb, var(--text-3) 18%, var(--border));
 }
 
-.sender-digest-head.is-message-target {
+.sender-digest-head.is-message-target,
+.sender-digest-head:focus,
+.sender-digest-head:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--unread-accent, #d57878) 70%, var(--border));
   box-shadow:
@@ -7189,24 +7193,37 @@ mark.thread-find.is-current {
   overflow: hidden;
 }
 
-[data-msg-preview="small"] .bubble.is-clamped .bubble-body {
+[data-msg-preview="small"] .bubble.is-clamped .message-clamp,
+[data-msg-preview="small"] .bubble.is-clamped .bubble-rich-mail {
   max-height: 140px;
   overflow: hidden;
 }
 
-[data-msg-preview="medium"] .bubble.is-clamped .bubble-body {
+[data-msg-preview="medium"] .bubble.is-clamped .message-clamp,
+[data-msg-preview="medium"] .bubble.is-clamped .bubble-rich-mail {
   max-height: 260px;
   overflow: hidden;
 }
 
-[data-msg-preview="large"] .bubble.is-clamped .bubble-body {
+[data-msg-preview="large"] .bubble.is-clamped .message-clamp,
+[data-msg-preview="large"] .bubble.is-clamped .bubble-rich-mail {
   max-height: 440px;
   overflow: hidden;
+}
+
+.message-clamp {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .bubble.is-clamped {
   position: relative;
   cursor: pointer;
+}
+
+.bubble.is-clamped .bubble-rich-mail {
+  position: relative;
 }
 
 .bubble-clamp-fade {
@@ -8124,13 +8141,20 @@ a.person-popover-row:hover span {
 }
 
 .bubble.is-message-target,
+.bubble:focus,
+.bubble:focus-visible,
+.bubble:focus-within,
 .bubble-row.is-out .bubble.is-message-target,
-.bubble.is-rich-mail.is-message-target {
+.bubble-row.is-out .bubble:focus,
+.bubble-row.is-out .bubble:focus-visible,
+.bubble-row.is-out .bubble:focus-within,
+.bubble.is-rich-mail.is-message-target,
+.bubble.is-rich-mail:focus,
+.bubble.is-rich-mail:focus-visible,
+.bubble.is-rich-mail:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 70%, var(--border));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 78%, var(--border));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 62%, transparent);
 }
 
 html.is-thread-scrolling .bubble {
@@ -8197,6 +8221,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: #fff;
   border: 1px solid var(--border);
   box-shadow: none;
+}
+
+/* After the rich-mail reset so the message ring stays on a white card, including while a link inside the frame is focused. */
+.bubble.is-rich-mail.is-message-target,
+.bubble.is-rich-mail:focus,
+.bubble.is-rich-mail:focus-visible,
+.bubble.is-rich-mail:focus-within {
+  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 78%, var(--border));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 62%, transparent);
 }
 
 .bubble-row.is-out .bubble.is-rich-mail {
@@ -8399,6 +8432,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-weight: 560;
   letter-spacing: 0.01em;
   cursor: pointer;
+}
+
+.quote-toggle:focus,
+.quote-toggle:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  color: var(--text);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
 }
 
 /* Quoted lines sit on the bubble. A hairline, not a second well. */
@@ -10455,6 +10496,16 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .bubble-body.is-html a {
   color: inherit;
   text-decoration: underline;
+}
+
+.bubble-body a:focus,
+.bubble-body a:focus-visible,
+.bubble-quote a:focus,
+.bubble-quote a:focus-visible {
+  outline: none;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-accent, #d57878) 80%, transparent);
+  background: color-mix(in srgb, var(--unread-accent, #d57878) 14%, transparent);
 }
 
 .bubble-body.is-html code {
@@ -13178,6 +13229,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   max-height: min(72vh, 760px);
   border: 0;
   background: #fff;
+}
+
+.raw-html-frame:focus,
+.raw-html-frame:focus-visible {
+  outline: none;
 }
 
 @media (max-width: 1100px) {

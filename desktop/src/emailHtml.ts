@@ -162,7 +162,8 @@ export function emailHtmlForRawDocument(html: string): string {
     head.prepend(viewport);
   }
   const reset = doc.createElement("style");
-  reset.textContent = "html,body{margin:0;background:#fff;color-scheme:light;}";
+  reset.textContent =
+    "html,body{margin:0;background:#fff;color-scheme:light;}a:focus,a:focus-visible{outline:2px solid #3d6f9c;outline-offset:2px;border-radius:2px;}";
   head.prepend(reset);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }

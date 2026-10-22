@@ -1,6 +1,7 @@
 import { Check, ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { focusComposerToolbar } from "../composerFields";
 import type { ShortcutBinding } from "../shortcuts";
 import { isUiPreviewEnv, replyPreview, replyPreviewOpener, type ReplyPreview } from "../uiPreview";
 import { placeContextMenu } from "./ContextMenu";
@@ -224,7 +225,20 @@ export function ReplyModeMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Choose Reply or Reply All"
-        onKeyDown={onTriggerKeyDown}
+        onKeyDown={(event) => {
+          onTriggerKeyDown(event);
+          if (open || event.defaultPrevented || event.key !== "Tab" || event.altKey || event.metaKey || event.ctrlKey) return;
+          if (event.shiftKey) {
+            const body = event.currentTarget.closest(".composer-wrap")?.querySelector<HTMLElement>(
+              "[data-composer-field='body']",
+            );
+            if (!body) return;
+            event.preventDefault();
+            body.focus({ preventScroll: true });
+            return;
+          }
+          if (focusComposerToolbar(event.currentTarget)) event.preventDefault();
+        }}
         onClick={() => {
           if (open) close(true);
           else setOpen(true);

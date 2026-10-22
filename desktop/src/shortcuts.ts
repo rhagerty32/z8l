@@ -213,21 +213,21 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "focusReply",
     section: "message",
     label: "Reply",
-    description: "Reply to the focused message. Uses the newest message when none is focused.",
+    description: "Reply to the focused message, from the list or the open thread. Uses the newest message when none is focused.",
     default: { key: "r", meta: true },
   },
   {
     id: "replyAll",
     section: "message",
     label: "Reply all",
-    description: "Reply all on the focused message. Uses the newest message when none is focused.",
-    default: { key: "r", meta: true, shift: true, alt: true },
+    description: "Reply all on the focused message, from the list or the open thread. Uses the newest message when none is focused.",
+    default: { key: "a" },
   },
   {
     id: "forwardMessage",
     section: "message",
     label: "Forward",
-    description: "Forward the focused message. Uses the newest message when none is focused.",
+    description: "Forward the focused message, from the list or the open thread. Uses the newest message when none is focused.",
     default: { key: "f" },
   },
   {
@@ -848,11 +848,8 @@ function loadBindings(): Record<ShortcutId, ShortcutBinding> {
         next.sendAlternate = { ...defaults.sendAlternate };
       }
     }
-    const factoryReplyAll = { key: "r", meta: true, shift: true };
     const factorySchedule = { key: "enter", meta: true, shift: true };
-    if (!parsed.toggleReview && bindingsEqual(next.replyAll, factoryReplyAll)) {
-      next.replyAll = { ...defaults.replyAll };
-    }
+    next.replyAll = migratedReplyAll(next.replyAll, defaults.replyAll);
     if (!parsed.sendWithReview && bindingsEqual(next.scheduleSend, factorySchedule)) {
       next.scheduleSend = { ...defaults.scheduleSend };
     }
@@ -1075,6 +1072,14 @@ export function eventMatchesShortcut(
 ): boolean {
   const event = "nativeEvent" in e ? e.nativeEvent : e;
   return eventMatchesBinding(event, bindings[id]);
+}
+
+/** Previous Reply all chords were ⇧⌘R, then ⌥⇧⌘R. Both become A. A custom chord is kept. */
+export function migratedReplyAll(binding: ShortcutBinding, factory: ShortcutBinding): ShortcutBinding {
+  const legacy = { key: "r", meta: true, shift: true };
+  const awkward = { key: "r", meta: true, shift: true, alt: true };
+  if (bindingsEqual(binding, legacy) || bindingsEqual(binding, awkward)) return { ...factory };
+  return binding;
 }
 
 export function bindingsEqual(a: ShortcutBinding, b: ShortcutBinding): boolean {

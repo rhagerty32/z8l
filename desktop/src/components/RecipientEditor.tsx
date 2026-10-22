@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
+import { focusComposerField } from "../composerFields";
 import { givenNameFrom, initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
 import { formatShortcutLabel, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
@@ -314,15 +315,6 @@ export function RecipientHeader({
     onExpandedChange(false);
   };
 
-  const onHeaderKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing || event.key === "Process") return;
-    if (event.key !== "Escape") return;
-    if (headerRef.current?.querySelector(".recipient-typeahead")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    collapseHeader();
-  };
-
   const receive = (email: string, lane: RecipientLane) => {
     onChange(applyRecipientMove(email, lane, bookRef.current));
     setDraggingEmail(null);
@@ -438,7 +430,6 @@ export function RecipientHeader({
         surfaceRef.current = node;
       }}
       className="recipient-header"
-      onKeyDown={onHeaderKeyDown}
     >
       <div className="recipient-row">
         <RecipientEditor
@@ -452,7 +443,6 @@ export function RecipientHeader({
           onChipPointerDown={beginChipPointer}
           onReceive={(email) => dropOnLane(email, "to")}
           onChange={(emails) => onChange({ ...book, to: emails })}
-          onEscape={collapseHeader}
         />
         {!ccOpen || !bccOpen ? (
           <div className="recipient-reveals">
@@ -460,6 +450,7 @@ export function RecipientHeader({
               <button
                 type="button"
                 className="recipient-reveal"
+                tabIndex={-1}
                 title={`Cc (${formatShortcutLabel(bindings.revealCc)})`}
                 onClick={() => revealLane("cc")}
               >
@@ -473,6 +464,7 @@ export function RecipientHeader({
               <button
                 type="button"
                 className="recipient-reveal"
+                tabIndex={-1}
                 title={`Bcc (${formatShortcutLabel(bindings.revealBcc)})`}
                 onClick={() => revealLane("bcc")}
               >
@@ -488,6 +480,7 @@ export function RecipientHeader({
           type="button"
           className="recipient-done"
           data-recipient-key="done"
+          tabIndex={-1}
           onClick={collapseHeader}
         >
           Done
@@ -505,7 +498,6 @@ export function RecipientHeader({
           onChipPointerDown={beginChipPointer}
           onReceive={(email) => dropOnLane(email, "cc")}
           onChange={(emails) => onChange({ ...book, cc: emails })}
-          onEscape={collapseHeader}
         />
       ) : null}
       {bccOpen ? (
@@ -521,7 +513,6 @@ export function RecipientHeader({
           onChipPointerDown={beginChipPointer}
           onReceive={(email) => dropOnLane(email, "bcc")}
           onChange={(emails) => onChange({ ...book, bcc: emails })}
-          onEscape={collapseHeader}
         />
       ) : null}
       {ghost && draggingEmail ? (
@@ -545,7 +536,6 @@ export function RecipientEditor({
   onChipPointerDown,
   onReceive,
   onChange,
-  onEscape,
 }: {
   lane: RecipientLane;
   label: string;
@@ -558,7 +548,6 @@ export function RecipientEditor({
   onChipPointerDown: (email: string, event: ReactPointerEvent) => void;
   onReceive: (email: string) => void;
   onChange: (emails: string[]) => void;
-  onEscape?: () => void;
 }) {
   const previewSeed = useRef(isUiPreviewEnv() ? recipientPreview() : RECIPIENT_PREVIEW_OFF).current;
   const seedTypeahead = previewSeed.mode === "typeahead" && previewSeed.lane === lane;
@@ -567,7 +556,6 @@ export function RecipientEditor({
   const [highlight, setHighlight] = useState(seedTypeahead ? previewSeed.active : 0);
   const [focused, setFocused] = useState(seedTypeahead);
   const [listOpen, setListOpen] = useState(seedTypeahead);
-  const [selectedChip, setSelectedChip] = useState<number | null>(null);
   const dragEnterCount = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const typeaheadId = `recipient-typeahead-${lane}`;
@@ -612,7 +600,6 @@ export function RecipientEditor({
     setQuery("");
     setHighlight(0);
     setListOpen(false);
-    setSelectedChip(null);
     inputRef.current?.focus();
   };
 
@@ -632,7 +619,6 @@ export function RecipientEditor({
     setQuery("");
     setHighlight(0);
     setListOpen(false);
-    setSelectedChip(null);
   };
 
   const commitHighlighted = () => {
@@ -647,6 +633,24 @@ export function RecipientEditor({
     const transferred = event.dataTransfer.getData(DRAG_TYPE) || event.dataTransfer.getData("text/plain");
     const email = (draggingEmail || transferred).trim();
     if (email) onReceive(email);
+  };
+
+  const focusChip = (index: number) => {
+    const chips = inputRef.current
+      ?.closest(".recipient-chips")
+      ?.querySelectorAll<HTMLElement>("[data-recipient-chip]");
+    const chip = chips?.[index];
+    chip?.focus({ preventScroll: true });
+  };
+
+  const removeChip = (index: number) => {
+    const next = emails.filter((_, item) => item !== index);
+    onChange(next);
+    const focusIndex = Math.min(index, next.length - 1);
+    window.requestAnimationFrame(() => {
+      if (focusIndex < 0) inputRef.current?.focus();
+      else focusChip(focusIndex);
+    });
   };
 
   const laneClass = dropTargeted ? "recipient-lane is-drop" : "recipient-lane";
@@ -675,16 +679,43 @@ export function RecipientEditor({
           {emails.map((email, chipIndex) => {
             const isSource = sourceKey === email.toLowerCase();
             const person = personForEmail(email, people);
-            const selected = selectedChip === chipIndex;
             return (
               <span
                 key={email}
-                className={["recipient-chip", isSource ? "is-source" : "", selected ? "is-selected" : ""]
-                  .filter(Boolean)
-                  .join(" ")}
+                className={["recipient-chip", isSource ? "is-source" : ""].filter(Boolean).join(" ")}
+                data-recipient-chip=""
+                tabIndex={-1}
                 draggable
-                aria-selected={selected}
+                aria-label={`${person.name}, ${email}`}
                 title={`${email}\nDrag to To, Cc, or Bcc`}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.key === "Process") return;
+                  if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (chipIndex > 0) focusChip(chipIndex - 1);
+                    return;
+                  }
+                  if (event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.key === "ArrowRight" && chipIndex < emails.length - 1) focusChip(chipIndex + 1);
+                    else inputRef.current?.focus();
+                    return;
+                  }
+                  if (event.key === "Tab" && event.shiftKey) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const input = inputRef.current;
+                    if (input && !focusComposerField(input, -1)) input.focus();
+                    return;
+                  }
+                  if (event.key === "Backspace" || event.key === "Delete") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    removeChip(chipIndex);
+                  }
+                }}
                 onPointerDown={(event) => {
                   if ((event.target as HTMLElement).closest("button")) return;
                   event.preventDefault();
@@ -712,8 +743,7 @@ export function RecipientEditor({
                   onMouseDown={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onChange(emails.filter((item) => item !== email));
-                    setSelectedChip(null);
+                    removeChip(chipIndex);
                   }}
                 >
                   <X size={10} strokeWidth={2.5} />
@@ -725,6 +755,7 @@ export function RecipientEditor({
             ref={inputRef}
             className="recipient-input"
             data-recipient-key={lane}
+            data-composer-field={lane}
             value={query}
             placeholder={emails.length ? "" : placeholder}
             role="combobox"
@@ -747,7 +778,6 @@ export function RecipientEditor({
                 setListOpen(next.trim().length > 0);
               }
               setHighlight(0);
-              setSelectedChip(null);
             }}
             onFocus={() => {
               setFocused(true);
@@ -763,20 +793,22 @@ export function RecipientEditor({
               if (event.nativeEvent.isComposing || event.key === "Process") return;
 
               if (event.key === "Escape") {
+                if (!showPicker) return;
                 event.preventDefault();
                 event.stopPropagation();
-                if (showPicker) {
-                  setListOpen(false);
-                  setSelectedChip(null);
-                  return;
-                }
-                onEscape?.();
+                setListOpen(false);
                 return;
               }
 
-              if (event.key === "Tab" && !event.shiftKey && (showPicker || query.trim())) {
-                event.preventDefault();
-                commitHighlighted();
+              if (event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey) {
+                if (!event.shiftKey && (showPicker || query.trim())) {
+                  event.preventDefault();
+                  commitHighlighted();
+                  return;
+                }
+                if (focusComposerField(event.currentTarget, event.shiftKey ? -1 : 1)) {
+                  event.preventDefault();
+                }
                 return;
               }
 
@@ -802,23 +834,12 @@ export function RecipientEditor({
                 }
                 if (event.key === "ArrowLeft" && emails.length) {
                   event.preventDefault();
-                  setSelectedChip((index) => (index == null ? emails.length - 1 : Math.max(0, index - 1)));
-                  return;
-                }
-                if (event.key === "ArrowRight" && emails.length) {
-                  event.preventDefault();
-                  setSelectedChip((index) => (index == null || index >= emails.length - 1 ? null : index + 1));
+                  focusChip(emails.length - 1);
                   return;
                 }
                 if ((event.key === "Backspace" || event.key === "Delete") && emails.length) {
                   event.preventDefault();
-                  if (selectedChip != null) {
-                    const next = emails.filter((_, index) => index !== selectedChip);
-                    onChange(next);
-                    setSelectedChip(next.length ? Math.min(selectedChip, next.length - 1) : null);
-                  } else {
-                    onChange(emails.slice(0, -1));
-                  }
+                  onChange(emails.slice(0, -1));
                   return;
                 }
               }

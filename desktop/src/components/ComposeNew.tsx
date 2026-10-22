@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusComposerOrigin } from "../composerCommands";
+import { focusComposerField } from "../composerFields";
 import { editorPlainText } from "../editorSettings";
 import { getBinding } from "../shortcuts";
 import { actions, type AppState } from "../store";
@@ -138,8 +139,13 @@ export function ComposeNew({ state }: { state: AppState }) {
             <label className="compose-subject">
               <span>Subject</span>
               <input
+                data-composer-field="subject"
                 value={state.compose.subject}
                 onChange={(e) => actions().patchCompose({ subject: e.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key !== "Tab" || event.altKey || event.metaKey || event.ctrlKey) return;
+                  if (focusComposerField(event.currentTarget, event.shiftKey ? -1 : 1)) event.preventDefault();
+                }}
                 placeholder="Optional. Leave blank for a DM-style thread."
               />
             </label>

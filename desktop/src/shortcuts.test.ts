@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, getBinding, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
+const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, getBinding, migratedReplyAll, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
   await import("./shortcuts.ts");
 
 test("send is ⌘↵ by default; Enter is not send", () => {
@@ -514,7 +514,7 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   expectKey("previousMessage", "navigation", { key: "p" });
   expectKey("latestMessage", "navigation", { key: "n", shift: true });
   expectKey("focusReply", "message", { key: "r", meta: true });
-  expectKey("replyAll", "message", { key: "r", meta: true, shift: true });
+  expectKey("replyAll", "message", { key: "a" });
   expectKey("forwardMessage", "message", { key: "f" });
   expectKey("toggleMessage", "message", { key: "o" });
   expectKey("toggleAllMessages", "message", { key: "o", shift: true });
@@ -586,6 +586,20 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   assert.equal(formatShortcut(toggleAll.default), "⇧O");
   assert.equal(formatShortcut(forward.default), "F");
   assert.equal(formatShortcut(attachment.default), "⇧A");
+  const replyAll = SHORTCUTS.find((item) => item.id === "replyAll")!;
+  assert.equal(formatShortcut(replyAll.default), "A");
+  assert.deepEqual(shortcutKeyParts(replyAll.default), ["A"]);
+  assert.equal(Boolean(replyAll.default.meta || replyAll.default.shift || replyAll.default.alt), false);
+  assert.equal(eventMatchesBinding(press({ key: "a" }), replyAll.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "a", shiftKey: true }), replyAll.default), false);
+  assert.equal(findShortcutConflict("replyAll", getBinding("replyAll")), null);
+  assert.equal(findShortcutConflict("openAttachment", getBinding("openAttachment")), null);
+  assert.deepEqual(migratedReplyAll({ key: "r", meta: true, shift: true }, replyAll.default), replyAll.default);
+  assert.deepEqual(
+    migratedReplyAll({ key: "r", meta: true, shift: true, alt: true }, replyAll.default),
+    replyAll.default,
+  );
+  assert.deepEqual(migratedReplyAll({ key: "a", shift: true }, replyAll.default), { key: "a", shift: true });
   assert.deepEqual(shortcutKeyParts(toggleAll.default), ["⇧", "O"]);
   assert.equal(eventMatchesBinding(press({ key: "o", shiftKey: true }), toggleAll.default), true);
   assert.equal(eventMatchesBinding(press({ key: "o" }), toggle.default), true);

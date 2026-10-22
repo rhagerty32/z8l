@@ -928,7 +928,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "reply",
       title: "Reply",
-      subtitle: "Reply to the focused message",
+      subtitle: "Reply from the list or the open thread",
       shortcut: "focusReply",
       icon: <Reply size={14} strokeWidth={1.75} />,
       home: single,
@@ -939,7 +939,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "reply-all",
       title: "Reply all",
-      subtitle: "Reply all on the focused message",
+      subtitle: "Reply all from the list or the open thread",
       shortcut: "replyAll",
       icon: <ReplyAll size={14} strokeWidth={1.75} />,
       home: single,
@@ -950,7 +950,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "forward",
       title: "Forward",
-      subtitle: "Forward the focused message",
+      subtitle: "Forward from the list or the open thread",
       shortcut: "forwardMessage",
       icon: <Forward size={14} strokeWidth={1.75} />,
       home: single,

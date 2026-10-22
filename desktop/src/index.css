@@ -8602,22 +8602,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-card {
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 6%);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 10px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
-  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
-}
-
-.composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
 }
 
 .composer-card-body {
@@ -9605,9 +9594,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-editor .composer-type-default {
-  font-size: 14px;
+  font-size: var(--type-title);
   font-weight: 400;
-  line-height: 20px;
+  line-height: 1.55;
   font-family: inherit;
   color: var(--text);
   background: transparent;
@@ -9622,6 +9611,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   background: transparent;
 }
+.composer-send .shortcut-keycap,
+.composer-review-toggle .shortcut-keycap,
+.composer-parked .shortcut-keycap,
 .composer-prompt .shortcut-keycap,
 .composer-prompt-hints .shortcut-keycap,
 .compose-cancel .shortcut-keycap,
@@ -9684,8 +9676,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-sizing: border-box;
   min-height: 36px;
   max-height: 160px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-title);
+  line-height: 1.55;
   padding: 8px 0 8px 2px;
   overflow: hidden;
   white-space: pre-wrap;
@@ -9713,12 +9705,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   left: 0;
   right: 0;
   top: 8px;
-  height: 20px;
+  height: 1.55em;
   z-index: 1;
   pointer-events: none;
   overflow: hidden;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--type-title);
+  line-height: 1.55;
   color: var(--text-3);
 }
 
@@ -9834,9 +9826,9 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-editor p {
-  font-size: 14px;
+  font-size: var(--type-title);
   font-weight: 400;
-  line-height: 20px;
+  line-height: 1.55;
   color: var(--text);
 }
 
@@ -11412,15 +11404,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding-top: 0;
   display: flex;
   flex-direction: column;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 6%);
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 10px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 42%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -11644,7 +11631,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .recipient-segment span {
-  font-size: 12px;
+  font-size: var(--type-body);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11783,17 +11770,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: 22px;
   min-height: 22px;
   padding: 0 6px 0 3px;
-  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
-  border-radius: 7px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--bg-elev) 88%, #fff) 0%,
-      color-mix(in srgb, var(--hover) 50%, var(--bg-elev)) 100%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  box-shadow: none;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-caption);
   font-weight: 560;
   letter-spacing: 0.01em;
   cursor: grab;
@@ -11817,19 +11799,18 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   opacity: 0.4;
 }
 
-.recipient-chip:hover:not(.is-selected):not(.is-source) {
-  background: var(--hover);
+.recipient-chip:hover:not(:focus):not(:focus-visible):not(.is-source) {
+  background: color-mix(in srgb, var(--text) 11%, transparent);
   color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 100%, transparent);
 }
 
-.recipient-chip.is-selected,
-.recipient-chip:focus-visible {
+.recipient-chip:focus,
+.recipient-chip:focus-visible,
+.recipient-chip.is-selected {
   outline: none;
   color: var(--text);
-  background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .recipient-chip:active {
@@ -11870,7 +11851,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   outline: none;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-body);
   padding: 4px 0;
 }
 

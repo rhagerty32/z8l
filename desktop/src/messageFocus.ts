@@ -236,10 +236,18 @@ export function openFocusedAttachment(root: ParentNode = document): boolean {
   return true;
 }
 
+function markMessageTarget(el: HTMLElement) {
+  document.querySelectorAll(`.${TARGET_CLASS}`).forEach((node) => node.classList.remove(TARGET_CLASS));
+  el.classList.add(TARGET_CLASS);
+  el.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function replyToFocusedMessage(mode: "reply" | "replyAll", root: ParentNode = document): boolean {
   const target = focusedOrLatestMessage(root);
   if (!target) return false;
-  focusMessageBubble(target);
+  // Keep focus on the list row or message that started the reply. The composer
+  // records that element and Escape returns there.
+  markMessageTarget(target);
   target.dispatchEvent(new CustomEvent(REPLY_FOCUSED, { detail: { mode } }));
   return true;
 }
@@ -247,7 +255,7 @@ export function replyToFocusedMessage(mode: "reply" | "replyAll", root: ParentNo
 export function forwardFocusedMessage(root: ParentNode = document): boolean {
   const target = focusedOrLatestMessage(root);
   if (!target) return false;
-  focusMessageBubble(target);
+  markMessageTarget(target);
   target.dispatchEvent(new CustomEvent(FORWARD_FOCUSED));
   return true;
 }

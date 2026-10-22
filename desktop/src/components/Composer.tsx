@@ -51,6 +51,13 @@ import {
   requestComposerCommand,
   type ComposerCommand,
 } from "../composerCommands";
+import {
+  COMPOSER_TOOLBAR_TAB,
+  focusAfterComposer,
+  focusComposerField,
+  focusComposerToolbar,
+  focusReplyMode,
+} from "../composerFields";
 import { clearComposerSendFailure, composerSendFailed, subscribeComposerSendFailure } from "../composerNotice";
 import { previewFromHTML } from "../replyDraft";
 import {
@@ -540,7 +547,7 @@ export function Composer({
   }, []);
 
   useLayoutEffect(() => {
-    primeRovingTab(toolbarRef.current, "[data-composer-tool]");
+    primeRovingTab(toolbarRef.current, COMPOSER_TOOLBAR_TAB);
   });
 
   useEffect(() => {
@@ -1295,7 +1302,27 @@ export function Composer({
                 primeRovingTab(event.currentTarget, "[data-composer-tool]", tool);
               }}
               onKeyDown={(event) => {
-                focusSibling(event, "[data-composer-tool]");
+                const plainTab =
+                  event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey;
+                const menuOpen = document.querySelector(
+                  ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .send-later-menu",
+                );
+                if (plainTab && !menuOpen) {
+                  if (event.shiftKey) {
+                    const trigger = wrapRef.current?.querySelector<HTMLElement>("[data-reply-opener]");
+                    const editor = wrapRef.current?.querySelector<HTMLElement>("[data-composer-field='body']");
+                    const back = trigger && !trigger.closest("[hidden]") ? trigger : editor;
+                    if (back && !back.closest("[hidden]")) {
+                      event.preventDefault();
+                      back.focus({ preventScroll: true });
+                      return;
+                    }
+                  } else if (focusAfterComposer(event.currentTarget)) {
+                    event.preventDefault();
+                    return;
+                  }
+                }
+                focusSibling(event, COMPOSER_TOOLBAR_TAB);
               }}
             >
               <div className="composer-toolbar-groups">
@@ -1686,6 +1713,7 @@ export function Composer({
           <div
             ref={ref}
             className="composer-editor"
+            data-composer-field="body"
             contentEditable
             spellCheck
             lang="en"
@@ -1829,17 +1857,26 @@ export function Composer({
               }
               if (
                 e.key === "Tab" &&
-                !e.shiftKey &&
                 !e.altKey &&
                 !e.metaKey &&
                 !e.ctrlKey &&
-                suggestionReady &&
-                onAcceptSuggestion
+                !slashOpen &&
+                !markdownPasteOpen &&
+                !attachWarn
               ) {
-                e.preventDefault();
-                acceptedSuggestion.current = true;
-                onAcceptSuggestion();
-                return;
+                if (!e.shiftKey && suggestionReady && onAcceptSuggestion) {
+                  e.preventDefault();
+                  acceptedSuggestion.current = true;
+                  onAcceptSuggestion();
+                  return;
+                }
+                const moved = e.shiftKey
+                  ? focusComposerField(e.currentTarget, -1)
+                  : focusReplyMode(e.currentTarget) || focusComposerToolbar(e.currentTarget);
+                if (moved) {
+                  e.preventDefault();
+                  return;
+                }
               }
               if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
                 const kind = inlineFormatFromKey(e.key.toLowerCase());

@@ -13,7 +13,8 @@ import { eventMatchesShortcut, formatShortcutLabel, getBinding, useShortcutBindi
 import { goSequenceParts } from "../goTo";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
-import type { Conversation, InboxSortMode, Person } from "../types";
+import { labelSwatch } from "../labelStorage";
+import type { Conversation, GmailLabel, InboxSortMode, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, listStatePreview, pickerPreview, renamePreview, type ListStatePreview } from "../uiPreview";
 import { registerListConversationMenu, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
@@ -689,9 +690,14 @@ function ConversationRow({
   const source = drag.active && drag.conversationID === conversation.id;
   const slot = splitSlotFor(state.threadLayout, conversation.id);
   const splitOpen = Boolean(slot);
-  const preview = snippet(state.messages[conversation.id] ?? []);
-  const last = state.messages[conversation.id]?.at(-1);
-  const outgoing = last ? last.from === state.account?.email : false;
+  const messages = state.messages[conversation.id] ?? [];
+  const preview = snippet(messages);
+  const last = messages.at(-1);
+  const sender = listSenderName(state, conversation);
+  const subject = (conversation.localTitle?.trim() || conversation.subject.trim());
+  const attachCount = messages.reduce((count, message) => count + message.attachments.length, 0);
+  const messageCount = messages.length;
+  const labels = userLabelsOn(conversation, state.gmailLabels);
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {
     open();
@@ -726,24 +732,52 @@ function ConversationRow({
       }}
       onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: openFromKeys, onOpenMenu: onMenu })}
     >
-      <div className="conv-top">
-        {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
-        {conversation.forkParentID ? (
-          <span className="conv-fork" title="Split from another thread">
-            <Icon name="fork" size={12} />
-          </span>
-        ) : null}
+      {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
+      <div className="conv-copy">
         {renaming ? (
           <RenameField conversation={conversation} displayTitle={title} onDone={onRenameEnd} />
         ) : (
-          <span className="conv-title">{title}</span>
+          <>
+            <div className="conv-top">
+              {conversation.forkParentID ? (
+                <span className="conv-fork" title="Split from another thread">
+                  <Icon name="fork" size={12} />
+                </span>
+              ) : null}
+              <span className="conv-sender">{sender}</span>
+              {slot ? (
+                <span className="conv-split-slot" title={slot.label} aria-label={slot.label}>
+                  <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
+                </span>
+              ) : null}
+            </div>
+            {subject || preview ? (
+              <div className="conv-detail">
+                {subject ? <span className="conv-title">{subject}</span> : null}
+                {subject && preview ? <span className="conv-dot" aria-hidden="true">·</span> : null}
+                {preview ? <span className="conv-snippet">{preview}</span> : null}
+              </div>
+            ) : null}
+          </>
         )}
-        {slot ? (
-          <span className="conv-split-slot" title={slot.label} aria-label={slot.label}>
-            <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
+      </div>
+      <div className="conv-rail">
+        <ListLabelChips labels={labels} />
+        {attachCount > 0 ? (
+          <span
+            className="conv-count"
+            title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
+            aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
+          >
+            <Icon name="paperclip" size={11} />
+            {attachCount}
           </span>
         ) : null}
-        <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} />
+        {messageCount > 1 ? (
+          <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
+            {messageCount}
+          </span>
+        ) : null}
         <span className="conv-top-end">
           <span className="conv-top-meta">
             <span
@@ -770,14 +804,38 @@ function ConversationRow({
               ) : (
                 relativeListTime(conversation.lastMessageAt)
               )}
-              <ConvDirMark outgoing={outgoing} />
             </span>
           </span>
           <OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />
         </span>
       </div>
-      <div className="conv-snippet">{preview}</div>
     </div>
+  );
+}
+
+function listSenderName(state: AppState, conversation: Conversation): string {
+  const people = pinPeopleFor(state, conversation);
+  if (people.length === 0) return "You";
+  const first = (person: Person) => person.name.split(/\s+/)[0] || person.name;
+  if (people.length === 1) return people[0].name;
+  if (people.length === 2) return `${first(people[0])}, ${first(people[1])}`;
+  return `${first(people[0])}, ${first(people[1])} +${people.length - 2}`;
+}
+
+function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
+  if (labels.length === 0) return null;
+  const shown = labels.slice(0, 2);
+  const extra = labels.length - shown.length;
+  return (
+    <span className="conv-labels" aria-label={labels.map((label) => label.name).join(", ")}>
+      {shown.map((label) => (
+        <span key={label.id} className="conv-label" title={label.name}>
+          <span className="conv-label-dot" style={{ background: labelSwatch(label) }} />
+          <span className="conv-label-name">{label.name}</span>
+        </span>
+      ))}
+      {extra > 0 ? <span className="conv-count">+{extra}</span> : null}
+    </span>
   );
 }
 
@@ -804,36 +862,6 @@ function beginRowSplitDrag(
       offsetY: event.clientY - rect.top,
     },
     event.nativeEvent,
-  );
-}
-
-function ConvDirMark({ outgoing }: { outgoing: boolean }) {
-  return (
-    <span
-      className={outgoing ? "conv-dir is-out" : "conv-dir is-in"}
-      title={outgoing ? "You sent the last reply" : "Waiting for a response"}
-      aria-label={outgoing ? "Sent" : "Waiting"}
-    >
-      <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden>
-        {outgoing ? (
-          <path
-            d="M1.7 6.3 6.3 1.7M2.4 1.7h3.9V5.6"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ) : (
-          <path
-            d="M6.3 1.7 1.7 6.3M5.6 6.3H1.7V2.4"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-      </svg>
-    </span>
   );
 }
 

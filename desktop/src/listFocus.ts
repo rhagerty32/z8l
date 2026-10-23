@@ -1,3 +1,5 @@
+import { rememberSurfaceFocus } from "./surfaceFocus.ts";
+
 /** Where list focus should go after the rows or the selection change. */
 export type ListFocusAction = "stay" | "focus-selected" | "focus-landing";
 
@@ -26,18 +28,48 @@ export function listFocusAction(input: {
 
 const FOCUS_VISIBLE = { preventScroll: true, focusVisible: true } as FocusOptions;
 
+function placeListLanding(landing: HTMLElement) {
+  landing.focus(FOCUS_VISIBLE);
+  rememberSurfaceFocus(landing);
+  landing.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function mailboxLandingTarget(preferSelected: boolean): HTMLElement | null {
+  const selected = preferSelected
+    ? document.querySelector<HTMLElement>(".list-pane .conv-row.is-selected, .list-pane .pin-cell.is-selected")
+    : null;
+  return (
+    selected ??
+    document.querySelector<HTMLElement>(".list-pane .pin-cell, .list-pane .conv-row") ??
+    document.querySelector<HTMLElement>(
+      ".list-pane .empty-connect, .list-pane .empty-state-actions button, .list-pane .empty-state-actions a",
+    )
+  );
+}
+
+function focusWhenPainted(preferSelected: boolean) {
+  const paint = () => {
+    const landing = mailboxLandingTarget(preferSelected);
+    if (!landing) return false;
+    placeListLanding(landing);
+    return true;
+  };
+  if (typeof requestAnimationFrame !== "function") {
+    paint();
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    if (paint()) return;
+    window.requestAnimationFrame(paint);
+  });
+}
+
 /** Put the keyboard on the first list row, or the empty-state action, with the focus ring. */
 export function focusFirstMailboxRow() {
-  const paint = () => {
-    const row = document.querySelector<HTMLElement>(".list-pane .pin-cell, .list-pane .conv-row");
-    const landing =
-      row ??
-      document.querySelector<HTMLElement>(
-        ".list-pane .empty-connect, .list-pane .empty-state-actions button, .list-pane .empty-state-actions a",
-      );
-    if (!landing) return;
-    landing.focus(FOCUS_VISIBLE);
-    landing.scrollIntoView({ block: "nearest", inline: "nearest" });
-  };
-  window.requestAnimationFrame(paint);
+  focusWhenPainted(false);
+}
+
+/** After opening a mailbox from the sidebar, land on the open thread's row. */
+export function focusOpenMailboxRow() {
+  focusWhenPainted(true);
 }

@@ -614,7 +614,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "sidebarNext",
     section: "sidebar",
     label: "Next mailbox",
-    description: "Move to the next mailbox, label, or account while the sidebar is focused. J does the same.",
+    description: "Move to the next mailbox, label, or account while the sidebar is focused. J does the same. Type a name to jump.",
     default: { key: "arrowdown" },
   },
   {
@@ -628,7 +628,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "sidebarOpen",
     section: "sidebar",
     label: "Open mailbox",
-    description: "Open the focused mailbox. On a section header, expand or collapse it. On the account row, open the account switcher.",
+    description: "Open the focused mailbox and move into its thread list. On a section header, expand or collapse it. On the account row, open the account switcher.",
     default: { key: "enter" },
   },
   {

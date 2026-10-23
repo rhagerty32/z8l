@@ -1162,9 +1162,15 @@ button.sidebar-account-btn.is-on {
   color: var(--text);
 }
 
+button.sidebar-account-btn:focus-visible:not(.is-on),
+button.sidebar-account-btn.is-kb-focus:not(.is-on) {
+  background: var(--hover);
+  color: var(--text);
+}
+
 button.sidebar-account-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--unread-accent, #d57878) 72%, white));
   z-index: 1;
 }
 
@@ -1175,7 +1181,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--unread-accent, #d57878) 72%, white));
   z-index: 1;
 }
 
@@ -1223,6 +1229,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-nav-shell {
+  --row-focus: color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white);
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
@@ -1231,12 +1238,22 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-dock-wrap {
+  position: relative;
   overflow: visible;
   display: flex;
   flex-direction: column;
   gap: 0;
   padding: 4px 4px 8px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.sidebar-typeahead {
+  position: absolute;
+  left: 10px;
+  bottom: calc(100% + 4px);
+  z-index: 3;
+  display: flex;
+  pointer-events: none;
 }
 
 .sidebar-dock-wrap > .shortcut-hint-anchor {
@@ -1419,19 +1436,26 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   color: var(--text-2);
 }
 
-[data-sidebar="menu-button"].sidebar-nav-btn:hover:not(:focus-visible):not([data-active]):not([data-active="true"]) {
+[data-sidebar="menu-button"].sidebar-nav-btn:hover:not(:focus-visible):not(.is-kb-focus):not([data-active]):not([data-active="true"]) {
   background: var(--hover);
   color: var(--text);
 }
 
+/* Current mailbox: a quiet wash and no ring, so it stays visible when the cursor moves on. */
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active],
-[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"],
-[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible {
+[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: none;
   color: var(--text);
   font-weight: 560;
+}
+
+/* Keyboard cursor on another row uses the hover wash, never the selected fill. */
+[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible:not([data-active]):not([data-active="true"]),
+[data-sidebar="menu-button"].sidebar-nav-btn.is-kb-focus:not([data-active]):not([data-active="true"]) {
+  background: var(--hover);
+  color: var(--text);
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn:focus-visible,
@@ -1441,10 +1465,18 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 button.sidebar-account-btn:focus-visible,
 button.sidebar-account-btn.is-kb-focus {
   outline: none;
-  box-shadow:
-    0 0 0 2px var(--bg, #1c1c1c),
-    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 82%, white);
+  box-shadow: inset 0 0 0 2px var(--row-focus);
   z-index: 2;
+}
+
+.sidebar-group-toggle:hover:not(:focus-visible):not(.is-kb-focus) {
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-2)) 88%, transparent);
+}
+
+.sidebar-group-toggle:focus-visible,
+.sidebar-group-toggle.is-kb-focus {
+  background: var(--hover);
+  color: var(--text-2);
 }
 
 .sidebar-group-toggle {
@@ -1500,9 +1532,8 @@ button.sidebar-account-btn.is-kb-focus {
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active] > .sidebar-nav-count,
-[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] > .sidebar-nav-count,
-[data-sidebar="menu-button"].sidebar-nav-btn:focus-visible > .sidebar-nav-count {
-  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-2)) 78%, transparent);
+[data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] > .sidebar-nav-count {
+  color: var(--text);
 }
 
 .sidebar-nav-hints {

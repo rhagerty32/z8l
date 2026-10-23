@@ -60,6 +60,8 @@ export function sidebarKeyAction(
   currentId: string | null,
   input: KeyInput,
   buffer = "",
+  /** Bare keys owned by a chord outside the sidebar, such as the Go to leader. */
+  reservedKeys: readonly string[] = [],
 ): { handled: boolean; command: SidebarCommand; buffer: string } {
   const key = input.key;
   if (input.meta || input.alt || input.ctrl) return { handled: false, command: { type: "noop" }, buffer: "" };
@@ -88,10 +90,15 @@ export function sidebarKeyAction(
     return { handled: false, command: { type: "noop" }, buffer: "" };
   }
 
-  const nextBuffer = `${buffer}${key.toLowerCase()}`.slice(-16);
-  const hit = matchTypeahead(stops, index, nextBuffer) ?? (nextBuffer.length > 1 ? matchTypeahead(stops, index, key.toLowerCase()) : null);
-  if (!hit) return { handled: true, command: { type: "noop" }, buffer: key.toLowerCase() };
-  return { handled: true, command: { type: "move", id: hit.id }, buffer: nextBuffer.length > 1 && !matchTypeahead(stops, index, nextBuffer) ? key.toLowerCase() : nextBuffer };
+  const letter = key.toLowerCase();
+  if (!buffer && reservedKeys.some((item) => item.toLowerCase() === letter)) {
+    return { handled: false, command: { type: "noop" }, buffer: "" };
+  }
+
+  const nextBuffer = `${buffer}${letter}`.slice(-16);
+  const hit = matchTypeahead(stops, index, nextBuffer) ?? (nextBuffer.length > 1 ? matchTypeahead(stops, index, letter) : null);
+  if (!hit) return { handled: true, command: { type: "noop" }, buffer: letter };
+  return { handled: true, command: { type: "move", id: hit.id }, buffer: nextBuffer.length > 1 && !matchTypeahead(stops, index, nextBuffer) ? letter : nextBuffer };
 }
 
 function matchTypeahead(stops: readonly SidebarStop[], index: number, buffer: string): SidebarStop | null {

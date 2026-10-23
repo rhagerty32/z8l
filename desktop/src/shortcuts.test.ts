@@ -667,6 +667,8 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   expectKey("openSidebarMenu", "sidebar", { key: "." });
   expectKey("openContextMenu", "thread", { key: "f10", shift: true });
 
+  assert.match(SHORTCUTS.find((item) => item.id === "sidebarOpen")?.description ?? "", /thread list/);
+  assert.match(SHORTCUTS.find((item) => item.id === "sidebarNext")?.description ?? "", /Type a name/);
   assert.equal(formatShortcut(getBinding("focusSidebar")), "⌘\\");
   assert.equal(formatShortcut(getBinding("openAccountSwitcher")), "⌘9");
   assert.equal(formatShortcut(getBinding("openContextMenu")), "⇧F10");

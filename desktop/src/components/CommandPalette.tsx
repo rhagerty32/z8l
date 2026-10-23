@@ -1688,8 +1688,9 @@ function paletteCommands(
       title: label.name,
       subtitle: "Go to label",
       icon: <Icon name="tag" size={14} />,
+      keepFocus: true,
       group: "labels" as const,
-      run: () => actions().selectNav({ kind: "label", id: label.id }),
+      run: () => arriveAtNav({ kind: "label", id: label.id }),
     })),
     {
       id: "settings",
@@ -1899,7 +1900,7 @@ function paletteCommands(
     {
       id: "sidebar-next",
       title: "Next mailbox",
-      subtitle: "Move down the sidebar",
+      subtitle: "Move down the sidebar. Type a name to jump",
       shortcut: "sidebarNext",
       icon: <Icon name="chevronDown" size={14} />,
       keepFocus: true,
@@ -1923,7 +1924,7 @@ function paletteCommands(
     {
       id: "sidebar-open",
       title: "Open mailbox",
-      subtitle: "Open the focused sidebar row",
+      subtitle: "Open it and move into the thread list",
       shortcut: "sidebarOpen",
       icon: <Icon name="chevronRight" size={14} />,
       keepFocus: true,

@@ -5,7 +5,9 @@ import { accountPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
+import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
+import { rememberSurfaceFocus } from "../surfaceFocus";
 import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
@@ -15,7 +17,7 @@ import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, SurfaceHint } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
+import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 import {
   Sidebar as SidebarRoot,
   SidebarContent,
@@ -44,6 +46,16 @@ function readStops(root: HTMLElement | null): SidebarStop[] {
       } satisfies SidebarStop,
     ];
   });
+}
+
+function reservedTypeaheadKeys(): string[] {
+  const go = getBinding("openGo");
+  if (!go.key || go.meta || go.ctrl || go.alt || go.shift || go.key.length !== 1) return [];
+  return [go.key.toLowerCase()];
+}
+
+function clearSidebarCursor(root: HTMLElement | null) {
+  root?.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
 }
 
 function focusStop(root: HTMLElement, el: HTMLElement | null) {
@@ -107,6 +119,8 @@ export function Sidebar({ state }: { state: AppState }) {
   const navRef = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<string | null>(null);
   const typeBuffer = useRef("");
+  const typeTimer = useRef(0);
+  const [typed, setTyped] = useState("");
   const peekLeave = useRef(0);
   const peekExit = useRef(0);
   const sidebarWidth = prefs.sidebarWidth;
@@ -166,6 +180,7 @@ export function Sidebar({ state }: { state: AppState }) {
     return () => {
       window.clearTimeout(peekLeave.current);
       window.clearTimeout(peekExit.current);
+      window.clearTimeout(typeTimer.current);
     };
   }, []);
 
@@ -196,7 +211,7 @@ export function Sidebar({ state }: { state: AppState }) {
       if (document.querySelector("[data-z8l-menu]")) return;
       const inSidebar = Boolean(navRef.current?.contains(event.target as Node));
       if (!inSidebar && !peekOpen) return;
-      navRef.current?.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
+      clearSidebarCursor(navRef.current);
       event.preventDefault();
       event.stopPropagation();
       focusedRef.current = false;
@@ -300,6 +315,15 @@ export function Sidebar({ state }: { state: AppState }) {
         openSwitcher(current);
         return;
       }
+      if (current.hasAttribute("data-sidebar-nav-item")) {
+        rememberSurfaceFocus(current);
+        clearSidebarCursor(root);
+        typeBuffer.current = "";
+        setTyped("");
+        current.click();
+        focusOpenMailboxRow();
+        return;
+      }
       current.click();
       return;
     }
@@ -327,7 +351,7 @@ export function Sidebar({ state }: { state: AppState }) {
     }
     if (command.type === "back") {
       focusedRef.current = false;
-      root.querySelectorAll(".is-kb-focus").forEach((node) => node.classList.remove("is-kb-focus"));
+      clearSidebarCursor(root);
       restoreMailFocus(restoreRef.current);
     }
   };
@@ -358,9 +382,18 @@ export function Sidebar({ state }: { state: AppState }) {
         ctrl: event.ctrlKey,
       },
       typeBuffer.current,
+      reservedTypeaheadKeys(),
     );
     if (!result.handled) return;
     typeBuffer.current = result.buffer;
+    window.clearTimeout(typeTimer.current);
+    setTyped(result.buffer);
+    if (result.buffer) {
+      typeTimer.current = window.setTimeout(() => {
+        typeBuffer.current = "";
+        setTyped("");
+      }, 700);
+    }
     event.preventDefault();
     event.stopPropagation();
     if (result.command.type === "noop") return;
@@ -455,6 +488,7 @@ export function Sidebar({ state }: { state: AppState }) {
     const next = event.relatedTarget;
     if (next instanceof HTMLElement && navRef.current?.contains(next)) return;
     focusedRef.current = false;
+    clearSidebarCursor(navRef.current);
     if (!open) endPeek();
   };
 
@@ -624,6 +658,11 @@ export function Sidebar({ state }: { state: AppState }) {
           </SidebarGroup>
         </SidebarContent>
         <SidebarFooter className="sidebar-dock-wrap p-0">
+          {typed ? (
+            <div className="sidebar-typeahead" aria-live="polite" aria-label="Mailbox typeahead">
+              <Keycaps parts={[typed.toUpperCase()]} />
+            </div>
+          ) : null}
           <button
             className={switcher || state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
             type="button"

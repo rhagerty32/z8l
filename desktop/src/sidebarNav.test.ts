@@ -61,6 +61,17 @@ test("enter opens, left collapses, right expands, and escape goes back", () => {
   assert.deepEqual(sidebarKeyAction(stops, "view:imbox", { key: "Escape" }).command, { type: "back" });
 });
 
+test("the go leader is left alone until a typeahead is already underway", () => {
+  const stops = sidebarStops(groups);
+  const go = sidebarKeyAction(stops, "view:imbox", { key: "g" }, "", ["g"]);
+  assert.equal(go.handled, false);
+  assert.equal(go.buffer, "");
+  const continued = sidebarKeyAction(stops, "view:imbox", { key: "g" }, "re", ["g"]);
+  assert.equal(continued.handled, true);
+  const drafts = sidebarKeyAction(stops, "view:imbox", { key: "d" }, "", ["g"]);
+  assert.deepEqual(drafts.command, { type: "move", id: "box:drafts" });
+});
+
 test("sidebar typeahead jumps to a mailbox and ignores chords", () => {
   const stops = sidebarStops(groups);
   const drafts = sidebarKeyAction(stops, "view:imbox", { key: "d" });

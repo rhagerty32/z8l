@@ -404,6 +404,26 @@ export function App() {
           requestComposerCommand("discard");
           return;
         }
+        if (eventMatchesShortcut(e, "openTextSize")) {
+          e.preventDefault();
+          requestComposerCommand("text-size");
+          return;
+        }
+        if (eventMatchesShortcut(e, "openTextColor")) {
+          e.preventDefault();
+          requestComposerCommand("text-color");
+          return;
+        }
+        if (eventMatchesShortcut(e, "openReplyMode")) {
+          e.preventDefault();
+          requestComposerCommand("reply-mode");
+          return;
+        }
+        if (eventMatchesShortcut(e, "openHubSpot")) {
+          e.preventDefault();
+          requestComposerCommand("hubspot");
+          return;
+        }
       }
 
       if (typing) return;

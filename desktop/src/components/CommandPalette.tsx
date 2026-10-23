@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Check, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Trash2, Undo2, Users } from "lucide-react";
+import { Bell, BellOff, Baseline, Check, Clock, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Trash2, Type, Undo2, Users } from "lucide-react";
 import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime } from "../format";
-import { Icon } from "../icons";
+import { HubSpotIcon, Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
 import {
   alignLabel,
@@ -150,6 +150,11 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   "show-bcc": ["bcc", "blind copy"],
   "close-composer": ["close composer", "minimize"],
   "discard-draft": ["discard", "delete draft"],
+  "text-size": ["size", "heading", "paragraph", "font size"],
+  "text-color": ["color", "highlight", "font color", "text color"],
+  "reply-mode": ["reply mode", "reply all menu", "addressing"],
+  "send-later": ["schedule", "send later", "later"],
+  "hubspot-menu": ["hubspot", "crm", "tracking"],
   "archive-thread": ["done", "archive", "unarchive", "not spam"],
   "delete-thread": ["trash", "delete"],
   "spam-thread": ["junk", "spam"],
@@ -1381,6 +1386,56 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
       keepFocus: true,
       group: "compose",
       run: later("discard"),
+    },
+    {
+      id: "text-size",
+      title: "Text size",
+      subtitle: "Open the size menu. J and K move, type a name to jump",
+      shortcut: "openTextSize",
+      icon: <Type size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("text-size"),
+    },
+    {
+      id: "text-color",
+      title: "Text color",
+      subtitle: "Open color, highlight, and presets",
+      shortcut: "openTextColor",
+      icon: <Baseline size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("text-color"),
+    },
+    {
+      id: "reply-mode",
+      title: "Reply mode",
+      subtitle: "Choose Reply or Reply all",
+      shortcut: "openReplyMode",
+      icon: <Reply size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("reply-mode"),
+    },
+    {
+      id: "send-later",
+      title: "Send later",
+      subtitle: "Pick a time for this draft",
+      shortcut: "scheduleSend",
+      icon: <Clock size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("send-later"),
+    },
+    {
+      id: "hubspot-menu",
+      title: "HubSpot",
+      subtitle: "Open tracking and records when HubSpot is connected",
+      shortcut: "openHubSpot",
+      icon: <HubSpotIcon size={14} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("hubspot"),
     },
   ];
 }

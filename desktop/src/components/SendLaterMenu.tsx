@@ -1,6 +1,7 @@
 import { Clock } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
 import { eventMatchesShortcut, formatShortcutLabel, getBinding, isRecordingShortcut } from "../shortcuts";
 import { placeContextMenu } from "./ContextMenu";
 import { restoreComposerTrigger } from "./ComposerSizeMenu";
@@ -86,6 +87,18 @@ export function SendLaterMenu({
     trigger?.addEventListener("blur", drop);
     return () => trigger?.removeEventListener("blur", drop);
   }, [returnHold]);
+
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      if ((event as CustomEvent<ComposerCommand>).detail !== "send-later") return;
+      const wrap = rootRef.current?.closest(".composer-wrap");
+      if (!(wrap instanceof HTMLElement) || !composerIsActive(wrap)) return;
+      if (disabledRef.current) return;
+      setOpen(true);
+    };
+    window.addEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+  }, []);
 
   useEffect(() => {
     const onScheduleShortcut = (event: KeyboardEvent) => {

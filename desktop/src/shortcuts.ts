@@ -25,6 +25,10 @@ export type ShortcutId =
   | "revealCc"
   | "revealBcc"
   | "discardDraft"
+  | "openTextSize"
+  | "openTextColor"
+  | "openReplyMode"
+  | "openHubSpot"
   | "newMessage"
   | "cancel"
   | "focusReply"
@@ -194,6 +198,34 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Discard draft",
     description: "Ask before throwing away the open draft.",
     default: { key: "d", meta: true, shift: true },
+  },
+  {
+    id: "openTextSize",
+    section: "composer",
+    label: "Text size",
+    description: "Open the text size menu. J and K move, type a name to jump, ↵ applies, and ⎋ returns to the button.",
+    default: { key: "t", meta: true, alt: true },
+  },
+  {
+    id: "openTextColor",
+    section: "composer",
+    label: "Text color",
+    description: "Open text color, highlight, and presets. J and K move, type a name to jump, ↵ applies, and ⎋ returns to the button.",
+    default: { key: "h", meta: true, alt: true },
+  },
+  {
+    id: "openReplyMode",
+    section: "composer",
+    label: "Reply mode",
+    description: "Open Reply or Reply all. J and K move, type a name to jump, ↵ applies, and ⎋ returns to the button.",
+    default: { key: "y", meta: true, alt: true },
+  },
+  {
+    id: "openHubSpot",
+    section: "composer",
+    label: "HubSpot",
+    description: "Open HubSpot tracking and records. J and K move, type to filter, ↵ attaches, and ⎋ returns to the button.",
+    default: { key: "u", meta: true, alt: true },
   },
   {
     id: "newMessage",

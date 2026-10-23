@@ -16,12 +16,14 @@ import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import type { ShortcutBinding } from "../shortcuts";
 import { EmptyState } from "./EmptyState";
-import { menuTypeaheadIndex } from "../menuTypeahead";
+import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const RETURN_CLASS = "context-menu-return";
 const MENU_UP: ShortcutBinding = { key: "arrowup" };
 const MENU_DOWN: ShortcutBinding = { key: "arrowdown" };
+const MENU_J: ShortcutBinding = { key: "j" };
+const MENU_K: ShortcutBinding = { key: "k" };
 const MENU_ENTER: ShortcutBinding = { key: "enter" };
 const MENU_ESC: ShortcutBinding = { key: "escape" };
 
@@ -199,33 +201,37 @@ function onMenuKey(event: KeyboardEvent) {
     return;
   }
 
-  if (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End") {
+  const mods = { meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey };
+  const move = menuMoveDelta(key, mods);
+  if (move || key === "Home" || key === "End") {
+    if (key === "Home" || key === "End") {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+    }
+    const typing =
+      event.target instanceof HTMLElement &&
+      (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA" || event.target.isContentEditable);
+    if (typing && move) return;
     event.preventDefault();
     event.stopPropagation();
     typeBuffer = "";
     if (!items.length) return;
-    activate(layer, items[stepIndex(items.length, index, key)]);
+    const moveKey = move === 1 ? "ArrowDown" : move === -1 ? "ArrowUp" : key;
+    activate(layer, items[stepIndex(items.length, index, moveKey)]);
     return;
   }
 
-  if (
-    key.length === 1 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    /[a-z0-9]/i.test(key)
-  ) {
+  const typed = menuTypeaheadKey(key, mods);
+  if (typed) {
     event.preventDefault();
     event.stopPropagation();
     const now = Date.now();
     if (now - typeAt > 700) typeBuffer = "";
     typeAt = now;
-    typeBuffer += key.toLowerCase();
+    typeBuffer += typed;
     const labels = items.map(menuLabel);
     let hit = menuTypeaheadIndex(labels, index, typeBuffer);
     if (hit < 0 && typeBuffer.length > 1) {
-      typeBuffer = key.toLowerCase();
+      typeBuffer = typed;
       hit = menuTypeaheadIndex(labels, index, typeBuffer);
     }
     if (hit >= 0) activate(layer, items[hit]);
@@ -326,6 +332,8 @@ function MenuHints() {
       <span>
         <ShortcutKeys binding={MENU_UP} />
         <ShortcutKeys binding={MENU_DOWN} />
+        <ShortcutKeys binding={MENU_J} />
+        <ShortcutKeys binding={MENU_K} />
         move
       </span>
       <span>
@@ -393,8 +401,11 @@ function MenuSurface({
         return triggerRef.current;
       },
     };
-    if (!primed.current) {
-      primed.current = true;
+    // Placement hides the menu until it is measured. Focusing during that
+    // frame is a no-op, so retry once the surface is actually visible.
+    const prime = () => {
+      if (primed.current) return;
+      if (getComputedStyle(root).visibility === "hidden") return;
       const items = collectItems(root);
       const seed = seedRef.current;
       const submenu = seed.submenu
@@ -405,13 +416,15 @@ function MenuSurface({
           ? items.find((el) => el.querySelector(".menu-label")?.textContent?.trim() === seed.item)
           : null;
       const first = submenu ?? named ?? items[0];
-      if (first) {
-        setActiveId(itemId(first));
-        first.focus({ preventScroll: true });
-      } else {
-        root.focus({ preventScroll: true });
-      }
-    }
+      const target = first ?? root;
+      if (first) setActiveId(itemId(first));
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) primed.current = true;
+    };
+    prime();
+    const placement = new MutationObserver(prime);
+    placement.observe(root, { attributes: true, attributeFilter: ["style"] });
+    const frame = window.requestAnimationFrame(prime);
     const onPointer = (event: PointerEvent) => {
       const item = event.target instanceof Element ? event.target.closest("[data-menu-item]") : null;
       if (!(item instanceof HTMLElement) || item.closest("[data-z8l-menu]") !== root) return;
@@ -421,6 +434,9 @@ function MenuSurface({
     root.addEventListener("pointerover", onPointer);
     const unregister = registerLayer(layer);
     return () => {
+      primed.current = false;
+      placement.disconnect();
+      window.cancelAnimationFrame(frame);
       root.removeEventListener("pointerover", onPointer);
       unregister();
     };

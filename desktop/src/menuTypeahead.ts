@@ -1,3 +1,34 @@
+type MenuMods = {
+  meta?: boolean;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+};
+
+function chord(mods?: MenuMods): boolean {
+  return Boolean(mods?.meta || mods?.ctrl || mods?.alt || mods?.shift);
+}
+
+/**
+ * J and K move, matching the sidebar and the thread list.
+ * Arrows do the same. A chord is left for the shortcut that owns it.
+ */
+export function menuMoveDelta(key: string, mods?: MenuMods): 1 | -1 | null {
+  if (chord(mods)) return null;
+  if (key === "ArrowDown" || key === "j" || key === "J") return 1;
+  if (key === "ArrowUp" || key === "k" || key === "K") return -1;
+  return null;
+}
+
+/** A typeahead letter. J and K stay reserved for movement. */
+export function menuTypeaheadKey(key: string, mods?: MenuMods): string | null {
+  if (chord(mods)) return null;
+  if (key.length !== 1 || !/[a-z0-9]/i.test(key)) return null;
+  const letter = key.toLowerCase();
+  if (letter === "j" || letter === "k") return null;
+  return letter;
+}
+
 /** Jump to the next menu row whose label starts with the typed buffer. */
 
 export function menuTypeaheadIndex(labels: readonly string[], current: number, buffer: string): number {

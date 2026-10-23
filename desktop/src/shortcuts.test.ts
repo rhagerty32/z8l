@@ -761,3 +761,23 @@ test("undo and focus toast use Mac keycaps and do not collide", () => {
   assert.equal(eventMatchesBinding(press({ key: "z" }), focus.default), true);
   assert.equal(eventMatchesBinding(press({ key: "z", metaKey: true }), focus.default), false);
 });
+
+test("composer menus open from Mac chords and do not collide", () => {
+  const expectMenu = (id: string, key: string, glyph: string) => {
+    const item = SHORTCUTS.find((shortcut) => shortcut.id === id);
+    assert.ok(item, id);
+    assert.equal(item.section, "composer", id);
+    assert.deepEqual(item.default, { key, meta: true, alt: true });
+    assert.equal(formatShortcut(item.default), glyph);
+    assert.deepEqual(shortcutKeyParts(item.default), ["⌥", "⌘", glyph.slice(-1)]);
+    assert.equal(/Ctrl|Windows/i.test(item.label + item.description + formatShortcut(item.default)), false);
+    assert.match(item.description, /J and K/);
+    assert.equal(findShortcutConflict(id as never, getBinding(id as never)), null);
+    assert.equal(eventMatchesBinding(press({ key, metaKey: true, altKey: true }), item.default), true);
+    assert.equal(eventMatchesBinding(press({ key, metaKey: true }), item.default), false);
+  };
+  expectMenu("openTextSize", "t", "⌥⌘T");
+  expectMenu("openTextColor", "h", "⌥⌘H");
+  expectMenu("openReplyMode", "y", "⌥⌘Y");
+  expectMenu("openHubSpot", "u", "⌥⌘U");
+});

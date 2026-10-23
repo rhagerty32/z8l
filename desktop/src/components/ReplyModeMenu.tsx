@@ -2,10 +2,11 @@ import { Check, ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { focusComposerToolbar } from "../composerFields";
-import type { ShortcutBinding } from "../shortcuts";
+import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
+import { formatShortcut, getBinding, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
 import { isUiPreviewEnv, replyPreview, replyPreviewOpener, type ReplyPreview } from "../uiPreview";
 import { placeContextMenu } from "./ContextMenu";
-import { restoreComposerTrigger } from "./ComposerSizeMenu";
+import { restoreComposerTrigger, useComposerMenuCommand } from "./ComposerSizeMenu";
 import type { ReplyMode } from "./RecipientEditor";
 import { ShortcutKeys } from "./ShortcutHint";
 
@@ -16,6 +17,8 @@ const OPTIONS: { value: ReplyMode; label: string; icon: typeof Reply }[] = [
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const J_BINDING: ShortcutBinding = { key: "j" };
+const K_BINDING: ShortcutBinding = { key: "k" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
@@ -44,6 +47,8 @@ export function ReplyModeMenu({
 }) {
   const previewSeed = useRef(isUiPreviewEnv() ? replyPreview() : REPLY_PREVIEW_OFF).current;
   const [open, setOpen] = useState(() => previewSeed.mode === "home" || previewSeed.mode === "focus");
+  useShortcutBindings();
+  const openBinding = getBinding("openReplyMode");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -52,6 +57,8 @@ export function ReplyModeMenu({
   onChangeRef.current = onChange;
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const current = value === "reply" ? "Reply" : "Reply all";
+
+  useComposerMenuCommand("reply-mode", rootRef, () => setOpen(true));
 
   const close = (restore: boolean) => {
     restoreFocus.current = restore;
@@ -125,6 +132,8 @@ export function ReplyModeMenu({
 
   useEffect(() => {
     if (!open) return;
+    let typeBuffer = "";
+    let typeAt = 0;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
@@ -166,9 +175,13 @@ export function ReplyModeMenu({
         return;
       }
 
-      if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      const mods = { meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey };
+      const move = menuMoveDelta(event.key, mods);
+      if (move || event.key === "Home" || event.key === "End") {
+        if ((event.key === "Home" || event.key === "End") && (event.metaKey || event.ctrlKey || event.altKey)) return;
         event.preventDefault();
         event.stopPropagation();
+        typeBuffer = "";
         if (!list.length) return;
         const last = list.length - 1;
         const next =
@@ -176,7 +189,7 @@ export function ReplyModeMenu({
             ? 0
             : event.key === "End"
               ? last
-              : event.key === "ArrowDown"
+              : move === 1
                 ? active < 0
                   ? 0
                   : (active + 1) % list.length
@@ -184,6 +197,24 @@ export function ReplyModeMenu({
                   ? last
                   : (active - 1 + list.length) % list.length;
         list[next]?.focus({ preventScroll: true });
+        return;
+      }
+
+      const typed = menuTypeaheadKey(event.key, mods);
+      if (typed && inMenu) {
+        event.preventDefault();
+        event.stopPropagation();
+        const now = Date.now();
+        if (now - typeAt > 700) typeBuffer = "";
+        typeAt = now;
+        typeBuffer += typed;
+        const labels = list.map((item) => item.querySelector(".reply-mode-option-label")?.textContent?.trim() ?? "");
+        let hit = menuTypeaheadIndex(labels, active, typeBuffer);
+        if (hit < 0 && typeBuffer.length > 1) {
+          typeBuffer = typed;
+          hit = menuTypeaheadIndex(labels, active, typeBuffer);
+        }
+        if (hit >= 0) list[hit]?.focus({ preventScroll: true });
         return;
       }
 
@@ -224,7 +255,8 @@ export function ReplyModeMenu({
         data-reply-opener=""
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Choose Reply or Reply All"
+        aria-label={`Choose Reply or Reply All (${formatShortcut(openBinding)})`}
+        title={`Reply mode (${formatShortcut(openBinding)})`}
         onKeyDown={(event) => {
           onTriggerKeyDown(event);
           if (open || event.defaultPrevented || event.key !== "Tab" || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -245,6 +277,7 @@ export function ReplyModeMenu({
         }}
       >
         {current}
+        <ShortcutKeys binding={openBinding} />
         <ChevronsUpDown size={12} strokeWidth={2} aria-hidden />
       </button>
       {open
@@ -297,8 +330,14 @@ export function ReplyModeMenu({
               </div>
               <p className="reply-mode-hints">
                 <span>
+                  <ShortcutKeys binding={openBinding} />
+                  open
+                </span>
+                <span>
                   <ShortcutKeys binding={UP_BINDING} />
                   <ShortcutKeys binding={DOWN_BINDING} />
+                  <ShortcutKeys binding={J_BINDING} />
+                  <ShortcutKeys binding={K_BINDING} />
                   move
                 </span>
                 <span>

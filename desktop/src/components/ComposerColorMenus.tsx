@@ -8,6 +8,7 @@ import {
   presetPaint,
   type ComposeColorPresetId,
 } from "../composeColors";
+import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import {
   FormatMenuHints,
   bindFormatPopoverKeys,
@@ -16,7 +17,11 @@ import {
   formatItems,
   placeComposerPopover,
   restoreComposerTrigger,
+  useComposerMenuCommand,
 } from "./ComposerSizeMenu";
+
+const TEXT_NAMES = ["Default", "Red", "Orange", "Gold", "Green", "Teal", "Blue", "Purple"];
+const FILL_NAMES = ["None", "Yellow", "Amber", "Mint", "Cyan", "Pink", "Violet", "Ice"];
 
 function colorsEqual(a: string | null, b: string | null) {
   if (!a && !b) return true;
@@ -35,17 +40,23 @@ function matchingPresetId(color: string | null, background: string | null): Comp
 
 function SwatchRow({
   colors,
+  names,
+  group,
   value,
   onPick,
 }: {
   colors: (string | null)[];
+  names: string[];
+  group: string;
   value: string | null;
   onPick: (color: string | null) => void;
 }) {
   return (
     <div className="composer-swatch-row">
-      {colors.map((color) => {
+      {colors.map((color, index) => {
         const active = color === value;
+        const name = names[index] ?? (color ? color : "Default");
+        const label = `${group} ${name}`;
         return (
           <button
             key={color ?? "none"}
@@ -53,8 +64,8 @@ function SwatchRow({
             type="button"
             data-color-item=""
             tabIndex={-1}
-            title={color ? color : "Default"}
-            aria-label={color ? color : "Default"}
+            title={label}
+            aria-label={label}
             aria-pressed={active}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onPick(color)}
@@ -92,6 +103,8 @@ export function ComposerColorMenus({
   onMouseDown?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  useShortcutBindings();
+  const openBinding = getBinding("openTextColor");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -99,6 +112,8 @@ export function ComposerColorMenus({
   const [position, setPosition] = useState({ left: 0, top: 0, placed: false });
   const active = Boolean(color || background);
   const activePresetId = matchingPresetId(color, background);
+
+  useComposerMenuCommand("text-color", rootRef, () => setOpen(true));
 
   const close = (restore: boolean) => {
     restoreFocus.current = restore;
@@ -186,8 +201,8 @@ export function ComposerColorMenus({
         className={active || open ? "composer-tool is-active" : "composer-tool"}
         type="button"
         data-composer-tool=""
-        title="Text color"
-        aria-label="Text color"
+        title={`Text color (${formatShortcut(openBinding)})`}
+        aria-label={`Text color (${formatShortcut(openBinding)})`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onMouseDown={(e) => {
@@ -236,6 +251,8 @@ export function ComposerColorMenus({
                 </span>
                 <SwatchRow
                   colors={TEXT_SWATCHES}
+                  names={TEXT_NAMES}
+                  group="Text"
                   value={color}
                   onPick={(hex) => {
                     onForeground(hex);
@@ -250,6 +267,8 @@ export function ComposerColorMenus({
                 </span>
                 <SwatchRow
                   colors={FILL_SWATCHES}
+                  names={FILL_NAMES}
+                  group="Highlight"
                   value={background}
                   onPick={(hex) => {
                     onBackground(hex);
@@ -270,6 +289,7 @@ export function ComposerColorMenus({
                         data-color-item=""
                         tabIndex={-1}
                         aria-pressed={selected}
+                        aria-label={`Preset ${preset.title}`}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           onPreset(preset.id);
@@ -287,7 +307,7 @@ export function ComposerColorMenus({
                   })}
                 </div>
               </section>
-              <FormatMenuHints />
+              <FormatMenuHints open={openBinding} />
             </div>,
             document.body,
           )

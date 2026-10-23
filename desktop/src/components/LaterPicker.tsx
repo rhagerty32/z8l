@@ -73,6 +73,8 @@ const emptyDraft = {
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const J_BINDING: ShortcutBinding = { key: "j" };
+const K_BINDING: ShortcutBinding = { key: "k" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
@@ -117,6 +119,8 @@ export function LaterDialogHints() {
       <span>
         <ShortcutKeys binding={UP_BINDING} />
         <ShortcutKeys binding={DOWN_BINDING} />
+        <ShortcutKeys binding={J_BINDING} />
+        <ShortcutKeys binding={K_BINDING} />
         move
       </span>
       <span>
@@ -276,10 +280,13 @@ export const LaterPicker = forwardRef<
   };
 
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const down = event.key === "ArrowDown" || event.key === "j" || event.key === "J";
+    const up = event.key === "ArrowUp" || event.key === "k" || event.key === "K";
+    if (!down && !up) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (isAddFormField(event.target)) return;
     event.preventDefault();
-    moveLaterFocus(event.key === "ArrowDown" ? 1 : -1);
+    moveLaterFocus(down ? 1 : -1);
   };
 
   const confirmKeys = confirmShortcut ?? ENTER_BINDING;

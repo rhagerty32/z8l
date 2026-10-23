@@ -10,7 +10,12 @@ export type ComposerCommand =
   | "reveal-cc"
   | "reveal-bcc"
   | "send"
-  | "attach";
+  | "attach"
+  | "text-size"
+  | "text-color"
+  | "reply-mode"
+  | "send-later"
+  | "hubspot";
 
 export function requestComposerCommand(command: ComposerCommand) {
   window.dispatchEvent(new CustomEvent(COMPOSER_COMMAND_EVENT, { detail: command }));

@@ -17,15 +17,18 @@ import {
   useHubSpot,
 } from "../hubspotStore";
 import { HubSpotIcon } from "../icons";
-import type { ShortcutBinding } from "../shortcuts";
+import { menuMoveDelta } from "../menuTypeahead";
+import { formatShortcut, getBinding, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
 import { hubspotPreview, isUiPreviewEnv, type HubSpotPreview } from "../uiPreview";
 import { ShortcutKeys } from "./ShortcutHint";
-import { placeComposerPopover } from "./ComposerSizeMenu";
+import { placeComposerPopover, useComposerMenuCommand } from "./ComposerSizeMenu";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const J_BINDING: ShortcutBinding = { key: "j" };
+const K_BINDING: ShortcutBinding = { key: "k" };
 const TAB_BINDING: ShortcutBinding = { key: "tab" };
 const RETURN_CLASS = "composer-hubspot-return";
 
@@ -119,6 +122,8 @@ export function ComposerHubSpotMenu({
   const [error, setError] = useState<string | null>(previewSeed.error);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [trackingOverride, setTrackingOverride] = useState<boolean | null>(previewSeed.tracking);
+  useShortcutBindings();
+  const openBinding = getBinding("openHubSpot");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -130,6 +135,8 @@ export function ComposerHubSpotMenu({
   const canTrack = hubspotAddressConfigured(hubspot.bccAddress);
   const apiReady = previewOn && !previewSeed.api ? false : hubspot.apiConfigured;
   const trackingEnabled = trackingOverride ?? hubspot.trackingEnabled;
+
+  useComposerMenuCommand("hubspot", rootRef, () => setOpen(true));
 
   const updatePosition = () => {
     const trigger = triggerRef.current;
@@ -357,11 +364,15 @@ export function ComposerHubSpotMenu({
   const onPopoverKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     if (event.key === "Tab" || event.key === "Escape") return;
+    const mods = { meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey };
+    const move = menuMoveDelta(event.key, mods);
+    if (move && event.target instanceof HTMLInputElement && event.target.value.trim() !== "") return;
+    const key = move === 1 ? "ArrowDown" : move === -1 ? "ArrowUp" : event.key;
     const root = popoverRef.current;
     const stops = moveStops(root);
     const active = event.target instanceof HTMLElement ? stops.indexOf(event.target) : -1;
 
-    if (event.key === "Enter" && event.target === searchRef.current) {
+    if (key === "Enter" && event.target === searchRef.current) {
       const row = listRows[0];
       if (!row) return;
       event.preventDefault();
@@ -370,9 +381,9 @@ export function ComposerHubSpotMenu({
       return;
     }
 
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (event.target instanceof HTMLInputElement && event.target !== searchRef.current) return;
-      const delta = event.key === "ArrowDown" ? 1 : -1;
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      if (event.target instanceof HTMLInputElement && event.target !== searchRef.current && !move) return;
+      const delta = key === "ArrowDown" ? 1 : -1;
       if (!stops.length) return;
       if (active < 0) {
         event.preventDefault();
@@ -392,17 +403,17 @@ export function ComposerHubSpotMenu({
       return;
     }
 
-    if (event.key === "Home" || event.key === "End") {
+    if (key === "Home" || key === "End") {
       if (event.target instanceof HTMLInputElement) return;
       if (!stops.length) return;
       event.preventDefault();
-      const next = event.key === "Home" ? stops[0] : stops[stops.length - 1];
+      const next = key === "Home" ? stops[0] : stops[stops.length - 1];
       focusStop(next);
       rememberKey(next);
       return;
     }
 
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (key !== "ArrowLeft" && key !== "ArrowRight") return;
     if (!(event.target instanceof HTMLButtonElement)) return;
     const kind = event.target.getAttribute("data-hubspot-item");
     const group =
@@ -418,7 +429,7 @@ export function ComposerHubSpotMenu({
     const index = group.indexOf(event.target);
     if (index < 0) return;
     event.preventDefault();
-    const delta = event.key === "ArrowRight" ? 1 : -1;
+    const delta = key === "ArrowRight" ? 1 : -1;
     const next = group[(index + delta + group.length) % group.length];
     focusStop(next);
     rememberKey(next);
@@ -433,11 +444,26 @@ export function ComposerHubSpotMenu({
         className={open || associated.length > 0 ? "composer-tool is-active" : "composer-tool"}
         type="button"
         data-composer-tool=""
-        title={associated.length ? `HubSpot · ${associated.length} attached` : "HubSpot"}
+        title={
+          associated.length
+            ? `HubSpot · ${associated.length} attached (${formatShortcut(openBinding)})`
+            : `HubSpot (${formatShortcut(openBinding)})`
+        }
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={associated.length ? `HubSpot, ${associated.length} attached` : "HubSpot"}
+        aria-label={
+          associated.length
+            ? `HubSpot, ${associated.length} attached (${formatShortcut(openBinding)})`
+            : `HubSpot (${formatShortcut(openBinding)})`
+        }
         onMouseDown={(e) => e.preventDefault()}
+        onKeyDown={(event) => {
+          if (open) return;
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(true);
+        }}
         onClick={() => setOpen((on) => !on)}
       >
         <HubSpotIcon size={15} />
@@ -595,8 +621,14 @@ export function ComposerHubSpotMenu({
                 </button>
                 <p className="composer-hubspot-hint">
                   <span>
+                    <ShortcutKeys binding={openBinding} />
+                    open
+                  </span>
+                  <span>
                     <ShortcutKeys binding={UP_BINDING} />
                     <ShortcutKeys binding={DOWN_BINDING} />
+                    <ShortcutKeys binding={J_BINDING} />
+                    <ShortcutKeys binding={K_BINDING} />
                     <ShortcutKeys binding={TAB_BINDING} />
                     move
                   </span>

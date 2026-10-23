@@ -8,8 +8,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
 import { HEADING_OPTIONS, type HeadingTag } from "../editorSettings";
-import type { ShortcutBinding } from "../shortcuts";
+import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
+import { formatShortcut, getBinding, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const MOVE_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
@@ -17,8 +19,30 @@ const RETURN_CLASS = "composer-format-return";
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const J_BINDING: ShortcutBinding = { key: "j" };
+const K_BINDING: ShortcutBinding = { key: "k" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
+
+function formatItemLabel(el: HTMLElement): string {
+  return el.getAttribute("aria-label")?.trim() || el.textContent?.trim() || "";
+}
+
+/** Open this composer's menu when the palette or shortcut asks. */
+export function useComposerMenuCommand(command: ComposerCommand, rootRef: { current: HTMLElement | null }, open: () => void) {
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      if ((event as CustomEvent<ComposerCommand>).detail !== command) return;
+      const wrap = rootRef.current?.closest(".composer-wrap");
+      if (!(wrap instanceof HTMLElement) || !composerIsActive(wrap)) return;
+      openRef.current();
+    };
+    window.addEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(COMPOSER_COMMAND_EVENT, onCommand);
+  }, [command, rootRef]);
+}
 
 export function focusRing(el: HTMLElement | null | undefined) {
   el?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
@@ -136,6 +160,8 @@ export function bindFormatPopoverKeys(
   selector: string,
   close: (restore: boolean) => void,
 ) {
+  let typeBuffer = "";
+  let typeAt = 0;
   const onKey = (event: KeyboardEvent) => {
     if (event.isComposing || event.key === "Process") return;
     const popover = popoverRef.current;
@@ -167,18 +193,42 @@ export function bindFormatPopoverKeys(
       return;
     }
 
+    const mods = { meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey };
+    const move = menuMoveDelta(event.key, mods);
     if (
-      event.key === "ArrowDown" ||
-      event.key === "ArrowUp" ||
+      move ||
       event.key === "ArrowLeft" ||
       event.key === "ArrowRight" ||
       event.key === "Home" ||
       event.key === "End"
     ) {
+      if ((event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") && (event.metaKey || event.ctrlKey || event.altKey)) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
+      typeBuffer = "";
       if (!list.length) return;
-      focusFormatItem(list, list[stepFormatIndex(list.length, index, event.key)]);
+      const moveKey = move === 1 ? "ArrowDown" : move === -1 ? "ArrowUp" : event.key;
+      focusFormatItem(list, list[stepFormatIndex(list.length, index, moveKey)]);
+      return;
+    }
+
+    const typed = menuTypeaheadKey(event.key, mods);
+    if (typed && inMenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      const now = Date.now();
+      if (now - typeAt > 700) typeBuffer = "";
+      typeAt = now;
+      typeBuffer += typed;
+      const labels = list.map(formatItemLabel);
+      let hit = menuTypeaheadIndex(labels, index, typeBuffer);
+      if (hit < 0 && typeBuffer.length > 1) {
+        typeBuffer = typed;
+        hit = menuTypeaheadIndex(labels, index, typeBuffer);
+      }
+      if (hit >= 0) focusFormatItem(list, list[hit]);
       return;
     }
 
@@ -203,12 +253,20 @@ export function focusFormatItemFromPointer(event: ReactPointerEvent, selector: s
   focusFormatItem(formatItems(event.currentTarget, selector), item);
 }
 
-export function FormatMenuHints() {
+export function FormatMenuHints({ open }: { open?: ShortcutBinding }) {
   return (
     <p className="composer-format-hints">
+      {open ? (
+        <span>
+          <ShortcutKeys binding={open} />
+          open
+        </span>
+      ) : null}
       <span>
         <ShortcutKeys binding={UP_BINDING} />
         <ShortcutKeys binding={DOWN_BINDING} />
+        <ShortcutKeys binding={J_BINDING} />
+        <ShortcutKeys binding={K_BINDING} />
         move
       </span>
       <span>
@@ -248,12 +306,16 @@ export function ComposerSizeMenu({
   onMouseDown?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  useShortcutBindings();
+  const openBinding = getBinding("openTextSize");
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(false);
   const [position, setPosition] = useState({ left: 0, top: 0, width: 200, placed: false });
   const current = HEADING_OPTIONS.find((option) => option.id === value);
+
+  useComposerMenuCommand("text-size", rootRef, () => setOpen(true));
 
   const close = (restore: boolean) => {
     restoreFocus.current = restore;
@@ -353,6 +415,7 @@ export function ComposerSizeMenu({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Text size, ${current?.label ?? "Paragraph"}`}
+        title={`Text size (${formatShortcut(openBinding)})`}
         onMouseDown={(e) => {
           e.preventDefault();
           onMouseDown?.();
@@ -371,6 +434,7 @@ export function ComposerSizeMenu({
       >
         <span className="composer-size-label">Size</span>
         <span className={`composer-size-current is-${value}`}>{current?.label ?? "Paragraph"}</span>
+        <ShortcutKeys binding={openBinding} />
         <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
       </button>
       {open
@@ -421,7 +485,7 @@ export function ComposerSizeMenu({
                   })}
                 </div>
               </div>
-              <FormatMenuHints />
+              <FormatMenuHints open={openBinding} />
             </div>,
             document.body,
           )

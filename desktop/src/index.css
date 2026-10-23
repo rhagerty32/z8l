@@ -9644,6 +9644,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 .composer-send .shortcut-keycap,
 .composer-review-toggle .shortcut-keycap,
+.composer-size-trigger .shortcut-keycap,
+.reply-mode-trigger .shortcut-keycap,
 .composer-parked .shortcut-keycap,
 .composer-prompt .shortcut-keycap,
 .composer-prompt-hints .shortcut-keycap,

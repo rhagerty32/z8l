@@ -2,6 +2,9 @@
 
 export const MESSAGE_FOCUS = "[data-message-focus]";
 export const OPEN_MESSAGE_MENU = "z8l-open-message-menu";
+export const MESSAGE_ACTION = "z8l-message-action";
+
+export type MessageAction = "copy" | "quote" | "raw-headers" | "raw-plain" | "raw-mime" | "raw-html" | "delete" | "unsend" | "cancel-send";
 export const REPLY_FOCUSED = "z8l-reply-focused";
 export const FORWARD_FOCUSED = "z8l-forward-focused";
 export const TOGGLE_MESSAGE = "z8l-toggle-message";
@@ -257,6 +260,15 @@ export function forwardFocusedMessage(root: ParentNode = document): boolean {
   if (!target) return false;
   markMessageTarget(target);
   target.dispatchEvent(new CustomEvent(FORWARD_FOCUSED));
+  return true;
+}
+
+/** Run a message-menu action on the focused bubble, or the newest visible one. */
+export function dispatchMessageAction(action: MessageAction, root: ParentNode = document): boolean {
+  const bubbles = messageBubbles(root);
+  const target = messageActionTarget(bubbles, focusedMessageBubble());
+  if (!target) return false;
+  target.dispatchEvent(new CustomEvent(MESSAGE_ACTION, { detail: action }));
   return true;
 }
 

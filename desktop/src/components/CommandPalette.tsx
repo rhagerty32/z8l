@@ -1,11 +1,23 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Baseline, Check, Clock, Forward, Keyboard, Paperclip, Redo2, RefreshCw, Reply, ReplyAll, Settings, Trash2, Type, Undo2, Users } from "lucide-react";
-import { getAppPrefs, isThreadMuted, toggleConversationList, toggleInspector, toggleSidebar } from "../appPrefs";
+import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { accountChoices } from "../accountSwitcher";
+import {
+  getAppPrefs,
+  isThreadMuted,
+  patchAppPrefs,
+  PREVIEW_LENGTHS,
+  requestDesktopNotifications,
+  toggleConversationList,
+  toggleInspector,
+  toggleSidebar,
+  WAITING_DISMISS_CONTROLS,
+} from "../appPrefs";
+import { getShowTrafficLights, setShowTrafficLights } from "../chrome";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime } from "../format";
 import { HubSpotIcon, Icon } from "../icons";
-import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
+import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind, requestThreadCommand } from "../conversationActions";
 import {
   alignLabel,
   alignMute,
@@ -42,7 +54,11 @@ import {
   type MailSuggestion,
 } from "../mailSearch";
 import { recentSearchPreview } from "../uiPreview";
+import { getSignature, setSignature } from "../signatureStore";
+import { getTheme, setTheme, type Theme } from "../theme";
+import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import {
+  dispatchMessageAction,
   focusLatestMessage,
   focusMessageByDelta,
   forwardFocusedMessage,
@@ -75,7 +91,7 @@ import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
 import { arriveAtNav } from "../mailboxLanding";
 import { requestSettingsNav } from "../settingsKeyboard";
-import { shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
+import { defaultInboxNav, shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
 import {
   actions,
   conversationWaitingStatus,
@@ -86,7 +102,7 @@ import {
 } from "../store";
 import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
-type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "compose" | "view" | "settings" | "thread" | "labels" | "mail";
+type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "inspector" | "compose" | "view" | "settings" | "thread" | "labels" | "mail";
 
 type PaletteCommand = {
   id: string;
@@ -126,14 +142,15 @@ type PaletteRow =
 
 const MAIL_LIMIT = 20;
 
-const GROUP_ORDER: PaletteGroup[] = ["searches", "recent", "filters", "context", "navigate", "compose", "view", "settings", "thread", "labels", "mail"];
+const GROUP_ORDER: PaletteGroup[] = ["searches", "recent", "filters", "context", "thread", "navigate", "inspector", "compose", "view", "settings", "labels", "mail"];
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
   searches: "Recent searches",
   recent: "Recent",
   filters: "Filters",
   context: "Thread",
-  navigate: "Go to",
+  navigate: "Navigation",
+  inspector: "Inspector",
   compose: "Compose",
   view: "View",
   settings: "Settings",
@@ -175,6 +192,34 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   "mute-thread": ["mute", "silence"],
   "dismiss-waiting": ["waiting", "done waiting"],
   "clear-row-selection": ["deselect", "clear"],
+  "rename-thread": ["rename", "title", "subject"],
+  "reset-thread-title": ["reset title", "original subject"],
+  "merge-thread": ["unfork", "merge"],
+  "toggle-files": ["attachments", "files view"],
+  "ask-grok": ["grok", "summarize"],
+  "send-slack": ["slack"],
+  "copy-message": ["copy"],
+  "copy-quote": ["quote"],
+  "view-raw-headers": ["headers", "raw"],
+  "view-raw-plain": ["plain", "raw body"],
+  "view-raw-mime": ["mime", "source"],
+  "view-raw-html": ["html", "rendered"],
+  "delete-message": ["delete message"],
+  "unsend-message": ["unsend"],
+  "cancel-scheduled": ["cancel send", "unschedule"],
+  bold: ["bold"],
+  italic: ["italic"],
+  underline: ["underline"],
+  "toggle-review": ["review window", "review"],
+  "send-reviewed": ["send with review"],
+  "draft-reply": ["draft", "ai reply"],
+  "toggle-notifications": ["notifications", "banners"],
+  "toggle-dock-badge": ["dock", "badge"],
+  "toggle-waiting-list": ["waiting list"],
+  "toggle-sent-mailbox": ["sent mailbox", "legacy sent"],
+  "theme-light": ["light mode", "appearance"],
+  "theme-dark": ["dark mode", "appearance"],
+  "theme-system": ["system appearance", "auto theme"],
 };
 
 const PIN_RANK: Record<string, number> = {
@@ -1185,6 +1230,149 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     });
   }
 
+  const laterMessage = (action: Parameters<typeof dispatchMessageAction>[0]) => () => {
+    window.setTimeout(() => dispatchMessageAction(action), 0);
+  };
+  const laterThread = (command: Parameters<typeof requestThreadCommand>[0]) => () => {
+    window.setTimeout(() => requestThreadCommand(command), 0);
+  };
+
+  commands.push(
+    {
+      id: "rename-thread",
+      title: "Rename thread",
+      subtitle: "Edit the title shown in the list and the reading pane",
+      icon: <Pencil size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterThread("rename"),
+    },
+    {
+      id: "toggle-files",
+      title: "Show attachments",
+      subtitle: "Switch the reading pane between messages and files",
+      icon: <Paperclip size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterThread("toggle-files"),
+    },
+    {
+      id: "ask-grok",
+      title: "Ask Grok",
+      subtitle: "Open Grok for this thread",
+      icon: <Sparkles size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterThread("grok"),
+    },
+    {
+      id: "send-slack",
+      title: "Send to Slack",
+      subtitle: "Share this thread in Slack",
+      icon: <Icon name="sent" size={14} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterThread("slack"),
+    },
+    {
+      id: "copy-message",
+      title: "Copy message",
+      subtitle: "Copy the focused message, or the newest one",
+      icon: <Copy size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("copy"),
+    },
+    {
+      id: "copy-quote",
+      title: "Copy as quote",
+      subtitle: "Copy the focused message as a quoted reply",
+      icon: <Quote size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("quote"),
+    },
+    {
+      id: "view-raw-headers",
+      title: "View headers",
+      subtitle: "Open the raw headers for the focused message",
+      icon: <FileCode size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterMessage("raw-headers"),
+    },
+    {
+      id: "view-raw-plain",
+      title: "View plain body",
+      subtitle: "Open the plain body for the focused message",
+      icon: <FileCode size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterMessage("raw-plain"),
+    },
+    {
+      id: "view-raw-mime",
+      title: "View full MIME",
+      subtitle: "Open the full MIME source for the focused message",
+      icon: <FileCode size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterMessage("raw-mime"),
+    },
+    {
+      id: "view-raw-html",
+      title: "View rendered HTML",
+      subtitle: "Open the rendered HTML for the focused message",
+      icon: <FileCode size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "thread",
+      run: laterMessage("raw-html"),
+    },
+    {
+      id: "delete-message",
+      title: "Delete message",
+      subtitle: "Delete the focused message",
+      icon: <Trash2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("delete"),
+    },
+    {
+      id: "unsend-message",
+      title: "Unsend",
+      subtitle: "Pull back a message that is still sending",
+      icon: <Undo2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("unsend"),
+    },
+    {
+      id: "cancel-scheduled",
+      title: "Cancel scheduled send",
+      subtitle: "Stop a message that is waiting to send",
+      icon: <Clock size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("cancel-send"),
+    },
+  );
+
+  if (selected.localTitle?.trim()) {
+    commands.push({
+      id: "reset-thread-title",
+      title: "Reset to subject",
+      subtitle: "Use the original subject as the thread title",
+      icon: <Icon name="close" size={14} />,
+      group: "thread",
+      run: laterThread("reset-title"),
+    });
+  }
+  if (selected.forkParentID) {
+    commands.push({
+      id: "merge-thread",
+      title: "Merge back into original thread",
+      subtitle: "Close this fork and return the messages",
+      icon: <Icon name="fork" size={14} />,
+      group: "thread",
+      run: () => actions().unforkConversation(id),
+    });
+  }
+
   return commands;
 }
 
@@ -1436,6 +1624,296 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
       keepFocus: true,
       group: "compose",
       run: later("hubspot"),
+    },
+    {
+      id: "bold",
+      title: "Bold",
+      subtitle: "Bold the selection in the composer",
+      shortcut: "formatBold",
+      icon: <Bold size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("bold"),
+    },
+    {
+      id: "italic",
+      title: "Italic",
+      subtitle: "Italicize the selection in the composer",
+      shortcut: "formatItalic",
+      icon: <Italic size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("italic"),
+    },
+    {
+      id: "underline",
+      title: "Underline",
+      subtitle: "Underline the selection in the composer",
+      shortcut: "formatUnderline",
+      icon: <Underline size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("underline"),
+    },
+    {
+      id: "toggle-review",
+      title: "Toggle Review Window",
+      subtitle: "Turn Review Window on or off for this draft",
+      shortcut: "toggleReview",
+      icon: <Icon name="mailOpen" size={14} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("toggle-review"),
+    },
+    {
+      id: "send-reviewed",
+      title: "Send with review",
+      subtitle: "Send a reviewer preview and schedule the real email",
+      shortcut: "sendWithReview",
+      icon: <Icon name="compose" size={14} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("send-reviewed"),
+    },
+    {
+      id: "draft-reply",
+      title: "Draft a reply",
+      subtitle: "Ask for a reply draft in the open composer",
+      icon: <Sparkles size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("draft-reply"),
+    },
+  ];
+}
+
+function togglePref<K extends keyof ReturnType<typeof getAppPrefs>>(key: K, value: ReturnType<typeof getAppPrefs>[K]) {
+  patchAppPrefs({ [key]: value } as Partial<ReturnType<typeof getAppPrefs>>);
+}
+
+function settingsPaletteCommands(state: AppState): PaletteCommand[] {
+  const prefs = getAppPrefs();
+  const theme = getTheme();
+  const signature = getSignature();
+  const lights = getShowTrafficLights();
+  const themeIcon = theme === "light" ? <Sun size={14} strokeWidth={1.75} /> : theme === "dark" ? <Moon size={14} strokeWidth={1.75} /> : <Monitor size={14} strokeWidth={1.75} />;
+  const setMode = (next: Theme) => () => setTheme(next);
+  const flip = (title: string, on: boolean): string => (on ? `Turn off ${title}` : `Turn on ${title}`);
+
+  return [
+    {
+      id: "toggle-notifications",
+      title: flip("desktop notifications", prefs.desktopNotificationsEnabled),
+      subtitle: "Banners for new mail",
+      icon: prefs.desktopNotificationsEnabled ? <BellOff size={14} strokeWidth={1.75} /> : <Bell size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => {
+        const on = !getAppPrefs().desktopNotificationsEnabled;
+        togglePref("desktopNotificationsEnabled", on);
+        if (on) void requestDesktopNotifications();
+      },
+    },
+    {
+      id: "toggle-dock-badge",
+      title: flip("the Dock unread count", prefs.dockUnreadBadge),
+      subtitle: "Unread count on the Dock icon",
+      icon: <Icon name="unread" size={14} />,
+      group: "settings",
+      run: () => togglePref("dockUnreadBadge", !getAppPrefs().dockUnreadBadge),
+    },
+    {
+      id: "toggle-waiting-list",
+      title: flip("the Waiting list", prefs.waitingEnabled),
+      subtitle: "Threads where you sent last",
+      icon: <Icon name="sent" size={14} />,
+      group: "settings",
+      run: () => {
+        const on = !getAppPrefs().waitingEnabled;
+        togglePref("waitingEnabled", on);
+        if (!on && state.nav.kind === "waiting") actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode));
+      },
+    },
+    ...WAITING_DISMISS_CONTROLS.map((option) => ({
+      id: `waiting-done-${option.id}`,
+      title: `Done control · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Icon name="noReply" size={14} />,
+      group: "settings" as const,
+      run: () => togglePref("waitingDismissControl", option.id),
+    })),
+    {
+      id: "toggle-sent-mailbox",
+      title: prefs.legacySentMailbox ? "Hide Sent mailbox" : "Show Sent mailbox",
+      subtitle: "Legacy Sent list in the sidebar",
+      icon: <Icon name="sent" size={14} />,
+      group: "settings",
+      run: () => togglePref("legacySentMailbox", !getAppPrefs().legacySentMailbox),
+    },
+    {
+      id: "inbox-sort-z8l",
+      title: "Sort inbox the z8l way",
+      subtitle: "Inbox, Feed, and Paper Trail",
+      icon: <Icon name="imbox" size={14} />,
+      group: "settings",
+      run: () => {
+        togglePref("inboxSortMode", "z8l");
+        actions().selectNav(defaultInboxNav("z8l"));
+      },
+    },
+    {
+      id: "inbox-sort-gmail",
+      title: "Sort inbox with Gmail tabs",
+      subtitle: "Primary, Social, Promotions, Updates, Forums",
+      icon: <Icon name="primary" size={14} />,
+      group: "settings",
+      run: () => {
+        togglePref("inboxSortMode", "gmail");
+        actions().selectNav(defaultInboxNav("gmail"));
+      },
+    },
+    {
+      id: "toggle-unread-dot",
+      title: flip("the unread dot", prefs.unreadShowDot),
+      subtitle: "Dot on unread threads",
+      icon: <Icon name="unread" size={14} />,
+      group: "settings",
+      run: () => togglePref("unreadShowDot", !getAppPrefs().unreadShowDot),
+    },
+    {
+      id: "toggle-unread-background",
+      title: flip("the unread background", prefs.unreadShowBackground),
+      subtitle: "Wash behind unread threads",
+      icon: <Icon name="unread" size={14} />,
+      group: "settings",
+      run: () => togglePref("unreadShowBackground", !getAppPrefs().unreadShowBackground),
+    },
+    {
+      id: "toggle-unread-bold",
+      title: flip("bold unread text", prefs.unreadBold),
+      subtitle: "Weight of unread thread titles",
+      icon: <Bold size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => togglePref("unreadBold", !getAppPrefs().unreadBold),
+    },
+    {
+      id: "toggle-auto-digest",
+      title: flip("auto-collapse", prefs.threadAutoDigest),
+      subtitle: "Collapse long runs from the same sender",
+      icon: <Icon name="chevronDown" size={14} />,
+      group: "settings",
+      run: () => togglePref("threadAutoDigest", !getAppPrefs().threadAutoDigest),
+    },
+    {
+      id: "toggle-jev",
+      title: flip("Jev", prefs.jevEnabled),
+      subtitle: "Tone chips and unread order",
+      icon: <Sparkles size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => togglePref("jevEnabled", !getAppPrefs().jevEnabled),
+    },
+    {
+      id: "unread-order-priority",
+      title: "Order unread by priority",
+      subtitle: "Jev puts important unread mail first",
+      icon: <Icon name="chevronUp" size={14} />,
+      group: "settings",
+      run: () => togglePref("threadUnreadOrder", "prioritized"),
+    },
+    {
+      id: "unread-order-time",
+      title: "Order unread by time",
+      subtitle: "Newest unread mail first",
+      icon: <Clock size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => togglePref("threadUnreadOrder", "chronological"),
+    },
+    ...THREAD_DENSITIES.map((option) => ({
+      id: `density-${option.id}`,
+      title: `Thread density · ${option.title}`,
+      subtitle: "How tight the reading pane sits",
+      icon: <Type size={14} strokeWidth={1.75} />,
+      group: "settings" as const,
+      run: () => togglePref("threadDensity", option.id),
+    })),
+    ...THREAD_RUN_STYLES.map((option) => ({
+      id: `run-${option.id}`,
+      title: `Thread layout · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Icon name="mailOpen" size={14} />,
+      group: "settings" as const,
+      run: () => togglePref("threadRunStyle", option.id),
+    })),
+    ...THREAD_QUOTE_STYLES.map((option) => ({
+      id: `quotes-${option.id}`,
+      title: `Quotes · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Quote size={14} strokeWidth={1.75} />,
+      group: "settings" as const,
+      run: () => togglePref("threadQuoteStyle", option.id),
+    })),
+    ...PREVIEW_LENGTHS.map((option) => ({
+      id: `preview-${option.id}`,
+      title: `Message preview · ${option.title}`,
+      subtitle: "How far a long message stays open",
+      icon: <Icon name="chevronDown" size={14} />,
+      group: "settings" as const,
+      run: () => togglePref("messagePreviewLength", option.id),
+    })),
+    {
+      id: "theme-light",
+      title: "Light appearance",
+      subtitle: theme === "light" ? "On now" : "Use the light color mode",
+      icon: <Sun size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: setMode("light"),
+    },
+    {
+      id: "theme-dark",
+      title: "Dark appearance",
+      subtitle: theme === "dark" ? "On now" : "Use the dark color mode",
+      icon: theme === "dark" ? themeIcon : <Moon size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: setMode("dark"),
+    },
+    {
+      id: "theme-system",
+      title: "System appearance",
+      subtitle: theme === "system" ? "On now" : "Follow this computer",
+      icon: <Monitor size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: setMode("system"),
+    },
+    {
+      id: "toggle-traffic-lights",
+      title: flip("window traffic lights", lights),
+      subtitle: "Close, minimize, and zoom in the sidebar",
+      icon: <Icon name="close" size={14} />,
+      group: "settings",
+      run: () => setShowTrafficLights(!getShowTrafficLights()),
+    },
+    {
+      id: "toggle-signature",
+      title: flip("the signature", signature.enabled),
+      subtitle: "Append your signature to mail you send",
+      icon: <Pencil size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => setSignature((prev) => ({ ...prev, enabled: !prev.enabled })),
+    },
+    {
+      id: "toggle-signature-new",
+      title: flip("the signature on new messages", signature.onNewMessages),
+      subtitle: "New messages only",
+      icon: <Pencil size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => setSignature((prev) => ({ ...prev, onNewMessages: !prev.onNewMessages })),
+    },
+    {
+      id: "toggle-signature-replies",
+      title: flip("the signature on replies", signature.onReplies),
+      subtitle: "Replies only",
+      icon: <Pencil size={14} strokeWidth={1.75} />,
+      group: "settings",
+      run: () => setSignature((prev) => ({ ...prev, onReplies: !prev.onReplies })),
     },
   ];
 }
@@ -1861,7 +2339,7 @@ function paletteCommands(
       shortcut: "toggleInspector",
       icon: <Icon name="inspector" size={14} />,
       home: true,
-      group: "view",
+      group: "inspector",
       run: () => toggleInspector(),
     },
     {
@@ -1908,7 +2386,7 @@ function paletteCommands(
       icon: <Icon name="inspector" size={14} />,
       home: true,
       keepFocus: true,
-      group: "navigate",
+      group: "inspector",
       run: () => {
         window.setTimeout(() => {
           if (surfaceOf(document.activeElement) === "inspector") focusMailSurface("list");
@@ -1923,7 +2401,7 @@ function paletteCommands(
       shortcut: "inspectorNext",
       icon: <Icon name="chevronDown" size={14} />,
       keepFocus: true,
-      group: "navigate",
+      group: "inspector",
       run: () => {
         window.setTimeout(() => dispatchInspectorCommand("ArrowDown"), 0);
       },
@@ -1935,7 +2413,7 @@ function paletteCommands(
       shortcut: "inspectorPrevious",
       icon: <Icon name="chevronUp" size={14} />,
       keepFocus: true,
-      group: "navigate",
+      group: "inspector",
       run: () => {
         window.setTimeout(() => dispatchInspectorCommand("ArrowUp"), 0);
       },
@@ -1947,7 +2425,7 @@ function paletteCommands(
       shortcut: "inspectorOpen",
       icon: <Icon name="chevronRight" size={14} />,
       keepFocus: true,
-      group: "navigate",
+      group: "inspector",
       run: () => {
         window.setTimeout(() => dispatchInspectorCommand("Enter"), 0);
       },
@@ -2025,6 +2503,34 @@ function paletteCommands(
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-open-account-switcher")), 0);
       },
     },
+    ...accountChoices({
+      uiPreview: state.uiPreview,
+      dataMode: state.dataMode,
+      accountName: state.account?.displayName ?? "",
+      accountEmail: state.account?.email ?? "",
+      google: state.google ? { displayName: state.google.displayName, email: state.google.email } : null,
+    })
+      .filter((choice) => choice.action !== "stay")
+      .map((choice) => ({
+        id: `account-${choice.id}`,
+        title: choice.action === "manage" ? "Manage accounts" : `Switch to ${choice.label}`,
+        subtitle: choice.detail || "Accounts",
+        shortcut: choice.action === "manage" ? ("openSettings" as const) : undefined,
+        icon: <Users size={14} strokeWidth={1.75} />,
+        keepFocus: true,
+        group: "navigate" as const,
+        run: () => {
+          if (choice.action === "sample") {
+            void actions().setDataMode("dummy");
+            return;
+          }
+          if (choice.action === "google") {
+            void actions().setDataMode("real");
+            return;
+          }
+          actions().openSettings("accounts");
+        },
+      })),
     {
       id: "sidebar-menu",
       title: "Sidebar menu",
@@ -2070,6 +2576,7 @@ function paletteCommands(
       group: "settings",
       run: () => showKeyboardHelp(),
     },
+    ...settingsPaletteCommands(state),
   ];
 }
 

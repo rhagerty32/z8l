@@ -6416,9 +6416,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   gap: 8px;
   width: 100%;
   min-height: 32px;
-  padding: 5px 6px;
+  padding: 6px 2px;
   border: 0;
-  border-radius: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -6569,9 +6570,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   width: 100%;
   min-height: 26px;
   font-size: var(--type-caption);
-  padding: 4px 6px;
+  padding: 5px 2px;
   border: 0;
-  border-radius: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 0;
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
@@ -6666,12 +6668,19 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .inspector-file-list .attach-card.is-rail {
-  border-radius: 6px;
+  border-radius: 0;
   border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   min-height: 32px;
-  padding: 5px 6px;
+  padding: 6px 2px;
   max-width: 100%;
   width: 100%;
+}
+
+.inspector-rows > :last-child .inspector-person-hit,
+.inspector-label-list > :last-child,
+.inspector-file-list .attach-card.is-rail:last-child {
+  border-bottom: 0;
 }
 
 .inspector-file-name {
@@ -15200,20 +15209,21 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .command-palette-icon {
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--hover) 88%, var(--bg-elev));
-  color: var(--text-2);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text-3);
   flex: none;
 }
 
 .command-palette-row.is-active .command-palette-icon,
 .command-palette-row:focus .command-palette-icon,
 .command-palette-row:focus-visible .command-palette-icon {
-  background: color-mix(in srgb, var(--bg-elev) 62%, var(--hover));
+  background: none;
   color: var(--text);
 }
 

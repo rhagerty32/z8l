@@ -162,6 +162,16 @@ export function requestCloseThreadPicker() {
   closeThreadPicker(true);
 }
 
+export const THREAD_COMMAND = "z8l-thread-command";
+
+export type ThreadCommand = "rename" | "reset-title" | "toggle-files" | "grok" | "slack";
+
+/** Reading-pane actions that live on the thread header, not the mailbox. */
+export function requestThreadCommand(command: ThreadCommand) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(THREAD_COMMAND, { detail: command }));
+}
+
 /** Open ConversationActionsMenu for the focused row, or the selected thread. */
 export function requestOpenConversationActions(selectedId?: string | null): boolean {
   if (typeof document === "undefined") return false;

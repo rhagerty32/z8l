@@ -17,14 +17,16 @@ import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscale
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
-import { headerMenuPoint, registerHeaderConversationMenu } from "../conversationActions";
+import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import {
   FORWARD_FOCUSED,
   FRAME_FOCUS,
+  MESSAGE_ACTION,
   OPEN_MESSAGE_MENU,
   REPLY_FOCUSED,
   TOGGLE_MESSAGE,
+  type MessageAction,
   focusMessageBubble,
   focusMessageByDelta,
   messageMenuPoint,
@@ -187,6 +189,33 @@ export function Thread({
       registerHeaderConversationMenu(conversation.id, null);
     };
   }, [conversation.id]);
+  useEffect(() => {
+    if (!active) return;
+    const onCommand = (event: Event) => {
+      const name = (event as CustomEvent<ThreadCommand>).detail;
+      if (name === "rename") {
+        setRenamingTitle(true);
+        return;
+      }
+      if (name === "reset-title") {
+        actions().renameConversation(conversation.id, null);
+        return;
+      }
+      if (name === "toggle-files") {
+        setThreadView((view) => (view === "files" ? "messages" : "files"));
+        return;
+      }
+      if (name === "grok") {
+        document.querySelector<HTMLButtonElement>(".thread-pane:not(.is-inactive) [data-grok-opener]")?.click();
+        return;
+      }
+      if (name === "slack") {
+        document.querySelector<HTMLButtonElement>(".thread-pane:not(.is-inactive) [data-slack-opener]")?.click();
+      }
+    };
+    window.addEventListener(THREAD_COMMAND, onCommand as EventListener);
+    return () => window.removeEventListener(THREAD_COMMAND, onCommand as EventListener);
+  }, [active, conversation.id]);
   const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
 
   const names = useMemo(
@@ -1515,19 +1544,45 @@ function Bubble({
       if (active instanceof Element && el.contains(active) && active !== frame) return;
       setKeyTarget(false);
     };
+    const onAction = (event: Event) => {
+      const action = (event as CustomEvent<MessageAction>).detail;
+      const target = bubbleRef.current;
+      if (action === "copy") {
+        void navigator.clipboard.writeText(copyMessageText(who.name, message));
+        if (target) restoreContextMenuFocus(target);
+        return;
+      }
+      if (action === "quote") {
+        void navigator.clipboard.writeText(quotedLines(plainBody(message)));
+        if (target) restoreContextMenuFocus(target);
+        return;
+      }
+      if (action === "raw-headers") onViewRaw(message, "headers", target);
+      if (action === "raw-plain") onViewRaw(message, "plain", target);
+      if (action === "raw-mime") onViewRaw(message, "mime", target);
+      if (action === "raw-html") {
+        if (htmlAvailable) onViewRaw(message, "html", target);
+        return;
+      }
+      if (action === "delete") actions().deleteMessage(message);
+      if (action === "unsend" && queued) actions().unsend(message.id);
+      if (action === "cancel-send" && scheduled) actions().cancelScheduled(message.id);
+    };
     el.addEventListener(OPEN_MESSAGE_MENU, onOpen);
     el.addEventListener(REPLY_FOCUSED, onReplyEvent);
     el.addEventListener(FORWARD_FOCUSED, onForwardEvent);
     el.addEventListener(TOGGLE_MESSAGE, onToggle);
     el.addEventListener(FRAME_FOCUS, onFrameFocus);
+    el.addEventListener(MESSAGE_ACTION, onAction);
     return () => {
       el.removeEventListener(OPEN_MESSAGE_MENU, onOpen);
       el.removeEventListener(REPLY_FOCUSED, onReplyEvent);
       el.removeEventListener(FORWARD_FOCUSED, onForwardEvent);
       el.removeEventListener(TOGGLE_MESSAGE, onToggle);
       el.removeEventListener(FRAME_FOCUS, onFrameFocus);
+      el.removeEventListener(MESSAGE_ACTION, onAction);
     };
-  }, [message, onForward, onReply]);
+  }, [message, onForward, onReply, onViewRaw, who.name, htmlAvailable, queued, scheduled]);
 
   useLayoutEffect(() => {
     const root = bubbleRef.current;

@@ -1112,6 +1112,16 @@ export function Composer({
   onMinimizeRef.current = onMinimize;
   const trySendRef = useRef(trySend);
   trySendRef.current = trySend;
+  const formatRef = useRef(runFormat);
+  formatRef.current = runFormat;
+  const reviewKeyRef = useRef(reviewKey);
+  reviewKeyRef.current = reviewKey;
+  const accountIdRef = useRef(accountId);
+  accountIdRef.current = accountId;
+  const onSendReviewedRef = useRef(onSendReviewed);
+  onSendReviewedRef.current = onSendReviewed;
+  const onDraftReplyRef = useRef(onDraftReply);
+  onDraftReplyRef.current = onDraftReply;
   const discardOpenRef = useRef(discardOpen);
   discardOpenRef.current = discardOpen;
   const parkedRef = useRef(parked);
@@ -1185,6 +1195,31 @@ export function Composer({
       if (name === "attach") {
         setParked(false);
         window.setTimeout(() => attachInputRef.current?.click(), 0);
+        return;
+      }
+      if (name === "bold" || name === "italic" || name === "underline") {
+        setParked(false);
+        formatRef.current(name);
+        return;
+      }
+      if (name === "toggle-review") {
+        const key = reviewKeyRef.current;
+        const account = accountIdRef.current;
+        if (key && account) toggleComposerReview(key, account);
+        return;
+      }
+      if (name === "send-reviewed") {
+        const key = reviewKeyRef.current;
+        const account = accountIdRef.current;
+        const send = onSendReviewedRef.current;
+        if (!key || !account || !send) return;
+        if (!composerReview(key, account).enabled) setComposerReview(key, account, { enabled: true });
+        send();
+        return;
+      }
+      if (name === "draft-reply") {
+        setParked(false);
+        onDraftReplyRef.current?.();
       }
     };
     window.addEventListener(COMPOSER_COMMAND_EVENT, onCommand);

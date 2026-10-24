@@ -15,7 +15,13 @@ export type ComposerCommand =
   | "text-color"
   | "reply-mode"
   | "send-later"
-  | "hubspot";
+  | "hubspot"
+  | "bold"
+  | "italic"
+  | "underline"
+  | "toggle-review"
+  | "send-reviewed"
+  | "draft-reply";
 
 export function requestComposerCommand(command: ComposerCommand) {
   window.dispatchEvent(new CustomEvent(COMPOSER_COMMAND_EVENT, { detail: command }));

@@ -211,8 +211,6 @@ const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const TAB_BINDING: ShortcutBinding = { key: "tab" };
-const BOLD_BINDING: ShortcutBinding = { key: "b", meta: true };
-const ITALIC_BINDING: ShortcutBinding = { key: "i", meta: true };
 
 function slashKicker(query: string | null): string {
   const token = (query ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
@@ -1376,8 +1374,8 @@ export function Composer({
                           className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
                           type="button"
                           data-composer-tool=""
-                          title={`Bold (${formatShortcutLabel(BOLD_BINDING)})`}
-                          aria-label={`Bold (${formatShortcutLabel(BOLD_BINDING)})`}
+                          title={`Bold (${formatShortcutLabel(bindings.formatBold)})`}
+                          aria-label={`Bold (${formatShortcutLabel(bindings.formatBold)})`}
                           aria-pressed={formatState.bold}
                           onMouseDown={(e) => {
                             e.preventDefault();
@@ -1387,7 +1385,7 @@ export function Composer({
                         >
                           <Bold size={15} strokeWidth={1.75} aria-hidden />
                           <span className="composer-tool-hint">
-                            <ShortcutKeys binding={BOLD_BINDING} />
+                            <ShortcutKeys binding={bindings.formatBold} />
                           </span>
                         </button>
                       ) : null}
@@ -1396,8 +1394,8 @@ export function Composer({
                           className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
                           type="button"
                           data-composer-tool=""
-                          title={`Italic (${formatShortcutLabel(ITALIC_BINDING)})`}
-                          aria-label={`Italic (${formatShortcutLabel(ITALIC_BINDING)})`}
+                          title={`Italic (${formatShortcutLabel(bindings.formatItalic)})`}
+                          aria-label={`Italic (${formatShortcutLabel(bindings.formatItalic)})`}
                           aria-pressed={formatState.italic}
                           onMouseDown={(e) => {
                             e.preventDefault();
@@ -1407,7 +1405,7 @@ export function Composer({
                         >
                           <Italic size={15} strokeWidth={1.75} aria-hidden />
                           <span className="composer-tool-hint">
-                            <ShortcutKeys binding={ITALIC_BINDING} />
+                            <ShortcutKeys binding={bindings.formatItalic} />
                           </span>
                         </button>
                       ) : null}
@@ -1878,14 +1876,20 @@ export function Composer({
                   return;
                 }
               }
-              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
-                const kind = inlineFormatFromKey(e.key.toLowerCase());
-              if (kind) {
+              if (
+                eventMatchesShortcut(e, "formatBold") ||
+                eventMatchesShortcut(e, "formatItalic") ||
+                eventMatchesShortcut(e, "formatUnderline")
+              ) {
                 if (e.repeat) return;
                 e.preventDefault();
+                const kind = eventMatchesShortcut(e, "formatBold")
+                  ? "bold"
+                  : eventMatchesShortcut(e, "formatItalic")
+                    ? "italic"
+                    : "underline";
                 applyInlineKind(kind);
                 return;
-              }
               }
               if (eventMatchesShortcut(e, "scheduleSend")) {
                 e.preventDefault();

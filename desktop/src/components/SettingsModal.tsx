@@ -7,6 +7,8 @@ import {
   consumeSettingsNav,
   peekSettingsNav,
   resolveSettingsReturn,
+  settingsEscapeAction,
+  settingsQueryMatches,
   subscribeSettingsNav,
   type SettingsNavRequest,
 } from "../settingsKeyboard";
@@ -20,9 +22,10 @@ import {
 import { actions, type AppState, type SettingsSection } from "../store";
 import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
+import { Icon } from "../icons";
 import { ShortcutKeys } from "./ShortcutHint";
 import { Settings } from "./Settings";
-import { SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
+import { SETTINGS_SECTIONS, SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
 
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
@@ -130,9 +133,13 @@ export function SettingsModal({ state }: { state: AppState }) {
   const restoreRef = useRef<HTMLElement | null>(null);
   const previewSeed = useRef(settingsPreview()).current;
   const labelSeed = useRef(labelPreview()).current;
+  const [query, setQuery] = useState(previewSeed.query);
+  const queryRef = useRef(query);
+  queryRef.current = query;
   const [selectedKey, setSelectedKey] = useState<string | null>("close");
   const preview = state.settingsSection === "theme";
   const sectionTitle = settingsSectionLabel(state.settingsSection);
+  const filterRef = useRef<HTMLInputElement>(null);
 
   const close = () => {
     const restore = settingsReturnTarget(restoreRef.current);
@@ -146,6 +153,17 @@ export function SettingsModal({ state }: { state: AppState }) {
     if (!row) return;
     focusSettingsTarget(row);
     setSelectedKey(row.dataset.settingsKey ?? null);
+  };
+
+  const focusFilter = () => {
+    const input = filterRef.current;
+    if (!input) {
+      focusNav(activeNavRow(dialogRef.current));
+      return;
+    }
+    focusSettingsTarget(input);
+    const active = activeNavRow(dialogRef.current);
+    setSelectedKey(active?.dataset.settingsKey ?? null);
   };
 
   const enterSection = (section: SettingsSection | null) => {
@@ -163,7 +181,8 @@ export function SettingsModal({ state }: { state: AppState }) {
 
   const openNav = (row: HTMLElement | null | undefined) => {
     const section = row?.dataset.settingsKey as SettingsSection | undefined;
-    enterSection(section ?? null);
+    if (!section) return;
+    enterSection(section);
   };
 
   const runNavRequest = (kind: SettingsNavRequest) => {
@@ -188,12 +207,17 @@ export function SettingsModal({ state }: { state: AppState }) {
     const seeded = focusKey
       ? root?.querySelector<HTMLElement>(`[data-settings-key="${CSS.escape(focusKey)}"]`)
       : null;
+    const filter = root?.querySelector<HTMLElement>("[data-settings-key='filter']");
     const closeChip = root?.querySelector<HTMLElement>("[data-settings-key='close']");
     const activeNav = activeNavRow(root);
     const target =
-      seeded ?? (previewSeed.mode === "off" ? activeNav : null) ?? closeChip ?? root;
+      seeded ?? (previewSeed.mode === "off" ? filter : null) ?? activeNav ?? closeChip ?? root;
     focusSettingsTarget(target ?? null);
-    setSelectedKey(target?.dataset.settingsKey ?? null);
+    setSelectedKey(
+      target?.dataset.settingsKey === "filter"
+        ? (activeNav?.dataset.settingsKey ?? null)
+        : (target?.dataset.settingsKey ?? null),
+    );
     const id = window.requestAnimationFrame(() => {
       if (target && document.activeElement !== target) focusSettingsTarget(target);
     });
@@ -202,6 +226,21 @@ export function SettingsModal({ state }: { state: AppState }) {
 
   const runNavRef = useRef(runNavRequest);
   runNavRef.current = runNavRequest;
+  const focusFilterRef = useRef(focusFilter);
+  focusFilterRef.current = focusFilter;
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useEffect(() => {
+    const visible = SETTINGS_SECTIONS.filter((section) =>
+      settingsQueryMatches(query, section.label, section.keywords),
+    );
+    if (!visible.length) return;
+    if (!visible.some((section) => section.id === state.settingsSection)) {
+      actions().selectSettingsSection(visible[0].id);
+      setSelectedKey(visible[0].id);
+    }
+  }, [query, state.settingsSection]);
 
   useLayoutEffect(() => {
     let frame = 0;
@@ -228,7 +267,7 @@ export function SettingsModal({ state }: { state: AppState }) {
       if (eventMatchesShortcut(event, "openSettings")) {
         event.preventDefault();
         event.stopPropagation();
-        close();
+        closeRef.current();
         return;
       }
 
@@ -273,9 +312,22 @@ export function SettingsModal({ state }: { state: AppState }) {
 
       if (event.key === "Escape") {
         if (shouldIgnoreEscape(event.target, dialogRef.current)) return;
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        const pane = dialogRef.current?.querySelector(".settings-pane");
+        const inPane = Boolean(target && pane?.contains(target) && !target.closest("[data-settings-nav]"));
+        const action = settingsEscapeAction({ query: queryRef.current, inPane, nested: false });
         event.preventDefault();
         event.stopPropagation();
-        close();
+        if (action === "back-to-filter") {
+          focusFilterRef.current();
+          return;
+        }
+        if (action === "clear-query") {
+          setQuery("");
+          focusFilterRef.current();
+          return;
+        }
+        closeRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -313,6 +365,28 @@ export function SettingsModal({ state }: { state: AppState }) {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.dataset.settingsKey === "filter") {
+      const navs = settingsNavRows(dialogRef.current);
+      const down = event.key === "ArrowDown" || event.key === "Home" || event.key === "End";
+      const up = event.key === "ArrowUp";
+      if ((down || up) && navs.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        const current = navs.findIndex((el) => el.classList.contains("is-active"));
+        const moveKey = event.key === "ArrowUp" ? "ArrowUp" : event.key === "ArrowDown" ? "ArrowDown" : event.key;
+        const next = navs[stepPersonItem(navs.length, current, moveKey)] ?? null;
+        const section = next?.dataset.settingsKey as SettingsSection | undefined;
+        if (section) actions().selectSettingsSection(section);
+        setSelectedKey(section ?? null);
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "ArrowRight") && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        openNav(activeNavRow(dialogRef.current));
+      }
+      return;
+    }
     if (!target || isFieldTarget(target)) return;
 
     const group = target.closest<HTMLElement>("[role='radiogroup']");
@@ -450,13 +524,34 @@ export function SettingsModal({ state }: { state: AppState }) {
         </header>
         <div className="settings-modal-body">
           <div className="settings-modal-nav-well">
-            <SettingsSidebar state={state} selectedKey={selectedKey} onSelectKey={setSelectedKey} />
+            <label className="settings-modal-filter">
+              <Icon name="search" size={15} />
+              <input
+                ref={filterRef}
+                type="search"
+                value={query}
+                data-settings-key="filter"
+                placeholder="Filter settings"
+                aria-label="Filter settings"
+                aria-controls="settings-section-nav"
+                spellCheck={false}
+                onChange={(event) => setQuery(event.target.value)}
+                onFocus={() => setSelectedKey(activeNavRow(dialogRef.current)?.dataset.settingsKey ?? null)}
+              />
+            </label>
+            <SettingsSidebar
+              state={state}
+              query={query}
+              selectedKey={selectedKey}
+              onSelectKey={setSelectedKey}
+            />
           </div>
           <div className="settings-modal-pane-well">
             <Settings state={state} />
           </div>
         </div>
         <p className="settings-modal-hints">
+          <span>type to filter</span>
           <span>
             <ShortcutKeys binding={UP_BINDING} />
             <ShortcutKeys binding={DOWN_BINDING} />
@@ -475,7 +570,7 @@ export function SettingsModal({ state }: { state: AppState }) {
           </span>
           <span>
             <ShortcutKeys binding={ESCAPE_BINDING} />
-            close
+            back
           </span>
         </p>
       </div>

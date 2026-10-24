@@ -29,6 +29,9 @@ export type ShortcutId =
   | "openTextColor"
   | "openReplyMode"
   | "openHubSpot"
+  | "formatBold"
+  | "formatItalic"
+  | "formatUnderline"
   | "newMessage"
   | "cancel"
   | "focusReply"
@@ -226,6 +229,27 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "HubSpot",
     description: "Open HubSpot tracking and records. J and K move, type to filter, ↵ attaches, and ⎋ returns to the button.",
     default: { key: "u", meta: true, alt: true },
+  },
+  {
+    id: "formatBold",
+    section: "composer",
+    label: "Bold",
+    description: "Bold the selection in the composer.",
+    default: { key: "b", meta: true },
+  },
+  {
+    id: "formatItalic",
+    section: "composer",
+    label: "Italic",
+    description: "Italicize the selection in the composer.",
+    default: { key: "i", meta: true },
+  },
+  {
+    id: "formatUnderline",
+    section: "composer",
+    label: "Underline",
+    description: "Underline the selection in the composer.",
+    default: { key: "u", meta: true },
   },
   {
     id: "newMessage",
@@ -758,7 +782,7 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "openSettings",
     section: "view",
     label: "Settings",
-    description: "Open settings. ⎋ closes it and returns focus to where you were.",
+    description: "Open settings. Type to filter sections. ⎋ backs out one level, then closes and returns focus to where you were.",
     default: { key: ",", meta: true },
   },
   {

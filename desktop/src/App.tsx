@@ -835,6 +835,7 @@ export function App() {
       {keysOpen ? (
         <KeyboardHelp
           initialId={keysPreviewFocusId(keysSeed)}
+          initialQuery={keysSeed.query}
           seedFocus={keysSeed.mode === "focus"}
           onClose={(options) => {
             if (options?.restore === false) {

@@ -90,16 +90,18 @@ export type KeysPreview = {
   mode: KeysPreviewMode;
   /** Shortcut id to highlight. `focus` defaults to archive. */
   item: string;
+  /** Seeded filter. Empty keeps the full list. */
+  query: string;
 };
 
-const KEYS_PREVIEW_OFF: KeysPreview = { mode: "off", item: "" };
+const KEYS_PREVIEW_OFF: KeysPreview = { mode: "off", item: "", query: "" };
 const KEYS_PREVIEW_MODES: KeysPreviewMode[] = ["home", "focus", "return"];
 
 /**
  * Keyboard shortcut cheat sheet fixtures in UI preview.
  * `?keys=home|focus|return` opens the overlay (or rings the search button for `return`).
  * `item` overrides the focused shortcut id (`archive` by default for `focus`).
- * `return` leaves Search focused with the presence ring, as after Escape.
+ * `q` seeds the filter. `return` leaves Search focused with the presence ring, as after Escape.
  */
 /** `?go=open` shows the G then a key list on load. */
 export function goPreview(): boolean {
@@ -114,8 +116,9 @@ export function keysPreview(): KeysPreview {
   const raw = (params.get("keys") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return KEYS_PREVIEW_OFF;
   const item = (params.get("item") ?? "").trim();
+  const query = params.get("q") ?? "";
   const mode = KEYS_PREVIEW_MODES.includes(raw as KeysPreviewMode) ? (raw as KeysPreviewMode) : "home";
-  return { mode, item };
+  return { mode, item, query };
 }
 
 /** Shortcut id a `?keys=focus` seed should highlight. Empty keeps the first row. */
@@ -570,11 +573,13 @@ export type SettingsPreview = {
   mode: SettingsPreviewMode;
   /** Open pane. Defaults to accounts, the sidebar opener. */
   section: SettingsPreviewSection;
-  /** `data-settings-key` to focus. `home` defaults to close; `focus` defaults to the section. */
+  /** `data-settings-key` to focus. `home` defaults to the filter; `focus` defaults to the section. */
   item: string;
+  /** Seeded section filter. */
+  query: string;
 };
 
-const SETTINGS_PREVIEW_OFF: SettingsPreview = { mode: "off", section: "accounts", item: "" };
+const SETTINGS_PREVIEW_OFF: SettingsPreview = { mode: "off", section: "accounts", item: "", query: "" };
 const SETTINGS_PREVIEW_MODES: SettingsPreviewMode[] = ["home", "focus", "return"];
 const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
   "general",
@@ -592,6 +597,7 @@ const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
  * Settings modal fixtures in UI preview.
  * `?settings=home|focus|return` opens the modal (or rings the sidebar account button for `return`).
  * `section` picks the pane (`accounts` by default). `item` overrides the focused chip or nav row.
+ * `q` seeds the section filter. `home` focuses that filter.
  * `return` leaves the account button focused with the presence ring, as after Escape.
  */
 export function settingsPreview(): SettingsPreview {
@@ -604,15 +610,16 @@ export function settingsPreview(): SettingsPreview {
     ? (sectionRaw as SettingsPreviewSection)
     : "accounts";
   const item = (params.get("item") ?? "").trim().toLowerCase();
+  const query = params.get("q") ?? "";
   const mode = SETTINGS_PREVIEW_MODES.includes(raw as SettingsPreviewMode) ? (raw as SettingsPreviewMode) : "home";
-  return { mode, section, item };
+  return { mode, section, item, query };
 }
 
-/** Chip or nav key to focus inside a seeded settings modal. Null keeps Close. */
+/** Chip or nav key to focus inside a seeded settings modal. Null keeps the filter. */
 export function settingsPreviewFocusKey(preview: SettingsPreview): string | null {
   if (preview.mode === "off" || preview.mode === "return") return null;
   if (preview.mode === "focus") return preview.item || preview.section;
-  return preview.item || "close";
+  return preview.item || "filter";
 }
 
 const GROK_PREVIEW_ON: GrokPreview = { mode: "on", item: "" };

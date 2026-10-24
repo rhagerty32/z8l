@@ -23,6 +23,8 @@ import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
 const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
+const J_BINDING: ShortcutBinding = { key: "j" };
+const K_BINDING: ShortcutBinding = { key: "k" };
 const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const SETTINGS_BINDING: ShortcutBinding = { key: ",", meta: true };
@@ -71,15 +73,22 @@ function onKeyboardHelpCapture(event: KeyboardEvent) {
     return;
   }
 
-  if (
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End")
-  ) {
+  const inFilter = event.target instanceof HTMLElement && Boolean(event.target.closest(".keyboard-help-search"));
+  const letter = event.key.toLowerCase();
+  const letterMove = !inFilter && !event.shiftKey && (letter === "j" || letter === "k") && event.key.length === 1;
+  const listMove =
+    event.key === "ArrowDown" ||
+    event.key === "ArrowUp" ||
+    event.key === "Home" ||
+    event.key === "End" ||
+    event.key === "PageDown" ||
+    event.key === "PageUp" ||
+    letterMove;
+  if (!event.metaKey && !event.ctrlKey && !event.altKey && listMove) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    controller.move(event.key);
+    const key = letter === "j" ? "ArrowDown" : letter === "k" ? "ArrowUp" : event.key;
+    controller.move(key);
     return;
   }
 
@@ -218,15 +227,17 @@ function helpSections(query: string, ctx: GoContext): {
 export function KeyboardHelp({
   onClose,
   initialId = "",
+  initialQuery = "",
   seedFocus = false,
 }: {
   onClose: (options?: { restore?: boolean }) => void;
   initialId?: string;
+  initialQuery?: string;
   seedFocus?: boolean;
 }) {
   const prefs = useAppPrefs();
   const bindings = useShortcutBindings();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const goCtx: GoContext = {
     inboxSortMode: prefs.inboxSortMode,
     waitingEnabled: prefs.waitingEnabled,
@@ -287,7 +298,13 @@ export function KeyboardHelp({
     },
     move: (key: string) => {
       if (!entries.flat.length) return;
-      const next = stepPersonItem(entries.flat.length, activeIndex, key);
+      const page = 8;
+      const next =
+        key === "PageDown"
+          ? Math.min(entries.flat.length - 1, activeIndex + page)
+          : key === "PageUp"
+            ? Math.max(0, activeIndex - page)
+            : stepPersonItem(entries.flat.length, activeIndex, key);
       setActive(next);
       const row = document.getElementById(`keyboard-help-${entries.flat[next].id}`);
       const onRow =
@@ -448,6 +465,8 @@ export function KeyboardHelp({
             <span>
               <ShortcutKeys binding={UP_BINDING} />
               <ShortcutKeys binding={DOWN_BINDING} />
+              <ShortcutKeys binding={J_BINDING} />
+              <ShortcutKeys binding={K_BINDING} />
               move
             </span>
             <span>

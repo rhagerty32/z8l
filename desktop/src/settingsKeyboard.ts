@@ -61,3 +61,25 @@ export function subscribeSettingsNav(listener: () => void) {
     navListeners.delete(listener);
   };
 }
+
+export type SettingsEscapeAction = "ignore" | "clear-query" | "back-to-filter" | "close";
+
+/** ⎋ backs out one level: a nested editor, the open section, a filter query, then the modal. */
+export function settingsEscapeAction(input: {
+  query: string;
+  inPane: boolean;
+  nested: boolean;
+}): SettingsEscapeAction {
+  if (input.nested) return "ignore";
+  if (input.inPane) return "back-to-filter";
+  if (input.query.trim()) return "clear-query";
+  return "close";
+}
+
+/** Every word must appear in the section name or its keywords. */
+export function settingsQueryMatches(query: string, label: string, keywords = ""): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const hay = `${label} ${keywords}`.toLowerCase();
+  return q.split(/\s+/).every((part) => hay.includes(part));
+}

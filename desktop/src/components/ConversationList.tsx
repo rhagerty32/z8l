@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { getAppPrefs, useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
@@ -347,11 +348,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       className={drag.zone?.type === "eject" ? "list-pane is-eject-target" : "list-pane"}
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
-      <header className={multi.ids.length > 0 ? "list-header is-selecting" : "list-header"}>
-        {multi.ids.length > 0 ? (
-          <SelectionBar state={state} ids={multi.ids} />
-        ) : (
-          <>
+      <header className="list-header">
         <div className="list-title-block">
           <div className="list-title">{searchQuery ? "Search" : title}</div>
           {searchQuery ? <div className="list-search-query">{searchQuery}</div> : null}
@@ -389,9 +386,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
             <Icon name="compose" />
           </button>
         </div>
-          </>
-        )}
       </header>
+      {multi.ids.length > 0 ? <SelectionBar state={state} ids={multi.ids} /> : null}
       <div className="list-scroll">
         {listed.length === 0 ? (
           vacant.tone === "loading" ? (
@@ -472,74 +468,97 @@ function openPickerFrom(kind: ThreadPickerKind, id: string, anchor: HTMLElement 
 
 function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
   useShortcutBindings();
+  const barRef = useRef<HTMLDivElement>(null);
   const mailbox = state.conversations.find((conversation) => conversation.id === ids[0])?.mailbox;
   const archiveLabel = mailbox === "archive" ? "Restore" : mailbox === "spam" ? "Not spam" : "Archive";
-  return (
-    <div className="list-select-bar" role="toolbar" aria-label="Selection">
-      <div className="list-select-top">
-        <div className="list-select-count">{ids.length === 1 ? "1 selected" : `${ids.length} selected`}</div>
-        <button
-          className="list-select-clear"
-          type="button"
-          aria-label="Clear selection"
-          onClick={() => clearRowSelection(state.selectedID)}
-        >
-          <ShortcutKeys binding={getBinding("clearRowSelection")} />
-        </button>
-      </div>
+  const anchor = ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!;
+  const canLeave = mailbox !== "trash" && mailbox !== "spam";
+
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const place = () => {
+      const list = document.querySelector(".list-pane");
+      if (!list) return;
+      const listRect = list.getBoundingClientRect();
+      const composer = document.querySelector(".composer-wrap, .compose-new");
+      const height = bar.offsetHeight || 36;
+      const gap = 10;
+      const composerTop = composer ? composer.getBoundingClientRect().top : window.innerHeight - 16;
+      const minTop = listRect.top + 8;
+      const maxTop = Math.min(listRect.bottom, window.innerHeight) - height - 12;
+      let top = composerTop - gap - height;
+      if (top > maxTop) top = maxTop;
+      if (top < minTop) top = minTop;
+      const left = listRect.left + 10;
+      bar.style.left = `${Math.round(left)}px`;
+      bar.style.top = `${Math.round(top)}px`;
+      bar.style.maxWidth = `${Math.max(240, Math.round(window.innerWidth - left - 16))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(document.documentElement);
+    const list = document.querySelector(".list-pane");
+    const thread = document.querySelector(".thread-pane");
+    if (list) observer.observe(list);
+    if (thread) observer.observe(thread);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [ids.length, mailbox]);
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <div ref={barRef} className="list-select-bar" role="toolbar" aria-label="Selection">
+      <span className="list-select-count">{ids.length === 1 ? "1 selected" : `${ids.length} selected`}</span>
       <div className="list-select-actions">
         {mailbox !== "trash" ? (
-          <button className="list-select-action" type="button" onClick={() => bulkArchive(ids)}>
-            <ShortcutKeys binding={getBinding("archive")} />
-            {archiveLabel}
-          </button>
+          <SelectAction label={archiveLabel} binding="archive" onClick={() => bulkArchive(ids)} />
         ) : null}
-        <button className="list-select-action" type="button" onClick={() => bulkMarkUnread(ids)}>
-          <ShortcutKeys binding={getBinding("markUnread")} />
-          Unread
-        </button>
-        <button className="list-select-action" type="button" onClick={() => bulkMarkRead(ids)}>
-          <ShortcutKeys binding={getBinding("markRead")} />
-          Read
-        </button>
-        <button
-          className="list-select-action"
-          type="button"
-          onClick={(event) => openPickerFrom("label", ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!, event.currentTarget)}
-        >
-          <ShortcutKeys binding={getBinding("openLabel")} />
-          Label
-        </button>
-        {mailbox !== "trash" && mailbox !== "spam" ? (
-          <button
-            className="list-select-action"
-            type="button"
-            onClick={(event) => openPickerFrom("snooze", ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!, event.currentTarget)}
-          >
-            <ShortcutKeys binding={getBinding("remindLater")} />
-            Remind
-          </button>
+        <SelectAction label="Unread" binding="markUnread" onClick={() => bulkMarkUnread(ids)} />
+        <SelectAction label="Read" binding="markRead" onClick={() => bulkMarkRead(ids)} />
+        <SelectAction label="Label" binding="openLabel" onClick={(event) => openPickerFrom("label", anchor, event.currentTarget)} />
+        {canLeave ? (
+          <SelectAction
+            label="Remind"
+            binding="remindLater"
+            onClick={(event) => openPickerFrom("snooze", anchor, event.currentTarget)}
+          />
         ) : null}
-        <button
-          className="list-select-action"
-          type="button"
-          onClick={(event) => openPickerFrom("move", ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!, event.currentTarget)}
-        >
-          <ShortcutKeys binding={getBinding("moveToFolder")} />
-          Move
-        </button>
-        {mailbox !== "trash" && mailbox !== "spam" ? (
-          <button className="list-select-action" type="button" onClick={() => bulkSpam(ids)}>
-            <ShortcutKeys binding={getBinding("spam")} />
-            Spam
-          </button>
-        ) : null}
-        <button className="list-select-action" type="button" onClick={() => bulkTrash(ids)}>
-          <ShortcutKeys binding={getBinding("trash")} />
-          Delete
-        </button>
+        <SelectAction label="Move" binding="moveToFolder" onClick={(event) => openPickerFrom("move", anchor, event.currentTarget)} />
+        {canLeave ? <SelectAction label="Spam" binding="spam" onClick={() => bulkSpam(ids)} /> : null}
+        <SelectAction label="Delete" binding="trash" onClick={() => bulkTrash(ids)} />
       </div>
-    </div>
+      <button
+        className="list-select-clear"
+        type="button"
+        aria-label="Clear selection"
+        onClick={() => clearRowSelection(state.selectedID)}
+      >
+        <ShortcutKeys binding={getBinding("clearRowSelection")} />
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
+function SelectAction({
+  label,
+  binding,
+  onClick,
+}: {
+  label: string;
+  binding: Parameters<typeof getBinding>[0];
+  onClick: (event: { currentTarget: HTMLButtonElement }) => void;
+}) {
+  return (
+    <button className="list-select-action" type="button" aria-label={label} onClick={onClick}>
+      <ShortcutKeys binding={getBinding(binding)} />
+      <span className="list-select-name">{label}</span>
+    </button>
   );
 }
 

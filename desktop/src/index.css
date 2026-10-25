@@ -4660,48 +4660,53 @@ button.theme-color-swatch:focus-visible {
   overflow: hidden;
 }
 
-.list-header.is-selecting {
-  align-items: stretch;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
-  padding-bottom: 8px;
-}
-
+/* One line, one frame. Sits above the composer so the list header stays the mailbox. */
 .list-select-bar {
+  position: fixed;
+  z-index: 46;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.list-select-top {
-  display: flex;
+  flex-direction: row;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  gap: 2px;
+  width: max-content;
+  height: 36px;
+  margin: 0;
+  padding: 0 4px 0 12px;
+  border-radius: 9px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 5%, transparent) inset,
+    0 8px 22px rgb(0 0 0 / 0.18);
+  color: var(--text);
+  -webkit-app-region: no-drag;
 }
 
 .list-select-count {
-  font-size: 13px;
-  font-weight: 620;
+  flex: none;
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   color: var(--text);
 }
 
 .list-select-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 1px 0;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .list-select-action,
 .list-select-clear {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
   border: 0;
   background: transparent;
@@ -4711,6 +4716,7 @@ button.theme-color-swatch:focus-visible {
   font-size: 12px;
   font-weight: 520;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .list-select-action:hover,

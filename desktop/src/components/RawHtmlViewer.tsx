@@ -4,13 +4,8 @@ import { emailHtmlForRawDocument } from "../emailHtml";
 import { frameDocumentHasFocus, publishFrameFocus } from "../messageFocus";
 import { focusSelectedListRow } from "../surfaceFocus";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
 import { restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutKeys } from "./ShortcutHint";
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function htmlPreviewActionChips(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -252,27 +247,12 @@ export function HtmlPreviewModal({
             onPointerEnter={() => setSelectedKey("close")}
           >
             Close
-            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
         <div className="attach-preview-body html-preview-body">
           <RawHtmlViewer html={html} />
         </div>
         <footer className="attach-preview-footer">
-          <p className="attach-preview-hints">
-            <span>
-              <ShortcutKeys binding={TAB_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              close
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
-            </span>
-          </p>
         </footer>
       </div>
     </div>,

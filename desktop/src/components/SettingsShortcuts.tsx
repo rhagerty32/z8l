@@ -327,7 +327,7 @@ export function SettingsShortcuts() {
             title="No shortcuts match"
             hint={
               query.trim() ? (
-                <SurfaceHint label="Clear" binding={{ key: "escape" }} onClick={() => setQuery("")} />
+                <SurfaceHint label="Clear" onClick={() => setQuery("")} />
               ) : null
             }
           />

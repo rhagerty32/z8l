@@ -37,13 +37,14 @@ test("isGmailQuotaStatus rejects permission 403s", () => {
   );
 });
 
-test("shouldRetryGmailRequest does not retry quota or permission 403s", () => {
+test("shouldRetryGmailRequest retries quota 403s with backoff but never permission 403s", () => {
   const quota = {
     message: "Quota exceeded for quota metric 'Total Query Cost'",
     reason: "quotaExceeded",
   };
-  assert.equal(shouldRetryGmailRequest(403, quota, 0), false);
+  assert.equal(shouldRetryGmailRequest(403, quota, 0), true);
   assert.equal(shouldRetryGmailRequest(403, quota, 4), false);
+  assert.equal(shouldRetryGmailRequest(403, { message: "User-rate limit exceeded", reason: "userRateLimitExceeded" }, 1), true);
 
   const denied = { message: "Insufficient Permission", reason: "insufficientPermissions" };
   assert.equal(shouldRetryGmailRequest(403, denied, 0), false);
@@ -63,16 +64,17 @@ test("isGmailQuotaWaitMessage matches pause copy and ignores other auth errors",
 test("shouldRetryGmailRequest keeps 429/503 retry behavior", () => {
   assert.equal(shouldRetryGmailRequest(429, { message: "rate" }, 0), true);
   assert.equal(shouldRetryGmailRequest(503, { message: "unavailable" }, 2), true);
-  assert.equal(shouldRetryGmailRequest(429, { message: "rate" }, 0, 15_000), false);
+  assert.equal(shouldRetryGmailRequest(429, { message: "rate" }, 0, 15_000), true);
+  assert.equal(shouldRetryGmailRequest(429, { message: "rate" }, 0, 90_000), false);
 });
 
 test("gmailRetryBackoffMs grows exponentially and honors Retry-After", () => {
   const withHeader = gmailRetryBackoffMs(1, 5000);
-  assert.ok(withHeader >= 5000 && withHeader <= 5500);
+  assert.ok(withHeader >= 5000 && withHeader <= 5600);
   const first = gmailRetryBackoffMs(1);
   const second = gmailRetryBackoffMs(2);
-  assert.ok(first >= 1000 && first < 1250);
-  assert.ok(second >= 2000 && second < 2500);
+  assert.ok(first >= 1000 && first < 2000);
+  assert.ok(second >= 2000 && second < 3000);
 });
 
 test("GmailAPIError.isQuotaExceeded matches classification helpers", () => {

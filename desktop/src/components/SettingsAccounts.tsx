@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CircleUser } from "lucide-react";
 import { stepPersonItem } from "../personPopoverNav";
+import { desktopAPI, type GmailPushStatus } from "../desktopApi";
 import { actions, type AppState } from "../store";
 import { EmptyState } from "./EmptyState";
+import { GmailPushSettings } from "./GmailPushSettings";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -17,6 +19,12 @@ function visibleActions(state: AppState): AccountAction[] {
   return ["connect"];
 }
 
+/** Quiet by design: only a working push earns a line here. Anything else is just the normal 60 s check. */
+function pushLine(status: GmailPushStatus | null): string | null {
+  if (status?.state === "active") return "Live updates: Gmail push is on. A slow check every 2 minutes backs it up.";
+  return status ? "Live updates: checking every minute." : null;
+}
+
 export function SettingsAccounts({ state }: { state: AppState }) {
   const dummy = state.dataMode === "dummy";
   const google = state.google;
@@ -26,6 +34,24 @@ export function SettingsAccounts({ state }: { state: AppState }) {
   const actionRefs = useRef(new Map<AccountAction, HTMLButtonElement>());
   const [focused, setFocused] = useState<AccountAction | null>(null);
   const actionIds = visibleActions(state);
+  const [push, setPush] = useState<GmailPushStatus | null>(null);
+  const live = Boolean(state.google) && state.dataMode !== "dummy" && !state.uiPreview;
+
+  useEffect(() => {
+    const read = desktopAPI()?.gmailPushStatus;
+    if (!live || !read) {
+      setPush(null);
+      return;
+    }
+    let canceled = false;
+    const load = () => void read().then((status) => !canceled && setPush(status), () => {});
+    load();
+    const timer = window.setInterval(load, 10_000);
+    return () => {
+      canceled = true;
+      window.clearInterval(timer);
+    };
+  }, [live]);
 
   const focusAction = (id: AccountAction | undefined) => {
     if (!id) return;
@@ -218,6 +244,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </div>
             ) : null}
 
+            {live && pushLine(push) ? <p className="account-settings-note">{pushLine(push)}</p> : null}
+
             {state.authError ? (
               <p className="status-callout is-danger" role="alert">
                 {state.authError}
@@ -235,6 +263,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </p>
             ) : null}
         </section>
+        {live || preview ? <GmailPushSettings preview={preview} /> : null}
       </div>
     </div>
   );

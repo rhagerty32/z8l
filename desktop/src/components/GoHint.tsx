@@ -14,14 +14,10 @@ import {
 import { arriveAtNav } from "../mailboxLanding";
 import { rememberSettingsReturn } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
-import { getBinding, shortcutKeyParts, type ShortcutBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
-import { Keycaps, ShortcutKeys } from "./ShortcutHint";
+import { getBinding, shortcutKeyParts } from "../shortcuts";
+import { actions, useAppPick } from "../store";
+import { Keycaps } from "./ShortcutHint";
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
 function goContext(): GoContext {
   const prefs = getAppPrefs();
@@ -32,16 +28,17 @@ function goContext(): GoContext {
   };
 }
 
+const GO_KEYS = ["nav"] as const;
+
 export function GoHint({
-  state,
   onClose,
   hold = false,
 }: {
-  state: AppState;
   onClose: () => void;
   /** Keep the hint up. Used when a preview URL opens it for a screenshot. */
   hold?: boolean;
 }) {
+  const state = useAppPick(GO_KEYS);
   const ctx = goContext();
   const targets = visibleGoTargets(ctx);
   const leader = getBinding("openGo");
@@ -161,7 +158,6 @@ export function GoHint({
     };
   }, [activeIndex, ctx.inboxSortMode, ctx.legacySentMailbox, ctx.waitingEnabled, targets.length]);
 
-  const footerLabel = "Arrow keys move, Return opens, Escape closes";
 
   return createPortal(
     <div className="go-hint" role="dialog" aria-modal="true" aria-label="Go to">
@@ -190,21 +186,6 @@ export function GoHint({
           );
         })}
       </div>
-      <p className="go-hint-foot" aria-label={footerLabel}>
-        <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={ENTER_BINDING} />
-          open
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          close
-        </span>
-      </p>
     </div>,
     document.body,
   );

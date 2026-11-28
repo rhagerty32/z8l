@@ -627,7 +627,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
                     quiet
                     align="start"
                     title="No block selected"
-                    detail="Choose a layout row, or press ↵ on one."
+                    detail="Choose a layout row."
                   />
                 )}
               </section>

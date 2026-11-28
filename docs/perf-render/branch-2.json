@@ -1,0 +1,67 @@
+{
+ "sizes": {
+  "1000": {
+   "loadMs": 306,
+   "rows": 23,
+   "heapMB": 10.1,
+   "nodes": 1356,
+   "jk": {
+    "median": 23.8,
+    "max": 35.8
+   },
+   "scroll": {
+    "fps": 60.5,
+    "worstFrameMs": 26.9,
+    "longTasks": 0,
+    "scrollHeight": 43295
+   },
+   "snap": {
+    "medianMs": 190.6,
+    "maxMs": 206.9,
+    "payloadKB": 2899
+   },
+   "sel": {
+    "medianMs": 20.4,
+    "n": 9
+   },
+   "paletteOpenMs": 37,
+   "archiveMs": 44,
+   "typing": {
+    "median": 16.3,
+    "p90": 17.2
+   }
+  },
+  "5000": {
+   "loadMs": 646,
+   "rows": 23,
+   "heapMB": 22.7,
+   "nodes": 1356,
+   "jk": {
+    "median": 35.7,
+    "max": 42.1
+   },
+   "scroll": {
+    "fps": 60,
+    "worstFrameMs": 35.9,
+    "longTasks": 0,
+    "scrollHeight": 215597
+   },
+   "snap": {
+    "medianMs": 884,
+    "maxMs": 960.9,
+    "payloadKB": 14505
+   },
+   "sel": {
+    "medianMs": 33.4,
+    "n": 9
+   },
+   "paletteOpenMs": 33,
+   "archiveMs": 47,
+   "typing": {
+    "median": 16.6,
+    "p90": 17.1
+   }
+  }
+ },
+ "errors": []
+}

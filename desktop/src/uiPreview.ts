@@ -2,7 +2,7 @@
 export type ReviewPreviewMode = "off" | "compose" | "bar" | "banner" | "scheduled" | "settings" | "confirm" | "detail";
 
 export function reviewPreview(): ReviewPreviewMode {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  if (!UI_PREVIEW || typeof window === "undefined") return "off";
   const raw = (new URLSearchParams(window.location.search).get("review") ?? "").trim().toLowerCase();
   if (raw === "compose" || raw === "bar" || raw === "banner" || raw === "scheduled" || raw === "settings" || raw === "confirm" || raw === "detail") {
     return raw;
@@ -10,9 +10,15 @@ export function reviewPreview(): ReviewPreviewMode {
   return "off";
 }
 
+/**
+ * Build-time switch. `vite.config.ts` bakes `Z8L_UI_PREVIEW` into the bundle as a literal, so
+ * a normal build folds this to `false` and drops every fixture below. Build with
+ * `Z8L_UI_PREVIEW=1` (or run `npm run preview:ui`) to keep them.
+ */
+const UI_PREVIEW = import.meta.env.Z8L_UI_PREVIEW === true;
+
 export function isUiPreviewEnv(): boolean {
-  const raw = import.meta.env.Z8L_UI_PREVIEW;
-  return raw === true || raw === "true" || raw === "1";
+  return UI_PREVIEW;
 }
 
 export type ListStatePreview = "off" | "loading" | "error";
@@ -22,7 +28,7 @@ export type ListStatePreview = "off" | "loading" | "error";
  * `?list=loading` shows row skeletons. `?list=error` shows the refresh failure.
  */
 export function listStatePreview(): ListStatePreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  if (!UI_PREVIEW || typeof window === "undefined") return "off";
   const raw = (new URLSearchParams(window.location.search).get("list") ?? "").trim().toLowerCase();
   if (raw === "loading" || raw === "sync") return "loading";
   if (raw === "error" || raw === "offline") return "error";
@@ -33,7 +39,7 @@ export function listStatePreview(): ListStatePreview {
 export type JevPreviewMode = "on" | "off" | "pending";
 
 export function jevPreviewMode(): JevPreviewMode {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  if (!UI_PREVIEW || typeof window === "undefined") return "off";
   const raw = (new URLSearchParams(window.location.search).get("jev") ?? "").trim().toLowerCase();
   if (raw === "0" || raw === "off" || raw === "key" || raw === "unconfigured") return "off";
   if (raw === "pending" || raw === "classifying") return "pending";
@@ -56,7 +62,7 @@ export type GrokPreview = {
 export type PalettePreviewMode = "off" | "home" | "filter" | "empty" | "focus";
 
 export function palettePreview(): { mode: PalettePreviewMode; query: string; active: number } {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return { mode: "off", query: "", active: 0 };
+  if (!UI_PREVIEW || typeof window === "undefined") return { mode: "off", query: "", active: 0 };
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("palette") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return { mode: "off", query: "", active: 0 };
@@ -72,13 +78,13 @@ export function palettePreview(): { mode: PalettePreviewMode; query: string; act
 
 /** `?search=` applies a mail query to the thread list in UI preview. */
 export function mailSearchPreview(): string {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return "";
+  if (!UI_PREVIEW || typeof window === "undefined") return "";
   return (new URLSearchParams(window.location.search).get("search") ?? "").trim();
 }
 
 /** `?recent=1` shows sample recent searches when the field is empty. */
 export function recentSearchPreview(): string[] {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return [];
+  if (!UI_PREVIEW || typeof window === "undefined") return [];
   const raw = (new URLSearchParams(window.location.search).get("recent") ?? "").trim().toLowerCase();
   if (raw !== "1" && raw !== "on") return [];
   return ["from:maya@northline.co", "has:attachment"];
@@ -105,13 +111,13 @@ const KEYS_PREVIEW_MODES: KeysPreviewMode[] = ["home", "focus", "return"];
  */
 /** `?go=open` shows the G then a key list on load. */
 export function goPreview(): boolean {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return false;
+  if (!UI_PREVIEW || typeof window === "undefined") return false;
   const raw = (new URLSearchParams(window.location.search).get("go") ?? "").trim().toLowerCase();
   return raw === "1" || raw === "open" || raw === "home" || raw === "focus";
 }
 
 export function keysPreview(): KeysPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return KEYS_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return KEYS_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("keys") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return KEYS_PREVIEW_OFF;
@@ -172,7 +178,7 @@ const HUBSPOT_PREVIEW_OFF: HubSpotPreview = {
  * `q` overrides the seeded query; `active` picks the focused row for `focus`; `track=on|off` forces the switch.
  */
 export function hubspotPreview(): HubSpotPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return HUBSPOT_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return HUBSPOT_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("hubspot") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return HUBSPOT_PREVIEW_OFF;
@@ -239,7 +245,7 @@ export type PickerPreview = {
  * `q` seeds the filter (`tomorrow`, `2h`, or a new label name).
  */
 export function pickerPreview(): PickerPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return { kind: "off", query: "" };
+  if (!UI_PREVIEW || typeof window === "undefined") return { kind: "off", query: "" };
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("picker") ?? "").trim().toLowerCase();
   const query = params.get("q") ?? "";
@@ -250,7 +256,7 @@ export function pickerPreview(): PickerPreview {
 }
 
 export function contextPreview(): ContextPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return CONTEXT_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return CONTEXT_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("context") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return CONTEXT_PREVIEW_OFF;
@@ -278,7 +284,7 @@ const RENAME_PREVIEW_MODES: RenamePreviewMode[] = ["home", "focus", "return"];
  * `return` leaves that row focused with the presence ring, as after Escape.
  */
 export function renamePreview(): RenamePreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return RENAME_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return RENAME_PREVIEW_OFF;
   const raw = (new URLSearchParams(window.location.search).get("rename") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return RENAME_PREVIEW_OFF;
   const mode = RENAME_PREVIEW_MODES.includes(raw as RenamePreviewMode) ? (raw as RenamePreviewMode) : "home";
@@ -288,7 +294,7 @@ export function renamePreview(): RenamePreview {
 /** How a context-menu preview seed should open the menu. */
 /** `?sidebar=focus` rings the current mailbox row. */
 export function sidebarPreview(): "off" | "focus" {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return "off";
+  if (!UI_PREVIEW || typeof window === "undefined") return "off";
   const raw = (new URLSearchParams(window.location.search).get("sidebar") ?? "").trim().toLowerCase();
   if (raw === "focus" || raw === "1" || raw === "open") return "focus";
   return "off";
@@ -296,7 +302,7 @@ export function sidebarPreview(): "off" | "focus" {
 
 /** `?accounts=open` opens the account switcher on load. */
 export function accountsPreview(): boolean {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return false;
+  if (!UI_PREVIEW || typeof window === "undefined") return false;
   const raw = (new URLSearchParams(window.location.search).get("accounts") ?? "").trim().toLowerCase();
   return raw === "1" || raw === "open" || raw === "home" || raw === "focus";
 }
@@ -339,7 +345,7 @@ const PERSON_PREVIEW_MODES: PersonPreviewMode[] = ["home", "files", "focus", "mu
  * `surface=inspector` seeds the inspector person chip instead of the thread avatar.
  */
 export function personPreview(): PersonPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return PERSON_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return PERSON_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("person") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return PERSON_PREVIEW_OFF;
@@ -381,7 +387,7 @@ const ATTACH_PREVIEW_MODES: AttachPreviewMode[] = ["home", "focus", "return"];
  * `file` picks the chip by filename (default: the first attachment in the thread).
  */
 export function attachPreview(): AttachPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return ATTACH_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return ATTACH_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("attach") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return ATTACH_PREVIEW_OFF;
@@ -424,7 +430,7 @@ const HTML_PREVIEW_MODES: HtmlPreviewMode[] = ["home", "return"];
  * `?html=home|return` opens the overlay from the rich-mail expand control.
  */
 export function htmlPreview(): HtmlPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return HTML_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return HTML_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("html") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return HTML_PREVIEW_OFF;
@@ -481,7 +487,7 @@ const RAW_PREVIEW_SECTIONS: RawPreviewSection[] = ["headers", "plain", "mime", "
  * `return` leaves that bubble focused with the presence ring, as after Escape.
  */
 export function rawPreview(): RawPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return RAW_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return RAW_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("raw") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return RAW_PREVIEW_OFF;
@@ -532,7 +538,7 @@ const FIND_PREVIEW_MODES: FindPreviewMode[] = ["home", "hits", "empty", "focus",
  * `return` leaves the selected conversation focused with the presence ring, as after Escape.
  */
 export function findPreview(): FindPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return FIND_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return FIND_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("find") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return FIND_PREVIEW_OFF;
@@ -601,7 +607,7 @@ const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
  * `return` leaves the account button focused with the presence ring, as after Escape.
  */
 export function settingsPreview(): SettingsPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return SETTINGS_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return SETTINGS_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("settings") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return SETTINGS_PREVIEW_OFF;
@@ -634,7 +640,7 @@ const GROK_PREVIEW_ON: GrokPreview = { mode: "on", item: "" };
  * `off` keeps the trigger visible while the plugin is turned off.
  */
 export function grokPreview(): GrokPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return GROK_PREVIEW_ON;
+  if (!UI_PREVIEW || typeof window === "undefined") return GROK_PREVIEW_ON;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("grok") ?? "").trim().toLowerCase();
   const item = (params.get("item") ?? "").trim().toLowerCase();
@@ -685,7 +691,7 @@ const LABEL_PREVIEW_MODES: LabelPreviewMode[] = ["home", "focus", "return"];
  * `return` leaves that color swatch focused with the presence ring, as after Escape.
  */
 export function labelPreview(): LabelPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return LABEL_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return LABEL_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("label") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return LABEL_PREVIEW_OFF;
@@ -735,7 +741,7 @@ const RECIPIENT_PREVIEW_LANES: RecipientPreviewLane[] = ["to", "cc", "bcc"];
  * `typeahead` opens the people list (`q` query, `active` row). `return` rings the summary, as after Escape.
  */
 export function recipientPreview(): RecipientPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return RECIPIENT_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return RECIPIENT_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("recipients") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return RECIPIENT_PREVIEW_OFF;
@@ -781,7 +787,7 @@ const SLACK_PREVIEW_MODES: SlackPreviewMode[] = ["home", "focus", "return", "att
  * `return` leaves Send to Slack focused with the presence ring, as after Escape.
  */
 export function slackPreview(): SlackPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return SLACK_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return SLACK_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("slack") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return SLACK_PREVIEW_OFF;
@@ -826,7 +832,7 @@ function replyPreviewItem(raw: string): ReplyPreviewItem {
  * `return` leaves the trigger focused with the presence ring, as after Escape.
  */
 export function replyPreview(): ReplyPreview {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return REPLY_PREVIEW_OFF;
+  if (!UI_PREVIEW || typeof window === "undefined") return REPLY_PREVIEW_OFF;
   const params = new URLSearchParams(window.location.search);
   const raw = (params.get("reply") ?? "").trim().toLowerCase();
   if (!raw || raw === "0" || raw === "off") return REPLY_PREVIEW_OFF;
@@ -850,4 +856,17 @@ export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTM
   return (
     nodes.find((el) => (el.getAttribute("aria-label") ?? "").toLowerCase().includes(needle)) ?? nodes[0]
   );
+}
+
+export type PushPreviewMode = "off" | "on" | "error" | "starting" | "needs-consent";
+
+/**
+ * Gmail push form in UI preview. Shows the section with an in-memory stand-in for Google.
+ * `?push=off|on|error|starting|needs-consent` picks the state it opens in. Default is off.
+ */
+export function pushPreview(): PushPreviewMode | null {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return null;
+  const raw = (new URLSearchParams(window.location.search).get("push") ?? "off").trim().toLowerCase();
+  if (raw === "on" || raw === "error" || raw === "starting" || raw === "needs-consent") return raw;
+  return "off";
 }

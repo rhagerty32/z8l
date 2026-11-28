@@ -8,7 +8,14 @@ contextBridge.exposeInMainWorld("z8l", {
   googleSignOut: () => ipcRenderer.invoke("z8l:google-sign-out"),
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),
   resync: () => ipcRenderer.invoke("z8l:resync"),
+  messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
+  unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),
+  gmailPushStatus: () => ipcRenderer.invoke("z8l:gmail-push-status"),
+  pushSettings: () => ipcRenderer.invoke("z8l:push-settings"),
+  enablePush: (payload) => ipcRenderer.invoke("z8l:push-enable", payload),
+  disablePush: () => ipcRenderer.invoke("z8l:push-disable"),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
+  prefetchThreads: (ids) => ipcRenderer.invoke("z8l:prefetch-threads", ids),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
   scheduleMail: (payload) => ipcRenderer.invoke("z8l:schedule-mail", payload),
@@ -76,6 +83,16 @@ contextBridge.exposeInMainWorld("z8l", {
     const handler = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on("z8l:snapshot", handler);
     return () => ipcRenderer.removeListener("z8l:snapshot", handler);
+  },
+  onDelta: (callback) => {
+    const handler = (_event, delta) => callback(delta);
+    ipcRenderer.on("z8l:delta", handler);
+    return () => ipcRenderer.removeListener("z8l:delta", handler);
+  },
+  onWriteFailed: (callback) => {
+    const handler = (_event, failure) => callback(failure);
+    ipcRenderer.on("z8l:write-failed", handler);
+    return () => ipcRenderer.removeListener("z8l:write-failed", handler);
   },
   onSyncProgress: (callback) => {
     const handler = (_event, progress) => callback(progress);

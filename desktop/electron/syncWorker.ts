@@ -1,5 +1,8 @@
 import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
+import { blobStore } from "./blobs.js";
+import { isEmptyDiff, MailMirror } from "./snapshotDiff.js";
+import { restoreConversationFields, restoreRemovedConversation } from "./writeRollback.js";
 import {
   formatGmailQuotaWait,
   GmailAPIClient,
@@ -15,6 +18,8 @@ import {
   htmlHasUnresolvedCid,
   initialsFrom,
   messageHasLeftoverInlineChips,
+  normalizeRfcMessageID,
+  setInlineImageSink,
 } from "./gmailMap.js";
 import {
   buildRfc822,
@@ -23,8 +28,19 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
+import { isNewerThanSynced, type GmailPush, type PushStatus } from "./gmailPush.js";
+import { createGmailPush, createPushSetupDeps, pushSettingsFromPrefs } from "./gmailPushRuntime.js";
+import { pushConfig } from "./config.js";
+import { disablePush, enablePush, type PushEnableResult } from "./pushSetup.js";
+import { Priority, type PriorityValue } from "./gmailQuota.js";
+import { ResyncGate } from "./resyncGate.js";
+import { WriteEchoes } from "./historyEchoes.js";
+import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
+import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
+import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
   applyDirectoryNames,
+  emptyMail,
   applyPersonPhotos,
   mailStore,
   patchConversation,
@@ -47,6 +63,8 @@ import { ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
 import type {
   Bootstrap,
+  BootstrapFlags,
+  Conversation,
   DataMode,
   FetchAttachmentPayload,
   FetchAttachmentResult,
@@ -58,25 +76,83 @@ import type {
   ScheduleMailPayload,
   ScheduleMailResult,
   SyncProgress,
+  WriteFailure,
+  WriteFailureOp,
 } from "./types.js";
 
 type SyncKind = "full" | "automatic";
 
-const LIVE_POLL_MS = 2000;
-const PEEK_EVERY_MS = 30_000;
+export type PushSettingsView = {
+  topic: string;
+  subscription: string;
+  enabled: boolean;
+  prefilledFromEnv: boolean;
+  signedIn: boolean;
+  hasPubsubPermission: boolean;
+  status: PushStatus;
+  lastFailure: string | null;
+};
+
+type PendingLabelWrite = { op: WriteFailureOp; conversationID: string; undo: UndoWrite };
+
+/**
+ * Fallback history.list poll. Gmail push does the real-time work when configured;
+ * this only catches dropped notifications. It never runs faster than once a minute.
+ */
+const FALLBACK_POLL_MS = 60_000;
+const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
+/** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
+const PEEK_EVERY_MS = 10 * 60_000;
+const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
 const QUOTA_BACKOFF_MIN_MS = 60_000;
 const QUOTA_BACKOFF_DEFAULT_MS = 120_000;
 const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
 
+/** The renderer is sent this (always the same object) in dummy mode, so a delta is flags only. */
+const EMPTY_CACHE: MailCache = emptyMail();
+
+setInlineImageSink((mime, bytes) => blobStore.put(bytes, mime));
+
+type UndoWrite = () => void;
+
 class SyncWorker {
   private prefs: Prefs = { dataMode: "dummy", appIcon: "light" };
-  private cache: MailCache = mailStore.load();
+  /** Loaded once, on first use. It used to be parsed at import and again in restore(). */
+  private loadedCache: MailCache | null = null;
+  private seq = 0;
+  private mirror = new MailMirror();
+  private lastFlagsKey = "";
+
+  private get cache(): MailCache {
+    if (!this.loadedCache) this.loadedCache = mailStore.load();
+    return this.loadedCache;
+  }
+
+  private set cache(value: MailCache) {
+    this.loadedCache = value;
+  }
   private signingIn = false;
   private authError: string | null = null;
   private syncFraction = 0;
   private syncLabel = "";
   private syncing = false;
-  private liveTimer: ReturnType<typeof setInterval> | null = null;
+  private liveTimer: ReturnType<typeof setTimeout> | null = null;
+  private gmailPush: GmailPush | null = null;
+  private lastPushFailure: string | null = null;
+  private readonly echoes = new WriteEchoes();
+  private readonly labelBatcher = new LabelBatcher<PendingLabelWrite>(
+    {
+      batchModify: (ids, add, remove) => this.tryClient((client) => client.batchModifyMessages(ids, add, remove)),
+      modifyThread: (threadID, add, remove) => this.tryClient((client) => client.modifyThread(threadID, add, remove)),
+    },
+    {
+      onWriting: (entries) => {
+        for (const entry of entries) this.echoes.note([entry.threadID], entry.add, entry.remove);
+      },
+      onFailed: (entries, message) => this.rollBackLabelWrites(entries, message),
+    },
+  );
+  private resyncGate = new ResyncGate();
   private hydrating = new Set<string>();
   private photosRefreshing = false;
   private photosQueued = false;
@@ -105,7 +181,7 @@ class SyncWorker {
       this.authError = null;
       return;
     }
-    this.cache = mailStore.load();
+    this.migrateInlineImages();
     this.restoreQuotaBackoff();
     const session = tokenStore.load();
     if (session) {
@@ -131,8 +207,25 @@ class SyncWorker {
     }
   }
 
+  /** Full snapshot. Resets the delta baseline, so the next push is relative to this one. */
   bootstrap(): Bootstrap {
     this.sweepQuotaBackoff(false);
+    const flags = this.flags();
+    const real = flags.dataMode === "real";
+    this.mirror.reset(real ? this.cache : EMPTY_CACHE);
+    this.lastFlagsKey = JSON.stringify(flags);
+    return {
+      ...flags,
+      seq: ++this.seq,
+      account: real ? this.cache.account : null,
+      people: real ? this.cache.people : {},
+      conversations: real ? this.cache.conversations : [],
+      messages: real ? this.cache.messages : {},
+      gmailLabels: real ? this.cache.gmailLabels : [],
+    };
+  }
+
+  private flags(): BootstrapFlags {
     const uiPreview = this.uiPreview;
     const dataMode: DataMode = uiPreview ? "dummy" : this.prefs.dataMode;
     const session = uiPreview ? null : tokenStore.load();
@@ -151,10 +244,6 @@ class SyncWorker {
       syncFraction: uiPreview ? 0 : this.syncFraction,
       syncLabel: uiPreview ? "" : this.syncLabel,
       account: real ? this.cache.account : null,
-      people: real ? this.cache.people : {},
-      conversations: real ? this.cache.conversations : [],
-      messages: real ? this.cache.messages : {},
-      gmailLabels: real ? this.cache.gmailLabels : [],
     };
   }
 
@@ -230,7 +319,7 @@ class SyncWorker {
     if (session) tokenStore.delete(session.email);
     this.stopLive();
     mailStore.clear();
-    this.cache = mailStore.load();
+    this.cache = emptyMail();
     this.authError = null;
     this.clearQuotaBackoff();
     this.syncFraction = 0;
@@ -250,6 +339,7 @@ class SyncWorker {
       this.push();
     }
     await this.queueSync("full", true);
+    broadcastToWindows("z8l:snapshot", this.bootstrap());
   }
 
   async persistFork(payload: PersistForkPayload): Promise<void> {
@@ -274,6 +364,7 @@ class SyncWorker {
 
   async setSpam(conversationID: string, spam: boolean): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
     this.cache = patchConversation(this.cache, conversationID, {
       mailbox: spam ? "spam" : "inbox",
       inboxTab: spam ? null : (conversation?.inboxTab ?? "primary"),
@@ -281,8 +372,8 @@ class SyncWorker {
     this.persist();
     this.push();
     if (conversation?.forkParentID) return;
-    if (spam) await this.modify(conversationID, ["SPAM"], ["INBOX"]);
-    else await this.modify(conversationID, ["INBOX"], ["SPAM"]);
+    if (spam) await this.modify("setSpam", conversationID, ["SPAM"], ["INBOX"], undo);
+    else await this.modify("unspam", conversationID, ["INBOX"], ["SPAM"], undo);
   }
 
   async deleteMessage(conversationID: string, messageID: string): Promise<void> {
@@ -518,7 +609,7 @@ class SyncWorker {
     }
   }
 
-  async hydrateThread(conversationID: string): Promise<void> {
+  async hydrateThread(conversationID: string, priority: PriorityValue = Priority.interactive): Promise<void> {
     if (this.prefs.dataMode !== "real") return;
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (conversation?.forkParentID) return;
@@ -545,7 +636,7 @@ class SyncWorker {
     this.hydrating.add(conversationID);
     try {
       const token = await validAccessToken();
-      const mail = await GmailSync.hydrate(email, token, [threadID], "full");
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority);
       if (mail.conversations.length === 0) return;
       this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
       this.persist();
@@ -559,6 +650,71 @@ class SyncWorker {
     } finally {
       this.hydrating.delete(conversationID);
     }
+  }
+
+  /**
+   * RFC 5322 Message-ID for "copy message link". Metadata sync already stores it for every message it
+   * maps, so this is a cache read. Only a message with no stored id (a draft just sent, an old cache)
+   * costs one 20-unit `messages.get`, at interactive priority; the result is cached.
+   */
+  async resolveMessageID(conversationID: string, messageID: string): Promise<string | null> {
+    const list = this.cache.messages[conversationID] ?? [];
+    const message = list.find((m) => m.id === messageID);
+    if (!message) return null;
+    if (message.rfcMessageID) return message.rfcMessageID;
+    if (this.prefs.dataMode !== "real" || !message.gmailMessageID || this.inQuotaBackoff()) return null;
+    try {
+      const token = await validAccessToken();
+      const raw = await new GmailAPIClient(token, { priority: Priority.interactive }).rfcMessageID(message.gmailMessageID);
+      const id = normalizeRfcMessageID(raw);
+      if (!id) return null;
+      this.cache = {
+        ...this.cache,
+        messages: {
+          ...this.cache.messages,
+          [conversationID]: (this.cache.messages[conversationID] ?? []).map((m) =>
+            m.id === messageID ? { ...m, rfcMessageID: id } : m,
+          ),
+        },
+      };
+      this.persist();
+      return id;
+    } catch (error) {
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      else console.log("[z8l] message id fetch failed:", messageOf(error));
+      return null;
+    }
+  }
+
+  /**
+   * Warm the cache for threads the user is likely to open next (j/k in live mode).
+   * Same fetch as opening a thread, minus marking it read. Background priority: a thread the
+   * user actually opened, or any send, goes ahead of it in the Gmail quota queue.
+   */
+  async prefetchThreads(ids: string[]): Promise<void> {
+    if (this.prefs.dataMode !== "real") return;
+    for (const id of ids.slice(0, 2)) {
+      if (typeof id !== "string") continue;
+      await this.hydrateThread(id, Priority.background);
+    }
+  }
+
+  async unsubscribe(payload: UnsubscribePayload): Promise<UnsubscribeResult> {
+    const messages = this.cache.messages[payload.conversationID] ?? [];
+    const wanted = payload.messageID ? messages.filter((m) => m.id === payload.messageID) : [...messages].reverse();
+    const message = wanted.find((m) => m.unsubscribe) ?? wanted[0];
+    const email = message?.from.toLowerCase();
+    const sender = (email && this.cache.people[email]?.name) || email || "this sender";
+    if (this.prefs.dataMode !== "real") {
+      return { ok: true, method: "one-click", message: `Unsubscribed from ${sender}` };
+    }
+    return unsubscribeMessage({
+      message,
+      bodyLink: payload.bodyLink,
+      sender,
+      account: this.cache.account,
+      withSendClient: (fn) => this.withSendClient(fn),
+    });
   }
 
   async fetchAttachment(payload: FetchAttachmentPayload): Promise<FetchAttachmentResult | null> {
@@ -588,16 +744,18 @@ class SyncWorker {
 
   async archive(conversationID: string): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
     this.cache = patchConversation(this.cache, conversationID, { mailbox: "archive", inboxTab: null });
     this.persist();
     this.push();
     if (conversation?.forkParentID) return;
-    await this.modify(conversationID, [], ["INBOX"]);
+    await this.modify("archive", conversationID, [], ["INBOX"], undo);
   }
 
   async unarchive(conversationID: string): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation || conversation.mailbox !== "archive") return;
+    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
     this.cache = patchConversation(this.cache, conversationID, {
       mailbox: "inbox",
       inboxTab: conversation.inboxTab ?? "primary",
@@ -605,35 +763,41 @@ class SyncWorker {
     this.persist();
     this.push();
     if (conversation.forkParentID) return;
-    await this.modify(conversationID, ["INBOX"], []);
+    await this.modify("unarchive", conversationID, ["INBOX"], [], undo);
   }
 
   async trash(conversationID: string): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
     if (conversation.mailbox === "trash") {
+      const undo = this.undoRemoval(conversationID);
       this.cache = removeConversations(this.cache, [conversationID]);
       this.persist();
       this.push();
-      if (!conversation.forkParentID) {
-        await this.withClient(async (client) => {
-          if (conversation.gmailThreadID) {
-            await client.trashThread(conversation.gmailThreadID);
-          }
-        });
+      if (!conversation.forkParentID && conversation.gmailThreadID) {
+        const threadID = conversation.gmailThreadID;
+        await this.trashRemote(conversationID, threadID, undo);
       }
       return;
     }
+    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
     this.cache = patchConversation(this.cache, conversationID, { mailbox: "trash", inboxTab: null });
     this.persist();
     this.push();
-    if (conversation.forkParentID) return;
-    await this.withClient(async (client) => {
-      if (conversation.gmailThreadID) await client.trashThread(conversation.gmailThreadID);
-    });
+    if (conversation.forkParentID || !conversation.gmailThreadID) return;
+    const threadID = conversation.gmailThreadID;
+    await this.trashRemote(conversationID, threadID, undo);
+  }
+
+  /** Trash stays a per-thread call. Queued label writes go first so they cannot land after it. */
+  private async trashRemote(conversationID: string, threadID: string, undo: UndoWrite): Promise<void> {
+    await this.labelBatcher.drain();
+    this.echoes.note([threadID], ["*"], ["*"]);
+    await this.writeToGmail("trash", conversationID, undo, (client) => client.trashThread(threadID));
   }
 
   async markRead(conversationID: string): Promise<void> {
+    const undo = this.undoConversationPatch(conversationID, ["unread"], true);
     this.cache = setConversationMessagesUnread(
       patchConversation(this.cache, conversationID, { unread: false }),
       conversationID,
@@ -641,10 +805,11 @@ class SyncWorker {
     );
     this.persist();
     this.push();
-    await this.modify(conversationID, [], ["UNREAD"]);
+    await this.modify("markRead", conversationID, [], ["UNREAD"], undo);
   }
 
   async markUnread(conversationID: string): Promise<void> {
+    const undo = this.undoConversationPatch(conversationID, ["unread"], true);
     this.cache = setConversationMessagesUnread(
       patchConversation(this.cache, conversationID, { unread: true }),
       conversationID,
@@ -653,7 +818,7 @@ class SyncWorker {
     );
     this.persist();
     this.push();
-    await this.modify(conversationID, ["UNREAD"], []);
+    await this.modify("markUnread", conversationID, ["UNREAD"], [], undo);
   }
 
   async pin(conversationID: string, pinned: boolean): Promise<void> {
@@ -703,18 +868,83 @@ class SyncWorker {
     await this.queueSync("automatic", false);
   }
 
+  /** A Gmail push notification arrived. Sync now unless we already hold that history id. */
+  private async nudge(historyId: string): Promise<void> {
+    if (this.prefs.dataMode !== "real" || !tokenStore.load()) return;
+    if (!isNewerThanSynced(historyId, this.cache.historyID)) return;
+    this.sweepQuotaBackoff(true);
+    if (this.inQuotaBackoff()) return;
+    await this.queueSync("automatic", false);
+  }
+
+  pushStatus(): PushStatus {
+    return this.gmailPush?.status ?? { state: "off" };
+  }
+
+  /** Everything the Settings, Accounts push form shows. Names are not secrets but never go to logs. */
+  pushSettings(): PushSettingsView {
+    const saved = pushSettingsFromPrefs();
+    const defaults = pushConfig.defaults();
+    const session = tokenStore.load();
+    return {
+      topic: saved?.topic ?? defaults?.topic ?? "",
+      subscription: saved?.subscription ?? defaults?.subscription ?? "",
+      enabled: saved?.enabled === true,
+      prefilledFromEnv: !saved && Boolean(defaults),
+      signedIn: Boolean(session),
+      hasPubsubPermission: Boolean(session?.scopes.includes("https://www.googleapis.com/auth/pubsub")),
+      status: this.pushStatus(),
+      lastFailure: this.lastPushFailure,
+    };
+  }
+
+  private pushControl() {
+    return {
+      start: () => {
+        this.gmailPush?.stop();
+        this.gmailPush = this.prefs.dataMode === "real" ? createGmailPush((historyId) => void this.nudge(historyId)) : null;
+        this.gmailPush?.start();
+      },
+      stop: () => {
+        this.gmailPush?.stop();
+        this.gmailPush = null;
+      },
+    };
+  }
+
+  /** Check the names, ask for the Pub/Sub permission, prove pull access, watch, start. Only on the user's click. */
+  async enablePush(topic: string, subscription: string): Promise<PushEnableResult> {
+    const result = await enablePush(topic, subscription, createPushSetupDeps(this.pushControl()));
+    this.lastPushFailure = result.ok ? null : result.message;
+    return result;
+  }
+
+  /** Stop the watch and go back to the 60 s check. */
+  async disablePush(): Promise<void> {
+    await disablePush(createPushSetupDeps(this.pushControl()));
+    this.lastPushFailure = null;
+  }
+
   private startLive(): void {
     this.stopLive();
-    this.liveTimer = setInterval(() => {
-      void this.poll();
-    }, LIVE_POLL_MS);
+    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId));
+    this.gmailPush?.start();
+    const arm = () => {
+      const wait = this.gmailPush?.active ? FALLBACK_POLL_WITH_PUSH_MS : FALLBACK_POLL_MS;
+      this.liveTimer = setTimeout(() => {
+        void this.poll();
+        arm();
+      }, wait);
+    };
+    arm();
   }
 
   private stopLive(): void {
     if (this.liveTimer) {
-      clearInterval(this.liveTimer);
+      clearTimeout(this.liveTimer);
       this.liveTimer = null;
     }
+    this.gmailPush?.stop();
   }
 
   private queueSync(kind: SyncKind, userVisible: boolean): Promise<boolean> {
@@ -734,6 +964,7 @@ class SyncWorker {
     if (!userVisible && this.inQuotaBackoff()) return false;
     if (this.syncing) return true;
     this.syncing = true;
+    const authErrorBefore = this.authError;
     if (userVisible) {
       this.syncFraction = 0.02;
       this.syncLabel = `Syncing ${tokenStore.load()?.email ?? ""}…`;
@@ -766,7 +997,9 @@ class SyncWorker {
         this.syncLabel = "";
         this.pushProgress();
       }
-      this.push();
+      // Every step above that changed mail already pushed. Only say more when the
+      // visible sync state moved, so an idle poll sends nothing.
+      if (userVisible || this.authError !== authErrorBefore) this.push();
     }
   }
 
@@ -786,6 +1019,10 @@ class SyncWorker {
         await this.runIncrementalSync(email, token);
       } catch (error) {
         if (error instanceof GmailSyncError && error.kind === "historyExpired") {
+          if (!this.resyncGate.tryAcquire()) {
+            console.log(`[z8l] history expired for ${email}; next full resync in ${Math.round(this.resyncGate.retryInMs() / 1000)}s`);
+            return;
+          }
           console.log(`[z8l] history expired for ${email}, full sync`);
           await this.runFullSync(email, token, userVisible);
           didFull = true;
@@ -836,7 +1073,20 @@ class SyncWorker {
   }
 
   private async runIncrementalSync(email: string, token: string): Promise<void> {
-    const delta = await GmailSync.pullChanges(email, token, this.cache.historyID);
+    const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, { echoes: this.echoes });
+    if (
+      delta.conversations.length === 0 &&
+      delta.removedConversationIDs.length === 0 &&
+      delta.people.length === 0
+    ) {
+      // Nothing changed: no upsert (it stamps lastSyncedAt), no push. Remember a
+      // newer history id so the next poll starts there, written lazily.
+      if (delta.historyID && delta.historyID !== this.cache.historyID) {
+        this.cache = { ...this.cache, historyID: delta.historyID };
+        this.persist();
+      }
+      return;
+    }
     this.cache = upsertCache(this.cache, {
       ...delta,
       historyID: delta.historyID,
@@ -854,7 +1104,8 @@ class SyncWorker {
   }
 
   private async runPeekNew(email: string, token: string): Promise<void> {
-    if (Date.now() - this.peekedAt < PEEK_EVERY_MS) return;
+    const peekEvery = this.gmailPush?.active ? PEEK_EVERY_WITH_PUSH_MS : PEEK_EVERY_MS;
+    if (Date.now() - this.peekedAt < peekEvery) return;
     this.peekedAt = Date.now();
     const known = new Set(
       this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
@@ -868,13 +1119,74 @@ class SyncWorker {
     await this.refreshPhotos();
   }
 
-  private async modify(conversationID: string, add: string[], remove: string[]): Promise<void> {
+  private async modify(
+    op: WriteFailureOp,
+    conversationID: string,
+    add: string[],
+    remove: string[],
+    undo: UndoWrite,
+  ): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     const threadID = conversation?.gmailThreadID;
     if (!threadID) return;
-    await this.withClient(async (client) => {
-      await client.modifyThread(threadID, add, remove);
-    });
+    // Bulk actions arrive as one call per thread. Queue them so a burst becomes a few batchModify calls.
+    const cached = this.cache.messages[conversationID] ?? [];
+    const messageIDs =
+      cached.length > 0 && cached.every((message) => Boolean(message.gmailMessageID))
+        ? cached.map((message) => message.gmailMessageID as string)
+        : null;
+    await this.labelBatcher.submit({ threadID, add, remove, messageIDs, meta: { op, conversationID, undo } });
+  }
+
+  /** A label write failed after its change was shown. Put every thread in the failed call back, once, and offer Retry. */
+  private rollBackLabelWrites(entries: BatchEntry<PendingLabelWrite>[], message: string): void {
+    for (const entry of entries) entry.meta.undo();
+    this.persist();
+    this.push();
+    const byOp = new Map<WriteFailureOp, string[]>();
+    for (const entry of entries) {
+      const list = byOp.get(entry.meta.op) ?? [];
+      list.push(entry.meta.conversationID);
+      byOp.set(entry.meta.op, list);
+    }
+    for (const [op, ids] of byOp) {
+      const payload: WriteFailure = { op, conversationID: ids[0]!, message };
+      if (ids.length > 1) payload.conversationIDs = ids;
+      broadcastToWindows("z8l:write-failed", payload);
+    }
+  }
+
+  /**
+   * Run a Gmail write that already showed its result locally. If it fails, put the
+   * local change back, push that, and tell the renderer so it can offer Retry.
+   */
+  private async writeToGmail(
+    op: WriteFailureOp,
+    conversationID: string,
+    undo: UndoWrite,
+    fn: (client: GmailAPIClient) => Promise<void>,
+  ): Promise<void> {
+    const failure = await this.tryClient(fn);
+    if (failure === null) return;
+    undo();
+    this.persist();
+    this.push();
+    const payload: WriteFailure = { op, conversationID, message: failure };
+    broadcastToWindows("z8l:write-failed", payload);
+  }
+
+  private undoConversationPatch(conversationID: string, keys: (keyof Conversation)[], withMessages = false): UndoWrite {
+    const restore = restoreConversationFields(this.cache, conversationID, keys, withMessages);
+    return () => {
+      this.cache = restore(this.cache);
+    };
+  }
+
+  private undoRemoval(conversationID: string): UndoWrite {
+    const restore = restoreRemovedConversation(this.cache, conversationID);
+    return () => {
+      this.cache = restore(this.cache);
+    };
   }
 
   private async ingestSentThread(email: string, threadID: string): Promise<string | undefined> {
@@ -934,35 +1246,69 @@ class SyncWorker {
   private async withSendClient<T>(fn: (client: GmailAPIClient) => Promise<T>): Promise<T> {
     try {
       const token = await validAccessToken();
-      return await fn(new GmailAPIClient(token));
+      return await fn(new GmailAPIClient(token, { priority: Priority.send }));
     } catch (error) {
       if (error instanceof GmailAPIError && error.isUnauthorized) {
         const token = await validAccessToken(true);
-        return await fn(new GmailAPIClient(token));
+        return await fn(new GmailAPIClient(token, { priority: Priority.send }));
       }
       throw error;
     }
   }
 
-  private async withClient(fn: (client: GmailAPIClient) => Promise<void>): Promise<void> {
-    if (!tokenStore.load()) return;
+  /** Run a Gmail call. Returns null on success or the failure text. */
+  private async tryClient(fn: (client: GmailAPIClient) => Promise<void>): Promise<string | null> {
+    if (!tokenStore.load()) return "Not signed in to Gmail.";
     try {
       const token = await validAccessToken();
-      await fn(new GmailAPIClient(token));
+      await fn(new GmailAPIClient(token, { priority: Priority.interactive }));
+      return null;
     } catch (error) {
       console.log("[z8l] gmail mutate failed:", messageOf(error));
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      return messageOf(error);
     }
   }
 
+  /** Queue a debounced, atomic cache write. Never blocks the caller on disk. */
   private persist(): void {
-    mailStore.save(this.cache);
+    mailStore.schedule(this.cache);
+  }
+
+  /** Write any pending cache change now (quit). */
+  flushCache(): void {
+    mailStore.flushSync();
+  }
+
+  /**
+   * Move base64 inline images that older caches carry into the blob store. Blobs are
+   * written first; the cache is rewritten only afterwards, and the original file is
+   * kept as mail.json.pre-blobs until a later launch confirms the blobs are all there.
+   */
+  private migrateInlineImages(): void {
+    try {
+      const cache = this.cache;
+      const result = blobStore.migrateCache(cache);
+      if (result.images > 0) {
+        mailStore.backupBeforeBlobMigration();
+        mailStore.save(cache);
+        console.log(
+          `[z8l] moved ${result.images} inline images from ${result.messages} messages into the blob store` +
+            (result.failed ? ` (${result.failed} stayed inline)` : ""),
+        );
+      } else if (mailStore.hasBlobBackup() && blobStore.allReferencedBlobsExist(cache)) {
+        mailStore.dropBlobBackup();
+      }
+    } catch (error) {
+      console.log("[z8l] inline image migration skipped:", messageOf(error));
+    }
   }
 
   private ensureAccountPerson(session: GoogleSession): void {
     const key = session.email.toLowerCase();
     const prev = this.cache.people[key];
     const name = prev?.name || session.name || key.split("@")[0] || key;
-    this.cache.people[key] = {
+    const next = {
       name,
       email: key,
       initials: prev?.initials || initialsFrom(name),
@@ -975,6 +1321,9 @@ class SyncWorker {
       nameLocked: prev?.nameLocked,
       pictureURL: prev?.pictureURL,
     };
+    // Keep the same object when nothing changed, so it is not pushed again.
+    if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
+    this.cache.people[key] = next;
   }
 
   private hydratePhotos(): void {
@@ -1141,10 +1490,23 @@ class SyncWorker {
     console.log("[z8l] sync failed:", messageOf(root));
   }
 
+  /** Send what changed since the last push. Sends nothing when nothing did. */
   private push(focusConversationID?: string): void {
-    const payload = this.bootstrap();
-    if (focusConversationID) payload.focusConversationID = focusConversationID;
-    broadcastToWindows("z8l:snapshot", payload);
+    const flags = this.flags();
+    const real = flags.dataMode === "real";
+    const diff = this.mirror.advance(real ? this.cache : EMPTY_CACHE);
+    const flagsKey = JSON.stringify(flags);
+    if (!focusConversationID && isEmptyDiff(diff) && flagsKey === this.lastFlagsKey) return;
+    this.lastFlagsKey = flagsKey;
+    const baseSeq = this.seq;
+    this.seq += 1;
+    broadcastToWindows("z8l:delta", {
+      ...flags,
+      ...diff,
+      seq: this.seq,
+      baseSeq,
+      ...(focusConversationID ? { focusConversationID } : {}),
+    });
   }
 
   private pushProgress(): void {

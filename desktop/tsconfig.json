@@ -18,8 +18,7 @@
     "allowImportingTsExtensions": true,
     "types": ["vite/client"],
     "paths": {
-      "@/*": ["./src/*"],
-      "@app-icons/*": ["../Resources/AppIcons/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src"],

@@ -1,19 +1,41 @@
+import {
+  backoffDelayMs,
+  gmailUnits,
+  GmailLimiter,
+  isQuotaFailure,
+  MAX_ATTEMPTS,
+  Priority,
+  retryAfterFromMessage,
+  shouldRetry,
+  type PriorityValue,
+} from "./gmailQuota.js";
 import type { GmailLabel } from "./types.js";
 
 const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
 const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit/i;
-const MAX_SEND_ATTEMPTS = 5;
-const MIN_REQUEST_GAP_MS = 80;
-const tokenQueues = new Map<string, TokenRequestQueue>();
+
+/** One limiter per Google user, shared by every client instance and every access token. */
+const limiters = new Map<string, GmailLimiter>();
+
+export function limiterFor(userKey: string): GmailLimiter {
+  let limiter = limiters.get(userKey);
+  if (!limiter) {
+    limiter = new GmailLimiter();
+    limiters.set(userKey, limiter);
+  }
+  return limiter;
+}
+
+/** Tests swap in a limiter with a fake clock. */
+export function registerLimiter(userKey: string, limiter: GmailLimiter): void {
+  limiters.set(userKey, limiter);
+}
 
 export function isGmailQuotaStatus(
   status: number,
   parsed: { message: string; reason?: string },
 ): boolean {
-  if (status === 429) return true;
-  if (status !== 403) return false;
-  if (parsed.reason && QUOTA_REASONS.has(parsed.reason)) return true;
-  return QUOTA_MESSAGE.test(parsed.message);
+  return isQuotaFailure(status, parsed);
 }
 
 export function shouldRetryGmailRequest(
@@ -22,56 +44,11 @@ export function shouldRetryGmailRequest(
   attempt: number,
   retryAfterMs?: number,
 ): boolean {
-  if (attempt >= MAX_SEND_ATTEMPTS) return false;
-  if (status === 429 || status === 503) {
-    const longBackoff = retryAfterMs !== undefined && retryAfterMs >= 10_000;
-    return !longBackoff;
-  }
-  // Quota 403s are handled by SyncWorker backoff. Retrying here holds the
-  // request lock for ~15s, burns more quota, and makes Resync look dead.
-  if (status === 403 && isGmailQuotaStatus(status, parsed)) return false;
-  return false;
+  return shouldRetry(status, parsed, attempt, retryAfterMs);
 }
 
 export function gmailRetryBackoffMs(attempt: number, retryAfterMs?: number): number {
-  if (retryAfterMs !== undefined && retryAfterMs > 0) {
-    return retryAfterMs + jitterMs(Math.min(500, retryAfterMs * 0.1));
-  }
-  const base = 1000 * 2 ** Math.max(0, attempt - 1);
-  return base + jitterMs(base * 0.25);
-}
-
-class TokenRequestQueue {
-  private tail: Promise<void> = Promise.resolve();
-  private lastAt = 0;
-
-  constructor(private readonly minGapMs: number) {}
-
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    const prior = this.tail;
-    let release!: () => void;
-    this.tail = new Promise((resolve) => {
-      release = resolve;
-    });
-    await prior;
-    const wait = this.lastAt + this.minGapMs - Date.now();
-    if (wait > 0) await sleep(wait);
-    try {
-      return await fn();
-    } finally {
-      this.lastAt = Date.now();
-      release();
-    }
-  }
-}
-
-function queueForToken(token: string): TokenRequestQueue {
-  let queue = tokenQueues.get(token);
-  if (!queue) {
-    queue = new TokenRequestQueue(MIN_REQUEST_GAP_MS);
-    tokenQueues.set(token, queue);
-  }
-  return queue;
+  return backoffDelayMs(attempt, retryAfterMs);
 }
 
 export class GmailAPIError extends Error {
@@ -178,8 +155,8 @@ export type GmailHistoryRecord = {
   messages?: GmailHistoryMessageRef[];
   messagesAdded?: { message?: GmailHistoryMessageRef }[];
   messagesDeleted?: { message?: GmailHistoryMessageRef }[];
-  labelsAdded?: { message?: GmailHistoryMessageRef }[];
-  labelsRemoved?: { message?: GmailHistoryMessageRef }[];
+  labelsAdded?: { message?: GmailHistoryMessageRef; labelIds?: string[] }[];
+  labelsRemoved?: { message?: GmailHistoryMessageRef; labelIds?: string[] }[];
 };
 
 export function historyThreadIDs(record: GmailHistoryRecord): string[] {
@@ -195,13 +172,81 @@ export function historyThreadIDs(record: GmailHistoryRecord): string[] {
   return ids;
 }
 
+/** Gmail rejects a batchModify with more ids than this. */
+export const MAX_BATCH_MODIFY_IDS = 1000;
+
 const UA = "z8l/0.1";
 
+const BASE = "https://gmail.googleapis.com/gmail/v1/";
+
+/** Every field list trims the response only. Quota units are charged per method, not per byte. */
+const FIELDS = {
+  profile: "emailAddress,historyId",
+  threadPage: "threads/id,nextPageToken",
+  threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
+  history:
+    "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
+} as const;
+
+const METADATA_HEADERS = [
+  "From",
+  "To",
+  "Cc",
+  "Subject",
+  "Date",
+  "Message-ID",
+  "References",
+  "In-Reply-To",
+  "List-Unsubscribe",
+  "List-Unsubscribe-Post",
+];
+
+export class GmailHistoryTooLargeError extends Error {
+  constructor() {
+    super("Gmail history is too large to replay");
+    this.name = "GmailHistoryTooLargeError";
+  }
+}
+
+export type GmailClientOptions = {
+  /** Which Google user's quota this client spends. Defaults to the one signed-in account. */
+  userKey?: string;
+  limiter?: GmailLimiter;
+  /** `Priority.send` > `Priority.interactive` > `Priority.background`. */
+  priority?: PriorityValue;
+  fetchImpl?: typeof fetch;
+  random?: () => number;
+};
+
+export type GmailWatchResponse = { historyId?: string; expiration?: string };
+
+type RequestSpec = {
+  method: "GET" | "POST" | "PUT" | "DELETE";
+  path: string;
+  query?: URLSearchParams;
+  body?: unknown;
+  /** Quota units this call costs. */
+  cost: number;
+};
+
 export class GmailAPIClient {
-  constructor(private accessToken: string) {}
+  private readonly limiter: GmailLimiter;
+  private readonly priority: PriorityValue;
+  private readonly fetchImpl: typeof fetch;
+  private readonly random: () => number;
+
+  constructor(
+    private accessToken: string,
+    options: GmailClientOptions = {},
+  ) {
+    this.limiter = options.limiter ?? limiterFor(options.userKey ?? "me");
+    this.priority = options.priority ?? Priority.background;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    this.random = options.random ?? Math.random;
+  }
 
   profile(): Promise<GmailProfile> {
-    return this.get("users/me/profile");
+    return this.get("users/me/profile", fields(FIELDS.profile), gmailUnits("getProfile"));
   }
 
   async threadPage(args: {
@@ -216,9 +261,11 @@ export class GmailAPIClient {
     if (query) items.set("q", query);
     for (const label of args.labelIds ?? []) items.append("labelIds", label);
     if (args.pageToken) items.set("pageToken", args.pageToken);
+    items.set("fields", FIELDS.threadPage);
     const page = await this.get<{ threads?: { id: string }[]; nextPageToken?: string }>(
       "users/me/threads",
       items,
+      gmailUnits("threads.list"),
     );
     return {
       ids: page.threads?.map((t) => t.id) ?? [],
@@ -228,15 +275,33 @@ export class GmailAPIClient {
 
   thread(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread> {
     const items = new URLSearchParams();
+    const path = `users/me/threads/${encodeURIComponent(id)}`;
     if (detail === "full") {
       items.set("format", "full");
-      return this.get(`users/me/threads/${encodeURIComponent(id)}`, items);
+      return this.get(path, items, gmailUnits("threads.get", "full"));
     }
     items.set("format", "metadata");
-    for (const header of ["From", "To", "Cc", "Subject", "Date", "Message-ID", "References", "In-Reply-To"]) {
-      items.append("metadataHeaders", header);
-    }
-    return this.get(`users/me/threads/${encodeURIComponent(id)}`, items);
+    for (const header of METADATA_HEADERS) items.append("metadataHeaders", header);
+    items.set("fields", FIELDS.threadMetadata);
+    return this.get(path, items, gmailUnits("threads.get", "metadata"));
+  }
+
+  /**
+   * The RFC 5322 Message-ID of one message, for "copy message link" on a message whose headers were
+   * never cached. 20 units (messages.get, metadata), one header, nothing else in the response.
+   */
+  async rfcMessageID(gmailMessageID: string): Promise<string | undefined> {
+    const items = new URLSearchParams();
+    items.set("format", "metadata");
+    items.append("metadataHeaders", "Message-ID");
+    items.set("fields", "id,payload/headers");
+    const message = await this.get<{ payload?: { headers?: { name: string; value: string }[] } }>(
+      `users/me/messages/${encodeURIComponent(gmailMessageID)}`,
+      items,
+      gmailUnits("messages.get", "metadata"),
+    );
+    const header = message.payload?.headers?.find((h) => h.name.toLowerCase() === "message-id");
+    return header?.value;
   }
 
   async threadIfExists(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread | null> {
@@ -248,10 +313,19 @@ export class GmailAPIClient {
     }
   }
 
-  async history(startHistoryId: string): Promise<{ records: GmailHistoryRecord[]; historyId: string }> {
+  /**
+   * Changes since `startHistoryId`. `maxPages` bounds how much history one call will replay;
+   * past it we throw `GmailHistoryTooLargeError` and the caller does a bounded full resync.
+   */
+  async history(
+    startHistoryId: string,
+    options: { maxPages?: number } = {},
+  ): Promise<{ records: GmailHistoryRecord[]; historyId: string }> {
+    const maxPages = options.maxPages ?? 8;
     const records: GmailHistoryRecord[] = [];
     let pageToken: string | undefined;
     let latest = startHistoryId;
+    let pages = 0;
     while (true) {
       const items = new URLSearchParams();
       items.set("startHistoryId", startHistoryId);
@@ -260,33 +334,72 @@ export class GmailAPIClient {
         items.append("historyTypes", type);
       }
       if (pageToken) items.set("pageToken", pageToken);
+      items.set("fields", FIELDS.history);
       const page = await this.get<{
         history?: GmailHistoryRecord[];
         nextPageToken?: string;
         historyId?: string;
-      }>("users/me/history", items);
+      }>("users/me/history", items, gmailUnits("history.list"));
+      pages += 1;
       records.push(...(page.history ?? []));
       if (page.historyId) latest = page.historyId;
       pageToken = page.nextPageToken;
       if (!pageToken) break;
+      if (pages >= maxPages) throw new GmailHistoryTooLargeError();
     }
     return { records, historyId: latest };
   }
 
+  /** `users.watch`. Gmail pushes to `topicName` until the watch expires (7 days). */
+  watch(topicName: string): Promise<GmailWatchResponse> {
+    return this.post<GmailWatchResponse>("users/me/watch", { topicName }, gmailUnits("watch"));
+  }
+
+  async stopWatch(): Promise<void> {
+    await this.post("users/me/stop", {}, gmailUnits("stop"));
+  }
+
   async modifyThread(id: string, addLabelIds: string[] = [], removeLabelIds: string[] = []): Promise<void> {
-    await this.post(`users/me/threads/${encodeURIComponent(id)}/modify`, {
-      addLabelIds: addLabelIds.length ? addLabelIds : undefined,
-      removeLabelIds: removeLabelIds.length ? removeLabelIds : undefined,
-    });
+    await this.post(
+      `users/me/threads/${encodeURIComponent(id)}/modify`,
+      {
+        addLabelIds: addLabelIds.length ? addLabelIds : undefined,
+        removeLabelIds: removeLabelIds.length ? removeLabelIds : undefined,
+      },
+      gmailUnits("threads.modify"),
+    );
+  }
+
+  /**
+   * `users.messages.batchModify`: the same label change on up to 1,000 messages for a flat 50 units,
+   * where threads.modify costs 10 per thread. Takes message ids, not thread ids.
+   */
+  async batchModifyMessages(ids: string[], addLabelIds: string[] = [], removeLabelIds: string[] = []): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    if (unique.length > MAX_BATCH_MODIFY_IDS) {
+      throw new Error(`batchModify takes at most ${MAX_BATCH_MODIFY_IDS} message ids`);
+    }
+    await this.post(
+      "users/me/messages/batchModify",
+      {
+        ids: unique,
+        addLabelIds: addLabelIds.length ? addLabelIds : undefined,
+        removeLabelIds: removeLabelIds.length ? removeLabelIds : undefined,
+      },
+      gmailUnits("messages.batchModify"),
+    );
   }
 
   async trashThread(id: string): Promise<void> {
-    await this.post(`users/me/threads/${encodeURIComponent(id)}/trash`, {});
+    await this.post(`users/me/threads/${encodeURIComponent(id)}/trash`, {}, gmailUnits("threads.trash"));
   }
 
   attachment(messageId: string, attachmentId: string): Promise<{ size?: number; data?: string }> {
     return this.get(
       `users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      undefined,
+      gmailUnits("messages.attachments.get"),
     );
   }
 
@@ -298,7 +411,7 @@ export class GmailAPIClient {
         type?: string;
         color?: { textColor?: string; backgroundColor?: string };
       }[];
-    }>("users/me/labels");
+    }>("users/me/labels", undefined, gmailUnits("labels.list"));
     return (page.labels ?? [])
       .flatMap((label) => {
         if (!label.id || !label.name) return [];
@@ -322,107 +435,114 @@ export class GmailAPIClient {
     const body: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
     const id = threadId?.trim();
     if (id) body.threadId = id;
-    return this.post<GmailSentMessage>("users/me/messages/send", body);
+    return this.post<GmailSentMessage>("users/me/messages/send", body, gmailUnits("messages.send"));
   }
 
   createDraft(rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
     const message: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
     const id = threadId?.trim();
     if (id) message.threadId = id;
-    return this.post<GmailDraft>("users/me/drafts", { message });
+    return this.post<GmailDraft>("users/me/drafts", { message }, gmailUnits("drafts.create"));
   }
 
   updateDraft(draftId: string, rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
     const message: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
     const thread = threadId?.trim();
     if (thread) message.threadId = thread;
-    return this.put<GmailDraft>(`users/me/drafts/${encodeURIComponent(draftId)}`, { id: draftId, message });
+    return this.put<GmailDraft>(
+      `users/me/drafts/${encodeURIComponent(draftId)}`,
+      { id: draftId, message },
+      gmailUnits("drafts.update"),
+    );
   }
 
   deleteDraft(draftId: string): Promise<void> {
     const id = draftId.trim();
     if (!id) return Promise.resolve();
-    return this.del(`users/me/drafts/${encodeURIComponent(id)}`);
+    return this.del(`users/me/drafts/${encodeURIComponent(id)}`, gmailUnits("drafts.delete"));
   }
 
-  private async get<T>(path: string, items?: URLSearchParams): Promise<T> {
-    const url = new URL(`https://gmail.googleapis.com/gmail/v1/${path}`);
-    if (items) url.search = items.toString();
-    const request = new Request(url, {
-      headers: {
-        Authorization: `Bearer ${this.accessToken}`,
-        "User-Agent": UA,
-      },
-    });
-    const data = await this.send(request);
-    return JSON.parse(data) as T;
+  private async get<T>(path: string, items: URLSearchParams | undefined, cost: number): Promise<T> {
+    const text = await this.execute({ method: "GET", path, query: items, cost });
+    return JSON.parse(text) as T;
   }
 
-  private async del(path: string): Promise<void> {
-    const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
-    const request = new Request(url, {
-      method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${this.accessToken}`,
-        "User-Agent": UA,
-      },
-    });
-    await this.send(request);
+  private async del(path: string, cost: number): Promise<void> {
+    await this.execute({ method: "DELETE", path, cost });
   }
 
-  private async put<T = void>(path: string, body: unknown): Promise<T> {
-    const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
-    const request = new Request(url, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${this.accessToken}`,
-        "Content-Type": "application/json",
-        "User-Agent": UA,
-      },
-      body: JSON.stringify(body),
-    });
-    const text = await this.send(request);
+  private async put<T = void>(path: string, body: unknown, cost: number): Promise<T> {
+    const text = await this.execute({ method: "PUT", path, body, cost });
     if (!text) return undefined as T;
     return JSON.parse(text) as T;
   }
 
-  private async post<T = void>(path: string, body: unknown): Promise<T> {
-    const url = `https://gmail.googleapis.com/gmail/v1/${path}`;
-    const request = new Request(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.accessToken}`,
-        "Content-Type": "application/json",
-        "User-Agent": UA,
-      },
-      body: JSON.stringify(body),
-    });
-    const text = await this.send(request);
+  private async post<T = void>(path: string, body: unknown, cost: number): Promise<T> {
+    const text = await this.execute({ method: "POST", path, body, cost });
     if (!text) return undefined as T;
     return JSON.parse(text) as T;
   }
 
-  private async send(request: Request): Promise<string> {
-    return queueForToken(this.accessToken).run(async () => {
-      let attempt = 0;
-      while (true) {
-        const response = await fetch(request.clone());
-        const text = await response.text();
-        if (response.ok) return text;
-        const retryAfterMs = parseRetryAfterMs(response);
-        const parsed = parseGoogleError(text, response.status);
-        if (shouldRetryGmailRequest(response.status, parsed, attempt, retryAfterMs)) {
+  /**
+   * One Gmail call: wait for quota budget, send, and retry quota errors, 5xx, and (for GETs)
+   * network failures with exponential backoff and jitter. Retries pay their units again,
+   * because Gmail counts rejected requests too.
+   */
+  private async execute(spec: RequestSpec): Promise<string> {
+    const url = new URL(BASE + spec.path);
+    if (spec.query) url.search = spec.query.toString();
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.accessToken}`,
+      "User-Agent": UA,
+    };
+    let body: string | undefined;
+    if (spec.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(spec.body);
+    }
+    let attempt = 0;
+    while (true) {
+      let response: Response;
+      try {
+        response = await this.limiter.run(
+          spec.cost,
+          () => this.fetchImpl(url, { method: spec.method, headers, body }),
+          this.priority,
+        );
+      } catch (error) {
+        if (spec.method === "GET" && attempt < MAX_ATTEMPTS - 1) {
           attempt += 1;
-          await sleep(gmailRetryBackoffMs(attempt, retryAfterMs));
+          await this.limiter.sleep(backoffDelayMs(attempt, undefined, this.random));
           continue;
         }
-        throw new GmailAPIError(response.status, parsed.message, {
-          retryAfterMs,
-          reason: parsed.reason,
-        });
+        throw error;
       }
-    });
+      const text = await response.text();
+      if (response.ok) return text;
+      const parsed = parseGoogleError(text, response.status);
+      const retryAfterMs =
+        parseRetryAfterMs(response) ?? retryAfterFromMessage(parsed.message, this.limiter.now());
+      if (shouldRetry(response.status, parsed, attempt, retryAfterMs)) {
+        attempt += 1;
+        const delay = backoffDelayMs(attempt, retryAfterMs, this.random);
+        if (isQuotaFailure(response.status, parsed)) {
+          // Everyone waits, not just this call. The bucket restarts empty afterwards.
+          this.limiter.pauseFor(delay);
+        } else {
+          await this.limiter.sleep(delay);
+        }
+        continue;
+      }
+      throw new GmailAPIError(response.status, parsed.message, {
+        retryAfterMs,
+        reason: parsed.reason,
+      });
+    }
   }
+}
+
+function fields(value: string): URLSearchParams {
+  return new URLSearchParams({ fields: value });
 }
 
 function encodeBase64Url(buffer: Buffer): string {
@@ -461,13 +581,4 @@ function parseRetryAfterMs(response: Response): number | undefined {
   const when = Date.parse(raw);
   if (Number.isFinite(when)) return Math.max(0, when - Date.now());
   return undefined;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function jitterMs(max: number): number {
-  if (max <= 0) return 0;
-  return Math.floor(Math.random() * max);
 }

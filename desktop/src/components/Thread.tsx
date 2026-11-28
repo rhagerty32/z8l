@@ -1,10 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
-import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
+import { UnsubscribeBar } from "./UnsubscribeBar";
+import { CopyLinkItems } from "./CopyLinkItems";
+import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
-import { HtmlPreviewModal, RawHtmlViewer } from "./RawHtmlViewer";
+import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
@@ -16,7 +18,7 @@ import { isJevClassifiable, useJevMessageUi, useThreadJev } from "../useThreadJe
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { Copy, FileCode, Forward, Link2, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import {
@@ -36,14 +38,10 @@ import { linkSegments } from "../messageLinks";
 import { focusSelectedListRow, rememberSurfaceFocus } from "../surfaceFocus";
 import {
   eventMatchesShortcut,
-  formatShortcutLabel,
-  getBinding,
   isRecordingShortcut,
   isTypingTarget,
   useShortcutBindings,
-  type ShortcutBinding,
 } from "../shortcuts";
-import { ShortcutKeys } from "./ShortcutHint";
 import {
   formatCopiedMessage,
   formatCopiedTranscript,
@@ -52,7 +50,8 @@ import {
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
-import { actions, type AppState } from "../store";
+import { actions, getState, useAppStable, type StableState } from "../store";
+import { copyMessageLink } from "../copyLinks";
 import {
   highlightHtmlRoot,
   highlightPlain,
@@ -69,7 +68,6 @@ import {
   bubbleSenderLabel,
   digestContaining,
   digestMinCount,
-  peelHtmlSignature,
   presentTimeline,
   quoteMeta,
   splitSignature,
@@ -96,17 +94,41 @@ import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./Attachm
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
+import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
-import { ShortcutHint } from "./ShortcutHint";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
-import { SlackHeaderButton } from "./SlackSend";
+import { SlackHeaderButton } from "./SlackHeaderButton";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
+type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
+
+/**
+ * The reply editor with its own text state. Keystrokes update this component and `replyDrafts`
+ * (memory now, storage on a debounce); the rest of the app does not hear about them. Outside changes
+ * (an AI draft, a restore after a failed send, a discard) arrive through `useReplyDraftExternal`.
+ */
+function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
+  const external = useReplyDraftExternal(conversationId);
+  const [value, setValue] = useState(() => replyDrafts.get(conversationId));
+  const [seenRev, setSeenRev] = useState(external.rev);
+  if (seenRev !== external.rev) {
+    setSeenRev(external.rev);
+    setValue(external.html);
+  }
+  const onChange = useCallback(
+    (html: string) => {
+      setValue(html);
+      replyDrafts.edit(conversationId, html);
+    },
+    [conversationId],
+  );
+  return <Composer {...props} value={value} onChange={onChange} />;
+}
+
 export function Thread({
-  state,
   conversation,
   active = true,
   onActivate,
@@ -115,7 +137,6 @@ export function Thread({
   slot,
   restIndex,
 }: {
-  state: AppState;
   conversation: Conversation;
   active?: boolean;
   onActivate?: () => void;
@@ -124,6 +145,7 @@ export function Thread({
   slot?: string;
   restIndex?: number;
 }) {
+  const state = useAppStable();
   const prefs = useAppPrefs();
   useShortcutBindings();
   const splitDrag = useSplitDrag();
@@ -149,7 +171,8 @@ export function Thread({
   const classifyMessage = useCallback((message: Message) => {
     classifyLatest.current(message);
   }, []);
-  const draft = state.draftByThread[conversation.id] ?? "";
+  // Draft text is not in the app store. Only "has any text" is read here, so typing does not re-render Thread.
+  const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
     () => typingKeysForThread(conversation, messages),
@@ -161,7 +184,7 @@ export function Thread({
   const [dismissed, setDismissed] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const workspaceFind = useWorkspaceFind(state);
+  const workspaceFind = useWorkspaceFind();
   const findOpen = workspaceFind.open;
   const findQuery = workspaceFind.query;
   const [expandedBranchIDs, setExpandedBranchIDs] = useState<Set<string>>(new Set());
@@ -180,6 +203,8 @@ export function Thread({
   } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const linkBtnRef = useRef<HTMLButtonElement>(null);
+  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   useEffect(() => {
     registerHeaderConversationMenu(conversation.id, (anchor, seed) => {
       const point = headerMenuPoint(anchor);
@@ -341,9 +366,9 @@ export function Thread({
       reportTailscaleTyping([], false);
       return;
     }
-    const typing = editorPlainText(draft).length > 0 && typingKeys.length > 0;
+    const typing = draftHasText && typingKeys.length > 0;
     reportTailscaleTyping(typingKeys, typing);
-  }, [active, conversation.id, draft, typingKeys]);
+  }, [active, conversation.id, draftHasText, typingKeys]);
 
   useEffect(() => {
     return () => reportTailscaleTyping([], false);
@@ -461,7 +486,7 @@ export function Thread({
 
   useEffect(() => {
     if (!active || !state.draftReplyAvailable || dismissed) return;
-    if (editorPlainText(draft)) return;
+    if (draftHasText) return;
     const last = messages.at(-1);
     if (!last || selfEmails.has(last.from.toLowerCase())) {
       setSuggestedHTML(null);
@@ -499,7 +524,7 @@ export function Thread({
     active &&
     state.draftReplyAvailable &&
     !dismissed &&
-    !editorPlainText(draft) &&
+    !draftHasText &&
     Boolean(messages.at(-1) && !selfEmails.has(messages.at(-1)!.from.toLowerCase())) &&
     (suggesting || Boolean(suggestedHTML));
 
@@ -508,7 +533,7 @@ export function Thread({
     setDrafting(true);
     setDraftError(null);
     try {
-      const html = await generateReply(state, conversation, messages, draft);
+      const html = await generateReply(state, conversation, messages, getReplyDraft(conversation.id));
       actions().setThreadDraft(conversation.id, html);
       setDismissed(true);
     } catch (error) {
@@ -651,33 +676,47 @@ export function Thread({
           </button>
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
-          <ShortcutHint label="Conversation actions" binding={getBinding("openConversationMenu")} placement="bottom">
-            <button
-              ref={moreBtnRef}
-              className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
-              type="button"
-              data-thread-action="more"
-              title={
-                formatShortcutLabel(getBinding("openConversationMenu"))
-                  ? `Conversation actions (${formatShortcutLabel(getBinding("openConversationMenu"))})`
-                  : "Conversation actions"
-              }
-              aria-label="Conversation actions"
-              aria-haspopup="menu"
-              aria-expanded={Boolean(headerMenu)}
-              onClick={(event) => {
-                event.stopPropagation();
-                const button = moreBtnRef.current;
-                if (!button) return;
-                const point = headerMenuPoint(button);
-                setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
-              }}
-            >
-              <Icon name="more" />
-            </button>
-          </ShortcutHint>
+          <button
+            ref={linkBtnRef}
+            className={linkMenu ? "icon-btn is-on" : "icon-btn"}
+            type="button"
+            data-thread-action="copy-link"
+            title="Copy link"
+            aria-label="Copy link"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(linkMenu)}
+            onClick={(event) => {
+              event.stopPropagation();
+              const button = linkBtnRef.current;
+              if (!button) return;
+              const point = headerMenuPoint(button);
+              setLinkMenu((open) => (open ? null : { ...point, returnTo: button }));
+            }}
+          >
+            <Link2 size={16} strokeWidth={1.75} />
+          </button>
+          <button
+            ref={moreBtnRef}
+            className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
+            type="button"
+            data-thread-action="more"
+            title="Conversation actions"
+            aria-label="Conversation actions"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(headerMenu)}
+            onClick={(event) => {
+              event.stopPropagation();
+              const button = moreBtnRef.current;
+              if (!button) return;
+              const point = headerMenuPoint(button);
+              setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
+            }}
+          >
+            <Icon name="more" />
+          </button>
         </div>
       </header>
+      <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
       <div ref={scroller} className="thread-scroll">
         <div className="thread-scroll-inner">
           <ReviewDetail state={state} conversationId={conversation.id} />
@@ -725,10 +764,9 @@ export function Thread({
         </div>
       </div>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
-      <Composer
+      <ReplyComposer
+        conversationId={conversation.id}
         placeholder={replyPlaceholder(others)}
-        value={draft}
-        onChange={(value) => actions().setThreadDraft(conversation.id, value)}
         onSend={() => actions().sendReply(conversation.id)}
         reviewKey={conversation.id}
         accountId={state.account?.email}
@@ -770,7 +808,7 @@ export function Thread({
         onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
         dock="reply"
         canDiscard={Boolean(
-          editorPlainText(draft) ||
+          draftHasText ||
             state.draftAttachmentsByThread[conversation.id]?.length ||
             state.pendingLabelsByThread[conversation.id]?.length ||
             addressingCustomized,
@@ -779,6 +817,16 @@ export function Thread({
         sending={(state.messages[conversation.id] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={conversation.id}
       />
+      {linkMenu ? (
+        <ContextMenu x={linkMenu.x} y={linkMenu.y} returnTo={linkMenu.returnTo} onClose={() => setLinkMenu(null)}>
+          <CopyLinkItems
+            conversation={conversation}
+            messages={messages}
+            message={null}
+            onDone={() => setLinkMenu(null)}
+          />
+        </ContextMenu>
+      ) : null}
       {headerMenu ? (
         <ContextMenu
           x={headerMenu.x}
@@ -879,8 +927,6 @@ function useToneEnter(tone: string | undefined) {
   return enter;
 }
 
-const ORDER_LEFT: ShortcutBinding = { key: "arrowleft" };
-const ORDER_RIGHT: ShortcutBinding = { key: "arrowright" };
 
 function ThreadJevOrder({
   count,
@@ -980,10 +1026,6 @@ function ThreadJevOrder({
           Chronological
         </button>
       </div>
-      <span className="thread-jev-keys" aria-hidden>
-        <ShortcutKeys binding={ORDER_LEFT} />
-        <ShortcutKeys binding={ORDER_RIGHT} />
-      </span>
       {reordered ? <span className="thread-jev-note">Priority order</span> : null}
       <span className="sr-only">Use arrow keys to switch order. Press Escape to leave.</span>
     </div>
@@ -998,7 +1040,7 @@ function threadScrolledToEnd(el: HTMLElement) {
   return el.scrollHeight - el.clientHeight - el.scrollTop <= 40;
 }
 
-function personForTyper(state: AppState, typer: { email: string; name: string }): Person {
+function personForTyper(state: StableState, typer: { email: string; name: string }): Person {
   const email = typer.email.toLowerCase();
   const known = state.people[email] ?? state.people[typer.email];
   if (known) return known;
@@ -1059,7 +1101,7 @@ function TimelineRow({
   onViewRaw,
 }: {
   item: PresentedItem;
-  state: AppState;
+  state: StableState;
   expandedBranchIDs: Set<string>;
   expandedDigestIDs: Set<string>;
   findQuery: string;
@@ -1221,7 +1263,7 @@ function SenderDigest({
   onViewRaw,
 }: {
   item: SenderDigestItem;
-  state: AppState;
+  state: StableState;
   expanded: boolean;
   findQuery: string;
   findHit: ThreadFindHit | null;
@@ -1333,7 +1375,7 @@ function SystemEvent({
 }
 
 async function generateReply(
-  state: AppState,
+  state: StableState,
   conversation: Conversation,
   messages: Message[],
   notes: string,
@@ -1352,6 +1394,21 @@ async function generateReply(
   const html = assembleReply(reply, built.addressAs, built.lastWasThanks);
   if (!editorPlainText(html)) throw new Error("Apple Intelligence returned an empty draft.");
   return html;
+}
+
+/** Link actions in a message menu. Reads the conversation when the menu opens, so bubbles never subscribe to the store for it. */
+function BubbleCopyLinks({
+  message,
+  threadMessages,
+  onDone,
+}: {
+  message: Message;
+  threadMessages: Message[];
+  onDone: () => void;
+}) {
+  const conversation = getState().conversations.find((item) => item.id === message.conversationID);
+  if (!conversation) return null;
+  return <CopyLinkItems conversation={conversation} messages={threadMessages} message={message} onDone={onDone} />;
 }
 
 function Bubble({
@@ -1549,6 +1606,11 @@ function Bubble({
       const target = bubbleRef.current;
       if (action === "copy") {
         void navigator.clipboard.writeText(copyMessageText(who.name, message));
+        if (target) restoreContextMenuFocus(target);
+        return;
+      }
+      if (action === "copy-link") {
+        void copyMessageLink(message.conversationID, message);
         if (target) restoreContextMenuFocus(target);
         return;
       }
@@ -1907,7 +1969,6 @@ function Bubble({
         <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
           <MenuItem
             icon={<Reply size={14} strokeWidth={1.75} />}
-            shortcut={getBinding("focusReply")}
             onClick={() => {
               onReply(message, "reply");
               close();
@@ -1917,7 +1978,6 @@ function Bubble({
           </MenuItem>
           <MenuItem
             icon={<ReplyAll size={14} strokeWidth={1.75} />}
-            shortcut={getBinding("replyAll")}
             onClick={() => {
               onReply(message, "replyAll");
               close();
@@ -1927,7 +1987,6 @@ function Bubble({
           </MenuItem>
           <MenuItem
             icon={<Forward size={14} strokeWidth={1.75} />}
-            shortcut={getBinding("forwardMessage")}
             onClick={() => {
               onForward(message);
               close();
@@ -1958,6 +2017,16 @@ function Bubble({
           >
             Copy as quote
           </MenuItem>
+          <MenuDivider />
+          <BubbleCopyLinks
+            message={message}
+            threadMessages={threadMessages}
+            onDone={() => {
+              const target = bubbleRef.current;
+              close();
+              if (target) restoreContextMenuFocus(target);
+            }}
+          />
           <MenuDivider />
           <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
             <div className="menu-kicker">Raw</div>
@@ -2108,16 +2177,8 @@ function MessageBody({
       );
     }
   }
-  let rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
-  if (rawHtml && hideSignature) rawHtml = peelHtmlSignature(rawHtml).visible;
-  const safe = rawHtml
-    ? emailHtmlForBubble(rawHtml, {
-        senderName,
-        senderEmail: message.from,
-        knownSignature,
-        peelSignature: hideSignature,
-      })
-    : "";
+  const bodyHints = { hideSignature, senderName, knownSignature };
+  const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {
     return (
       <div className="message-clamp">
@@ -2126,12 +2187,7 @@ function MessageBody({
       </div>
     );
   }
-  const plain = peelEmail(looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body, {
-    senderName,
-    senderEmail: message.from,
-    knownSignature,
-    peelSignature: hideSignature,
-  }).visibleText.trim();
+  const plain = messageBubblePlain(message, bodyHints);
   if (!plain) return null;
   const bodyHit = findHit?.field === "body" && findHit.messageID === message.id ? findHit : null;
   const parts = highlightPlain(plain, findQuery, bodyHit, "body", message.id);
@@ -2235,7 +2291,7 @@ function quotedBodyFrom(messages: Message[], email: string | null, selfEmail?: s
   return plain || null;
 }
 
-function senderPerson(state: AppState): Person | null {
+function senderPerson(state: StableState): Person | null {
   if (!state.account) return null;
   return (
     state.people[state.account.email] ?? {
@@ -2256,7 +2312,7 @@ function replyPlaceholder(others: Person[]): string {
 type RawSection = "headers" | "plain" | "mime" | "html";
 
 function replyAround(
-  state: AppState,
+  state: StableState,
   conversation: Conversation,
   message: Message,
   mode: "reply" | "replyAll",
@@ -2286,7 +2342,7 @@ function replyAround(
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
 }
 
-function forwardMessage(state: AppState, conversation: Conversation, message: Message) {
+function forwardMessage(state: StableState, conversation: Conversation, message: Message) {
   const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
   const date = new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
   const to = message.recipientEmails.join(", ");
@@ -2320,7 +2376,7 @@ function forwardSubject(subject: string) {
   return `Fwd: ${trimmed}`;
 }
 
-function copySenderName(state: AppState, message: Message): string {
+function copySenderName(state: StableState, message: Message): string {
   const person = state.people[message.from.toLowerCase()] ?? state.people[message.from];
   if (person?.name.trim()) return person.name.trim();
   if (state.account && message.from.toLowerCase() === state.account.email.toLowerCase()) {
@@ -2351,7 +2407,7 @@ function fullHtmlBody(message: Message) {
   return "";
 }
 
-function conversationSubject(state: AppState, conversationID: string) {
+function conversationSubject(state: StableState, conversationID: string) {
   return state.conversations.find((item) => item.id === conversationID)?.subject ?? "";
 }
 
@@ -2399,11 +2455,6 @@ function ThreadTitleRename({
   );
 }
 
-const RAW_LEFT: ShortcutBinding = { key: "arrowleft" };
-const RAW_RIGHT: ShortcutBinding = { key: "arrowright" };
-const RAW_TAB: ShortcutBinding = { key: "tab" };
-const RAW_ENTER: ShortcutBinding = { key: "enter" };
-const RAW_ESCAPE: ShortcutBinding = { key: "escape" };
 
 const RAW_SECTIONS: { key: RawSection; label: string }[] = [
   { key: "headers", label: "Headers" },
@@ -2445,7 +2496,7 @@ function RawMessageSheet({
   onSection,
   onClose,
 }: {
-  state: AppState;
+  state: StableState;
   conversation: Conversation;
   message: Message;
   section: RawSection;
@@ -2603,7 +2654,6 @@ function RawMessageSheet({
             onPointerEnter={() => setSelectedKey("close")}
           >
             Close
-            <ShortcutKeys binding={RAW_ESCAPE} />
           </button>
         </header>
         <div className="raw-section-row" role="tablist" aria-label="Raw section">
@@ -2645,25 +2695,6 @@ function RawMessageSheet({
           {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
         </div>
         <footer className="attach-preview-footer">
-          <p className="attach-preview-hints">
-            <span>
-              <ShortcutKeys binding={RAW_LEFT} />
-              <ShortcutKeys binding={RAW_RIGHT} />
-              section
-            </span>
-            <span>
-              <ShortcutKeys binding={RAW_TAB} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={RAW_ENTER} />
-              select
-            </span>
-            <span>
-              <ShortcutKeys binding={RAW_ESCAPE} />
-              close
-            </span>
-          </p>
         </footer>
       </div>
     </div>,

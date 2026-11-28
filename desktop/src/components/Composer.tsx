@@ -86,13 +86,9 @@ import {
 } from "../editorSettings";
 import {
   eventMatchesShortcut,
-  formatShortcutLabel,
   isRecordingShortcut,
   matchesAnyShortcut,
-  useShortcutBindings,
-  type ShortcutBinding,
 } from "../shortcuts";
-import { ShortcutKeys } from "./ShortcutHint";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
@@ -103,7 +99,7 @@ import {
   toggleComposerReview,
   useReviewWindow,
 } from "../reviewWindow";
-import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
+import { ComposerHubSpotMenu } from "./lazyViews";
 import { ComposerSizeMenu, focusRing, focusSibling, primeRovingTab } from "./ComposerSizeMenu";
 import { shouldWarnForgottenAttachment } from "../emailExtract";
 import {
@@ -200,11 +196,6 @@ function useSlashSnippets() {
   return useSyncExternalStore(subscribeSlashSnippets, getSlashSnippets, getSlashSnippets);
 }
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function slashKicker(query: string | null): string {
   const token = (query ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
@@ -493,7 +484,6 @@ export function Composer({
   const typingFormats = useRef<InlineFlags>({ ...emptyInlineFlags });
   const typingPaint = useRef<TypingPaint>({ ...emptyTypingPaint });
   const typingAnchor = useRef<{ node: Node; offset: number } | null>(null);
-  const bindings = useShortcutBindings();
   const editorSettings = useEditorSettings();
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
@@ -1255,9 +1245,6 @@ export function Composer({
           <button type="button" className="composer-parked" onClick={resumeParked}>
             <span className="composer-parked-kicker">Reply</span>
             <span className="composer-parked-text">{parkedText}</span>
-            <span className="composer-parked-hint">
-              <ShortcutKeys binding={bindings.focusReply} />
-            </span>
           </button>
         ) : null}
         <div className="composer-card-body" hidden={parked}>
@@ -1359,14 +1346,11 @@ export function Composer({
                       className="composer-tool"
                       type="button"
                       data-composer-tool=""
-                      title={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
-                      aria-label={`Attach file (${formatShortcutLabel(bindings.attachFile)})`}
+                      title="Attach file"
+                      aria-label="Attach file"
                       onClick={() => attachInputRef.current?.click()}
                     >
                       <Paperclip size={15} strokeWidth={1.75} aria-hidden />
-                      <span className="composer-tool-hint">
-                        <ShortcutKeys binding={bindings.attachFile} />
-                      </span>
                     </button>
                   ) : null}
                   {onDraftReply ? (
@@ -1403,8 +1387,8 @@ export function Composer({
                           className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
                           type="button"
                           data-composer-tool=""
-                          title={`Bold (${formatShortcutLabel(bindings.formatBold)})`}
-                          aria-label={`Bold (${formatShortcutLabel(bindings.formatBold)})`}
+                          title="Bold"
+                          aria-label="Bold"
                           aria-pressed={formatState.bold}
                           onMouseDown={(e) => {
                             e.preventDefault();
@@ -1413,9 +1397,6 @@ export function Composer({
                           onClick={() => runFormat("bold")}
                         >
                           <Bold size={15} strokeWidth={1.75} aria-hidden />
-                          <span className="composer-tool-hint">
-                            <ShortcutKeys binding={bindings.formatBold} />
-                          </span>
                         </button>
                       ) : null}
                       {editorSettings.showItalic ? (
@@ -1423,8 +1404,8 @@ export function Composer({
                           className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
                           type="button"
                           data-composer-tool=""
-                          title={`Italic (${formatShortcutLabel(bindings.formatItalic)})`}
-                          aria-label={`Italic (${formatShortcutLabel(bindings.formatItalic)})`}
+                          title="Italic"
+                          aria-label="Italic"
                           aria-pressed={formatState.italic}
                           onMouseDown={(e) => {
                             e.preventDefault();
@@ -1433,9 +1414,6 @@ export function Composer({
                           onClick={() => runFormat("italic")}
                         >
                           <Italic size={15} strokeWidth={1.75} aria-hidden />
-                          <span className="composer-tool-hint">
-                            <ShortcutKeys binding={bindings.formatItalic} />
-                          </span>
                         </button>
                       ) : null}
                     </div>
@@ -1476,11 +1454,9 @@ export function Composer({
                     onClick={() => toggleComposerReview(reviewKey, accountId)}
                   >
                     Review Window
-                    <ShortcutKeys binding={bindings.toggleReview} />
                   </button>
                   <button type="button" className="composer-send" onClick={() => trySend()}>
                     {reviewOn ? "Send with review" : "Send"}
-                    <ShortcutKeys binding={reviewOn ? bindings.sendWithReview : bindings.send} />
                   </button>
                 </div>
               ) : null}
@@ -1542,7 +1518,6 @@ export function Composer({
               }}
             >
               Discard
-              <ShortcutKeys binding={ENTER_BINDING} />
             </button>
           </div>
         ) : null}
@@ -1593,19 +1568,8 @@ export function Composer({
                 </button>
                 <button ref={attachPrimaryRef} type="button" className="composer-prompt-primary" onClick={sendAnyway}>
                   Send anyway
-                  <ShortcutKeys binding={ENTER_BINDING} />
                 </button>
               </div>
-              <p className="composer-prompt-hints">
-                <span>
-                  <ShortcutKeys binding={ESCAPE_BINDING} />
-                  dismiss
-                </span>
-                <span>
-                  <ShortcutKeys binding={ENTER_BINDING} />
-                  send anyway
-                </span>
-              </p>
             </div>
           ) : null}
           {markdownPasteOpen ? (
@@ -1646,19 +1610,8 @@ export function Composer({
                   onClick={() => commitMarkdownPaste(true)}
                 >
                   Parse
-                  <ShortcutKeys binding={ENTER_BINDING} />
                 </button>
               </div>
-              <p className="composer-prompt-hints">
-                <span>
-                  <ShortcutKeys binding={ESCAPE_BINDING} />
-                  paste as text
-                </span>
-                <span>
-                  <ShortcutKeys binding={ENTER_BINDING} />
-                  parse
-                </span>
-              </p>
             </div>
           ) : null}
           {slashOpen ? (
@@ -1708,27 +1661,6 @@ export function Composer({
                 })}
                 </div>
               </div>
-              <footer className="slash-menu-footer">
-                <p className="slash-menu-hints">
-                  <span>
-                    <ShortcutKeys binding={UP_BINDING} />
-                    <ShortcutKeys binding={DOWN_BINDING} />
-                    move
-                  </span>
-                  <span>
-                    <ShortcutKeys binding={TAB_BINDING} />
-                    cycle
-                  </span>
-                  <span>
-                    <ShortcutKeys binding={ENTER_BINDING} />
-                    apply
-                  </span>
-                  <span>
-                    <ShortcutKeys binding={ESCAPE_BINDING} />
-                    close
-                  </span>
-                </p>
-              </footer>
             </div>
           ) : null}
           {suggestionPlaceholder ? (

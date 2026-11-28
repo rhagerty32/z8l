@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { accountChoices } from "../accountSwitcher";
 import {
   getAppPrefs,
@@ -40,6 +40,7 @@ import { useThreadMultiSelect } from "../threadMultiSelect";
 import {
   paletteContextLabel,
   readPaletteRecent,
+  recentRank,
   rememberPaletteCommand,
   scoreFields,
 } from "../commandPaletteMatch";
@@ -56,6 +57,9 @@ import {
 import { recentSearchPreview } from "../uiPreview";
 import { getSignature, setSignature } from "../signatureStore";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { copyThreadLink } from "../copyLinks";
+import { runUnsubscribe } from "../unsubscribe";
+import { unsubscribeHint, unsubscribeTarget } from "../unsubscribeLinks";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import {
   dispatchMessageAction,
@@ -77,7 +81,6 @@ import { getWorkspaceFind, openWorkspaceFind, stepWorkspaceFind, visibleThreadID
 import { rememberFindOpener } from "./ThreadFindBar";
 import {
   eventMatchesBinding,
-  formatShortcutLabel,
   getBinding,
   type ShortcutBinding,
   type ShortcutId,
@@ -86,7 +89,6 @@ import {
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { focusLatestActionToast } from "./ActionToasts";
 import { EmptyState, SurfaceHint } from "./EmptyState";
-import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
 import { arriveAtNav } from "../mailboxLanding";
@@ -97,6 +99,7 @@ import {
   conversationWaitingStatus,
   FOLDERS,
   TABS,
+  useAppState,
   type AppState,
   type SettingsSection,
 } from "../store";
@@ -199,6 +202,8 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   "ask-grok": ["grok", "summarize"],
   "send-slack": ["slack"],
   "copy-message": ["copy"],
+  "copy-thread-link": ["link", "url", "permalink", "share"],
+  "copy-message-link": ["link", "url", "permalink", "message id", "share"],
   "copy-quote": ["quote"],
   "view-raw-headers": ["headers", "raw"],
   "view-raw-plain": ["plain", "raw body"],
@@ -293,11 +298,7 @@ const FOLDER_SHORTCUT: Record<(typeof FOLDERS)[number]["id"], ShortcutId> = {
   trash: "navTrash",
 };
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const FILTER_BINDING: ShortcutBinding = { key: "enter", meta: true };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const RETURN_CLASS = "command-palette-return";
 let paletteFromThread = false;
 
@@ -352,7 +353,15 @@ export function restoreCommandPaletteFocus(target: HTMLElement | null) {
   el.addEventListener("blur", clear);
 }
 
-export function CommandPalette({
+type CommandPaletteProps = Omit<Parameters<typeof CommandPaletteView>[0], "state">;
+
+/** Mounted only while the palette is open, so it can subscribe to the whole store without costing the closed app anything. */
+export function CommandPalette(props: CommandPaletteProps) {
+  const state = useAppState();
+  return <CommandPaletteView state={state} {...props} />;
+}
+
+function CommandPaletteView({
   state,
   onClose,
   onShowKeyboardHelp,
@@ -463,17 +472,7 @@ export function CommandPalette({
   const activeRow = rows[activeIndex];
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
   const canClear = searching && rows.length === 0;
-  const enterLabel = enterWord(activeRow, canClear);
-  const escapeLabel = searching ? "clear" : "close";
   const filterQuery = queryToApply(query, activeRow);
-  const footerLabel = [
-    `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move`,
-    `${formatShortcutLabel(ENTER_BINDING)} ${enterLabel}`,
-    filterQuery ? `${formatShortcutLabel(FILTER_BINDING)} filter` : "",
-    `${formatShortcutLabel(ESCAPE_BINDING)} ${escapeLabel}`,
-  ]
-    .filter(Boolean)
-    .join(", ");
 
   const clearSearch = () => {
     setQuery("");
@@ -591,7 +590,6 @@ export function CommandPalette({
                 canClear ? (
                   <SurfaceHint
                     label="Clear"
-                    binding={ESCAPE_BINDING}
                     buttonRef={clearRef}
                     onClick={clearSearch}
                   />
@@ -621,7 +619,13 @@ export function CommandPalette({
                       tabIndex={-1}
                       role="option"
                       aria-selected={selected}
-                      className={selected ? "command-palette-row is-active" : "command-palette-row"}
+                      className={[
+                        "command-palette-row",
+                        selected ? "is-active" : "",
+                        row.kind === "command" ? "is-command" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                       onMouseEnter={() => setActive(index)}
                       onClick={() => run(index)}
                     >
@@ -630,14 +634,6 @@ export function CommandPalette({
                         <strong>{highlightedText(copy.title, copy.indexes)}</strong>
                         <em>{copy.subtitle}</em>
                       </span>
-                      {row.kind === "command" && commandHasKeys(row.item) ? (
-                        <span className="command-palette-keys">
-                          <ShortcutAlternates
-                            binding={commandKeys(row.item)}
-                            sequence={commandSequence(row.item)}
-                          />
-                        </span>
-                      ) : null}
                       {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
                     </button>
                   </div>
@@ -646,29 +642,6 @@ export function CommandPalette({
             </div>
           )}
         </div>
-        <footer className="command-palette-footer">
-          <p className="command-palette-footer-hints" aria-label={footerLabel}>
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              {enterLabel}
-            </span>
-            {filterQuery ? (
-              <span>
-                <ShortcutKeys binding={FILTER_BINDING} />
-                filter
-              </span>
-            ) : null}
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              {escapeLabel}
-            </span>
-          </p>
-        </footer>
       </div>
     </div>,
     document.body,
@@ -693,14 +666,6 @@ function rowIcon(row: PaletteRow): ReactNode {
   if (row.kind === "suggestion") return <Icon name={row.item.icon} size={14} />;
   if (row.kind === "recentSearch") return <Icon name="search" size={14} />;
   return <Icon name="mailOpen" size={14} />;
-}
-
-function enterWord(row: PaletteRow | undefined, canClear: boolean): string {
-  if (!row) return canClear ? "clear" : "run";
-  if (row.kind === "mail") return "open";
-  if (row.kind === "suggestion") return "insert";
-  if (row.kind === "recentSearch") return "search";
-  return "run";
 }
 
 function queryToApply(query: string, row: PaletteRow | undefined): string {
@@ -739,12 +704,6 @@ function highlightedText(text: string, indexes: number[]): ReactNode {
   return nodes;
 }
 
-function commandKeys(item: PaletteCommand): ShortcutBinding | null {
-  const binding = item.keys ?? (item.shortcut ? getBinding(item.shortcut) : null);
-  if (!binding?.key) return null;
-  return binding;
-}
-
 function paletteGoContext(): GoContext {
   const prefs = getAppPrefs();
   return {
@@ -760,10 +719,6 @@ function commandSequence(item: PaletteCommand): string[] {
     item.sequenceKey ?? (item.shortcut ? goTargetForShortcut(item.shortcut, paletteGoContext())?.key : undefined);
   if (!second) return [];
   return goSequenceParts(getBinding("openGo"), second);
-}
-
-function commandHasKeys(item: PaletteCommand): boolean {
-  return Boolean(commandKeys(item) || commandSequence(item).length);
 }
 
 function commandSearchText(item: PaletteCommand): string {
@@ -844,7 +799,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "focus-toast",
       title: "Focus latest toast",
-      subtitle: "Move to the newest toast. ↵ undoes, ⎋ dismisses",
+      subtitle: "Move to the newest toast",
       shortcut: "focusToast",
       icon: <Keyboard size={14} strokeWidth={1.75} />,
       home: true,
@@ -972,6 +927,10 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
   const mailbox = selected.mailbox;
   const canRemind = mailbox !== "trash" && mailbox !== "spam";
   const muted = isThreadMuted(id);
+  const unsub =
+    mailbox === "sent" || mailbox === "drafts"
+      ? null
+      : unsubscribeTarget(state.messages[id] ?? [], state.people, state.google?.email);
   const applied = new Set(selected.userLabelIDs ?? []);
 
   commands.push(
@@ -1138,6 +1097,18 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       group: "context",
       run: () => alignMute(currentActionIds(id), id),
     },
+    ...(unsub
+      ? [
+          {
+            id: "unsubscribe-thread",
+            title: `Unsubscribe from ${unsub.sender}`,
+            subtitle: unsubscribeHint(unsub),
+            icon: <MailMinus size={14} strokeWidth={1.75} />,
+            group: "context" as const,
+            run: () => void runUnsubscribe(unsub, id),
+          },
+        ]
+      : []),
     {
       id: "delete-thread",
       title: mailbox === "trash" ? "Delete forever" : "Delete",
@@ -1283,6 +1254,23 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       run: laterMessage("copy"),
     },
     {
+      id: "copy-thread-link",
+      title: "Copy thread link",
+      subtitle: "Gmail link to this thread. Only opens when signed in to this account",
+      icon: <Link2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      shortcut: "copyThreadLink",
+      run: () => void copyThreadLink(selected),
+    },
+    {
+      id: "copy-message-link",
+      title: "Copy message link",
+      subtitle: "Gmail search link to the focused message, or the newest. Opens for anyone on the thread",
+      icon: <Link2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("copy-link"),
+    },
+    {
       id: "copy-quote",
       title: "Copy as quote",
       subtitle: "Copy the focused message as a quoted reply",
@@ -1412,6 +1400,7 @@ function buildRows(
   multiIds: string[],
 ): PaletteRow[] {
   const query = rawQuery.trim();
+  const recentIds = readPaletteRecent();
   const matched = paletteCommands(state, showKeyboardHelp, onOpenGo, multiIds)
     .map((item) => {
       const hit = commandMatch(item, query);
@@ -1465,6 +1454,8 @@ function buildRows(
     }
     if (b.score !== a.score) return b.score - a.score;
     if (a.kind === "command" && b.kind === "command") {
+      const byRecent = recentRank(recentIds, a.item.id) - recentRank(recentIds, b.item.id);
+      if (byRecent) return byRecent;
       const byPin = pinRank(a.item.id) - pinRank(b.item.id);
       if (byPin) return byPin;
     }
@@ -1485,9 +1476,11 @@ function buildRows(
 
   const byId = new Map(matched.map((entry) => [entry.item.id, entry]));
   const recent: PaletteRow[] = [];
-  for (const id of readPaletteRecent()) {
+  const recentShown = new Set<string>();
+  for (const id of recentIds) {
     const entry = byId.get(id);
     if (!entry) continue;
+    recentShown.add(id);
     recent.push({ kind: "command", item: { ...entry.item, group: "recent" }, titleIndexes: [] });
   }
   const seen = new Set<string>();
@@ -1499,7 +1492,9 @@ function buildRows(
     recentSearches.push({ kind: "recentSearch", item: { id: encodeURIComponent(trimmed), query: trimmed } });
     if (recentSearches.length >= MAIL_SEARCH_RECENT_LIMIT) break;
   }
-  return [...recentSearches, ...recent, ...rows];
+  // Recent commands lead the home list, so they are not repeated further down it.
+  const rest = rows.filter((row) => !(row.kind === "command" && recentShown.has(row.item.id)));
+  return [...recentSearches, ...recent, ...rest];
 }
 
 function composerPaletteCommands(state: AppState): PaletteCommand[] {
@@ -2083,7 +2078,7 @@ function paletteCommands(
           {
             id: "toggle-message",
             title: "Expand or collapse",
-            subtitle: "Expand or collapse the focused message. ↵ does the same",
+            subtitle: "Expand or collapse the focused message",
             shortcut: "toggleMessage" as const,
             icon: <Icon name="chevronRight" size={14} />,
             group: "thread" as const,
@@ -2118,7 +2113,7 @@ function paletteCommands(
     {
       id: "search-mail",
       title: "Search mail",
-      subtitle: "Focus search. ↑↓ move, ↵ opens, ⌘↵ filters the list",
+      subtitle: "Focus search",
       shortcut: "searchMail",
       icon: <Icon name="search" size={14} />,
       group: "view",

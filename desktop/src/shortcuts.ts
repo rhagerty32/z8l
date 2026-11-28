@@ -56,6 +56,7 @@ export type ShortcutId =
   | "archive"
   | "togglePin"
   | "toggleMute"
+  | "copyThreadLink"
   | "openConversationMenu"
   | "openMessageMenu"
   | "openContextMenu"
@@ -480,6 +481,14 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Mute / Unmute",
     description: "Mute notifications for the focused list row, or the selected thread. Press again to unmute.",
     default: { key: "m" },
+  },
+  {
+    id: "copyThreadLink",
+    section: "thread",
+    label: "Copy thread link",
+    description:
+      "Copy the Gmail link for the focused row or open thread. It only opens when signed in to this account. In the composer the same chord still shows Cc.",
+    default: { key: "c", meta: true, shift: true },
   },
   {
     id: "openConversationMenu",
@@ -1064,6 +1073,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   archive: ["list", "thread"],
   togglePin: ["list", "thread"],
   toggleMute: ["list", "thread"],
+  copyThreadLink: ["list", "thread"],
   openConversationMenu: ["list", "thread"],
   openMessageMenu: ["thread"],
   openContextMenu: ["list", "thread", "sidebar"],

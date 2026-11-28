@@ -11,7 +11,6 @@ import {
 } from "react";
 import { Icon } from "../icons";
 import type { ShortcutBinding } from "../shortcuts";
-import { ShortcutKeys } from "./ShortcutHint";
 import {
   addSchedulePreset,
   listCustomSchedulePresets,
@@ -71,12 +70,6 @@ const emptyDraft = {
   unit: "hours" as RelativeUnit,
 };
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const J_BINDING: ShortcutBinding = { key: "j" };
-const K_BINDING: ShortcutBinding = { key: "k" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
 function isAddFormField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -113,28 +106,6 @@ export function cycleLaterFocus(root: HTMLElement | null, direction: 1 | -1) {
   items[nextIndex]?.focus({ preventScroll: true });
 }
 
-export function LaterDialogHints() {
-  return (
-    <p className="send-later-footer">
-      <span>
-        <ShortcutKeys binding={UP_BINDING} />
-        <ShortcutKeys binding={DOWN_BINDING} />
-        <ShortcutKeys binding={J_BINDING} />
-        <ShortcutKeys binding={K_BINDING} />
-        move
-      </span>
-      <span>
-        <ShortcutKeys binding={ENTER_BINDING} />
-        confirm
-      </span>
-      <span>
-        <ShortcutKeys binding={ESCAPE_BINDING} />
-        close
-      </span>
-    </p>
-  );
-}
-
 export type LaterPickerHandle = {
   submitCustom: () => void;
   handleEscape: () => boolean;
@@ -160,7 +131,6 @@ export const LaterPicker = forwardRef<
     heading,
     confirmLabel,
     confirmTitle,
-    confirmShortcut,
     aroundLabel,
     currentNote,
     extra,
@@ -289,7 +259,6 @@ export const LaterPicker = forwardRef<
     moveLaterFocus(down ? 1 : -1);
   };
 
-  const confirmKeys = confirmShortcut ?? ENTER_BINDING;
 
   return (
     <div ref={rootRef} className="send-later-picker" onKeyDown={onPickerKeyDown}>
@@ -430,11 +399,9 @@ export const LaterPicker = forwardRef<
             <div className="send-later-actions">
               <button type="button" className="ghost-chip" data-later-item="" onClick={() => setAdding(false)}>
                 Cancel
-                <ShortcutKeys binding={ESCAPE_BINDING} />
               </button>
               <button type="submit" className="primary-chip" data-later-item="">
                 Save preset
-                <ShortcutKeys binding={ENTER_BINDING} />
               </button>
             </div>
           </form>
@@ -471,7 +438,6 @@ export const LaterPicker = forwardRef<
       <div className="send-later-actions">
         <button type="button" className="ghost-chip" data-later-item="" onClick={onCancel}>
           Cancel
-          <ShortcutKeys binding={ESCAPE_BINDING} />
         </button>
         <button
           type="button"
@@ -482,7 +448,6 @@ export const LaterPicker = forwardRef<
           onClick={submitCustom}
         >
           {confirmLabel}
-          <ShortcutKeys binding={confirmKeys} />
         </button>
       </div>
     </div>

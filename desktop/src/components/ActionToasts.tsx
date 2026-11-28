@@ -7,9 +7,8 @@ import {
   pauseActionToasts,
   resumeActionToasts,
 } from "../actionToast";
-import { getBinding, useShortcutBindings } from "../shortcuts";
+import { useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
-import { ShortcutKeys } from "./ShortcutHint";
 
 let returnTo: HTMLElement | null = null;
 
@@ -40,7 +39,6 @@ export function ActionToasts() {
   const toasts = useActionToasts();
   const announcement = useToastAnnouncement();
   useShortcutBindings();
-  const undoBinding = getBinding("undo");
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
 
@@ -90,6 +88,8 @@ export function ActionToasts() {
               key={toast.id}
               className="action-toast"
               data-toast-id={toast.id}
+              data-tone={toast.tone}
+              role={toast.tone === "error" ? "alert" : undefined}
               tabIndex={-1}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
@@ -104,12 +104,30 @@ export function ActionToasts() {
                   if (event.target !== event.currentTarget) return;
                   event.preventDefault();
                   returnTo = null;
+                  if (toast.action) {
+                    dismissActionToast(toast.id);
+                    toast.action.run();
+                    return;
+                  }
                   actions().undoToast(toast.id);
                 }
               }}
             >
               <p className="action-toast-copy">{toastCopy(toast.verb, toast.count)}</p>
-              {toast.undoable ? (
+              {toast.action ? (
+                <button
+                  type="button"
+                  className="action-toast-undo"
+                  data-toast-retry=""
+                  onClick={() => {
+                    returnTo = null;
+                    dismissActionToast(toast.id);
+                    toast.action?.run();
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              ) : toast.undoable ? (
                 <button
                   type="button"
                   className="action-toast-undo"
@@ -120,7 +138,6 @@ export function ActionToasts() {
                   }}
                 >
                   Undo
-                  <ShortcutKeys binding={undoBinding} />
                 </button>
               ) : null}
             </div>

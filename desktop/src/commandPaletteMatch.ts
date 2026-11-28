@@ -39,6 +39,12 @@ export function rememberPaletteCommand(id: string) {
   }
 }
 
+/** Commands the user ran lately sort ahead of equally good matches. Most recent first. */
+export function recentRank(recent: string[], id: string): number {
+  const index = recent.indexOf(id);
+  return index < 0 ? recent.length : index;
+}
+
 function wordStart(hay: string, index: number): boolean {
   return index === 0 || !/[a-z0-9]/.test(hay[index - 1] ?? "");
 }

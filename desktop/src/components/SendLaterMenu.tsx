@@ -2,10 +2,10 @@ import { Clock } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
-import { eventMatchesShortcut, formatShortcutLabel, getBinding, isRecordingShortcut } from "../shortcuts";
+import { eventMatchesShortcut, getBinding, isRecordingShortcut } from "../shortcuts";
 import { placeContextMenu } from "./ContextMenu";
 import { restoreComposerTrigger } from "./ComposerSizeMenu";
-import { cycleLaterFocus, LaterDialogHints, LaterPicker, type LaterPickerHandle } from "./LaterPicker";
+import { cycleLaterFocus, LaterPicker, type LaterPickerHandle } from "./LaterPicker";
 
 export function SendLaterMenu({
   disabled,
@@ -155,8 +155,6 @@ export function SendLaterMenu({
     };
   }, [open, close]);
 
-  const shortcut = formatShortcutLabel(getBinding("scheduleSend"));
-
   return (
     <div className="send-later" ref={rootRef}>
       <button
@@ -167,8 +165,8 @@ export function SendLaterMenu({
         disabled={disabled && !returnHold}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Send later (${shortcut})`}
-        title={`Send later (${shortcut})`}
+        aria-label="Send later"
+        title="Send later"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((on) => !on)}
       >
@@ -188,7 +186,7 @@ export function SendLaterMenu({
                 ref={pickerRef}
                 heading="Send later"
                 confirmLabel="Schedule"
-                confirmTitle={`Schedule (${shortcut})`}
+                confirmTitle="Schedule"
                 confirmShortcut={getBinding("scheduleSend")}
                 aroundLabel="Sends around"
                 unavailable={unavailable}
@@ -199,7 +197,6 @@ export function SendLaterMenu({
                 }}
                 onCancel={() => close(true)}
               />
-              <LaterDialogHints />
             </div>,
             document.body,
           )

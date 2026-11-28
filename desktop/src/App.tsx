@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   applyDockBadge,
   setSidebarOpen,
@@ -55,7 +55,7 @@ import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, 
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal } from "./components/lazyViews";
 import { rememberSettingsReturn } from "./settingsKeyboard";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
@@ -67,7 +67,8 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
-import { actions, unreadCount, useAppState } from "./store";
+import { copyThreadLink } from "./copyLinks";
+import { actions, getState, unreadCount, useAppPick } from "./store";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
@@ -97,8 +98,10 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing"] as const;
+
 export function App() {
-  const state = useAppState();
+  const state = useAppPick(APP_KEYS);
   const prefs = useAppPrefs();
   const paletteSeed = palettePreview();
   const findSeed = useRef(findPreview()).current;
@@ -120,13 +123,14 @@ export function App() {
   const keysReturn = useRef<HTMLElement | null>(null);
   const keysWasOpen = useRef(false);
   const suppressKeysRestore = useRef(false);
-  const find = useWorkspaceFind(state);
+  const find = useWorkspaceFind();
   useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
 
-  const openPalette = () => {
+  // Stable, so the memoized list does not re-render whenever App does.
+  const openPalette = useCallback(() => {
     paletteReturn.current = rememberCommandPaletteOpener();
     setPaletteOpen(true);
-  };
+  }, []);
 
   useLayoutEffect(() => {
     if (paletteOpen) {
@@ -224,12 +228,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applyDockBadge(unreadCount(state, { kind: "unread" }));
+    applyDockBadge(unreadCount(getState(), { kind: "unread" }));
   }, [state.conversations, prefs.dockUnreadBadge]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
+      // Read the store at event time so this handler does not need to re-bind when the list cursor moves.
+      const state = getState();
 
       const target = e.target as HTMLElement | null;
       const typing = isTypingTarget(target);
@@ -654,6 +660,17 @@ export function App() {
         if (ids.length === 0) return;
         e.preventDefault();
         alignPin(ids, id);
+      } else if (eventMatchesShortcut(e, "copyThreadLink")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        // Show Cc owns this chord inside the composer.
+        if (target?.closest(".composer-wrap, .compose-new")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        const conversation = state.conversations.find((item) => item.id === id);
+        if (!conversation) return;
+        e.preventDefault();
+        void copyThreadLink(conversation);
       } else if (eventMatchesShortcut(e, "toggleMute")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
@@ -758,12 +775,6 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    state.account,
-    state.selectedID,
-    state.composing,
-    state.settingsOpen,
-    state.search,
-    state.labelHotkeys,
     prefs.legacySentMailbox,
     prefs.inboxSortMode,
     prefs.waitingEnabled,
@@ -773,8 +784,8 @@ export function App() {
     find.hits.length,
   ]);
 
-  const conversation = state.conversations.find((c) => c.id === state.selectedID) ?? null;
-  const inspectorOpen = prefs.inspectorOpen;
+  // A new message has nothing to inspect, so the pane stays out of the way while composing.
+  const inspectorOpen = prefs.inspectorOpen && !state.composing;
   const listOpen = prefs.conversationListOpen;
   const mailMainClass = [
     "mail-main",
@@ -796,25 +807,24 @@ export function App() {
         </div>
       ) : null}
       <div className="shell">
-        <ShellChrome state={state} />
+        <ShellChrome />
         <SidebarProvider
           open={prefs.sidebarOpen}
           onOpenChange={setSidebarOpen}
           style={{ "--sidebar-width": `${prefs.sidebarWidth}px` } as CSSProperties}
         >
-          <Sidebar state={state} />
+          <Sidebar />
           <SidebarInset className={mailMainClass}>
             {state.account ? <ReviewBanner accountId={state.account.email} /> : null}
-            {listOpen ? <ConversationList state={state} onSearch={openPalette} /> : null}
-            <ThreadWorkspace state={state} />
-            <ThreadInspector state={state} conversation={conversation} open={inspectorOpen} />
+            {listOpen ? <ConversationList onSearch={openPalette} /> : null}
+            <ThreadWorkspace />
+            <ThreadInspector open={inspectorOpen} />
           </SidebarInset>
         </SidebarProvider>
       </div>
-      {state.settingsOpen ? <SettingsModal state={state} /> : null}
+      {state.settingsOpen ? <SettingsModal /> : null}
       {paletteOpen ? (
         <CommandPalette
-          state={state}
           initialQuery={paletteSeed.query}
           initialActive={paletteSeed.active}
           onClose={(options) => {
@@ -831,7 +841,7 @@ export function App() {
           }}
         />
       ) : null}
-      {goOpen ? <GoHint state={state} hold={goHold} onClose={() => setGoOpen(false)} /> : null}
+      {goOpen ? <GoHint hold={goHold} onClose={() => setGoOpen(false)} /> : null}
       {keysOpen ? (
         <KeyboardHelp
           initialId={keysPreviewFocusId(keysSeed)}
@@ -846,7 +856,7 @@ export function App() {
           }}
         />
       ) : null}
-      <ThreadActionPicker state={state} />
+      <ThreadActionPicker />
       <ActionToasts />
     </>
   );

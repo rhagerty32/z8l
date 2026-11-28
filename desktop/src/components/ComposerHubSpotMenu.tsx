@@ -18,18 +18,10 @@ import {
 } from "../hubspotStore";
 import { HubSpotIcon } from "../icons";
 import { menuMoveDelta } from "../menuTypeahead";
-import { formatShortcut, getBinding, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
+import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { hubspotPreview, isUiPreviewEnv, type HubSpotPreview } from "../uiPreview";
-import { ShortcutKeys } from "./ShortcutHint";
 import { placeComposerPopover, useComposerMenuCommand } from "./ComposerSizeMenu";
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const J_BINDING: ShortcutBinding = { key: "j" };
-const K_BINDING: ShortcutBinding = { key: "k" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 const RETURN_CLASS = "composer-hubspot-return";
 
 function previewFallback(): boolean {
@@ -617,30 +609,7 @@ export function ComposerHubSpotMenu({
               <footer className="composer-hubspot-actions">
                 <button className="ghost-chip" type="button" onClick={() => setOpen(false)}>
                   Close
-                  <ShortcutKeys binding={ESCAPE_BINDING} />
                 </button>
-                <p className="composer-hubspot-hint">
-                  <span>
-                    <ShortcutKeys binding={openBinding} />
-                    open
-                  </span>
-                  <span>
-                    <ShortcutKeys binding={UP_BINDING} />
-                    <ShortcutKeys binding={DOWN_BINDING} />
-                    <ShortcutKeys binding={J_BINDING} />
-                    <ShortcutKeys binding={K_BINDING} />
-                    <ShortcutKeys binding={TAB_BINDING} />
-                    move
-                  </span>
-                  <span>
-                    <ShortcutKeys binding={ENTER_BINDING} />
-                    {searchingNow ? "attach" : associated.length ? "toggle" : "attach"}
-                  </span>
-                  <span>
-                    <ShortcutKeys binding={ESCAPE_BINDING} />
-                    close
-                  </span>
-                </p>
               </footer>
             </div>,
             document.body,

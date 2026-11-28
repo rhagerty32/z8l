@@ -79,6 +79,16 @@ export type Message = {
   scheduleId?: string;
   /** Gmail UNREAD on this message. Absent on older caches. */
   unread?: boolean;
+  /** Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` headers. Absent on older caches and on mail with no list headers. */
+  unsubscribe?: UnsubscribeInfo;
+};
+
+export type UnsubscribeInfo = {
+  /** RFC 8058: `List-Unsubscribe-Post: List-Unsubscribe=One-Click` with an https URL. */
+  oneClick: boolean;
+  https?: string;
+  http?: string;
+  mailto?: string;
 };
 
 export type Conversation = {

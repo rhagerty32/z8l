@@ -7,7 +7,6 @@ import {
   removeMutedSender,
   useAppPrefs,
 } from "../appPrefs";
-import type { ShortcutBinding } from "../shortcuts";
 import { normalizeEmail } from "../teamAlignment";
 import { stepPersonItem } from "../personPopoverNav";
 import { hasSignatureDetails } from "../personProfile";
@@ -17,13 +16,7 @@ import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutKeys } from "./ShortcutHint";
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function actionableControls(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -308,17 +301,12 @@ export function PersonProfilePopover({
       ) : null}
       <footer className="person-popover-footer">
         <span>
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          <ShortcutKeys binding={TAB_BINDING} />
           move
         </span>
         <span>
-          <ShortcutKeys binding={ENTER_BINDING} />
           open
         </span>
         <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
           close
         </span>
       </footer>

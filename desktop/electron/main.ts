@@ -39,12 +39,15 @@ import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slac
 import { jevCached, jevClassify, jevSetKey, jevStatus } from "./jevBridge.js";
 import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
+import { BLOB_SCHEME } from "./blobStore.js";
+import { blobStore } from "./blobs.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
+import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
 
 const APP_NAME = "z8l";
@@ -63,6 +66,17 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
       stream: true,
       bypassCSP: true,
+    },
+  },
+  {
+    // Inline email images saved once on disk. CSP img-src names this scheme.
+    scheme: BLOB_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
     },
   },
 ]);
@@ -142,7 +156,25 @@ function registerIpc() {
     syncWorker.cancelSignIn();
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
+  ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
+    typeof conversationID === "string" && typeof messageID === "string"
+      ? syncWorker.resolveMessageID(conversationID, messageID)
+      : null,
+  );
+  ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
+  ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
+  ipcMain.handle("z8l:push-settings", () => syncWorker.pushSettings());
+  ipcMain.handle("z8l:push-enable", (_event, payload: unknown) => {
+    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    const topic = typeof body.topic === "string" ? body.topic.slice(0, 400) : "";
+    const subscription = typeof body.subscription === "string" ? body.subscription.slice(0, 400) : "";
+    return syncWorker.enablePush(topic, subscription);
+  });
+  ipcMain.handle("z8l:push-disable", () => syncWorker.disablePush());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
+  ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
+    syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+  );
   ipcMain.handle("z8l:fetch-attachment", (_event, payload: FetchAttachmentPayload) =>
     syncWorker.fetchAttachment(payload),
   );
@@ -390,6 +422,11 @@ app.whenReady().then(() => {
     if (!file) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(file).href);
   });
+  protocol.handle(BLOB_SCHEME, (request) => {
+    const blob = blobStore.fileForRequest(request.url);
+    if (!blob) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(blob.file).href);
+  });
   installAppMenu();
   registerIpc();
   primeNotificationCenter();
@@ -409,6 +446,7 @@ app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
+  syncWorker.flushCache();
   tailscale.stop();
 });
 

@@ -126,8 +126,17 @@ export function focusedListConversationId(fallback: string | null): string | nul
   return fallback;
 }
 
+/** The virtualized list registers itself so other code can bring an unmounted row into view before focusing it. */
+type ListViewport = { reveal(id: string): void };
+let listViewport: ListViewport | null = null;
+
+export function registerListViewport(next: ListViewport | null) {
+  listViewport = next;
+}
+
 export function focusListRow(id: string | null) {
   if (!id || typeof document === "undefined") return;
+  listViewport?.reveal(id);
   const paint = () => {
     const row = document.querySelector<HTMLElement>(
       `.conv-row[data-conversation-id="${CSS.escape(id)}"], .pin-cell[data-conversation-id="${CSS.escape(id)}"]`,

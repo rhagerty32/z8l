@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { accountChoices, type AccountChoice } from "../accountSwitcher";
 import { accountPerson } from "../format";
@@ -8,7 +8,7 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
+import { FOLDERS, TABS, actions, scheduledCount, unreadCount, useAppPick, useListInputsVersion } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
 import { accountsPreview, sidebarPreview } from "../uiPreview";
@@ -17,7 +17,6 @@ import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, SurfaceHint } from "./EmptyState";
-import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 import {
   Sidebar as SidebarRoot,
   SidebarContent,
@@ -88,7 +87,22 @@ function restoreMailFocus(restore: HTMLElement | null) {
   target.focus({ preventScroll: true });
 }
 
-export function Sidebar({ state }: { state: AppState }) {
+const SIDEBAR_KEYS = [
+  "account",
+  "google",
+  "nav",
+  "syncLabel",
+  "uiPreview",
+  "dataMode",
+  "gmailLabels",
+  "settingsOpen",
+  "conversations",
+  "messages",
+] as const;
+
+export const Sidebar = memo(function Sidebar() {
+  const state = useAppPick(SIDEBAR_KEYS);
+  useListInputsVersion();
   const account = state.account;
   const { open, isMobile } = useSidebar();
   const prefs = useAppPrefs();
@@ -100,7 +114,6 @@ export function Sidebar({ state }: { state: AppState }) {
     state.syncLabel ||
     account?.email ||
     (state.uiPreview ? "UI preview" : state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
-  const accountsBinding = getBinding("openAccountSwitcher");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [switcher, setSwitcher] = useState<{ x: number; y: number; returnTo: HTMLElement } | null>(null);
   const [sideMenu, setSideMenu] = useState<{
@@ -640,7 +653,6 @@ export function Sidebar({ state }: { state: AppState }) {
                     hint={
                       <SurfaceHint
                         label="Add"
-                        binding={getBinding("openSettings")}
                         buttonProps={{
                           "data-sidebar-stop": "label:empty",
                           "data-sidebar-kind": "item",
@@ -660,7 +672,7 @@ export function Sidebar({ state }: { state: AppState }) {
         <SidebarFooter className="sidebar-dock-wrap p-0">
           {typed ? (
             <div className="sidebar-typeahead" aria-live="polite" aria-label="Mailbox typeahead">
-              <Keycaps parts={[typed.toUpperCase()]} />
+              <span className="sidebar-typeahead-text">{typed.toUpperCase()}</span>
             </div>
           ) : null}
           <button
@@ -688,9 +700,6 @@ export function Sidebar({ state }: { state: AppState }) {
               <div className="sidebar-name">{headerName}</div>
               <div className="sidebar-email">{headerEmail}</div>
             </div>
-            <span className="sidebar-account-keys" aria-hidden>
-              <ShortcutKeys binding={accountsBinding} />
-            </span>
             <span className="sidebar-account-caret" aria-hidden>
               <Icon name="chevronRight" size={12} />
             </span>
@@ -717,7 +726,6 @@ export function Sidebar({ state }: { state: AppState }) {
             <MenuItem
               checked={choice.checked}
               hint={choice.id === "manage" ? undefined : choice.detail}
-              shortcut={choice.id === "manage" ? getBinding("openSettings") : undefined}
               onClick={() => chooseAccount(choice)}
             >
               {choice.label}
@@ -730,7 +738,6 @@ export function Sidebar({ state }: { state: AppState }) {
       <ContextMenu x={sideMenu.x} y={sideMenu.y} returnTo={sideMenu.returnTo} onClose={() => setSideMenu(null)}>
         {sideMenu.kind === "account" ? (
           <MenuItem
-            shortcut={getBinding("openAccountSwitcher")}
             onClick={() => {
               const target = sideMenu.returnTo;
               setSideMenu(null);
@@ -743,7 +750,6 @@ export function Sidebar({ state }: { state: AppState }) {
           <>
             {sideMenu.kind === "item" ? (
               <MenuItem
-                shortcut={getBinding("sidebarOpen")}
                 onClick={() => {
                   sideMenu.returnTo.click();
                   setSideMenu(null);
@@ -754,7 +760,6 @@ export function Sidebar({ state }: { state: AppState }) {
             ) : null}
             {sideMenu.groupId ? (
               <MenuItem
-                shortcut={getBinding(collapsed[sideMenu.groupId] ? "sidebarExpand" : "sidebarCollapse")}
                 onClick={() => {
                   const group = sideMenu.groupId;
                   setSideMenu(null);
@@ -770,7 +775,7 @@ export function Sidebar({ state }: { state: AppState }) {
     ) : null}
     </>
   );
-}
+});
 
 function GroupHeading({
   id,

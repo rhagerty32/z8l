@@ -69,6 +69,16 @@ export type Message = {
   scheduleId?: string;
   /** Gmail UNREAD on this message. Absent on older caches. */
   unread?: boolean;
+  /** Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` headers. Absent on older caches and on mail with no list headers. */
+  unsubscribe?: UnsubscribeInfo;
+};
+
+export type UnsubscribeInfo = {
+  /** RFC 8058: `List-Unsubscribe-Post: List-Unsubscribe=One-Click` with an https URL. */
+  oneClick: boolean;
+  https?: string;
+  http?: string;
+  mailto?: string;
 };
 
 export type Conversation = {
@@ -157,6 +167,39 @@ export type Bootstrap = {
   messages: Record<string, Message[]>;
   gmailLabels?: GmailLabel[];
   focusConversationID?: string;
+  /** Position in the push stream. A delta only applies on top of the snapshot with its `baseSeq`. */
+  seq?: number;
+};
+
+/** Everything in a Bootstrap except the mailbox itself. Small, sent with every delta. */
+export type BootstrapFlags = Omit<Bootstrap, "people" | "conversations" | "messages" | "gmailLabels" | "focusConversationID" | "seq">;
+
+/**
+ * What changed since the previous push. Conversations and message lists are whole
+ * replacements for the ids they name; ids not named are untouched.
+ */
+export type MailDelta = BootstrapFlags & {
+  seq: number;
+  baseSeq: number;
+  /** Total conversations after applying; the renderer resyncs if its own count disagrees. */
+  conversationCount: number;
+  upsertedConversations: Conversation[];
+  messages: Record<string, Message[]>;
+  removedConversationIDs: string[];
+  people: Person[];
+  gmailLabels?: GmailLabel[];
+  focusConversationID?: string;
+};
+
+export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "markUnread" | "setSpam" | "unspam";
+
+/** A Gmail write that failed after the optimistic change was already shown. */
+export type WriteFailure = {
+  op: WriteFailureOp;
+  conversationID: string;
+  /** Set when one failed Gmail call covered several threads. `conversationID` is the first of them. */
+  conversationIDs?: string[];
+  message: string;
 };
 
 export type SendMailAttachment = {

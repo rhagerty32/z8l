@@ -1,5 +1,7 @@
+import { BoundedCache } from "./boundedCache.ts";
+import { editorPlainText } from "./editorSettings";
 import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout";
-import { peelEmail, type PeelHints } from "./emailPeel";
+import { peelEmail, peelHtmlSignature, type PeelHints } from "./emailPeel";
 import type { Message } from "./types";
 
 export { isRichLayoutEmail, type RichLayoutHints };
@@ -138,6 +140,55 @@ export function emailHtmlForBubble(html: string, hints?: PeelHints): string {
   collapseBlankRuns(out);
   trimTrailingBlanks(out);
   return out.innerHTML.trim();
+}
+
+export type MessageBodyHints = {
+  hideSignature?: boolean;
+  senderName?: string;
+  knownSignature?: string;
+};
+
+type BodySource = { id: string; body: string; htmlBody?: string; from: string };
+
+type MessageBodyEntry = { source: string; hintsKey: string; html: string; plain: string };
+
+const messageBodyCache = new BoundedCache<string, MessageBodyEntry>(600);
+
+export const messageBodyCacheStats = messageBodyCache;
+
+function messageBodyEntry(message: BodySource, hints: MessageBodyHints): MessageBodyEntry {
+  const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  const source = rawHtml || message.body;
+  const hintsKey = `${hints.hideSignature ? 1 : 0}\u0001${hints.senderName ?? ""}\u0001${hints.knownSignature ?? ""}\u0001${message.from}\u0001${rawHtml ? "h" : "t"}`;
+  return messageBodyCache.memo(
+    message.id,
+    (cached) => cached.source === source && cached.hintsKey === hintsKey,
+    () => {
+      const peelHints = {
+        senderName: hints.senderName,
+        senderEmail: message.from,
+        knownSignature: hints.knownSignature,
+        peelSignature: hints.hideSignature,
+      };
+      if (rawHtml) {
+        const input = hints.hideSignature ? peelHtmlSignature(rawHtml).visible : rawHtml;
+        const html = emailHtmlForBubble(input, peelHints);
+        if (html) return { source, hintsKey, html, plain: "" };
+      }
+      const plain = peelEmail(looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body, peelHints).visibleText.trim();
+      return { source, hintsKey, html: "", plain };
+    },
+  );
+}
+
+/** Sanitized bubble HTML for a message, remembered by message id until its body or the hints change. "" when there is none. */
+export function messageBubbleHtml(message: BodySource, hints: MessageBodyHints = {}): string {
+  return messageBodyEntry(message, hints).html;
+}
+
+/** Visible plain text for a message with no usable HTML, remembered the same way. */
+export function messageBubblePlain(message: BodySource, hints: MessageBodyHints = {}): string {
+  return messageBodyEntry(message, hints).plain;
 }
 
 /**
@@ -304,7 +355,7 @@ export function isSafeImageSrc(src: string): boolean {
   if (!src) return false;
   if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return false;
   if (lower.startsWith("cid:")) return true;
-  if (lower.startsWith("blob:")) return true;
+  if (lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return true;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return true;
   try {
     const url = new URL(src);
@@ -406,7 +457,7 @@ function sanitizeRawUrl(raw: string, allowMailto: boolean): string | null {
   const lower = value.toLowerCase();
   if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return null;
   if (lower.startsWith("data:text/html")) return null;
-  if (lower.startsWith("cid:") || lower.startsWith("blob:")) return value;
+  if (lower.startsWith("cid:") || lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return value;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return value;
   if (value.startsWith("//")) {
     try {

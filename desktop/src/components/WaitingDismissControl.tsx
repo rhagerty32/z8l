@@ -1,6 +1,5 @@
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
-import { formatShortcutLabel, getBinding } from "../shortcuts";
 import type { WaitingStatus } from "../waiting";
 
 export function waitingDismissLabel(status: WaitingStatus): string {
@@ -17,10 +16,9 @@ export function WaitingDismissControl({
   onClick: () => void;
 }) {
   const prefs = useAppPrefs();
-  const hint = formatShortcutLabel(getBinding("dismissWaiting"));
   const label = waitingDismissLabel(status);
   const short = status === "dismissed" ? "Wait" : "Done";
-  const title = hint ? `${label} (${hint})` : label;
+  const title = label;
   const on = status === "dismissed";
 
   if (prefs.waitingDismissControl === "icon") {

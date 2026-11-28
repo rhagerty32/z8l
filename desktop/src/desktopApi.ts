@@ -75,6 +75,38 @@ export type Bootstrap = {
   messages: Record<string, Message[]>;
   gmailLabels?: GmailLabel[];
   focusConversationID?: string;
+  /** Position in the push stream; a delta applies only on top of the snapshot with its `baseSeq`. */
+  seq?: number;
+};
+
+export type BootstrapFlags = Omit<
+  Bootstrap,
+  "people" | "conversations" | "messages" | "gmailLabels" | "focusConversationID" | "seq"
+>;
+
+/** What changed since the previous push. Named conversations and message lists are replaced whole. */
+export type MailDelta = BootstrapFlags & {
+  seq: number;
+  baseSeq: number;
+  /** Total conversations after applying. A mismatch means the renderer missed something and resyncs. */
+  conversationCount: number;
+  upsertedConversations: Conversation[];
+  messages: Record<string, Message[]>;
+  removedConversationIDs: string[];
+  people: Person[];
+  gmailLabels?: GmailLabel[];
+  focusConversationID?: string;
+};
+
+export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "markUnread" | "setSpam" | "unspam";
+
+/** A Gmail write failed after its optimistic change was shown; main already rolled it back. */
+export type WriteFailure = {
+  op: WriteFailureOp;
+  conversationID: string;
+  /** Set when one failed Gmail call covered several threads. `conversationID` is the first of them. */
+  conversationIDs?: string[];
+  message: string;
 };
 
 export type SendMailAttachment = {
@@ -326,6 +358,44 @@ export type SlackStatus = {
   userName?: string;
 };
 
+export type UnsubscribePayload = {
+  conversationID: string;
+  messageID?: string;
+  bodyLink?: string;
+};
+
+export type UnsubscribeResult = {
+  ok: boolean;
+  method: "one-click" | "mailto" | "browser" | "none";
+  message: string;
+  /** The user declined the mailto confirm. Not an error. */
+  canceled?: boolean;
+};
+
+export type GmailPushStatus = {
+  state: "off" | "needs-consent" | "starting" | "active" | "error";
+  detail?: string;
+  watchExpiresAt?: number;
+  lastNotificationAt?: number;
+};
+
+export type PushSettingsView = {
+  topic: string;
+  subscription: string;
+  enabled: boolean;
+  /** The fields were filled from desktop/.env defaults; nothing is saved or on yet. */
+  prefilledFromEnv: boolean;
+  signedIn: boolean;
+  hasPubsubPermission: boolean;
+  status: GmailPushStatus;
+  /** Plain reason the last Enable attempt did not work. Cleared on success or Disable. */
+  lastFailure: string | null;
+};
+
+export type PushEnableResult =
+  | { ok: true }
+  | { ok: false; reason: string; message: string; field?: "topic" | "subscription" | "both" };
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -335,6 +405,15 @@ export type DesktopAPI = {
   googleCancel: () => Promise<void>;
   resync: () => Promise<void>;
   hydrateThread: (id: string) => Promise<void>;
+  /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
+  prefetchThreads?: (ids: string[]) => Promise<void>;
+  /** Message-ID header for a cached message: a cache read, or one metadata fetch when it was never stored. */
+  messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
+  unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
+  gmailPushStatus?: () => Promise<GmailPushStatus>;
+  pushSettings?: () => Promise<PushSettingsView>;
+  enablePush?: (payload: { topic: string; subscription: string }) => Promise<PushEnableResult>;
+  disablePush?: () => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
@@ -424,6 +503,8 @@ export type DesktopAPI = {
   setTailscaleIdentity?: (identity: { email: string; name: string }) => Promise<void> | void;
   setTailscaleTyping?: (payload: { ids: string[]; typing: boolean }) => Promise<void> | void;
   onSnapshot: (callback: (snapshot: Bootstrap) => void) => () => void;
+  onDelta?: (callback: (delta: MailDelta) => void) => () => void;
+  onWriteFailed?: (callback: (failure: WriteFailure) => void) => () => void;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
   onOpenConversation?: (callback: (id: string) => void) => () => void;
   onTailscale?: (callback: (snapshot: TailscaleSnapshot) => void) => () => void;

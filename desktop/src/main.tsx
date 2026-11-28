@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { boot } from "./store";
 import { startShortcutBridge } from "./shortcutBridge";
+import { preloadLazyViews } from "./components/lazyViews";
 import "./theme";
 import "./chrome";
 import "./appPrefs";
@@ -25,4 +26,15 @@ createRoot(document.getElementById("root")!).render(
       </TooltipProvider>
     </ErrorBoundary>
   </StrictMode>,
+);
+
+// Settings, Slack, HubSpot and the viewers are separate chunks. Fetch them once the first
+// screen has painted so their first open is instant without costing startup time.
+window.addEventListener(
+  "load",
+  () => {
+    const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 0));
+    window.setTimeout(() => idle(preloadLazyViews), 1500);
+  },
+  { once: true },
 );

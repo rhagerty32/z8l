@@ -1,3 +1,5 @@
+import { BoundedCache } from "./boundedCache.ts";
+
 export type HeadingTag = "p" | "h1" | "h2" | "h3" | "h4";
 
 export type EditorSettings = {
@@ -77,7 +79,14 @@ export function setEditorSettings(patch: Partial<EditorSettings>) {
   emit();
 }
 
+const plainTextCache = new BoundedCache<string, string>(64);
+
 export function editorPlainText(html: string) {
+  // The reply editor asks for the same text several times per render, so the last few answers are kept.
+  const cached = html.length <= 20_000 ? plainTextCache.get(html) : undefined;
+  if (cached !== undefined) return cached;
   const doc = new DOMParser().parseFromString(html, "text/html");
-  return (doc.body.textContent ?? "").replace(/\u00a0/g, " ").trim();
+  const text = (doc.body.textContent ?? "").replace(/\u00a0/g, " ").trim();
+  if (html.length <= 20_000) plainTextCache.set(html, text);
+  return text;
 }

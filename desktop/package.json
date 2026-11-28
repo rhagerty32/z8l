@@ -15,10 +15,15 @@
     "web": "vite",
     "build": "node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && tsc --noEmit && tsc -p tsconfig.electron.json && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
+    "test:gmail": "tsc -p tsconfig.electron.json && node --test electron-dist/gmailQuota.test.js electron-dist/gmailPush.test.js electron-dist/unsubscribe.test.js electron-dist/gmailMapUnsubscribe.test.js electron-dist/quotaScenarios.test.js electron-dist/gmailApi.test.js electron-dist/labelBatcher.test.js electron-dist/historyEchoes.test.js electron-dist/pushNames.test.js electron-dist/pushSetup.test.js electron-dist/oauthUrl.test.js && node --experimental-strip-types --test src/unsubscribeLinks.test.ts src/mailLinks.test.ts src/copyLinks.test.ts src/writeFailure.test.ts src/pushForm.test.ts",
     "start": "npm run build && node scripts/run-electron.mjs",
     "preview": "vite preview",
-    "test:electron": "tsc -p tsconfig.electron.json && node --test electron-dist/gmailApi.test.js electron-dist/jevClient.test.js electron-dist/htmlEntities.test.js",
-    "test:jev": "node --experimental-strip-types --test src/jev.test.ts src/emailPeel.test.ts"
+    "test:electron": "tsc -p tsconfig.electron.json && node --test \"electron-dist/**/*.test.js\"",
+    "test:jev": "node --experimental-strip-types --test src/jev.test.ts src/emailPeel.test.ts",
+    "test:focus": "node scripts/focus-ring-guard.mjs --build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "tsc -p tsconfig.electron.json && node --experimental-strip-types --test \"src/**/*.test.ts\" \"electron-dist/**/*.test.js\"",
+    "size": "node scripts/check-bundle-size.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

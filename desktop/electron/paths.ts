@@ -49,3 +49,7 @@ export function avatarsDir(): string {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
+
+export function blobsDir(): string {
+  return path.join(userDataDir(), "blobs");
+}

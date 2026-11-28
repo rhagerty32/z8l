@@ -101,6 +101,28 @@ export function ingestMailSnapshot(input: {
   for (const id of nextKnown) knownIDs.add(id);
 }
 
+/**
+ * Delta version of ingestMailSnapshot. `conversations` and `messages` hold only what
+ * changed, so known ids accumulate instead of being replaced.
+ */
+export function ingestMailDelta(input: {
+  accountEmail: string | null;
+  people: Record<string, Person>;
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+}) {
+  const changedKnown = collectIdentities(input.messages);
+  if (!primed) {
+    primed = true;
+    for (const id of changedKnown) knownIDs.add(id);
+    return;
+  }
+  if (getAppPrefs().desktopNotificationsEnabled) {
+    void notifyNewMail(input, changedKnown);
+  }
+  for (const id of changedKnown) knownIDs.add(id);
+}
+
 async function notifyNewMail(
   input: {
     accountEmail: string | null;

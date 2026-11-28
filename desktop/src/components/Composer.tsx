@@ -98,7 +98,7 @@ import {
   toggleComposerReview,
   useReviewWindow,
 } from "../reviewWindow";
-import { ComposerHubSpotMenu } from "./ComposerHubSpotMenu";
+import { ComposerHubSpotMenu } from "./lazyViews";
 import { ComposerSizeMenu, focusRing, focusSibling, primeRovingTab } from "./ComposerSizeMenu";
 import { shouldWarnForgottenAttachment } from "../emailExtract";
 import {

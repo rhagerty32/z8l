@@ -44,9 +44,9 @@ import { desktopAPI, type AppIconStyle } from "../desktopApi";
 import { stepPersonItem } from "../personPopoverNav";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
-import lightIcon from "@app-icons/AppIconLight.png";
-import darkIcon from "@app-icons/AppIconDark.png";
-import clearIcon from "@app-icons/AppIconClear.png";
+import lightIcon from "../assets/app-icons/AppIconLight.png";
+import darkIcon from "../assets/app-icons/AppIconDark.png";
+import clearIcon from "../assets/app-icons/AppIconClear.png";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
 
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [

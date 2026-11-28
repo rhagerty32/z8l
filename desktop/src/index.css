@@ -17370,6 +17370,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   text-overflow: ellipsis;
 }
 
+.action-toast[data-tone="error"] .action-toast-copy::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--danger, #d57878);
+  vertical-align: 0.05em;
+}
+
 .action-toast-undo {
   display: inline-flex;
   align-items: center;

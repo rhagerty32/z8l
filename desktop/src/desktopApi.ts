@@ -96,6 +96,8 @@ export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "m
 export type WriteFailure = {
   op: WriteFailureOp;
   conversationID: string;
+  /** Set when one failed Gmail call covered several threads. `conversationID` is the first of them. */
+  conversationIDs?: string[];
   message: string;
 };
 

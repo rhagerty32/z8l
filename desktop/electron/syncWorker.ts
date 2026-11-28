@@ -32,6 +32,8 @@ import { isNewerThanSynced, type GmailPush, type PushStatus } from "./gmailPush.
 import { createGmailPush } from "./gmailPushRuntime.js";
 import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
+import { WriteEchoes } from "./historyEchoes.js";
+import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
@@ -78,6 +80,8 @@ import type {
 
 type SyncKind = "full" | "automatic";
 
+type PendingLabelWrite = { op: WriteFailureOp; conversationID: string; undo: UndoWrite };
+
 /**
  * Fallback history.list poll. Gmail push does the real-time work when configured;
  * this only catches dropped notifications. It never runs faster than once a minute.
@@ -121,6 +125,19 @@ class SyncWorker {
   private syncing = false;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private gmailPush: GmailPush | null | undefined;
+  private readonly echoes = new WriteEchoes();
+  private readonly labelBatcher = new LabelBatcher<PendingLabelWrite>(
+    {
+      batchModify: (ids, add, remove) => this.tryClient((client) => client.batchModifyMessages(ids, add, remove)),
+      modifyThread: (threadID, add, remove) => this.tryClient((client) => client.modifyThread(threadID, add, remove)),
+    },
+    {
+      onWriting: (entries) => {
+        for (const entry of entries) this.echoes.note([entry.threadID], entry.add, entry.remove);
+      },
+      onFailed: (entries, message) => this.rollBackLabelWrites(entries, message),
+    },
+  );
   private resyncGate = new ResyncGate();
   private hydrating = new Set<string>();
   private photosRefreshing = false;
@@ -745,7 +762,7 @@ class SyncWorker {
       this.push();
       if (!conversation.forkParentID && conversation.gmailThreadID) {
         const threadID = conversation.gmailThreadID;
-        await this.writeToGmail("trash", conversationID, undo, (client) => client.trashThread(threadID));
+        await this.trashRemote(conversationID, threadID, undo);
       }
       return;
     }
@@ -755,6 +772,13 @@ class SyncWorker {
     this.push();
     if (conversation.forkParentID || !conversation.gmailThreadID) return;
     const threadID = conversation.gmailThreadID;
+    await this.trashRemote(conversationID, threadID, undo);
+  }
+
+  /** Trash stays a per-thread call. Queued label writes go first so they cannot land after it. */
+  private async trashRemote(conversationID: string, threadID: string, undo: UndoWrite): Promise<void> {
+    await this.labelBatcher.drain();
+    this.echoes.note([threadID], ["*"], ["*"]);
     await this.writeToGmail("trash", conversationID, undo, (client) => client.trashThread(threadID));
   }
 
@@ -993,7 +1017,7 @@ class SyncWorker {
   }
 
   private async runIncrementalSync(email: string, token: string): Promise<void> {
-    const delta = await GmailSync.pullChanges(email, token, this.cache.historyID);
+    const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, { echoes: this.echoes });
     if (
       delta.conversations.length === 0 &&
       delta.removedConversationIDs.length === 0 &&
@@ -1049,7 +1073,31 @@ class SyncWorker {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     const threadID = conversation?.gmailThreadID;
     if (!threadID) return;
-    await this.writeToGmail(op, conversationID, undo, (client) => client.modifyThread(threadID, add, remove));
+    // Bulk actions arrive as one call per thread. Queue them so a burst becomes a few batchModify calls.
+    const cached = this.cache.messages[conversationID] ?? [];
+    const messageIDs =
+      cached.length > 0 && cached.every((message) => Boolean(message.gmailMessageID))
+        ? cached.map((message) => message.gmailMessageID as string)
+        : null;
+    await this.labelBatcher.submit({ threadID, add, remove, messageIDs, meta: { op, conversationID, undo } });
+  }
+
+  /** A label write failed after its change was shown. Put every thread in the failed call back, once, and offer Retry. */
+  private rollBackLabelWrites(entries: BatchEntry<PendingLabelWrite>[], message: string): void {
+    for (const entry of entries) entry.meta.undo();
+    this.persist();
+    this.push();
+    const byOp = new Map<WriteFailureOp, string[]>();
+    for (const entry of entries) {
+      const list = byOp.get(entry.meta.op) ?? [];
+      list.push(entry.meta.conversationID);
+      byOp.set(entry.meta.op, list);
+    }
+    for (const [op, ids] of byOp) {
+      const payload: WriteFailure = { op, conversationID: ids[0]!, message };
+      if (ids.length > 1) payload.conversationIDs = ids;
+      broadcastToWindows("z8l:write-failed", payload);
+    }
   }
 
   /**

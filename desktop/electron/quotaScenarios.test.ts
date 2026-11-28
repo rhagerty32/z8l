@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { GmailAPIClient, registerLimiter } from "./gmailApi.js";
-import { GmailSync } from "./gmailSync.js";
+import { GmailSync, GmailSyncError } from "./gmailSync.js";
+import { WriteEchoes } from "./historyEchoes.js";
+import { LabelBatcher, type BatchExecutor } from "./labelBatcher.js";
+import type { GmailHistoryRecord } from "./gmailApi.js";
 import { DEFAULT_LIMITS, GmailLimiter, gmailUnits, Priority } from "./gmailQuota.js";
 import { FakeClock, jsonResponse } from "./testSupport.js";
 
@@ -45,6 +48,7 @@ function setup() {
   const limiter = new GmailLimiter({ clock });
   registerLimiter("me", limiter);
   const calls: { method: string; path: string; at: number }[] = [];
+  const historyRecords: GmailHistoryRecord[] = [];
   const labelThreads: Record<string, string[]> = {
     INBOX: Array.from({ length: 50 }, (_, i) => `i${i}`),
     SENT: Array.from({ length: 25 }, (_, i) => `s${i}`),
@@ -62,9 +66,10 @@ function setup() {
       const label = url.searchParams.get("labelIds") ?? "INBOX";
       return jsonResponse({ threads: (labelThreads[label] ?? []).map((id) => ({ id })) });
     }
+    if (path === "messages/batchModify") return new Response(null, { status: 204 });
     if (path.startsWith("threads/") && path.endsWith("/modify")) return jsonResponse({});
     if (path.startsWith("threads/")) return jsonResponse(mockThread(path.split("/")[1]!));
-    if (path === "history") return jsonResponse({ historyId: "1001" });
+    if (path === "history") return jsonResponse({ history: historyRecords, historyId: "1001" });
     if (path === "messages/send") return jsonResponse({ id: "sent1", threadId: "sent-thread" });
     if (path === "labels") return jsonResponse({ labels: [] });
     return jsonResponse({});
@@ -73,6 +78,7 @@ function setup() {
     clock,
     limiter,
     calls,
+    historyRecords,
     restore: () => {
       globalThis.fetch = original;
     },
@@ -182,15 +188,96 @@ test("scenario: j/k burst, 20 threads opened in 8s plus 3 prefetched ahead", asy
   }
 });
 
-test("scenario: bulk archive of 500 threads, with a send in the middle", async () => {
+function archiveExecutor(client: GmailAPIClient): BatchExecutor {
+  const failure = (error: unknown) => (error instanceof Error ? error.message : String(error));
+  return {
+    batchModify: (ids, add, remove) => client.batchModifyMessages(ids, add, remove).then(() => null, failure),
+    modifyThread: (id, add, remove) => client.modifyThread(id, add, remove).then(() => null, failure),
+  };
+}
+
+/** What Gmail's history shows after we archived every message in `threads`. */
+function archiveHistory(threads: { id: string; messageIDs: string[] }[]): GmailHistoryRecord[] {
+  return threads.flatMap((thread) =>
+    thread.messageIDs.map((id) => ({
+      messages: [{ id, threadId: thread.id }],
+      labelsRemoved: [{ message: { id, threadId: thread.id }, labelIds: ["INBOX"] }],
+    })),
+  );
+}
+
+test("scenario: bulk archive of 500 threads (3 messages each) through batchModify, with a send, then the next poll", async () => {
   const h = setup();
   try {
     const archive = new GmailAPIClient("token", { limiter: h.limiter, priority: Priority.interactive });
     const send = new GmailAPIClient("token", { limiter: h.limiter, priority: Priority.send });
+    const echoes = new WriteEchoes();
+    const failed: unknown[] = [];
+    const batcher = new LabelBatcher<string>(archiveExecutor(archive), {
+      clock: h.clock,
+      onWriting: (entries) => {
+        for (const entry of entries) echoes.note([entry.threadID], entry.add, entry.remove);
+      },
+      onFailed: (entries) => failed.push(entries),
+    });
+    const threads = Array.from({ length: 500 }, (_, i) => ({
+      id: `i${i}`,
+      messageIDs: [`m${i}a`, `m${i}b`, `m${i}c`],
+    }));
     const t0 = h.clock.now();
     let sentAfterMs = -1;
-    const work: Promise<unknown>[] = [];
-    for (let i = 0; i < 500; i += 1) work.push(archive.modifyThread(`i${i}`, [], ["INBOX"]));
+    const work: Promise<unknown>[] = threads.map((thread) =>
+      batcher.submit({ threadID: thread.id, add: [], remove: ["INBOX"], messageIDs: thread.messageIDs, meta: thread.id }),
+    );
+    work.push(
+      (async () => {
+        await h.clock.sleep(60);
+        const asked = h.clock.now();
+        await send.sendMessage(Buffer.from("Subject: hi\r\n\r\nhello"));
+        sentAfterMs = h.clock.now() - asked;
+      })(),
+    );
+    await h.clock.settle(Promise.all(work));
+    assert.equal(failed.length, 0);
+    const writes = h.calls.filter((call) => call.path === "messages/batchModify");
+    assert.equal(writes.length, 2, "1,500 message ids fit in two calls");
+    assert.equal(h.calls.filter((call) => call.path.endsWith("/modify")).length, 0, "no per-thread writes");
+
+    // The next history poll sees all 1,500 label changes and must not re-read the threads.
+    h.historyRecords.push(...archiveHistory(threads));
+    const before = h.calls.length;
+    const delta = await h.clock.settle(GmailSync.pullChanges("me@example.com", "token", "1000", { echoes }));
+    assert.equal(delta.conversations.length, 0);
+    assert.equal(h.calls.slice(before).filter((call) => call.path.startsWith("threads/")).length, 0, "echo is not re-fetched");
+
+    const row = record("bulk archive 500 threads, batchModify (+ one send, + next poll)", h, t0, {
+      sendWaitedMs: sentAfterMs,
+      messageIDs: 1500,
+    });
+    assert.ok(row.totalUnits < 400);
+    assert.equal(row.totalUnits, 2 * 50 + 100 + 2);
+
+    // Without the echo filter the same poll is over the replay cap: a full resync.
+    await assert.rejects(
+      h.clock.settle(GmailSync.pullChanges("me@example.com", "token", "1000")),
+      (error) => error instanceof GmailSyncError && error.kind === "historyExpired",
+    );
+  } finally {
+    h.restore();
+  }
+});
+
+test("scenario: bulk archive of 500 threads when message ids are unknown (threads.modify fallback), with a send", async () => {
+  const h = setup();
+  try {
+    const archive = new GmailAPIClient("token", { limiter: h.limiter, priority: Priority.interactive });
+    const send = new GmailAPIClient("token", { limiter: h.limiter, priority: Priority.send });
+    const batcher = new LabelBatcher<string>(archiveExecutor(archive), { clock: h.clock, onFailed: () => undefined });
+    const t0 = h.clock.now();
+    let sentAfterMs = -1;
+    const work: Promise<unknown>[] = Array.from({ length: 500 }, (_, i) =>
+      batcher.submit({ threadID: `i${i}`, add: [], remove: ["INBOX"], messageIDs: null, meta: `i${i}` }),
+    );
     work.push(
       (async () => {
         await h.clock.sleep(20_000);
@@ -200,7 +287,7 @@ test("scenario: bulk archive of 500 threads, with a send in the middle", async (
       })(),
     );
     await h.clock.settle(Promise.all(work));
-    const row = record("bulk archive 500 threads (+ one send mid-run)", h, t0, { sendWaitedMs: sentAfterMs });
+    const row = record("bulk archive 500 threads, per-thread fallback (+ one send)", h, t0, { sendWaitedMs: sentAfterMs });
     assert.equal(row.totalUnits, 500 * 10 + 100);
     assert.ok(sentAfterMs <= 2000, `send jumped the archive queue (${sentAfterMs} ms)`);
   } finally {

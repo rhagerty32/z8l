@@ -11,16 +11,32 @@ const COPY: Record<WriteFailureOp, string> = {
   unspam: "Couldn’t mark as not spam",
 };
 
-/** The toast for a Gmail write that failed and was rolled back. One per op and thread, so repeats replace. */
+/** The threads a failure covers: one, or every thread in a failed batch call. */
+export function failedConversationIDs(failure: WriteFailure): string[] {
+  const ids = failure.conversationIDs?.length ? failure.conversationIDs : [failure.conversationID];
+  return [...new Set(ids)];
+}
+
+/**
+ * The toast for a Gmail write that failed and was rolled back. One per op and thread, so repeats replace.
+ * A batch that covered several threads gets one toast whose Retry re-runs the op on all of them.
+ */
 export function writeFailureToast(
   failure: WriteFailure,
   retry: (op: WriteFailureOp, conversationID: string) => void,
 ): { id: string; verb: string; undoable: false; tone: "error"; action: ToastAction } {
+  const ids = failedConversationIDs(failure);
+  const base = COPY[failure.op] ?? "Couldn’t save that change";
   return {
-    id: `write-failed:${failure.op}:${failure.conversationID}`,
-    verb: COPY[failure.op] ?? "Couldn’t save that change",
+    id: ids.length > 1 ? `write-failed:${failure.op}:batch:${ids[0]}:${ids.length}` : `write-failed:${failure.op}:${failure.conversationID}`,
+    verb: ids.length > 1 ? `${base} ${ids.length} threads` : base,
     undoable: false,
     tone: "error",
-    action: { label: "Retry", run: () => retry(failure.op, failure.conversationID) },
+    action: {
+      label: "Retry",
+      run: () => {
+        for (const id of ids) retry(failure.op, id);
+      },
+    },
   };
 }

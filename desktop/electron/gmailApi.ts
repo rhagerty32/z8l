@@ -155,8 +155,8 @@ export type GmailHistoryRecord = {
   messages?: GmailHistoryMessageRef[];
   messagesAdded?: { message?: GmailHistoryMessageRef }[];
   messagesDeleted?: { message?: GmailHistoryMessageRef }[];
-  labelsAdded?: { message?: GmailHistoryMessageRef }[];
-  labelsRemoved?: { message?: GmailHistoryMessageRef }[];
+  labelsAdded?: { message?: GmailHistoryMessageRef; labelIds?: string[] }[];
+  labelsRemoved?: { message?: GmailHistoryMessageRef; labelIds?: string[] }[];
 };
 
 export function historyThreadIDs(record: GmailHistoryRecord): string[] {
@@ -172,6 +172,9 @@ export function historyThreadIDs(record: GmailHistoryRecord): string[] {
   return ids;
 }
 
+/** Gmail rejects a batchModify with more ids than this. */
+export const MAX_BATCH_MODIFY_IDS = 1000;
+
 const UA = "z8l/0.1";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/";
@@ -182,7 +185,7 @@ const FIELDS = {
   threadPage: "threads/id,nextPageToken",
   threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
   history:
-    "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId)),labelsRemoved(message(id,threadId))),nextPageToken,historyId",
+    "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
 } as const;
 
 const METADATA_HEADERS = [
@@ -364,6 +367,27 @@ export class GmailAPIClient {
         removeLabelIds: removeLabelIds.length ? removeLabelIds : undefined,
       },
       gmailUnits("threads.modify"),
+    );
+  }
+
+  /**
+   * `users.messages.batchModify`: the same label change on up to 1,000 messages for a flat 50 units,
+   * where threads.modify costs 10 per thread. Takes message ids, not thread ids.
+   */
+  async batchModifyMessages(ids: string[], addLabelIds: string[] = [], removeLabelIds: string[] = []): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    if (unique.length > MAX_BATCH_MODIFY_IDS) {
+      throw new Error(`batchModify takes at most ${MAX_BATCH_MODIFY_IDS} message ids`);
+    }
+    await this.post(
+      "users/me/messages/batchModify",
+      {
+        ids: unique,
+        addLabelIds: addLabelIds.length ? addLabelIds : undefined,
+        removeLabelIds: removeLabelIds.length ? removeLabelIds : undefined,
+      },
+      gmailUnits("messages.batchModify"),
     );
   }
 

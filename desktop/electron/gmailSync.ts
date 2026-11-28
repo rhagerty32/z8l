@@ -1,6 +1,7 @@
 import type { PriorityValue } from "./gmailQuota.js";
 import { decodeBase64Url } from "./pkce.js";
-import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, historyThreadIDs, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
+import { changedThreadIDs, type WriteEchoes } from "./historyEchoes.js";
+import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
 import {
   applyCidDataToMessages,
   collectCidFetches,
@@ -181,7 +182,12 @@ export const GmailSync = {
     };
   },
 
-  async pullChanges(email: string, accessToken: string, startHistoryId: string): Promise<SyncedDelta> {
+  async pullChanges(
+    email: string,
+    accessToken: string,
+    startHistoryId: string,
+    options: { echoes?: WriteEchoes } = {},
+  ): Promise<SyncedDelta> {
     const client = new GmailAPIClient(accessToken);
     let records: GmailHistoryRecord[];
     let historyID: string;
@@ -204,15 +210,7 @@ export const GmailSync = {
       throw error;
     }
 
-    const orderedIDs: string[] = [];
-    const seen = new Set<string>();
-    for (const record of records) {
-      for (const id of historyThreadIDs(record)) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        orderedIDs.push(id);
-      }
-    }
+    const orderedIDs = changedThreadIDs(records, options.echoes);
 
     if (orderedIDs.length > MAX_DELTA_THREADS) {
       throw new GmailSyncError("historyExpired");

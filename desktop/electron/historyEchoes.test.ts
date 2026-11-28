@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { GmailHistoryRecord } from "./gmailApi.js";
+import { changedThreadIDs, ECHO_TTL_MS, WriteEchoes } from "./historyEchoes.js";
+
+const ref = (id: string, threadId: string) => ({ id, threadId });
+const removed = (id: string, threadId: string, labelIds: string[]): GmailHistoryRecord => ({
+  messages: [ref(id, threadId)],
+  labelsRemoved: [{ message: ref(id, threadId), labelIds }],
+});
+
+test("without echoes every mentioned thread is changed, in first-seen order", () => {
+  const records: GmailHistoryRecord[] = [
+    removed("m1", "t1", ["INBOX"]),
+    { messages: [ref("m2", "t2")], messagesAdded: [{ message: ref("m2", "t2") }] },
+    removed("m3", "t1", ["INBOX"]),
+  ];
+  assert.deepEqual(changedThreadIDs(records), ["t1", "t2"]);
+});
+
+test("our own archive coming back through history is not re-read", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1", "t2"], [], ["INBOX"], 1000);
+  const records = [removed("m1", "t1", ["INBOX"]), removed("m2", "t2", ["INBOX"])];
+  assert.deepEqual(changedThreadIDs(records, echoes, 2000), []);
+});
+
+test("a different label change on the same thread is still read", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], [], ["INBOX"], 1000);
+  const records = [removed("m1", "t1", ["INBOX", "UNREAD"]), { labelsAdded: [{ message: ref("m1", "t1"), labelIds: ["STARRED"] }] }];
+  assert.deepEqual(changedThreadIDs(records, echoes, 2000), ["t1"]);
+});
+
+test("a new message on a thread we just archived is never an echo", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], [], ["INBOX"], 1000);
+  const records: GmailHistoryRecord[] = [
+    removed("m1", "t1", ["INBOX"]),
+    { messages: [ref("m9", "t1")], messagesAdded: [{ message: ref("m9", "t1") }] },
+  ];
+  assert.deepEqual(changedThreadIDs(records, echoes, 2000), ["t1"]);
+});
+
+test("added and removed are tracked separately", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], ["SPAM"], ["INBOX"], 1000);
+  assert.equal(echoes.isEcho("added", "t1", ["SPAM"], 1500), true);
+  assert.equal(echoes.isEcho("removed", "t1", ["SPAM"], 1500), false);
+  assert.equal(echoes.isEcho("removed", "t1", ["INBOX"], 1500), true);
+  assert.equal(echoes.isEcho("added", "other", ["SPAM"], 1500), false);
+});
+
+test("trash uses a wildcard, since the exact label changes are not listed", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], ["*"], ["*"], 1000);
+  const records: GmailHistoryRecord[] = [
+    { labelsAdded: [{ message: ref("m1", "t1"), labelIds: ["TRASH"] }], labelsRemoved: [{ message: ref("m1", "t1"), labelIds: ["INBOX", "UNREAD"] }] },
+  ];
+  assert.deepEqual(changedThreadIDs(records, echoes, 2000), []);
+});
+
+test("an echo expires, and an entry with no label list is never treated as one", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], [], ["INBOX"], 1000);
+  assert.equal(echoes.isEcho("removed", "t1", ["INBOX"], 1000 + ECHO_TTL_MS + 1), false);
+  assert.equal(echoes.isEcho("removed", "t1", undefined, 1500), false);
+  assert.equal(echoes.isEcho("removed", "t1", [], 1500), false);
+});
+
+test("a record with only a bare messages list still counts, so older response shapes keep working", () => {
+  assert.deepEqual(changedThreadIDs([{ messages: [ref("m1", "t1")] }]), ["t1"]);
+});
+
+test("old entries are pruned when new ones are noted", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["old"], [], ["INBOX"], 0);
+  echoes.note(["new"], [], ["INBOX"], ECHO_TTL_MS + 10);
+  assert.equal(echoes.size, 1);
+});

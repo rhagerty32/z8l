@@ -295,6 +295,29 @@ test("a lazy Message-ID lookup is one 20-unit metadata call asking for that one 
   assert.equal(url.searchParams.get("fields"), "id,payload/headers");
 });
 
+test("batchModify is one flat 50-unit call for up to 1,000 ids and refuses more", async () => {
+  const { clock, calls, limiter, client } = clientWith(() => new Response(null, { status: 204 }));
+  const ids = Array.from({ length: 1000 }, (_, i) => `m${i}`);
+  await clock.settle(client.batchModifyMessages(ids, [], ["INBOX"]));
+  assert.equal(limiter.totalUnits(), 50);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url.pathname, "/gmail/v1/users/me/messages/batchModify");
+  const body = JSON.parse(String(calls[0]!.init.body)) as { ids: string[]; addLabelIds?: string[]; removeLabelIds: string[] };
+  assert.equal(body.ids.length, 1000);
+  assert.deepEqual(body.removeLabelIds, ["INBOX"]);
+  assert.equal(body.addLabelIds, undefined);
+  await assert.rejects(client.batchModifyMessages([...ids, "extra"], [], ["INBOX"]), /at most 1000/);
+  assert.equal(limiter.totalUnits(), 50, "an oversize call is refused before it spends quota");
+});
+
+test("batchModify de-duplicates ids and skips the call when there is nothing to change", async () => {
+  const { clock, calls, client } = clientWith(() => new Response(null, { status: 204 }));
+  await clock.settle(client.batchModifyMessages(["a", "a", "b"], ["X"], []));
+  await clock.settle(client.batchModifyMessages([], [], ["INBOX"]));
+  assert.equal(calls.length, 1);
+  assert.deepEqual((JSON.parse(String(calls[0]!.init.body)) as { ids: string[] }).ids, ["a", "b"]);
+});
+
 test("history replay is bounded", async () => {
   const { clock, client } = clientWith(() => jsonResponse({ history: [{ id: "1" }], nextPageToken: "more", historyId: "9" }));
   await assert.rejects(clock.settle(client.history("1", { maxPages: 3 })), /too large/);

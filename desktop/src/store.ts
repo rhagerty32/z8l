@@ -2768,6 +2768,7 @@ export function actions() {
     },
 
     installReviewPreview(mode: "compose" | "bar" | "banner" | "scheduled" | "settings" | "detail") {
+      if (!isUiPreviewEnv()) return;
       const accountId = state.account?.email ?? personal.email;
       saveReviewGroup({
         id: "preview-review-group",

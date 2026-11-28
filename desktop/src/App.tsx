@@ -55,7 +55,7 @@ import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, 
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal } from "./components/lazyViews";
 import { rememberSettingsReturn } from "./settingsKeyboard";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";

@@ -19,7 +19,7 @@ export function SlackHeaderButton({
 }: {
   conversation: Conversation;
   messages: Message[];
-  state: AppState;
+  state: Pick<AppState, "people">;
 }) {
   const slack = useSlack();
   const previewSeed = useRef(isUiPreviewEnv() ? slackPreview() : null).current;

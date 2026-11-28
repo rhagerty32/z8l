@@ -1,5 +1,6 @@
 /** Split Gmail/Outlook quoted history, signatures, and legal banners from bubble HTML. */
 
+import { BoundedCache } from "./boundedCache.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 
 export type PeelHints = {
@@ -27,7 +28,19 @@ const OUTLOOK_FROM_SENT = new RegExp(
 
 const MIN_VISIBLE = 8;
 
+const peelCache = new BoundedCache<string, { source: string; value: PeeledEmail }>(400);
+
+/** Peeling parses and scans the whole body, so a result is remembered per source and hints. Treat it as read-only. */
 export function peelEmail(source: string, hints: PeelHints = {}): PeeledEmail {
+  const key = `${hints.senderName ?? ""}\u0001${hints.senderEmail ?? ""}\u0001${hints.knownSignature ?? ""}\u0001${hints.peelSignature === false ? 0 : 1}\u0001${source.length}\u0001${source.slice(0, 64)}`;
+  const hit = peelCache.get(key);
+  if (hit && hit.source === source) return hit.value;
+  const value = peelEmailUncached(source, hints);
+  peelCache.set(key, { source, value });
+  return value;
+}
+
+function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
   const raw = normalize(source);
   if (!raw.trim()) {
     return { visibleHtml: "", quotedHtml: "", visibleText: "", quotedText: "", signature: "" };

@@ -4852,6 +4852,21 @@ button.theme-color-swatch:focus-visible {
   padding: 24px 18px;
 }
 
+/* Virtualized rows: absolutely placed at index * row height, so only rows near the viewport are in the DOM. */
+.list-rows {
+  position: relative;
+  width: 100%;
+}
+
+.list-rows > .conv-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--conv-row-height);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
 .list-skeleton-row {
   display: flex;
   flex-direction: column;

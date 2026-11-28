@@ -58,7 +58,7 @@ export function ReviewBanner({ accountId }: { accountId: string }) {
   );
 }
 
-export function ReviewDetail({ state, conversationId }: { state: AppState; conversationId: string }) {
+export function ReviewDetail({ state, conversationId }: { state: Pick<AppState, "account" | "settingsOpen">; conversationId: string }) {
   const data = useReviewWindow();
   const session = useReviewSession();
   const send = data.sends.find(

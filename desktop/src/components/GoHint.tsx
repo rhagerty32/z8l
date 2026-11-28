@@ -15,7 +15,7 @@ import { arriveAtNav } from "../mailboxLanding";
 import { rememberSettingsReturn } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import { getBinding, shortcutKeyParts } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import { actions, useAppPick } from "../store";
 import { Keycaps } from "./ShortcutHint";
 
 
@@ -28,16 +28,17 @@ function goContext(): GoContext {
   };
 }
 
+const GO_KEYS = ["nav"] as const;
+
 export function GoHint({
-  state,
   onClose,
   hold = false,
 }: {
-  state: AppState;
   onClose: () => void;
   /** Keep the hint up. Used when a preview URL opens it for a screenshot. */
   hold?: boolean;
 }) {
+  const state = useAppPick(GO_KEYS);
   const ctx = goContext();
   const targets = visibleGoTargets(ctx);
   const leader = getBinding("openGo");

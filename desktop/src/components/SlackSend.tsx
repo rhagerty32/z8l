@@ -108,7 +108,7 @@ export function SlackSendPopover({
 }: {
   conversation: Conversation;
   messages: Message[];
-  state: AppState;
+  state: Pick<AppState, "people">;
   triggerRef: RefObject<HTMLButtonElement | null>;
   /** Esc, Cancel, and a finished send restore the header trigger. */
   onClose: (restore: boolean) => void;

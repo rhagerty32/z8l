@@ -96,6 +96,7 @@ import {
   conversationWaitingStatus,
   FOLDERS,
   TABS,
+  useAppState,
   type AppState,
   type SettingsSection,
 } from "../store";
@@ -347,7 +348,15 @@ export function restoreCommandPaletteFocus(target: HTMLElement | null) {
   el.addEventListener("blur", clear);
 }
 
-export function CommandPalette({
+type CommandPaletteProps = Omit<Parameters<typeof CommandPaletteView>[0], "state">;
+
+/** Mounted only while the palette is open, so it can subscribe to the whole store without costing the closed app anything. */
+export function CommandPalette(props: CommandPaletteProps) {
+  const state = useAppState();
+  return <CommandPaletteView state={state} {...props} />;
+}
+
+function CommandPaletteView({
   state,
   onClose,
   onShowKeyboardHelp,

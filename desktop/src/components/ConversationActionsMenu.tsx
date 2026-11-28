@@ -1,7 +1,7 @@
 import { Bell, BellOff, Pencil, RotateCcw } from "lucide-react";
 import { isThreadMuted } from "../appPrefs";
 import { Icon } from "../icons";
-import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { actions, conversationWaitingStatus, getState, type CountState } from "../store";
 import {
   alignMute,
   alignPin,
@@ -25,7 +25,7 @@ export function ConversationActionsMenu({
   onRename,
   onOpenPicker,
 }: {
-  state: AppState;
+  state: CountState;
   conversation: Conversation;
   onClose: () => void;
   onRename: () => void;
@@ -65,7 +65,7 @@ export function ConversationActionsMenu({
       {waiting ? (
         <MenuItem
           icon={<Icon name="noReply" size={14} />}
-          onClick={() => run(() => bulkWaiting(idsTouching(conversation.id), state.nav.kind === "waiting"))}
+          onClick={() => run(() => bulkWaiting(idsTouching(conversation.id), getState().nav.kind === "waiting"))}
         >
           {waitingDismissLabel(waiting)}
         </MenuItem>

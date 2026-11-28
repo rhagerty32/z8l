@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   isThreadMuted,
   useAppPrefs,
@@ -6,11 +6,11 @@ import {
 import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
-import { actions, conversationWaitingStatus, type AppState } from "../store";
+import { actions, conversationWaitingStatus, useAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
-import type { Attachment, Conversation, Message, Person } from "../types";
+import type { Attachment, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
 import { AttachmentView, filesInMessages } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
@@ -49,15 +49,21 @@ function restoreReadingFocus(restore: HTMLElement | null) {
   target.focus({ preventScroll: true });
 }
 
-export function ThreadInspector({
-  state,
-  conversation,
-  open,
-}: {
-  state: AppState;
-  conversation: Conversation | null;
-  open: boolean;
-}) {
+const INSPECTOR_KEYS = [
+  "people",
+  "composing",
+  "nav",
+  "messages",
+  "gmailLabels",
+  "account",
+  "google",
+  "conversations",
+  "selectedID",
+] as const;
+
+export const ThreadInspector = memo(function ThreadInspector({ open }: { open: boolean }) {
+  const state = useAppPick(INSPECTOR_KEYS);
+  const conversation = state.conversations.find((c) => c.id === state.selectedID) ?? null;
   const paneRef = useRef<HTMLElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -325,7 +331,7 @@ export function ThreadInspector({
       </div>
     </aside>
   );
-}
+});
 
 function inspectorRowClass(base: string, selected: boolean): string {
   return [base, selected ? "is-selected" : ""].filter(Boolean).join(" ");
@@ -515,7 +521,7 @@ function InspectorFileRow({
   );
 }
 
-function personFor(state: AppState, email: string): Person {
+function personFor(state: Pick<AppState, "people">, email: string): Person {
   const key = normalizeEmail(email);
   const found = state.people[key] ?? state.people[email];
   if (found) return found;

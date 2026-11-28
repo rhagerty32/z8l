@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkPushNames, SUBSCRIPTION_RE, TOPIC_RE } from "./pushNames.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -12,6 +13,12 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/contacts.readonly",
   "https://www.googleapis.com/auth/contacts.other.readonly",
 ];
+
+/**
+ * Never part of sign-in. Requested later, by an incremental consent, only for a user who turns on
+ * Gmail push in Settings, Accounts. Lets the app pull Gmail's change notifications from Pub/Sub.
+ */
+export const PUBSUB_SCOPE = "https://www.googleapis.com/auth/pubsub";
 
 function loadDotEnv() {
   const envPath = path.join(desktopRoot, ".env");
@@ -64,7 +71,10 @@ export function jevProcessEnv(): { typesafeApiKey: string | null; jevApiKey: str
 
 export const googleConfig = {
   desktopRoot,
-  scopes: GMAIL_SCOPES,
+  /** The sign-in scopes. Always exactly this set, for every user, whatever is in .env or Settings. */
+  get scopes(): string[] {
+    return [...GMAIL_SCOPES];
+  },
   clientID(): string | null {
     return readValue("GOOGLE_CLIENT_ID", "Z8L_GOOGLE_CLIENT_ID");
   },
@@ -73,6 +83,26 @@ export const googleConfig = {
   },
   isConfigured(): boolean {
     return Boolean(this.clientID());
+  },
+};
+
+/**
+ * Optional defaults for the Gmail push form (Settings, Accounts). They only prefill the fields; push
+ * stays off until the user clicks Enable there, which is also where the Pub/Sub permission is asked for.
+ */
+export const pushConfig = {
+  topic(): string | null {
+    const raw = readValue("GMAIL_PUSH_TOPIC", "Z8L_GMAIL_PUSH_TOPIC");
+    return raw && TOPIC_RE.test(raw) ? raw : null;
+  },
+  subscription(): string | null {
+    const raw = readValue("GMAIL_PUSH_SUBSCRIPTION", "Z8L_GMAIL_PUSH_SUBSCRIPTION");
+    return raw && SUBSCRIPTION_RE.test(raw) ? raw : null;
+  },
+  defaults(): { topic: string; subscription: string } | null {
+    const topic = this.topic();
+    const subscription = this.subscription();
+    return topic && subscription && checkPushNames(topic, subscription).ok ? { topic, subscription } : null;
   },
 };
 

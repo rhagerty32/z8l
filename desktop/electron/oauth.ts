@@ -1,6 +1,7 @@
 import http from "node:http";
 import { shell } from "electron";
-import { googleConfig } from "./config.js";
+import { googleConfig, PUBSUB_SCOPE } from "./config.js";
+import { buildAuthorizationURL } from "./oauthUrl.js";
 import { makePKCE, randomURLSafe } from "./pkce.js";
 import { tokenStore } from "./tokenStore.js";
 import type { GoogleSession } from "./types.js";
@@ -27,7 +28,7 @@ const SUCCESS_HTML = `<!doctype html>
     display: grid; place-items: center; min-height: 100vh; margin: 0; }
   main { text-align: center; max-width: 22rem; }
 </style></head>
-<body><main><h1>You're signed in</h1><p>You can close this tab and return to z8l.</p></main></body></html>`;
+<body><main><h1>All set</h1><p>You can close this tab and return to z8l.</p></main></body></html>`;
 
 export function cancelGoogleSignIn(): void {
   failPending(new GoogleAuthError("Sign-in was canceled."));
@@ -42,6 +43,46 @@ function failPending(error: Error): void {
   current.reject(error);
 }
 
+/**
+ * Incremental consent for Gmail push: asks Google for the Pub/Sub scope only, for the account that is
+ * already signed in, and only when the user clicks Enable. Sign-in itself never asks for it.
+ * Nothing is saved unless Google granted the scope to the same account.
+ */
+export async function requestPubsubScope(): Promise<GoogleSession> {
+  const clientID = googleConfig.clientID();
+  if (!clientID) throw new GoogleAuthError("Google OAuth is not configured.");
+  const session = tokenStore.load();
+  if (!session) throw new GoogleAuthError("Connect Google first.");
+  cancelGoogleSignIn();
+  const pkce = makePKCE();
+  const state = randomURLSafe();
+  const { code, redirectUri } = await waitForCode({
+    state,
+    challenge: pkce.challenge,
+    clientID,
+    scopes: [PUBSUB_SCOPE],
+    loginHint: session.email,
+  });
+  const tokens = await exchangeCode({ clientID, code, redirectUri, verifier: pkce.verifier });
+  const granted = (tokens.scope ?? "").split(/\s+/).filter(Boolean);
+  if (!granted.includes(PUBSUB_SCOPE)) {
+    throw new GoogleAuthError("Google did not grant Pub/Sub access.");
+  }
+  const profile = await loadProfile(tokens.access_token, tokens.id_token);
+  if (profile.email.toLowerCase() !== session.email.toLowerCase()) {
+    throw new GoogleAuthError(`That was ${profile.email}, not ${session.email}. Gmail push was not turned on.`);
+  }
+  const next: GoogleSession = {
+    ...session,
+    accessToken: tokens.access_token,
+    expiry: Date.now() + tokens.expires_in * 1000,
+    refreshToken: tokens.refresh_token || session.refreshToken,
+    scopes: [...new Set([...session.scopes, ...granted])],
+  };
+  tokenStore.save(next);
+  return next;
+}
+
 export async function signInWithGoogle(): Promise<GoogleSession> {
   const clientID = googleConfig.clientID();
   if (!clientID) {
@@ -53,7 +94,12 @@ export async function signInWithGoogle(): Promise<GoogleSession> {
   cancelGoogleSignIn();
   const pkce = makePKCE();
   const state = randomURLSafe();
-  const { code, redirectUri } = await waitForCode({ state, challenge: pkce.challenge, clientID });
+  const { code, redirectUri } = await waitForCode({
+    state,
+    challenge: pkce.challenge,
+    clientID,
+    scopes: googleConfig.scopes,
+  });
   const tokens = await exchangeCode({
     clientID,
     code,
@@ -83,6 +129,8 @@ function waitForCode(args: {
   state: string;
   challenge: string;
   clientID: string;
+  scopes: string[];
+  loginHint?: string;
 }): Promise<{ code: string; redirectUri: string }> {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -140,6 +188,8 @@ function waitForCode(args: {
         redirectURI: redirectUri,
         state: args.state,
         challenge: args.challenge,
+        scopes: args.scopes,
+        loginHint: args.loginHint,
       });
       const timer = setTimeout(() => {
         failPending(
@@ -162,19 +212,17 @@ function authorizationURL(args: {
   redirectURI: string;
   state: string;
   challenge: string;
+  scopes: string[];
+  loginHint?: string;
 }): string {
-  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  url.searchParams.set("client_id", args.clientID);
-  url.searchParams.set("redirect_uri", args.redirectURI);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", googleConfig.scopes.join(" "));
-  url.searchParams.set("state", args.state);
-  url.searchParams.set("code_challenge", args.challenge);
-  url.searchParams.set("code_challenge_method", "S256");
-  url.searchParams.set("access_type", "offline");
-  url.searchParams.set("prompt", "consent select_account");
-  url.searchParams.set("include_granted_scopes", "true");
-  return url.toString();
+  return buildAuthorizationURL({
+    clientID: args.clientID,
+    redirectURI: args.redirectURI,
+    state: args.state,
+    challenge: args.challenge,
+    scopes: args.scopes,
+    incremental: args.loginHint ? { loginHint: args.loginHint } : undefined,
+  });
 }
 
 type TokenResponse = {

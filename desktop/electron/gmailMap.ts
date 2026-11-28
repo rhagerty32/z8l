@@ -3,6 +3,7 @@ import { decodeHtmlEntities } from "./htmlEntities.js";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
 import type { GmailPayload, GmailThread } from "./gmailApi.js";
+import { parseListUnsubscribe } from "./unsubscribe.js";
 import type {
   Attachment,
   Conversation,
@@ -741,6 +742,7 @@ function mapThread(
         isPartial: true,
         isDraft: isDraft || undefined,
         unread: labels.has("UNREAD"),
+        unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
       });
       continue;
     }
@@ -771,6 +773,7 @@ function mapThread(
       rawHtmlBody: rawRewritten.html || clipped.rawHtml,
       isDraft: isDraft || undefined,
       unread: labels.has("UNREAD"),
+      unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);

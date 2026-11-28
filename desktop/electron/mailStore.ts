@@ -11,7 +11,16 @@ export type AppIconStyle = "light" | "dark" | "clear";
 export type Prefs = {
   dataMode: DataMode;
   appIcon: AppIconStyle;
+  /** Gmail push (Settings, Accounts). Names are not secrets. Absent until the user fills the form. */
+  gmailPush?: { topic: string; subscription: string; enabled: boolean };
 };
+
+function parseGmailPush(value: unknown): Prefs["gmailPush"] {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.topic !== "string" || typeof raw.subscription !== "string") return undefined;
+  return { topic: raw.topic, subscription: raw.subscription, enabled: raw.enabled === true };
+}
 
 function parseAppIcon(value: unknown): AppIconStyle {
   return value === "dark" || value === "clear" ? value : "light";
@@ -62,6 +71,7 @@ export const prefsStore = {
       return {
         dataMode: raw.dataMode === "real" ? "real" : "dummy",
         appIcon: parseAppIcon(raw.appIcon),
+        ...(parseGmailPush(raw.gmailPush) ? { gmailPush: parseGmailPush(raw.gmailPush) } : {}),
       };
     } catch {
       return { dataMode: "dummy", appIcon: "light" };

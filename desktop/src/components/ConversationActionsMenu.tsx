@@ -17,6 +17,7 @@ import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation } from "../types";
 import type { ThreadPickerKind } from "../threadPicker";
 import { MenuDivider, MenuItem } from "./ContextMenu";
+import { CopyLinkItems } from "./CopyLinkItems";
 
 export function ConversationActionsMenu({
   state,
@@ -149,6 +150,13 @@ export function ConversationActionsMenu({
           Move to spam
         </MenuItem>
       ) : null}
+      <MenuDivider />
+      <CopyLinkItems
+        conversation={conversation}
+        messages={state.messages[conversation.id] ?? []}
+        message={null}
+        onDone={onClose}
+      />
       <MenuDivider />
       <MenuItem
         danger

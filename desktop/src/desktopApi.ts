@@ -96,6 +96,8 @@ export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "m
 export type WriteFailure = {
   op: WriteFailureOp;
   conversationID: string;
+  /** Set when one failed Gmail call covered several threads. `conversationID` is the first of them. */
+  conversationIDs?: string[];
   message: string;
 };
 
@@ -348,6 +350,44 @@ export type SlackStatus = {
   userName?: string;
 };
 
+export type UnsubscribePayload = {
+  conversationID: string;
+  messageID?: string;
+  bodyLink?: string;
+};
+
+export type UnsubscribeResult = {
+  ok: boolean;
+  method: "one-click" | "mailto" | "browser" | "none";
+  message: string;
+  /** The user declined the mailto confirm. Not an error. */
+  canceled?: boolean;
+};
+
+export type GmailPushStatus = {
+  state: "off" | "needs-consent" | "starting" | "active" | "error";
+  detail?: string;
+  watchExpiresAt?: number;
+  lastNotificationAt?: number;
+};
+
+export type PushSettingsView = {
+  topic: string;
+  subscription: string;
+  enabled: boolean;
+  /** The fields were filled from desktop/.env defaults; nothing is saved or on yet. */
+  prefilledFromEnv: boolean;
+  signedIn: boolean;
+  hasPubsubPermission: boolean;
+  status: GmailPushStatus;
+  /** Plain reason the last Enable attempt did not work. Cleared on success or Disable. */
+  lastFailure: string | null;
+};
+
+export type PushEnableResult =
+  | { ok: true }
+  | { ok: false; reason: string; message: string; field?: "topic" | "subscription" | "both" };
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -359,6 +399,13 @@ export type DesktopAPI = {
   hydrateThread: (id: string) => Promise<void>;
   /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (ids: string[]) => Promise<void>;
+  /** Message-ID header for a cached message: a cache read, or one metadata fetch when it was never stored. */
+  messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
+  unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
+  gmailPushStatus?: () => Promise<GmailPushStatus>;
+  pushSettings?: () => Promise<PushSettingsView>;
+  enablePush?: (payload: { topic: string; subscription: string }) => Promise<PushEnableResult>;
+  disablePush?: () => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;

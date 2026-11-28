@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { accountChoices } from "../accountSwitcher";
 import {
   getAppPrefs,
@@ -57,6 +57,9 @@ import {
 import { recentSearchPreview } from "../uiPreview";
 import { getSignature, setSignature } from "../signatureStore";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { copyThreadLink } from "../copyLinks";
+import { runUnsubscribe } from "../unsubscribe";
+import { unsubscribeHint, unsubscribeTarget } from "../unsubscribeLinks";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import {
   dispatchMessageAction,
@@ -199,6 +202,8 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   "ask-grok": ["grok", "summarize"],
   "send-slack": ["slack"],
   "copy-message": ["copy"],
+  "copy-thread-link": ["link", "url", "permalink", "share"],
+  "copy-message-link": ["link", "url", "permalink", "message id", "share"],
   "copy-quote": ["quote"],
   "view-raw-headers": ["headers", "raw"],
   "view-raw-plain": ["plain", "raw body"],
@@ -922,6 +927,10 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
   const mailbox = selected.mailbox;
   const canRemind = mailbox !== "trash" && mailbox !== "spam";
   const muted = isThreadMuted(id);
+  const unsub =
+    mailbox === "sent" || mailbox === "drafts"
+      ? null
+      : unsubscribeTarget(state.messages[id] ?? [], state.people, state.google?.email);
   const applied = new Set(selected.userLabelIDs ?? []);
 
   commands.push(
@@ -1088,6 +1097,18 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       group: "context",
       run: () => alignMute(currentActionIds(id), id),
     },
+    ...(unsub
+      ? [
+          {
+            id: "unsubscribe-thread",
+            title: `Unsubscribe from ${unsub.sender}`,
+            subtitle: unsubscribeHint(unsub),
+            icon: <MailMinus size={14} strokeWidth={1.75} />,
+            group: "context" as const,
+            run: () => void runUnsubscribe(unsub, id),
+          },
+        ]
+      : []),
     {
       id: "delete-thread",
       title: mailbox === "trash" ? "Delete forever" : "Delete",
@@ -1231,6 +1252,23 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       icon: <Copy size={14} strokeWidth={1.75} />,
       group: "thread",
       run: laterMessage("copy"),
+    },
+    {
+      id: "copy-thread-link",
+      title: "Copy thread link",
+      subtitle: "Gmail link to this thread. Only opens when signed in to this account",
+      icon: <Link2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      shortcut: "copyThreadLink",
+      run: () => void copyThreadLink(selected),
+    },
+    {
+      id: "copy-message-link",
+      title: "Copy message link",
+      subtitle: "Gmail search link to the focused message, or the newest. Opens for anyone on the thread",
+      icon: <Link2 size={14} strokeWidth={1.75} />,
+      group: "thread",
+      run: laterMessage("copy-link"),
     },
     {
       id: "copy-quote",

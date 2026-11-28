@@ -1,5 +1,7 @@
+import type { PriorityValue } from "./gmailQuota.js";
 import { decodeBase64Url } from "./pkce.js";
-import { GmailAPIClient, GmailAPIError, historyThreadIDs, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
+import { changedThreadIDs, type WriteEchoes } from "./historyEchoes.js";
+import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
 import {
   applyCidDataToMessages,
   collectCidFetches,
@@ -10,6 +12,11 @@ import {
 import type { SyncedDelta, SyncedMail } from "./types.js";
 
 const MAX_FETCH_INLINE_BYTES = 2_000_000;
+/**
+ * A delta touching more threads than a full sync fetches is not worth replaying.
+ * Past this we fall back to the (bounded) full sync instead of fetching thread by thread.
+ */
+export const MAX_DELTA_THREADS = 120;
 
 export class GmailSyncError extends Error {
   constructor(readonly kind: "historyExpired") {
@@ -48,11 +55,12 @@ export const GmailSync = {
     accessToken: string,
     threadIDs: string[],
     detail: GmailThreadDetail = "metadata",
+    priority?: PriorityValue,
   ): Promise<SyncedMail> {
     if (threadIDs.length === 0) {
       return { conversations: [], messages: {}, people: [] };
     }
-    const client = new GmailAPIClient(accessToken);
+    const client = new GmailAPIClient(accessToken, { priority });
     let threads: GmailThread[];
     try {
       threads = await fetchThreads(client, threadIDs, detail);
@@ -174,7 +182,12 @@ export const GmailSync = {
     };
   },
 
-  async pullChanges(email: string, accessToken: string, startHistoryId: string): Promise<SyncedDelta> {
+  async pullChanges(
+    email: string,
+    accessToken: string,
+    startHistoryId: string,
+    options: { echoes?: WriteEchoes } = {},
+  ): Promise<SyncedDelta> {
     const client = new GmailAPIClient(accessToken);
     let records: GmailHistoryRecord[];
     let historyID: string;
@@ -191,17 +204,16 @@ export const GmailSync = {
       ) {
         throw new GmailSyncError("historyExpired");
       }
+      if (error instanceof GmailHistoryTooLargeError) {
+        throw new GmailSyncError("historyExpired");
+      }
       throw error;
     }
 
-    const orderedIDs: string[] = [];
-    const seen = new Set<string>();
-    for (const record of records) {
-      for (const id of historyThreadIDs(record)) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        orderedIDs.push(id);
-      }
+    const orderedIDs = changedThreadIDs(records, options.echoes);
+
+    if (orderedIDs.length > MAX_DELTA_THREADS) {
+      throw new GmailSyncError("historyExpired");
     }
 
     if (orderedIDs.length === 0) {

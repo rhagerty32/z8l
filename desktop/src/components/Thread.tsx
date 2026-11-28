@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
+import { UnsubscribeBar } from "./UnsubscribeBar";
+import { CopyLinkItems } from "./CopyLinkItems";
 import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
@@ -16,7 +18,7 @@ import { isJevClassifiable, useJevMessageUi, useThreadJev } from "../useThreadJe
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { Copy, FileCode, Forward, Link2, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import {
@@ -48,7 +50,8 @@ import {
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
-import { actions, useAppStable, type StableState } from "../store";
+import { actions, getState, useAppStable, type StableState } from "../store";
+import { copyMessageLink } from "../copyLinks";
 import {
   highlightHtmlRoot,
   highlightPlain,
@@ -200,6 +203,8 @@ export function Thread({
   } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const linkBtnRef = useRef<HTMLButtonElement>(null);
+  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   useEffect(() => {
     registerHeaderConversationMenu(conversation.id, (anchor, seed) => {
       const point = headerMenuPoint(anchor);
@@ -672,6 +677,25 @@ export function Thread({
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
           <button
+            ref={linkBtnRef}
+            className={linkMenu ? "icon-btn is-on" : "icon-btn"}
+            type="button"
+            data-thread-action="copy-link"
+            title="Copy link"
+            aria-label="Copy link"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(linkMenu)}
+            onClick={(event) => {
+              event.stopPropagation();
+              const button = linkBtnRef.current;
+              if (!button) return;
+              const point = headerMenuPoint(button);
+              setLinkMenu((open) => (open ? null : { ...point, returnTo: button }));
+            }}
+          >
+            <Link2 size={16} strokeWidth={1.75} />
+          </button>
+          <button
             ref={moreBtnRef}
             className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
             type="button"
@@ -692,6 +716,7 @@ export function Thread({
           </button>
         </div>
       </header>
+      <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
       <div ref={scroller} className="thread-scroll">
         <div className="thread-scroll-inner">
           <ReviewDetail state={state} conversationId={conversation.id} />
@@ -792,6 +817,16 @@ export function Thread({
         sending={(state.messages[conversation.id] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={conversation.id}
       />
+      {linkMenu ? (
+        <ContextMenu x={linkMenu.x} y={linkMenu.y} returnTo={linkMenu.returnTo} onClose={() => setLinkMenu(null)}>
+          <CopyLinkItems
+            conversation={conversation}
+            messages={messages}
+            message={null}
+            onDone={() => setLinkMenu(null)}
+          />
+        </ContextMenu>
+      ) : null}
       {headerMenu ? (
         <ContextMenu
           x={headerMenu.x}
@@ -1361,6 +1396,21 @@ async function generateReply(
   return html;
 }
 
+/** Link actions in a message menu. Reads the conversation when the menu opens, so bubbles never subscribe to the store for it. */
+function BubbleCopyLinks({
+  message,
+  threadMessages,
+  onDone,
+}: {
+  message: Message;
+  threadMessages: Message[];
+  onDone: () => void;
+}) {
+  const conversation = getState().conversations.find((item) => item.id === message.conversationID);
+  if (!conversation) return null;
+  return <CopyLinkItems conversation={conversation} messages={threadMessages} message={message} onDone={onDone} />;
+}
+
 function Bubble({
   message,
   person,
@@ -1556,6 +1606,11 @@ function Bubble({
       const target = bubbleRef.current;
       if (action === "copy") {
         void navigator.clipboard.writeText(copyMessageText(who.name, message));
+        if (target) restoreContextMenuFocus(target);
+        return;
+      }
+      if (action === "copy-link") {
+        void copyMessageLink(message.conversationID, message);
         if (target) restoreContextMenuFocus(target);
         return;
       }
@@ -1963,6 +2018,16 @@ function Bubble({
           >
             Copy as quote
           </MenuItem>
+          <MenuDivider />
+          <BubbleCopyLinks
+            message={message}
+            threadMessages={threadMessages}
+            onDone={() => {
+              const target = bubbleRef.current;
+              close();
+              if (target) restoreContextMenuFocus(target);
+            }}
+          />
           <MenuDivider />
           <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
             <div className="menu-kicker">Raw</div>

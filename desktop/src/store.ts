@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { desktopAPI, type Bootstrap, type DataMode, type GoogleProfile, type ScheduleMailPayload, type SendMailPayload } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type BootstrapFlags, type DataMode, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { conversationTitle, snippet } from "./format";
 import {
@@ -67,7 +67,7 @@ import {
 } from "./labelStorage";
 import { forkBranchState, forkNavDirection, isForkNavigation, unforkState } from "./fork";
 import { loadLockedNames, saveLockedName } from "./lockedNames";
-import { ingestMailSnapshot, resetMailNotifications } from "./mailNotifications";
+import { ingestMailDelta, ingestMailSnapshot, resetMailNotifications } from "./mailNotifications";
 import {
   ejectPane,
   isMultiLayout,
@@ -125,6 +125,9 @@ import {
   upsertScheduledSend,
 } from "./scheduledSends";
 import { dismissActionToast, pushActionToast } from "./actionToast";
+import { mergeMailDelta, type RawMailbox } from "./mailDelta";
+import { createPrefetcher } from "./prefetch";
+import { writeFailureToast } from "./writeFailure";
 import {
   focusListRow,
   focusedListConversationId,
@@ -741,9 +744,8 @@ function pickSelected(conversations: Conversation[], nav: Nav, current: string |
   return listed[0]?.id ?? null;
 }
 
-function applySnapshot(boot: Bootstrap, resetSelection = false) {
-  if (resetSelection) mailboxUndo.clear();
-  const flags: Partial<AppState> = {
+function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
+  return {
     dataMode: boot.dataMode,
     uiPreview: Boolean(boot.uiPreview),
     oauthConfigured: boot.oauthConfigured,
@@ -755,6 +757,26 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     syncFraction: boot.syncFraction,
     syncLabel: boot.syncLabel,
   };
+}
+
+/** Live mode: after j/k settles, warm the next two threads in the direction of travel. */
+const threadPrefetcher = createPrefetcher({
+  listed: () => listedConversations().map((c) => c.id),
+  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
+});
+
+/** What main last sent (before this window's overlays) and where it sits in the push stream. */
+let rawMail: RawMailbox | null = null;
+let mailSeq = 0;
+
+function applySnapshot(boot: Bootstrap, resetSelection = false) {
+  if (resetSelection) mailboxUndo.clear();
+  mailSeq = boot.seq ?? 0;
+  rawMail =
+    boot.dataMode === "real"
+      ? { conversations: boot.conversations, messages: boot.messages, people: boot.people, gmailLabels: boot.gmailLabels }
+      : null;
+  const flags = snapshotFlags(boot);
 
   if (boot.dataMode === "dummy") {
     resetMailNotifications();
@@ -810,6 +832,169 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     messages: state.messages,
   });
   applyDueSnoozes();
+}
+
+let resyncing = false;
+
+/** A push was missed or does not fit: fetch a full snapshot and carry on from there. */
+function resyncFromMain() {
+  const api = desktopAPI();
+  if (resyncing || !api) return;
+  resyncing = true;
+  void api
+    .bootstrap()
+    .then((snapshot) => applySnapshot(snapshot))
+    .catch(() => undefined)
+    .finally(() => {
+      resyncing = false;
+    });
+}
+
+function deltaTouchesMailbox(delta: MailDelta): boolean {
+  return (
+    delta.upsertedConversations.length > 0 ||
+    delta.removedConversationIDs.length > 0 ||
+    delta.people.length > 0 ||
+    delta.gmailLabels !== undefined ||
+    Object.keys(delta.messages).length > 0
+  );
+}
+
+/**
+ * The overlays applySnapshot layers on a full mailbox (pending sends, scheduled
+ * sends, label catalog merge, focus) look at every thread. While any of them is in
+ * play we rebuild the whole mailbox from the merged raw copy; otherwise only the
+ * threads named in the delta are processed.
+ */
+function deltaNeedsFullApply(delta: MailDelta): boolean {
+  return (
+    state.dataMode !== "real" ||
+    delta.dataMode !== "real" ||
+    Boolean(delta.focusConversationID) ||
+    delta.gmailLabels !== undefined ||
+    pendingSends.size > 0 ||
+    queuedSends.size > 0 ||
+    listScheduledSends().length > 0
+  );
+}
+
+function applyDelta(delta: MailDelta) {
+  if (delta.seq <= mailSeq) return;
+  if (delta.dataMode !== "real") {
+    applySnapshot({ ...delta, people: {}, conversations: [], messages: {}, seq: delta.seq });
+    return;
+  }
+  const merged = rawMail && delta.baseSeq === mailSeq ? mergeMailDelta(rawMail, delta) : null;
+  if (!rawMail || !merged) {
+    resyncFromMain();
+    return;
+  }
+  if (!deltaTouchesMailbox(delta) && !delta.focusConversationID) {
+    rawMail = merged;
+    mailSeq = delta.seq;
+    set(snapshotFlags(delta));
+    return;
+  }
+  if (deltaNeedsFullApply(delta)) {
+    applySnapshot({
+      ...delta,
+      people: merged.people,
+      conversations: merged.conversations,
+      messages: merged.messages,
+      gmailLabels: merged.gmailLabels,
+      seq: delta.seq,
+    });
+    return;
+  }
+  rawMail = merged;
+  mailSeq = delta.seq;
+
+  const removed = new Set(delta.removedConversationIDs);
+  const changed = overlaySnoozeUnread(
+    overlayConversationLabels(
+      delta.upsertedConversations.map((conversation) => ({
+        ...conversation,
+        userLabelIDs: remapLabelIDs(conversation.userLabelIDs, {}),
+      })),
+    ),
+  );
+  const replacements = new Map(changed.map((c) => [c.id, c]));
+  const present = new Set<string>();
+  const conversations: Conversation[] = [];
+  for (const conversation of state.conversations) {
+    if (removed.has(conversation.id)) continue;
+    present.add(conversation.id);
+    conversations.push(replacements.get(conversation.id) ?? conversation);
+  }
+  for (const conversation of changed) {
+    if (!present.has(conversation.id) && !removed.has(conversation.id)) conversations.push(conversation);
+  }
+  const messages = { ...state.messages, ...delta.messages };
+  for (const id of removed) delete messages[id];
+
+  let people = state.people;
+  if (delta.people.length > 0) {
+    people = { ...people };
+    for (const person of delta.people) people[person.email] = person;
+  }
+  people = withLockedNames(enrichPeopleFromMessages(people, delta.messages));
+
+  const next = { ...state, conversations, messages };
+  const current = state.selectedID ? conversations.find((c) => c.id === state.selectedID) : undefined;
+  const keepSelected = Boolean(current) && !state.search.trim() && inNav(current!, state.nav, next);
+  const selectedID = keepSelected ? state.selectedID : pickSelected(conversations, state.nav, state.selectedID);
+  set({
+    ...snapshotFlags(delta),
+    account: delta.account,
+    people,
+    conversations,
+    messages,
+    selectedID,
+    threadLayout: state.threadLayout
+      ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
+      : state.threadLayout,
+  });
+  ingestMailDelta({
+    accountEmail: delta.account?.email ?? null,
+    people: state.people,
+    conversations: changed,
+    messages: delta.messages,
+  });
+  applyDueSnoozes();
+}
+
+function retryWrite(op: WriteFailureOp, id: string) {
+  const act = actions();
+  const api = desktopAPI();
+  switch (op) {
+    case "archive":
+      act.archive(id);
+      break;
+    case "unarchive":
+      act.unarchive(id);
+      break;
+    case "trash":
+      act.trash(id);
+      break;
+    case "setSpam":
+      act.setSpam(id, true);
+      break;
+    case "unspam":
+      act.setSpam(id, false);
+      break;
+    case "markRead":
+      void api?.markRead(id);
+      break;
+    case "markUnread":
+      void api?.markUnread(id);
+      break;
+  }
+}
+
+/** Main already rolled the change back and pushed it; this explains why and offers Retry. */
+function showWriteFailure(failure: WriteFailure) {
+  console.warn("[z8l] gmail write failed", failure.op, failure.message);
+  pushActionToast(writeFailureToast(failure, retryWrite));
 }
 
 function applyRemoteGmailLabels(remote?: GmailLabel[]): {
@@ -897,6 +1082,8 @@ export async function boot() {
     return;
   }
   api.onSnapshot((next) => applySnapshot(next));
+  api.onDelta?.((delta) => applyDelta(delta));
+  api.onWriteFailed?.((failure) => showWriteFailure(failure));
   api.onSyncProgress((progress) => {
     set({ syncFraction: progress.fraction, syncLabel: progress.label });
   });
@@ -1074,6 +1261,7 @@ export function actions() {
       if (state.dataMode === "real") {
         void desktopAPI()?.markRead(id);
         void desktopAPI()?.hydrateThread(id);
+        threadPrefetcher.schedule(id, from?.id ?? null);
       }
     },
 

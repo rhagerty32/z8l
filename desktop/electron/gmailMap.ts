@@ -439,6 +439,25 @@ function normalizeCid(raw: string): string {
   return cid;
 }
 
+/**
+ * Where inline images go. By default they stay as data URLs. The sync worker installs
+ * the blob store here so each image is saved once and HTML carries a short URL.
+ */
+export type InlineImageSink = (mime: string, bytes: Buffer) => string | null;
+let inlineImageSink: InlineImageSink | null = null;
+
+export function setInlineImageSink(sink: InlineImageSink | null): void {
+  inlineImageSink = sink;
+}
+
+function inlineImageUrl(part: { mime: string; base64: string }): string {
+  if (inlineImageSink) {
+    const url = inlineImageSink(part.mime, Buffer.from(part.base64, "base64"));
+    if (url) return url;
+  }
+  return `data:${part.mime};base64,${part.base64}`;
+}
+
 function rewriteCidImages(
   html: string,
   cids: Map<string, { mime: string; base64: string }>,
@@ -455,7 +474,7 @@ function rewriteCidImages(
     const local = cid.split("@")[0];
     if (local) inlined.add(local);
   };
-  const dataUrl = (part: { mime: string; base64: string }) => `data:${part.mime};base64,${part.base64}`;
+  const dataUrl = inlineImageUrl;
 
   let next = html.replace(/\bsrc\s*=\s*(["']?)cid:([^"'>\s]+)\1/gi, (match, quote: string, raw: string) => {
     const { cid, part } = lookup(raw);
@@ -583,7 +602,7 @@ export function messageHasLeftoverInlineChips(message: Message): boolean {
   if (message.attachments.some((file) => isJunkAttachmentFilename(file.filename))) return true;
   const html = `${message.htmlBody ?? ""}\n${message.rawHtmlBody ?? ""}`;
   if (htmlHasUnresolvedCid(html)) return false;
-  if (!/data:image\//i.test(html)) return false;
+  if (!/data:image\/|z8l-blob:\/\//i.test(html)) return false;
   return message.attachments.some((file) => isOutlookInlineImageName(file.filename));
 }
 

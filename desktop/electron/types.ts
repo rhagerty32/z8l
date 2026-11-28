@@ -157,6 +157,37 @@ export type Bootstrap = {
   messages: Record<string, Message[]>;
   gmailLabels?: GmailLabel[];
   focusConversationID?: string;
+  /** Position in the push stream. A delta only applies on top of the snapshot with its `baseSeq`. */
+  seq?: number;
+};
+
+/** Everything in a Bootstrap except the mailbox itself. Small, sent with every delta. */
+export type BootstrapFlags = Omit<Bootstrap, "people" | "conversations" | "messages" | "gmailLabels" | "focusConversationID" | "seq">;
+
+/**
+ * What changed since the previous push. Conversations and message lists are whole
+ * replacements for the ids they name; ids not named are untouched.
+ */
+export type MailDelta = BootstrapFlags & {
+  seq: number;
+  baseSeq: number;
+  /** Total conversations after applying; the renderer resyncs if its own count disagrees. */
+  conversationCount: number;
+  upsertedConversations: Conversation[];
+  messages: Record<string, Message[]>;
+  removedConversationIDs: string[];
+  people: Person[];
+  gmailLabels?: GmailLabel[];
+  focusConversationID?: string;
+};
+
+export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "markUnread" | "setSpam" | "unspam";
+
+/** A Gmail write that failed after the optimistic change was already shown. */
+export type WriteFailure = {
+  op: WriteFailureOp;
+  conversationID: string;
+  message: string;
 };
 
 export type SendMailAttachment = {

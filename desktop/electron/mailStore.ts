@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import path from "node:path";
+import { createCacheWriter } from "./cacheWriter.js";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
@@ -15,7 +17,7 @@ function parseAppIcon(value: unknown): AppIconStyle {
   return value === "dark" || value === "clear" ? value : "light";
 }
 
-const emptyMail = (): MailCache => ({
+export const emptyMail = (): MailCache => ({
   account: null,
   people: {},
   conversations: [],
@@ -111,8 +113,41 @@ export const quotaBackoffStore = {
   },
 };
 
+/**
+ * Cache persistence. Writes are debounced and atomic (see cacheWriter.ts): callers
+ * `schedule` the newest cache and the file is written once per burst, off the poll
+ * path. Quit and sign-out call `flushSync`.
+ *
+ * Note for later: the next step is SQLite (one row per thread, written from a
+ * utility process) so a one-thread change costs one row instead of a full
+ * `JSON.stringify` of the mailbox. Not done here; `schedule/flush/flushSync` is the
+ * seam that would change.
+ */
+const writer = createCacheWriter<MailCache>({
+  path: () => mailPath(),
+  serialize: (cache) => JSON.stringify(cache),
+  onError: (error) => console.log("[z8l] cache write failed:", error instanceof Error ? error.message : error),
+});
+
+function dropStaleTempFiles() {
+  try {
+    const dir = path.dirname(mailPath());
+    const base = path.basename(mailPath());
+    for (const name of fs.readdirSync(dir)) {
+      if (name.startsWith(`${base}.tmp-`)) fs.rmSync(path.join(dir, name), { force: true });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function blobBackupPath() {
+  return `${mailPath()}.pre-blobs`;
+}
+
 export const mailStore = {
   load(): MailCache {
+    dropStaleTempFiles();
     try {
       const raw = JSON.parse(fs.readFileSync(mailPath(), "utf8")) as MailCache;
       return {
@@ -130,12 +165,52 @@ export const mailStore = {
     }
   },
 
+  /** Queue the newest cache for a debounced atomic write. */
+  schedule(cache: MailCache): void {
+    writer.schedule(cache);
+  },
+
+  flush(): Promise<void> {
+    return writer.flush();
+  },
+
+  /** Write pending changes now. Used on quit and before sign-out. */
+  flushSync(): void {
+    writer.flushSync();
+  },
+
+  isDirty: () => writer.isDirty(),
+  writerStats: () => writer.stats(),
+
+  /** Immediate atomic write. */
   save(cache: MailCache): void {
-    fs.writeFileSync(mailPath(), JSON.stringify(cache), { mode: 0o600 });
+    writer.cancel();
+    const target = mailPath();
+    const tmp = `${target}.tmp-direct`;
+    fs.writeFileSync(tmp, JSON.stringify(cache), { mode: 0o600 });
+    fs.renameSync(tmp, target);
   },
 
   clear(): void {
     this.save(emptyMail());
+    fs.rmSync(blobBackupPath(), { force: true });
+  },
+
+  /** Keep the pre-migration cache until the migrated one has loaded cleanly once. */
+  backupBeforeBlobMigration(): void {
+    try {
+      if (!fs.existsSync(blobBackupPath()) && fs.existsSync(mailPath())) {
+        fs.copyFileSync(mailPath(), blobBackupPath());
+      }
+    } catch {
+      /* migration still proceeds; the data URLs were only moved, not lost */
+    }
+  },
+
+  hasBlobBackup: () => fs.existsSync(blobBackupPath()),
+
+  dropBlobBackup(): void {
+    fs.rmSync(blobBackupPath(), { force: true });
   },
 };
 

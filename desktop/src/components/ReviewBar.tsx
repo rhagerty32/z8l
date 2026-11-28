@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Person } from "../types";
+import { eventMatchesShortcut } from "../shortcuts";
 import { ShortcutKeys } from "./ShortcutHint";
 import {
   composerReview,
@@ -52,8 +53,7 @@ export function ReviewBar({
   }, [offer?.moveTo.getTime()]);
 
   const onBarKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "y" && event.key !== "Y") return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!eventMatchesShortcut(event, "reviewAcceptQuiet")) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA")) return;
     if (!offer) return;

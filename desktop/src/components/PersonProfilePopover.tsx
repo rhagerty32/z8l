@@ -179,12 +179,11 @@ export function PersonProfilePopover({
       return;
     }
 
-    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "j" || event.key === "J" || event.key === "k" || event.key === "K" || event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "Home" || event.key === "End") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "ArrowRight" || event.key === "ArrowLeft" || event.key === "Home" || event.key === "End") {
       if (!items.length) return;
       event.preventDefault();
       event.stopPropagation();
-      const key = event.key === "j" || event.key === "J" ? "ArrowDown" : event.key === "k" || event.key === "K" ? "ArrowUp" : event.key;
-      activate(items[stepPersonItem(items.length, active, key)] ?? null);
+      activate(items[stepPersonItem(items.length, active, event.key)] ?? null);
       return;
     }
 

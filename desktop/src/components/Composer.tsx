@@ -88,6 +88,7 @@ import {
   eventMatchesShortcut,
   formatShortcutLabel,
   isRecordingShortcut,
+  matchesAnyShortcut,
   useShortcutBindings,
   type ShortcutBinding,
 } from "../shortcuts";
@@ -189,13 +190,6 @@ function readFormatState(root: HTMLElement, typing: InlineFlags, paint: TypingPa
     color: shown.color,
     background: shown.background,
   };
-}
-
-function inlineFormatFromKey(key: string): InlineFormatId | null {
-  if (key === "b") return "bold";
-  if (key === "i") return "italic";
-  if (key === "u") return "underline";
-  return null;
 }
 
 function useEditorSettings() {
@@ -853,7 +847,7 @@ export function Composer({
     if (!slashOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
-      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
+      if (eventMatchesShortcut(e, "moveLineUp") || eventMatchesShortcut(e, "moveLineDown")) return;
       const editor = ref.current;
       const menu = slashMenuRef.current;
       const target = e.target;
@@ -1827,7 +1821,7 @@ export function Composer({
               syncFormatState();
             }}
             onKeyUp={(e) => {
-              if (inlineFormatFromKey(e.key.toLowerCase())) return;
+              if (matchesAnyShortcut(e, "formatBold", "formatItalic", "formatUnderline")) return;
               syncFormatState();
             }}
             onMouseUp={() => {
@@ -1852,10 +1846,10 @@ export function Composer({
                 setAttachWarn(false);
                 return;
               }
-              if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+              if (eventMatchesShortcut(e, "moveLineUp") || eventMatchesShortcut(e, "moveLineDown")) {
                 e.preventDefault();
                 const root = ref.current;
-                if (root && moveComposerLines(root, e.key === "ArrowUp" ? -1 : 1)) emitChange();
+                if (root && moveComposerLines(root, eventMatchesShortcut(e, "moveLineUp") ? -1 : 1)) emitChange();
                 return;
               }
               if (
@@ -1889,6 +1883,19 @@ export function Composer({
                 }
               }
               if (
+                eventMatchesShortcut(e, "acceptSuggestion") &&
+                !slashOpen &&
+                !markdownPasteOpen &&
+                !attachWarn &&
+                suggestionReady &&
+                onAcceptSuggestion
+              ) {
+                e.preventDefault();
+                acceptedSuggestion.current = true;
+                onAcceptSuggestion();
+                return;
+              }
+              if (
                 e.key === "Tab" &&
                 !e.altKey &&
                 !e.metaKey &&
@@ -1897,12 +1904,6 @@ export function Composer({
                 !markdownPasteOpen &&
                 !attachWarn
               ) {
-                if (!e.shiftKey && suggestionReady && onAcceptSuggestion) {
-                  e.preventDefault();
-                  acceptedSuggestion.current = true;
-                  onAcceptSuggestion();
-                  return;
-                }
                 const moved = e.shiftKey
                   ? focusComposerField(e.currentTarget, -1)
                   : focusReplyMode(e.currentTarget) || focusComposerToolbar(e.currentTarget);

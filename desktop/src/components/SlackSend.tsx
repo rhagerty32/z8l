@@ -12,7 +12,7 @@ import {
   SLACK_PREVIEW_CONVERSATIONS,
   useSlack,
 } from "../slackStore";
-import type { ShortcutBinding } from "../shortcuts";
+import { eventMatchesShortcut, type ShortcutBinding } from "../shortcuts";
 import { isUiPreviewEnv, slackPreview, slackPreviewOpener, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
@@ -436,7 +436,7 @@ function SlackSendPopover({
       items[next]?.focus();
       return;
     }
-    if (event.key === "Enter" && event.metaKey) {
+    if (eventMatchesShortcut(event, "send")) {
       event.preventDefault();
       sendSelected();
     }

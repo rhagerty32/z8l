@@ -440,15 +440,8 @@ export function SettingsModal({ state }: { state: AppState }) {
     }
 
     const navs = settingsNavRows(dialogRef.current);
-    const letter = event.key.toLowerCase();
-    const down =
-      event.key === "ArrowDown" ||
-      (!event.shiftKey && letter === "j") ||
-      eventMatchesShortcut(event.nativeEvent, "settingsNextSection");
-    const up =
-      event.key === "ArrowUp" ||
-      (!event.shiftKey && letter === "k") ||
-      eventMatchesShortcut(event.nativeEvent, "settingsPreviousSection");
+    const down = event.key === "ArrowDown" || eventMatchesShortcut(event.nativeEvent, "settingsNextSection");
+    const up = event.key === "ArrowUp" || eventMatchesShortcut(event.nativeEvent, "settingsPreviousSection");
 
     if (target.dataset.settingsKey === "close" && (down || up) && navs.length) {
       event.preventDefault();

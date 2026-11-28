@@ -36,6 +36,7 @@ import {
   type SignatureTextRole,
 } from "../mailSignature";
 import { stepPersonItem } from "../personPopoverNav";
+import { eventMatchesShortcut } from "../shortcuts";
 import { setSignature, useSignature } from "../signatureStore";
 import type { AppState } from "../store";
 import type { Person } from "../types";
@@ -223,12 +224,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
     const inHtml = Boolean(target.closest("textarea.sig-html"));
     if (inInspector || inHtml || isTypingField(target)) return;
 
-    const duplicate =
-      (event.metaKey || event.ctrlKey) &&
-      !event.altKey &&
-      !event.shiftKey &&
-      event.key.toLowerCase() === "d";
-    if (duplicate) {
+    if (eventMatchesShortcut(event, "duplicateRow")) {
       if (!inRow) return;
       const id = inRow.dataset.sigBlockId ?? focusedId;
       const index = id ? blockIds.indexOf(id) : -1;
@@ -264,8 +260,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
       return;
     }
 
-    const moveKey =
-      event.key === "j" ? "ArrowDown" : event.key === "k" ? "ArrowUp" : event.key;
+    const moveKey = event.key;
     if (moveKey !== "ArrowDown" && moveKey !== "ArrowUp" && moveKey !== "Home" && moveKey !== "End") {
       return;
     }

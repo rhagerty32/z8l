@@ -21,3 +21,12 @@ test("decodeHtmlEntities does not double-unescape", () => {
   assert.equal(decodeHtmlEntities(decodeHtmlEntities("We&#39;ve")), "We've");
   assert.equal(decodeHtmlEntities("&amp;#39;"), "&#39;");
 });
+
+test("peelEmail returns the remembered result for the same body and hints", () => {
+  const body = "<div>Sounds good, see you then.</div><div>Thanks,<br>Maya</div>";
+  const hints = { senderEmail: "maya@example.com", senderName: "Maya" };
+  const first = peelEmail(body, hints);
+  assert.equal(peelEmail(body, { ...hints }), first);
+  assert.notEqual(peelEmail(body, { ...hints, peelSignature: false }), first);
+  assert.notEqual(peelEmail(`${body} `, hints), first);
+});

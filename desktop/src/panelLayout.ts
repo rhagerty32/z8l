@@ -2,7 +2,7 @@ export type ResizablePanel = "sidebar" | "conversationList" | "inspector";
 
 export const PANEL_LAYOUT = {
   sidebar: { default: 216, min: 168, max: 360 },
-  conversationList: { default: 292, min: 200, max: 520 },
+  conversationList: { default: 360, min: 200, max: 520 },
   inspector: { default: 220, min: 176, max: 400 },
   threadMin: 280,
   sidebarIconWidth: 56,

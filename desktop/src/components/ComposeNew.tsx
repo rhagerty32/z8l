@@ -2,12 +2,10 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardE
 import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
 import { editorPlainText } from "../editorSettings";
-import { getBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import { actions, useAppState } from "../store";
 import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
-import { ShortcutKeys } from "./ShortcutHint";
 
 /** Menus and prompts that already consume Escape. Compose stays open until they close. */
 const NESTED_OVERLAY =
@@ -65,7 +63,8 @@ function focusComposeEntry(hasRecipient: boolean) {
   target.focus({ preventScroll: true });
 }
 
-export function ComposeNew({ state }: { state: AppState }) {
+export function ComposeNew() {
+  const state = useAppState();
   const [expanded, setExpanded] = useState(true);
   const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
   const people = Object.values(state.people);
@@ -121,7 +120,6 @@ export function ComposeNew({ state }: { state: AppState }) {
           onKeyDown={onCloseKeyDown}
         >
           Close
-          <ShortcutKeys binding={getBinding("cancel")} />
         </button>
       </header>
       <div className="compose-sheet">

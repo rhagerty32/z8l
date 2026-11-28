@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { actions, type AppState } from "../store";
-import { ShortcutKeys } from "./ShortcutHint";
-import { eventMatchesShortcut, isRecordingShortcut, isTypingTarget, type ShortcutBinding } from "../shortcuts";
+import { eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "../shortcuts";
 import {
   activeReviewedSends,
   bannerCopy,
@@ -17,10 +16,6 @@ import {
   type ReviewedSend,
 } from "../reviewWindow";
 
-const SEND_NOW: ShortcutBinding = { key: "enter", meta: true };
-const EDIT: ShortcutBinding = { key: "e", meta: true };
-const CANCEL: ShortcutBinding = { key: "backspace", meta: true };
-const HOLD: ShortcutBinding = { key: "h" };
 
 export function ReviewBanner({ accountId }: { accountId: string }) {
   const data = useReviewWindow();
@@ -47,15 +42,12 @@ export function ReviewBanner({ accountId }: { accountId: string }) {
       <div className="review-banner-actions">
         <button type="button" onClick={() => actions().reviewSendNow(send.id)}>
           Send now
-          <ShortcutKeys binding={SEND_NOW} />
         </button>
         <button type="button" onClick={() => actions().reviewBeginEdit(send.id)}>
           Edit
-          <ShortcutKeys binding={EDIT} />
         </button>
         <button type="button" onClick={() => openReviewCancelPrompt(send.id)}>
           Cancel
-          <ShortcutKeys binding={CANCEL} />
         </button>
         <button type="button" onClick={() => actions().dismissReviewBanner(send.id)}>
           Dismiss
@@ -66,7 +58,7 @@ export function ReviewBanner({ accountId }: { accountId: string }) {
   );
 }
 
-export function ReviewDetail({ state, conversationId }: { state: AppState; conversationId: string }) {
+export function ReviewDetail({ state, conversationId }: { state: Pick<AppState, "account" | "settingsOpen">; conversationId: string }) {
   const data = useReviewWindow();
   const session = useReviewSession();
   const send = data.sends.find(
@@ -133,19 +125,15 @@ export function ReviewDetail({ state, conversationId }: { state: AppState; conve
       <div className="review-banner-actions">
         <button type="button" onClick={() => actions().reviewSendNow(send.id)}>
           Send now
-          <ShortcutKeys binding={SEND_NOW} />
         </button>
         <button type="button" onClick={() => actions().reviewBeginEdit(send.id)}>
           Edit
-          <ShortcutKeys binding={EDIT} />
         </button>
         <button type="button" onClick={() => openReviewCancelPrompt(send.id)}>
           Cancel
-          <ShortcutKeys binding={CANCEL} />
         </button>
         <button type="button" onClick={() => actions().reviewToggleHold(send.id)}>
           {send.state === "on_hold" ? "Release hold" : "Hold"}
-          <ShortcutKeys binding={HOLD} />
         </button>
         {send.state === "failed" ? (
           <button type="button" onClick={() => actions().reviewRetry(send.id)}>
@@ -187,11 +175,9 @@ function CancelConfirm({ sendId }: { sendId: string }) {
         }}
       >
         Cancel send
-        <ShortcutKeys binding={{ key: "enter" }} />
       </button>
       <button type="button" onClick={() => closeReviewPrompts()}>
         Keep
-        <ShortcutKeys binding={{ key: "escape" }} />
       </button>
     </div>
   );
@@ -204,15 +190,12 @@ function EditChoice({ send }: { send: ReviewedSend }) {
       <p>{restart ? "A concern is open. Send an updated preview and restart the timer?" : "Save this edit."}</p>
       <button type="button" autoFocus={restart} onClick={() => actions().reviewCommitEdit(send.id, "restart")}>
         Send updated preview and restart timer
-        <ShortcutKeys binding={{ key: "1" }} />
       </button>
       <button type="button" autoFocus={!restart} onClick={() => actions().reviewCommitEdit(send.id, "keep")}>
         Keep original time, no new preview
-        <ShortcutKeys binding={{ key: "2" }} />
       </button>
       <button type="button" onClick={() => closeReviewPrompts()}>
         Back
-        <ShortcutKeys binding={{ key: "escape" }} />
       </button>
     </div>
   );
@@ -259,7 +242,7 @@ export function ReviewConfirmScreen() {
             </button>
           </form>
         )}
-        {done ? null : <p className="note">Opening this page does not vote. Press Enter to confirm.</p>}
+        {done ? null : <p className="note">Opening this page does not vote.</p>}
       </main>
     </div>
   );

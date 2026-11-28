@@ -13,7 +13,7 @@ export function UnsubscribeBar({
 }: {
   conversation: Conversation;
   messages: Message[];
-  state: AppState;
+  state: Pick<AppState, "people" | "google">;
 }) {
   const target = useMemo(
     () => unsubscribeTarget(messages, state.people, state.google?.email),

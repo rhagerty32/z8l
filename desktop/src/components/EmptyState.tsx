@@ -4,8 +4,6 @@ type HintButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   [key: `data-${string}`]: string | number | undefined;
 };
 import { Icon } from "../icons";
-import { ShortcutKeys, Keycaps } from "./ShortcutHint";
-import type { ShortcutBinding } from "../shortcuts";
 
 export type EmptyTone = "default" | "error" | "loading";
 export type EmptyAlign = "center" | "start";
@@ -72,23 +70,18 @@ export function EmptyState({
   );
 }
 
-/** Focusable next step. Keycaps come from the shared shortcut component. */
+/** Focusable next step. */
 export function SurfaceHint({
   label,
-  binding,
-  parts,
   onClick,
   buttonRef,
   buttonProps,
 }: {
   label: string;
-  binding?: ShortcutBinding;
-  parts?: string[];
   onClick: () => void;
   buttonRef?: Ref<HTMLButtonElement>;
   buttonProps?: HintButtonProps;
 }) {
-  const keys = parts && parts.length > 0 ? parts : null;
   const { className: extraClass, ...rest } = buttonProps ?? {};
   return (
     <button
@@ -98,7 +91,6 @@ export function SurfaceHint({
       type="button"
       onClick={onClick}
     >
-      {keys ? <Keycaps parts={keys} /> : binding ? <ShortcutKeys binding={binding} /> : null}
       <span>{label}</span>
     </button>
   );

@@ -11,18 +11,12 @@ import {
   resolveGrokBotAuth,
   useIntegrations,
 } from "../integrations";
-import type { ShortcutBinding } from "../shortcuts";
 import { actions } from "../store";
 import type { Conversation } from "../types";
 import { grokPreview, grokPreviewFocusKey, grokPreviewOpener, isUiPreviewEnv, type GrokPreviewMode } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutKeys } from "./ShortcutHint";
 
 const PAD = 12;
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const SEND_BINDING: ShortcutBinding = { key: "enter", meta: true };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const NEWLINE_BINDING: ShortcutBinding = { key: "enter", shift: true };
 const PREVIEW_THREAD_ID = "preview-thread";
 
 const EXAMPLE_KEYS: Record<string, string> = {
@@ -442,18 +436,6 @@ function GrokBotSendModal({
               onFocus={() => markKey(null)}
             />
           </label>
-          <p className="grok-bot-hint">
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              or
-              <ShortcutKeys binding={SEND_BINDING} />
-              send
-            </span>
-            <span>
-              <ShortcutKeys binding={NEWLINE_BINDING} />
-              newline
-            </span>
-          </p>
         </div>
         <div className="grok-bot-well grok-bot-examples">
           <div className="grok-bot-kicker">Examples</div>
@@ -503,7 +485,6 @@ function GrokBotSendModal({
             onPointerEnter={() => markKey("cancel")}
           >
             Cancel
-            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
           <button
             className={selectedKey === "send" ? "primary-chip is-selected" : "primary-chip"}
@@ -515,7 +496,6 @@ function GrokBotSendModal({
             onPointerEnter={() => markKey("send")}
           >
             {busy ? "Sending…" : "Send"}
-            {busy ? null : <ShortcutKeys binding={SEND_BINDING} />}
           </button>
         </footer>
       </div>

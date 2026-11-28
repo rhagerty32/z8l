@@ -14,3 +14,8 @@ test("readPanelWidth keeps an explicit width and clamps the rest", () => {
   assert.equal(readPanelWidth("nope", "inspector"), PANEL_LAYOUT.inspector.default);
   assert.equal(readPanelWidth(900, "conversationList"), PANEL_LAYOUT.conversationList.max);
 });
+
+test("the list opens wide enough to show a full subject", () => {
+  assert.equal(PANEL_LAYOUT.conversationList.default, 360);
+  assert.equal(readPanelWidth(null, "conversationList"), 360);
+});

@@ -42,13 +42,11 @@ import {
 } from "../chrome";
 import { desktopAPI, type AppIconStyle } from "../desktopApi";
 import { stepPersonItem } from "../personPopoverNav";
-import { getBinding } from "../shortcuts";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
-import lightIcon from "@app-icons/AppIconLight.png";
-import darkIcon from "@app-icons/AppIconDark.png";
-import clearIcon from "@app-icons/AppIconClear.png";
-import { ShortcutKeys } from "./ShortcutHint";
+import lightIcon from "../assets/app-icons/AppIconLight.png";
+import darkIcon from "../assets/app-icons/AppIconDark.png";
+import clearIcon from "../assets/app-icons/AppIconClear.png";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
 
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
@@ -184,7 +182,7 @@ export function SettingsTheme() {
 
         <AppearanceWell
           kicker="Window traffic lights"
-          note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons; quit with ⌘Q."
+          note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons."
           extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
         />
 
@@ -340,10 +338,7 @@ export function SettingsTheme() {
         <AppearanceWell
           kicker="Panels"
           note={
-            <>
-              These are the defaults when z8l opens. You can still hide a panel from the toolbar. Inspector shortcut{" "}
-              <ShortcutKeys binding={getBinding("toggleInspector")} />.
-            </>
+            "These are the defaults when z8l opens. You can still hide a panel from the toolbar."
           }
         >
           <div className="pref-control-stack" data-theme-group="panels">

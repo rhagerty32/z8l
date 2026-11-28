@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { MessageSquare } from "lucide-react";
 import { getAppPrefs, useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
@@ -10,12 +11,11 @@ import {
   snippet,
 } from "../format";
 import { Icon, SplitSlotIcon } from "../icons";
-import { eventMatchesShortcut, formatShortcutLabel, getBinding, useShortcutBindings } from "../shortcuts";
-import { goSequenceParts } from "../goTo";
+import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
-import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
+import { actions, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, type AppState } from "../store";
 import { labelSwatch } from "../labelStorage";
-import type { Conversation, GmailLabel, InboxSortMode, Person } from "../types";
+import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, listStatePreview, pickerPreview, renamePreview, type ListStatePreview } from "../uiPreview";
 import { registerListConversationMenu, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
@@ -27,10 +27,19 @@ import {
   bulkTrash,
   clearRowSelection,
 } from "../threadBulk";
-import { pruneToVisible, useThreadMultiSelect } from "../threadMultiSelect";
+import { pruneToVisible, registerListViewport, useThreadMultiSelect } from "../threadMultiSelect";
+import {
+  CONV_ROW_HEIGHT,
+  LIST_OVERSCAN_ROWS,
+  indexById,
+  renderedIndexes,
+  revealScrollTop,
+  rowWindow,
+  rowsHeight,
+  type RowWindow,
+} from "../listLayout";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutHint, ShortcutKeys } from "./ShortcutHint";
 import { ConversationLabelMarks } from "./LabelTag";
 import { openThreadPicker, type ThreadPickerKind } from "../threadPicker";
 import { PanelResizeHandle } from "./PanelResizeHandle";
@@ -39,7 +48,7 @@ import { ReviewBadge } from "./ReviewSurfaces";
 import { listFocusAction } from "../listFocus";
 import { focusReadingAfterThreadChange, rememberSurfaceFocus } from "../surfaceFocus";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
-import { splitSlotFor } from "../threadLayout";
+import { isMultiLayout, splitSlotFor } from "../threadLayout";
 
 type Menu = {
   id: string;
@@ -149,14 +158,51 @@ function handleRowChromeKeys(
   }
 }
 
-export function ConversationList({ state, onSearch }: { state: AppState; onSearch: () => void }) {
+const LIST_KEYS = [
+  "conversations",
+  "messages",
+  "people",
+  "gmailLabels",
+  "account",
+  "google",
+  "nav",
+  "search",
+  "selectedID",
+  "threadLayout",
+  "dataMode",
+  "uiPreview",
+  "syncLabel",
+  "authError",
+] as const;
+
+/** What a row needs to name people. Changes only when the roster or the account does. */
+type RowPeople = Pick<AppState, "account" | "google" | "people">;
+
+export const ConversationList = memo(function ConversationList({ onSearch }: { onSearch: () => void }) {
+  const state = useAppPick(LIST_KEYS);
+  useListInputsVersion();
   const prefs = useAppPrefs();
   const listState = useRef(listStatePreview()).current;
-  const listed = listState === "off" ? listedConversations(state) : [];
+  // `listedConversations` remembers its answer per input set, so this is a lookup unless something changed.
+  const listed = listState === "off" ? listedConversations(state) : NO_CONVERSATIONS;
   const multi = useThreadMultiSelect();
-  const checkedIds = new Set(multi.ids);
-  const pinned = listed.filter((c) => c.pinnedAt);
-  const rest = listed.filter((c) => !c.pinnedAt);
+  const checkedIds = useMemo(() => new Set(multi.ids), [multi.ids]);
+  const pinned = useMemo(() => listed.filter((c) => c.pinnedAt), [listed]);
+  const rest = useMemo(() => listed.filter((c) => !c.pinnedAt), [listed]);
+  const restIndex = useMemo(() => indexById(rest.map((c) => c.id)), [rest]);
+  const rowPeople = useMemo<RowPeople>(
+    () => ({ account: state.account, google: state.google, people: state.people }),
+    [state.account, state.google, state.people],
+  );
+  const slots = useMemo(() => {
+    const map = new Map<string, RowSlot>();
+    if (!isMultiLayout(state.threadLayout) || !state.threadLayout) return map;
+    for (const id of state.threadLayout.ids) {
+      const slot = splitSlotFor(state.threadLayout, id);
+      if (slot) map.set(id, slot);
+    }
+    return map;
+  }, [state.threadLayout]);
   const title = listTitle(state, prefs.inboxSortMode);
   const searchQuery = state.search.trim();
   const vacant = emptyView(state, prefs.inboxSortMode, listState);
@@ -165,13 +211,96 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
   const renameSeed = useRef(renamePreview()).current;
   const [renamingID, setRenamingID] = useState<string | null>(null);
-  const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
-  const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const rowFocusId = useRef<string | null>(null);
   const rowFocusEl = useRef<HTMLElement | null>(null);
   const listedIds = useRef<Set<string> | null>(null);
   const drag = useSplitDrag();
+  const minute = useMinuteTick();
+
+  // Virtual window over the unpinned rows.
+  const [win, setWin] = useState<RowWindow>({ start: 0, end: LIST_OVERSCAN_ROWS * 4 });
+  const [focusKeepId, setFocusKeepId] = useState<string | null>(null);
+  const [revealId, setRevealId] = useState<string | null>(null);
+  const geometry = useRef({ offset: 0, viewport: 0 });
+  const restCount = useRef(rest.length);
+  restCount.current = rest.length;
+
+  const measureWindow = useCallback(() => {
+    const scroller = scrollRef.current;
+    const rows = rowsRef.current;
+    if (!scroller) return;
+    const rowsTop = rows ? rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : 0;
+    geometry.current = { offset: rowsTop, viewport: scroller.clientHeight };
+    const next = rowWindow({
+      scrollTop: scroller.scrollTop,
+      viewportHeight: scroller.clientHeight,
+      offset: rowsTop,
+      rowHeight: CONV_ROW_HEIGHT,
+      count: restCount.current,
+    });
+    setWin((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+  }, []);
+
+  useLayoutEffect(() => {
+    measureWindow();
+  }, [measureWindow, rest.length, pinned.length, listed.length === 0]);
+
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    scroller.addEventListener("scroll", measureWindow, { passive: true });
+    const observer = new ResizeObserver(measureWindow);
+    observer.observe(scroller);
+    return () => {
+      scroller.removeEventListener("scroll", measureWindow);
+      observer.disconnect();
+    };
+  }, [measureWindow]);
+
+  useEffect(() => {
+    registerListViewport({
+      reveal(id) {
+        const scroller = scrollRef.current;
+        const index = restIndex.get(id);
+        if (!scroller || index === undefined) return;
+        const target = revealScrollTop({
+          index,
+          rowHeight: CONV_ROW_HEIGHT,
+          offset: geometry.current.offset,
+          scrollTop: scroller.scrollTop,
+          viewportHeight: scroller.clientHeight,
+        });
+        if (target !== null) scroller.scrollTop = target;
+        setRevealId(id);
+      },
+    });
+    return () => registerListViewport(null);
+  }, [restIndex]);
+
+  useEffect(() => {
+    if (!revealId) return;
+    const timer = window.setTimeout(() => setRevealId(null), 400);
+    return () => window.clearTimeout(timer);
+  }, [revealId]);
+
+  const keepAlive = [
+    state.selectedID,
+    focusKeepId,
+    revealId,
+    menu?.id,
+    renamingID,
+  ].map((id) => (id ? restIndex.get(id) : undefined));
+  const shown = renderedIndexes(win, keepAlive, rest.length);
+
+  const onMenu = useCallback(
+    (id: string, x: number, y: number, returnTo: HTMLElement) => setMenu({ id, x, y, returnTo }),
+    [],
+  );
+  const onBeginRename = useCallback((id: string) => setRenamingID(id), []);
+  const onRenameEnd = useCallback(() => setRenamingID(null), []);
 
   useEffect(() => {
     setSplitListTarget(listRef.current);
@@ -258,6 +387,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       if (!row || !list.contains(row)) return;
       rowFocusId.current = row.getAttribute("data-conversation-id");
       rowFocusEl.current = row;
+      // Keep the focused row mounted even if the list scrolls it out of the window.
+      setFocusKeepId((prev) => (prev === rowFocusId.current ? prev : rowFocusId.current));
     };
     const onFocusOut = (event: FocusEvent) => {
       const next = event.relatedTarget;
@@ -265,6 +396,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       if (next instanceof HTMLElement && next !== document.body && next !== document.documentElement) {
         rowFocusId.current = null;
         rowFocusEl.current = null;
+        setFocusKeepId(null);
         return;
       }
       const id = rowFocusId.current;
@@ -297,7 +429,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     };
   }, []);
 
-  const listedKey = listed.map((conversation) => conversation.id).join("\n");
+  const listedKey = useMemo(() => listed.map((conversation) => conversation.id).join("\n"), [listed]);
   useLayoutEffect(() => {
     pruneToVisible(listedKey ? listedKey.split("\n") : []);
   }, [listedKey]);
@@ -342,6 +474,15 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
     }
   }, [listedKey, state.selectedID]);
 
+  const rowCommon = {
+    people: rowPeople,
+    labels: state.gmailLabels,
+    onMenu,
+    onBeginRename,
+    onRenameEnd,
+    minute,
+  };
+
   return (
     <section
       ref={listRef}
@@ -361,7 +502,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
               type="button"
               aria-label="Clear search"
               data-clear-search=""
-              title="Clear search (⎋)"
+              title="Clear search"
               onClick={() => actions().setSearch("")}
             >
               <Icon name="close" />
@@ -370,7 +511,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           <button
             className="icon-btn list-header-btn"
             type="button"
-            title={searchShortcut ? `Search (${searchShortcut})` : "Search"}
+            title="Search"
             aria-label="Search"
             onClick={onSearch}
           >
@@ -379,7 +520,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           <button
             className="icon-btn list-header-btn"
             type="button"
-            title={composeShortcut ? `New message (${composeShortcut})` : "New message"}
+            title="New message"
             aria-label="New message"
             onClick={() => actions().beginCompose()}
           >
@@ -387,8 +528,8 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           </button>
         </div>
       </header>
-      {multi.ids.length > 0 ? <SelectionBar state={state} ids={multi.ids} /> : null}
-      <div className="list-scroll">
+      {multi.ids.length > 0 ? <SelectionBar ids={multi.ids} /> : null}
+      <div className="list-scroll" ref={scrollRef}>
         {listed.length === 0 ? (
           vacant.tone === "loading" ? (
             <ListSkeleton label={vacant.title} />
@@ -402,31 +543,40 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
                 {pinned.map((c) => (
                   <PinCell
                     key={c.id}
-                    state={state}
                     conversation={c}
+                    selected={state.selectedID === c.id}
+                    slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
                     renaming={renamingID === c.id}
-                    onBeginRename={() => setRenamingID(c.id)}
-                    onRenameEnd={() => setRenamingID(null)}
                     actionsOpen={menu?.id === c.id}
-                    onMenu={(x, y, returnTo) => setMenu({ id: c.id, x, y, returnTo })}
+                    {...rowCommon}
                   />
                 ))}
               </div>
             ) : null}
-            {rest.map((c) => (
-              <ConversationRow
-                key={c.id}
-                state={state}
-                conversation={c}
-                checked={checkedIds.has(c.id)}
-                renaming={renamingID === c.id}
-                actionsOpen={menu?.id === c.id}
-                onBeginRename={() => setRenamingID(c.id)}
-                onRenameEnd={() => setRenamingID(null)}
-                onMenu={(x, y, returnTo) => setMenu({ id: c.id, x, y, returnTo })}
-              />
-            ))}
+            <div
+              ref={rowsRef}
+              className="list-rows"
+              style={{ height: rowsHeight(rest.length, CONV_ROW_HEIGHT), "--conv-row-height": `${CONV_ROW_HEIGHT}px` } as CSSProperties}
+            >
+              {shown.map((index) => {
+                const c = rest[index]!;
+                return (
+                  <ConversationRow
+                    key={c.id}
+                    conversation={c}
+                    messages={state.messages[c.id] ?? NO_MESSAGES}
+                    top={index * CONV_ROW_HEIGHT}
+                    selected={state.selectedID === c.id}
+                    slot={slots.get(c.id) ?? null}
+                    checked={checkedIds.has(c.id)}
+                    renaming={renamingID === c.id}
+                    actionsOpen={menu?.id === c.id}
+                    {...rowCommon}
+                  />
+                );
+              })}
+            </div>
           </>
         )}
       </div>
@@ -457,7 +607,21 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
       ) : null}
     </section>
   );
+});
+
+function useMinuteTick(): number {
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const timer = window.setInterval(() => setMinute(Math.floor(Date.now() / 60_000)), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return minute;
 }
+
+const NO_MESSAGES: Message[] = [];
+const NO_CONVERSATIONS: Conversation[] = [];
+
+type RowSlot = NonNullable<ReturnType<typeof splitSlotFor>>;
 
 function openPickerFrom(kind: ThreadPickerKind, id: string, anchor: HTMLElement | null) {
   if (anchor && openThreadPicker(kind, id, anchor)) return;
@@ -466,7 +630,10 @@ function openPickerFrom(kind: ThreadPickerKind, id: string, anchor: HTMLElement 
   else requestOpenMove(id);
 }
 
-function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
+const SELECTION_KEYS = ["conversations", "selectedID"] as const;
+
+function SelectionBar({ ids }: { ids: string[] }) {
+  const state = useAppPick(SELECTION_KEYS);
   useShortcutBindings();
   const barRef = useRef<HTMLDivElement>(null);
   const mailbox = state.conversations.find((conversation) => conversation.id === ids[0])?.mailbox;
@@ -538,7 +705,6 @@ function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
         aria-label="Clear selection"
         onClick={() => clearRowSelection(state.selectedID)}
       >
-        <ShortcutKeys binding={getBinding("clearRowSelection")} />
       </button>
     </div>,
     document.body,
@@ -547,7 +713,6 @@ function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
 
 function SelectAction({
   label,
-  binding,
   onClick,
 }: {
   label: string;
@@ -556,38 +721,47 @@ function SelectAction({
 }) {
   return (
     <button className="list-select-action" type="button" aria-label={label} onClick={onClick}>
-      <ShortcutKeys binding={getBinding(binding)} />
       <span className="list-select-name">{label}</span>
     </button>
   );
 }
 
-function PinCell({
-  state,
-  conversation,
-  checked,
-  renaming,
-  actionsOpen,
-  onBeginRename,
-  onRenameEnd,
-  onMenu,
-}: {
-  state: AppState;
+type RowProps = {
   conversation: Conversation;
+  people: RowPeople;
+  labels: GmailLabel[];
+  selected: boolean;
+  slot: RowSlot | null;
   checked: boolean;
   renaming: boolean;
   actionsOpen: boolean;
-  onBeginRename: () => void;
+  onBeginRename: (id: string) => void;
   onRenameEnd: () => void;
-  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
-}) {
+  /** Changes once a minute so relative times ("2m", "Yesterday") refresh on rows that are otherwise memoized. */
+  minute: number;
+  onMenu: (id: string, x: number, y: number, returnTo: HTMLElement) => void;
+};
+
+const PinCell = memo(function PinCell({
+  conversation,
+  people: state,
+  labels,
+  selected,
+  slot,
+  checked,
+  renaming,
+  actionsOpen,
+  onBeginRename: beginRename,
+  onRenameEnd,
+  onMenu: openMenu,
+}: RowProps) {
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
-  const selected = state.selectedID === conversation.id;
   const drag = useSplitDrag();
   const source = drag.active && drag.conversationID === conversation.id;
-  const slot = splitSlotFor(state.threadLayout, conversation.id);
   const splitOpen = Boolean(slot);
+  const onBeginRename = () => beginRename(conversation.id);
+  const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {
     open();
@@ -638,11 +812,11 @@ function PinCell({
           title
         )}
       </span>
-      <ConversationLabelMarks labels={userLabelsOn(conversation, state.gmailLabels)} size={9} />
+      <ConversationLabelMarks labels={userLabelsOn(conversation, labels)} size={9} />
       <OverflowMoreButton menuOpen={actionsOpen} className="pin-more" onOpenMenu={onMenu} />
     </div>
   );
-}
+});
 
 function OverflowMoreButton({
   menuOpen,
@@ -653,70 +827,61 @@ function OverflowMoreButton({
   className: string;
   onOpenMenu: (x: number, y: number, returnTo: HTMLElement) => void;
 }) {
-  useShortcutBindings();
-  const menuBinding = getBinding("openConversationMenu");
-  const menuHint = formatShortcutLabel(menuBinding);
   return (
-    <ShortcutHint label="Conversation actions" binding={menuBinding} placement="bottom">
-      <button
-        className={menuOpen ? `${className} is-on` : className}
-        type="button"
-        data-row-action="more"
-        title={menuHint ? `Conversation actions (${menuHint})` : "Conversation actions"}
-        aria-label="Conversation actions"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onPointerDown={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          const button = event.currentTarget;
-          const row = button.closest<HTMLElement>(".conv-row, .pin-cell");
-          if (!row) return;
-          const point = rowMenuPoint(row);
-          onOpenMenu(point.x, point.y, button);
-        }}
-      >
-        <Icon name="more" size={14} />
-      </button>
-    </ShortcutHint>
+    <button
+      className={menuOpen ? `${className} is-on` : className}
+      type="button"
+      data-row-action="more"
+      title="Conversation actions"
+      aria-label="Conversation actions"
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        const button = event.currentTarget;
+        const row = button.closest<HTMLElement>(".conv-row, .pin-cell");
+        if (!row) return;
+        const point = rowMenuPoint(row);
+        onOpenMenu(point.x, point.y, button);
+      }}
+    >
+      <Icon name="more" size={14} />
+    </button>
   );
 }
 
-function ConversationRow({
-  state,
+/** One list row. Memoized: it re-renders only when its own conversation, messages, flags or the roster change. */
+const ConversationRow = memo(function ConversationRow({
   conversation,
+  messages,
+  top,
+  people: state,
+  labels,
+  selected,
+  slot,
   checked,
   renaming,
   actionsOpen,
-  onBeginRename,
+  onBeginRename: beginRename,
   onRenameEnd,
-  onMenu,
-}: {
-  state: AppState;
-  conversation: Conversation;
-  checked: boolean;
-  renaming: boolean;
-  actionsOpen: boolean;
-  onBeginRename: () => void;
-  onRenameEnd: () => void;
-  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
-}) {
+  onMenu: openMenu,
+}: RowProps & { messages: Message[]; top: number }) {
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
-  const selected = state.selectedID === conversation.id;
   const drag = useSplitDrag();
   const source = drag.active && drag.conversationID === conversation.id;
-  const slot = splitSlotFor(state.threadLayout, conversation.id);
   const splitOpen = Boolean(slot);
-  const messages = state.messages[conversation.id] ?? [];
+  const onBeginRename = () => beginRename(conversation.id);
+  const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
   const preview = snippet(messages);
   const last = messages.at(-1);
   const sender = listSenderName(state, conversation);
   const subject = (conversation.localTitle?.trim() || conversation.subject.trim());
   const attachCount = messages.reduce((count, message) => count + message.attachments.length, 0);
   const messageCount = messages.length;
-  const labels = userLabelsOn(conversation, state.gmailLabels);
+  const rowLabels = userLabelsOn(conversation, labels);
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {
     open();
@@ -725,6 +890,7 @@ function ConversationRow({
 
   return (
     <div
+      style={{ top }}
       className={[
         "conv-row",
         selected || splitOpen ? "is-selected" : "",
@@ -769,70 +935,69 @@ function ConversationRow({
                   <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
                 </span>
               ) : null}
+              <span className="conv-top-end">
+                <span className="conv-top-meta">
+                  <span
+                    className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
+                    title={
+                      last?.scheduledAt
+                        ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
+                        : last?.isDraft
+                          ? "Scheduled · not sent yet"
+                          : undefined
+                    }
+                  >
+                    {last ? <ReviewBadge messageId={last.id} /> : null}
+                    {last?.scheduledAt ? (
+                      <>
+                        <Icon name="snooze" size={11} />
+                        {messageTime(last.scheduledAt)}
+                      </>
+                    ) : last?.isDraft ? (
+                      <>
+                        <Icon name="snooze" size={11} />
+                        Scheduled
+                      </>
+                    ) : (
+                      relativeListTime(conversation.lastMessageAt)
+                    )}
+                  </span>
+                </span>
+                <OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />
+              </span>
             </div>
-            {subject || preview ? (
-              <div className="conv-detail">
-                {subject ? <span className="conv-title">{subject}</span> : null}
-                {subject && preview ? <span className="conv-dot" aria-hidden="true">·</span> : null}
-                {preview ? <span className="conv-snippet">{preview}</span> : null}
-              </div>
-            ) : null}
+            <div className="conv-detail">
+              <span className={subject ? "conv-title" : "conv-title is-empty"}>{subject || preview || "(no subject)"}</span>
+              {rowLabels.length > 0 || attachCount > 0 || messageCount > 1 ? (
+                <span className="conv-glyphs">
+                  <ListLabelChips labels={rowLabels} />
+                  {attachCount > 0 ? (
+                    <span
+                      className="conv-count"
+                      title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
+                      aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
+                    >
+                      <Icon name="paperclip" size={11} />
+                      {attachCount}
+                    </span>
+                  ) : null}
+                  {messageCount > 1 ? (
+                    <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
+                      <MessageSquare size={11} strokeWidth={1.75} aria-hidden="true" />
+                      {messageCount}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
           </>
         )}
       </div>
-      <div className="conv-rail">
-        <ListLabelChips labels={labels} />
-        {attachCount > 0 ? (
-          <span
-            className="conv-count"
-            title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-            aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-          >
-            <Icon name="paperclip" size={11} />
-            {attachCount}
-          </span>
-        ) : null}
-        {messageCount > 1 ? (
-          <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
-            {messageCount}
-          </span>
-        ) : null}
-        <span className="conv-top-end">
-          <span className="conv-top-meta">
-            <span
-              className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
-              title={
-                last?.scheduledAt
-                  ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
-                  : last?.isDraft
-                    ? "Scheduled · not sent yet"
-                    : undefined
-              }
-            >
-              {last ? <ReviewBadge messageId={last.id} /> : null}
-              {last?.scheduledAt ? (
-                <>
-                  <Icon name="snooze" size={11} />
-                  {messageTime(last.scheduledAt)}
-                </>
-              ) : last?.isDraft ? (
-                <>
-                  <Icon name="snooze" size={11} />
-                  Scheduled
-                </>
-              ) : (
-                relativeListTime(conversation.lastMessageAt)
-              )}
-            </span>
-          </span>
-          <OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />
-        </span>
-      </div>
     </div>
   );
-}
+});
 
-function listSenderName(state: AppState, conversation: Conversation): string {
+function listSenderName(state: RowPeople, conversation: Conversation): string {
   const people = pinPeopleFor(state, conversation);
   if (people.length === 0) return "You";
   const first = (person: Person) => person.name.split(/\s+/)[0] || person.name;
@@ -843,14 +1008,13 @@ function listSenderName(state: AppState, conversation: Conversation): string {
 
 function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
   if (labels.length === 0) return null;
-  const shown = labels.slice(0, 2);
+  const shown = labels.slice(0, 3);
   const extra = labels.length - shown.length;
   return (
     <span className="conv-labels" aria-label={labels.map((label) => label.name).join(", ")}>
       {shown.map((label) => (
         <span key={label.id} className="conv-label" title={label.name}>
           <span className="conv-label-dot" style={{ background: labelSwatch(label) }} />
-          <span className="conv-label-name">{label.name}</span>
         </span>
       ))}
       {extra > 0 ? <span className="conv-count">+{extra}</span> : null}
@@ -860,7 +1024,7 @@ function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
 
 function beginRowSplitDrag(
   event: ReactPointerEvent,
-  state: AppState,
+  state: RowPeople,
   conversation: Conversation,
   renaming: boolean,
   preview: string,
@@ -943,7 +1107,7 @@ function RenameField({
   );
 }
 
-function listTitle(state: AppState, mode: InboxSortMode): string {
+function listTitle(state: Pick<AppState, "nav" | "gmailLabels">, mode: InboxSortMode): string {
   const nav = resolveNav(state.nav, mode);
   if (nav.kind === "unread") return "Unread";
   if (nav.kind === "waiting") return "Waiting";
@@ -957,7 +1121,7 @@ function listTitle(state: AppState, mode: InboxSortMode): string {
   return nav.mailbox[0].toUpperCase() + nav.mailbox.slice(1);
 }
 
-function pinPeopleFor(state: AppState, conversation: Conversation): Person[] {
+function pinPeopleFor(state: RowPeople, conversation: Conversation): Person[] {
   const self = new Set(
     [state.account?.email, state.google?.email]
       .filter((email): email is string => Boolean(email))
@@ -984,26 +1148,24 @@ function emptyHint(kind?: EmptyActionKind) {
     return (
       <SurfaceHint
         label="Accounts"
-        binding={getBinding("openSettings")}
         onClick={() => actions().openSettings("accounts")}
       />
     );
   }
   if (kind === "retry") {
     return (
-      <SurfaceHint label="Retry" binding={getBinding("refresh")} onClick={() => void actions().resync()} />
+      <SurfaceHint label="Retry" onClick={() => void actions().resync()} />
     );
   }
   if (kind === "compose") {
     return (
-      <SurfaceHint label="Compose" binding={getBinding("newMessage")} onClick={() => actions().beginCompose()} />
+      <SurfaceHint label="Compose" onClick={() => actions().beginCompose()} />
     );
   }
   if (kind === "clearSearch") {
     return (
       <SurfaceHint
         label="Clear"
-        binding={{ key: "escape" }}
         buttonProps={{ "data-clear-search": "" }}
         onClick={() => actions().setSearch("")}
       />
@@ -1013,7 +1175,6 @@ function emptyHint(kind?: EmptyActionKind) {
     return (
       <SurfaceHint
         label="Inbox"
-        parts={goSequenceParts(getBinding("openGo"), "i")}
         onClick={() => actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode))}
       />
     );
@@ -1028,7 +1189,7 @@ function refreshErrorTitle(authError: string | null | undefined): string {
 }
 
 function emptyView(
-  state: AppState,
+  state: Pick<AppState, "nav" | "gmailLabels" | "search" | "dataMode" | "uiPreview" | "syncLabel" | "authError" | "google">,
   mode: InboxSortMode,
   preview: ListStatePreview,
 ): {

@@ -3,24 +3,17 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { createPortal } from "react-dom";
 import { focusComposerToolbar } from "../composerFields";
 import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
-import { formatShortcut, getBinding, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
+import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { isUiPreviewEnv, replyPreview, replyPreviewOpener, type ReplyPreview } from "../uiPreview";
 import { placeContextMenu } from "./ContextMenu";
 import { restoreComposerTrigger, useComposerMenuCommand } from "./ComposerSizeMenu";
 import type { ReplyMode } from "./RecipientEditor";
-import { ShortcutKeys } from "./ShortcutHint";
 
 const OPTIONS: { value: ReplyMode; label: string; icon: typeof Reply }[] = [
   { value: "replyAll", label: "Reply all", icon: ReplyAll },
   { value: "reply", label: "Reply", icon: Reply },
 ];
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const J_BINDING: ShortcutBinding = { key: "j" };
-const K_BINDING: ShortcutBinding = { key: "k" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
 const GAP = 6;
 const REPLY_PREVIEW_OFF: ReplyPreview = { mode: "off", item: "" };
@@ -277,7 +270,6 @@ export function ReplyModeMenu({
         }}
       >
         {current}
-        <ShortcutKeys binding={openBinding} />
         <ChevronsUpDown size={12} strokeWidth={2} aria-hidden />
       </button>
       {open
@@ -328,27 +320,6 @@ export function ReplyModeMenu({
                   );
                 })}
               </div>
-              <p className="reply-mode-hints">
-                <span>
-                  <ShortcutKeys binding={openBinding} />
-                  open
-                </span>
-                <span>
-                  <ShortcutKeys binding={UP_BINDING} />
-                  <ShortcutKeys binding={DOWN_BINDING} />
-                  <ShortcutKeys binding={J_BINDING} />
-                  <ShortcutKeys binding={K_BINDING} />
-                  move
-                </span>
-                <span>
-                  <ShortcutKeys binding={ENTER_BINDING} />
-                  select
-                </span>
-                <span>
-                  <ShortcutKeys binding={ESCAPE_BINDING} />
-                  close
-                </span>
-              </p>
             </div>,
             document.body,
           )

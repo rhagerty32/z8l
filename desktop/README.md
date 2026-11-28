@@ -36,6 +36,19 @@ npm run preview:ui
 
 `npm run web` with the same env flag serves the renderer in a browser tab at http://localhost:5173 (no Electron shell).
 
+### Checks and bundle size
+
+```bash
+npm run typecheck   # renderer and Electron main
+npm test            # every *.test.ts in src/ and electron/
+npm run build
+npm run size        # fails if the build outgrows bundle-budget.json
+```
+
+CI runs the same four steps on pull requests and pushes to `main` (`.github/workflows/ci.yml`).
+
+The preview switch is a build-time flag. A normal build folds `Z8L_UI_PREVIEW` to `false` and drops the preview seeds from `src/uiPreview.ts`. Build with `Z8L_UI_PREVIEW=1` (or use `npm run preview:ui` / `npm run web`) to keep them. Settings, the Slack send popover, the HubSpot menu, and the attachment and raw HTML viewers are separate chunks (see `src/components/lazyViews.tsx`). Add new heavy, on-demand surfaces the same way with `lazyView()`.
+
 ### Tonight's polish (bot/nightly-ui)
 
 - Shared empty / loading / error surfaces with a quiet mark, title, and real actions

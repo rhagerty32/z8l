@@ -1,7 +1,6 @@
 import { Link2 } from "lucide-react";
 import { copyLatestMessageLink, copyMessageLink, copyThreadLink } from "../copyLinks";
 import { canCopyThreadLink, MESSAGE_LINK_NOTE, THREAD_LINK_NOTE } from "../mailLinks";
-import { getBinding } from "../shortcuts";
 import type { Conversation, Message } from "../types";
 import { MenuItem } from "./ContextMenu";
 
@@ -26,7 +25,6 @@ export function CopyLinkItems({
     <>
       <MenuItem
         icon={<Link2 size={14} strokeWidth={1.75} />}
-        shortcut={getBinding("copyThreadLink")}
         disabled={!threadOK}
         onClick={() => run(() => copyThreadLink(conversation))}
       >

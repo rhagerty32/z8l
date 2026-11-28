@@ -13,10 +13,9 @@ import {
   useSlack,
 } from "../slackStore";
 import type { ShortcutBinding } from "../shortcuts";
-import { isUiPreviewEnv, slackPreview, slackPreviewOpener, type SlackPreview } from "../uiPreview";
+import { isUiPreviewEnv, slackPreview, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
-import { restoreContextMenuFocus } from "./ContextMenu";
 import { ShortcutKeys } from "./ShortcutHint";
 import type { AppState } from "../store";
 
@@ -108,69 +107,7 @@ function cycleFocus(
   return true;
 }
 
-export function SlackHeaderButton({
-  conversation,
-  messages,
-  state,
-}: {
-  conversation: Conversation;
-  messages: Message[];
-  state: AppState;
-}) {
-  const slack = useSlack();
-  const previewSeed = useRef(isUiPreviewEnv() ? slackPreview() : null).current;
-  const seeded = previewSeed != null && previewSeed.mode !== "off";
-  const [open, setOpen] = useState(
-    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "attach",
-  );
-  const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    void refreshSlackStatus();
-  }, []);
-
-  const close = (restore: boolean) => {
-    setOpen(false);
-    if (!restore) return;
-    restoreContextMenuFocus(triggerRef.current ?? slackPreviewOpener(document));
-  };
-
-  useLayoutEffect(() => {
-    if (previewSeed?.mode !== "return") return;
-    restoreContextMenuFocus(triggerRef.current ?? slackPreviewOpener(document));
-  }, [previewSeed, slack.configured]);
-
-  if (!slack.configured && !seeded) return null;
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        className="icon-btn slack-header-btn"
-        type="button"
-        data-slack-opener=""
-        title="Send to Slack"
-        aria-label="Send to Slack"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-      >
-        <img src={slackIcon} alt="" width={18} height={18} />
-      </button>
-      {open ? (
-        <SlackSendPopover
-          conversation={conversation}
-          messages={messages}
-          state={state}
-          triggerRef={triggerRef}
-          onClose={close}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function SlackSendPopover({
+export function SlackSendPopover({
   conversation,
   messages,
   state,

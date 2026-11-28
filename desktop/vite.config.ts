@@ -14,7 +14,6 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
-      "@app-icons": path.resolve(import.meta.dirname, "../Resources/AppIcons"),
     },
   },
   server: {

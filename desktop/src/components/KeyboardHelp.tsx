@@ -13,21 +13,13 @@ import {
   isTypingTarget,
   queueShortcutSettingsFocus,
   useShortcutBindings,
-  type ShortcutBinding,
   type ShortcutId,
 } from "../shortcuts";
 import { actions } from "../store";
 import { Icon } from "../icons";
 import { EmptyState, SurfaceHint } from "./EmptyState";
-import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
+import { ShortcutAlternates } from "./ShortcutHint";
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const J_BINDING: ShortcutBinding = { key: "j" };
-const K_BINDING: ShortcutBinding = { key: "k" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const SETTINGS_BINDING: ShortcutBinding = { key: ",", meta: true };
 const RETURN_CLASS = "keyboard-help-return";
 
 type HelpRow = { id: string; label: string; shortcutId: ShortcutId | null; sequenceKey: string | null };
@@ -376,7 +368,6 @@ export function KeyboardHelp({
     document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
 
-  const footerLabel = `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move, ${formatShortcutLabel(ENTER_BINDING)} rebind, ${formatShortcutLabel(ESCAPE_BINDING)} ${query.trim() ? "clear" : "close"}, ${formatShortcutLabel(SETTINGS_BINDING)} settings`;
 
   return createPortal(
     <div className="keyboard-help-root" role="presentation">
@@ -415,7 +406,7 @@ export function KeyboardHelp({
             title="No shortcuts match"
             hint={
               query.trim() ? (
-                <SurfaceHint label="Clear" binding={ESCAPE_BINDING} buttonRef={clearRef} onClick={clearQuery} />
+                <SurfaceHint label="Clear" buttonRef={clearRef} onClick={clearQuery} />
               ) : null
             }
           />
@@ -461,27 +452,6 @@ export function KeyboardHelp({
           </div>
         )}
         <footer className="keyboard-help-footer">
-          <p className="keyboard-help-hints" aria-label={footerLabel}>
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              <ShortcutKeys binding={J_BINDING} />
-              <ShortcutKeys binding={K_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              rebind
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
-            </span>
-            <span>
-              <ShortcutKeys binding={SETTINGS_BINDING} />
-              settings
-            </span>
-          </p>
         </footer>
       </div>
     </div>,

@@ -7,7 +7,7 @@
  */
 
 /** Height of one conversation row in px, border included. Fed to CSS as `--conv-row-height`. */
-export const CONV_ROW_HEIGHT = 47;
+export const CONV_ROW_HEIGHT = 52;
 
 /** Rows kept mounted above and below the viewport. */
 export const LIST_OVERSCAN_ROWS = 6;

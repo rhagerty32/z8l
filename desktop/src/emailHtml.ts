@@ -355,7 +355,7 @@ export function isSafeImageSrc(src: string): boolean {
   if (!src) return false;
   if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return false;
   if (lower.startsWith("cid:")) return true;
-  if (lower.startsWith("blob:")) return true;
+  if (lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return true;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return true;
   try {
     const url = new URL(src);
@@ -457,7 +457,7 @@ function sanitizeRawUrl(raw: string, allowMailto: boolean): string | null {
   const lower = value.toLowerCase();
   if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return null;
   if (lower.startsWith("data:text/html")) return null;
-  if (lower.startsWith("cid:") || lower.startsWith("blob:")) return value;
+  if (lower.startsWith("cid:") || lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return value;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return value;
   if (value.startsWith("//")) {
     try {

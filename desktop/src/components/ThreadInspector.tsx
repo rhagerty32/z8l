@@ -6,11 +6,9 @@ import {
 import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
-import { getBinding, useShortcutBindings } from "../shortcuts";
 import { actions, conversationWaitingStatus, useAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
-import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
@@ -214,14 +212,12 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
             hint={
               <SurfaceHint
                 label="Compose"
-                binding={getBinding("newMessage")}
                 onClick={() => actions().beginCompose()}
               />
             }
           />
         </div>
-        <InspectorHints />
-      </aside>
+        </aside>
     );
   }
 
@@ -333,35 +329,9 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
           )}
         </section>
       </div>
-      <InspectorHints />
     </aside>
   );
 });
-
-function InspectorHints() {
-  const bindings = useShortcutBindings();
-  return (
-    <div className="inspector-hints" aria-hidden="true">
-      <span>
-        <ShortcutKeys binding={bindings.focusInspector} />
-        focus
-      </span>
-      <span>
-        <Keycaps parts={["J"]} />
-        <Keycaps parts={["K"]} />
-        move
-      </span>
-      <span>
-        <ShortcutKeys binding={bindings.inspectorOpen} />
-        open
-      </span>
-      <span>
-        <Keycaps parts={["⎋"]} />
-        back
-      </span>
-    </div>
-  );
-}
 
 function inspectorRowClass(base: string, selected: boolean): string {
   return [base, selected ? "is-selected" : ""].filter(Boolean).join(" ");

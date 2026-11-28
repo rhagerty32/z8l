@@ -11,7 +11,6 @@ import {
 import { parseNaturalWhen } from "../naturalWhen";
 import { Icon } from "../icons";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
-import type { ShortcutBinding } from "../shortcuts";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { actions, useAppPick, type AppState } from "../store";
 import { applyLabelSelection, bulkMove, bulkSnooze, bulkUnsnooze, idsTouching } from "../threadBulk";
@@ -19,16 +18,7 @@ import { closeThreadPicker, getThreadPicker, subscribeThreadPicker } from "../th
 import type { Mailbox } from "../types";
 import { placeAnchoredPopover } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
-import { ShortcutKeys } from "./ShortcutHint";
 
-const UP: ShortcutBinding = { key: "arrowup" };
-const DOWN: ShortcutBinding = { key: "arrowdown" };
-const J: ShortcutBinding = { key: "j" };
-const K: ShortcutBinding = { key: "k" };
-const ENTER: ShortcutBinding = { key: "enter" };
-const ESCAPE: ShortcutBinding = { key: "escape" };
-const SPACE: ShortcutBinding = { key: "space" };
-const X: ShortcutBinding = { key: "x" };
 
 const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [
   { id: "inbox", label: "Inbox", icon: "primary" },
@@ -322,36 +312,11 @@ function PickerFrame() {
                     <Check size={14} strokeWidth={2} aria-hidden />
                   </span>
                 ) : null}
-                {selected ? <ShortcutKeys binding={ENTER} /> : null}
               </button>
             );
           })}
         </div>
       )}
-      <p className="menu-hints">
-        <span>
-          <ShortcutKeys binding={UP} />
-          <ShortcutKeys binding={DOWN} />
-          <ShortcutKeys binding={J} />
-          <ShortcutKeys binding={K} />
-          move
-        </span>
-        {request.kind === "label" ? (
-          <span>
-            <ShortcutKeys binding={SPACE} />
-            <ShortcutKeys binding={X} />
-            toggle
-          </span>
-        ) : null}
-        <span>
-          <ShortcutKeys binding={ENTER} />
-          {request.kind === "label" ? "apply" : "choose"}
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE} />
-          close
-        </span>
-      </p>
     </div>,
     document.body,
   );

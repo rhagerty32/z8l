@@ -10,7 +10,6 @@ import {
 } from "../composeColors";
 import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import {
-  FormatMenuHints,
   bindFormatPopoverKeys,
   focusFormatItem,
   focusFormatItemFromPointer,
@@ -307,7 +306,6 @@ export function ComposerColorMenus({
                   })}
                 </div>
               </section>
-              <FormatMenuHints open={openBinding} />
             </div>,
             document.body,
           )

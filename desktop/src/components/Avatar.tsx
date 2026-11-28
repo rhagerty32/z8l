@@ -22,7 +22,7 @@ export function Avatar({
   const style = {
     width: size,
     height: size,
-    fontSize: Math.max(10, size * 0.36),
+    fontSize: Math.max(11, size * 0.36),
     background: swatch.fill,
     color: swatch.on,
   };

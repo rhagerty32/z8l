@@ -14,18 +14,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
-import type { ShortcutBinding } from "../shortcuts";
 import { EmptyState } from "./EmptyState";
 import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
-import { ShortcutKeys } from "./ShortcutHint";
 
 const RETURN_CLASS = "context-menu-return";
-const MENU_UP: ShortcutBinding = { key: "arrowup" };
-const MENU_DOWN: ShortcutBinding = { key: "arrowdown" };
-const MENU_J: ShortcutBinding = { key: "j" };
-const MENU_K: ShortcutBinding = { key: "k" };
-const MENU_ENTER: ShortcutBinding = { key: "enter" };
-const MENU_ESC: ShortcutBinding = { key: "escape" };
 
 /** Row or other opener that should receive focus when a context menu closes. */
 export function contextMenuReturnTarget(from: EventTarget | null): HTMLElement | null {
@@ -326,28 +318,6 @@ function useFitOnScreen(
   return { ...pos, placed };
 }
 
-function MenuHints() {
-  return (
-    <p className="menu-hints">
-      <span>
-        <ShortcutKeys binding={MENU_UP} />
-        <ShortcutKeys binding={MENU_DOWN} />
-        <ShortcutKeys binding={MENU_J} />
-        <ShortcutKeys binding={MENU_K} />
-        move
-      </span>
-      <span>
-        <ShortcutKeys binding={MENU_ENTER} />
-        select
-      </span>
-      <span>
-        <ShortcutKeys binding={MENU_ESC} />
-        close
-      </span>
-    </p>
-  );
-}
-
 function MenuSurface({
   nested,
   trigger,
@@ -357,7 +327,6 @@ function MenuSurface({
   menuRef,
   onPointerEnter,
   onPointerLeave,
-  hints,
   initialItemLabel,
   openSubmenuLabel,
   children,
@@ -467,7 +436,6 @@ function MenuSurface({
         onContextMenu={(event) => event.preventDefault()}
       >
         {children}
-        {hints ? <MenuHints /> : null}
       </div>
     </MenuActiveContext.Provider>
   );
@@ -552,7 +520,6 @@ export function MenuEmpty({ title, detail }: { title: string; detail?: string })
 export function MenuItem({
   icon,
   hint,
-  shortcut,
   checked,
   danger,
   disabled,
@@ -562,7 +529,6 @@ export function MenuItem({
 }: {
   icon?: ReactNode;
   hint?: ReactNode;
-  shortcut?: ShortcutBinding;
   checked?: boolean;
   danger?: boolean;
   disabled?: boolean;
@@ -573,7 +539,6 @@ export function MenuItem({
   const id = useId();
   const nav = useContext(MenuActiveContext);
   const active = nav?.activeId === id;
-  const keys = shortcut?.key ? <ShortcutKeys binding={shortcut} /> : null;
   return (
     <button
       type="button"
@@ -597,7 +562,7 @@ export function MenuItem({
     >
       {icon ? <span className="menu-icon">{icon}</span> : null}
       <span className="menu-label">{children}</span>
-      {keys ?? (hint != null && hint !== "" ? <span className="menu-hint">{hint}</span> : null)}
+      {hint != null && hint !== "" ? <span className="menu-hint">{hint}</span> : null}
       {checked ? (
         <span className="menu-check">
           <Check size={13} strokeWidth={2.25} aria-hidden />
@@ -610,18 +575,15 @@ export function MenuItem({
 export function MenuSubmenu({
   label,
   icon,
-  shortcut,
   children,
 }: {
   label: string;
   icon?: ReactNode;
-  shortcut?: ShortcutBinding;
   children: ReactNode;
 }) {
   const id = useId();
   const nav = useContext(MenuActiveContext);
   const active = nav?.activeId === id;
-  const keys = shortcut?.key ? <ShortcutKeys binding={shortcut} /> : null;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -710,7 +672,6 @@ export function MenuSubmenu({
       >
         {icon ? <span className="menu-icon">{icon}</span> : null}
         <span className="menu-label">{label}</span>
-        {keys}
         <span className="menu-caret">
           <Icon name="chevronRight" size={12} />
         </span>

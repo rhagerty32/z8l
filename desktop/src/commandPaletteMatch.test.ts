@@ -19,7 +19,7 @@ try {
   // Another suite already installed a localStorage mock.
 }
 
-const { fuzzyMatch, paletteContextLabel, readPaletteRecent, rememberPaletteCommand, scoreFields } = await import(
+const { fuzzyMatch, paletteContextLabel, readPaletteRecent, recentRank, rememberPaletteCommand, scoreFields } = await import(
   "./commandPaletteMatch.ts"
 );
 
@@ -85,4 +85,12 @@ test("recent commands stay newest-first and capped", () => {
   assert.deepEqual(readPaletteRecent(), ["compose", "archive-thread"]);
   for (const id of ["a", "b", "c", "d", "e"]) rememberPaletteCommand(id);
   assert.deepEqual(readPaletteRecent(), ["e", "d", "c", "b"]);
+});
+
+test("recentRank puts the latest command first and unseen commands last", () => {
+  const recent = ["archive-thread", "compose"];
+  assert.equal(recentRank(recent, "archive-thread"), 0);
+  assert.equal(recentRank(recent, "compose"), 1);
+  assert.equal(recentRank(recent, "pin-thread"), 2);
+  assert.equal(recentRank([], "compose"), 0);
 });

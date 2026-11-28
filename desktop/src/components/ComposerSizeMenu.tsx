@@ -11,18 +11,11 @@ import { createPortal } from "react-dom";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
 import { HEADING_OPTIONS, type HeadingTag } from "../editorSettings";
 import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
-import { formatShortcut, getBinding, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
-import { ShortcutKeys } from "./ShortcutHint";
+import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 
 const MOVE_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 const RETURN_CLASS = "composer-format-return";
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const J_BINDING: ShortcutBinding = { key: "j" };
-const K_BINDING: ShortcutBinding = { key: "k" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 
 function formatItemLabel(el: HTMLElement): string {
   return el.getAttribute("aria-label")?.trim() || el.textContent?.trim() || "";
@@ -253,34 +246,6 @@ export function focusFormatItemFromPointer(event: ReactPointerEvent, selector: s
   focusFormatItem(formatItems(event.currentTarget, selector), item);
 }
 
-export function FormatMenuHints({ open }: { open?: ShortcutBinding }) {
-  return (
-    <p className="composer-format-hints">
-      {open ? (
-        <span>
-          <ShortcutKeys binding={open} />
-          open
-        </span>
-      ) : null}
-      <span>
-        <ShortcutKeys binding={UP_BINDING} />
-        <ShortcutKeys binding={DOWN_BINDING} />
-        <ShortcutKeys binding={J_BINDING} />
-        <ShortcutKeys binding={K_BINDING} />
-        move
-      </span>
-      <span>
-        <ShortcutKeys binding={ENTER_BINDING} />
-        select
-      </span>
-      <span>
-        <ShortcutKeys binding={ESCAPE_BINDING} />
-        close
-      </span>
-    </p>
-  );
-}
-
 const PAD = 8;
 
 export function placeComposerPopover(trigger: DOMRect, width: number, height: number) {
@@ -434,7 +399,6 @@ export function ComposerSizeMenu({
       >
         <span className="composer-size-label">Size</span>
         <span className={`composer-size-current is-${value}`}>{current?.label ?? "Paragraph"}</span>
-        <ShortcutKeys binding={openBinding} />
         <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
       </button>
       {open
@@ -485,7 +449,6 @@ export function ComposerSizeMenu({
                   })}
                 </div>
               </div>
-              <FormatMenuHints open={openBinding} />
             </div>,
             document.body,
           )

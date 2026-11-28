@@ -152,7 +152,20 @@ Every Gmail call goes through one limiter per user (`electron/gmailQuota.ts`, wi
 - **Smaller responses:** `fields` masks on thread, history, list, and profile reads.
 - **Bounded history:** `history.list` replay is capped at 8 pages and 120 threads, then falls back to one full sync, itself limited to once per 10 minutes and doubling up to 2 hours.
 
-`npm test` runs the limiter, backoff, and scenario tests against a mocked Gmail on a virtual clock (`electron/quotaScenarios.test.ts`; `Z8L_QUOTA_REPORT=1` prints the table).
+`npm run test:gmail` runs the limiter, backoff, push, unsubscribe, and scenario tests against a mocked Gmail on a virtual clock (`electron/quotaScenarios.test.ts`; `Z8L_QUOTA_REPORT=1` prints the table).
+
+## Copy links
+
+Two links, from the thread menu (`.` or the ⋯ button), the message menu (right-click or ↵ on a message), the link button in the thread header, and the command bar ("Copy thread link", "Copy message link"):
+
+| Link | Format | Who it opens for |
+|---|---|---|
+| Thread | `https://mail.google.com/mail/u/0/#all/<gmail thread id>` | Only a browser signed in to this Gmail account. Others get "conversation not found". The menus say so. |
+| Message | `https://mail.google.com/mail/u/0/#search/rfc822msgid:<Message-ID>` (the id is URL-encoded, angle brackets dropped) | Anyone who is on the thread: Gmail searches their own mailbox for that Message-ID. |
+
+**⇧⌘C** (Ctrl+Shift+C off the Mac) copies the thread link of the focused row or the open thread. The composer already used that chord for **Show Cc**, so inside the composer Show Cc wins and everywhere else this does; the two are registered as contextual peers, so Settings → Shortcuts does not flag them. A toast says "Copied thread link" or "Copied message link". Forks have no Gmail thread of their own, so they have no thread link.
+
+The Message-ID is already in the metadata sync (the `Message-ID` header was always requested), so copying a message link normally costs **0 Gmail units**. A message with no stored id (a message just sent from here, an old cache) is fetched once with `messages.get?format=metadata&metadataHeaders=Message-ID&fields=id,payload/headers`: **20 units** at interactive priority through the same limiter, then cached. A thread link is built from the cached thread id: 0 units.
 
 ## One-click unsubscribe
 

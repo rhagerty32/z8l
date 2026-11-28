@@ -280,6 +280,21 @@ test("thread metadata asks for the unsubscribe headers and a trimmed field list"
   assert.match(url.searchParams.get("fields") ?? "", /^id,messages\(/);
 });
 
+test("a lazy Message-ID lookup is one 20-unit metadata call asking for that one header", async () => {
+  const { clock, calls, limiter, client } = clientWith(() =>
+    jsonResponse({ id: "m1", payload: { headers: [{ name: "Message-Id", value: "<abc@mail.gmail.com>" }] } }),
+  );
+  const id = await clock.settle(client.rfcMessageID("m1"));
+  assert.equal(id, "<abc@mail.gmail.com>");
+  assert.equal(limiter.totalUnits(), 20);
+  assert.equal(calls.length, 1);
+  const url = calls[0]!.url;
+  assert.equal(url.pathname, "/gmail/v1/users/me/messages/m1");
+  assert.equal(url.searchParams.get("format"), "metadata");
+  assert.deepEqual(url.searchParams.getAll("metadataHeaders"), ["Message-ID"]);
+  assert.equal(url.searchParams.get("fields"), "id,payload/headers");
+});
+
 test("history replay is bounded", async () => {
   const { clock, client } = clientWith(() => jsonResponse({ history: [{ id: "1" }], nextPageToken: "more", historyId: "9" }));
   await assert.rejects(clock.settle(client.history("1", { maxPages: 3 })), /too large/);

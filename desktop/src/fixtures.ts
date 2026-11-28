@@ -429,5 +429,17 @@ function conv(
     unread,
     localTitle: null,
     pinnedAt: null,
+    gmailThreadID: sampleThreadID(id),
   };
+}
+
+/** A stable 16-hex-digit stand-in for a Gmail thread id, so the sample mailbox can show copy-link actions. */
+function sampleThreadID(id: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < id.length; i += 1) {
+    a = Math.imul(a ^ id.charCodeAt(i), 0x01000193) >>> 0;
+    b = Math.imul(b + id.charCodeAt(i), 0x85ebca6b) >>> 0;
+  }
+  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
 }

@@ -18133,3 +18133,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 0 4px;
   font-size: 11px;
 }
+.menu-note {
+  max-width: 230px;
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--text-3) 92%, transparent);
+  white-space: normal;
+  cursor: default;
+}

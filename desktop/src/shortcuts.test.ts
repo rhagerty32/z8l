@@ -381,6 +381,8 @@ test("surface focus is bare [ and ] and does not collide", () => {
   assert.deepEqual(shortcutKeyParts(prev.default), ["["]);
   assert.deepEqual(shortcutKeyParts(next.default), ["]"]);
   const contextualPeer: Record<string, string[]> = {
+    copyThreadLink: ["revealCc"],
+    revealCc: ["copyThreadLink"],
     selectThread: ["selectAllVisible"],
     selectAllVisible: ["selectThread"],
     cancel: ["clearRowSelection", "backToThreadList"],
@@ -796,4 +798,35 @@ test("composer menus open from Mac chords and do not collide", () => {
     assert.equal(eventMatchesBinding(press({ key, metaKey: true }), item.default), true);
     assert.equal(eventMatchesBinding(press({ key, metaKey: true, shiftKey: true }), item.default), false);
   }
+});
+
+test("copy thread link is ⇧⌘C and only shares its chord with Show Cc, which owns it inside the composer", () => {
+  const copy = SHORTCUTS.find((item) => item.id === "copyThreadLink");
+  assert.ok(copy);
+  assert.equal(copy.section, "thread");
+  assert.deepEqual(copy.default, { key: "c", meta: true, shift: true });
+  assert.equal(formatShortcut(copy.default), "⇧⌘C");
+  assert.match(copy.description, /composer/);
+  const same = SHORTCUTS.filter(
+    (item) =>
+      item.id !== copy.id &&
+      item.default.key === "c" &&
+      Boolean(item.default.meta) &&
+      Boolean(item.default.shift) &&
+      !item.default.alt &&
+      !item.default.ctrl,
+  );
+  assert.deepEqual(same.map((item) => item.id), ["revealCc"]);
+  // The two are declared contextual peers, so rebinding either one does not raise a false conflict.
+  assert.equal(findShortcutConflict("copyThreadLink", copy.default), null);
+  assert.equal(findShortcutConflict("revealCc", copy.default), null);
+});
+
+test("copy thread link answers to Ctrl+Shift+C off the Mac and Cmd+Shift+C on it", () => {
+  const copy = SHORTCUTS.find((item) => item.id === "copyThreadLink")!;
+  const mac = /Mac|iPhone|iPod|iPad/i.test(globalThis.navigator?.platform ?? "");
+  const event = (mods: { meta?: boolean; ctrl?: boolean }) =>
+    ({ key: "C", metaKey: Boolean(mods.meta), ctrlKey: Boolean(mods.ctrl), shiftKey: true, altKey: false }) as KeyboardEvent;
+  assert.equal(eventMatchesBinding(event(mac ? { meta: true } : { ctrl: true }), copy.default), true);
+  assert.equal(eventMatchesBinding({ ...event({}), metaKey: false, ctrlKey: false } as KeyboardEvent, copy.default), false);
 });

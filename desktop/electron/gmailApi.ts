@@ -283,6 +283,24 @@ export class GmailAPIClient {
     return this.get(path, items, gmailUnits("threads.get", "metadata"));
   }
 
+  /**
+   * The RFC 5322 Message-ID of one message, for "copy message link" on a message whose headers were
+   * never cached. 20 units (messages.get, metadata), one header, nothing else in the response.
+   */
+  async rfcMessageID(gmailMessageID: string): Promise<string | undefined> {
+    const items = new URLSearchParams();
+    items.set("format", "metadata");
+    items.append("metadataHeaders", "Message-ID");
+    items.set("fields", "id,payload/headers");
+    const message = await this.get<{ payload?: { headers?: { name: string; value: string }[] } }>(
+      `users/me/messages/${encodeURIComponent(gmailMessageID)}`,
+      items,
+      gmailUnits("messages.get", "metadata"),
+    );
+    const header = message.payload?.headers?.find((h) => h.name.toLowerCase() === "message-id");
+    return header?.value;
+  }
+
   async threadIfExists(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread | null> {
     try {
       return await this.thread(id, detail);

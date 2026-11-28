@@ -67,6 +67,7 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
+import { copyThreadLink } from "./copyLinks";
 import { actions, unreadCount, useAppState } from "./store";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
@@ -654,6 +655,17 @@ export function App() {
         if (ids.length === 0) return;
         e.preventDefault();
         alignPin(ids, id);
+      } else if (eventMatchesShortcut(e, "copyThreadLink")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        // Show Cc owns this chord inside the composer.
+        if (target?.closest(".composer-wrap, .compose-new")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        const conversation = state.conversations.find((item) => item.id === id);
+        if (!conversation) return;
+        e.preventDefault();
+        void copyThreadLink(conversation);
       } else if (eventMatchesShortcut(e, "toggleMute")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;

@@ -55,6 +55,7 @@ export type ShortcutId =
   | "archive"
   | "togglePin"
   | "toggleMute"
+  | "copyThreadLink"
   | "openConversationMenu"
   | "openMessageMenu"
   | "openContextMenu"
@@ -411,6 +412,14 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     label: "Mute / Unmute",
     description: "Mute notifications for the focused list row, or the selected thread. Press again to unmute.",
     default: { key: "m" },
+  },
+  {
+    id: "copyThreadLink",
+    section: "thread",
+    label: "Copy thread link",
+    description:
+      "Copy the Gmail link for the focused row or open thread. It only opens when signed in to this account. In the composer the same chord still shows Cc.",
+    default: { key: "c", meta: true, shift: true },
   },
   {
     id: "openConversationMenu",
@@ -994,6 +1003,8 @@ export function resetBinding(id: ShortcutId) {
 
 /** Same chord, different surface: list versus reading pane, or compose versus a list selection. */
 const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[]>> = {
+  copyThreadLink: ["revealCc"],
+  revealCc: ["copyThreadLink"],
   selectThread: ["selectAllVisible"],
   selectAllVisible: ["selectThread"],
   cancel: ["clearRowSelection", "backToThreadList"],

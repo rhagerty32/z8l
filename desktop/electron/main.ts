@@ -155,6 +155,11 @@ function registerIpc() {
     syncWorker.cancelSignIn();
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
+  ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
+    typeof conversationID === "string" && typeof messageID === "string"
+      ? syncWorker.resolveMessageID(conversationID, messageID)
+      : null,
+  );
   ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
   ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));

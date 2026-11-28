@@ -18,6 +18,7 @@ import {
   htmlHasUnresolvedCid,
   initialsFrom,
   messageHasLeftoverInlineChips,
+  normalizeRfcMessageID,
   setInlineImageSink,
 } from "./gmailMap.js";
 import {
@@ -617,6 +618,40 @@ class SyncWorker {
       console.log("[z8l] full thread fetch failed:", messageOf(error));
     } finally {
       this.hydrating.delete(conversationID);
+    }
+  }
+
+  /**
+   * RFC 5322 Message-ID for "copy message link". Metadata sync already stores it for every message it
+   * maps, so this is a cache read. Only a message with no stored id (a draft just sent, an old cache)
+   * costs one 20-unit `messages.get`, at interactive priority; the result is cached.
+   */
+  async resolveMessageID(conversationID: string, messageID: string): Promise<string | null> {
+    const list = this.cache.messages[conversationID] ?? [];
+    const message = list.find((m) => m.id === messageID);
+    if (!message) return null;
+    if (message.rfcMessageID) return message.rfcMessageID;
+    if (this.prefs.dataMode !== "real" || !message.gmailMessageID || this.inQuotaBackoff()) return null;
+    try {
+      const token = await validAccessToken();
+      const raw = await new GmailAPIClient(token, { priority: Priority.interactive }).rfcMessageID(message.gmailMessageID);
+      const id = normalizeRfcMessageID(raw);
+      if (!id) return null;
+      this.cache = {
+        ...this.cache,
+        messages: {
+          ...this.cache.messages,
+          [conversationID]: (this.cache.messages[conversationID] ?? []).map((m) =>
+            m.id === messageID ? { ...m, rfcMessageID: id } : m,
+          ),
+        },
+      };
+      this.persist();
+      return id;
+    } catch (error) {
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      else console.log("[z8l] message id fetch failed:", messageOf(error));
+      return null;
     }
   }
 

@@ -380,6 +380,8 @@ export type DesktopAPI = {
   hydrateThread: (id: string) => Promise<void>;
   /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (ids: string[]) => Promise<void>;
+  /** Message-ID header for a cached message: a cache read, or one metadata fetch when it was never stored. */
+  messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
   unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
   gmailPushStatus?: () => Promise<GmailPushStatus>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;

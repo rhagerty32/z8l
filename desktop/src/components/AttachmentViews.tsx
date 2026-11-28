@@ -36,7 +36,8 @@ function attachFocusables(root: HTMLElement | null): HTMLElement[] {
 
 export type ThreadFile = { file: Attachment; message: Message };
 
-const DATA_IMAGE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+/** An image embedded in message HTML: base64 in older caches, a z8l-blob URL once stored in the blob store. */
+const DATA_IMAGE = /(?:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|z8l-blob:\/\/local\/[a-f0-9]{64}\.[a-z]+)/g;
 const fetchCache = new Map<string, Promise<FetchAttachmentResult | null>>();
 
 export function isJunkAttachmentFilename(filename: string): boolean {
@@ -54,7 +55,7 @@ export function isHiddenAttachmentChip(file: Attachment, message?: Message): boo
   if (!message || !isOutlookInlineImageName(file.filename)) return false;
   const html = `${message.htmlBody ?? ""}\n${message.rawHtmlBody ?? ""}`;
   if (/\bcid:/i.test(html)) return false;
-  return /data:image\//i.test(html);
+  return /data:image\/|z8l-blob:\/\//i.test(html);
 }
 
 export function filesInMessages(messages: Message[]): ThreadFile[] {
@@ -89,7 +90,7 @@ function dataUrlFromMessage(message: Message, filename: string): string | null {
   const tags = html.match(/<img\b[^>]*>/gi) ?? [];
   const stem = filename.toLowerCase();
   for (const tag of tags) {
-    const src = tag.match(/src\s*=\s*["'](data:image\/[^"']+)["']/i)?.[1];
+    const src = tag.match(/src\s*=\s*["']((?:data:image\/|z8l-blob:\/\/)[^"']+)["']/i)?.[1];
     if (!src) continue;
     if (tag.toLowerCase().includes(stem) || tag.toLowerCase().includes(stem.replace(/\.[a-z0-9]+$/, ""))) {
       return src;

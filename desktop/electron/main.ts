@@ -39,6 +39,8 @@ import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slac
 import { jevCached, jevClassify, jevSetKey, jevStatus } from "./jevBridge.js";
 import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
+import { BLOB_SCHEME } from "./blobStore.js";
+import { blobStore } from "./blobs.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
@@ -62,6 +64,17 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
       stream: true,
       bypassCSP: true,
+    },
+  },
+  {
+    // Inline email images saved once on disk. CSP img-src names this scheme.
+    scheme: BLOB_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
     },
   },
 ]);
@@ -142,6 +155,9 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
+  ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
+    syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+  );
   ipcMain.handle("z8l:fetch-attachment", (_event, payload: FetchAttachmentPayload) =>
     syncWorker.fetchAttachment(payload),
   );
@@ -364,6 +380,11 @@ app.whenReady().then(() => {
     if (!file) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(file).href);
   });
+  protocol.handle(BLOB_SCHEME, (request) => {
+    const blob = blobStore.fileForRequest(request.url);
+    if (!blob) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(blob.file).href);
+  });
   installAppMenu();
   registerIpc();
   primeNotificationCenter();
@@ -383,6 +404,7 @@ app.whenReady().then(() => {
 });
 
 app.on("before-quit", () => {
+  syncWorker.flushCache();
   tailscale.stop();
 });
 

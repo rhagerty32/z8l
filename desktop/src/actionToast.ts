@@ -4,12 +4,22 @@ import { useSyncExternalStore } from "react";
 export const TOAST_CAP = 3;
 /** Calm auto-dismiss. Matches the undo-send window. */
 export const TOAST_MS = 5000;
+/** Failures give you time to read and retry. */
+export const ERROR_TOAST_MS = 10_000;
+
+export type ToastAction = {
+  label: string;
+  run: () => void;
+};
 
 export type ActionToast = {
   id: string;
   verb: string;
   count: number;
   undoable: boolean;
+  /** A failure: shown with a Retry-style button instead of Undo, and stays longer. */
+  tone?: "error";
+  action?: ToastAction;
 };
 
 type Toast = ActionToast & {
@@ -36,7 +46,7 @@ export function toastAnnouncement(verb: string, count: number, undoable: boolean
 }
 
 function emit() {
-  snapshot = toasts.map(({ id, verb, count, undoable }) => ({ id, verb, count, undoable }));
+  snapshot = toasts.map(({ id, verb, count, undoable, tone, action }) => ({ id, verb, count, undoable, tone, action }));
   for (const listener of listeners) listener();
 }
 
@@ -85,22 +95,43 @@ export function useActionToasts(): ActionToast[] {
 }
 
 export function pushActionToast(
-  input: { id?: string; verb: string; count?: number; undoable?: boolean },
+  input: {
+    id?: string;
+    verb: string;
+    count?: number;
+    undoable?: boolean;
+    tone?: "error";
+    action?: ToastAction;
+  },
   now = Date.now(),
 ): ActionToast {
   const count = Math.max(1, Math.floor(input.count ?? 1) || 1);
+  const ms = input.tone === "error" ? ERROR_TOAST_MS : TOAST_MS;
   const toast: Toast = {
     id: input.id ?? `toast-${++seq}`,
     verb: input.verb,
     count,
     undoable: input.undoable !== false,
-    remainingMs: TOAST_MS,
-    expiresAt: now + TOAST_MS,
+    tone: input.tone,
+    action: input.action,
+    remainingMs: ms,
+    expiresAt: now + ms,
   };
   toasts = [...toasts.filter((item) => item.id !== toast.id), toast].slice(-TOAST_CAP);
-  speak(toastAnnouncement(toast.verb, toast.count, toast.undoable));
+  speak(
+    toast.tone === "error"
+      ? `${toastCopy(toast.verb, toast.count)}.${toast.action ? ` ${toast.action.label}.` : ""}`
+      : toastAnnouncement(toast.verb, toast.count, toast.undoable),
+  );
   arm(now);
-  return { id: toast.id, verb: toast.verb, count: toast.count, undoable: toast.undoable };
+  return {
+    id: toast.id,
+    verb: toast.verb,
+    count: toast.count,
+    undoable: toast.undoable,
+    tone: toast.tone,
+    action: toast.action,
+  };
 }
 
 export function dismissActionToast(id: string) {

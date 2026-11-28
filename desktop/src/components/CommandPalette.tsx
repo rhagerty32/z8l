@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { accountChoices } from "../accountSwitcher";
 import {
   getAppPrefs,
@@ -56,6 +56,8 @@ import {
 import { recentSearchPreview } from "../uiPreview";
 import { getSignature, setSignature } from "../signatureStore";
 import { getTheme, setTheme, type Theme } from "../theme";
+import { runUnsubscribe } from "../unsubscribe";
+import { unsubscribeHint, unsubscribeTarget } from "../unsubscribeLinks";
 import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
 import {
   dispatchMessageAction,
@@ -972,6 +974,10 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
   const mailbox = selected.mailbox;
   const canRemind = mailbox !== "trash" && mailbox !== "spam";
   const muted = isThreadMuted(id);
+  const unsub =
+    mailbox === "sent" || mailbox === "drafts"
+      ? null
+      : unsubscribeTarget(state.messages[id] ?? [], state.people, state.google?.email);
   const applied = new Set(selected.userLabelIDs ?? []);
 
   commands.push(
@@ -1138,6 +1144,18 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       group: "context",
       run: () => alignMute(currentActionIds(id), id),
     },
+    ...(unsub
+      ? [
+          {
+            id: "unsubscribe-thread",
+            title: `Unsubscribe from ${unsub.sender}`,
+            subtitle: unsubscribeHint(unsub),
+            icon: <MailMinus size={14} strokeWidth={1.75} />,
+            group: "context" as const,
+            run: () => void runUnsubscribe(unsub, id),
+          },
+        ]
+      : []),
     {
       id: "delete-thread",
       title: mailbox === "trash" ? "Delete forever" : "Delete",

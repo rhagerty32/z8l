@@ -27,6 +27,12 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
+import { isNewerThanSynced, type GmailPush, type PushStatus } from "./gmailPush.js";
+import { createGmailPush } from "./gmailPushRuntime.js";
+import { Priority, type PriorityValue } from "./gmailQuota.js";
+import { ResyncGate } from "./resyncGate.js";
+import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
+import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
   applyDirectoryNames,
   emptyMail,
@@ -71,8 +77,15 @@ import type {
 
 type SyncKind = "full" | "automatic";
 
-const LIVE_POLL_MS = 2000;
-const PEEK_EVERY_MS = 30_000;
+/**
+ * Fallback history.list poll. Gmail push does the real-time work when configured;
+ * this only catches dropped notifications. It never runs faster than once a minute.
+ */
+const FALLBACK_POLL_MS = 60_000;
+const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
+/** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
+const PEEK_EVERY_MS = 10 * 60_000;
+const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
 const QUOTA_BACKOFF_MIN_MS = 60_000;
 const QUOTA_BACKOFF_DEFAULT_MS = 120_000;
 const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
@@ -105,7 +118,9 @@ class SyncWorker {
   private syncFraction = 0;
   private syncLabel = "";
   private syncing = false;
-  private liveTimer: ReturnType<typeof setInterval> | null = null;
+  private liveTimer: ReturnType<typeof setTimeout> | null = null;
+  private gmailPush: GmailPush | null | undefined;
+  private resyncGate = new ResyncGate();
   private hydrating = new Set<string>();
   private photosRefreshing = false;
   private photosQueued = false;
@@ -562,7 +577,7 @@ class SyncWorker {
     }
   }
 
-  async hydrateThread(conversationID: string): Promise<void> {
+  async hydrateThread(conversationID: string, priority: PriorityValue = Priority.interactive): Promise<void> {
     if (this.prefs.dataMode !== "real") return;
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (conversation?.forkParentID) return;
@@ -589,7 +604,7 @@ class SyncWorker {
     this.hydrating.add(conversationID);
     try {
       const token = await validAccessToken();
-      const mail = await GmailSync.hydrate(email, token, [threadID], "full");
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority);
       if (mail.conversations.length === 0) return;
       this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
       this.persist();
@@ -607,14 +622,33 @@ class SyncWorker {
 
   /**
    * Warm the cache for threads the user is likely to open next (j/k in live mode).
-   * Same fetch as opening a thread, minus marking it read.
+   * Same fetch as opening a thread, minus marking it read. Background priority: a thread the
+   * user actually opened, or any send, goes ahead of it in the Gmail quota queue.
    */
   async prefetchThreads(ids: string[]): Promise<void> {
     if (this.prefs.dataMode !== "real") return;
     for (const id of ids.slice(0, 2)) {
       if (typeof id !== "string") continue;
-      await this.hydrateThread(id);
+      await this.hydrateThread(id, Priority.background);
     }
+  }
+
+  async unsubscribe(payload: UnsubscribePayload): Promise<UnsubscribeResult> {
+    const messages = this.cache.messages[payload.conversationID] ?? [];
+    const wanted = payload.messageID ? messages.filter((m) => m.id === payload.messageID) : [...messages].reverse();
+    const message = wanted.find((m) => m.unsubscribe) ?? wanted[0];
+    const email = message?.from.toLowerCase();
+    const sender = (email && this.cache.people[email]?.name) || email || "this sender";
+    if (this.prefs.dataMode !== "real") {
+      return { ok: true, method: "one-click", message: `Unsubscribed from ${sender}` };
+    }
+    return unsubscribeMessage({
+      message,
+      bodyLink: payload.bodyLink,
+      sender,
+      account: this.cache.account,
+      withSendClient: (fn) => this.withSendClient(fn),
+    });
   }
 
   async fetchAttachment(payload: FetchAttachmentPayload): Promise<FetchAttachmentResult | null> {
@@ -761,18 +795,41 @@ class SyncWorker {
     await this.queueSync("automatic", false);
   }
 
+  /** A Gmail push notification arrived. Sync now unless we already hold that history id. */
+  private async nudge(historyId: string): Promise<void> {
+    if (this.prefs.dataMode !== "real" || !tokenStore.load()) return;
+    if (!isNewerThanSynced(historyId, this.cache.historyID)) return;
+    this.sweepQuotaBackoff(true);
+    if (this.inQuotaBackoff()) return;
+    await this.queueSync("automatic", false);
+  }
+
+  pushStatus(): PushStatus {
+    return this.gmailPush?.status ?? { state: "off" };
+  }
+
   private startLive(): void {
     this.stopLive();
-    this.liveTimer = setInterval(() => {
-      void this.poll();
-    }, LIVE_POLL_MS);
+    if (this.gmailPush === undefined) {
+      this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId));
+    }
+    this.gmailPush?.start();
+    const arm = () => {
+      const wait = this.gmailPush?.active ? FALLBACK_POLL_WITH_PUSH_MS : FALLBACK_POLL_MS;
+      this.liveTimer = setTimeout(() => {
+        void this.poll();
+        arm();
+      }, wait);
+    };
+    arm();
   }
 
   private stopLive(): void {
     if (this.liveTimer) {
-      clearInterval(this.liveTimer);
+      clearTimeout(this.liveTimer);
       this.liveTimer = null;
     }
+    this.gmailPush?.stop();
   }
 
   private queueSync(kind: SyncKind, userVisible: boolean): Promise<boolean> {
@@ -847,6 +904,10 @@ class SyncWorker {
         await this.runIncrementalSync(email, token);
       } catch (error) {
         if (error instanceof GmailSyncError && error.kind === "historyExpired") {
+          if (!this.resyncGate.tryAcquire()) {
+            console.log(`[z8l] history expired for ${email}; next full resync in ${Math.round(this.resyncGate.retryInMs() / 1000)}s`);
+            return;
+          }
           console.log(`[z8l] history expired for ${email}, full sync`);
           await this.runFullSync(email, token, userVisible);
           didFull = true;
@@ -928,7 +989,8 @@ class SyncWorker {
   }
 
   private async runPeekNew(email: string, token: string): Promise<void> {
-    if (Date.now() - this.peekedAt < PEEK_EVERY_MS) return;
+    const peekEvery = this.gmailPush?.active ? PEEK_EVERY_WITH_PUSH_MS : PEEK_EVERY_MS;
+    if (Date.now() - this.peekedAt < peekEvery) return;
     this.peekedAt = Date.now();
     const known = new Set(
       this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
@@ -1045,11 +1107,11 @@ class SyncWorker {
   private async withSendClient<T>(fn: (client: GmailAPIClient) => Promise<T>): Promise<T> {
     try {
       const token = await validAccessToken();
-      return await fn(new GmailAPIClient(token));
+      return await fn(new GmailAPIClient(token, { priority: Priority.send }));
     } catch (error) {
       if (error instanceof GmailAPIError && error.isUnauthorized) {
         const token = await validAccessToken(true);
-        return await fn(new GmailAPIClient(token));
+        return await fn(new GmailAPIClient(token, { priority: Priority.send }));
       }
       throw error;
     }
@@ -1060,7 +1122,7 @@ class SyncWorker {
     if (!tokenStore.load()) return "Not signed in to Gmail.";
     try {
       const token = await validAccessToken();
-      await fn(new GmailAPIClient(token));
+      await fn(new GmailAPIClient(token, { priority: Priority.interactive }));
       return null;
     } catch (error) {
       console.log("[z8l] gmail mutate failed:", messageOf(error));

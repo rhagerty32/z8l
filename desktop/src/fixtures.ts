@@ -311,7 +311,9 @@ function linearThread() {
 function promoThread() {
   const id = IDs.promo;
   const messages = [
-    msg("p1", id, billing.email, at(4, 11, 20), "20% off annual if you renew before Friday. Invoice 1842 still open. Unsubscribe anytime.", [personal.email], [file("pa1", "INV-1842.pdf", 112_000)]),
+    msg("p1", id, billing.email, at(4, 11, 20), "20% off annual if you renew before Friday. Invoice 1842 still open. Unsubscribe anytime.", [personal.email], [file("pa1", "INV-1842.pdf", 112_000)], {
+      unsubscribe: { oneClick: true, https: "https://acme.example.com/unsubscribe/sample" },
+    }),
   ];
   return {
     conversation: conv(id, "Renewal offer", [billing.email, personal.email], messages, false, "promotions"),

@@ -74,6 +74,9 @@ The Swift app uses an **iOS** OAuth client (`Config/Google.xcconfig`). Electron 
    - `https://www.googleapis.com/auth/gmail.modify`
    - `https://www.googleapis.com/auth/contacts.readonly`
    - `https://www.googleapis.com/auth/contacts.other.readonly`
+   - Only if you turn on Gmail push (below): `https://www.googleapis.com/auth/pubsub`
+
+   These are the narrowest scopes that cover every feature. `gmail.modify` is the smallest Gmail scope that can archive, label, trash, draft, and send; the two contacts scopes feed name and photo lookup; `profile` is the account name and picture.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**
    - Application type: **Desktop app** (not iOS, not Web)
 5. Copy `desktop/.env.example` to `desktop/.env` and paste the client ID:
@@ -89,6 +92,77 @@ Some older Desktop clients also show a client secret. PKCE does not require it; 
 Then **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your system browser and returns to z8l over a local loopback port.
 
 Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is cached as JSON in that same folder. The native app’s Postgres at `~/Library/Application Support/z8l/` is left alone.
+
+## Gmail push (optional, recommended)
+
+Without this the app checks Gmail's `history.list` once a minute. With it, Gmail tells the app the moment something changes and the minute-by-minute check drops to every 2 minutes as a backstop.
+
+**How it works.** A desktop app has no public URL for Gmail to call, so push goes through a Cloud Pub/Sub **pull** subscription that the app reads with your own Google sign-in:
+
+```
+Gmail --users.watch--> Pub/Sub topic --> pull subscription <-- z8l (long-poll, your OAuth token)
+```
+
+A notification only says "mailbox changed, newest historyId is N". z8l answers with one `history.list` (2 quota units) from the historyId it already holds, and skips even that when N is not newer than what it has. `users.watch` is renewed every 24 hours (and at startup when the saved watch is older than a day, expired, for another topic, or has under 2 days left). Notifications can be late or lost, so the slow poll stays on. A stale or invalid historyId (404) triggers one full resync, at most once per 10 minutes, doubling up to 2 hours; a change set bigger than a full sync (more than 120 threads) is handled the same way.
+
+**Why pull instead of the Cloudflare worker.** A Cloudflare push endpoint needs a deployed worker, a stored secret, a verified Pub/Sub token, somewhere to keep the latest historyId, and the app still has to poll the worker. Pull needs only a topic and a subscription, no server, no public endpoint, and no key to guard. The cost is one extra OAuth scope (`https://www.googleapis.com/auth/pubsub`), requested only when push is configured. Nothing in `workers/` changes.
+
+### One-time setup
+
+Everything lives in the **same Google Cloud project as your Desktop OAuth client**. Gmail only publishes to topics in that project.
+
+1. Pick the project id of the OAuth client (Cloud Console, top bar). Below it is `YOUR_PROJECT`.
+2. Enable the APIs: `gcloud services enable pubsub.googleapis.com gmail.googleapis.com --project YOUR_PROJECT`
+3. Create the topic:
+   `gcloud pubsub topics create z8l-gmail --project YOUR_PROJECT`
+4. Let Gmail publish to it:
+   ```
+   gcloud pubsub topics add-iam-policy-binding z8l-gmail --project YOUR_PROJECT \
+     --member=serviceAccount:gmail-api-push@system.gserviceaccount.com \
+     --role=roles/pubsub.publisher
+   ```
+   (Console: Pub/Sub → Topics → z8l-gmail → Permissions → Add principal `gmail-api-push@system.gserviceaccount.com`, role **Pub/Sub Publisher**. If an organization policy blocks it, add an exception for that service account.)
+5. Create the pull subscription:
+   ```
+   gcloud pubsub subscriptions create z8l-gmail-desktop --project YOUR_PROJECT --topic z8l-gmail \
+     --ack-deadline 30 --message-retention-duration 10m --expiration-period never
+   ```
+   `never` matters: by default an idle subscription is deleted after 31 days. The signed-in account needs `roles/pubsub.subscriber` on it; project owners already have it.
+6. OAuth consent screen → Scopes → add `https://www.googleapis.com/auth/pubsub`. (In Testing mode with yourself as a test user there is no review.)
+7. Add to `desktop/.env` (never commit it):
+   ```
+   GMAIL_PUSH_TOPIC=projects/YOUR_PROJECT/topics/z8l-gmail
+   GMAIL_PUSH_SUBSCRIPTION=projects/YOUR_PROJECT/subscriptions/z8l-gmail-desktop
+   ```
+8. Restart z8l. Settings → Accounts → Disconnect, then Connect Google. Google asks again and lists the new Pub/Sub permission; that is the only time you are asked. Disconnecting clears the local cache, so the first sync after reconnecting is a full one (about 5,000 quota units, roughly a minute). Existing sign-ins keep working without it, on the one-minute poll, and Settings → Accounts says "Disconnect and connect Google once to turn on Gmail push".
+9. Check Settings → Accounts: it reads "Gmail push is on". If not, it says why (topic permission, missing subscription, Pub/Sub denied).
+
+To stop: remove the two variables and restart, or run `gcloud pubsub topics delete z8l-gmail`. The watch expires on its own within 7 days; nothing keeps billing (Pub/Sub's free tier is 10 GiB a month and this uses a few KB a day).
+
+## Gmail quota
+
+Gmail's per-user budget is **6,000 quota units per minute** (100 a second on average) and 1,200,000 per project per minute. A thread read costs more than it used to: `threads.get` is 40 units for `metadata` and 120 for `full`, `messages.get` is 20 / 60, and a plain `threads.list` is 10.
+
+Every Gmail call goes through one limiter per user (`electron/gmailQuota.ts`, wired in `electron/gmailApi.ts`):
+
+- **Token bucket:** 70 units a second sustained (4,200 a minute, 70% of the limit), burst 140. The worst possible minute is 4,340 units (72%). One full thread read (120) and one send (100) fit inside the burst.
+- **Costs:** each call is charged its documented unit cost, by method and `format`. A batch would cost the sum of its parts; we use bounded concurrency (4 in flight) instead of HTTP batches because at 40 units a thread an HTTP batch only saves round trips, not quota.
+- **Priority:** sends first, then things you just did (archive, open a thread, attachment), then background sync and refreshes. A send during a 500-thread archive starts within a second or two.
+- **Backoff:** on 429, 403 `rateLimitExceeded` / `userRateLimitExceeded` / `quotaExceeded`, and 5xx, retry with 1 s, 2 s, 4 s, 8 s plus up to 1 s of jitter (cap 32 s), honoring `Retry-After` and the "Retry after <time>" text Gmail puts in 403s. A rate-limit answer also pauses every queued call and restarts the bucket empty. Waits over 30 s go to the sync worker's existing quota pause instead of sleeping inline. Permission 403s and 401s are not retried.
+- **Smaller responses:** `fields` masks on thread, history, list, and profile reads.
+- **Bounded history:** `history.list` replay is capped at 8 pages and 120 threads, then falls back to one full sync, itself limited to once per 10 minutes and doubling up to 2 hours.
+
+`npm test` runs the limiter, backoff, and scenario tests against a mocked Gmail on a virtual clock (`electron/quotaScenarios.test.ts`; `Z8L_QUOTA_REPORT=1` prints the table).
+
+## One-click unsubscribe
+
+Open a mailing-list message and a strip under the thread header offers **Unsubscribe**; the command bar has "Unsubscribe from <sender>". In order:
+
+1. **One-click (RFC 8058):** the message has `List-Unsubscribe-Post: List-Unsubscribe=One-Click` and an https URL in `List-Unsubscribe`. The main process POSTs `List-Unsubscribe=One-Click` with no cookies or credentials and does not follow redirects (only a 307/308 to the same https host). Hosts that are IP addresses, `localhost`, or private names are refused.
+2. **Email:** a `mailto:` target. A native dialog shows the recipient, subject, and body; on Send, z8l sends it from your account.
+3. **Browser:** the https link from the header, then a link in the message body whose text or URL says unsubscribe / opt out / manage preferences.
+
+A toast reports success or the reason it failed. Unsubscribing is remembered per sender on this machine so the strip reads "Unsubscribed". Messages cached before this version have no list headers until the thread is re-synced; the body-link fallback covers them.
 
 ## Slack (send email to Slack)
 
@@ -113,7 +187,7 @@ Sending uses Slack Web API `chat.postMessage` for the email summary and `files.g
 | | |
 |---|---|
 | **Sample mailbox** (default) | Local fixtures. No Google required. |
-| **Gmail**, signed in | Sync worker: full pull, then Gmail history every ~2s (and on window focus). Opening a thread hydrates full MIME. |
+| **Gmail**, signed in | Sync worker: full pull, then Gmail history: pushed by Gmail when push is configured, plus a slow check every 60 s (120 s with push). Opening a thread hydrates full MIME. |
 | **Gmail**, not signed in | Empty mailbox. Connect Google from Settings → Accounts — no splash screen. |
 
 ## What’s in this build

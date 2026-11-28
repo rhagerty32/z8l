@@ -348,6 +348,27 @@ export type SlackStatus = {
   userName?: string;
 };
 
+export type UnsubscribePayload = {
+  conversationID: string;
+  messageID?: string;
+  bodyLink?: string;
+};
+
+export type UnsubscribeResult = {
+  ok: boolean;
+  method: "one-click" | "mailto" | "browser" | "none";
+  message: string;
+  /** The user declined the mailto confirm. Not an error. */
+  canceled?: boolean;
+};
+
+export type GmailPushStatus = {
+  state: "off" | "needs-consent" | "starting" | "active" | "error";
+  detail?: string;
+  watchExpiresAt?: number;
+  lastNotificationAt?: number;
+};
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -359,6 +380,8 @@ export type DesktopAPI = {
   hydrateThread: (id: string) => Promise<void>;
   /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (ids: string[]) => Promise<void>;
+  unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
+  gmailPushStatus?: () => Promise<GmailPushStatus>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;

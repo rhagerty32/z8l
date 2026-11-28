@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
+import { UnsubscribeBar } from "./UnsubscribeBar";
 import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
@@ -678,6 +679,7 @@ export function Thread({
           </ShortcutHint>
         </div>
       </header>
+      <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
       <div ref={scroller} className="thread-scroll">
         <div className="thread-scroll-inner">
           <ReviewDetail state={state} conversationId={conversation.id} />

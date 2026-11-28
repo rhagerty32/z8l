@@ -6713,6 +6713,74 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   background: var(--bg-list);
 }
 
+.unsub-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px 7px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--text) 3%, var(--bg-list));
+  color: var(--text-3);
+}
+
+.unsub-bar > svg {
+  flex: none;
+}
+
+.unsub-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.unsub-title {
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unsub-hint {
+  font-size: var(--type-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unsub-btn {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-caption);
+  font-weight: 560;
+  padding: 4px 10px;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+  -webkit-app-region: no-drag;
+}
+
+.unsub-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.unsub-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.unsub-btn:disabled {
+  opacity: 0.6;
+}
+
+.unsub-bar.is-done .unsub-title {
+  color: var(--text-3);
+}
+
 .thread-heading {
   min-width: 0;
   flex: 1;

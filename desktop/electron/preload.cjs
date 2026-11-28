@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld("z8l", {
   googleSignOut: () => ipcRenderer.invoke("z8l:google-sign-out"),
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),
   resync: () => ipcRenderer.invoke("z8l:resync"),
+  unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),
+  gmailPushStatus: () => ipcRenderer.invoke("z8l:gmail-push-status"),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   prefetchThreads: (ids) => ipcRenderer.invoke("z8l:prefetch-threads", ids),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),

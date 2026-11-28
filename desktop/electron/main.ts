@@ -46,6 +46,7 @@ import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
+import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
 
 const APP_NAME = "z8l";
@@ -154,6 +155,8 @@ function registerIpc() {
     syncWorker.cancelSignIn();
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
+  ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
+  ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
   ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
     syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),

@@ -20,6 +20,10 @@ export function quotaBackoffPath(): string {
   return path.join(userDataDir(), "quota-backoff.json");
 }
 
+export function gmailPushPath(): string {
+  return path.join(userDataDir(), "gmail-push.json");
+}
+
 export function mailPath(): string {
   return path.join(userDataDir(), "mail.json");
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CircleUser } from "lucide-react";
 import { stepPersonItem } from "../personPopoverNav";
+import { desktopAPI, type GmailPushStatus } from "../desktopApi";
 import { actions, type AppState } from "../store";
 import { EmptyState } from "./EmptyState";
 
@@ -17,6 +18,22 @@ function visibleActions(state: AppState): AccountAction[] {
   return ["connect"];
 }
 
+function pushLine(status: GmailPushStatus | null): string | null {
+  if (!status) return null;
+  switch (status.state) {
+    case "active":
+      return "Live updates: Gmail push is on. A slow check every 2 minutes backs it up.";
+    case "starting":
+      return "Live updates: starting Gmail push…";
+    case "needs-consent":
+      return "Live updates: checking every minute. Disconnect and connect Google once to turn on Gmail push.";
+    case "error":
+      return `Live updates: checking every minute. ${status.detail ?? "Gmail push has a problem."}`;
+    default:
+      return "Live updates: checking every minute. Set GMAIL_PUSH_TOPIC and GMAIL_PUSH_SUBSCRIPTION in desktop/.env to use Gmail push.";
+  }
+}
+
 export function SettingsAccounts({ state }: { state: AppState }) {
   const dummy = state.dataMode === "dummy";
   const google = state.google;
@@ -26,6 +43,24 @@ export function SettingsAccounts({ state }: { state: AppState }) {
   const actionRefs = useRef(new Map<AccountAction, HTMLButtonElement>());
   const [focused, setFocused] = useState<AccountAction | null>(null);
   const actionIds = visibleActions(state);
+  const [push, setPush] = useState<GmailPushStatus | null>(null);
+  const live = Boolean(state.google) && state.dataMode !== "dummy" && !state.uiPreview;
+
+  useEffect(() => {
+    const read = desktopAPI()?.gmailPushStatus;
+    if (!live || !read) {
+      setPush(null);
+      return;
+    }
+    let canceled = false;
+    const load = () => void read().then((status) => !canceled && setPush(status), () => {});
+    load();
+    const timer = window.setInterval(load, 10_000);
+    return () => {
+      canceled = true;
+      window.clearInterval(timer);
+    };
+  }, [live]);
 
   const focusAction = (id: AccountAction | undefined) => {
     if (!id) return;
@@ -217,6 +252,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
                 {state.syncLabel ? <span className="account-settings-status">{state.syncLabel}</span> : null}
               </div>
             ) : null}
+
+            {live && pushLine(push) ? <p className="account-settings-note">{pushLine(push)}</p> : null}
 
             {state.authError ? (
               <p className="status-callout is-danger" role="alert">

@@ -65,22 +65,17 @@ function onKeyboardHelpCapture(event: KeyboardEvent) {
     return;
   }
 
-  const inFilter = event.target instanceof HTMLElement && Boolean(event.target.closest(".keyboard-help-search"));
-  const letter = event.key.toLowerCase();
-  const letterMove = !inFilter && !event.shiftKey && (letter === "j" || letter === "k") && event.key.length === 1;
   const listMove =
     event.key === "ArrowDown" ||
     event.key === "ArrowUp" ||
     event.key === "Home" ||
     event.key === "End" ||
     event.key === "PageDown" ||
-    event.key === "PageUp" ||
-    letterMove;
+    event.key === "PageUp";
   if (!event.metaKey && !event.ctrlKey && !event.altKey && listMove) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    const key = letter === "j" ? "ArrowDown" : letter === "k" ? "ArrowUp" : event.key;
-    controller.move(key);
+    controller.move(event.key);
     return;
   }
 

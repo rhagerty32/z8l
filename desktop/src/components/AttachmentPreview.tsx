@@ -199,10 +199,6 @@ export function AttachmentPreview({
     if (
       event.key === "ArrowDown" ||
       event.key === "ArrowUp" ||
-      event.key === "j" ||
-      event.key === "J" ||
-      event.key === "k" ||
-      event.key === "K" ||
       event.key === "ArrowRight" ||
       event.key === "ArrowLeft" ||
       event.key === "Home" ||
@@ -211,8 +207,7 @@ export function AttachmentPreview({
       if (!chips.length) return;
       event.preventDefault();
       event.stopPropagation();
-      const key = event.key === "j" || event.key === "J" ? "ArrowDown" : event.key === "k" || event.key === "K" ? "ArrowUp" : event.key;
-      activateChip(chips[stepPersonItem(chips.length, activeChip, key)] ?? null);
+      activateChip(chips[stepPersonItem(chips.length, activeChip, event.key)] ?? null);
     }
   };
 

@@ -57,6 +57,14 @@ contextBridge.exposeInMainWorld("z8l", {
   setTheme: (theme) => ipcRenderer.invoke("z8l:set-theme", theme),
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
+  shortcutPrefs: () => ipcRenderer.invoke("z8l:shortcut-prefs"),
+  setShortcutPrefs: (shortcuts) => ipcRenderer.invoke("z8l:set-shortcut-prefs", shortcuts),
+  setMenuShortcuts: (items) => ipcRenderer.send("z8l:menu-shortcuts", items),
+  onMenuAction: (callback) => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on("z8l:menu-action", handler);
+    return () => ipcRenderer.removeListener("z8l:menu-action", handler);
+  },
   windowClose: () => ipcRenderer.invoke("z8l:window-close"),
   windowMinimize: () => ipcRenderer.invoke("z8l:window-minimize"),
   windowZoom: () => ipcRenderer.invoke("z8l:window-zoom"),

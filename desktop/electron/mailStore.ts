@@ -4,6 +4,7 @@ import { createCacheWriter } from "./cacheWriter.js";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
+import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
 import type { Conversation, DataMode, GmailLabel, GmailLabelColor, MailCache, Message, Person } from "./types.js";
 
 export type AppIconStyle = "light" | "dark" | "clear";
@@ -79,7 +80,22 @@ export const prefsStore = {
   },
   save(patch: Partial<Prefs>): void {
     const next: Prefs = { ...this.load(), ...patch };
-    fs.writeFileSync(prefsPath(), JSON.stringify(next, null, 2), { mode: 0o600 });
+    // Merge over the file so keys this type does not list, like `shortcuts`, survive.
+    let existing: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(prefsPath(), "utf8"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) existing = parsed as Record<string, unknown>;
+    } catch {
+      /* first write */
+    }
+    fs.writeFileSync(prefsPath(), JSON.stringify({ ...existing, ...next }, null, 2), { mode: 0o600 });
+  },
+  /** null when the user has never saved a shortcut change here (the renderer may then migrate its own copy up). */
+  loadShortcuts(): ShortcutPrefs | null {
+    return hasShortcutPrefs(prefsPath()) ? readShortcutPrefs(prefsPath()) : null;
+  },
+  saveShortcuts(shortcuts: unknown): ShortcutPrefs {
+    return writeShortcutPrefs(prefsPath(), shortcuts);
   },
 };
 

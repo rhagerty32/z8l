@@ -1,6 +1,6 @@
 import { IDs } from "./fixtures";
 import type { ShortcutBinding } from "./shortcuts";
-import { bindingsEqual } from "./shortcuts";
+import { bindingsEqual, saveLabelBindings } from "./shortcuts";
 import type { Conversation, GmailLabel, GmailLabelColor } from "./types";
 
 export const LABEL_HOTKEYS_KEY = "z8l.labelHotkeys";
@@ -133,8 +133,15 @@ export function loadLabelHotkeys(): Record<string, ShortcutBinding> {
   return next;
 }
 
+/** Local cache only. Used when the saved copy came from prefs.json and needs no write back. */
+export function cacheLabelHotkeys(hotkeys: Record<string, ShortcutBinding>) {
+  writeJSON(LABEL_HOTKEYS_KEY, hotkeys);
+}
+
 export function saveLabelHotkeys(hotkeys: Record<string, ShortcutBinding>) {
   writeJSON(LABEL_HOTKEYS_KEY, hotkeys);
+  // prefs.json keeps them with every other shortcut.
+  saveLabelBindings(hotkeys);
 }
 
 export function sortLabels(labels: GmailLabel[]): GmailLabel[] {

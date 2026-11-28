@@ -44,8 +44,9 @@ import { blobStore } from "./blobs.js";
 import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
-import { broadcastToWindows } from "./ipcSend.js";
+import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
+import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
 
@@ -249,6 +250,12 @@ function registerIpc() {
     if (!isAppIconStyle(style)) return prefsStore.load().appIcon;
     return setAppIconStyle(style);
   });
+  ipcMain.handle("z8l:shortcut-prefs", () => prefsStore.loadShortcuts());
+  ipcMain.handle("z8l:set-shortcut-prefs", (_event, shortcuts: unknown) => prefsStore.saveShortcuts(shortcuts));
+  ipcMain.on("z8l:menu-shortcuts", (_event, items: unknown) => {
+    menuGroups = groupMenuItems(sanitizeMenuItems(items));
+    installAppMenu();
+  });
   ipcMain.handle("z8l:window-close", (event) => {
     windowFrom(event)?.close();
   });
@@ -329,6 +336,24 @@ function registerIpc() {
   });
 }
 
+/** Menus the renderer builds from its keymap. Accelerators are display only, so the renderer still gets the key. */
+let menuGroups: MenuGroup[] = [];
+
+function keymapMenus(): Electron.MenuItemConstructorOptions[] {
+  return menuGroups.map((group) => ({
+    label: group.label,
+    submenu: group.items.map((item) => ({
+      label: item.label,
+      ...(item.accelerator ? { accelerator: item.accelerator } : {}),
+      registerAccelerator: false,
+      click: (_menuItem: Electron.MenuItem, win: Electron.BaseWindow | undefined) => {
+        const target = win && "webContents" in win ? (win as BrowserWindow) : BrowserWindow.getFocusedWindow();
+        if (target) sendToWebContents(target.webContents, "z8l:menu-action", item.id);
+      },
+    })),
+  }));
+}
+
 function installAppMenu() {
   const isMac = process.platform === "darwin";
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -365,6 +390,7 @@ function installAppMenu() {
         { role: "selectAll" },
       ],
     },
+    ...keymapMenus(),
     {
       label: "Window",
       submenu: isMac

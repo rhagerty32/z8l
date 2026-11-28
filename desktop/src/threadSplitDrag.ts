@@ -8,6 +8,7 @@ import {
   zoneKey,
   type PlaceZone,
 } from "./threadLayout";
+import { eventMatchesShortcut } from "./shortcuts";
 import { THREAD_SPLIT } from "./threadSplit";
 
 export type SplitDragSnapshot = {
@@ -156,7 +157,7 @@ export function beginSplitDrag(start: SplitDragStart, event: PointerEvent) {
     end(false, up.clientX, up.clientY);
   };
   const onKey = (key: KeyboardEvent) => {
-    if (key.key !== "Escape") return;
+    if (!eventMatchesShortcut(key, "menuClose")) return;
     key.preventDefault();
     end(false, startX, startY);
   };

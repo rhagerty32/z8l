@@ -70,25 +70,24 @@ export function ReviewDetail({ state, conversationId }: { state: Pick<AppState, 
     if (!send) return;
     const onKey = (event: KeyboardEvent) => {
       if (isRecordingShortcut() || state.settingsOpen) return;
-      if (isTypingTarget(event.target) && event.key.toLowerCase() !== "enter") return;
-      if (eventMatchesShortcut(event, "send") && !isTypingTarget(event.target)) {
+      if (isTypingTarget(event.target)) return;
+      if (eventMatchesShortcut(event, "send")) {
         event.preventDefault();
         actions().reviewSendNow(send.id);
         return;
       }
-      if (eventMatchesShortcut(event, "send") && isTypingTarget(event.target)) return;
-      if (event.key === "e" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+      if (eventMatchesShortcut(event, "reviewEdit")) {
         if (isTypingTarget(event.target)) return;
         event.preventDefault();
         actions().reviewBeginEdit(send.id);
         return;
       }
-      if (event.key === "Backspace" && (event.metaKey || event.ctrlKey) && !isTypingTarget(event.target)) {
+      if (eventMatchesShortcut(event, "reviewCancel") && !isTypingTarget(event.target)) {
         event.preventDefault();
         openReviewCancelPrompt(send.id);
         return;
       }
-      if ((event.key === "h" || event.key === "H") && !event.metaKey && !event.ctrlKey && !event.altKey && !isTypingTarget(event.target)) {
+      if (eventMatchesShortcut(event, "reviewToggleHold") && !isTypingTarget(event.target)) {
         event.preventDefault();
         actions().reviewToggleHold(send.id);
       }

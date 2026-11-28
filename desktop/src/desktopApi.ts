@@ -37,6 +37,14 @@ export type JevClassifyResult = {
 
 export type DataMode = "dummy" | "real";
 
+export type StoredShortcutBinding = { key: string; meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean };
+export type StoredShortcutPrefs = {
+  version: 1;
+  bindings: Record<string, StoredShortcutBinding>;
+  labels: Record<string, StoredShortcutBinding>;
+};
+export type MenuShortcutItem = { group: string; id: string; label: string; binding: StoredShortcutBinding | null };
+
 export type AppIconStyle = "light" | "dark" | "clear";
 
 export type GoogleProfile = {
@@ -455,6 +463,12 @@ export type DesktopAPI = {
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   appIcon?: () => Promise<AppIconStyle>;
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;
+  /** prefs.json `shortcuts`, or null if nothing was ever saved there. */
+  shortcutPrefs?: () => Promise<StoredShortcutPrefs | null>;
+  setShortcutPrefs?: (shortcuts: StoredShortcutPrefs) => Promise<StoredShortcutPrefs>;
+  /** App-menu rows built from the keymap. Main rebuilds the menu on each call. */
+  setMenuShortcuts?: (items: MenuShortcutItem[]) => void;
+  onMenuAction?: (callback: (id: string) => void) => () => void;
   windowClose?: () => Promise<void> | void;
   windowMinimize?: () => Promise<void> | void;
   windowZoom?: () => Promise<void> | void;

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type ShortcutSection = "navigation" | "sidebar" | "inspector" | "thread" | "go" | "message" | "composer" | "view" | "settings";
+export type ShortcutSection = "navigation" | "sidebar" | "inspector" | "thread" | "go" | "message" | "composer" | "view" | "settings" | "menus";
 
 export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
   { id: "navigation", title: "Navigation" },
@@ -12,6 +12,7 @@ export const SHORTCUT_SECTIONS: { id: ShortcutSection; title: string }[] = [
   { id: "composer", title: "Composer" },
   { id: "view", title: "View" },
   { id: "settings", title: "Settings" },
+  { id: "menus", title: "Menus and dialogs" },
 ];
 
 export type ShortcutId =
@@ -64,6 +65,8 @@ export type ShortcutId =
   | "toggleRowSelect"
   | "extendSelectionDown"
   | "extendSelectionUp"
+  | "extendSelectionDownAlt"
+  | "extendSelectionUpAlt"
   | "selectAllVisible"
   | "clearRowSelection"
   | "dismissWaiting"
@@ -114,7 +117,44 @@ export type ShortcutId =
   | "settingsOpenSection"
   | "settingsBackToSections"
   | "keyboardHelp"
-  | "refresh";
+  | "refresh"
+  | "goKeyInbox"
+  | "goKeyUnread"
+  | "goKeyWaiting"
+  | "goKeyFeed"
+  | "goKeyPaper"
+  | "goKeySent"
+  | "goKeyDrafts"
+  | "goKeyArchive"
+  | "goKeySpam"
+  | "goKeyTrash"
+  | "goKeySnoozed"
+  | "goKeyScheduled"
+  | "goKeySettings"
+  | "menuNext"
+  | "menuPrevious"
+  | "menuNextAlt"
+  | "menuPreviousAlt"
+  | "menuFirst"
+  | "menuLast"
+  | "menuLeft"
+  | "menuRight"
+  | "menuConfirm"
+  | "menuClose"
+  | "menuToggle"
+  | "menuToggleAlt"
+  | "menuPageDown"
+  | "menuPageUp"
+  | "menuDelete"
+  | "menuDeleteAlt"
+  | "duplicateRow"
+  | "moveLineUp"
+  | "moveLineDown"
+  | "acceptSuggestion"
+  | "reviewEdit"
+  | "reviewCancel"
+  | "reviewToggleHold"
+  | "reviewAcceptQuiet";
 
 export type ShortcutBinding = {
   key: string;
@@ -124,15 +164,44 @@ export type ShortcutBinding = {
   alt?: boolean;
 };
 
+/**
+ * Where an action is live. Two actions may share a chord only when their scopes do not overlap.
+ * - global: anywhere in the window
+ * - list: the thread list has focus
+ * - thread: the reading pane has focus
+ * - composer: a draft is open and focused
+ * - sidebar, inspector, settings: that surface has focus
+ * - review: a review-window send is showing above the draft or in the thread
+ * - go: the Go to list is open (the second key)
+ * - menu: a menu, picker, or dialog is open
+ */
+export type ShortcutScope = "global" | "review" | "list" | "thread" | "composer" | "sidebar" | "inspector" | "settings" | "go" | "menu";
+
+export const SHORTCUT_SCOPE_LABELS: Record<ShortcutScope, string> = {
+  global: "Anywhere",
+  review: "Review window",
+  list: "Thread list",
+  thread: "Reading pane",
+  composer: "Composer",
+  sidebar: "Sidebar",
+  inspector: "Inspector",
+  settings: "Settings",
+  go: "After Go to",
+  menu: "Menus and dialogs",
+};
+
 export type ShortcutDefinition = {
   id: ShortcutId;
   section: ShortcutSection;
   label: string;
   description: string;
   default: ShortcutBinding;
+  scopes: readonly ShortcutScope[];
 };
 
-export const SHORTCUTS: ShortcutDefinition[] = [
+type RawShortcutDefinition = Omit<ShortcutDefinition, "scopes">;
+
+const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   {
     id: "send",
     section: "composer",
@@ -460,15 +529,29 @@ export const SHORTCUTS: ShortcutDefinition[] = [
     id: "extendSelectionDown",
     section: "thread",
     label: "Extend selection down",
-    description: "Add the next visible row to the selection and move there. ⇧↓ does the same.",
+    description: "Add the next visible row to the selection and move there.",
     default: { key: "j", shift: true },
   },
   {
     id: "extendSelectionUp",
     section: "thread",
     label: "Extend selection up",
-    description: "Add the previous visible row to the selection and move there. ⇧↑ does the same.",
+    description: "Add the previous visible row to the selection and move there.",
     default: { key: "k", shift: true },
+  },
+  {
+    id: "extendSelectionDownAlt",
+    section: "thread",
+    label: "Extend selection down (second key)",
+    description: "A second binding for extending the selection down.",
+    default: { key: "ArrowDown", shift: true },
+  },
+  {
+    id: "extendSelectionUpAlt",
+    section: "thread",
+    label: "Extend selection up (second key)",
+    description: "A second binding for extending the selection up.",
+    default: { key: "ArrowUp", shift: true },
   },
   {
     id: "selectAllVisible",
@@ -838,6 +921,261 @@ export const SHORTCUTS: ShortcutDefinition[] = [
   },
 ];
 
+const GO_KEYS: [ShortcutId, string, string, string][] = [
+  ["goKeyInbox", "Inbox", "i", "Inbox, or Primary in Gmail sorting"],
+  ["goKeyUnread", "Unread", "u", "Unread"],
+  ["goKeyWaiting", "Waiting", "w", "Waiting on a reply"],
+  ["goKeyFeed", "Feed", "f", "Feed, or Social in Gmail sorting"],
+  ["goKeyPaper", "Paper Trail", "p", "Paper Trail, or Updates in Gmail sorting"],
+  ["goKeySent", "Sent", "s", "Sent, when that mailbox is on"],
+  ["goKeyDrafts", "Drafts", "d", "Drafts"],
+  ["goKeyArchive", "Archive", "a", "Archive"],
+  ["goKeySpam", "Spam", "j", "Spam"],
+  ["goKeyTrash", "Trash", "t", "Trash"],
+  ["goKeySnoozed", "Snoozed", "z", "Snoozed"],
+  ["goKeyScheduled", "Scheduled", "c", "Scheduled sends"],
+  ["goKeySettings", "Settings", ",", "Settings"],
+];
+
+function goKeyDefinitions(): RawShortcutDefinition[] {
+  return GO_KEYS.map(([id, label, key, target]) => ({
+    id,
+    section: "go",
+    label: `Go to, then ${label}`,
+    description: `The key that opens ${target} once the Go to list is showing.`,
+    default: { key },
+  }));
+}
+
+/** Actions added after the first keymap: composer line moves, suggestions, and the review window. */
+function extraDefinitions(): RawShortcutDefinition[] {
+  return [
+    {
+      id: "duplicateRow",
+      section: "settings",
+      label: "Duplicate row",
+      description: "Duplicate the focused block in the signature editor.",
+      default: { key: "d", meta: true },
+    },
+    {
+      id: "moveLineUp",
+      section: "composer",
+      label: "Move line up",
+      description: "Move the current line, or the selected lines, up in the draft.",
+      default: { key: "arrowup", alt: true },
+    },
+    {
+      id: "moveLineDown",
+      section: "composer",
+      label: "Move line down",
+      description: "Move the current line, or the selected lines, down in the draft.",
+      default: { key: "arrowdown", alt: true },
+    },
+    {
+      id: "acceptSuggestion",
+      section: "composer",
+      label: "Accept suggestion",
+      description: "Accept the reply suggestion in the draft, when one is showing.",
+      default: { key: "tab" },
+    },
+    {
+      id: "reviewEdit",
+      section: "message",
+      label: "Edit review send",
+      description: "Pull a send that is waiting on reviewers back into the composer.",
+      default: { key: "e", meta: true },
+    },
+    {
+      id: "reviewCancel",
+      section: "message",
+      label: "Cancel review send",
+      description: "Ask before cancelling a send that is waiting on reviewers.",
+      default: { key: "backspace", meta: true },
+    },
+    {
+      id: "reviewToggleHold",
+      section: "message",
+      label: "Hold or release review send",
+      description: "Hold a send that is waiting on reviewers, or release it.",
+      default: { key: "h" },
+    },
+    {
+      id: "reviewAcceptQuiet",
+      section: "composer",
+      label: "Move to quiet hours",
+      description: "Accept the offer to send after quiet hours, while the review bar is showing.",
+      default: { key: "y" },
+    },
+  ];
+}
+
+function menuDefinitions(): RawShortcutDefinition[] {
+  const rows: [ShortcutId, string, string, ShortcutBinding][] = [
+    ["menuNext", "Move down", "Move to the next item in an open menu, picker, popover, or dialog list.", { key: "arrowdown" }],
+    ["menuPrevious", "Move up", "Move to the previous item in an open menu, picker, popover, or dialog list.", { key: "arrowup" }],
+    ["menuNextAlt", "Move down (letter)", "A second key for moving down. It only works while the filter box is empty.", { key: "j" }],
+    ["menuPreviousAlt", "Move up (letter)", "A second key for moving up. It only works while the filter box is empty.", { key: "k" }],
+    ["menuFirst", "First item", "Jump to the first item in an open list.", { key: "home" }],
+    ["menuLast", "Last item", "Jump to the last item in an open list.", { key: "end" }],
+    ["menuLeft", "Move left or collapse", "Move left across chips and tabs, or collapse a group.", { key: "arrowleft" }],
+    ["menuRight", "Move right or expand", "Move right across chips and tabs, or expand a group.", { key: "arrowright" }],
+    ["menuConfirm", "Choose item", "Apply the highlighted item in a menu, picker, or dialog.", { key: "enter" }],
+    ["menuClose", "Close", "Close the open menu, picker, popover, or dialog and return focus.", { key: "escape" }],
+    ["menuToggle", "Toggle item", "Check or uncheck the highlighted item in a multi-select list.", { key: "space" }],
+    ["menuToggleAlt", "Toggle item (letter)", "A second key for toggling. It only works while the filter box is empty.", { key: "x" }],
+    ["menuPageDown", "Page down", "Jump a page down in a long list, like the keyboard sheet.", { key: "pagedown" }],
+    ["menuPageUp", "Page up", "Jump a page up in a long list, like the keyboard sheet.", { key: "pageup" }],
+    ["menuDelete", "Remove item", "Remove the focused row in a Settings list, such as a snippet or a signature block.", { key: "backspace" }],
+    ["menuDeleteAlt", "Remove item (second key)", "A second key for removing the focused row.", { key: "delete" }],
+  ];
+  return rows.map(([id, label, description, def]) => ({ id, section: "menus", label, description, default: def }));
+}
+
+/** Where each action is live. Typed against ShortcutId, so a new action cannot ship without one. */
+const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
+  send: ["composer"],
+  sendAlternate: ["composer"],
+  scheduleSend: ["composer"],
+  toggleReview: ["composer"],
+  sendWithReview: ["composer"],
+  newLine: ["composer"],
+  attachFile: ["composer"],
+  revealCc: ["composer"],
+  revealBcc: ["composer"],
+  discardDraft: ["composer"],
+  openTextSize: ["composer"],
+  openTextColor: ["composer"],
+  openReplyMode: ["composer"],
+  openHubSpot: ["composer"],
+  formatBold: ["composer"],
+  formatItalic: ["composer"],
+  formatUnderline: ["composer"],
+  cancel: ["composer", "settings"],
+  newMessage: ["global"],
+  focusReply: ["list", "thread"],
+  replyAll: ["list", "thread"],
+  forwardMessage: ["list", "thread"],
+  toggleMessage: ["thread"],
+  toggleAllMessages: ["thread"],
+  openAttachment: ["list", "thread"],
+  nextConversation: ["list", "thread", "sidebar", "inspector"],
+  previousConversation: ["list", "thread", "sidebar", "inspector"],
+  openThread: ["list"],
+  backToThreadList: ["thread"],
+  nextMessage: ["thread"],
+  previousMessage: ["thread"],
+  latestMessage: ["thread"],
+  markRead: ["list", "thread"],
+  markUnread: ["list", "thread"],
+  undo: ["global"],
+  redo: ["global"],
+  focusToast: ["global"],
+  archive: ["list", "thread"],
+  togglePin: ["list", "thread"],
+  toggleMute: ["list", "thread"],
+  copyThreadLink: ["list", "thread"],
+  openConversationMenu: ["list", "thread"],
+  openMessageMenu: ["thread"],
+  openContextMenu: ["list", "thread", "sidebar"],
+  openSidebarMenu: ["sidebar"],
+  selectThread: ["thread"],
+  toggleRowSelect: ["list"],
+  extendSelectionDown: ["list"],
+  extendSelectionUp: ["list"],
+  extendSelectionDownAlt: ["list"],
+  extendSelectionUpAlt: ["list"],
+  selectAllVisible: ["list"],
+  clearRowSelection: ["list"],
+  dismissWaiting: ["list", "thread"],
+  remindLater: ["list", "thread"],
+  openLabel: ["list", "thread"],
+  moveToFolder: ["list", "thread"],
+  spam: ["list", "thread"],
+  trash: ["list", "thread"],
+  searchMail: ["global"],
+  focusSearch: ["global"],
+  findInThread: ["global"],
+  findNext: ["global"],
+  findPrevious: ["global"],
+  openGo: ["global"],
+  navUnread: ["global"],
+  navWaiting: ["global"],
+  navPrimary: ["global"],
+  navSocial: ["global"],
+  navPromotions: ["global"],
+  navUpdates: ["global"],
+  navForums: ["global"],
+  goSent: ["global"],
+  navDrafts: ["global"],
+  navSpam: ["global"],
+  navArchive: ["global"],
+  navTrash: ["global"],
+  goSnoozed: ["global"],
+  goScheduled: ["global"],
+  focusSidebar: ["global"],
+  focusInspector: ["global"],
+  inspectorNext: ["inspector"],
+  inspectorPrevious: ["inspector"],
+  inspectorOpen: ["inspector"],
+  sidebarNext: ["sidebar"],
+  sidebarPrevious: ["sidebar"],
+  sidebarOpen: ["sidebar"],
+  sidebarCollapse: ["sidebar"],
+  sidebarExpand: ["sidebar"],
+  openAccountSwitcher: ["global"],
+  toggleSidebar: ["global"],
+  toggleConversationList: ["global"],
+  toggleInspector: ["global"],
+  focusPreviousSurface: ["global"],
+  focusNextSurface: ["global"],
+  openSettings: ["global"],
+  settingsNextSection: ["settings"],
+  settingsPreviousSection: ["settings"],
+  settingsOpenSection: ["settings"],
+  settingsBackToSections: ["settings"],
+  keyboardHelp: ["global"],
+  refresh: ["global"],
+  goKeyInbox: ["go"],
+  goKeyUnread: ["go"],
+  goKeyWaiting: ["go"],
+  goKeyFeed: ["go"],
+  goKeyPaper: ["go"],
+  goKeySent: ["go"],
+  goKeyDrafts: ["go"],
+  goKeyArchive: ["go"],
+  goKeySpam: ["go"],
+  goKeyTrash: ["go"],
+  goKeySnoozed: ["go"],
+  goKeyScheduled: ["go"],
+  goKeySettings: ["go"],
+  menuNext: ["menu", "list"],
+  menuPrevious: ["menu", "list"],
+  menuNextAlt: ["menu"],
+  menuPreviousAlt: ["menu"],
+  menuFirst: ["menu", "sidebar", "settings"],
+  menuLast: ["menu", "sidebar", "settings"],
+  menuLeft: ["menu"],
+  menuRight: ["menu"],
+  menuConfirm: ["menu"],
+  menuClose: ["menu", "sidebar", "inspector"],
+  menuToggle: ["menu", "inspector", "settings"],
+  menuToggleAlt: ["menu"],
+  menuPageDown: ["menu"],
+  menuPageUp: ["menu"],
+  menuDelete: ["menu", "settings"],
+  menuDeleteAlt: ["menu", "settings"],
+  duplicateRow: ["settings"],
+  moveLineUp: ["composer"],
+  moveLineDown: ["composer"],
+  acceptSuggestion: ["composer"],
+  reviewEdit: ["review"],
+  reviewCancel: ["review"],
+  reviewToggleHold: ["review"],
+  reviewAcceptQuiet: ["review"],
+};
+
+export const SHORTCUTS: ShortcutDefinition[] = [...RAW_SHORTCUTS, ...extraDefinitions(), ...goKeyDefinitions(), ...menuDefinitions()].map((def) => ({ ...def, scopes: SCOPES_BY_ID[def.id] }));
+
 /** Shown above composer shortcuts. Defaults are ⌘↵ send and ⇧↵ newline. */
 export const COMPOSER_SHORTCUT_NOTE = "⌘↵ sends; ⇧↵ inserts a newline, unless you rebind them.";
 
@@ -868,7 +1206,10 @@ export function clearShortcutSettingsFocus(token: number) {
   shortcutFocusRequest.id = null;
 }
 
-const STORAGE_KEY = "z8l-shortcuts";
+/** Renderer-side cache. prefs.json is the source of truth; this makes first paint instant. */
+const CACHE_KEY = "z8l-shortcuts.v2";
+/** The old full-map format, read once to migrate. */
+const LEGACY_STORAGE_KEY = "z8l-shortcuts";
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -882,56 +1223,212 @@ function defaultBindings(): Record<ShortcutId, ShortcutBinding> {
   >;
 }
 
+/** What gets saved: only the actions whose binding differs from the default. */
+export type StoredShortcuts = {
+  version: 1;
+  bindings: Record<string, ShortcutBinding>;
+  labels: Record<string, ShortcutBinding>;
+};
+
+function cleanBinding(value: unknown): ShortcutBinding | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.key !== "string") return null;
+  const out: ShortcutBinding = { key: raw.key };
+  if (raw.meta === true) out.meta = true;
+  if (raw.ctrl === true) out.ctrl = true;
+  if (raw.shift === true) out.shift = true;
+  if (raw.alt === true) out.alt = true;
+  return out;
+}
+
+export function serializeShortcuts(
+  current: Record<ShortcutId, ShortcutBinding>,
+  labels: Record<string, ShortcutBinding> = {},
+): StoredShortcuts {
+  const bindingsOut: Record<string, ShortcutBinding> = {};
+  for (const def of SHORTCUTS) {
+    const binding = current[def.id];
+    if (binding && !bindingsEqual(binding, def.default)) bindingsOut[def.id] = cleanBinding(binding) ?? { key: "" };
+  }
+  const labelsOut: Record<string, ShortcutBinding> = {};
+  for (const [id, binding] of Object.entries(labels)) {
+    const clean = cleanBinding(binding);
+    if (clean?.key) labelsOut[id] = clean;
+  }
+  return { version: 1, bindings: bindingsOut, labels: labelsOut };
+}
+
+/** Defaults with the saved overrides on top. Unknown ids and malformed entries are dropped. */
+export function applyStoredShortcuts(stored: unknown): Record<ShortcutId, ShortcutBinding> {
+  const next = defaultBindings();
+  const raw = stored && typeof stored === "object" ? ((stored as Record<string, unknown>).bindings as unknown) : null;
+  if (!raw || typeof raw !== "object") return next;
+  for (const def of SHORTCUTS) {
+    const entry = cleanBinding((raw as Record<string, unknown>)[def.id]);
+    if (entry) next[def.id] = entry;
+  }
+  return next;
+}
+
+function storedLabels(stored: unknown): Record<string, ShortcutBinding> {
+  const raw = stored && typeof stored === "object" ? ((stored as Record<string, unknown>).labels as unknown) : null;
+  const out: Record<string, ShortcutBinding> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    const binding = cleanBinding(value);
+    if (binding?.key) out[id] = binding;
+  }
+  return out;
+}
+
+/** Read the pre-prefs.json full map and fold in the old chord migrations. */
+function migrateLegacyMap(parsed: Partial<Record<ShortcutId, ShortcutBinding>>): Record<ShortcutId, ShortcutBinding> {
+  const defaults = defaultBindings();
+  const next = { ...defaults };
+  for (const def of SHORTCUTS) {
+    const stored = parsed[def.id];
+    if (stored && typeof stored.key === "string") next[def.id] = { ...stored };
+  }
+  if (!parsed.scheduleSend && parsed.sendAlternate && bindingsEqual(parsed.sendAlternate, { key: "enter", meta: true })) {
+    next.sendAlternate = { ...defaults.sendAlternate };
+    next.scheduleSend = { key: "enter", meta: true };
+  }
+  const legacySend = { key: "enter" };
+  const legacySchedule = { key: "enter", meta: true };
+  const legacySendAlt = { key: "enter", meta: true, shift: true };
+  if (bindingsEqual(next.send, legacySend)) {
+    next.send = { ...defaults.send };
+    if (bindingsEqual(next.scheduleSend, legacySchedule)) {
+      next.scheduleSend = { ...defaults.scheduleSend };
+    }
+    if (bindingsEqual(next.sendAlternate, legacySendAlt)) {
+      next.sendAlternate = { ...defaults.sendAlternate };
+    }
+  }
+  const factorySchedule = { key: "enter", meta: true, shift: true };
+  next.replyAll = migratedReplyAll(next.replyAll, defaults.replyAll);
+  if (!parsed.sendWithReview && bindingsEqual(next.scheduleSend, factorySchedule)) {
+    next.scheduleSend = { ...defaults.scheduleSend };
+  }
+  if (next.toggleReview.key && bindingsEqual(next.toggleReview, next.replyAll)) {
+    next.toggleReview = { key: "" };
+  }
+  if (next.sendWithReview.key && bindingsEqual(next.sendWithReview, next.scheduleSend)) {
+    next.sendWithReview = { key: "" };
+  }
+  return next;
+}
+
+function loadBindings(): Record<ShortcutId, ShortcutBinding> {
+  try {
+    const cached = localStorage.getItem(CACHE_KEY);
+    if (cached) return applyStoredShortcuts(JSON.parse(cached));
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy) return migrateLegacyMap(JSON.parse(legacy) as Partial<Record<ShortcutId, ShortcutBinding>>);
+  } catch {
+    /* fall through to defaults */
+  }
+  return defaultBindings();
+}
+
 let bindings: Record<ShortcutId, ShortcutBinding> = loadBindings();
+let labelBindings: Record<string, ShortcutBinding> = loadCachedLabels();
 let recordingShortcut: ShortcutId | null = null;
 let recordingLabelHotkey = false;
 
-function loadBindings(): Record<ShortcutId, ShortcutBinding> {
-  const defaults = defaultBindings();
+function loadCachedLabels(): Record<string, ShortcutBinding> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<Record<ShortcutId, ShortcutBinding>>;
-    const next = { ...defaults };
-    for (const def of SHORTCUTS) {
-      const stored = parsed[def.id];
-      if (stored && typeof stored.key === "string") next[def.id] = { ...stored };
-    }
-    if (!parsed.scheduleSend && parsed.sendAlternate && bindingsEqual(parsed.sendAlternate, { key: "enter", meta: true })) {
-      next.sendAlternate = { ...defaults.sendAlternate };
-      next.scheduleSend = { key: "enter", meta: true };
-    }
-    const legacySend = { key: "enter" };
-    const legacySchedule = { key: "enter", meta: true };
-    const legacySendAlt = { key: "enter", meta: true, shift: true };
-    if (bindingsEqual(next.send, legacySend)) {
-      next.send = { ...defaults.send };
-      if (bindingsEqual(next.scheduleSend, legacySchedule)) {
-        next.scheduleSend = { ...defaults.scheduleSend };
-      }
-      if (bindingsEqual(next.sendAlternate, legacySendAlt)) {
-        next.sendAlternate = { ...defaults.sendAlternate };
-      }
-    }
-    const factorySchedule = { key: "enter", meta: true, shift: true };
-    next.replyAll = migratedReplyAll(next.replyAll, defaults.replyAll);
-    if (!parsed.sendWithReview && bindingsEqual(next.scheduleSend, factorySchedule)) {
-      next.scheduleSend = { ...defaults.scheduleSend };
-    }
-    if (next.toggleReview.key && bindingsEqual(next.toggleReview, next.replyAll)) {
-      next.toggleReview = { key: "" };
-    }
-    if (next.sendWithReview.key && bindingsEqual(next.sendWithReview, next.scheduleSend)) {
-      next.sendWithReview = { key: "" };
-    }
-    return next;
+    const cached = localStorage.getItem(CACHE_KEY);
+    return cached ? storedLabels(JSON.parse(cached)) : {};
   } catch {
-    return defaults;
+    return {};
   }
 }
 
+/** Where saved shortcuts live. In the app this is prefs.json over IPC. */
+export type ShortcutPrefsBridge = {
+  load: () => Promise<StoredShortcuts | null>;
+  save: (shortcuts: StoredShortcuts) => Promise<unknown>;
+};
+
+/** Label hotkeys live in the mail store. The host lets the keymap read and replace them. */
+export type LabelHotkeyHost = {
+  get: () => Record<string, ShortcutBinding>;
+  apply: (labels: Record<string, ShortcutBinding>) => void;
+};
+
+let prefsBridge: ShortcutPrefsBridge | null = null;
+
+function snapshot(): StoredShortcuts {
+  return serializeShortcuts(bindings, labelBindings);
+}
+
 function persist() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(bindings));
+  const stored = snapshot();
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(stored));
+  } catch {
+    /* cache only */
+  }
+  if (prefsBridge) void prefsBridge.save(stored).catch(() => undefined);
+  notifyShortcutMenus();
+}
+
+type MenuListener = () => void;
+const menuListeners = new Set<MenuListener>();
+/** Called after every change so the Electron menu can show the new chords. */
+export function onShortcutsChanged(listener: MenuListener): () => void {
+  menuListeners.add(listener);
+  return () => menuListeners.delete(listener);
+}
+function notifyShortcutMenus() {
+  for (const listener of menuListeners) listener();
+}
+
+/**
+ * Connect prefs.json. The saved copy wins and is applied live. If prefs.json has nothing yet but this
+ * window has bindings of its own (from before prefs.json held them), those are saved up instead.
+ */
+export async function connectShortcutPrefs(
+  bridge: ShortcutPrefsBridge,
+  labelHost?: LabelHotkeyHost,
+): Promise<void> {
+  prefsBridge = bridge;
+  let saved: StoredShortcuts | null = null;
+  try {
+    saved = await bridge.load();
+  } catch {
+    saved = null;
+  }
+  if (saved) {
+    bindings = applyStoredShortcuts(saved);
+    labelBindings = storedLabels(saved);
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(snapshot()));
+    } catch {
+      /* cache only */
+    }
+    labelHost?.apply({ ...labelBindings });
+    emit();
+    notifyShortcutMenus();
+    return;
+  }
+  if (labelHost) labelBindings = storedLabels({ labels: labelHost.get() });
+  const mine = snapshot();
+  const hasCustom = Object.keys(mine.bindings).length > 0 || Object.keys(mine.labels).length > 0;
+  if (hasCustom) void bridge.save(mine).catch(() => undefined);
+  notifyShortcutMenus();
+}
+
+/** Label hotkeys are owned by the store. It reports them here so they are saved with everything else. */
+export function saveLabelBindings(labels: Record<string, ShortcutBinding>) {
+  labelBindings = storedLabels({ labels });
+  persist();
+}
+
+export function getLabelBindings(): Record<string, ShortcutBinding> {
+  return labelBindings;
 }
 
 export function subscribeShortcuts(listener: () => void) {
@@ -945,6 +1442,12 @@ export function getBindings() {
 
 export function getBinding(id: ShortcutId): ShortcutBinding {
   return bindings[id];
+}
+
+export function getDefinition(id: ShortcutId): ShortcutDefinition {
+  const def = SHORTCUTS.find((item) => item.id === id);
+  if (!def) throw new Error(`Unknown shortcut ${id}`);
+  return def;
 }
 
 export function isRecordingShortcut() {
@@ -967,86 +1470,193 @@ export function setBinding(id: ShortcutId, binding: ShortcutBinding) {
   assignBinding(id, binding);
 }
 
-/** Assign a chord, unbinding any other action that used it. Returns the displaced action. */
-export function assignBinding(id: ShortcutId, binding: ShortcutBinding): ShortcutDefinition | null {
-  let displaced: ShortcutDefinition | null = null;
-  const next = { ...bindings };
-  if (binding.key) {
-    for (const def of SHORTCUTS) {
-      if (def.id === id || isContextualPeer(id, def.id)) continue;
-      if (bindingsEqual(next[def.id], binding)) {
-        next[def.id] = { key: "" };
-        displaced = def;
-      }
-    }
+export function scopesOverlap(a: readonly ShortcutScope[], b: readonly ShortcutScope[]): boolean {
+  const aGlobal = a.includes("global");
+  const bGlobal = b.includes("global");
+  if (aGlobal && bGlobal) return true;
+  if (aGlobal || bGlobal) {
+    // Go to and open menus own the keyboard while they are up, so a global chord never competes with them.
+    const other = aGlobal ? b : a;
+    return !other.every((scope) => scope === "go" || scope === "menu");
   }
-  next[id] = { ...binding };
-  bindings = next;
-  persist();
-  emit();
-  return displaced;
+  return a.some((scope) => b.includes(scope));
 }
 
-export function resetBindings() {
-  bindings = defaultBindings();
-  persist();
-  emit();
-}
-
-export function resetBinding(id: ShortcutId) {
-  const def = SHORTCUTS.find((s) => s.id === id);
-  if (!def) return;
-  bindings = { ...bindings, [id]: { ...def.default } };
-  persist();
-  emit();
-}
-
-/** Same chord, different surface: list versus reading pane, or compose versus a list selection. */
-const CONTEXTUAL_SHORTCUT_PEERS: Partial<Record<ShortcutId, readonly ShortcutId[]>> = {
-  copyThreadLink: ["revealCc"],
-  revealCc: ["copyThreadLink"],
-  selectThread: ["selectAllVisible"],
-  selectAllVisible: ["selectThread"],
-  cancel: ["clearRowSelection", "backToThreadList"],
-  clearRowSelection: ["cancel", "backToThreadList"],
-  backToThreadList: ["cancel", "clearRowSelection"],
-  openConversationMenu: ["openSidebarMenu"],
-  openSidebarMenu: ["openConversationMenu"],
-  settingsNextSection: ["sidebarNext", "inspectorNext"],
-  sidebarNext: ["settingsNextSection", "inspectorNext"],
-  inspectorNext: ["sidebarNext", "settingsNextSection"],
-  settingsPreviousSection: ["sidebarPrevious", "inspectorPrevious"],
-  sidebarPrevious: ["settingsPreviousSection", "inspectorPrevious"],
-  inspectorPrevious: ["sidebarPrevious", "settingsPreviousSection"],
-  settingsOpenSection: ["sidebarExpand"],
-  sidebarExpand: ["settingsOpenSection"],
-  settingsBackToSections: ["sidebarCollapse"],
-  sidebarCollapse: ["settingsBackToSections"],
-  openMessageMenu: ["sidebarOpen", "inspectorOpen", "openThread"],
-  sidebarOpen: ["openMessageMenu", "inspectorOpen", "openThread"],
-  inspectorOpen: ["openMessageMenu", "sidebarOpen", "openThread"],
-  openThread: ["openMessageMenu", "sidebarOpen", "inspectorOpen"],
-};
-
-function isContextualPeer(id: ShortcutId, other: ShortcutId) {
-  return (CONTEXTUAL_SHORTCUT_PEERS[id] ?? []).includes(other);
+/** The first other action that already uses this chord somewhere it would also fire. */
+export function findBindingConflict(
+  binding: ShortcutBinding,
+  scopes: readonly ShortcutScope[],
+  ignore?: ShortcutId,
+  current: Record<ShortcutId, ShortcutBinding> = bindings,
+): ShortcutDefinition | null {
+  if (!binding.key) return null;
+  for (const def of SHORTCUTS) {
+    if (def.id === ignore) continue;
+    if (!bindingsEqual(current[def.id], binding)) continue;
+    if (scopesOverlap(scopes, def.scopes)) return def;
+  }
+  return null;
 }
 
 export function findShortcutConflict(
   id: ShortcutId,
   binding: ShortcutBinding,
 ): ShortcutDefinition | null {
+  return findBindingConflict(binding, getDefinition(id).scopes, id);
+}
+
+/** Where per-label hotkeys fire. */
+export const LABEL_HOTKEY_SCOPES: readonly ShortcutScope[] = ["list", "thread"];
+
+/** Per-label hotkey that already uses this chord where label hotkeys fire (list and reading pane). */
+export function findLabelBindingConflict(
+  binding: ShortcutBinding,
+  ignoreLabelId?: string,
+): string | null {
   if (!binding.key) return null;
-  const peers = CONTEXTUAL_SHORTCUT_PEERS[id] ?? [];
-  for (const def of SHORTCUTS) {
-    if (def.id === id || peers.includes(def.id) || isContextualPeer(id, def.id)) continue;
-    if (bindingsEqual(bindings[def.id], binding)) return def;
+  for (const [labelId, other] of Object.entries(labelBindings)) {
+    if (labelId !== ignoreLabelId && bindingsEqual(other, binding)) return labelId;
   }
   return null;
 }
 
+const MODIFIER_ONLY = new Set(["shift", "control", "alt", "meta", "capslock", "fn", "process", "dead", "unidentified"]);
+
+/** Chords the OS or the text field own. Binding them would break copy, paste, or quit. */
+const RESERVED: ShortcutBinding[] = [
+  { key: "c", meta: true },
+  { key: "v", meta: true },
+  { key: "x", meta: true },
+  { key: "q", meta: true },
+  { key: "h", meta: true },
+  { key: "m", meta: true },
+  { key: "w", meta: true },
+  { key: "tab", shift: true },
+];
+
+function isPrintableBare(binding: ShortcutBinding): boolean {
+  return !binding.meta && !binding.ctrl && !binding.alt && binding.key.length === 1;
+}
+
+export type BindingCheck =
+  | { status: "ok" }
+  | { status: "invalid"; reason: string }
+  | { status: "conflict"; with: ShortcutDefinition };
+
+/** Whether `binding` can be given to `id`. A conflict is not an error: the UI offers swap or replace. */
+export function checkBinding(
+  id: ShortcutId,
+  binding: ShortcutBinding,
+  current: Record<ShortcutId, ShortcutBinding> = bindings,
+): BindingCheck {
+  if (!binding.key) return { status: "ok" };
+  if (MODIFIER_ONLY.has(binding.key)) return { status: "invalid", reason: "Pick a key, not just a modifier." };
+  if (RESERVED.some((chord) => bindingsEqual(chord, binding))) {
+    return { status: "invalid", reason: `${formatShortcut(binding)} is reserved for the system and text fields.` };
+  }
+  if (binding.key === "tab" && !binding.meta && !binding.ctrl && !binding.alt && !binding.shift && id !== "acceptSuggestion") {
+    return { status: "invalid", reason: "Tab moves focus. It can only accept a suggestion." };
+  }
+  const def = getDefinition(id);
+  if (def.scopes.includes("composer") && isPrintableBare(binding)) {
+    return { status: "invalid", reason: "A single letter would type into the draft. Add ⌘, ⌃, or ⌥." };
+  }
+  const hit = findBindingConflict(binding, def.scopes, id, current);
+  if (hit) return { status: "conflict", with: hit };
+  if (scopesOverlap(def.scopes, LABEL_HOTKEY_SCOPES) && findLabelBindingConflict(binding)) {
+    return { status: "invalid", reason: `${formatShortcut(binding)} is already a label hotkey. Clear it in Settings > Labels first.` };
+  }
+  return { status: "ok" };
+}
+
+/** Whether this chord is allowed to fire while a text field has focus. Single letters never do. */
+export function firesWhileTyping(binding: ShortcutBinding): boolean {
+  if (!binding.key) return false;
+  if (binding.meta || binding.ctrl || binding.alt) return true;
+  return binding.key.length > 1;
+}
+
+function commit(next: Record<ShortcutId, ShortcutBinding>) {
+  bindings = next;
+  persist();
+  emit();
+}
+
+/** Assign a chord, unbinding any other action that used it. Returns the displaced action. */
+export function assignBinding(id: ShortcutId, binding: ShortcutBinding): ShortcutDefinition | null {
+  const def = getDefinition(id);
+  let displaced: ShortcutDefinition | null = null;
+  const next = { ...bindings };
+  if (binding.key) {
+    for (const other of SHORTCUTS) {
+      if (other.id === id) continue;
+      if (!bindingsEqual(next[other.id], binding)) continue;
+      if (!scopesOverlap(def.scopes, other.scopes)) continue;
+      next[other.id] = { key: "" };
+      displaced ??= other;
+    }
+  }
+  next[id] = { ...binding };
+  commit(next);
+  return displaced;
+}
+
+/**
+ * Give `id` the new chord and hand its old chord to the action that held the new one.
+ * Returns that action, or null when there was nothing to swap with.
+ */
+export function swapBindings(id: ShortcutId, binding: ShortcutBinding): ShortcutDefinition | null {
+  const def = getDefinition(id);
+  const previous = { ...bindings[id] };
+  const other = findBindingConflict(binding, def.scopes, id);
+  if (!other) {
+    assignBinding(id, binding);
+    return null;
+  }
+  const next = { ...bindings };
+  next[id] = { ...binding };
+  const clash = findBindingConflict(previous, other.scopes, other.id, { ...next, [other.id]: { key: "" } });
+  // If the old chord would itself collide with something else for the other action, leave that action unbound.
+  next[other.id] = previous.key && !clash ? previous : { key: "" };
+  commit(next);
+  return other;
+}
+
+/** Leave an action with no chord. */
+export function unbindShortcut(id: ShortcutId) {
+  commit({ ...bindings, [id]: { key: "" } });
+}
+
+export function resetBindings() {
+  commit(defaultBindings());
+}
+
+export function resetBinding(id: ShortcutId) {
+  const def = SHORTCUTS.find((s) => s.id === id);
+  if (!def) return;
+  const next = { ...bindings, [id]: { ...def.default } };
+  // Restoring a default must not leave two actions on one chord. The one that held it is unbound.
+  for (const other of SHORTCUTS) {
+    if (other.id === id || !def.default.key) continue;
+    if (bindingsEqual(next[other.id], def.default) && scopesOverlap(def.scopes, other.scopes)) {
+      next[other.id] = { key: "" };
+    }
+  }
+  commit(next);
+}
+
+/** Actions whose binding is not the default. */
+export function customizedShortcutIds(): ShortcutId[] {
+  return SHORTCUTS.filter((def) => !bindingsEqual(bindings[def.id], def.default)).map((def) => def.id);
+}
+
+export function normalizeShortcutKey(key: string): string {
+  return normalizeKey(key);
+}
+
 function normalizeKey(key: string): string {
-  return key.length === 1 ? key.toLowerCase() : key.toLowerCase();
+  if (key === " " || key === "Spacebar") return "space";
+  return key.toLowerCase();
 }
 
 function isMacPlatform() {
@@ -1133,12 +1743,68 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+/** Set on the synthetic keydown that an app-menu click sends. It matches only the action it names. */
+export const MENU_ACTION_FLAG = "z8lAction";
+
 export function eventMatchesShortcut(
   e: KeyboardEvent | { nativeEvent: KeyboardEvent },
   id: ShortcutId,
 ): boolean {
   const event = "nativeEvent" in e ? e.nativeEvent : e;
-  return eventMatchesBinding(event, bindings[id]);
+  const fromMenu = (event as unknown as Record<string, unknown>)[MENU_ACTION_FLAG];
+  if (fromMenu !== undefined) return fromMenu === id;
+  const binding = bindings[id];
+  // Context scoping: a single-letter chord never fires from inside a text field.
+  // Menus and Go to read their own letters (J, K, X) while a filter box has focus, so they are exempt.
+  const def = DEFINITIONS_BY_ID.get(id);
+  const ownsKeyboard = def?.scopes.every((scope) => scope === "menu" || scope === "go") ?? false;
+  if (!ownsKeyboard && !firesWhileTyping(binding) && isTypingTarget(event.target)) return false;
+  return eventMatchesBinding(event, binding);
+}
+
+const DEFINITIONS_BY_ID = new Map<ShortcutId, ShortcutDefinition>(SHORTCUTS.map((def) => [def.id, def]));
+
+const NAV_KEY_ACTIONS: [ShortcutId, string][] = [
+  ["menuNext", "ArrowDown"],
+  ["menuPrevious", "ArrowUp"],
+  ["menuFirst", "Home"],
+  ["menuLast", "End"],
+  ["menuLeft", "ArrowLeft"],
+  ["menuRight", "ArrowRight"],
+  ["menuConfirm", "Enter"],
+  ["menuClose", "Escape"],
+  ["menuToggle", " "],
+];
+const NAV_KEY_NAMES = new Set(NAV_KEY_ACTIONS.map(([, name]) => name));
+
+/**
+ * The key name a menu, picker, or dialog should act on: ArrowDown, ArrowUp, Home, End, ArrowLeft, ArrowRight,
+ * Enter, Escape, or " ". It follows the "Menus and dialogs" bindings, so a rebind changes what the list does.
+ * A physical key that was moved off an action returns "" so the old key goes quiet. Anything else is event.key.
+ */
+export function navKey(e: KeyboardEvent | { nativeEvent: KeyboardEvent }): string {
+  const event = "nativeEvent" in e ? e.nativeEvent : e;
+  for (const [id, name] of NAV_KEY_ACTIONS) {
+    if (eventMatchesShortcut(event, id)) return name;
+  }
+  const modified = event.metaKey || event.ctrlKey || event.altKey;
+  // Modified Enter and Escape belong to other actions (send, close composer). Leave them as typed.
+  if (NAV_KEY_NAMES.has(event.key) && !modified && !(event.shiftKey && event.key === "Enter")) return "";
+  return event.key;
+}
+
+/** True for any of the listed actions. */
+export function matchesAnyShortcut(e: KeyboardEvent | { nativeEvent: KeyboardEvent }, ...ids: ShortcutId[]): boolean {
+  return ids.some((id) => eventMatchesShortcut(e, id));
+}
+
+/** Run an action as if its key were pressed. The app menu uses this, so a menu click and the key do the same thing. */
+export function dispatchShortcutAction(id: ShortcutId) {
+  if (typeof document === "undefined") return;
+  const target = document.activeElement ?? document.body;
+  const event = new KeyboardEvent("keydown", { key: "Unidentified", bubbles: true, cancelable: true });
+  Object.defineProperty(event, MENU_ACTION_FLAG, { value: id });
+  target.dispatchEvent(event);
 }
 
 /** Previous Reply all chords were ⇧⌘R, then ⌥⇧⌘R. Both become A. A custom chord is kept. */
@@ -1171,6 +1837,8 @@ const KEY_LABELS: Record<string, string> = {
   tab: "⇥",
   space: "Space",
   f10: "F10",
+  home: "Home",
+  end: "End",
   ",": ",",
   "[": "[",
   "]": "]",

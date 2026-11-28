@@ -11,6 +11,7 @@ import {
   resolveGrokBotAuth,
   useIntegrations,
 } from "../integrations";
+import { eventMatchesShortcut } from "../shortcuts";
 import { actions } from "../store";
 import type { Conversation } from "../types";
 import { grokPreview, grokPreviewFocusKey, grokPreviewOpener, isUiPreviewEnv, type GrokPreviewMode } from "../uiPreview";
@@ -336,7 +337,7 @@ function GrokBotSendModal({
       markKey(key ?? null);
       return;
     }
-    if (event.key === "Enter" && event.metaKey) {
+    if (eventMatchesShortcut(event, "send")) {
       event.preventDefault();
       void send(prompt);
     }

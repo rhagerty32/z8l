@@ -1,9 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./keyRouter";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { boot } from "./store";
+import { startShortcutBridge } from "./shortcutBridge";
 import { preloadLazyViews } from "./components/lazyViews";
 import "./theme";
 import "./chrome";
@@ -14,6 +16,7 @@ import { initScrollFade } from "./scrollFade";
 initScrollFade();
 
 void boot();
+startShortcutBridge();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

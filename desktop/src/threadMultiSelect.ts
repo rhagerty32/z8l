@@ -107,19 +107,6 @@ export function nextFocusAfterRemoval(visibleIds: string[], removedIds: string[]
   return null;
 }
 
-export function shiftArrowDelta(event: {
-  key: string;
-  shiftKey: boolean;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  altKey: boolean;
-}): 1 | -1 | null {
-  if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return null;
-  if (event.key === "ArrowDown") return 1;
-  if (event.key === "ArrowUp") return -1;
-  return null;
-}
-
 export function listPaneHasFocus(): boolean {
   if (typeof document === "undefined") return false;
   const active = document.activeElement;

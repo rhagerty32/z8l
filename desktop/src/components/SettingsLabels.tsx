@@ -11,10 +11,9 @@ import { colorsEqual, GMAIL_LABEL_PALETTE } from "../labelStorage";
 import { stepPersonItem } from "../personPopoverNav";
 import {
   bindingFromEvent,
-  bindingsEqual,
-  getBinding,
+  findBindingConflict,
+  LABEL_HOTKEY_SCOPES,
   setLabelHotkeyRecording,
-  SHORTCUTS,
   type ShortcutBinding,
 } from "../shortcuts";
 import { actions, type AppState } from "../store";
@@ -59,10 +58,7 @@ type LabelControl = "color" | "shortcut" | "clear" | "rename" | "delete";
 
 function findAnyShortcutConflict(binding: ShortcutBinding): string | null {
   if (!binding.key) return null;
-  for (const def of SHORTCUTS) {
-    if (bindingsEqual(getBinding(def.id), binding)) return def.label;
-  }
-  return null;
+  return findBindingConflict(binding, LABEL_HOTKEY_SCOPES)?.label ?? null;
 }
 
 function stepColorIndex(length: number, current: number, key: string, cols: number): number {

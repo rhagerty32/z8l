@@ -1,0 +1,99 @@
+import { desktopAPI } from "./desktopApi";
+import {
+  SHORTCUTS,
+  connectShortcutPrefs,
+  dispatchShortcutAction,
+  getBinding,
+  onShortcutsChanged,
+  type ShortcutId,
+} from "./shortcuts";
+import { installKeyRouter } from "./keyRouter";
+import { actions, getState } from "./store";
+
+/** Which actions the app menu lists, grouped. Labels come from the keymap, so they never drift. */
+export const MENU_LAYOUT: { group: string; ids: ShortcutId[] }[] = [
+  {
+    group: "Mail",
+    ids: [
+      "newMessage",
+      "focusReply",
+      "replyAll",
+      "forwardMessage",
+      "archive",
+      "trash",
+      "spam",
+      "markRead",
+      "markUnread",
+      "togglePin",
+      "toggleMute",
+      "openLabel",
+      "moveToFolder",
+      "remindLater",
+      "refresh",
+    ],
+  },
+  {
+    group: "Go",
+    ids: [
+      "openGo",
+      "navUnread",
+      "navWaiting",
+      "navPrimary",
+      "navSocial",
+      "navUpdates",
+      "navDrafts",
+      "navArchive",
+      "navSpam",
+      "navTrash",
+      "goSnoozed",
+      "goScheduled",
+    ],
+  },
+  {
+    group: "View",
+    ids: [
+      "focusSearch",
+      "searchMail",
+      "findInThread",
+      "toggleSidebar",
+      "toggleConversationList",
+      "toggleInspector",
+      "focusSidebar",
+      "focusInspector",
+      "openSettings",
+      "keyboardHelp",
+    ],
+  },
+];
+
+export function menuItems() {
+  return MENU_LAYOUT.flatMap(({ group, ids }) =>
+    ids.map((id) => {
+      const def = SHORTCUTS.find((item) => item.id === id);
+      const binding = getBinding(id);
+      return { group, id, label: def?.label ?? id, binding: binding.key ? { ...binding } : null };
+    }),
+  );
+}
+
+/** Connect the keymap to prefs.json and to the Electron app menu. Safe to call without Electron. */
+export function startShortcutBridge() {
+  installKeyRouter();
+  const api = desktopAPI();
+  if (!api) return;
+  const { shortcutPrefs, setShortcutPrefs, setMenuShortcuts, onMenuAction } = api;
+  if (shortcutPrefs && setShortcutPrefs) {
+    void connectShortcutPrefs(
+      { load: () => shortcutPrefs(), save: (shortcuts) => setShortcutPrefs(shortcuts) },
+      { get: () => getState().labelHotkeys, apply: (labels) => actions().replaceLabelHotkeys(labels) },
+    );
+  }
+  if (setMenuShortcuts) {
+    const push = () => setMenuShortcuts(menuItems());
+    push();
+    onShortcutsChanged(push);
+  }
+  onMenuAction?.((id) => {
+    if (SHORTCUTS.some((item) => item.id === id)) dispatchShortcutAction(id as ShortcutId);
+  });
+}

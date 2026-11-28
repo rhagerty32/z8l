@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, getBinding, migratedReplyAll, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
+const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, scopesOverlap, getBinding, migratedReplyAll, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
   await import("./shortcuts.ts");
 
 test("send is ⌘↵ by default; Enter is not send", () => {
@@ -66,7 +66,7 @@ test("mute and unmute is bare M and does not collide with other defaults", () =>
   assert.deepEqual(shortcutKeyParts(mute.default), ["M"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(mute.default) + mute.label + mute.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "toggleMute" || !item.default.key) return false;
+    if (item.id === "toggleMute" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "toggleMute")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === mute.default.key &&
@@ -103,7 +103,7 @@ test("mark as unread is bare U like Gmail and does not collide with other defaul
   assert.equal(nextMessage?.default.key, "n");
   assert.equal(previousMessage?.default.key, "p");
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "markUnread" || !item.default.key) return false;
+    if (item.id === "markUnread" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "markUnread")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === unread.default.key &&
@@ -136,7 +136,7 @@ test("mark as read is ⇧I like Gmail and does not collide with other defaults",
   assert.equal(inspector.default.key, "i");
   assert.equal(Boolean(inspector.default.meta), true);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "markRead" || !item.default.key) return false;
+    if (item.id === "markRead" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "markRead")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === read.default.key &&
@@ -166,7 +166,7 @@ test("delete is ⇧# like Gmail and does not collide with other defaults", () =>
   assert.deepEqual(shortcutKeyParts(trash.default), ["⇧", "#"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(trash.default) + trash.label + trash.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "trash" || !item.default.key) return false;
+    if (item.id === "trash" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "trash")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === trash.default.key &&
@@ -195,7 +195,7 @@ test("archive and restore is bare E and reaches the focused row or selected thre
   assert.deepEqual(shortcutKeyParts(archive.default), ["E"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(archive.default) + archive.label + archive.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "archive" || !item.default.key) return false;
+    if (item.id === "archive" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "archive")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === archive.default.key &&
@@ -224,7 +224,7 @@ test("spam is ⇧! and reaches the focused row or selected thread", () => {
   assert.deepEqual(shortcutKeyParts(spam.default), ["⇧", "!"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(spam.default) + spam.label + spam.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "spam" || !item.default.key) return false;
+    if (item.id === "spam" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "spam")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === spam.default.key &&
@@ -252,7 +252,7 @@ test("pin and unpin is bare S and does not collide with other defaults", () => {
   assert.deepEqual(shortcutKeyParts(pin.default), ["S"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(pin.default) + pin.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "togglePin" || !item.default.key) return false;
+    if (item.id === "togglePin" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "togglePin")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === pin.default.key &&
@@ -280,7 +280,7 @@ test("label is bare L and does not collide with other defaults", () => {
   assert.deepEqual(shortcutKeyParts(label.default), ["L"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(label.default) + label.label + label.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "openLabel" || !item.default.key) return false;
+    if (item.id === "openLabel" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "openLabel")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === label.default.key &&
@@ -308,7 +308,7 @@ test("move is bare V and does not collide with other defaults", () => {
   assert.deepEqual(shortcutKeyParts(move.default), ["V"]);
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(move.default) + move.label + move.description), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "moveToFolder" || !item.default.key) return false;
+    if (item.id === "moveToFolder" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "moveToFolder")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === move.default.key &&
@@ -335,7 +335,7 @@ test("remind me later is bare H and does not collide with other defaults", () =>
   assert.equal(formatShortcut(remind.default), "H");
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(remind.default)), false);
   const collisions = SHORTCUTS.filter((item) => {
-    if (item.id === "remindLater" || !item.default.key) return false;
+    if (item.id === "remindLater" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "remindLater")!.scopes)) return false;
     const other = item.default;
     return (
       other.key === remind.default.key &&
@@ -380,35 +380,10 @@ test("surface focus is bare [ and ] and does not collide", () => {
   assert.equal(formatShortcut(next.default), "]");
   assert.deepEqual(shortcutKeyParts(prev.default), ["["]);
   assert.deepEqual(shortcutKeyParts(next.default), ["]"]);
-  const contextualPeer: Record<string, string[]> = {
-    copyThreadLink: ["revealCc"],
-    revealCc: ["copyThreadLink"],
-    selectThread: ["selectAllVisible"],
-    selectAllVisible: ["selectThread"],
-    cancel: ["clearRowSelection", "backToThreadList"],
-    clearRowSelection: ["cancel", "backToThreadList"],
-    backToThreadList: ["cancel", "clearRowSelection"],
-    openConversationMenu: ["openSidebarMenu"],
-    openSidebarMenu: ["openConversationMenu"],
-    openMessageMenu: ["sidebarOpen", "inspectorOpen", "openThread"],
-    sidebarOpen: ["openMessageMenu", "inspectorOpen", "openThread"],
-    inspectorOpen: ["openMessageMenu", "sidebarOpen", "openThread"],
-    openThread: ["openMessageMenu", "sidebarOpen", "inspectorOpen"],
-    settingsNextSection: ["sidebarNext", "inspectorNext"],
-    sidebarNext: ["settingsNextSection", "inspectorNext"],
-    inspectorNext: ["sidebarNext", "settingsNextSection"],
-    settingsPreviousSection: ["sidebarPrevious", "inspectorPrevious"],
-    sidebarPrevious: ["settingsPreviousSection", "inspectorPrevious"],
-    inspectorPrevious: ["sidebarPrevious", "settingsPreviousSection"],
-    settingsOpenSection: ["sidebarExpand"],
-    sidebarExpand: ["settingsOpenSection"],
-    settingsBackToSections: ["sidebarCollapse"],
-    sidebarCollapse: ["settingsBackToSections"],
-  };
   const collisions = SHORTCUTS.filter((item) => {
     if (!item.default.key) return false;
     return SHORTCUTS.some((other) => {
-      if (other.id === item.id || !other.default.key || contextualPeer[item.id]?.includes(other.id)) return false;
+      if (other.id === item.id || !other.default.key || !scopesOverlap(item.scopes, other.scopes)) return false;
       return (
         other.default.key === item.default.key &&
         Boolean(other.default.meta) === Boolean(item.default.meta) &&
@@ -495,7 +470,7 @@ function press(partial: Partial<KeyboardEvent>): KeyboardEvent {
 test("shortcut reference lists the live mailbox chords in Navigation, Thread actions, and Go to", () => {
   assert.deepEqual(
     SHORTCUT_SECTIONS.map((section) => section.title),
-    ["Navigation", "Sidebar", "Inspector", "Thread actions", "Go to", "Message", "Composer", "View", "Settings"],
+    ["Navigation", "Sidebar", "Inspector", "Thread actions", "Go to", "Message", "Composer", "View", "Settings", "Menus and dialogs"],
   );
 
   const expectKey = (id: string, section: string, binding: { key: string; shift?: boolean; meta?: boolean }) => {

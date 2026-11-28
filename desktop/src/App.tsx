@@ -39,7 +39,7 @@ import {
   selectAllVisibleRows,
   toggleFocusedRow,
 } from "./threadBulk";
-import { getThreadMultiSelect, listPaneHasFocus, shiftArrowDelta } from "./threadMultiSelect";
+import { getThreadMultiSelect, listPaneHasFocus } from "./threadMultiSelect";
 import {
   focusLatestMessage,
   focusMessageByDelta,
@@ -64,7 +64,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
+import { eventMatchesBinding, eventMatchesShortcut, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyThreadLink } from "./copyLinks";
@@ -269,7 +269,7 @@ export function App() {
       }
 
       if (keysOpen) {
-        if (e.key === "Escape" || eventMatchesShortcut(e, "cancel")) {
+        if (matchesAnyShortcut(e, "cancel", "menuClose")) {
           e.preventDefault();
           setKeysOpen(false);
         }
@@ -599,12 +599,12 @@ export function App() {
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         e.preventDefault();
         toggleFocusedRow(state.selectedID);
-      } else if (eventMatchesShortcut(e, "extendSelectionDown") || shiftArrowDelta(e) === 1) {
+      } else if (matchesAnyShortcut(e, "extendSelectionDown", "extendSelectionDownAlt")) {
         if (!listPaneHasFocus()) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         e.preventDefault();
         extendFocusedSelection(1, state.selectedID);
-      } else if (eventMatchesShortcut(e, "extendSelectionUp") || shiftArrowDelta(e) === -1) {
+      } else if (matchesAnyShortcut(e, "extendSelectionUp", "extendSelectionUpAlt")) {
         if (!listPaneHasFocus()) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
         e.preventDefault();

@@ -64,6 +64,7 @@ import {
   remapStoredConversationLabels,
   saveConversationLabels,
   saveGmailLabels,
+  cacheLabelHotkeys,
   saveLabelHotkeys,
   sortLabels,
 } from "./labelStorage";
@@ -2789,6 +2790,12 @@ export function actions() {
       saveLabelHotkeys(next);
       set({ labelHotkeys: next });
       return displaced;
+    },
+
+    /** Replace every label hotkey at once, when prefs.json hands over its copy. */
+    replaceLabelHotkeys(labelHotkeys: Record<string, ShortcutBinding>) {
+      cacheLabelHotkeys(labelHotkeys);
+      set({ labelHotkeys });
     },
 
     clearLabelHotkey(labelID: string) {

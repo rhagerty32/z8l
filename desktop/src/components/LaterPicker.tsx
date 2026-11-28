@@ -250,8 +250,8 @@ export const LaterPicker = forwardRef<
   };
 
   const onPickerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const down = event.key === "ArrowDown" || event.key === "j" || event.key === "J";
-    const up = event.key === "ArrowUp" || event.key === "k" || event.key === "K";
+    const down = event.key === "ArrowDown";
+    const up = event.key === "ArrowUp";
     if (!down && !up) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (isAddFormField(event.target)) return;

@@ -4506,6 +4506,101 @@ button.theme-color-swatch:focus-visible {
   pointer-events: auto;
 }
 
+.shortcut-row-tools {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 64px;
+  z-index: 1;
+}
+
+.shortcut-row-tools .shortcut-reset,
+.shortcut-row-tools .shortcut-unbind {
+  grid-column: auto;
+  grid-row: auto;
+  margin: 0;
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.shortcut-row-wrap:hover .shortcut-unbind,
+.shortcut-row-wrap:focus-within .shortcut-unbind,
+.shortcut-unbind:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.settings-shortcuts .shortcut-unbind:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.shortcut-scope {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 78%, transparent);
+}
+
+.shortcut-conflict {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 10px 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: color-mix(in srgb, #d57878 14%, var(--bg-elev));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #d57878 34%, transparent);
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+
+.shortcut-conflict p {
+  margin: 0;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.shortcut-conflict strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.shortcut-conflict-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+.shortcut-conflict-actions .text-btn {
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  font-size: 11px;
+  font-weight: 560;
+}
+
+.shortcut-conflict-actions .text-btn.is-primary {
+  background: #d57878;
+  color: #111;
+}
+
+.shortcut-conflict-actions .text-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .shortcut-info {
   min-width: 0;
 }

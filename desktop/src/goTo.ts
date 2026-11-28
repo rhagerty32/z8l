@@ -1,4 +1,4 @@
-import { shortcutKeyParts, type ShortcutBinding, type ShortcutId } from "./shortcuts.ts";
+import { getBinding, normalizeShortcutKey, shortcutKeyParts, type ShortcutBinding, type ShortcutId } from "./shortcuts.ts";
 import type { InboxSortMode, Nav } from "./types.ts";
 
 export type GoTargetId =
@@ -18,27 +18,29 @@ export type GoTargetId =
 
 export type GoTarget = {
   id: GoTargetId;
-  /** Second key, already normalized. */
-  key: string;
+  /** Second key, already normalized. Read from the keymap, so a rebind shows up here. Empty when unbound. */
+  readonly key: string;
+  /** The keymap action that holds the second key. */
+  keyAction: ShortcutId;
   shortcut: ShortcutId | null;
   requires?: "waiting" | "sent";
 };
 
 /** Second keys for G, then a key. Sent is listed only while that mailbox is on. */
 export const GO_TARGETS: GoTarget[] = [
-  { id: "inbox", key: "i", shortcut: "navPrimary" },
-  { id: "unread", key: "u", shortcut: "navUnread" },
-  { id: "waiting", key: "w", shortcut: "navWaiting", requires: "waiting" },
-  { id: "feed", key: "f", shortcut: "navSocial" },
-  { id: "paper", key: "p", shortcut: "navUpdates" },
-  { id: "sent", key: "s", shortcut: "goSent", requires: "sent" },
-  { id: "drafts", key: "d", shortcut: "navDrafts" },
-  { id: "archive", key: "a", shortcut: "navArchive" },
-  { id: "spam", key: "j", shortcut: "navSpam" },
-  { id: "trash", key: "t", shortcut: "navTrash" },
-  { id: "snoozed", key: "z", shortcut: "goSnoozed" },
-  { id: "scheduled", key: "c", shortcut: "goScheduled" },
-  { id: "settings", key: ",", shortcut: "openSettings" },
+  { id: "inbox", get key() { return getBinding("goKeyInbox").key; }, keyAction: "goKeyInbox", shortcut: "navPrimary" },
+  { id: "unread", get key() { return getBinding("goKeyUnread").key; }, keyAction: "goKeyUnread", shortcut: "navUnread" },
+  { id: "waiting", get key() { return getBinding("goKeyWaiting").key; }, keyAction: "goKeyWaiting", shortcut: "navWaiting", requires: "waiting" },
+  { id: "feed", get key() { return getBinding("goKeyFeed").key; }, keyAction: "goKeyFeed", shortcut: "navSocial" },
+  { id: "paper", get key() { return getBinding("goKeyPaper").key; }, keyAction: "goKeyPaper", shortcut: "navUpdates" },
+  { id: "sent", get key() { return getBinding("goKeySent").key; }, keyAction: "goKeySent", shortcut: "goSent", requires: "sent" },
+  { id: "drafts", get key() { return getBinding("goKeyDrafts").key; }, keyAction: "goKeyDrafts", shortcut: "navDrafts" },
+  { id: "archive", get key() { return getBinding("goKeyArchive").key; }, keyAction: "goKeyArchive", shortcut: "navArchive" },
+  { id: "spam", get key() { return getBinding("goKeySpam").key; }, keyAction: "goKeySpam", shortcut: "navSpam" },
+  { id: "trash", get key() { return getBinding("goKeyTrash").key; }, keyAction: "goKeyTrash", shortcut: "navTrash" },
+  { id: "snoozed", get key() { return getBinding("goKeySnoozed").key; }, keyAction: "goKeySnoozed", shortcut: "goSnoozed" },
+  { id: "scheduled", get key() { return getBinding("goKeyScheduled").key; }, keyAction: "goKeyScheduled", shortcut: "goScheduled" },
+  { id: "settings", get key() { return getBinding("goKeySettings").key; }, keyAction: "goKeySettings", shortcut: "openSettings" },
 ];
 
 const FALLBACK_LABEL: Record<GoTargetId, string> = {
@@ -90,7 +92,8 @@ export function goTargetForShortcut(id: ShortcutId, ctx: GoContext): GoTarget | 
 }
 
 export function matchGoTarget(key: string, ctx: GoContext): GoTarget | null {
-  const normalized = key.toLowerCase();
+  const normalized = normalizeShortcutKey(key);
+  if (!normalized) return null;
   return visibleGoTargets(ctx).find((target) => target.key === normalized) ?? null;
 }
 

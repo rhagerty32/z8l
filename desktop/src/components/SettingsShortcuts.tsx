@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { Search } from "lucide-react";
 import {
   COMPOSER_SHORTCUT_NOTE,
+  SHORTCUT_SCOPE_LABELS,
   SHORTCUT_SECTIONS,
   SHORTCUTS,
   assignBinding,
   bindingFromEvent,
   bindingsEqual,
+  checkBinding,
   clearShortcutSettingsFocus,
   findShortcutConflict,
   formatShortcutLabel,
@@ -16,7 +18,11 @@ import {
   resetBindings,
   setShortcutRecording,
   subscribeShortcutFocus,
+  swapBindings,
+  unbindShortcut,
   useShortcutBindings,
+  type ShortcutBinding,
+  type ShortcutDefinition,
   type ShortcutId,
 } from "../shortcuts";
 import { useAppPrefs } from "../appPrefs";
@@ -33,12 +39,15 @@ export function SettingsShortcuts() {
   const [note, setNote] = useState("");
   const [query, setQuery] = useState("");
   const [focusedId, setFocusedId] = useState<ShortcutId | null>(null);
+  /** A chord that another action already has, waiting on Swap, Replace, or Cancel. */
+  const [pending, setPending] = useState<{ id: ShortcutId; binding: ShortcutBinding; with: ShortcutDefinition } | null>(null);
   const armedAt = useRef(0);
   const rowRefs = useRef(new Map<ShortcutId, HTMLButtonElement>());
   const focusRequest = useSyncExternalStore(subscribeShortcutFocus, getShortcutFocusRequest, getShortcutFocusRequest);
   const seenFocus = useRef(0);
 
   const startRecording = (id: ShortcutId) => {
+    setPending(null);
     setNote(`Type a shortcut for ${SHORTCUTS.find((item) => item.id === id)?.label ?? "this action"}.`);
     setShortcutRecording(id);
     armedAt.current = Date.now();
@@ -81,8 +90,8 @@ export function SettingsShortcuts() {
 
       if ((e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         const def = SHORTCUTS.find((item) => item.id === recording);
-        resetBinding(recording);
-        setNote(def ? `Restored the default for ${def.label}.` : "");
+        unbindShortcut(recording);
+        setNote(def ? `Unbound ${def.label}.` : "");
         setRecording(null);
         return;
       }
@@ -90,10 +99,20 @@ export function SettingsShortcuts() {
       const binding = bindingFromEvent(e);
       if (!binding) return;
 
-      const displaced = assignBinding(recording, binding);
-      setNote(
-        displaced ? `${displaced.label} was cleared because it used ${formatShortcutLabel(binding)}.` : "",
-      );
+      const check = checkBinding(recording, binding);
+      if (check.status === "invalid") {
+        setNote(check.reason);
+        return;
+      }
+      if (check.status === "conflict") {
+        setPending({ id: recording, binding, with: check.with });
+        setNote("");
+        setRecording(null);
+        return;
+      }
+
+      assignBinding(recording, binding);
+      setNote("");
       setRecording(null);
     };
 
@@ -131,6 +150,34 @@ export function SettingsShortcuts() {
     return () => window.cancelAnimationFrame(frame);
   }, [focusRequest, query]);
 
+  const finishPending = (message: string, id: ShortcutId) => {
+    setPending(null);
+    setNote(message);
+    setFocusedId(id);
+    queueMicrotask(() => rowRefs.current.get(id)?.focus({ preventScroll: true }));
+  };
+
+  const resolvePending = (choice: "swap" | "replace" | "cancel") => {
+    if (!pending) return;
+    const { id, binding, with: other } = pending;
+    const label = SHORTCUTS.find((item) => item.id === id)?.label ?? "this action";
+    if (choice === "cancel") {
+      finishPending("", id);
+    } else if (choice === "swap") {
+      swapBindings(id, binding);
+      const mine = getBinding(other.id);
+      finishPending(
+        mine.key
+          ? `${label} is now ${formatShortcutLabel(binding)}. ${other.label} took ${formatShortcutLabel(mine)}.`
+          : `${label} is now ${formatShortcutLabel(binding)}. ${other.label} is unbound.`,
+        id,
+      );
+    } else {
+      assignBinding(id, binding);
+      finishPending(`${label} is now ${formatShortcutLabel(binding)}. ${other.label} is unbound.`, id);
+    }
+  };
+
   const goCtx: GoContext = {
     inboxSortMode: prefs.inboxSortMode,
     waitingEnabled: prefs.waitingEnabled,
@@ -146,12 +193,16 @@ export function SettingsShortcuts() {
   const matchesQuery = (id: ShortcutId, label: string, description: string) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
+    const scopeText = (SHORTCUTS.find((item) => item.id === id)?.scopes ?? [])
+      .map((scope) => SHORTCUT_SCOPE_LABELS[scope].toLowerCase())
+      .join(" ");
     const bindingLabel = formatShortcutLabel(getBinding(id)).toLowerCase();
     const sequence = sequenceFor(id).join(" ").toLowerCase();
     const sequenceTight = sequenceFor(id).join("").toLowerCase();
     return (
       label.toLowerCase().includes(q) ||
       description.toLowerCase().includes(q) ||
+      scopeText.includes(q) ||
       bindingLabel.includes(q) ||
       sequence.includes(q) ||
       sequenceTight.includes(q)
@@ -160,7 +211,10 @@ export function SettingsShortcuts() {
 
   const sections = SHORTCUT_SECTIONS.map((section) => {
     const actions = SHORTCUTS.filter((shortcut) => {
-      if (!prefs.waitingEnabled && (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting")) {
+      if (
+        !prefs.waitingEnabled &&
+        (shortcut.id === "navWaiting" || shortcut.id === "dismissWaiting" || shortcut.id === "goKeyWaiting")
+      ) {
         return false;
       }
       const label = shortcutNavLabel(shortcut.id, prefs.inboxSortMode) ?? shortcut.label;
@@ -231,7 +285,7 @@ export function SettingsShortcuts() {
       <header className="settings-header">
         <div>
           <h2>Keyboard shortcuts</h2>
-          <p>Click or ↵ a row to rebind. ⎋ cancels. ⌫ restores the default.</p>
+          <p>Click or ↵ a row, then press the new keys. ⎋ cancels. ⌫ unbinds.</p>
         </div>
         <div className="settings-header-actions">
           <button
@@ -240,12 +294,13 @@ export function SettingsShortcuts() {
             data-shortcut-restore=""
             onClick={() => {
               resetBindings();
-              setNote("Restored the default email shortcuts.");
+              setNote("Restored the default shortcuts.");
+              setPending(null);
               setRecording(null);
             }}
             onFocus={() => setFocusedId(null)}
           >
-            Restore defaults
+            Reset all
           </button>
           <label className="settings-search">
             <Search size={14} strokeWidth={1.75} aria-hidden />
@@ -330,6 +385,9 @@ export function SettingsShortcuts() {
                               ) : null}
                             </div>
                             <span className="shortcut-desc">{shortcut.description}</span>
+                            <span className="shortcut-scope">
+                              {shortcut.scopes.map((scope) => SHORTCUT_SCOPE_LABELS[scope]).join(" · ")}
+                            </span>
                           </div>
                           <div className={sequence.length ? "shortcut-actions has-sequence" : "shortcut-actions"}>
                             {isListening ? (
@@ -347,20 +405,78 @@ export function SettingsShortcuts() {
                             )}
                           </div>
                         </button>
-                        {!isDefault ? (
-                          <button
-                            className="text-btn shortcut-reset"
-                            type="button"
-                            onClick={() => {
-                              resetBinding(shortcut.id);
-                              setNote(`Restored the default for ${shortcut.label}.`);
-                              setFocusedId(shortcut.id);
-                              queueMicrotask(() => rowRefs.current.get(shortcut.id)?.focus({ preventScroll: true }));
+                        {!isListening && (!isDefault || binding.key) ? (
+                          <div className="shortcut-row-tools">
+                            {binding.key ? (
+                              <button
+                                className="text-btn shortcut-unbind"
+                                type="button"
+                                onClick={() => {
+                                  unbindShortcut(shortcut.id);
+                                  setPending(null);
+                                  setNote(`Unbound ${shortcut.label}.`);
+                                  setFocusedId(shortcut.id);
+                                  queueMicrotask(() => rowRefs.current.get(shortcut.id)?.focus({ preventScroll: true }));
+                                }}
+                                title="Remove this shortcut"
+                              >
+                                Unbind
+                              </button>
+                            ) : null}
+                            {!isDefault ? (
+                              <button
+                                className="text-btn shortcut-reset"
+                                type="button"
+                                onClick={() => {
+                                  resetBinding(shortcut.id);
+                                  setPending(null);
+                                  setNote(`Restored the default for ${shortcut.label}.`);
+                                  setFocusedId(shortcut.id);
+                                  queueMicrotask(() => rowRefs.current.get(shortcut.id)?.focus({ preventScroll: true }));
+                                }}
+                                title="Restore default"
+                              >
+                                Reset
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {pending?.id === shortcut.id ? (
+                          <div
+                            className="shortcut-conflict"
+                            role="alertdialog"
+                            aria-label="Shortcut conflict"
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                resolvePending("cancel");
+                              }
                             }}
-                            title="Restore default"
                           >
-                            Reset
-                          </button>
+                            <p>
+                              <strong>{formatShortcutLabel(pending.binding)}</strong> already runs{" "}
+                              <strong>{pending.with.label}</strong>
+                              {pending.with.scopes.length ? ` (${pending.with.scopes.map((scope) => SHORTCUT_SCOPE_LABELS[scope]).join(", ")})` : ""}.
+                            </p>
+                            <div className="shortcut-conflict-actions">
+                              <button
+                                className="text-btn is-primary"
+                                type="button"
+                                autoFocus
+                                onClick={() => resolvePending("swap")}
+                                title={`Give ${pending.with.label} the keys ${shortcut.label} had`}
+                              >
+                                Swap
+                              </button>
+                              <button className="text-btn" type="button" onClick={() => resolvePending("replace")}>
+                                Replace
+                              </button>
+                              <button className="text-btn" type="button" onClick={() => resolvePending("cancel")}>
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
                         ) : null}
                       </li>
                     );

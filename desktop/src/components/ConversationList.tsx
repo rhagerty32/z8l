@@ -11,8 +11,7 @@ import {
   snippet,
 } from "../format";
 import { Icon, SplitSlotIcon } from "../icons";
-import { eventMatchesShortcut, formatShortcutLabel, getBinding, useShortcutBindings } from "../shortcuts";
-import { goSequenceParts } from "../goTo";
+import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { actions, listedConversations, userLabelsOn, type AppState } from "../store";
 import { labelSwatch } from "../labelStorage";
@@ -31,7 +30,6 @@ import {
 import { pruneToVisible, useThreadMultiSelect } from "../threadMultiSelect";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutHint, ShortcutKeys } from "./ShortcutHint";
 import { ConversationLabelMarks } from "./LabelTag";
 import { openThreadPicker, type ThreadPickerKind } from "../threadPicker";
 import { PanelResizeHandle } from "./PanelResizeHandle";
@@ -166,8 +164,6 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
   const renameSeed = useRef(renamePreview()).current;
   const [renamingID, setRenamingID] = useState<string | null>(null);
-  const searchShortcut = formatShortcutLabel(getBinding("focusSearch"));
-  const composeShortcut = formatShortcutLabel(getBinding("newMessage"));
   const listRef = useRef<HTMLElement>(null);
   const rowFocusId = useRef<string | null>(null);
   const rowFocusEl = useRef<HTMLElement | null>(null);
@@ -362,7 +358,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
               type="button"
               aria-label="Clear search"
               data-clear-search=""
-              title="Clear search (⎋)"
+              title="Clear search"
               onClick={() => actions().setSearch("")}
             >
               <Icon name="close" />
@@ -371,7 +367,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           <button
             className="icon-btn list-header-btn"
             type="button"
-            title={searchShortcut ? `Search (${searchShortcut})` : "Search"}
+            title="Search"
             aria-label="Search"
             onClick={onSearch}
           >
@@ -380,7 +376,7 @@ export function ConversationList({ state, onSearch }: { state: AppState; onSearc
           <button
             className="icon-btn list-header-btn"
             type="button"
-            title={composeShortcut ? `New message (${composeShortcut})` : "New message"}
+            title="New message"
             aria-label="New message"
             onClick={() => actions().beginCompose()}
           >
@@ -539,7 +535,6 @@ function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
         aria-label="Clear selection"
         onClick={() => clearRowSelection(state.selectedID)}
       >
-        <ShortcutKeys binding={getBinding("clearRowSelection")} />
       </button>
     </div>,
     document.body,
@@ -548,7 +543,6 @@ function SelectionBar({ state, ids }: { state: AppState; ids: string[] }) {
 
 function SelectAction({
   label,
-  binding,
   onClick,
 }: {
   label: string;
@@ -557,7 +551,6 @@ function SelectAction({
 }) {
   return (
     <button className="list-select-action" type="button" aria-label={label} onClick={onClick}>
-      <ShortcutKeys binding={getBinding(binding)} />
       <span className="list-select-name">{label}</span>
     </button>
   );
@@ -654,33 +647,28 @@ function OverflowMoreButton({
   className: string;
   onOpenMenu: (x: number, y: number, returnTo: HTMLElement) => void;
 }) {
-  useShortcutBindings();
-  const menuBinding = getBinding("openConversationMenu");
-  const menuHint = formatShortcutLabel(menuBinding);
   return (
-    <ShortcutHint label="Conversation actions" binding={menuBinding} placement="bottom">
-      <button
-        className={menuOpen ? `${className} is-on` : className}
-        type="button"
-        data-row-action="more"
-        title={menuHint ? `Conversation actions (${menuHint})` : "Conversation actions"}
-        aria-label="Conversation actions"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onPointerDown={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.stopPropagation();
-          const button = event.currentTarget;
-          const row = button.closest<HTMLElement>(".conv-row, .pin-cell");
-          if (!row) return;
-          const point = rowMenuPoint(row);
-          onOpenMenu(point.x, point.y, button);
-        }}
-      >
-        <Icon name="more" size={14} />
-      </button>
-    </ShortcutHint>
+    <button
+      className={menuOpen ? `${className} is-on` : className}
+      type="button"
+      data-row-action="more"
+      title="Conversation actions"
+      aria-label="Conversation actions"
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        const button = event.currentTarget;
+        const row = button.closest<HTMLElement>(".conv-row, .pin-cell");
+        if (!row) return;
+        const point = rowMenuPoint(row);
+        onOpenMenu(point.x, point.y, button);
+      }}
+    >
+      <Icon name="more" size={14} />
+    </button>
   );
 }
 
@@ -983,26 +971,24 @@ function emptyHint(kind?: EmptyActionKind) {
     return (
       <SurfaceHint
         label="Accounts"
-        binding={getBinding("openSettings")}
         onClick={() => actions().openSettings("accounts")}
       />
     );
   }
   if (kind === "retry") {
     return (
-      <SurfaceHint label="Retry" binding={getBinding("refresh")} onClick={() => void actions().resync()} />
+      <SurfaceHint label="Retry" onClick={() => void actions().resync()} />
     );
   }
   if (kind === "compose") {
     return (
-      <SurfaceHint label="Compose" binding={getBinding("newMessage")} onClick={() => actions().beginCompose()} />
+      <SurfaceHint label="Compose" onClick={() => actions().beginCompose()} />
     );
   }
   if (kind === "clearSearch") {
     return (
       <SurfaceHint
         label="Clear"
-        binding={{ key: "escape" }}
         buttonProps={{ "data-clear-search": "" }}
         onClick={() => actions().setSearch("")}
       />
@@ -1012,7 +998,6 @@ function emptyHint(kind?: EmptyActionKind) {
     return (
       <SurfaceHint
         label="Inbox"
-        parts={goSequenceParts(getBinding("openGo"), "i")}
         onClick={() => actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode))}
       />
     );

@@ -7,9 +7,8 @@ import {
   pauseActionToasts,
   resumeActionToasts,
 } from "../actionToast";
-import { getBinding, useShortcutBindings } from "../shortcuts";
+import { useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
-import { ShortcutKeys } from "./ShortcutHint";
 
 let returnTo: HTMLElement | null = null;
 
@@ -40,7 +39,6 @@ export function ActionToasts() {
   const toasts = useActionToasts();
   const announcement = useToastAnnouncement();
   useShortcutBindings();
-  const undoBinding = getBinding("undo");
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
 
@@ -120,7 +118,6 @@ export function ActionToasts() {
                   }}
                 >
                   Undo
-                  <ShortcutKeys binding={undoBinding} />
                 </button>
               ) : null}
             </div>

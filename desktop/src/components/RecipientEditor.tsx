@@ -4,18 +4,11 @@ import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "
 import { focusComposerField } from "../composerFields";
 import { givenNameFrom, initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
-import { formatShortcutLabel, useShortcutBindings, type ShortcutBinding } from "../shortcuts";
 import type { Person } from "../types";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutKeys } from "./ShortcutHint";
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 export type RecipientLane = "to" | "cc" | "bcc";
 
@@ -215,7 +208,6 @@ export function RecipientHeader({
   const previewApplied = useRef(false);
   const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
   const bookRef = useRef(book);
-  const bindings = useShortcutBindings();
   const seedLane =
     previewSeed.mode === "focus" || previewSeed.mode === "typeahead" ? previewSeed.lane : null;
   const [ccOpen, setCcOpen] = useState(book.cc.length > 0 || seedLane === "cc");
@@ -451,13 +443,10 @@ export function RecipientHeader({
                 type="button"
                 className="recipient-reveal"
                 tabIndex={-1}
-                title={`Cc (${formatShortcutLabel(bindings.revealCc)})`}
+                title="Cc"
                 onClick={() => revealLane("cc")}
               >
                 Cc
-                <span className="recipient-reveal-hint">
-                  <ShortcutKeys binding={bindings.revealCc} />
-                </span>
               </button>
             ) : null}
             {!bccOpen ? (
@@ -465,13 +454,10 @@ export function RecipientHeader({
                 type="button"
                 className="recipient-reveal"
                 tabIndex={-1}
-                title={`Bcc (${formatShortcutLabel(bindings.revealBcc)})`}
+                title="Bcc"
                 onClick={() => revealLane("bcc")}
               >
                 Bcc
-                <span className="recipient-reveal-hint">
-                  <ShortcutKeys binding={bindings.revealBcc} />
-                </span>
               </button>
             ) : null}
           </div>
@@ -889,22 +875,6 @@ export function RecipientEditor({
               </div>
             </div>
             <footer className="recipient-typeahead-footer">
-              <p className="recipient-typeahead-hints">
-                <span>
-                  <ShortcutKeys binding={UP_BINDING} />
-                  <ShortcutKeys binding={DOWN_BINDING} />
-                  move
-                </span>
-                <span>
-                  <ShortcutKeys binding={ENTER_BINDING} />
-                  <ShortcutKeys binding={TAB_BINDING} />
-                  add
-                </span>
-                <span>
-                  <ShortcutKeys binding={ESCAPE_BINDING} />
-                  close
-                </span>
-              </p>
             </footer>
           </div>
         ) : null}

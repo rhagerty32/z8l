@@ -18,7 +18,8 @@
     "start": "npm run build && node scripts/run-electron.mjs",
     "preview": "vite preview",
     "test:electron": "tsc -p tsconfig.electron.json && node --test electron-dist/gmailApi.test.js electron-dist/jevClient.test.js electron-dist/htmlEntities.test.js",
-    "test:jev": "node --experimental-strip-types --test src/jev.test.ts src/emailPeel.test.ts"
+    "test:jev": "node --experimental-strip-types --test src/jev.test.ts src/emailPeel.test.ts",
+    "test:focus": "node scripts/focus-ring-guard.mjs --build"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

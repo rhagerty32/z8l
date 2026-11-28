@@ -1,6 +1,5 @@
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
-import { formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions, unreadCount, waitingCount, type AppState } from "../store";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey } from "../uiPreview";
@@ -15,8 +14,6 @@ import {
 
 export function ShellChrome({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
-  const sidebarShortcut = formatShortcutLabel(getBinding("toggleSidebar"));
-  const inspectorShortcut = formatShortcutLabel(getBinding("toggleInspector"));
   const find = useWorkspaceFind(state);
   const findFocusKey = findPreviewFocusKey(findPreview());
 
@@ -29,8 +26,8 @@ export function ShellChrome({ state }: { state: AppState }) {
           type="button"
           title={
             prefs.sidebarOpen
-              ? `Hide sidebar${sidebarShortcut ? ` (${sidebarShortcut})` : ""}`
-              : `Show sidebar${sidebarShortcut ? ` (${sidebarShortcut})` : ""}`
+              ? "Hide sidebar"
+              : "Show sidebar"
           }
           aria-label={prefs.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
           aria-pressed={prefs.sidebarOpen}
@@ -73,8 +70,8 @@ export function ShellChrome({ state }: { state: AppState }) {
           type="button"
           title={
             prefs.inspectorOpen
-              ? `Hide inspector${inspectorShortcut ? ` (${inspectorShortcut})` : ""}`
-              : `Show inspector${inspectorShortcut ? ` (${inspectorShortcut})` : ""}`
+              ? "Hide inspector"
+              : "Show inspector"
           }
           aria-label={prefs.inspectorOpen ? "Hide inspector" : "Show inspector"}
           aria-pressed={prefs.inspectorOpen}

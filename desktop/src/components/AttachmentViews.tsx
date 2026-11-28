@@ -3,19 +3,12 @@ import { createPortal } from "react-dom";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
 import { bytes, relativeListTime } from "../format";
 import { stepPersonItem } from "../personPopoverNav";
-import type { ShortcutBinding } from "../shortcuts";
 import { actions } from "../store";
 import { attachPreview, attachPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
-import { ShortcutKeys } from "./ShortcutHint";
 import type { Attachment, Message } from "../types";
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
-const RIGHT_BINDING: ShortcutBinding = { key: "arrowright" };
-const TAB_BINDING: ShortcutBinding = { key: "tab" };
 
 function attachActionChips(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -610,7 +603,6 @@ function AttachmentPreview({
             onPointerEnter={() => setSelectedKey("close")}
           >
             Close
-            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
         <div className="attach-preview-body">{body}</div>
@@ -654,22 +646,6 @@ function AttachmentPreview({
               Attach to this thread
             </button>
           </div>
-          <p className="attach-preview-hints">
-            <span>
-              <ShortcutKeys binding={LEFT_BINDING} />
-              <ShortcutKeys binding={RIGHT_BINDING} />
-              <ShortcutKeys binding={TAB_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              open
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
-            </span>
-          </p>
         </footer>
       </div>
     </div>,

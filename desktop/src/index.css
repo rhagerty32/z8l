@@ -37,7 +37,9 @@
   --conv-row-height: 52px;
   --scrim: rgb(0 0 0 / 0.28);
   --focus-accent: #d57878;
-  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  /* The one focus ring. Inset on purpose: an outset ring is painted outside the element's box, so any ancestor with
+     overflow other than visible cuts it off. Never use an outset ring for focus (see scripts/focus-ring-guard.mjs). */
+  --focus-ring: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   --type-kicker: 11px;
   --type-caption: 12px;
   --type-body: 13px;
@@ -260,6 +262,22 @@ button {
   cursor: pointer;
 }
 
+/*
+ * Focus policy, in one place. Every focus ring in the app is inset (--focus-ring on box-shadow, or this outline with a
+ * negative offset), so it is always drawn inside the element's own box and no overflow:hidden ancestor can cut it.
+ * Specificity is 0 on purpose: a component's own :focus-visible rule wins, and a control that has none still gets a
+ * ring that stays inside its box instead of the browser's outset one. scripts/focus-ring-guard.mjs enforces this.
+ */
+:where(a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"], [role="button"], [role="menuitem"], [role="option"]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  outline-offset: -2px;
+}
+
+/* Scrim buttons only close on click; they are not keyboard stops, so they never draw a ring. */
+:where([class*="backdrop"]):focus-visible {
+  outline: none;
+}
+
 .titlebar-drag {
   display: none;
 }
@@ -469,7 +487,7 @@ html.electron .settings-pane {
 .settings-modal-filter:focus-within {
   border-radius: 6px;
   border-bottom-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text-2);
 }
 
@@ -507,7 +525,7 @@ html.electron .settings-pane {
 .settings-modal .settings-search:focus-within {
   border-radius: 6px;
   border-bottom-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-modal .settings-body > .settings-field {
@@ -522,7 +540,7 @@ html.electron .settings-pane {
 .settings-modal select:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-modal .settings-body {
@@ -548,7 +566,7 @@ html.electron .settings-pane {
 }
 
 .settings-modal .attach-preview-chip:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-modal .settings-nav-row.is-active:not(:focus):not(:focus-visible):not(.is-selected) {
@@ -567,37 +585,12 @@ html.electron .settings-pane {
 }
 
 .settings-modal .settings-nav-row:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
 .settings-modal-footer {
   display: none;
-}
-
-.settings-modal-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 6px 4px 2px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.settings-modal-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.settings-modal-hints .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .settings-pane {
@@ -1232,11 +1225,6 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
   color: var(--text-3);
 }
 
-.sidebar-pulse > .shortcut-hint-anchor {
-  display: inline-flex;
-  align-items: baseline;
-}
-
 .sidebar-account-header {
   display: flex;
   align-items: center;
@@ -1294,23 +1282,6 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   z-index: 1;
 }
 
-.sidebar-account-keys {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  opacity: 0.7;
-}
-
-.sidebar-account-keys .shortcut-hint-keys {
-  gap: 3px;
-}
-
-button.sidebar-account-btn:hover .sidebar-account-keys,
-button.sidebar-account-btn:focus-visible .sidebar-account-keys,
-button.sidebar-account-btn.is-on .sidebar-account-keys {
-  opacity: 1;
-}
-
 .sidebar-account-caret {
   display: grid;
   place-items: center;
@@ -1328,7 +1299,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 [data-collapsible="icon"] .sidebar-account-caret,
-[data-collapsible="icon"] .sidebar-account-keys,
 [data-collapsible="icon"] .sidebar-nav-hints {
   display: none;
 }
@@ -1365,11 +1335,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   pointer-events: none;
 }
 
-.sidebar-dock-wrap > .shortcut-hint-anchor {
-  display: block;
-  width: 100%;
-}
-
 .sidebar-dock {
   display: flex;
   align-items: center;
@@ -1382,10 +1347,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   display: flex;
   align-items: center;
   gap: 2px;
-}
-
-.sidebar-dock .shortcut-hint-anchor {
-  transition: transform var(--motion-med) ease, opacity var(--motion-med) ease;
 }
 
 [data-collapsible="icon"] [data-slot="sidebar-header"].sidebar-chrome-header {
@@ -1415,11 +1376,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   font-weight: 600;
 }
 
-[data-collapsible="icon"] .sidebar-pulse > .shortcut-hint-anchor {
-  display: flex;
-  justify-content: center;
-}
-
 [data-collapsible="icon"] .sidebar-account-header,
 [data-collapsible="icon"] button.sidebar-account-btn {
   justify-content: center;
@@ -1446,22 +1402,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   align-items: center;
 }
 
-[data-collapsible="icon"] .sidebar-dock .shortcut-hint-anchor {
-  animation: sidebar-dock-slide-up 160ms ease-out both;
-}
-
-[data-collapsible="icon"] .sidebar-dock-leading .shortcut-hint-anchor:nth-child(1) {
-  animation-duration: 120ms;
-}
-
-[data-collapsible="icon"] .sidebar-dock-leading .shortcut-hint-anchor:nth-child(2) {
-  animation-duration: 140ms;
-}
-
-[data-collapsible="icon"] .sidebar-dock > .shortcut-hint-anchor {
-  animation-duration: 160ms;
-}
-
 @keyframes sidebar-dock-slide-up {
   from {
     transform: translateY(6px);
@@ -1471,12 +1411,6 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
     transform: translateY(0);
     opacity: 1;
   }
-}
-
-[data-sidebar="menu-item"] > .shortcut-hint-anchor {
-  display: flex;
-  width: 100%;
-  min-width: 0;
 }
 
 .sidebar-nav-group {
@@ -1698,11 +1632,6 @@ button.sidebar-account-btn.is-kb-focus {
   height: 32px;
 }
 
-[data-collapsible="icon"] [data-sidebar="menu-item"] > .shortcut-hint-anchor {
-  width: auto;
-  justify-content: center;
-}
-
 [data-collapsible="icon"] [data-sidebar="menu-button"].sidebar-nav-btn {
   display: flex !important;
   justify-content: center;
@@ -1772,46 +1701,6 @@ button.sidebar-account-btn.is-kb-focus {
 
 .text-btn.is-active {
   color: var(--text);
-}
-
-.shortcut-hint-anchor {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-}
-
-.shortcut-hint.is-visible {
-  visibility: visible;
-  opacity: 1;
-}
-
-.shortcut-hint {
-  position: absolute;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #1a1a1a;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  font-size: var(--type-caption);
-  white-space: nowrap;
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-
-.shortcut-hint.is-portaled {
-  position: fixed;
-  transform: none;
-}
-
-.shortcut-hint-label {
-  color: var(--text-2);
-  font-weight: 450;
 }
 
 .shortcut-hint-keys {
@@ -1956,7 +1845,7 @@ button.sidebar-account-btn.is-kb-focus {
 
 .settings-search:focus-within {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-search input {
@@ -2230,7 +2119,7 @@ button.sidebar-account-btn.is-kb-focus {
 
 .pref-add-row:focus-within {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .pref-add-row input {
@@ -2293,7 +2182,7 @@ button.sidebar-account-btn.is-kb-focus {
 .settings-text-input:focus,
 .settings-text-input:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-text-input[aria-invalid="true"] {
@@ -2840,8 +2729,7 @@ button.sidebar-account-btn.is-kb-focus {
 button.theme-color-swatch:focus-visible {
   outline: none;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2), var(--focus-ring);
 }
 
 .theme-color-hex {
@@ -3136,7 +3024,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .settings-save:focus-visible,
 .settings-theme .theme-color-edit:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -3184,7 +3072,7 @@ button.theme-color-swatch:focus-visible {
 }
 
 .settings-theme .theme-tab.is-active:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 /* Density, preview, signature mode, and Align sit on the section. No second tray. */
@@ -3233,7 +3121,7 @@ button.theme-color-swatch:focus-visible {
 
 .settings-theme .pref-segment button.is-active:focus-visible,
 .settings-signature .pref-segment button.is-active:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-theme .pref-toggle-row .pref-switch:focus-visible {
@@ -3296,7 +3184,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .pref-toggle-row:focus-within {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -3335,7 +3223,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .settings-save:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
   z-index: 1;
 }
@@ -3355,7 +3243,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .theme-color-actions .ghost-chip:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
   z-index: 1;
 }
@@ -3387,7 +3275,7 @@ button.theme-color-swatch:focus-visible {
   border-color: transparent;
   border-bottom-color: transparent;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -3396,7 +3284,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -3438,7 +3326,6 @@ button.theme-color-swatch:focus-visible {
   align-items: center;
   padding-top: 2px;
 }
-
 
 .settings-header h2 {
   margin: 0;
@@ -3561,17 +3448,6 @@ button.theme-color-swatch:focus-visible {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-}
-
-.settings-slash .shortcut-hints,
-.settings-signature .shortcut-hints,
-.settings-general .shortcut-hints,
-.settings-plugins .shortcut-hints,
-.settings-theme .shortcut-hints,
-.settings-accounts .shortcut-hints,
-.settings-labels .shortcut-hints,
-.settings-shortcuts .shortcut-hints {
-  display: none;
 }
 
 .settings-slash-body {
@@ -3745,7 +3621,7 @@ button.theme-color-swatch:focus-visible {
 .general-list-row.is-selected {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -3813,7 +3689,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   border-bottom-color: transparent;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-pane .pref-add-row .pref-add-action,
@@ -3830,7 +3706,7 @@ button.theme-color-swatch:focus-visible {
 
 .settings-general .theme-option.pref-choice:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -3844,7 +3720,7 @@ button.theme-color-swatch:focus-visible {
 .settings-general .pref-switch:focus-visible,
 .settings-general .general-row-action:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -3969,7 +3845,7 @@ button.theme-color-swatch:focus-visible {
 .account-action-row.is-selected {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -4043,7 +3919,7 @@ button.theme-color-swatch:focus-visible {
 .settings-accounts .ghost-chip:focus-visible,
 .settings-accounts .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-accounts .ghost-chip:focus-visible {
@@ -4309,7 +4185,7 @@ button.theme-color-swatch:focus-visible {
 .settings-shortcuts .settings-search:focus-within {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-shortcuts .settings-search input {
@@ -4320,7 +4196,7 @@ button.theme-color-swatch:focus-visible {
 .settings-shortcuts .shortcut-reset:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -4384,32 +4260,6 @@ button.theme-color-swatch:focus-visible {
   font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text-3);
-}
-
-.shortcut-hints {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  flex: none;
-  margin-top: auto;
-  padding: 7px 10px 2px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.shortcut-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.shortcut-hints .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .shortcut-table {
@@ -4522,7 +4372,7 @@ button.theme-color-swatch:focus-visible {
 .shortcut-row.is-listening {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -4894,7 +4744,7 @@ button.theme-color-swatch:focus-visible {
 .settings-shortcuts .shortcut-row.is-listening {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
   z-index: 1;
 }
@@ -5429,7 +5279,6 @@ button.theme-color-swatch:focus-visible {
   font-weight: 560;
 }
 
-
 /* Counts and labels trail the subject as small glyphs. */
 .conv-glyphs {
   display: inline-flex;
@@ -5522,16 +5371,14 @@ button.theme-color-swatch:focus-visible {
   transition: opacity var(--motion-fast) ease;
 }
 
-.pin-cell > .shortcut-hint-anchor:has(.pin-more) {
+.pin-cell > .pin-more {
   position: absolute;
   top: 3px;
   right: 3px;
   z-index: 2;
-  display: inline-flex;
-  pointer-events: none;
 }
 
-.pin-cell:has(.pin-dot:not(.is-off)) > .shortcut-hint-anchor:has(.pin-more) {
+.pin-cell:has(.pin-dot:not(.is-off)) > .pin-more {
   right: 16px;
 }
 
@@ -5549,13 +5396,6 @@ button.theme-color-swatch:focus-visible {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-}
-
-.pin-cell:hover > .shortcut-hint-anchor:has(.pin-more),
-.pin-cell.is-selected > .shortcut-hint-anchor:has(.pin-more),
-.pin-cell:focus-within > .shortcut-hint-anchor:has(.pin-more),
-.pin-cell.is-actions-open > .shortcut-hint-anchor:has(.pin-more) {
-  pointer-events: auto;
 }
 
 .pin-cell:hover .pin-more,
@@ -5579,14 +5419,12 @@ button.theme-color-swatch:focus-visible {
 
 /* List-row More. Borderless ellipsis that takes the time's place on hover, on its own
    keyboard focus, or while its menu is open. It is laid over the time, so the row never shifts. */
-.conv-top-end > .shortcut-hint-anchor:has(.conv-more) {
+.conv-top-end > .conv-more {
   position: absolute;
   right: -3px;
   top: 50%;
   z-index: 1;
-  display: inline-flex;
   transform: translateY(-50%);
-  pointer-events: none;
 }
 
 .conv-more {
@@ -5603,12 +5441,6 @@ button.theme-color-swatch:focus-visible {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-}
-
-.conv-row:hover .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
-.conv-row:has(.conv-more:focus) .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
-.conv-row.is-actions-open .conv-top-end > .shortcut-hint-anchor:has(.conv-more) {
-  pointer-events: auto;
 }
 
 .conv-row:hover .conv-more,
@@ -6389,30 +6221,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   gap: 14px;
 }
 
-.inspector-hints {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  margin: 0;
-  padding: 8px 12px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.inspector-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.inspector-hints .shortcut-hint-keys {
-  gap: 3px;
-}
-
 .inspector-section {
   display: flex;
   flex-direction: column;
@@ -6573,8 +6381,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow:
-    0 0 0 2px var(--bg-elev, #1c1c1c),
-    0 0 0 4px color-mix(in srgb, var(--focus-accent) 82%, white);
+    inset 0 0 0 4px color-mix(in srgb, var(--focus-accent) 82%, white);
   color: var(--text);
   z-index: 1;
 }
@@ -6700,8 +6507,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .ghost-chip.inspector-chip.is-selected.is-kb-focus,
 .inspector-pane:focus-visible {
   box-shadow:
-    0 0 0 2px var(--bg-elev, #1c1c1c),
-    0 0 0 4px color-mix(in srgb, var(--focus-accent) 82%, white);
+    inset 0 0 0 4px color-mix(in srgb, var(--focus-accent) 82%, white);
 }
 
 .inspector-file-list .attach-card.is-rail {
@@ -6821,10 +6627,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   -webkit-app-region: no-drag;
 }
 
-.thread-actions > .shortcut-hint-anchor {
-  display: grid;
-}
-
 /* Header tools. Same borderless treatment as More — the wash sits only under the glyph. */
 .thread-actions .icon-btn {
   width: 28px;
@@ -6884,7 +6686,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -7094,38 +6896,13 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
 .thread-find-chip:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-.thread-find-hints {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 2px 0 0;
-  padding: 6px 2px 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.thread-find-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.thread-find-hints .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .thread-find-bar.is-chrome {
@@ -7159,12 +6936,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   min-height: 20px;
   padding: 0 7px;
   border-radius: 6px;
-}
-
-.thread-find-bar.is-chrome .thread-find-hints {
-  gap: 6px;
-  margin-top: 1px;
-  padding-top: 5px;
 }
 
 .thread-scroll {
@@ -7262,7 +7033,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   outline: none;
   color: var(--text);
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .branch-toggle svg {
@@ -7434,7 +7205,7 @@ mark.thread-find.is-current {
 .quote-chip:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -7476,8 +7247,7 @@ mark.thread-find.is-current {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 70%, var(--border));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent), var(--focus-ring);
 }
 
 .sender-digest-title {
@@ -8287,25 +8057,6 @@ a.person-popover-row:hover span {
   z-index: 1;
 }
 
-.thread-jev-keys {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
-.thread-jev-keys .shortcut-keycap {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-  font-size: var(--type-kicker);
-  border: 0;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  color: var(--text-3);
-  box-shadow: none;
-}
-
 .thread-jev-note {
   color: color-mix(in srgb, var(--text-3) 90%, transparent);
   font-size: var(--type-kicker);
@@ -8340,7 +8091,7 @@ a.person-popover-row:hover span {
 .thread-actions .jev-unconfigured:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
   z-index: 1;
 }
@@ -8360,8 +8111,7 @@ a.person-popover-row:hover span {
   color: inherit;
 }
 
-.thread-workspace.is-split .thread-jev-note,
-.thread-workspace.is-split .thread-jev-keys {
+.thread-workspace.is-split .thread-jev-note {
   display: none;
 }
 
@@ -8413,7 +8163,7 @@ a.person-popover-row:hover span {
 .plugin-field[data-plugin-field="jev-tone"] .pref-segment button:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -8730,7 +8480,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-radius: 6px;
   color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 /* Quoted lines sit on the bubble. A hairline, not a second well. */
@@ -8888,45 +8638,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text-2);
 }
 
-.composer-tool-hint,
-.recipient-reveal-hint,
-.composer-parked-hint {
-  position: absolute;
-  z-index: 6;
-  left: 50%;
-  display: none;
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.composer-tool-hint {
-  bottom: calc(100% + 6px);
-}
-
-.recipient-reveal-hint,
-.composer-parked-hint {
-  top: calc(100% + 6px);
-}
-
-.composer-tool:hover .composer-tool-hint,
-.composer-tool:focus-visible .composer-tool-hint,
-.recipient-reveal:hover .recipient-reveal-hint,
-.recipient-reveal:focus-visible .recipient-reveal-hint,
-.composer-parked:hover .composer-parked-hint,
-.composer-parked:focus-visible .composer-parked-hint {
-  display: flex;
-}
-
-.composer-tool-hint .shortcut-keycap,
-.recipient-reveal-hint .shortcut-keycap,
-.composer-parked-hint .shortcut-keycap {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-  border-radius: 4px;
-  font-size: var(--type-kicker);
-}
-
 .composer-card:has(.composer-tool:hover),
 .composer-card:has(.composer-tool:focus-visible),
 .composer-card:has(.recipient-reveal:hover),
@@ -8979,7 +8690,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   border-color: transparent;
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .composer-tool .hubspot-sprocket {
@@ -9196,7 +8907,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .hubspot-assoc-count {
@@ -9340,7 +9051,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-hubspot-chip:focus,
 .composer-hubspot-chip:focus-visible,
 .composer-hubspot-chip.is-selected {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .composer-hubspot-chip-note {
@@ -9383,8 +9094,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
-    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent), var(--focus-ring);
 }
 
 .composer-hubspot-search input {
@@ -9622,26 +9332,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
-}
-
-.composer-hubspot-hint {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.composer-hubspot-hint > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  box-shadow: var(--focus-ring);
 }
 
 .composer-color-menu {
@@ -9735,31 +9426,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   line-height: 1.2;
 }
 
-.composer-format-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.composer-format-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.composer-format-hints .shortcut-hint-keys {
-  gap: 3px;
-}
-
 .composer-editor .composer-type-default {
   font-size: var(--type-title);
   font-weight: 400;
@@ -9784,46 +9450,30 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .reply-mode-trigger .shortcut-keycap,
 .composer-parked .shortcut-keycap,
 .composer-prompt .shortcut-keycap,
-.composer-prompt-hints .shortcut-keycap,
 .compose-cancel .shortcut-keycap,
 .send-later-actions .shortcut-keycap,
-.send-later-footer .shortcut-keycap,
 .grok-bot-actions .shortcut-keycap,
-.grok-bot-hint .shortcut-keycap,
 .slack-send-actions .shortcut-keycap,
-.slack-send-hint .shortcut-keycap,
 .composer-hubspot-actions .shortcut-keycap,
-.composer-hubspot-hint .shortcut-keycap,
 .command-palette .shortcut-keycap,
-.command-palette-footer-hints .shortcut-keycap,
 .keyboard-help .shortcut-keycap,
-.keyboard-help-hints .shortcut-keycap,
 .slash-menu .shortcut-keycap,
-.slash-menu-hints .shortcut-keycap,
 .reply-mode-popover .shortcut-keycap,
-.reply-mode-hints .shortcut-keycap,
 .composer-size-popover .shortcut-keycap,
 .composer-color-popover .shortcut-keycap,
-.composer-format-hints .shortcut-keycap,
 .recipient-typeahead .shortcut-keycap,
-.recipient-typeahead-hints .shortcut-keycap,
 .person-popover .shortcut-keycap,
 .person-popover-footer .shortcut-keycap,
 .attach-preview-card .shortcut-keycap,
-.attach-preview-hints .shortcut-keycap,
 .raw-preview-card .shortcut-keycap,
 .label-shortcut-chip .shortcut-keycap,
 .label-delete-card .shortcut-keycap,
 .label-color-picker .shortcut-keycap,
 .thread-find-bar .shortcut-keycap,
-.thread-find-hints .shortcut-keycap,
 .settings-modal .shortcut-keycap,
-.settings-modal-hints .shortcut-keycap,
-.shortcut-hints .shortcut-keycap,
 .inspector-pane .shortcut-keycap,
 .sidebar-nav-shell .shortcut-keycap,
 .sidebar-nav-hints .shortcut-keycap,
-.sidebar-account-keys .shortcut-keycap,
 .go-hint .shortcut-keycap {
   min-width: 18px;
   height: 18px;
@@ -10228,7 +9878,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-prompt-primary:focus-visible,
 .markdown-paste-actions button:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -10236,8 +9886,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .markdown-paste-actions .markdown-paste-parse:focus-visible {
   color: #fff;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.16), var(--focus-ring);
 }
 
 .composer-prompt-primary .shortcut-keycap,
@@ -10245,25 +9894,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-color: rgb(255 255 255 / 0.22);
   background: rgb(255 255 255 / 0.12);
   color: #fff;
-}
-
-.composer-prompt-hints {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 0;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.composer-prompt-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .slash-menu {
@@ -10410,40 +10040,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .slash-menu-item.is-pending:not(.is-active) .slash-menu-copy em {
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.slash-menu-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
-  padding: 6px 2px 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-}
-
-.slash-menu-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.slash-menu-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.slash-menu-hints .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .composer-editor blockquote,
@@ -10633,7 +10229,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slash-snippet-row.is-active {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -10656,7 +10252,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-slash .slash-merge-chip:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -10687,7 +10283,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slash-trigger-input:focus-within {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .slash-trigger-input > span {
@@ -10722,8 +10318,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-slash .composer-card:focus-within {
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent), var(--focus-ring);
 }
 
 .slash-editor-actions {
@@ -11035,7 +10630,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-wake:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -11077,7 +10672,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-menu .send-later-field select:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .send-later-presets {
@@ -11282,31 +10877,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.send-later-footer {
-  margin: 2px 0 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.send-later-footer > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.send-later-footer .shortcut-hint-keys {
-  gap: 3px;
-}
-
 .send-later-actions button {
   display: inline-flex;
   align-items: center;
@@ -11356,7 +10926,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-actions .primary-chip:focus,
 .send-later-actions .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .send-later-actions .ghost-chip:focus,
@@ -11414,7 +10984,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .compose-sheet {
@@ -11764,7 +11334,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .recipient-summary:focus,
 .recipient-summary:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .recipient-summary.context-menu-return:focus,
@@ -11773,7 +11343,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .recipient-summary-chevron {
@@ -12162,29 +11732,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.recipient-typeahead-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.recipient-typeahead-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.recipient-typeahead-hints .shortcut-hint-keys {
-  gap: 3px;
-}
-
 .reply-mode {
   position: relative;
   flex: none;
@@ -12220,7 +11767,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .reply-mode-trigger[aria-expanded="true"] {
@@ -12234,7 +11781,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .reply-mode-trigger[aria-expanded="true"].composer-format-return:focus,
 .reply-mode-trigger[aria-expanded="true"].composer-format-return:focus-visible {
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .reply-mode-popover {
@@ -12349,31 +11896,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   margin-left: auto;
   color: var(--text-2);
   flex: none;
-}
-
-.reply-mode-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.reply-mode-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.reply-mode-hints .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .compose-body {
@@ -12554,7 +12076,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 70%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 70%, transparent);
 }
 
 .empty-state.is-quiet .empty-state-hint {
@@ -12720,7 +12242,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border: 0;
   background: var(--hover);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -12901,12 +12423,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
 }
 
-.menu:has(.menu-hints) {
-  gap: 0;
-  padding: 6px 6px 4px;
-  min-width: 236px;
-}
-
 .menu button:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add) {
   border: 0;
   background: transparent;
@@ -13069,31 +12585,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-size: var(--type-caption);
 }
 
-.menu-hints {
-  margin: 4px 2px 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 6px 2px 2px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.menu-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.menu-hints .shortcut-hint-keys {
-  gap: 3px;
-}
-
 .menu.action-picker {
   width: 300px;
   min-width: 300px;
@@ -13153,14 +12644,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   line-height: 1.4;
 }
 
-.action-picker .menu-hints {
-  margin: 0 6px;
-}
-
-.action-picker .menu-hints .shortcut-hint-keys {
-  margin-left: 0;
-}
-
 .menu-empty {
   display: flex;
   flex-direction: column;
@@ -13206,7 +12689,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .context-menu-return:focus,
@@ -13224,7 +12707,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .conv-row.context-menu-return:focus,
@@ -13238,7 +12721,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .bubble.context-menu-return:focus,
@@ -13253,30 +12736,28 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     );
   border-color: color-mix(in srgb, var(--focus-accent) 62%, var(--border));
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent), var(--focus-ring);
 }
 
 .bubble.is-rich-mail.context-menu-return:focus,
 .bubble.is-rich-mail.context-menu-return:focus-visible {
   background: #fff;
   border-color: color-mix(in srgb, var(--focus-accent) 62%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .avatar-btn.context-menu-return:focus,
 .avatar-btn.context-menu-return:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 2px var(--bg-thread, var(--bg)),
-    0 0 0 4px color-mix(in srgb, var(--focus-accent) 72%, transparent);
+    inset 0 0 0 4px color-mix(in srgb, var(--focus-accent) 72%, transparent);
 }
 
 .inspector-person-hit.context-menu-return:focus,
 .inspector-person-hit.context-menu-return:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .thread-scroll.context-menu-return:focus,
@@ -13284,7 +12765,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-editor.context-menu-return:focus,
 .composer-editor.context-menu-return:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .menu.menu-compact {
@@ -13764,7 +13245,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .sig-fields textarea:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .sig-toggle {
@@ -13881,7 +13362,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .sig-row.is-selected {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -13932,7 +13413,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .pref-segment button:focus-visible,
 .settings-signature .pref-switch:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-signature .pref-segment button:focus-visible {
@@ -14002,14 +13483,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .sig-preview .sig-frame:focus,
 .sig-preview .sig-frame:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .sig-preview .sig-frame:focus,
 .sig-preview .sig-frame:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 @media (max-width: 900px) {
@@ -14074,7 +13555,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-labels .settings-search:focus-within {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-labels .settings-search input {
@@ -14164,7 +13645,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-settings-row.is-listening {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -14202,7 +13683,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-settings-edit input:focus {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .label-settings-swatch-wrap {
@@ -14227,7 +13708,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .label-swatch-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .label-shortcut-chip {
@@ -14250,7 +13731,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .label-shortcut-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .label-shortcut-chip.is-listening {
@@ -14279,7 +13760,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-labels .pref-add-action:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
@@ -14314,7 +13795,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-add-row:focus-within {
   border-bottom-color: transparent;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .label-add-row svg {
@@ -14450,33 +13931,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-color-dot:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--bg-elev) 80%, var(--text)),
-    0 0 0 4px color-mix(in srgb, var(--text) 46%, transparent);
-}
-
-.label-color-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.label-color-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.label-color-hints .shortcut-hint-keys {
-  gap: 3px;
+    inset 0 0 0 2px color-mix(in srgb, var(--text) 46%, transparent),
+    inset 0 0 0 4px color-mix(in srgb, var(--bg-elev) 80%, var(--text));
 }
 
 .label-swatch-btn.context-menu-return:focus,
@@ -14484,7 +13940,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .label-delete-dialog {
@@ -14572,11 +14028,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .label-delete-card .attach-preview-actions {
-  justify-content: flex-end;
-}
-
-.label-delete-card .attach-preview-hints {
-  margin: 0;
   justify-content: flex-end;
 }
 
@@ -14801,29 +14252,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 0;
   border: 0;
   background: transparent;
-}
-
-.attach-preview-hints {
-  margin: 0 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.attach-preview-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.attach-preview-hints .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .html-preview-card {
@@ -15300,7 +14728,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   white-space: nowrap;
 }
 
-.command-palette-keys,
 .command-palette-when {
   flex: none;
   font-size: var(--type-kicker);
@@ -15309,13 +14736,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
 
-.command-palette-keys,
 .command-palette-when {
   margin-left: auto;
-}
-
-.command-palette-keys .shortcut-hint-keys {
-  gap: 3px;
 }
 
 .command-palette-empty {
@@ -15385,18 +14807,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-weight: 560;
 }
 
-.command-palette-footer {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 0;
-  padding: 8px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-}
-
 .command-palette-return:focus,
 .command-palette-return:focus-visible,
 .keyboard-help-return:focus,
@@ -15420,26 +14830,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
-}
-
-.command-palette-footer-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.command-palette-footer-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  box-shadow: var(--focus-ring);
 }
 
 .keyboard-help-root {
@@ -15611,7 +15002,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .keyboard-help-row:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .keyboard-help-empty {
@@ -15648,29 +15039,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.keyboard-help-hints {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.keyboard-help-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.keyboard-help-hints .shortcut-hint-keys {
-  gap: 3px;
-}
-
 .grok-bot-header-btn img {
   width: 18px;
   height: 18px;
@@ -15683,7 +15051,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .grok-bot-root {
@@ -15827,26 +15195,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
-    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
-}
-
-.grok-bot-hint {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.grok-bot-hint > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent), var(--focus-ring);
 }
 
 .grok-bot-examples {
@@ -15884,7 +15233,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
   border: 0;
 }
@@ -15936,7 +15285,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .grok-bot-callout .text-btn:focus-visible {
   outline: none;
   border-radius: 4px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .grok-bot-callout.is-warn {
@@ -16030,7 +15379,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
   border: 0;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .grok-bot-actions .primary-chip:focus,
@@ -16041,7 +15390,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .grok-bot-actions .primary-chip:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) .shortcut-keycap {
@@ -16062,7 +15411,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .icon-btn.slack-header-btn.context-menu-return:focus,
@@ -16071,7 +15420,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .slack-send-root {
@@ -16219,26 +15568,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
-    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
-}
-
-.slack-send-hint {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--type-kicker);
-  line-height: 1.4;
-  letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--text-3) 78%, transparent);
-}
-
-.slack-send-hint > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent), var(--focus-ring);
 }
 
 .slack-send-options,
@@ -16288,7 +15618,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-chip:focus,
 .slack-send-chip:focus-visible,
 .slack-send-chip.is-selected {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .slack-send-chip:disabled {
@@ -16327,8 +15657,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
-    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+    inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent), var(--focus-ring);
 }
 
 .slack-send-search input {
@@ -16600,7 +15929,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-actions .primary-chip:focus,
 .slack-send-actions .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .slack-send-actions .ghost-chip:focus,
@@ -16613,8 +15942,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-actions .primary-chip:focus-visible {
   color: #fff;
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+    inset 0 1px 0 rgb(255 255 255 / 0.16), var(--focus-ring);
 }
 
 .slack-send-actions .primary-chip:not(:disabled) .shortcut-keycap {
@@ -16837,7 +16165,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 6px;
   border-bottom-color: transparent;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   z-index: 1;
 }
 
@@ -17006,7 +16334,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-radius: 6px;
   border-bottom-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-plugins .pref-switch:focus-visible,
@@ -17014,13 +16342,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-plugins .settings-save:focus-visible,
 .settings-plugins .settings-help:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
   color: var(--text);
 }
 
 .settings-plugins .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .settings-plugins .pref-switch.is-on {
@@ -17834,7 +17162,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .review-group:focus-visible,
 .settings-review [data-review-row]:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
+  box-shadow: var(--focus-ring);
 }
 
 .review-confirm {
@@ -17889,8 +17217,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   font-size: var(--type-caption);
 }
 
-.keyboard-help-bindings,
-.command-palette-keys {
+.keyboard-help-bindings {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -17990,25 +17317,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 88%, white);
 }
 
-.go-hint-foot {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px 12px;
-  margin: 0;
-  padding: 8px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-}
-
-.go-hint-foot span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--type-kicker);
-  color: var(--text-3);
-}
-
 /* One frame per toast. The stack itself has no well. Sits on the list, clear of the composer. */
 .action-toasts {
   position: fixed;
@@ -18047,8 +17355,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .action-toast:focus-visible {
   box-shadow:
     0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
-    0 12px 28px rgb(0 0 0 / 0.28),
-    0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+    0 12px 28px rgb(0 0 0 / 0.28), var(--focus-ring);
 }
 
 .action-toast-copy {

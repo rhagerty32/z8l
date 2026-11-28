@@ -12,21 +12,13 @@ import {
   SLACK_PREVIEW_CONVERSATIONS,
   useSlack,
 } from "../slackStore";
-import type { ShortcutBinding } from "../shortcuts";
 import { isUiPreviewEnv, slackPreview, slackPreviewOpener, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
 import { restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutKeys } from "./ShortcutHint";
 import type { AppState } from "../store";
 
 const PAD = 12;
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const SEND_BINDING: ShortcutBinding = { key: "enter", meta: true };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const NEWLINE_BINDING: ShortcutBinding = { key: "enter", shift: true };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 
 function placeSlackPopover(trigger: DOMRect, width: number, height: number) {
   const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
@@ -603,18 +595,6 @@ function SlackSendPopover({
               <span className="slack-send-chip-note">{attachmentNote}</span>
             </button>
           </div>
-          <p className="slack-send-hint">
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              or
-              <ShortcutKeys binding={SEND_BINDING} />
-              send
-            </span>
-            <span>
-              <ShortcutKeys binding={NEWLINE_BINDING} />
-              newline
-            </span>
-          </p>
         </div>
 
         <div className="slack-send-well slack-send-channels">
@@ -694,21 +674,6 @@ function SlackSendPopover({
               ))
             )}
           </div>
-          <p className="slack-send-hint">
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              send
-            </span>
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              close
-            </span>
-          </p>
         </div>
 
         {error ? (
@@ -727,7 +692,6 @@ function SlackSendPopover({
         <footer className="slack-send-actions">
           <button className="ghost-chip" type="button" data-slack-key="cancel" disabled={busy} onClick={() => onClose(true)}>
             Cancel
-            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
           <button
             className="primary-chip"
@@ -738,7 +702,6 @@ function SlackSendPopover({
             onClick={sendSelected}
           >
             {busy ? "Sending…" : "Send"}
-            {busy ? null : <ShortcutKeys binding={SEND_BINDING} />}
           </button>
         </footer>
       </div>

@@ -5,7 +5,6 @@ import { actions, type AppState } from "../store";
 import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
-import { getBinding } from "../shortcuts";
 import { useWorkspaceFind } from "../workspaceFind";
 import { ComposeNew } from "./ComposeNew";
 import { EmptyState, SurfaceHint } from "./EmptyState";
@@ -91,11 +90,10 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
           needsAccount ? (
             <SurfaceHint
               label="Accounts"
-              binding={getBinding("openSettings")}
               onClick={() => actions().openSettings("accounts")}
             />
           ) : (
-            <SurfaceHint label="Compose" binding={getBinding("newMessage")} onClick={() => actions().beginCompose()} />
+            <SurfaceHint label="Compose" onClick={() => actions().beginCompose()} />
           )
         }
       />

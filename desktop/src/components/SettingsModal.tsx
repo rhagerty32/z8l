@@ -17,24 +17,14 @@ import {
   getShortcutFocusRequest,
   isRecordingShortcut,
   isTypingTarget,
-  type ShortcutBinding,
 } from "../shortcuts";
 import { actions, type AppState, type SettingsSection } from "../store";
 import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { Icon } from "../icons";
-import { ShortcutKeys } from "./ShortcutHint";
 import { Settings } from "./Settings";
 import { SETTINGS_SECTIONS, SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const TAB_BINDING: ShortcutBinding = { key: "tab", shift: true };
-const J_BINDING: ShortcutBinding = { key: "j" };
-const K_BINDING: ShortcutBinding = { key: "k" };
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -519,7 +509,6 @@ export function SettingsModal({ state }: { state: AppState }) {
             onPointerEnter={() => setSelectedKey("close")}
           >
             Close
-            <ShortcutKeys binding={ESCAPE_BINDING} />
           </button>
         </header>
         <div className="settings-modal-body">
@@ -550,29 +539,6 @@ export function SettingsModal({ state }: { state: AppState }) {
             <Settings state={state} />
           </div>
         </div>
-        <p className="settings-modal-hints">
-          <span>type to filter</span>
-          <span>
-            <ShortcutKeys binding={UP_BINDING} />
-            <ShortcutKeys binding={DOWN_BINDING} />
-            <ShortcutKeys binding={J_BINDING} />
-            <ShortcutKeys binding={K_BINDING} />
-            sections
-          </span>
-          <span>
-            <ShortcutKeys binding={ENTER_BINDING} />
-            open
-          </span>
-          <span>
-            <ShortcutKeys binding={LEFT_BINDING} />
-            <ShortcutKeys binding={TAB_BINDING} />
-            list
-          </span>
-          <span>
-            <ShortcutKeys binding={ESCAPE_BINDING} />
-            back
-          </span>
-        </p>
       </div>
     </div>,
     document.body,

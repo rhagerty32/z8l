@@ -78,7 +78,6 @@ import { getWorkspaceFind, openWorkspaceFind, stepWorkspaceFind, visibleThreadID
 import { rememberFindOpener } from "./ThreadFindBar";
 import {
   eventMatchesBinding,
-  formatShortcutLabel,
   getBinding,
   type ShortcutBinding,
   type ShortcutId,
@@ -87,7 +86,6 @@ import {
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { focusLatestActionToast } from "./ActionToasts";
 import { EmptyState, SurfaceHint } from "./EmptyState";
-import { ShortcutAlternates, ShortcutKeys } from "./ShortcutHint";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
 import { arriveAtNav } from "../mailboxLanding";
@@ -294,11 +292,7 @@ const FOLDER_SHORTCUT: Record<(typeof FOLDERS)[number]["id"], ShortcutId> = {
   trash: "navTrash",
 };
 
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
 const FILTER_BINDING: ShortcutBinding = { key: "enter", meta: true };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
 const RETURN_CLASS = "command-palette-return";
 let paletteFromThread = false;
 
@@ -464,17 +458,7 @@ export function CommandPalette({
   const activeRow = rows[activeIndex];
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
   const canClear = searching && rows.length === 0;
-  const enterLabel = enterWord(activeRow, canClear);
-  const escapeLabel = searching ? "clear" : "close";
   const filterQuery = queryToApply(query, activeRow);
-  const footerLabel = [
-    `${formatShortcutLabel(UP_BINDING)} ${formatShortcutLabel(DOWN_BINDING)} move`,
-    `${formatShortcutLabel(ENTER_BINDING)} ${enterLabel}`,
-    filterQuery ? `${formatShortcutLabel(FILTER_BINDING)} filter` : "",
-    `${formatShortcutLabel(ESCAPE_BINDING)} ${escapeLabel}`,
-  ]
-    .filter(Boolean)
-    .join(", ");
 
   const clearSearch = () => {
     setQuery("");
@@ -592,7 +576,6 @@ export function CommandPalette({
                 canClear ? (
                   <SurfaceHint
                     label="Clear"
-                    binding={ESCAPE_BINDING}
                     buttonRef={clearRef}
                     onClick={clearSearch}
                   />
@@ -637,14 +620,6 @@ export function CommandPalette({
                         <strong>{highlightedText(copy.title, copy.indexes)}</strong>
                         <em>{copy.subtitle}</em>
                       </span>
-                      {row.kind === "command" && commandHasKeys(row.item) ? (
-                        <span className="command-palette-keys">
-                          <ShortcutAlternates
-                            binding={commandKeys(row.item)}
-                            sequence={commandSequence(row.item)}
-                          />
-                        </span>
-                      ) : null}
                       {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
                     </button>
                   </div>
@@ -653,29 +628,6 @@ export function CommandPalette({
             </div>
           )}
         </div>
-        <footer className="command-palette-footer">
-          <p className="command-palette-footer-hints" aria-label={footerLabel}>
-            <span>
-              <ShortcutKeys binding={UP_BINDING} />
-              <ShortcutKeys binding={DOWN_BINDING} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              {enterLabel}
-            </span>
-            {filterQuery ? (
-              <span>
-                <ShortcutKeys binding={FILTER_BINDING} />
-                filter
-              </span>
-            ) : null}
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              {escapeLabel}
-            </span>
-          </p>
-        </footer>
       </div>
     </div>,
     document.body,
@@ -700,14 +652,6 @@ function rowIcon(row: PaletteRow): ReactNode {
   if (row.kind === "suggestion") return <Icon name={row.item.icon} size={14} />;
   if (row.kind === "recentSearch") return <Icon name="search" size={14} />;
   return <Icon name="mailOpen" size={14} />;
-}
-
-function enterWord(row: PaletteRow | undefined, canClear: boolean): string {
-  if (!row) return canClear ? "clear" : "run";
-  if (row.kind === "mail") return "open";
-  if (row.kind === "suggestion") return "insert";
-  if (row.kind === "recentSearch") return "search";
-  return "run";
 }
 
 function queryToApply(query: string, row: PaletteRow | undefined): string {
@@ -746,12 +690,6 @@ function highlightedText(text: string, indexes: number[]): ReactNode {
   return nodes;
 }
 
-function commandKeys(item: PaletteCommand): ShortcutBinding | null {
-  const binding = item.keys ?? (item.shortcut ? getBinding(item.shortcut) : null);
-  if (!binding?.key) return null;
-  return binding;
-}
-
 function paletteGoContext(): GoContext {
   const prefs = getAppPrefs();
   return {
@@ -767,10 +705,6 @@ function commandSequence(item: PaletteCommand): string[] {
     item.sequenceKey ?? (item.shortcut ? goTargetForShortcut(item.shortcut, paletteGoContext())?.key : undefined);
   if (!second) return [];
   return goSequenceParts(getBinding("openGo"), second);
-}
-
-function commandHasKeys(item: PaletteCommand): boolean {
-  return Boolean(commandKeys(item) || commandSequence(item).length);
 }
 
 function commandSearchText(item: PaletteCommand): string {
@@ -851,7 +785,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "focus-toast",
       title: "Focus latest toast",
-      subtitle: "Move to the newest toast. ↵ undoes, ⎋ dismisses",
+      subtitle: "Move to the newest toast",
       shortcut: "focusToast",
       icon: <Keyboard size={14} strokeWidth={1.75} />,
       home: true,
@@ -2097,7 +2031,7 @@ function paletteCommands(
           {
             id: "toggle-message",
             title: "Expand or collapse",
-            subtitle: "Expand or collapse the focused message. ↵ does the same",
+            subtitle: "Expand or collapse the focused message",
             shortcut: "toggleMessage" as const,
             icon: <Icon name="chevronRight" size={14} />,
             group: "thread" as const,
@@ -2132,7 +2066,7 @@ function paletteCommands(
     {
       id: "search-mail",
       title: "Search mail",
-      subtitle: "Focus search. ↑↓ move, ↵ opens, ⌘↵ filters the list",
+      subtitle: "Focus search",
       shortcut: "searchMail",
       icon: <Icon name="search" size={14} />,
       group: "view",

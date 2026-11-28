@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { AppState } from "./store";
+import { useAppPick, type AppState } from "./store";
 import { isMultiLayout } from "./threadLayout";
 import { findHitsInThreads } from "./threadFind";
 
@@ -37,7 +37,7 @@ export function getWorkspaceFind() {
   return find;
 }
 
-export function visibleThreadIDs(state: AppState): string[] {
+export function visibleThreadIDs(state: Pick<AppState, "threadLayout" | "selectedID">): string[] {
   if (isMultiLayout(state.threadLayout) && state.threadLayout) return [...state.threadLayout.ids];
   return state.selectedID ? [state.selectedID] : [];
 }
@@ -70,7 +70,10 @@ export function stepWorkspaceFind(delta: number, hitCount: number) {
   commit({ ...find, index });
 }
 
-export function useWorkspaceFind(state: AppState) {
+const FIND_KEYS = ["threadLayout", "selectedID", "messages"] as const;
+
+export function useWorkspaceFind() {
+  const state = useAppPick(FIND_KEYS);
   const snapshot = useSyncExternalStore(subscribeWorkspaceFind, getWorkspaceFind, getWorkspaceFind);
   const ids = visibleThreadIDs(state);
   const hits = useMemo(() => {

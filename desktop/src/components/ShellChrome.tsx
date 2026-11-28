@@ -1,7 +1,8 @@
+import { memo } from "react";
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { formatShortcutLabel, getBinding } from "../shortcuts";
-import { actions, unreadCount, waitingCount, type AppState } from "../store";
+import { actions, unreadCount, useAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey } from "../uiPreview";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -13,11 +14,16 @@ import {
   useWorkspaceFind,
 } from "../workspaceFind";
 
-export function ShellChrome({ state }: { state: AppState }) {
+const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google"] as const;
+type ShellState = Pick<AppState, (typeof SHELL_KEYS)[number]>;
+
+export const ShellChrome = memo(function ShellChrome() {
+  const state = useAppPick(SHELL_KEYS);
+  useListInputsVersion();
   const prefs = useAppPrefs();
   const sidebarShortcut = formatShortcutLabel(getBinding("toggleSidebar"));
   const inspectorShortcut = formatShortcutLabel(getBinding("toggleInspector"));
-  const find = useWorkspaceFind(state);
+  const find = useWorkspaceFind();
   const findFocusKey = findPreviewFocusKey(findPreview());
 
   return (
@@ -85,9 +91,9 @@ export function ShellChrome({ state }: { state: AppState }) {
       </div>
     </div>
   );
-}
+});
 
-function InboxPulse({ state }: { state: AppState }) {
+function InboxPulse({ state }: { state: ShellState }) {
   const prefs = useAppPrefs();
   const unread = unreadCount(state, { kind: "unread" });
   const waiting = waitingCount(state);

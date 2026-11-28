@@ -3,7 +3,7 @@ import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
 import { editorPlainText } from "../editorSettings";
 import { getBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import { actions, useAppState } from "../store";
 import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
@@ -65,7 +65,8 @@ function focusComposeEntry(hasRecipient: boolean) {
   target.focus({ preventScroll: true });
 }
 
-export function ComposeNew({ state }: { state: AppState }) {
+export function ComposeNew() {
+  const state = useAppState();
   const [expanded, setExpanded] = useState(true);
   const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
   const people = Object.values(state.people);

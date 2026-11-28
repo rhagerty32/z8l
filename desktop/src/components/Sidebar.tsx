@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { accountChoices, type AccountChoice } from "../accountSwitcher";
 import { accountPerson } from "../format";
@@ -8,7 +8,7 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, scheduledCount, unreadCount, type AppState } from "../store";
+import { FOLDERS, TABS, actions, scheduledCount, unreadCount, useAppPick, useListInputsVersion } from "../store";
 import { snoozedCount } from "../snooze";
 import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
 import { accountsPreview, sidebarPreview } from "../uiPreview";
@@ -88,7 +88,22 @@ function restoreMailFocus(restore: HTMLElement | null) {
   target.focus({ preventScroll: true });
 }
 
-export function Sidebar({ state }: { state: AppState }) {
+const SIDEBAR_KEYS = [
+  "account",
+  "google",
+  "nav",
+  "syncLabel",
+  "uiPreview",
+  "dataMode",
+  "gmailLabels",
+  "settingsOpen",
+  "conversations",
+  "messages",
+] as const;
+
+export const Sidebar = memo(function Sidebar() {
+  const state = useAppPick(SIDEBAR_KEYS);
+  useListInputsVersion();
   const account = state.account;
   const { open, isMobile } = useSidebar();
   const prefs = useAppPrefs();
@@ -770,7 +785,7 @@ export function Sidebar({ state }: { state: AppState }) {
     ) : null}
     </>
   );
-}
+});
 
 function GroupHeading({
   id,

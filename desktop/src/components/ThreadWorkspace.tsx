@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useAppPrefs } from "../appPrefs";
 import { messageUsesRichPreview } from "../emailHtml";
-import { actions, type AppState } from "../store";
+import { actions, useAppPick, type AppState } from "../store";
 import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
@@ -14,7 +14,18 @@ import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
 import type { Conversation } from "../types";
 
-function richHtmlConversationID(state: AppState): string | null {
+const WORKSPACE_KEYS = [
+  "threadLayout",
+  "selectedID",
+  "conversations",
+  "composing",
+  "uiPreview",
+  "messages",
+  "google",
+  "dataMode",
+] as const;
+
+function richHtmlConversationID(state: Pick<AppState, "conversations" | "messages">): string | null {
   for (const conversation of state.conversations) {
     const messages = state.messages[conversation.id] ?? [];
     if (messages.some((message) => messageUsesRichPreview(message, conversation.subject))) return conversation.id;
@@ -22,7 +33,8 @@ function richHtmlConversationID(state: AppState): string | null {
   return null;
 }
 
-export function ThreadWorkspace({ state }: { state: AppState }) {
+export const ThreadWorkspace = memo(function ThreadWorkspace() {
+  const state = useAppPick(WORKSPACE_KEYS);
   const prefs = useAppPrefs();
   const drag = useSplitDrag();
   const workspaceRef = useRef<HTMLElement>(null);
@@ -34,7 +46,7 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
   const preview = dropEnabled && drag.active ? drag.zone : null;
   const kind = layout?.kind ?? "single";
   const stack = layout?.stack ?? "top";
-  const find = useWorkspaceFind(state);
+  const find = useWorkspaceFind();
   const htmlSeed = useRef(htmlPreview()).current;
   const htmlRouted = useRef(false);
 
@@ -119,10 +131,10 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
       data-drop={dropEnabled ? "on" : "off"}
     >
       {state.composing ? (
-        <ComposeNew state={state} />
+        <ComposeNew />
       ) : multi ? (
         <LayoutPanes
-          state={state}
+          selectedID={state.selectedID}
           layout={layout!}
           panes={panes}
           workspaceRef={workspaceRef}
@@ -130,7 +142,6 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
       ) : conversation ? (
         <Thread
           key={conversation.id}
-          state={state}
           conversation={conversation}
           active
           dataPaneId={conversation.id}
@@ -141,15 +152,15 @@ export function ThreadWorkspace({ state }: { state: AppState }) {
       <ThreadSplitOverlay />
     </section>
   );
-}
+});
 
 function LayoutPanes({
-  state,
+  selectedID,
   layout,
   panes,
   workspaceRef,
 }: {
-  state: AppState;
+  selectedID: string | null;
   layout: ThreadLayout;
   panes: Conversation[];
   workspaceRef: RefObject<HTMLElement | null>;
@@ -159,9 +170,8 @@ function LayoutPanes({
   const renderPane = (conversation: Conversation, slot: string) => (
     <Thread
       key={conversation.id}
-      state={state}
       conversation={conversation}
-      active={state.selectedID === conversation.id}
+      active={selectedID === conversation.id}
       canDragPane
       dataPaneId={conversation.id}
       slot={slot}
@@ -229,7 +239,7 @@ function LayoutPanes({
   );
 }
 
-function paneConversations(state: AppState, layout: ThreadLayout | null): Conversation[] {
+function paneConversations(state: Pick<AppState, "conversations">, layout: ThreadLayout | null): Conversation[] {
   if (!isMultiLayout(layout) || !layout) return [];
   return layout.ids
     .map((id) => state.conversations.find((item) => item.id === id) ?? null)

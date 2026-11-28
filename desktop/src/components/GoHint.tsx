@@ -15,7 +15,7 @@ import { arriveAtNav } from "../mailboxLanding";
 import { rememberSettingsReturn } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import { getBinding, shortcutKeyParts, type ShortcutBinding } from "../shortcuts";
-import { actions, type AppState } from "../store";
+import { actions, useAppPick } from "../store";
 import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 
 const UP_BINDING: ShortcutBinding = { key: "arrowup" };
@@ -32,16 +32,17 @@ function goContext(): GoContext {
   };
 }
 
+const GO_KEYS = ["nav"] as const;
+
 export function GoHint({
-  state,
   onClose,
   hold = false,
 }: {
-  state: AppState;
   onClose: () => void;
   /** Keep the hint up. Used when a preview URL opens it for a screenshot. */
   hold?: boolean;
 }) {
+  const state = useAppPick(GO_KEYS);
   const ctx = goContext();
   const targets = visibleGoTargets(ctx);
   const leader = getBinding("openGo");

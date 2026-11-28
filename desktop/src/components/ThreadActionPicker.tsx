@@ -13,7 +13,7 @@ import { Icon } from "../icons";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import type { ShortcutBinding } from "../shortcuts";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
-import { actions, type AppState } from "../store";
+import { actions, useAppPick, type AppState } from "../store";
 import { applyLabelSelection, bulkMove, bulkSnooze, bulkUnsnooze, idsTouching } from "../threadBulk";
 import { closeThreadPicker, getThreadPicker, subscribeThreadPicker } from "../threadPicker";
 import type { Mailbox } from "../types";
@@ -37,13 +37,16 @@ const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | 
   { id: "trash", label: "Trash", icon: "trash" },
 ];
 
-export function ThreadActionPicker({ state }: { state: AppState }) {
+const PICKER_KEYS = ["conversations", "gmailLabels"] as const;
+
+export function ThreadActionPicker() {
   const request = useSyncExternalStore(subscribeThreadPicker, getThreadPicker, getThreadPicker);
   if (!request) return null;
-  return <PickerFrame key={request.token} state={state} />;
+  return <PickerFrame key={request.token} />;
 }
 
-function PickerFrame({ state }: { state: AppState }) {
+function PickerFrame() {
+  const state = useAppPick(PICKER_KEYS);
   const request = getThreadPicker();
   const inputRef = useRef<HTMLInputElement>(null);
   const moveSeeded = useRef(false);
@@ -354,7 +357,7 @@ function PickerFrame({ state }: { state: AppState }) {
   );
 }
 
-function rowIcon(kind: "label" | "snooze" | "move", row: PickerOption, state: AppState) {
+function rowIcon(kind: "label" | "snooze" | "move", row: PickerOption, state: Pick<AppState, "gmailLabels">) {
   if (row.kind === "create") return <Plus size={14} strokeWidth={1.75} aria-hidden />;
   if (kind === "snooze" || row.kind === "wake" || row.kind === "typed") return <Icon name="snooze" size={14} />;
   if (kind === "move") {

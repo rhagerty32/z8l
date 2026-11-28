@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
-import { emailHtmlForBubble, looksLikeHtml, messageUsesRichPreview } from "../emailHtml";
+import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview } from "../emailHtml";
 import { peelEmail } from "../emailPeel";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./RawHtmlViewer";
@@ -52,7 +52,7 @@ import {
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
-import { actions, type AppState } from "../store";
+import { actions, useAppStable, type StableState } from "../store";
 import {
   highlightHtmlRoot,
   highlightPlain,
@@ -69,7 +69,6 @@ import {
   bubbleSenderLabel,
   digestContaining,
   digestMinCount,
-  peelHtmlSignature,
   presentTimeline,
   quoteMeta,
   splitSignature,
@@ -96,6 +95,7 @@ import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./Attachm
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
+import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { ShortcutHint } from "./ShortcutHint";
 import { GrokBotHeaderButton } from "./GrokBotSend";
@@ -105,8 +105,32 @@ import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarge
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
+type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
+
+/**
+ * The reply editor with its own text state. Keystrokes update this component and `replyDrafts`
+ * (memory now, storage on a debounce); the rest of the app does not hear about them. Outside changes
+ * (an AI draft, a restore after a failed send, a discard) arrive through `useReplyDraftExternal`.
+ */
+function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
+  const external = useReplyDraftExternal(conversationId);
+  const [value, setValue] = useState(() => replyDrafts.get(conversationId));
+  const [seenRev, setSeenRev] = useState(external.rev);
+  if (seenRev !== external.rev) {
+    setSeenRev(external.rev);
+    setValue(external.html);
+  }
+  const onChange = useCallback(
+    (html: string) => {
+      setValue(html);
+      replyDrafts.edit(conversationId, html);
+    },
+    [conversationId],
+  );
+  return <Composer {...props} value={value} onChange={onChange} />;
+}
+
 export function Thread({
-  state,
   conversation,
   active = true,
   onActivate,
@@ -115,7 +139,6 @@ export function Thread({
   slot,
   restIndex,
 }: {
-  state: AppState;
   conversation: Conversation;
   active?: boolean;
   onActivate?: () => void;
@@ -124,6 +147,7 @@ export function Thread({
   slot?: string;
   restIndex?: number;
 }) {
+  const state = useAppStable();
   const prefs = useAppPrefs();
   useShortcutBindings();
   const splitDrag = useSplitDrag();
@@ -149,7 +173,8 @@ export function Thread({
   const classifyMessage = useCallback((message: Message) => {
     classifyLatest.current(message);
   }, []);
-  const draft = state.draftByThread[conversation.id] ?? "";
+  // Draft text is not in the app store. Only "has any text" is read here, so typing does not re-render Thread.
+  const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
     () => typingKeysForThread(conversation, messages),
@@ -161,7 +186,7 @@ export function Thread({
   const [dismissed, setDismissed] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const workspaceFind = useWorkspaceFind(state);
+  const workspaceFind = useWorkspaceFind();
   const findOpen = workspaceFind.open;
   const findQuery = workspaceFind.query;
   const [expandedBranchIDs, setExpandedBranchIDs] = useState<Set<string>>(new Set());
@@ -341,9 +366,9 @@ export function Thread({
       reportTailscaleTyping([], false);
       return;
     }
-    const typing = editorPlainText(draft).length > 0 && typingKeys.length > 0;
+    const typing = draftHasText && typingKeys.length > 0;
     reportTailscaleTyping(typingKeys, typing);
-  }, [active, conversation.id, draft, typingKeys]);
+  }, [active, conversation.id, draftHasText, typingKeys]);
 
   useEffect(() => {
     return () => reportTailscaleTyping([], false);
@@ -461,7 +486,7 @@ export function Thread({
 
   useEffect(() => {
     if (!active || !state.draftReplyAvailable || dismissed) return;
-    if (editorPlainText(draft)) return;
+    if (draftHasText) return;
     const last = messages.at(-1);
     if (!last || selfEmails.has(last.from.toLowerCase())) {
       setSuggestedHTML(null);
@@ -499,7 +524,7 @@ export function Thread({
     active &&
     state.draftReplyAvailable &&
     !dismissed &&
-    !editorPlainText(draft) &&
+    !draftHasText &&
     Boolean(messages.at(-1) && !selfEmails.has(messages.at(-1)!.from.toLowerCase())) &&
     (suggesting || Boolean(suggestedHTML));
 
@@ -508,7 +533,7 @@ export function Thread({
     setDrafting(true);
     setDraftError(null);
     try {
-      const html = await generateReply(state, conversation, messages, draft);
+      const html = await generateReply(state, conversation, messages, getReplyDraft(conversation.id));
       actions().setThreadDraft(conversation.id, html);
       setDismissed(true);
     } catch (error) {
@@ -725,10 +750,9 @@ export function Thread({
         </div>
       </div>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
-      <Composer
+      <ReplyComposer
+        conversationId={conversation.id}
         placeholder={replyPlaceholder(others)}
-        value={draft}
-        onChange={(value) => actions().setThreadDraft(conversation.id, value)}
         onSend={() => actions().sendReply(conversation.id)}
         reviewKey={conversation.id}
         accountId={state.account?.email}
@@ -770,7 +794,7 @@ export function Thread({
         onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
         dock="reply"
         canDiscard={Boolean(
-          editorPlainText(draft) ||
+          draftHasText ||
             state.draftAttachmentsByThread[conversation.id]?.length ||
             state.pendingLabelsByThread[conversation.id]?.length ||
             addressingCustomized,
@@ -998,7 +1022,7 @@ function threadScrolledToEnd(el: HTMLElement) {
   return el.scrollHeight - el.clientHeight - el.scrollTop <= 40;
 }
 
-function personForTyper(state: AppState, typer: { email: string; name: string }): Person {
+function personForTyper(state: StableState, typer: { email: string; name: string }): Person {
   const email = typer.email.toLowerCase();
   const known = state.people[email] ?? state.people[typer.email];
   if (known) return known;
@@ -1059,7 +1083,7 @@ function TimelineRow({
   onViewRaw,
 }: {
   item: PresentedItem;
-  state: AppState;
+  state: StableState;
   expandedBranchIDs: Set<string>;
   expandedDigestIDs: Set<string>;
   findQuery: string;
@@ -1221,7 +1245,7 @@ function SenderDigest({
   onViewRaw,
 }: {
   item: SenderDigestItem;
-  state: AppState;
+  state: StableState;
   expanded: boolean;
   findQuery: string;
   findHit: ThreadFindHit | null;
@@ -1333,7 +1357,7 @@ function SystemEvent({
 }
 
 async function generateReply(
-  state: AppState,
+  state: StableState,
   conversation: Conversation,
   messages: Message[],
   notes: string,
@@ -2109,16 +2133,8 @@ function MessageBody({
       );
     }
   }
-  let rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
-  if (rawHtml && hideSignature) rawHtml = peelHtmlSignature(rawHtml).visible;
-  const safe = rawHtml
-    ? emailHtmlForBubble(rawHtml, {
-        senderName,
-        senderEmail: message.from,
-        knownSignature,
-        peelSignature: hideSignature,
-      })
-    : "";
+  const bodyHints = { hideSignature, senderName, knownSignature };
+  const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {
     return (
       <div className="message-clamp">
@@ -2127,12 +2143,7 @@ function MessageBody({
       </div>
     );
   }
-  const plain = peelEmail(looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body, {
-    senderName,
-    senderEmail: message.from,
-    knownSignature,
-    peelSignature: hideSignature,
-  }).visibleText.trim();
+  const plain = messageBubblePlain(message, bodyHints);
   if (!plain) return null;
   const bodyHit = findHit?.field === "body" && findHit.messageID === message.id ? findHit : null;
   const parts = highlightPlain(plain, findQuery, bodyHit, "body", message.id);
@@ -2236,7 +2247,7 @@ function quotedBodyFrom(messages: Message[], email: string | null, selfEmail?: s
   return plain || null;
 }
 
-function senderPerson(state: AppState): Person | null {
+function senderPerson(state: StableState): Person | null {
   if (!state.account) return null;
   return (
     state.people[state.account.email] ?? {
@@ -2257,7 +2268,7 @@ function replyPlaceholder(others: Person[]): string {
 type RawSection = "headers" | "plain" | "mime" | "html";
 
 function replyAround(
-  state: AppState,
+  state: StableState,
   conversation: Conversation,
   message: Message,
   mode: "reply" | "replyAll",
@@ -2287,7 +2298,7 @@ function replyAround(
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
 }
 
-function forwardMessage(state: AppState, conversation: Conversation, message: Message) {
+function forwardMessage(state: StableState, conversation: Conversation, message: Message) {
   const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
   const date = new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
   const to = message.recipientEmails.join(", ");
@@ -2321,7 +2332,7 @@ function forwardSubject(subject: string) {
   return `Fwd: ${trimmed}`;
 }
 
-function copySenderName(state: AppState, message: Message): string {
+function copySenderName(state: StableState, message: Message): string {
   const person = state.people[message.from.toLowerCase()] ?? state.people[message.from];
   if (person?.name.trim()) return person.name.trim();
   if (state.account && message.from.toLowerCase() === state.account.email.toLowerCase()) {
@@ -2352,7 +2363,7 @@ function fullHtmlBody(message: Message) {
   return "";
 }
 
-function conversationSubject(state: AppState, conversationID: string) {
+function conversationSubject(state: StableState, conversationID: string) {
   return state.conversations.find((item) => item.id === conversationID)?.subject ?? "";
 }
 
@@ -2446,7 +2457,7 @@ function RawMessageSheet({
   onSection,
   onClose,
 }: {
-  state: AppState;
+  state: StableState;
   conversation: Conversation;
   message: Message;
   section: RawSection;

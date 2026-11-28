@@ -19,7 +19,7 @@ import {
   isTypingTarget,
   type ShortcutBinding,
 } from "../shortcuts";
-import { actions, type AppState, type SettingsSection } from "../store";
+import { actions, useAppState, type AppState, type SettingsSection } from "../store";
 import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { Icon } from "../icons";
@@ -128,7 +128,13 @@ function settingsReturnTarget(stored: HTMLElement | null): HTMLElement | null {
   return document.querySelector<HTMLElement>("[data-sidebar-account]");
 }
 
-export function SettingsModal({ state }: { state: AppState }) {
+/** Mounted only while Settings is open. */
+export function SettingsModal() {
+  const state = useAppState();
+  return <SettingsModalView state={state} />;
+}
+
+function SettingsModalView({ state }: { state: AppState }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const previewSeed = useRef(settingsPreview()).current;

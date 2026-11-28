@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { MessageSquare } from "lucide-react";
 import { getAppPrefs, useAppPrefs } from "../appPrefs";
 import {
   accountPerson,
@@ -769,64 +770,63 @@ function ConversationRow({
                   <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
                 </span>
               ) : null}
+              <span className="conv-top-end">
+                <span className="conv-top-meta">
+                  <span
+                    className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
+                    title={
+                      last?.scheduledAt
+                        ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
+                        : last?.isDraft
+                          ? "Scheduled · not sent yet"
+                          : undefined
+                    }
+                  >
+                    {last ? <ReviewBadge messageId={last.id} /> : null}
+                    {last?.scheduledAt ? (
+                      <>
+                        <Icon name="snooze" size={11} />
+                        {messageTime(last.scheduledAt)}
+                      </>
+                    ) : last?.isDraft ? (
+                      <>
+                        <Icon name="snooze" size={11} />
+                        Scheduled
+                      </>
+                    ) : (
+                      relativeListTime(conversation.lastMessageAt)
+                    )}
+                  </span>
+                </span>
+                <OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />
+              </span>
             </div>
-            {subject || preview ? (
-              <div className="conv-detail">
-                {subject ? <span className="conv-title">{subject}</span> : null}
-                {subject && preview ? <span className="conv-dot" aria-hidden="true">·</span> : null}
-                {preview ? <span className="conv-snippet">{preview}</span> : null}
-              </div>
-            ) : null}
+            <div className="conv-detail">
+              <span className={subject ? "conv-title" : "conv-title is-empty"}>{subject || preview || "(no subject)"}</span>
+              {labels.length > 0 || attachCount > 0 || messageCount > 1 ? (
+                <span className="conv-glyphs">
+                  <ListLabelChips labels={labels} />
+                  {attachCount > 0 ? (
+                    <span
+                      className="conv-count"
+                      title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
+                      aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
+                    >
+                      <Icon name="paperclip" size={11} />
+                      {attachCount}
+                    </span>
+                  ) : null}
+                  {messageCount > 1 ? (
+                    <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
+                      <MessageSquare size={11} strokeWidth={1.75} aria-hidden="true" />
+                      {messageCount}
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
           </>
         )}
-      </div>
-      <div className="conv-rail">
-        <ListLabelChips labels={labels} />
-        {attachCount > 0 ? (
-          <span
-            className="conv-count"
-            title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-            aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-          >
-            <Icon name="paperclip" size={11} />
-            {attachCount}
-          </span>
-        ) : null}
-        {messageCount > 1 ? (
-          <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
-            {messageCount}
-          </span>
-        ) : null}
-        <span className="conv-top-end">
-          <span className="conv-top-meta">
-            <span
-              className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
-              title={
-                last?.scheduledAt
-                  ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
-                  : last?.isDraft
-                    ? "Scheduled · not sent yet"
-                    : undefined
-              }
-            >
-              {last ? <ReviewBadge messageId={last.id} /> : null}
-              {last?.scheduledAt ? (
-                <>
-                  <Icon name="snooze" size={11} />
-                  {messageTime(last.scheduledAt)}
-                </>
-              ) : last?.isDraft ? (
-                <>
-                  <Icon name="snooze" size={11} />
-                  Scheduled
-                </>
-              ) : (
-                relativeListTime(conversation.lastMessageAt)
-              )}
-            </span>
-          </span>
-          <OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />
-        </span>
       </div>
     </div>
   );
@@ -843,14 +843,13 @@ function listSenderName(state: AppState, conversation: Conversation): string {
 
 function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
   if (labels.length === 0) return null;
-  const shown = labels.slice(0, 2);
+  const shown = labels.slice(0, 3);
   const extra = labels.length - shown.length;
   return (
     <span className="conv-labels" aria-label={labels.map((label) => label.name).join(", ")}>
       {shown.map((label) => (
         <span key={label.id} className="conv-label" title={label.name}>
           <span className="conv-label-dot" style={{ background: labelSwatch(label) }} />
-          <span className="conv-label-name">{label.name}</span>
         </span>
       ))}
       {extra > 0 ? <span className="conv-count">+{extra}</span> : null}

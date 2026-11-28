@@ -40,6 +40,7 @@ import { useThreadMultiSelect } from "../threadMultiSelect";
 import {
   paletteContextLabel,
   readPaletteRecent,
+  recentRank,
   rememberPaletteCommand,
   scoreFields,
 } from "../commandPaletteMatch";
@@ -621,7 +622,13 @@ export function CommandPalette({
                       tabIndex={-1}
                       role="option"
                       aria-selected={selected}
-                      className={selected ? "command-palette-row is-active" : "command-palette-row"}
+                      className={[
+                        "command-palette-row",
+                        selected ? "is-active" : "",
+                        row.kind === "command" ? "is-command" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                       onMouseEnter={() => setActive(index)}
                       onClick={() => run(index)}
                     >
@@ -1412,6 +1419,7 @@ function buildRows(
   multiIds: string[],
 ): PaletteRow[] {
   const query = rawQuery.trim();
+  const recentIds = readPaletteRecent();
   const matched = paletteCommands(state, showKeyboardHelp, onOpenGo, multiIds)
     .map((item) => {
       const hit = commandMatch(item, query);
@@ -1465,6 +1473,8 @@ function buildRows(
     }
     if (b.score !== a.score) return b.score - a.score;
     if (a.kind === "command" && b.kind === "command") {
+      const byRecent = recentRank(recentIds, a.item.id) - recentRank(recentIds, b.item.id);
+      if (byRecent) return byRecent;
       const byPin = pinRank(a.item.id) - pinRank(b.item.id);
       if (byPin) return byPin;
     }
@@ -1485,9 +1495,11 @@ function buildRows(
 
   const byId = new Map(matched.map((entry) => [entry.item.id, entry]));
   const recent: PaletteRow[] = [];
-  for (const id of readPaletteRecent()) {
+  const recentShown = new Set<string>();
+  for (const id of recentIds) {
     const entry = byId.get(id);
     if (!entry) continue;
+    recentShown.add(id);
     recent.push({ kind: "command", item: { ...entry.item, group: "recent" }, titleIndexes: [] });
   }
   const seen = new Set<string>();
@@ -1499,7 +1511,9 @@ function buildRows(
     recentSearches.push({ kind: "recentSearch", item: { id: encodeURIComponent(trimmed), query: trimmed } });
     if (recentSearches.length >= MAIL_SEARCH_RECENT_LIMIT) break;
   }
-  return [...recentSearches, ...recent, ...rows];
+  // Recent commands lead the home list, so they are not repeated further down it.
+  const rest = rows.filter((row) => !(row.kind === "command" && recentShown.has(row.item.id)));
+  return [...recentSearches, ...recent, ...rest];
 }
 
 function composerPaletteCommands(state: AppState): PaletteCommand[] {

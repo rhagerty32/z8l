@@ -34,12 +34,18 @@
   --motion-med: 0.14s;
   --motion-panel: 0.14s;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+  --conv-row-height: 52px;
+  --scrim: rgb(0 0 0 / 0.28);
+  --focus-accent: #d57878;
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   --type-kicker: 11px;
   --type-caption: 12px;
   --type-body: 13px;
   --type-title: 14px;
   --type-display: 16px;
+  /* Rich-text and full-card headings only. UI chrome stays on the five tokens above (11 px minimum). */
+  --type-h2: 20px;
+  --type-h1: 24px;
   --danger: #ff6b6b;
   --in: #2e2e2e;
   --out: var(--accent-soft);
@@ -97,6 +103,7 @@
     --sched: #b8860b;
     --sched-soft: rgba(200, 150, 40, 0.16);
     --shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
+    --scrim: rgb(0 0 0 / 0.14);
     --shadow-peek: 0 1px 2px rgba(0, 0, 0, 0.04), 8px 0 28px rgba(0, 0, 0, 0.1), 0 10px 24px rgba(0, 0, 0, 0.06);
     --background: var(--bg);
     --foreground: var(--text);
@@ -145,6 +152,7 @@
   --sched: #b8860b;
   --sched-soft: rgba(200, 150, 40, 0.16);
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
+  --scrim: rgb(0 0 0 / 0.14);
   --shadow-peek: 0 1px 2px rgba(0, 0, 0, 0.04), 8px 0 28px rgba(0, 0, 0, 0.1), 0 10px 24px rgba(0, 0, 0, 0.06);
   --background: var(--bg);
   --foreground: var(--text);
@@ -291,15 +299,13 @@ html.electron .settings-pane {
   place-items: center;
   padding: 28px 20px;
   background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
-  backdrop-filter: blur(10px);
   -webkit-app-region: no-drag;
   animation: settings-overlay-in 0.16s var(--ease-out);
-  transition: background 0.18s var(--ease-out), backdrop-filter 0.18s var(--ease-out);
+  transition: background var(--motion-med) var(--ease-out);
 }
 
 .settings-overlay.is-preview {
   background: rgb(0 0 0 / 0.14);
-  backdrop-filter: blur(2px);
 }
 
 @keyframes settings-overlay-in {
@@ -361,7 +367,7 @@ html.electron .settings-pane {
 
 .settings-modal-kicker {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -463,7 +469,7 @@ html.electron .settings-pane {
 .settings-modal-filter:focus-within {
   border-radius: 6px;
   border-bottom-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text-2);
 }
 
@@ -501,7 +507,7 @@ html.electron .settings-pane {
 .settings-modal .settings-search:focus-within {
   border-radius: 6px;
   border-bottom-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-modal .settings-body > .settings-field {
@@ -516,7 +522,7 @@ html.electron .settings-pane {
 .settings-modal select:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-modal .settings-body {
@@ -542,7 +548,7 @@ html.electron .settings-pane {
 }
 
 .settings-modal .attach-preview-chip:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-modal .settings-nav-row.is-active:not(:focus):not(:focus-visible):not(.is-selected) {
@@ -561,7 +567,7 @@ html.electron .settings-pane {
 }
 
 .settings-modal .settings-nav-row:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -578,7 +584,7 @@ html.electron .settings-pane {
   gap: 8px;
   padding: 6px 4px 2px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -751,7 +757,8 @@ html[data-window-gradient="true"] .shell {
      the shell window-gradient (--theme-selected mix). */
   background: var(--bg-sidebar, var(--bg));
   background-image: none;
-  transition: width var(--motion-panel) var(--ease-out) !important;
+  /* Layout snaps; the panel itself slides and fades (transform and opacity only). */
+  transition: none !important;
 }
 
 .shell > [data-slot="sidebar-wrapper"] [data-slot="sidebar-container"] {
@@ -760,7 +767,18 @@ html[data-window-gradient="true"] .shell {
   bottom: 0;
   height: auto;
   background: transparent;
-  transition: left var(--motion-panel) var(--ease-out) !important;
+  left: 0 !important;
+  transform: none;
+  opacity: 1;
+  transition:
+    transform var(--motion-panel) var(--ease-out),
+    opacity var(--motion-panel) var(--ease-out) !important;
+}
+
+.shell > [data-slot="sidebar-wrapper"]:not(.is-sidebar-peek) [data-collapsible="offcanvas"] [data-slot="sidebar-container"] {
+  transform: translateX(-100%);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .shell > [data-slot="sidebar-wrapper"].is-sidebar-peek,
@@ -787,7 +805,8 @@ html[data-window-gradient="true"] .shell {
 }
 
 .shell > [data-slot="sidebar-wrapper"].is-sidebar-peek [data-slot="sidebar-container"] {
-  left: var(--shell-inset) !important;
+  transform: translateX(var(--shell-inset));
+  opacity: 1;
 }
 
 .shell > [data-slot="sidebar-wrapper"].is-sidebar-peek [data-slot="sidebar-inner"],
@@ -810,7 +829,7 @@ html[data-window-gradient="true"] .shell {
 .mail-main {
   --inspector-col: 0px;
   display: grid !important;
-  grid-template-columns: var(--list-width, 292px) minmax(0, 1fr) var(--inspector-col);
+  grid-template-columns: var(--list-width, 360px) minmax(0, 1fr) var(--inspector-col);
   grid-template-rows: minmax(0, 1fr);
   flex: 1 1 0;
   min-width: 0;
@@ -824,7 +843,8 @@ html[data-window-gradient="true"] .shell {
   border-radius: var(--shell-radius);
   border: 1px solid var(--border);
   background: var(--bg-card) !important;
-  transition: --inspector-col var(--motion-panel) var(--ease-out);
+  /* The inspector column snaps to its width. The pane overlays it and fades and slides in. */
+  position: relative;
 }
 
 .mail-main:not(.is-list-closed) .list-pane {
@@ -834,7 +854,6 @@ html[data-window-gradient="true"] .shell {
 .mail-main > .thread-pane,
 .mail-main > .thread-workspace {
   margin-right: 0;
-  transition: margin-right var(--motion-panel) var(--ease-out);
 }
 
 .mail-main.is-inspector-open {
@@ -928,7 +947,7 @@ html.is-panel-resizing .inspector-pane {
 .sidebar-brand {
   padding: 0 16px 12px;
   font-weight: 620;
-  font-size: 15px;
+  font-size: var(--type-title);
   letter-spacing: -0.03em;
 }
 
@@ -978,7 +997,7 @@ html.is-panel-resizing .inspector-pane {
 
 .nav-count {
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-3);
 }
 
@@ -1175,7 +1194,7 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
   min-width: 0;
   padding: 2px 8px 8px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   -webkit-app-region: no-drag;
@@ -1260,7 +1279,7 @@ button.sidebar-account-btn.is-kb-focus:not(.is-on) {
 
 button.sidebar-account-btn:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--unread-accent, #d57878) 72%, white));
+  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--focus-accent) 72%, white));
   z-index: 1;
 }
 
@@ -1271,7 +1290,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--unread-accent, #d57878) 72%, white));
+  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--focus-accent) 72%, white));
   z-index: 1;
 }
 
@@ -1319,7 +1338,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 }
 
 .sidebar-nav-shell {
-  --row-focus: color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white);
+  --row-focus: var(--focus-accent);
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
@@ -1392,7 +1411,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 [data-collapsible="icon"] .sidebar-pulse-part {
   min-width: 1.6em;
   text-align: center;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 600;
 }
 
@@ -1486,7 +1505,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
 .sidebar-nav-section {
   padding: 0 8px 1px;
   margin: 0;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1520,7 +1539,7 @@ button.sidebar-account-btn.is-on .sidebar-account-caret {
   padding: 0 8px;
   overflow: visible;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 1.2;
   color: var(--text-2);
@@ -1581,7 +1600,7 @@ button.sidebar-account-btn.is-kb-focus {
   background: transparent;
   color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 72%, transparent);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -1611,7 +1630,7 @@ button.sidebar-account-btn.is-kb-focus {
   min-width: 2.5ch;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 500;
   line-height: 1;
   text-align: right;
@@ -1635,7 +1654,7 @@ button.sidebar-account-btn.is-kb-focus {
   margin: 0;
   padding: 5px 2px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -1653,7 +1672,7 @@ button.sidebar-account-btn.is-kb-focus {
 
 [data-sidebar="menu-button"].sidebar-nav-btn > .sidebar-nav-count.is-quiet {
   min-width: 2.8ch;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0.02em;
   color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 70%, transparent);
@@ -1712,7 +1731,7 @@ button.sidebar-account-btn.is-kb-focus {
 }
 
 .sidebar-name {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 560;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -1742,7 +1761,7 @@ button.sidebar-account-btn.is-kb-focus {
   border: 0;
   background: transparent;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   padding: 4px;
   -webkit-app-region: no-drag;
 }
@@ -1776,7 +1795,7 @@ button.sidebar-account-btn.is-kb-focus {
   border-radius: 8px;
   background: #1a1a1a;
   border: 1px solid rgba(255, 255, 255, 0.1);
-  font-size: 12px;
+  font-size: var(--type-caption);
   white-space: nowrap;
   visibility: hidden;
   opacity: 0;
@@ -1813,7 +1832,7 @@ button.sidebar-account-btn.is-kb-focus {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text-3);
   font-family: inherit;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1;
 }
 
@@ -1836,7 +1855,7 @@ button.sidebar-account-btn.is-kb-focus {
   border-radius: 7px;
   background: transparent;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--type-body);
   -webkit-app-region: no-drag;
 }
 
@@ -1858,7 +1877,7 @@ button.sidebar-account-btn.is-kb-focus {
 
 .settings-nav-label {
   padding: 8px 10px 6px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   color: var(--text-3);
   letter-spacing: 0.02em;
@@ -1946,7 +1965,7 @@ button.sidebar-account-btn.is-kb-focus {
   border: 0;
   background: transparent;
   outline: none;
-  font-size: 13px;
+  font-size: var(--type-body);
   color: var(--text);
 }
 
@@ -1970,7 +1989,7 @@ button.sidebar-account-btn.is-kb-focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 16px;
+  font-size: var(--type-display);
   font-weight: 600;
 }
 
@@ -2023,7 +2042,7 @@ button.sidebar-account-btn.is-kb-focus {
   background: var(--bg-elev);
   box-shadow: var(--shadow);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 450;
   line-height: 1.4;
   text-align: left;
@@ -2297,7 +2316,7 @@ button.sidebar-account-btn.is-kb-focus {
 .settings-field-row .primary-chip {
   flex: none;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .settings-save {
@@ -2307,7 +2326,7 @@ button.sidebar-account-btn.is-kb-focus {
   border-radius: 8px;
   background: var(--bg-elev);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .settings-save:hover:not(:disabled) {
@@ -2322,7 +2341,7 @@ button.sidebar-account-btn.is-kb-focus {
 
 .settings-save-note {
   flex: none;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-3);
 }
 
@@ -2402,7 +2421,7 @@ button.sidebar-account-btn.is-kb-focus {
   border-radius: 8px;
   background: var(--bg-elev);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .theme-option:hover {
@@ -2677,13 +2696,13 @@ button.sidebar-account-btn.is-kb-focus {
 }
 
 .theme-preset strong {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 620;
 }
 
 .theme-preset em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1.35;
   color: var(--text-3);
 }
@@ -2715,7 +2734,7 @@ button.sidebar-account-btn.is-kb-focus {
 }
 
 .theme-color-note {
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-3);
 }
 
@@ -2753,7 +2772,7 @@ button.sidebar-account-btn.is-kb-focus {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 560;
   color: var(--text);
 }
@@ -2761,7 +2780,7 @@ button.sidebar-account-btn.is-kb-focus {
 .theme-color-label em {
   font-style: normal;
   font-weight: 400;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   color: var(--text-3);
 }
 
@@ -2822,7 +2841,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .theme-color-hex {
@@ -2832,7 +2851,7 @@ button.theme-color-swatch:focus-visible {
   background: transparent;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--type-caption);
   letter-spacing: 0.02em;
   outline: none;
 }
@@ -3117,7 +3136,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .settings-save:focus-visible,
 .settings-theme .theme-color-edit:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -3165,7 +3184,7 @@ button.theme-color-swatch:focus-visible {
 }
 
 .settings-theme .theme-tab.is-active:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 /* Density, preview, signature mode, and Align sit on the section. No second tray. */
@@ -3214,7 +3233,7 @@ button.theme-color-swatch:focus-visible {
 
 .settings-theme .pref-segment button.is-active:focus-visible,
 .settings-signature .pref-segment button.is-active:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-theme .pref-toggle-row .pref-switch:focus-visible {
@@ -3224,7 +3243,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .pref-accent.is-active {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--bg-elev) 80%, var(--bg-list)),
-    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 78%, var(--text));
+    0 0 0 4px color-mix(in srgb, var(--focus-accent) 78%, var(--text));
 }
 
 /* Toggle stacks sit on the section. No second tray. */
@@ -3277,7 +3296,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .pref-toggle-row:focus-within {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -3316,7 +3335,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .settings-save:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
   z-index: 1;
 }
@@ -3336,7 +3355,7 @@ button.theme-color-swatch:focus-visible {
 .settings-theme .theme-color-actions .ghost-chip:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
   z-index: 1;
 }
@@ -3368,7 +3387,7 @@ button.theme-color-swatch:focus-visible {
   border-color: transparent;
   border-bottom-color: transparent;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -3377,7 +3396,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -3423,7 +3442,7 @@ button.theme-color-swatch:focus-visible {
 
 .settings-header h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--type-display);
   font-weight: 650;
   letter-spacing: -0.03em;
 }
@@ -3684,7 +3703,7 @@ button.theme-color-swatch:focus-visible {
 
 .general-settings-status {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1.35;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
@@ -3726,7 +3745,7 @@ button.theme-color-swatch:focus-visible {
 .general-list-row.is-selected {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -3772,7 +3791,7 @@ button.theme-color-swatch:focus-visible {
   z-index: 1;
   height: 22px;
   padding: 0 7px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   color: var(--text-3);
 }
 
@@ -3794,7 +3813,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   border-bottom-color: transparent;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-pane .pref-add-row .pref-add-action,
@@ -3811,7 +3830,7 @@ button.theme-color-swatch:focus-visible {
 
 .settings-general .theme-option.pref-choice:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -3825,7 +3844,7 @@ button.theme-color-swatch:focus-visible {
 .settings-general .pref-switch:focus-visible,
 .settings-general .general-row-action:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -3912,7 +3931,7 @@ button.theme-color-swatch:focus-visible {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -3950,7 +3969,7 @@ button.theme-color-swatch:focus-visible {
 .account-action-row.is-selected {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -4024,7 +4043,7 @@ button.theme-color-swatch:focus-visible {
 .settings-accounts .ghost-chip:focus-visible,
 .settings-accounts .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-accounts .ghost-chip:focus-visible {
@@ -4240,7 +4259,7 @@ button.theme-color-swatch:focus-visible {
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 700;
   flex: none;
 }
@@ -4289,19 +4308,19 @@ button.theme-color-swatch:focus-visible {
 
 .settings-shortcuts .settings-search:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-shortcuts .settings-search input {
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .settings-shortcuts .text-btn[data-shortcut-restore]:focus-visible,
 .settings-shortcuts .shortcut-reset:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -4377,7 +4396,7 @@ button.theme-color-swatch:focus-visible {
   margin-top: auto;
   padding: 7px 10px 2px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -4402,14 +4421,14 @@ button.theme-color-swatch:focus-visible {
   grid-template-columns: minmax(0, 1fr) 200px;
   gap: 24px;
   padding: 0 8px 10px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   color: var(--text-3);
 }
 
 .shortcut-empty {
   margin: 8px 0;
-  font-size: 13px;
+  font-size: var(--type-body);
   color: var(--text-3);
 }
 
@@ -4503,7 +4522,7 @@ button.theme-color-swatch:focus-visible {
 .shortcut-row.is-listening {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -4517,7 +4536,7 @@ button.theme-color-swatch:focus-visible {
   justify-self: end;
   margin-right: 64px;
   z-index: 1;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.12s ease;
@@ -4566,7 +4585,7 @@ button.theme-color-swatch:focus-visible {
   border-radius: 999px;
   background: color-mix(in srgb, var(--hover) 80%, var(--bg-elev));
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
   line-height: 1.4;
@@ -4606,7 +4625,7 @@ button.theme-color-swatch:focus-visible {
   border-radius: 999px;
   background: color-mix(in srgb, var(--unread-accent, #d57878) 22%, var(--bg-elev));
   color: color-mix(in srgb, var(--unread-accent, #d57878) 72%, #fff);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 600;
   letter-spacing: 0.01em;
   line-height: 1;
@@ -4618,12 +4637,12 @@ button.theme-color-swatch:focus-visible {
   height: 6px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--unread-accent, #d57878) 82%, #fff);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--unread-accent, #d57878) 28%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-accent) 28%, transparent);
 }
 
 .shortcut-key-recording {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1;
 }
 
@@ -4685,7 +4704,7 @@ button.theme-color-swatch:focus-visible {
 .list-select-count {
   flex: none;
   margin-right: 4px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
@@ -4713,7 +4732,7 @@ button.theme-color-swatch:focus-visible {
   color: var(--text-2);
   border-radius: 6px;
   padding: 2px 5px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 520;
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -4736,7 +4755,7 @@ button.theme-color-swatch:focus-visible {
   height: 18px;
   min-width: 18px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
 }
 
 .list-header-leading {
@@ -4769,7 +4788,7 @@ button.theme-color-swatch:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 520;
   letter-spacing: -0.01em;
   color: var(--text-3);
@@ -4865,7 +4884,7 @@ button.theme-color-swatch:focus-visible {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
   color: var(--text);
 }
 
@@ -4875,7 +4894,7 @@ button.theme-color-swatch:focus-visible {
 .settings-shortcuts .shortcut-row.is-listening {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
   z-index: 1;
 }
@@ -4904,7 +4923,7 @@ button.theme-color-swatch:focus-visible {
 
 .ghost-chip {
   padding: 5px 9px;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .primary-chip {
@@ -4917,7 +4936,7 @@ button.theme-color-swatch:focus-visible {
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 78%, #111);
   color: #fff;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 560;
 }
 
@@ -4948,7 +4967,7 @@ button.theme-color-swatch:focus-visible {
   border: 0;
   background: transparent;
   outline: none;
-  font-size: 13px;
+  font-size: var(--type-body);
   color: var(--text);
 }
 
@@ -4988,7 +5007,7 @@ button.theme-color-swatch:focus-visible {
   flex-direction: column;
   justify-content: flex-start;
   gap: 0;
-  height: auto;
+  height: var(--conv-row-height);
   padding: 7px 12px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
 }
@@ -5091,7 +5110,7 @@ button.theme-color-swatch:focus-visible {
 
 .pin-cell:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 72%, white);
 }
 
 .pin-cell.is-selected {
@@ -5099,13 +5118,13 @@ button.theme-color-swatch:focus-visible {
 }
 
 .pin-cell.is-selected:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
 }
 
 .pin-title {
   width: 100%;
   max-width: 100%;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 500;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -5184,17 +5203,18 @@ button.theme-color-swatch:focus-visible {
 }
 
 .conv-row > .unread-dot {
-  margin-top: 6px;
+  align-self: start;
+  margin-top: 14px;
 }
 
 /* Rows sit on the list pane. A hairline separates them; selection is a wash. */
 .conv-row {
-  --row-focus: color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white);
+  --row-focus: var(--focus-accent);
   position: relative;
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-columns: 10px minmax(0, 1fr);
   column-gap: 8px;
-  align-items: start;
+  align-items: center;
   width: auto;
   margin: 0;
   border: 0;
@@ -5202,7 +5222,9 @@ button.theme-color-swatch:focus-visible {
   border-radius: 0;
   background: transparent;
   text-align: left;
-  padding: 5px 10px 6px 12px;
+  padding: 0 12px;
+  height: var(--conv-row-height);
+  overflow: hidden;
   cursor: pointer;
   transition: background var(--motion-fast) ease;
 }
@@ -5252,7 +5274,7 @@ button.theme-color-swatch:focus-visible {
 .conv-row.is-unread.is-selected:focus-visible,
 .conv-row.is-selected:focus-visible,
 .pin-cell.is-selected:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white));
+  box-shadow: inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--focus-accent) 72%, white));
 }
 
 /* Checked rows are a quiet wash and a left bar. The focus ring stays the inset stroke. */
@@ -5280,7 +5302,7 @@ button.theme-color-swatch:focus-visible {
 .conv-row.is-selected.is-checked:focus-visible,
 .pin-cell.is-selected.is-checked:focus-visible {
   box-shadow:
-    inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white)),
+    inset 0 0 0 2px var(--row-focus, color-mix(in srgb, var(--focus-accent) 72%, white)),
     inset 3px 0 0 color-mix(in srgb, var(--text) 78%, transparent);
 }
 
@@ -5297,11 +5319,12 @@ button.theme-color-swatch:focus-visible {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding-top: 1px;
+  justify-content: center;
+  gap: 2px;
 }
 
 .conv-sender {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5315,8 +5338,8 @@ button.theme-color-swatch:focus-visible {
 
 .conv-detail {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -5342,11 +5365,11 @@ button.theme-color-swatch:focus-visible {
 }
 
 .conv-detail .conv-title {
-  flex: 0 1 auto;
-  max-width: 46%;
+  flex: 1 1 0;
+  max-width: none;
   font-size: var(--type-caption);
-  font-weight: 540;
-  letter-spacing: -0.012em;
+  font-weight: 450;
+  letter-spacing: -0.006em;
   line-height: 1.35;
 }
 
@@ -5376,6 +5399,11 @@ button.theme-color-swatch:focus-visible {
   color: var(--text);
 }
 
+.conv-row .conv-title.is-empty {
+  color: var(--text-3);
+  font-style: italic;
+}
+
 .conv-row.is-unread .conv-title {
   color: var(--text);
   font-weight: 560;
@@ -5401,19 +5429,25 @@ button.theme-color-swatch:focus-visible {
   font-weight: 560;
 }
 
-.conv-rail {
-  display: flex;
+
+/* Counts and labels trail the subject as small glyphs. */
+.conv-glyphs {
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  flex: none;
   gap: 8px;
+  color: var(--text-3);
+}
+
+.conv-row .conv-time {
   min-width: 0;
-  margin-top: 2px;
+  justify-content: flex-end;
 }
 
 .conv-labels {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -5432,7 +5466,6 @@ button.theme-color-swatch:focus-visible {
 }
 
 .conv-label {
-  max-width: 92px;
   min-width: 0;
 }
 
@@ -5476,6 +5509,7 @@ button.theme-color-swatch:focus-visible {
 .conv-top-end {
   position: relative;
   flex: none;
+  margin-left: auto;
   display: flex;
   justify-content: flex-end;
   align-items: center;
@@ -5485,7 +5519,7 @@ button.theme-color-swatch:focus-visible {
   display: flex;
   align-items: center;
   gap: 5px;
-  transition: opacity 140ms ease;
+  transition: opacity var(--motion-fast) ease;
 }
 
 .pin-cell > .shortcut-hint-anchor:has(.pin-more) {
@@ -5543,14 +5577,15 @@ button.theme-color-swatch:focus-visible {
   color: var(--text);
 }
 
-/* List-row More. Borderless ellipsis; the wash sits only under the glyph.
-   Time stays beside it on a selected or keyboard-focused row, and fades on hover,
-   More focus, or an open menu. */
+/* List-row More. Borderless ellipsis that takes the time's place on hover, on its own
+   keyboard focus, or while its menu is open. It is laid over the time, so the row never shifts. */
 .conv-top-end > .shortcut-hint-anchor:has(.conv-more) {
-  position: static;
+  position: absolute;
+  right: -3px;
+  top: 50%;
   z-index: 1;
   display: inline-flex;
-  transform: none;
+  transform: translateY(-50%);
   pointer-events: none;
 }
 
@@ -5571,16 +5606,12 @@ button.theme-color-swatch:focus-visible {
 }
 
 .conv-row:hover .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
-.conv-row.is-selected .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
-.conv-row:focus-within .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
+.conv-row:has(.conv-more:focus) .conv-top-end > .shortcut-hint-anchor:has(.conv-more),
 .conv-row.is-actions-open .conv-top-end > .shortcut-hint-anchor:has(.conv-more) {
   pointer-events: auto;
 }
 
 .conv-row:hover .conv-more,
-.conv-row.is-selected .conv-more,
-.conv-row:focus-visible .conv-more,
-.conv-row:focus-within .conv-more,
 .conv-row.is-actions-open .conv-more,
 .conv-more:focus,
 .conv-more:focus-visible {
@@ -5603,15 +5634,10 @@ button.theme-color-swatch:focus-visible {
   pointer-events: none;
 }
 
-.conv-row.is-selected:not(:hover):not(.is-actions-open):not(:has(.conv-more:focus)):not(:has(.name-rename)) .conv-top-end,
-.conv-row:focus-visible:not(:hover):not(.is-actions-open):not(:has(.conv-more:focus)):not(:has(.name-rename)) .conv-top-end {
-  padding-inline-end: 0;
-}
-
 .conv-row:hover .conv-top-meta,
 .conv-row.is-actions-open .conv-top-meta,
 .conv-row:has(.conv-more:focus) .conv-top-meta {
-  opacity: 1;
+  opacity: 0;
 }
 
 .waiting-dismiss {
@@ -5651,7 +5677,7 @@ button.theme-color-swatch:focus-visible {
   height: 20px;
   padding: 0 6px;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   letter-spacing: 0.02em;
   border-radius: 6px;
 }
@@ -6022,7 +6048,7 @@ button.theme-color-swatch:focus-visible {
 }
 
 .thread-split-overlay span {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 650;
 }
 
@@ -6113,7 +6139,7 @@ html.is-thread-splitting .thread-subject-handle {
 }
 
 .thread-split-ghost-title {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -6123,7 +6149,7 @@ html.is-thread-splitting .thread-subject-handle {
 
 .thread-split-ghost-snippet {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6149,7 +6175,7 @@ html.is-thread-splitting iframe {
 .conv-row.is-split.is-selected:focus-visible {
   box-shadow:
     inset 2px 0 0 var(--theme-presence, var(--unread-accent, var(--accent))),
-    inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
+    inset 0 0 0 2px var(--focus-accent);
 }
 
 .pin-cell.is-split {
@@ -6159,7 +6185,7 @@ html.is-thread-splitting iframe {
 
 .pin-cell.is-split:focus-visible,
 .pin-cell.is-split.is-selected:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--unread-accent, var(--theme-presence, #5b9cff));
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
 }
 
 .conv-row.is-split-source,
@@ -6229,7 +6255,7 @@ html.is-thread-splitting iframe {
 }
 
 .thread-workspace.is-split .thread-heading h2 {
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 ::view-transition-old(root),
@@ -6323,7 +6349,12 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .inspector-pane {
-  position: relative;
+  position: absolute;
+  top: var(--well-gap);
+  right: var(--well-gap);
+  bottom: var(--well-gap);
+  width: var(--inspector-width, 220px);
+  z-index: 3;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -6339,7 +6370,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   pointer-events: none;
   transition:
     transform var(--motion-panel) var(--ease-out),
-    opacity 0.1s var(--ease-out);
+    opacity var(--motion-fast) var(--ease-out);
 }
 
 .mail-main.is-inspector-open .inspector-pane {
@@ -6366,7 +6397,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   margin: 0;
   padding: 8px 12px 10px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -6392,7 +6423,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-kicker,
 .inspector-section-label {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
   letter-spacing: 0.07em;
@@ -6473,7 +6504,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .inspector-email,
 .inspector-meta {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1.35;
   color: color-mix(in srgb, var(--text-3) 90%, transparent);
   overflow: hidden;
@@ -6485,7 +6516,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   background: transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--type-caption);
   padding: 2px 0;
   align-self: flex-start;
 }
@@ -6507,7 +6538,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border-radius: 7px;
   background: transparent;
   box-shadow: none;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
   color: var(--text-2);
@@ -6543,7 +6574,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow:
     0 0 0 2px var(--bg-elev, #1c1c1c),
-    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 82%, white);
+    0 0 0 4px color-mix(in srgb, var(--focus-accent) 82%, white);
   color: var(--text);
   z-index: 1;
 }
@@ -6670,7 +6701,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .inspector-pane:focus-visible {
   box-shadow:
     0 0 0 2px var(--bg-elev, #1c1c1c),
-    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 82%, white);
+    0 0 0 4px color-mix(in srgb, var(--focus-accent) 82%, white);
 }
 
 .inspector-file-list .attach-card.is-rail {
@@ -6853,7 +6884,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -6922,7 +6953,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .thread-find-kicker {
   flex: none;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -6931,7 +6962,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .thread-find-count {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
@@ -7038,7 +7069,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
 }
@@ -7063,7 +7094,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   outline: none;
   border: 0;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -7081,7 +7112,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   margin: 2px 0 0;
   padding: 6px 2px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -7115,13 +7146,13 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .thread-find-bar.is-chrome input {
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .thread-find-bar.is-chrome .thread-find-count {
   height: 16px;
   padding: 0 5px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
 }
 
 .thread-find-bar.is-chrome .thread-find-chip {
@@ -7214,7 +7245,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   background: transparent;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
   padding: 0;
@@ -7231,7 +7262,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   outline: none;
   color: var(--text);
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .branch-toggle svg {
@@ -7378,7 +7409,7 @@ mark.thread-find.is-current {
   background: transparent;
   box-shadow: none;
   color: color-mix(in srgb, var(--text-3) 92%, transparent);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
   text-transform: none;
@@ -7403,7 +7434,7 @@ mark.thread-find.is-current {
 .quote-chip:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -7443,10 +7474,10 @@ mark.thread-find.is-current {
 .sender-digest-head:focus,
 .sender-digest-head:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 70%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 70%, var(--border));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .sender-digest-title {
@@ -7587,7 +7618,7 @@ mark.thread-find.is-current {
 
 .theme-option.pref-choice em {
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 400;
   color: var(--text-3);
   line-height: 1.35;
@@ -7715,7 +7746,7 @@ mark.thread-find.is-current {
 
 .person-popover-kicker {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -7863,7 +7894,7 @@ a.person-popover-row:hover span {
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
 }
@@ -7896,7 +7927,7 @@ a.person-popover-row:hover span {
 }
 
 .person-popover-chip-note {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
@@ -7956,7 +7987,7 @@ a.person-popover-row:hover span {
   margin-top: 2px;
   padding: 8px 2px 2px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -7991,7 +8022,7 @@ a.person-popover-row:hover span {
   border: 0;
   background: none;
   padding: 3px 0 0;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.2;
   color: #0a84ff;
   cursor: pointer;
@@ -8014,7 +8045,7 @@ a.person-popover-row:hover span {
   align-items: center;
   gap: 4px;
   color: var(--sched);
-  font-size: 11px;
+  font-size: var(--type-kicker);
 }
 
 .conv-time.is-scheduled {
@@ -8086,7 +8117,7 @@ a.person-popover-row:hover span {
   background: none;
   box-shadow: none;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -8230,7 +8261,7 @@ a.person-popover-row:hover span {
 .thread-actions .jev-order button {
   padding: 4px 7px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 520;
   letter-spacing: -0.02em;
   color: var(--text-3);
@@ -8267,7 +8298,7 @@ a.person-popover-row:hover span {
   min-width: 16px;
   height: 16px;
   padding: 0 3px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   border: 0;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 7%, transparent);
@@ -8277,7 +8308,7 @@ a.person-popover-row:hover span {
 
 .thread-jev-note {
   color: color-mix(in srgb, var(--text-3) 90%, transparent);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: -0.01em;
   white-space: nowrap;
@@ -8309,13 +8340,13 @@ a.person-popover-row:hover span {
 .thread-actions .jev-unconfigured:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
   z-index: 1;
 }
 
 .jev-unconfigured-kicker {
-  font-size: 9px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -8323,7 +8354,7 @@ a.person-popover-row:hover span {
 }
 
 .jev-unconfigured-title {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: -0.01em;
   color: inherit;
@@ -8382,7 +8413,7 @@ a.person-popover-row:hover span {
 .plugin-field[data-plugin-field="jev-tone"] .pref-segment button:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -8431,7 +8462,7 @@ a.person-popover-row:hover span {
   outline: none;
   border-radius: 6px;
   background: color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 8%, transparent);
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 72%, white);
 }
 
 .bubble.is-rich-mail.is-message-target,
@@ -8440,8 +8471,8 @@ a.person-popover-row:hover span {
 .bubble.is-rich-mail:focus-within {
   outline: none;
   background: #fff;
-  border-color: color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 78%, var(--border));
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, var(--theme-presence, #5b9cff)) 72%, white);
+  border-color: color-mix(in srgb, var(--focus-accent) 78%, var(--border));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 72%, white);
 }
 
 html.is-thread-scrolling .bubble {
@@ -8488,8 +8519,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .bubble.is-rich-mail:focus,
 .bubble.is-rich-mail:focus-visible,
 .bubble.is-rich-mail:focus-within {
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 78%, var(--border));
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 62%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 78%, var(--border));
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 62%, transparent);
 }
 
 .bubble-row.is-out .bubble.is-rich-mail {
@@ -8613,7 +8644,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .attach-card-type {
-  font-size: 8px;
+  font-size: var(--type-kicker);
   font-weight: 680;
   letter-spacing: 0.06em;
   color: var(--text-3);
@@ -8638,7 +8669,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .attach-card-copy span {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
   overflow: hidden;
@@ -8647,7 +8678,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .attach-card-copy.is-compact strong {
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .attach-card-remove {
@@ -8655,7 +8686,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   background: transparent;
   color: var(--text-3);
-  font-size: 15px;
+  font-size: var(--type-title);
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
@@ -8688,7 +8719,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   background: none;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
   cursor: pointer;
@@ -8699,7 +8730,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-radius: 6px;
   color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 /* Quoted lines sit on the bubble. A hairline, not a second well. */
@@ -8711,7 +8742,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 0;
   background: none;
   color: color-mix(in srgb, var(--text-2) 78%, var(--text-3));
-  font-size: 12.5px;
+  font-size: var(--type-caption);
   max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -8725,7 +8756,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .inspector-file-hint {
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   color: var(--text-3);
 }
 
@@ -8893,7 +8924,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: 16px;
   padding: 0 3px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
 }
 
 .composer-card:has(.composer-tool:hover),
@@ -8948,7 +8979,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   border-color: transparent;
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .composer-tool .hubspot-sprocket {
@@ -9024,7 +9055,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-color-kicker,
 .composer-prompt-kicker {
   padding: 2px 2px 0;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -9112,31 +9143,31 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-size-sample.is-p {
-  font-size: 13px;
+  font-size: var(--type-body);
   line-height: 18px;
   font-weight: 400;
 }
 
 .composer-size-sample.is-h1 {
-  font-size: 18px;
+  font-size: var(--type-display);
   line-height: 22px;
   font-weight: 700;
 }
 
 .composer-size-sample.is-h2 {
-  font-size: 16px;
+  font-size: var(--type-display);
   line-height: 20px;
   font-weight: 650;
 }
 
 .composer-size-sample.is-h3 {
-  font-size: 14px;
+  font-size: var(--type-title);
   line-height: 18px;
   font-weight: 600;
 }
 
 .composer-size-sample.is-h4 {
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 16px;
   font-weight: 600;
 }
@@ -9165,7 +9196,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .hubspot-assoc-count {
@@ -9178,7 +9209,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
-  font-size: 9px;
+  font-size: var(--type-kicker);
   font-weight: 700;
   line-height: 13px;
   text-align: center;
@@ -9230,7 +9261,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .composer-hubspot-kicker {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -9285,7 +9316,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
 }
@@ -9309,11 +9340,11 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-hubspot-chip:focus,
 .composer-hubspot-chip:focus-visible,
 .composer-hubspot-chip.is-selected {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .composer-hubspot-chip-note {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
@@ -9328,7 +9359,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .composer-hubspot-chip-kind {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -9350,10 +9381,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .composer-hubspot-search:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
     inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .composer-hubspot-search input {
@@ -9427,7 +9458,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-hubspot-kind {
   flex: none;
   width: 58px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -9463,7 +9494,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
 }
 
 .composer-hubspot-empty {
@@ -9508,7 +9539,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-hubspot-callout strong {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -9591,7 +9622,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .composer-hubspot-hint {
@@ -9601,7 +9632,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -9696,7 +9727,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   gap: 5px;
   padding: 0 1px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -9713,7 +9744,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -9801,7 +9832,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 8%);
   background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 560;
 }
 
@@ -9825,7 +9856,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-editor:focus,
 .composer-editor:focus-visible {
   outline: none;
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .composer-editor:empty::before {
@@ -9937,19 +9968,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .composer-editor h1 {
-  font-size: 24px;
+  font-size: var(--type-h1);
   font-weight: 700;
   line-height: 30px;
 }
 
 .composer-editor h2 {
-  font-size: 20px;
+  font-size: var(--type-h2);
   font-weight: 650;
   line-height: 26px;
 }
 
 .composer-editor h3 {
-  font-size: 16px;
+  font-size: var(--type-display);
   font-weight: 600;
   line-height: 22px;
 }
@@ -9957,7 +9988,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-editor h4,
 .composer-editor h5,
 .composer-editor h6 {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 600;
   line-height: 18px;
   color: var(--text-2);
@@ -10050,7 +10081,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   color: var(--text-3);
   padding: 0 0 0 2px;
-  font-size: 13px;
+  font-size: var(--type-body);
   line-height: 1;
 }
 
@@ -10079,7 +10110,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .composer-editor pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: var(--type-body);
   background: var(--hover);
   padding: 8px;
   white-space: pre-wrap;
@@ -10197,7 +10228,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-prompt-primary:focus-visible,
 .markdown-paste-actions button:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -10206,7 +10237,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: #fff;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .composer-prompt-primary .shortcut-keycap,
@@ -10223,7 +10254,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   justify-content: flex-end;
   gap: 8px;
   margin: 0;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -10266,7 +10297,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .slash-menu-kicker {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -10370,7 +10401,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slash-menu-item em {
   display: block;
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -10399,7 +10430,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -10451,7 +10482,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
 }
 
@@ -10558,7 +10589,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0;
   color: var(--text);
@@ -10602,14 +10633,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slash-snippet-row.is-active {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
 .slash-snippet-delete {
   z-index: 1;
   margin-right: 8px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   color: var(--text-3);
 }
 
@@ -10625,7 +10656,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-slash .slash-merge-chip:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -10655,8 +10686,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .slash-trigger-input:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slash-trigger-input > span {
@@ -10667,7 +10698,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 0 2px 0 10px;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .slash-trigger-field input,
@@ -10689,10 +10720,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .settings-slash .composer-card:focus-within {
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slash-editor-actions {
@@ -10715,7 +10746,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .slash-settings-status {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1.35;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
@@ -10759,7 +10790,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .bubble-quote a:focus-visible {
   outline: none;
   border-radius: 3px;
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-accent, #d57878) 80%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--focus-accent) 80%, transparent);
   background: color-mix(in srgb, var(--unread-accent, #d57878) 14%, transparent);
 }
 
@@ -10770,7 +10801,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .bubble-body.is-html pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
+  font-size: var(--type-body);
   background: var(--hover);
   padding: 8px;
   white-space: pre-wrap;
@@ -10841,19 +10872,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .bubble-body h1 {
-  font-size: 24px;
+  font-size: var(--type-h1);
   font-weight: 700;
   line-height: 30px;
 }
 
 .bubble-body h2 {
-  font-size: 20px;
+  font-size: var(--type-h2);
   font-weight: 650;
   line-height: 26px;
 }
 
 .bubble-body h3 {
-  font-size: 16px;
+  font-size: var(--type-display);
   font-weight: 600;
   line-height: 22px;
 }
@@ -10861,7 +10892,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .bubble-body h4,
 .bubble-body h5,
 .bubble-body h6 {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 600;
   line-height: 18px;
   color: var(--text-2);
@@ -10877,7 +10908,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-sizing: border-box;
   min-height: 36px;
   max-height: 160px;
-  font-size: 14px;
+  font-size: var(--type-title);
   line-height: 20px;
   padding: 8px 0;
   overflow: hidden;
@@ -10921,7 +10952,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .send-later-kicker,
 .menu-kicker {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -11004,7 +11035,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-wake:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -11012,7 +11043,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -11045,8 +11076,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-menu .send-later-field input:focus-visible,
 .send-later-menu .send-later-field select:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .send-later-presets {
@@ -11116,7 +11147,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-preset-when {
   margin-left: auto;
   color: color-mix(in srgb, var(--text-3) 72%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
 }
@@ -11143,7 +11174,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-menu .send-later-preset-remove:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 62%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 62%, transparent);
   color: var(--text);
 }
 
@@ -11225,7 +11256,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .send-later-hint {
   margin: 0;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -11260,7 +11291,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -11325,7 +11356,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .send-later-actions .primary-chip:focus,
 .send-later-actions .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .send-later-actions .ghost-chip:focus,
@@ -11383,7 +11414,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 0;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .compose-sheet {
@@ -11433,7 +11464,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .compose-new .compose-subject:focus-within {
   outline: none;
   background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .compose-fields > label > span,
@@ -11505,13 +11536,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .compose-new .recipient-row:focus-within,
 .compose-new .recipient-header > .recipient-lane:focus-within {
   background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .compose-new .recipient-row .recipient-lane:focus-within {
@@ -11686,13 +11717,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .composer-addressing .recipient-row:focus-within,
 .composer-addressing .recipient-header > .recipient-lane:focus-within {
   background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .composer-addressing .recipient-row .recipient-lane:focus-within {
@@ -11733,7 +11764,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .recipient-summary:focus,
 .recipient-summary:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .recipient-summary.context-menu-return:focus,
@@ -11742,7 +11773,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .recipient-summary-chevron {
@@ -11794,7 +11825,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   box-shadow: none;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -11964,7 +11995,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: var(--bg-elev);
   border: 1px solid var(--border);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-  font-size: 12px;
+  font-size: var(--type-caption);
   white-space: nowrap;
 }
 
@@ -12024,7 +12055,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .recipient-typeahead-kicker {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -12087,7 +12118,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
   color: var(--text);
   z-index: 1;
 }
@@ -12113,7 +12144,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .recipient-typeahead-item em {
   display: block;
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -12138,7 +12169,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -12189,7 +12220,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .reply-mode-trigger[aria-expanded="true"] {
@@ -12203,7 +12234,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .reply-mode-trigger[aria-expanded="true"].composer-format-return:focus,
 .reply-mode-trigger[aria-expanded="true"].composer-format-return:focus-visible {
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .reply-mode-popover {
@@ -12231,7 +12262,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .reply-mode-kicker {
   padding: 2px 2px 0;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -12329,7 +12360,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -12523,7 +12554,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 70%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 70%, transparent);
 }
 
 .empty-state.is-quiet .empty-state-hint {
@@ -12539,7 +12570,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .sidebar-section-empty .empty-state-title {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--text-3);
@@ -12689,7 +12720,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border: 0;
   background: var(--hover);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -12703,7 +12734,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: 18px;
   padding: 0 5px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 560;
 }
 
@@ -12808,7 +12839,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .signin-card h1 {
   margin: 0;
-  font-size: 40px;
+  font-size: var(--type-h1);
   letter-spacing: -0.06em;
 }
 
@@ -12849,7 +12880,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .signin-note {
   color: var(--danger) !important;
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .menu {
@@ -12906,7 +12937,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .menu-sub.is-open > .menu-sub-trigger {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--focus-accent) 72%, transparent);
   color: var(--text);
   z-index: 1;
 }
@@ -13011,7 +13042,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 8%);
   background: color-mix(in srgb, var(--hover) 70%, var(--bg-elev));
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 560;
 }
 
@@ -13047,7 +13078,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 8px;
   padding: 6px 2px 2px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -13084,7 +13115,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .action-picker-filter:focus-within {
   color: var(--text-2);
-  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
+  box-shadow: inset 0 -1.5px 0 color-mix(in srgb, var(--focus-accent) 72%, transparent);
 }
 
 .action-picker-filter input {
@@ -13175,7 +13206,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .context-menu-return:focus,
@@ -13193,7 +13224,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .conv-row.context-menu-return:focus,
@@ -13207,7 +13238,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .bubble.context-menu-return:focus,
@@ -13220,17 +13251,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
       color-mix(in srgb, var(--bg-elev) 62%, transparent) 0%,
       color-mix(in srgb, var(--hover) 38%, var(--bg-thread)) 100%
     );
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 62%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 62%, var(--border));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .bubble.is-rich-mail.context-menu-return:focus,
 .bubble.is-rich-mail.context-menu-return:focus-visible {
   background: #fff;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 62%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 62%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .avatar-btn.context-menu-return:focus,
@@ -13238,14 +13269,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   box-shadow:
     0 0 0 2px var(--bg-thread, var(--bg)),
-    0 0 0 4px color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
+    0 0 0 4px color-mix(in srgb, var(--focus-accent) 72%, transparent);
 }
 
 .inspector-person-hit.context-menu-return:focus,
 .inspector-person-hit.context-menu-return:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .thread-scroll.context-menu-return:focus,
@@ -13253,7 +13284,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-editor.context-menu-return:focus,
 .composer-editor.context-menu-return:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 55%, transparent);
 }
 
 .menu.menu-compact {
@@ -13276,7 +13307,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .snooze-popover-title {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -13286,7 +13317,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .snooze-popover-current {
   margin: 0 8px 6px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-2);
 }
 
@@ -13296,7 +13327,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   text-align: left;
   padding: 5px 8px;
   border-radius: 5px;
-  font-size: 12.5px;
+  font-size: var(--type-caption);
   display: flex;
   align-items: center;
   gap: 7px;
@@ -13311,7 +13342,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .snooze-when {
   margin-left: auto;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--type-kicker);
 }
 
 .snooze-custom {
@@ -13329,7 +13360,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   border-radius: 6px;
   padding: 5px 6px;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .snooze-custom-apply {
@@ -13426,7 +13457,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: grid;
   grid-template-columns: 92px 1fr;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .raw-headers dt {
@@ -13443,7 +13474,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   margin: 0;
   white-space: pre-wrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .raw-html {
@@ -13482,7 +13513,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 @media (max-width: 1100px) {
   .mail-main {
-    grid-template-columns: minmax(200px, var(--list-width, 292px)) minmax(0, 1fr) var(--inspector-col);
+    grid-template-columns: minmax(200px, var(--list-width, 360px)) minmax(0, 1fr) var(--inspector-col);
   }
 
   .mail-main.is-list-closed {
@@ -13492,7 +13523,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 @media (max-width: 900px) {
   .mail-main {
-    grid-template-columns: minmax(200px, var(--list-width, 292px)) minmax(0, 1fr) var(--inspector-col);
+    grid-template-columns: minmax(200px, var(--list-width, 360px)) minmax(0, 1fr) var(--inspector-col);
   }
 
   .mail-main.is-list-closed {
@@ -13625,7 +13656,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .draft-reply-error {
   padding: 0 16px 8px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--danger);
 }
 
@@ -13717,7 +13748,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   box-shadow: none;
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--type-caption);
   outline: none;
 }
 
@@ -13732,15 +13763,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .sig-fields textarea:focus,
 .settings-signature .sig-fields textarea:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .sig-toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--type-body);
   color: var(--text-2);
 }
 
@@ -13770,7 +13801,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: none;
   color: var(--text);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--type-caption);
   padding: 10px 2px;
   resize: vertical;
 }
@@ -13805,7 +13836,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: none;
   color: var(--text);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0;
   white-space: nowrap;
@@ -13850,7 +13881,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .sig-row.is-selected {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -13901,7 +13932,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-signature .pref-segment button:focus-visible,
 .settings-signature .pref-switch:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-signature .pref-segment button:focus-visible {
@@ -13971,14 +14002,14 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .sig-preview .sig-frame:focus,
 .sig-preview .sig-frame:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .sig-preview .sig-frame:focus,
 .sig-preview .sig-frame:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 @media (max-width: 900px) {
@@ -14042,12 +14073,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .settings-labels .settings-search:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-labels .settings-search input {
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .settings-labels-body {
@@ -14133,7 +14164,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-settings-row.is-listening {
   outline: none;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -14165,13 +14196,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   padding: 0 8px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-body);
 }
 
 .label-settings-edit input:focus {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .label-settings-swatch-wrap {
@@ -14196,7 +14227,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .label-swatch-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .label-shortcut-chip {
@@ -14219,7 +14250,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .label-shortcut-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .label-shortcut-chip.is-listening {
@@ -14232,7 +14263,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .label-shortcut-clear {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   opacity: 0;
   pointer-events: none;
 }
@@ -14248,7 +14279,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-labels .pref-add-action:focus-visible {
   outline: none;
   border-radius: 6px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
@@ -14259,7 +14290,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-settings-note {
   margin: 0;
   max-width: 640px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1.35;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
 }
@@ -14283,7 +14314,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-add-row:focus-within {
   border-bottom-color: transparent;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .label-add-row svg {
@@ -14326,7 +14357,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .label-color-kicker {
   display: block;
   margin: 0 2px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -14367,7 +14398,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 560;
   letter-spacing: 0.01em;
   text-align: left;
@@ -14432,7 +14463,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -14453,7 +14484,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .label-delete-dialog {
@@ -14464,7 +14495,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   place-items: center;
   padding: 20px;
   background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
-  backdrop-filter: blur(10px);
 }
 
 .label-delete-card {
@@ -14508,7 +14538,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   place-items: center;
   padding: 28px 20px;
   background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
-  backdrop-filter: blur(10px);
   -webkit-app-region: no-drag;
 }
 
@@ -14557,7 +14586,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     linear-gradient(var(--unread-accent, #d57878), var(--unread-accent, #d57878)) 0 0 / 3px 100% no-repeat,
     color-mix(in srgb, var(--text) 11%, var(--hover));
   box-shadow: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   color: var(--text);
 }
 
@@ -14589,7 +14618,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .attach-preview-kicker {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -14639,7 +14668,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     );
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
 }
@@ -14781,7 +14810,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -14902,7 +14931,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   margin: 0;
   white-space: pre-wrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text);
 }
@@ -14946,7 +14975,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .crash-kicker {
   margin: 0 0 8px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -14955,7 +14984,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .crash-card h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: var(--type-h2);
   font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1.25;
@@ -14963,7 +14992,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .crash-lead {
   margin: 10px 0 0;
-  font-size: 14px;
+  font-size: var(--type-title);
   line-height: 1.5;
   color: var(--text-2);
 }
@@ -14975,7 +15004,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: var(--bg);
   border: 1px solid var(--border);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--danger);
   white-space: pre-wrap;
@@ -14998,7 +15027,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   border-radius: 8px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 550;
 }
 
@@ -15019,7 +15048,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .crash-details {
   margin-top: 16px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--text-3);
 }
 
@@ -15037,7 +15066,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: var(--bg);
   border: 1px solid var(--border);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   line-height: 1.45;
   color: var(--text-2);
   white-space: pre-wrap;
@@ -15045,6 +15074,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .command-palette-root {
+  --palette-row-height: 30px;
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -15060,8 +15090,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   inset: 0;
   border: 0;
   padding: 0;
-  background: color-mix(in srgb, var(--bg) 42%, rgb(0 0 0 / 0.55));
-  backdrop-filter: blur(8px);
+  background: var(--scrim);
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
@@ -15109,7 +15138,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-search:focus-within {
   outline: none;
   border-bottom-color: transparent;
-  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
 }
 
 .command-palette-search input {
@@ -15135,7 +15164,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   gap: 1px;
   flex: 1 1 auto;
   min-height: 0;
-  max-height: min(320px, 48vh);
+  /* Ten rows plus a section label. */
+  max-height: min(calc(10 * (var(--palette-row-height) + 1px) + 40px), 56vh);
   overflow-y: auto;
   padding: 4px 6px 6px;
   border: 0;
@@ -15148,7 +15178,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .command-palette-section {
   padding: 8px 10px 3px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   color: color-mix(in srgb, var(--text-3) 86%, transparent);
   letter-spacing: 0.07em;
@@ -15162,7 +15192,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-section.is-context {
   text-transform: none;
   letter-spacing: -0.011em;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   color: color-mix(in srgb, var(--text-2) 84%, transparent);
   white-space: nowrap;
@@ -15182,14 +15212,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 34px;
+  min-height: var(--palette-row-height);
+  height: var(--palette-row-height);
   border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 0;
   background: transparent;
   color: inherit;
   text-align: left;
-  padding: 5px 8px;
+  padding: 0 8px;
 }
 
 .command-palette-list > :last-child .command-palette-row {
@@ -15211,7 +15242,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .command-palette-row.is-active,
 .command-palette-row:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
 }
 
 .command-palette-icon {
@@ -15237,12 +15268,19 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   min-width: 0;
   flex: 1;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.command-palette-row.is-command .command-palette-copy em {
+  display: none;
 }
 
 .command-palette-copy strong {
-  font-size: var(--type-caption);
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--type-body);
   font-weight: 560;
   letter-spacing: -0.015em;
   color: var(--text);
@@ -15252,8 +15290,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .command-palette-copy em {
+  flex: 1 1 0;
+  min-width: 0;
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -15263,10 +15303,15 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-keys,
 .command-palette-when {
   flex: none;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
+}
+
+.command-palette-keys,
+.command-palette-when {
+  margin-left: auto;
 }
 
 .command-palette-keys .shortcut-hint-keys {
@@ -15327,7 +15372,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .command-palette-clear:focus-visible {
   outline: none;
   background: var(--hover);
-  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
   color: var(--text);
 }
 
@@ -15336,7 +15381,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   height: 18px;
   padding: 0 5px;
   border-radius: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 560;
 }
 
@@ -15375,7 +15420,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
   border-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .command-palette-footer-hints {
@@ -15385,7 +15430,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -15413,8 +15458,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   inset: 0;
   border: 0;
   padding: 0;
-  background: color-mix(in srgb, var(--bg) 42%, rgb(0 0 0 / 0.55));
-  backdrop-filter: blur(8px);
+  background: var(--scrim);
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
@@ -15447,7 +15491,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .keyboard-help-head h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 620;
   letter-spacing: -0.02em;
   line-height: 1.3;
@@ -15470,7 +15514,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .keyboard-help-search:focus-within {
   outline: none;
-  border-bottom-color: color-mix(in srgb, var(--unread-accent, #d57878) 50%, var(--border));
+  border-bottom-color: color-mix(in srgb, var(--focus-accent) 50%, var(--border));
 }
 
 .keyboard-help-search input {
@@ -15509,7 +15553,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .keyboard-help-kicker {
   margin: 0;
   padding: 4px 8px 3px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -15567,7 +15611,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .keyboard-help-row:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .keyboard-help-empty {
@@ -15611,7 +15655,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -15639,7 +15683,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .grok-bot-root {
@@ -15702,7 +15746,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .grok-bot-kicker {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -15750,7 +15794,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -15781,10 +15825,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .grok-bot-field textarea:focus,
 .grok-bot-field textarea:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
     inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .grok-bot-hint {
@@ -15793,7 +15837,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -15824,7 +15868,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
 }
@@ -15840,7 +15884,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
   border: 0;
 }
@@ -15865,7 +15909,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .grok-bot-callout strong {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -15892,7 +15936,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .grok-bot-callout .text-btn:focus-visible {
   outline: none;
   border-radius: 4px;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .grok-bot-callout.is-warn {
@@ -15986,7 +16030,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
   border: 0;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .grok-bot-actions .primary-chip:focus,
@@ -15997,7 +16041,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
   color: var(--text);
   border-color: color-mix(in srgb, var(--border) 80%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .grok-bot-actions .primary-chip:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) .shortcut-keycap {
@@ -16018,7 +16062,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .icon-btn.slack-header-btn.context-menu-return:focus,
@@ -16027,7 +16071,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   background-color: color-mix(in srgb, var(--text) 10%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slack-send-root {
@@ -16090,7 +16134,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .slack-send-kicker {
   display: block;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -16142,7 +16186,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 620;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -16173,10 +16217,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-field textarea:focus,
 .slack-send-field textarea:focus-visible {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
     inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slack-send-hint {
@@ -16185,7 +16229,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   line-height: 1.4;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -16220,7 +16264,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
 }
@@ -16244,7 +16288,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-chip:focus,
 .slack-send-chip:focus-visible,
 .slack-send-chip.is-selected {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slack-send-chip:disabled {
@@ -16252,7 +16296,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .slack-send-chip-note {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 88%, transparent);
@@ -16281,10 +16325,10 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .slack-send-search:focus-within {
   outline: none;
-  border-color: color-mix(in srgb, var(--unread-accent, #d57878) 46%, var(--border));
+  border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   box-shadow:
     inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slack-send-search input {
@@ -16367,7 +16411,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   place-items: center;
   border-radius: 6px;
   background: color-mix(in srgb, var(--hover) 88%, var(--bg-elev));
-  font-size: 12px;
+  font-size: var(--type-caption);
   font-weight: 600;
   color: var(--text-2);
 }
@@ -16401,12 +16445,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--type-kicker);
 }
 
 .slack-send-row-status {
   flex: none;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0.01em;
   color: var(--text-3);
@@ -16454,7 +16498,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .slack-send-callout strong {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -16556,7 +16600,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .slack-send-actions .primary-chip:focus,
 .slack-send-actions .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slack-send-actions .ghost-chip:focus,
@@ -16570,7 +16614,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: #fff;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.16),
-    0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .slack-send-actions .primary-chip:not(:disabled) .shortcut-keycap {
@@ -16686,7 +16730,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -16725,7 +16769,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .plugin-facts dt {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 640;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -16793,7 +16837,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 6px;
   border-bottom-color: transparent;
   background-color: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   z-index: 1;
 }
 
@@ -16839,7 +16883,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .plugin-field > span {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   color: var(--text-2);
 }
@@ -16871,7 +16915,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .plugin-note code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--type-kicker);
 }
 
 /* Signed-in row sits on the plugin section. No second clay well. */
@@ -16927,7 +16971,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .settings-plugins .settings-field-label strong {
-  font-size: 11px;
+  font-size: var(--type-kicker);
   font-weight: 560;
   letter-spacing: 0;
   color: var(--text-2);
@@ -16962,7 +17006,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   border-radius: 6px;
   border-bottom-color: transparent;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-plugins .pref-switch:focus-visible,
@@ -16970,13 +17014,13 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .settings-plugins .settings-save:focus-visible,
 .settings-plugins .settings-help:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
   color: var(--text);
 }
 
 .settings-plugins .primary-chip:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .settings-plugins .pref-switch.is-on {
@@ -17108,7 +17152,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .integration-card .pref-note code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--type-kicker);
 }
 
 .integration-identity {
@@ -17433,12 +17477,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .composer-hubspot-search:focus-within,
 .slack-send-search:focus-within {
-  border-bottom-color: color-mix(in srgb, var(--unread-accent, #d57878) 50%, var(--border));
+  border-bottom-color: color-mix(in srgb, var(--focus-accent) 50%, var(--border));
 }
 
 .command-palette .command-palette-search:focus-within {
   border-bottom-color: transparent;
-  box-shadow: inset 0 0 0 2px var(--unread-accent, #d57878);
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
 }
 
 .command-palette-icon,
@@ -17580,7 +17624,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--unread-accent, #d57878) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--unread-accent, #d57878);
+  box-shadow: inset 3px 0 0 var(--focus-accent);
 }
 
 .composer-confirm {
@@ -17759,7 +17803,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .review-badge {
   margin-right: 6px;
-  font-size: 10px;
+  font-size: var(--type-kicker);
   letter-spacing: 0.01em;
   color: var(--text-2);
 }
@@ -17790,7 +17834,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .review-group:focus-visible,
 .settings-review [data-review-row]:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 44%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-accent) 44%, transparent);
 }
 
 .review-confirm {
@@ -17818,7 +17862,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .review-confirm-page .kicker {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -17826,7 +17870,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .review-confirm-page h1 {
   margin: 0 0 8px;
-  font-size: 20px;
+  font-size: var(--type-h2);
 }
 
 .review-confirm-page button {
@@ -17842,7 +17886,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .review-confirm-page .note {
   margin-top: 12px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .keyboard-help-bindings,
@@ -17854,7 +17898,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .shortcut-or {
-  font-size: 10px;
+  font-size: var(--type-kicker);
   font-weight: 520;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-3) 78%, transparent);
@@ -17891,7 +17935,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .go-hint-head strong {
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 620;
   letter-spacing: -0.02em;
   line-height: 1.3;
@@ -17943,7 +17987,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 
 .go-hint-row.is-active,
 .go-hint-row:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--unread-accent, #d57878) 88%, white);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--focus-accent) 88%, white);
 }
 
 .go-hint-foot {
@@ -17961,7 +18005,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
   color: var(--text-3);
 }
 
@@ -17975,7 +18019,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  width: min(280px, calc(var(--list-width, 292px) - 20px));
+  width: min(280px, calc(var(--list-width, 360px) - 20px));
   pointer-events: none;
 }
 
@@ -18031,7 +18075,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--type-body);
   font-weight: 560;
   letter-spacing: -0.015em;
   cursor: pointer;
@@ -18045,12 +18089,12 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .action-toast-undo:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--text) 11%, var(--hover));
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--unread-accent, #d57878) 72%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--focus-accent) 72%, transparent);
 }
 
 .action-toast .shortcut-keycap {
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
-  font-size: 11px;
+  font-size: var(--type-kicker);
 }

@@ -3932,6 +3932,113 @@ button.theme-color-swatch:focus-visible {
   color: var(--text-3);
 }
 
+.account-status-chip.is-on {
+  color: color-mix(in srgb, #34c759 70%, var(--text));
+}
+
+.account-status-chip.is-warn {
+  color: color-mix(in srgb, #e8b84a 68%, var(--text));
+}
+
+.account-status-chip.is-error {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+}
+
+/* Settings, Accounts: Gmail push (advanced) */
+.push-settings {
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.push-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.push-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.push-field-label {
+  font-size: var(--type-caption);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.push-settings .push-input {
+  max-width: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.push-field-problem {
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--danger) 62%, var(--text));
+}
+
+.push-actions {
+  flex-wrap: wrap;
+}
+
+.push-settings .primary-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.push-fallback-note {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+
+.push-howto {
+  font-size: var(--type-caption);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.push-howto summary {
+  cursor: pointer;
+  width: fit-content;
+  font-weight: 600;
+  color: var(--text-2);
+  border-radius: 4px;
+}
+
+.push-howto summary:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.push-howto ol {
+  list-style: decimal;
+  margin: 8px 0 6px;
+  padding-left: 18px;
+}
+
+.push-howto code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+.push-commands {
+  margin: 6px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .account-identity,
 .account-action-row {
   display: flex;

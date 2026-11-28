@@ -4,6 +4,7 @@ import { stepPersonItem } from "../personPopoverNav";
 import { desktopAPI, type GmailPushStatus } from "../desktopApi";
 import { actions, type AppState } from "../store";
 import { EmptyState } from "./EmptyState";
+import { GmailPushSettings } from "./GmailPushSettings";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -18,20 +19,10 @@ function visibleActions(state: AppState): AccountAction[] {
   return ["connect"];
 }
 
+/** Quiet by design: only a working push earns a line here. Anything else is just the normal 60 s check. */
 function pushLine(status: GmailPushStatus | null): string | null {
-  if (!status) return null;
-  switch (status.state) {
-    case "active":
-      return "Live updates: Gmail push is on. A slow check every 2 minutes backs it up.";
-    case "starting":
-      return "Live updates: starting Gmail push…";
-    case "needs-consent":
-      return "Live updates: checking every minute. Disconnect and connect Google once to turn on Gmail push.";
-    case "error":
-      return `Live updates: checking every minute. ${status.detail ?? "Gmail push has a problem."}`;
-    default:
-      return "Live updates: checking every minute. Set GMAIL_PUSH_TOPIC and GMAIL_PUSH_SUBSCRIPTION in desktop/.env to use Gmail push.";
-  }
+  if (status?.state === "active") return "Live updates: Gmail push is on. A slow check every 2 minutes backs it up.";
+  return status ? "Live updates: checking every minute." : null;
 }
 
 export function SettingsAccounts({ state }: { state: AppState }) {
@@ -272,6 +263,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </p>
             ) : null}
         </section>
+        {live || preview ? <GmailPushSettings preview={preview} /> : null}
       </div>
     </div>
   );

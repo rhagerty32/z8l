@@ -29,7 +29,9 @@ import {
 } from "./gmailOutgoing.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
 import { isNewerThanSynced, type GmailPush, type PushStatus } from "./gmailPush.js";
-import { createGmailPush } from "./gmailPushRuntime.js";
+import { createGmailPush, createPushSetupDeps, pushSettingsFromPrefs } from "./gmailPushRuntime.js";
+import { pushConfig } from "./config.js";
+import { disablePush, enablePush, type PushEnableResult } from "./pushSetup.js";
 import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
 import { WriteEchoes } from "./historyEchoes.js";
@@ -80,6 +82,17 @@ import type {
 
 type SyncKind = "full" | "automatic";
 
+export type PushSettingsView = {
+  topic: string;
+  subscription: string;
+  enabled: boolean;
+  prefilledFromEnv: boolean;
+  signedIn: boolean;
+  hasPubsubPermission: boolean;
+  status: PushStatus;
+  lastFailure: string | null;
+};
+
 type PendingLabelWrite = { op: WriteFailureOp; conversationID: string; undo: UndoWrite };
 
 /**
@@ -124,7 +137,8 @@ class SyncWorker {
   private syncLabel = "";
   private syncing = false;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
-  private gmailPush: GmailPush | null | undefined;
+  private gmailPush: GmailPush | null = null;
+  private lastPushFailure: string | null = null;
   private readonly echoes = new WriteEchoes();
   private readonly labelBatcher = new LabelBatcher<PendingLabelWrite>(
     {
@@ -867,11 +881,53 @@ class SyncWorker {
     return this.gmailPush?.status ?? { state: "off" };
   }
 
+  /** Everything the Settings, Accounts push form shows. Names are not secrets but never go to logs. */
+  pushSettings(): PushSettingsView {
+    const saved = pushSettingsFromPrefs();
+    const defaults = pushConfig.defaults();
+    const session = tokenStore.load();
+    return {
+      topic: saved?.topic ?? defaults?.topic ?? "",
+      subscription: saved?.subscription ?? defaults?.subscription ?? "",
+      enabled: saved?.enabled === true,
+      prefilledFromEnv: !saved && Boolean(defaults),
+      signedIn: Boolean(session),
+      hasPubsubPermission: Boolean(session?.scopes.includes("https://www.googleapis.com/auth/pubsub")),
+      status: this.pushStatus(),
+      lastFailure: this.lastPushFailure,
+    };
+  }
+
+  private pushControl() {
+    return {
+      start: () => {
+        this.gmailPush?.stop();
+        this.gmailPush = this.prefs.dataMode === "real" ? createGmailPush((historyId) => void this.nudge(historyId)) : null;
+        this.gmailPush?.start();
+      },
+      stop: () => {
+        this.gmailPush?.stop();
+        this.gmailPush = null;
+      },
+    };
+  }
+
+  /** Check the names, ask for the Pub/Sub permission, prove pull access, watch, start. Only on the user's click. */
+  async enablePush(topic: string, subscription: string): Promise<PushEnableResult> {
+    const result = await enablePush(topic, subscription, createPushSetupDeps(this.pushControl()));
+    this.lastPushFailure = result.ok ? null : result.message;
+    return result;
+  }
+
+  /** Stop the watch and go back to the 60 s check. */
+  async disablePush(): Promise<void> {
+    await disablePush(createPushSetupDeps(this.pushControl()));
+    this.lastPushFailure = null;
+  }
+
   private startLive(): void {
     this.stopLive();
-    if (this.gmailPush === undefined) {
-      this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId));
-    }
+    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId));
     this.gmailPush?.start();
     const arm = () => {
       const wait = this.gmailPush?.active ? FALLBACK_POLL_WITH_PUSH_MS : FALLBACK_POLL_MS;

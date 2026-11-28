@@ -371,6 +371,23 @@ export type GmailPushStatus = {
   lastNotificationAt?: number;
 };
 
+export type PushSettingsView = {
+  topic: string;
+  subscription: string;
+  enabled: boolean;
+  /** The fields were filled from desktop/.env defaults; nothing is saved or on yet. */
+  prefilledFromEnv: boolean;
+  signedIn: boolean;
+  hasPubsubPermission: boolean;
+  status: GmailPushStatus;
+  /** Plain reason the last Enable attempt did not work. Cleared on success or Disable. */
+  lastFailure: string | null;
+};
+
+export type PushEnableResult =
+  | { ok: true }
+  | { ok: false; reason: string; message: string; field?: "topic" | "subscription" | "both" };
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -386,6 +403,9 @@ export type DesktopAPI = {
   messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
   unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
   gmailPushStatus?: () => Promise<GmailPushStatus>;
+  pushSettings?: () => Promise<PushSettingsView>;
+  enablePush?: (payload: { topic: string; subscription: string }) => Promise<PushEnableResult>;
+  disablePush?: () => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;

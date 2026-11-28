@@ -1,4 +1,5 @@
 import type { Clock } from "./gmailQuota.js";
+import { SUBSCRIPTION_RE, TOPIC_RE } from "./pushNames.js";
 
 /**
  * Minimal Cloud Pub/Sub REST client for one pull subscription.
@@ -37,8 +38,6 @@ export type PubSubReceived = {
 export type GmailNotification = { emailAddress: string; historyId: string };
 
 const API = "https://pubsub.googleapis.com/v1/";
-const SUBSCRIPTION_RE = /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/subscriptions\/[A-Za-z][\w.~+%-]{2,254}$/;
-const TOPIC_RE = /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][\w.~+%-]{2,254}$/;
 
 export function isValidSubscriptionName(name: string): boolean {
   return SUBSCRIPTION_RE.test(name);

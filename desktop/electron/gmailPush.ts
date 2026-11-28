@@ -1,5 +1,6 @@
 import { GmailAPIError, type GmailWatchResponse } from "./gmailApi.js";
 import type { Clock } from "./gmailQuota.js";
+import { redactPushNames } from "./pushNames.js";
 import {
   compareHistoryIds,
   decodeGmailNotification,
@@ -130,7 +131,7 @@ export class GmailPush {
     let detail: string | undefined;
     if (!this.consent) {
       state = "needs-consent";
-      detail = "Sign out and back in once to allow Gmail push (adds the Pub/Sub permission).";
+      detail = "Gmail push needs the Pub/Sub permission. Click Enable push to give it.";
     } else if (!this.running) {
       state = "off";
     } else if (this.watchError) {
@@ -153,7 +154,7 @@ export class GmailPush {
   }
 
   private log(message: string): void {
-    this.deps.log?.(`[z8l] push: ${message}`);
+    this.deps.log?.(`[z8l] push: ${redactPushNames(message)}`);
   }
 
   /** Make sure a watch exists, renewing daily. Returns true when a watch is in place. */
@@ -282,7 +283,7 @@ function describeWatchFailure(error: unknown): string {
 
 function describePullFailure(error: unknown): string {
   if (error instanceof PubSubError) {
-    if (error.isNotFound) return "Pub/Sub subscription not found. Check GMAIL_PUSH_SUBSCRIPTION.";
+    if (error.isNotFound) return "Pub/Sub subscription not found. Check the subscription name in Settings.";
     if (error.isPermission) return "Pub/Sub denied access. Enable the Pub/Sub API and make sure your account can pull from the subscription.";
   }
   return `Pub/Sub pull failed: ${describe(error).slice(0, 160)}`;

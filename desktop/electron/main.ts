@@ -162,6 +162,14 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
   ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
+  ipcMain.handle("z8l:push-settings", () => syncWorker.pushSettings());
+  ipcMain.handle("z8l:push-enable", (_event, payload: unknown) => {
+    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    const topic = typeof body.topic === "string" ? body.topic.slice(0, 400) : "";
+    const subscription = typeof body.subscription === "string" ? body.subscription.slice(0, 400) : "";
+    return syncWorker.enablePush(topic, subscription);
+  });
+  ipcMain.handle("z8l:push-disable", () => syncWorker.disablePush());
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
   ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
     syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),

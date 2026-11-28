@@ -851,3 +851,16 @@ export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTM
     nodes.find((el) => (el.getAttribute("aria-label") ?? "").toLowerCase().includes(needle)) ?? nodes[0]
   );
 }
+
+export type PushPreviewMode = "off" | "on" | "error" | "starting" | "needs-consent";
+
+/**
+ * Gmail push form in UI preview. Shows the section with an in-memory stand-in for Google.
+ * `?push=off|on|error|starting|needs-consent` picks the state it opens in. Default is off.
+ */
+export function pushPreview(): PushPreviewMode | null {
+  if (!isUiPreviewEnv() || typeof window === "undefined") return null;
+  const raw = (new URLSearchParams(window.location.search).get("push") ?? "off").trim().toLowerCase();
+  if (raw === "on" || raw === "error" || raw === "starting" || raw === "needs-consent") return raw;
+  return "off";
+}

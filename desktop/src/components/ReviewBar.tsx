@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Person } from "../types";
-import { ShortcutKeys } from "./ShortcutHint";
 import {
   composerReview,
   computeSendAt,
@@ -18,7 +17,6 @@ import {
   type ReviewDelay,
 } from "../reviewWindow";
 
-const ACCEPT: { key: "y" } = { key: "y" };
 
 export function ReviewBar({
   accountId,
@@ -147,7 +145,6 @@ export function ReviewBar({
           </p>
           <button ref={acceptRef} type="button" className="review-quiet-accept" onClick={acceptQuiet}>
             Move
-            <ShortcutKeys binding={ACCEPT} />
           </button>
         </div>
       ) : null}

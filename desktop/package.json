@@ -19,6 +19,7 @@
     "preview": "vite preview",
     "test:electron": "tsc -p tsconfig.electron.json && node --test electron-dist/gmailApi.test.js electron-dist/jevClient.test.js electron-dist/htmlEntities.test.js",
     "test:jev": "node --experimental-strip-types --test src/jev.test.ts src/emailPeel.test.ts",
+    "test:focus": "node scripts/focus-ring-guard.mjs --build",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "tsc -p tsconfig.electron.json && node --experimental-strip-types --test \"src/**/*.test.ts\" \"electron-dist/**/*.test.js\"",
     "size": "node scripts/check-bundle-size.mjs"

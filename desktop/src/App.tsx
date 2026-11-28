@@ -774,7 +774,8 @@ export function App() {
   ]);
 
   const conversation = state.conversations.find((c) => c.id === state.selectedID) ?? null;
-  const inspectorOpen = prefs.inspectorOpen;
+  // A new message has nothing to inspect, so the pane stays out of the way while composing.
+  const inspectorOpen = prefs.inspectorOpen && !state.composing;
   const listOpen = prefs.conversationListOpen;
   const mailMainClass = [
     "mail-main",

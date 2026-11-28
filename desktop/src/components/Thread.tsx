@@ -36,14 +36,10 @@ import { linkSegments } from "../messageLinks";
 import { focusSelectedListRow, rememberSurfaceFocus } from "../surfaceFocus";
 import {
   eventMatchesShortcut,
-  formatShortcutLabel,
-  getBinding,
   isRecordingShortcut,
   isTypingTarget,
   useShortcutBindings,
-  type ShortcutBinding,
 } from "../shortcuts";
-import { ShortcutKeys } from "./ShortcutHint";
 import {
   formatCopiedMessage,
   formatCopiedTranscript,
@@ -97,7 +93,6 @@ import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
-import { ShortcutHint } from "./ShortcutHint";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackHeaderButton";
@@ -651,31 +646,25 @@ export function Thread({
           </button>
           <GrokBotHeaderButton conversation={conversation} />
           <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
-          <ShortcutHint label="Conversation actions" binding={getBinding("openConversationMenu")} placement="bottom">
-            <button
-              ref={moreBtnRef}
-              className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
-              type="button"
-              data-thread-action="more"
-              title={
-                formatShortcutLabel(getBinding("openConversationMenu"))
-                  ? `Conversation actions (${formatShortcutLabel(getBinding("openConversationMenu"))})`
-                  : "Conversation actions"
-              }
-              aria-label="Conversation actions"
-              aria-haspopup="menu"
-              aria-expanded={Boolean(headerMenu)}
-              onClick={(event) => {
-                event.stopPropagation();
-                const button = moreBtnRef.current;
-                if (!button) return;
-                const point = headerMenuPoint(button);
-                setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
-              }}
-            >
-              <Icon name="more" />
-            </button>
-          </ShortcutHint>
+          <button
+            ref={moreBtnRef}
+            className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
+            type="button"
+            data-thread-action="more"
+            title="Conversation actions"
+            aria-label="Conversation actions"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(headerMenu)}
+            onClick={(event) => {
+              event.stopPropagation();
+              const button = moreBtnRef.current;
+              if (!button) return;
+              const point = headerMenuPoint(button);
+              setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
+            }}
+          >
+            <Icon name="more" />
+          </button>
         </div>
       </header>
       <div ref={scroller} className="thread-scroll">
@@ -879,8 +868,6 @@ function useToneEnter(tone: string | undefined) {
   return enter;
 }
 
-const ORDER_LEFT: ShortcutBinding = { key: "arrowleft" };
-const ORDER_RIGHT: ShortcutBinding = { key: "arrowright" };
 
 function ThreadJevOrder({
   count,
@@ -980,10 +967,6 @@ function ThreadJevOrder({
           Chronological
         </button>
       </div>
-      <span className="thread-jev-keys" aria-hidden>
-        <ShortcutKeys binding={ORDER_LEFT} />
-        <ShortcutKeys binding={ORDER_RIGHT} />
-      </span>
       {reordered ? <span className="thread-jev-note">Priority order</span> : null}
       <span className="sr-only">Use arrow keys to switch order. Press Escape to leave.</span>
     </div>
@@ -1908,7 +1891,6 @@ function Bubble({
         <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
           <MenuItem
             icon={<Reply size={14} strokeWidth={1.75} />}
-            shortcut={getBinding("focusReply")}
             onClick={() => {
               onReply(message, "reply");
               close();
@@ -1918,7 +1900,6 @@ function Bubble({
           </MenuItem>
           <MenuItem
             icon={<ReplyAll size={14} strokeWidth={1.75} />}
-            shortcut={getBinding("replyAll")}
             onClick={() => {
               onReply(message, "replyAll");
               close();
@@ -1928,7 +1909,6 @@ function Bubble({
           </MenuItem>
           <MenuItem
             icon={<Forward size={14} strokeWidth={1.75} />}
-            shortcut={getBinding("forwardMessage")}
             onClick={() => {
               onForward(message);
               close();
@@ -2400,11 +2380,6 @@ function ThreadTitleRename({
   );
 }
 
-const RAW_LEFT: ShortcutBinding = { key: "arrowleft" };
-const RAW_RIGHT: ShortcutBinding = { key: "arrowright" };
-const RAW_TAB: ShortcutBinding = { key: "tab" };
-const RAW_ENTER: ShortcutBinding = { key: "enter" };
-const RAW_ESCAPE: ShortcutBinding = { key: "escape" };
 
 const RAW_SECTIONS: { key: RawSection; label: string }[] = [
   { key: "headers", label: "Headers" },
@@ -2604,7 +2579,6 @@ function RawMessageSheet({
             onPointerEnter={() => setSelectedKey("close")}
           >
             Close
-            <ShortcutKeys binding={RAW_ESCAPE} />
           </button>
         </header>
         <div className="raw-section-row" role="tablist" aria-label="Raw section">
@@ -2646,25 +2620,6 @@ function RawMessageSheet({
           {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
         </div>
         <footer className="attach-preview-footer">
-          <p className="attach-preview-hints">
-            <span>
-              <ShortcutKeys binding={RAW_LEFT} />
-              <ShortcutKeys binding={RAW_RIGHT} />
-              section
-            </span>
-            <span>
-              <ShortcutKeys binding={RAW_TAB} />
-              move
-            </span>
-            <span>
-              <ShortcutKeys binding={RAW_ENTER} />
-              select
-            </span>
-            <span>
-              <ShortcutKeys binding={RAW_ESCAPE} />
-              close
-            </span>
-          </p>
         </footer>
       </div>
     </div>,

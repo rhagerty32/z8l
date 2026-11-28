@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
-import { formatShortcutLabel, type ShortcutBinding } from "../shortcuts";
 import { restoreContextMenuFocus } from "./ContextMenu";
-import { ShortcutKeys } from "./ShortcutHint";
 
 let findOpener: HTMLElement | null = null;
 let findReturnArmed = false;
@@ -48,9 +46,6 @@ export function restoreFindFocus() {
   restoreContextMenuFocus(next);
 }
 
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const PREV_BINDING: ShortcutBinding = { key: "enter", shift: true };
 
 function findActionChips(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -184,9 +179,6 @@ export function ThreadFindBar({
   const countState = !trimmed ? "empty" : total === 0 ? "none" : "hits";
   const countLabel =
     countState === "empty" ? "Type to find" : countState === "none" ? "No results" : `${currentIndex + 1} of ${total}`;
-  const prevHint = formatShortcutLabel(PREV_BINDING);
-  const nextHint = formatShortcutLabel(ENTER_BINDING);
-  const closeHint = formatShortcutLabel(ESCAPE_BINDING);
   const chipClass = (key: string) =>
     ["thread-find-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
@@ -222,7 +214,7 @@ export function ThreadFindBar({
           className={chipClass("prev")}
           data-find-item=""
           data-find-key="prev"
-          title={prevHint ? `Find previous (${prevHint})` : "Find previous"}
+          title="Find previous"
           aria-label="Find previous"
           onClick={onPrevious}
           disabled={total === 0}
@@ -237,7 +229,7 @@ export function ThreadFindBar({
           className={chipClass("next")}
           data-find-item=""
           data-find-key="next"
-          title={nextHint ? `Find next (${nextHint})` : "Find next"}
+          title="Find next"
           aria-label="Find next"
           onClick={onNext}
           disabled={total === 0}
@@ -252,7 +244,7 @@ export function ThreadFindBar({
           className={chipClass("close")}
           data-find-item=""
           data-find-key="close"
-          title={closeHint ? `Close (${closeHint})` : "Close"}
+          title="Close"
           aria-label="Close find"
           onClick={close}
           onFocus={() => setSelectedKey("close")}
@@ -262,20 +254,6 @@ export function ThreadFindBar({
           Close
         </button>
       </div>
-      <p className="thread-find-hints">
-        <span>
-          <ShortcutKeys binding={ENTER_BINDING} />
-          next
-        </span>
-        <span>
-          <ShortcutKeys binding={PREV_BINDING} />
-          previous
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          close
-        </span>
-      </p>
     </div>
   );
 }

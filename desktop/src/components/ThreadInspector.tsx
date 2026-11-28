@@ -6,11 +6,9 @@ import {
 import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
-import { getBinding, useShortcutBindings } from "../shortcuts";
 import { actions, conversationWaitingStatus, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
-import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Conversation, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
@@ -208,14 +206,12 @@ export function ThreadInspector({
             hint={
               <SurfaceHint
                 label="Compose"
-                binding={getBinding("newMessage")}
                 onClick={() => actions().beginCompose()}
               />
             }
           />
         </div>
-        <InspectorHints />
-      </aside>
+        </aside>
     );
   }
 
@@ -327,33 +323,7 @@ export function ThreadInspector({
           )}
         </section>
       </div>
-      <InspectorHints />
     </aside>
-  );
-}
-
-function InspectorHints() {
-  const bindings = useShortcutBindings();
-  return (
-    <div className="inspector-hints" aria-hidden="true">
-      <span>
-        <ShortcutKeys binding={bindings.focusInspector} />
-        focus
-      </span>
-      <span>
-        <Keycaps parts={["J"]} />
-        <Keycaps parts={["K"]} />
-        move
-      </span>
-      <span>
-        <ShortcutKeys binding={bindings.inspectorOpen} />
-        open
-      </span>
-      <span>
-        <Keycaps parts={["⎋"]} />
-        back
-      </span>
-    </div>
   );
 }
 

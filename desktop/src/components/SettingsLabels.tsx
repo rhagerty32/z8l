@@ -31,12 +31,6 @@ import { EmptyState, SurfaceHint } from "./EmptyState";
 import { LabelTagIcon } from "./LabelTag";
 import { ShortcutKeys } from "./ShortcutHint";
 
-const ENTER_BINDING: ShortcutBinding = { key: "enter" };
-const ESCAPE_BINDING: ShortcutBinding = { key: "escape" };
-const LEFT_BINDING: ShortcutBinding = { key: "arrowleft" };
-const RIGHT_BINDING: ShortcutBinding = { key: "arrowright" };
-const UP_BINDING: ShortcutBinding = { key: "arrowup" };
-const DOWN_BINDING: ShortcutBinding = { key: "arrowdown" };
 const COLOR_GRID_COLS = 8;
 
 function labelForPreview(labels: GmailLabel[], preview: LabelPreview): GmailLabel | null {
@@ -397,7 +391,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
               title={emptyTitle}
               hint={
                 query ? (
-                  <SurfaceHint label="Clear" binding={{ key: "escape" }} onClick={() => setFilter("")} />
+                  <SurfaceHint label="Clear" onClick={() => setFilter("")} />
                 ) : null
               }
             />
@@ -722,16 +716,6 @@ function LabelDeleteDialog({
               Delete label
             </button>
           </div>
-          <p className="attach-preview-hints">
-            <span>
-              <ShortcutKeys binding={ESCAPE_BINDING} />
-              cancel
-            </span>
-            <span>
-              <ShortcutKeys binding={ENTER_BINDING} />
-              delete when focused
-            </span>
-          </p>
         </footer>
       </div>
     </div>
@@ -887,23 +871,6 @@ function LabelColorPicker({
           })}
         </div>
       </div>
-      <p className="label-color-hints">
-        <span>
-          <ShortcutKeys binding={LEFT_BINDING} />
-          <ShortcutKeys binding={RIGHT_BINDING} />
-          <ShortcutKeys binding={UP_BINDING} />
-          <ShortcutKeys binding={DOWN_BINDING} />
-          move
-        </span>
-        <span>
-          <ShortcutKeys binding={ENTER_BINDING} />
-          pick
-        </span>
-        <span>
-          <ShortcutKeys binding={ESCAPE_BINDING} />
-          close
-        </span>
-      </p>
     </div>,
     document.body,
   );

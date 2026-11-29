@@ -1,17 +1,23 @@
 /**
- * The one PUBLIC value the app needs for the default Gmail push relay: the relay's own https address
- * (a Vercel project). It is not a secret. The HMAC secret, the token secret, the Redis credentials and
- * everything Google-side live in Vercel environment variables only and never reach the app.
+ * The three PUBLIC values the app needs for the default Gmail push relay. None is a secret: the Supabase
+ * URL and anon key are meant to ship in clients, and the function URL is derived from the Supabase URL.
+ * The service key, the JWT secret, the HMAC secret and everything Google-side live in Supabase function
+ * secrets only and never reach the app.
  */
 export type RelayConfig = {
-  /** https://z8l-push-relay.vercel.app (an origin, no path). The app calls /api/gmail-register and /api/gmail-listen. */
-  baseUrl: string;
+  /** https://<ref>.supabase.co/functions/v1 */
+  functionsUrl: string;
+  /** wss://<ref>.supabase.co/realtime/v1/websocket */
+  realtimeUrl: string;
+  /** The public anon key (only used as the Realtime `apikey`; it can read nothing without a relay JWT). */
+  anonKey: string;
 };
 
-/** Null (relay off, app polls) unless the value is a plain https origin. */
-export function parseRelayConfig(relayUrl: string | null | undefined): RelayConfig | null {
-  const raw = relayUrl?.trim();
-  if (!raw) return null;
+/** Null (relay off, app polls) unless both values are present and the URL is a plain https origin. */
+export function parseRelayConfig(supabaseUrl: string | null | undefined, anonKey: string | null | undefined): RelayConfig | null {
+  const key = anonKey?.trim();
+  const raw = supabaseUrl?.trim();
+  if (!key || !raw || /\s/.test(key)) return null;
   let url: URL;
   try {
     url = new URL(raw);
@@ -20,5 +26,9 @@ export function parseRelayConfig(relayUrl: string | null | undefined): RelayConf
   }
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
   if (url.pathname !== "/" && url.pathname !== "") return null;
-  return { baseUrl: url.origin };
+  return {
+    functionsUrl: `${url.origin}/functions/v1`,
+    realtimeUrl: `wss://${url.host}/realtime/v1/websocket`,
+    anonKey: key,
+  };
 }

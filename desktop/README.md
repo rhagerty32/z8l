@@ -159,24 +159,22 @@ Everything lives in the **same Google Cloud project as your Desktop OAuth client
 
 To stop: click **Disable push**, or run `gcloud pubsub topics delete z8l-gmail`. The watch expires on its own within 7 days; nothing keeps billing (Pub/Sub's free tier is 10 GiB a month and this uses a few KB a day).
 
-### Default push for everyone (Vercel + Upstash relay, built)
+### Default push for everyone (Supabase relay, built)
 
-Most people never open the section above. When the build has the relay's one public value (`Z8L_RELAY_URL`, its https address), signing in with Google is all it takes:
+Most people never open the section above. When the build has the relay's two public values (`Z8L_SUPABASE_URL`, `Z8L_SUPABASE_ANON_KEY`), signing in with Google is all it takes:
 
 ```
-Gmail --users.watch--> Pub/Sub topic --push (OIDC)--> Vercel /api/gmail-push --> Upstash Redis (one SET)
-z8l --about every 30 s, one GET--> Vercel /api/gmail-listen --> Redis (one GET) --> newest historyId
+Gmail --users.watch--> Pub/Sub topic --push--> Supabase Edge Function --> private Realtime channel <-- z8l
 ```
 
-- The app calls `/api/gmail-register` with its Google token and gets a one-hour listen token plus an opaque channel id (an HMAC of the address with a server secret). The channel is read only from that signed token, so a client can listen to its own channel and nothing else.
-- The app calls `users.watch` on the relay's topic (renewed daily, as above). Gmail publishes, Pub/Sub pushes to `/api/gmail-push`, which verifies Google's OIDC token and stores the newest historyId under the channel. No mail content is ever in a ping.
-- The app asks `/api/gmail-listen` every `pollSec` seconds (30 by default; the relay sets it, so the free-tier budget is tuned on the server). A new historyId makes the app run the same `history.list` and batched gets with the user's own OAuth through the Gmail limiter. The slow poll and the full resync on an expired historyId (404) are unchanged, and after any gap the app does one catch-up check.
-- Why polling and not a held connection: Vercel Hobby bills a fixed 2 GB of memory for as long as a request is open, so about 5 always-on apps would burn the 360 GB-hour monthly allowance in days. A short poll costs about 60 ms. Mail arrives within about 30 s of Gmail's notification instead of instantly.
+- The app calls `gmail-register` with its Google token and gets a one-hour JWT plus an opaque channel id (an HMAC of the address with a server secret). It joins `gmail:<id>` as a **private** Realtime channel; the RLS policy lets that JWT receive only its own channel.
+- The app calls `users.watch` on the relay's topic (renewed daily, as above). Gmail publishes, Pub/Sub pushes to `gmail-push`, which verifies Google's OIDC token and broadcasts `changed` plus the historyId. No mail content is ever in a ping.
+- The app then runs the same `history.list` and batched gets with the user's own OAuth through the Gmail limiter. The slow poll and the full resync on an expired historyId (404) are unchanged, and after any reconnect the app does one catch-up check.
 - No extra Google scope: `users.watch` works with `gmail.modify`, which sign-in already asks for. The Pub/Sub scope stays only for the advanced section.
-- Settings → Accounts → Gmail push shows **On**, **Off** or **Error** for whichever push is running. If the relay is down or its free limit is hit it says Error and the app simply polls every minute.
+- Settings → Accounts → Gmail push shows **On**, **Off** or **Error** for whichever push is running. A brief reconnect shows *Starting*, not an error, and the app polls every minute meanwhile.
 - If someone enables **Gmail push (advanced)**, their own topic takes over; **Disable push** hands back to the relay.
 
-Setup (Vercel project, Upstash Redis, GCP topic and push subscription, environment variables) and the free-tier numbers are in [`../push-relay/README.md`](../push-relay/README.md). The secrets exist only as Vercel environment variables; the app never sees them.
+Setup (GCP topic and push subscription, Supabase project, secrets, deploy) is in [`../supabase/README.md`](../supabase/README.md). The service key, JWT secret and HMAC secret exist only as Supabase function secrets; the app never sees them.
 
 ### Public launch: verification and CASA
 

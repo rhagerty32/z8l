@@ -20,5 +20,6 @@ desktop/.env
 desktop/helpers/z8l-reply-draft
 desktop/helpers/libz8l_snooze_notify.dylib
 
-push-relay/.vercel
-push-relay/.env*
+supabase/functions/.env
+supabase/.temp/
+supabase/.branches/

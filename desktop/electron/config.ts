@@ -108,12 +108,12 @@ export const pushConfig = {
 };
 
 /**
- * Default Gmail push: Gmail -> Pub/Sub -> Vercel function -> Upstash Redis ping <- this app (cheap poll).
- * Needs only one public value, the relay's https address (Z8L_RELAY_URL). Absent, the app just polls.
+ * Default Gmail push: Gmail -> Pub/Sub -> Supabase Edge Function -> private Realtime channel -> this app.
+ * Needs only public values (the Supabase project URL and its anon key). Absent, the app just polls.
  */
 export const relayConfig = {
   get(): RelayConfig | null {
-    return parseRelayConfig(readValue("Z8L_RELAY_URL"));
+    return parseRelayConfig(readValue("Z8L_SUPABASE_URL", "SUPABASE_URL"), readValue("Z8L_SUPABASE_ANON_KEY", "SUPABASE_ANON_KEY"));
   },
 };
 

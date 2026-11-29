@@ -94,7 +94,7 @@ async function hmacKey(secret: string, usage: "sign" | "verify"): Promise<Crypto
   return crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
 
-/** HS256 JWT, the form Supabase Realtime verifies with the project's JWT secret. */
+/** HS256 JWT, used for the relay's own listen tokens. */
 export async function signHs256(claims: Claims, secret: string): Promise<string> {
   const signingInput = `${b64urlJson({ alg: "HS256", typ: "JWT" })}.${b64urlJson(claims)}`;
   const signature = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), utf8(signingInput));

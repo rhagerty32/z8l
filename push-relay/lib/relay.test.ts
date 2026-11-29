@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { channelId, canJoin, JWT_ISSUER, TOKEN_TTL_SEC, TOPIC_PREFIX } from "./channel.ts";
-import { pushEnv, registerEnv } from "./env.ts";
+import { channelFromListenToken, channelId, JWT_ISSUER, LISTEN_AUDIENCE, mintListenToken, pingKey, TOKEN_TTL_SEC } from "./channel.ts";
+import { listenEnv, pollSeconds, pushEnv, redisEnv, registerEnv } from "./env.ts";
 import { RelayError } from "./errors.ts";
 import {
   createCertSource,
@@ -12,12 +11,15 @@ import {
   verifyPubsubPushToken,
 } from "./google.ts";
 import { signHs256, verifyHs256 } from "./jwt.ts";
+import { handleListen, type ListenDeps } from "./listen.ts";
 import { handlePush } from "./push.ts";
+import { createRedis } from "./redis.ts";
 import { handleRegister, type RegisterDeps } from "./register.ts";
 import {
   AUDIENCE,
   CLIENT_ID,
   fakeFetch,
+  fakeRedis,
   json,
   makeKey,
   NOW_SEC,
@@ -30,8 +32,6 @@ import {
 const HMAC = "hmac-secret-for-tests";
 const JWT_SECRET = "jwt-secret-for-tests-0123456789abcdef";
 const WATCH_TOPIC = "projects/z8l-prod/topics/z8l-gmail";
-const SUPABASE_URL = "https://abc.supabase.co";
-const SERVICE_KEY = "service-key-for-tests";
 
 const googleKey = await makeKey("google-1");
 const otherKey = await makeKey("google-1"); // same kid, different key material: a forgery
@@ -138,36 +138,39 @@ function registerDeps(over: Partial<RegisterDeps> & { tokeninfo?: (init?: Reques
   const deps: RegisterDeps = {
     verifyUser: (token) => verifyGoogleUser(token, { fetch: f.fn, certs }, { allowedClientIds: [CLIENT_ID], nowSec: NOW_SEC }),
     nowSec: () => NOW_SEC,
-    config: { hmacSecret: HMAC, jwtSecret: JWT_SECRET, watchTopic: WATCH_TOPIC },
+    config: { hmacSecret: HMAC, jwtSecret: JWT_SECRET, watchTopic: WATCH_TOPIC, pollSec: 30 },
     ...over,
   };
   return { deps, ...f };
 }
 
 function registerRequest(token: string | null, method = "POST") {
-  return new Request("https://abc.supabase.co/functions/v1/gmail-register", {
+  return new Request("https://z8l-push-relay.vercel.app/api/gmail-register", {
     method,
     headers: token ? { authorization: `Bearer ${token}` } : {},
   });
 }
 
-test("register: a good access token gets a one-hour JWT scoped to the user's own opaque channel", async () => {
+type Registered = { channel: string; token: string; expiresAt: number; watchTopic: string; pollSec: number };
+
+test("register: a good access token gets an opaque channel id, a one-hour signed token, the watch topic and the poll interval", async () => {
   const { deps, calls } = registerDeps();
   const response = await handleRegister(registerRequest("ya29.good-access-token"), deps);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  const body = (await response.json()) as { channel: string; topic: string; jwt: string; expiresAt: number; watchTopic: string };
+  const body = (await response.json()) as Registered;
   assert.match(body.channel, /^[0-9a-f]{32}$/);
-  assert.equal(body.topic, `${TOPIC_PREFIX}${body.channel}`);
   assert.equal(body.watchTopic, WATCH_TOPIC);
+  assert.equal(body.pollSec, 30);
   assert.equal(body.expiresAt, NOW_SEC + TOKEN_TTL_SEC);
   assert.equal(body.channel, await channelId("ryan@example.com", HMAC), "email case does not matter");
   assert.ok(!JSON.stringify(body).includes("example.com"), "the email is not in the response");
-  const claims = await verifyHs256(body.jwt, JWT_SECRET, NOW_SEC);
+  const claims = await verifyHs256(body.token, JWT_SECRET, NOW_SEC);
   assert.equal(claims.iss, JWT_ISSUER);
-  assert.equal(claims.role, "authenticated");
+  assert.equal(claims.aud, LISTEN_AUDIENCE);
   assert.equal(claims.chan, body.channel);
-  assert.ok(!JSON.stringify(claims).includes("example.com"), "the email is not inside the JWT either");
+  assert.equal(claims.exp, body.expiresAt);
+  assert.ok(!JSON.stringify(claims).includes("example.com"), "the email is not inside the token either");
   assert.equal(calls[0].url, GOOGLE_TOKENINFO_URL);
   assert.ok(!calls[0].url.includes("ya29"), "the access token goes in the POST body, not the URL");
 });
@@ -211,146 +214,185 @@ test("register: Google being down is a 503, a missing secret is a 500 that leaks
   assert.ok(!(await response.text()).includes(JWT_SECRET));
 });
 
-test("register: two accounts always get different channels and tokens that cannot join each other's", async () => {
-  const a = registerDeps({ tokeninfo: () => json({ aud: CLIENT_ID, email: "alice@example.com", email_verified: "true", expires_in: "100" }) });
-  const b = registerDeps({ tokeninfo: () => json({ aud: CLIENT_ID, email: "bob@example.com", email_verified: "true", expires_in: "100" }) });
-  const ra = (await (await handleRegister(registerRequest("ya29.a"), a.deps)).json()) as { channel: string; topic: string; jwt: string };
-  const rb = (await (await handleRegister(registerRequest("ya29.b"), b.deps)).json()) as { channel: string; topic: string; jwt: string };
-  assert.notEqual(ra.channel, rb.channel);
-  const ca = await verifyHs256(ra.jwt, JWT_SECRET, NOW_SEC);
-  const cb = await verifyHs256(rb.jwt, JWT_SECRET, NOW_SEC);
-  assert.equal(canJoin(ca, ra.topic), true);
-  assert.equal(canJoin(cb, rb.topic), true);
-  assert.equal(canJoin(ca, rb.topic), false, "alice cannot join bob's channel");
-  assert.equal(canJoin(cb, ra.topic), false, "bob cannot join alice's channel");
-  // Channel ids depend on the server secret, so knowing an address does not give the channel name.
-  assert.notEqual(await channelId("alice@example.com", "another-secret"), ra.channel);
+// ---------------------------------------------------------------- channel authorization (listen)
+
+async function registerAs(email: string): Promise<Registered> {
+  const r = registerDeps({ tokeninfo: () => json({ aud: CLIENT_ID, email, email_verified: "true", expires_in: "100" }) });
+  return (await (await handleRegister(registerRequest("ya29.any"), r.deps)).json()) as Registered;
+}
+
+function listenRequest(token: string | null, method = "GET", extra = "") {
+  return new Request(`https://z8l-push-relay.vercel.app/api/gmail-listen${extra}`, {
+    method,
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+}
+
+function listenDeps(redis: ListenDeps["redis"], over: Partial<ListenDeps> = {}): ListenDeps {
+  return { nowSec: () => NOW_SEC, redis, config: { jwtSecret: JWT_SECRET, pollSec: 30 }, disabled: false, ...over };
+}
+
+test("channel authorization: two accounts get different channels and each token reads only its own mailbox's ping", async () => {
+  const alice = await registerAs("alice@example.com");
+  const bob = await registerAs("bob@example.com");
+  assert.notEqual(alice.channel, bob.channel);
+  assert.notEqual(await channelId("alice@example.com", "another-secret"), alice.channel, "ids depend on the server secret");
+  const { redis, store } = fakeRedis();
+  store.set(pingKey(alice.channel), "111");
+  store.set(pingKey(bob.channel), "222");
+  const ask = async (token: string, extra = "") => (await (await handleListen(listenRequest(token, "GET", extra), listenDeps(redis))).json()) as { historyId: string | null };
+  assert.equal((await ask(alice.token)).historyId, "111");
+  assert.equal((await ask(bob.token)).historyId, "222");
+  // Nothing in the request can redirect a token to another channel.
+  assert.equal((await ask(alice.token, `?chan=${bob.channel}&channel=${bob.channel}`)).historyId, "111");
+  assert.equal(await channelFromListenToken(alice.token, JWT_SECRET, NOW_SEC), alice.channel);
 });
 
-// ---------------------------------------------------------------- channel authorization
-
-test("channel authorization: one topic, receive only, broadcast extension only", async () => {
-  const chan = await channelId("ryan@example.com", HMAC);
-  const claims = { iss: JWT_ISSUER, role: "authenticated", chan };
-  const topic = `${TOPIC_PREFIX}${chan}`;
-  assert.equal(canJoin(claims, topic), true);
-  assert.equal(canJoin(claims, topic, "broadcast", "insert"), false, "clients can never broadcast");
-  assert.equal(canJoin(claims, topic, "presence"), false);
-  assert.equal(canJoin(claims, `${TOPIC_PREFIX}${"0".repeat(32)}`), false);
-  assert.equal(canJoin(claims, `${topic}x`), false);
-  assert.equal(canJoin(claims, chan), false, "missing prefix");
-  assert.equal(canJoin({ ...claims, role: "anon" }, topic), false);
-  assert.equal(canJoin({ ...claims, iss: "supabase" }, topic), false, "an ordinary Supabase Auth user has no chan claim and a different issuer");
-  assert.equal(canJoin({ iss: JWT_ISSUER, role: "authenticated" }, topic), false);
-  assert.equal(canJoin({ ...claims, chan: "*" }, `${TOPIC_PREFIX}*`), false);
-  assert.equal(canJoin({ ...claims, chan: "A".repeat(32) }, `${TOPIC_PREFIX}${"A".repeat(32)}`), false, "only lowercase hex channel ids");
+test("listen: a missing, forged, expired, wrong-audience or wrong-issuer token is rejected before Redis is touched", async () => {
+  const { redis, commands } = fakeRedis();
+  const deps = listenDeps(redis);
+  const chan = "a".repeat(32);
+  const good = await mintListenToken(chan, NOW_SEC, JWT_SECRET);
+  assert.equal((await handleListen(listenRequest(good), deps)).status, 200);
+  const before = commands.length;
+  const claims = { iss: JWT_ISSUER, aud: LISTEN_AUDIENCE, chan, iat: NOW_SEC, exp: NOW_SEC + 100 };
+  const rejected = [
+    null,
+    "junk",
+    await signHs256(claims, "not-the-secret"),
+    await signHs256({ ...claims, exp: NOW_SEC - 1 }, JWT_SECRET),
+    await signHs256({ ...claims, aud: "somewhere-else" }, JWT_SECRET),
+    await signHs256({ ...claims, iss: "someone-else" }, JWT_SECRET),
+    await signHs256({ ...claims, chan: "*" }, JWT_SECRET),
+    await signHs256({ ...claims, chan: "A".repeat(32) }, JWT_SECRET),
+    await signHs256({ iss: JWT_ISSUER, aud: LISTEN_AUDIENCE, exp: NOW_SEC + 100 }, JWT_SECRET),
+  ];
+  for (const token of rejected) assert.equal((await handleListen(listenRequest(token), deps)).status, 401, String(token).slice(0, 20));
+  assert.equal(commands.length, before, "Redis was never asked");
+  assert.equal((await handleListen(listenRequest(good, "POST"), deps)).status, 405);
 });
 
-test("channel authorization: a token signed with the wrong secret or past expiry is useless", async () => {
-  const claims = { iss: JWT_ISSUER, role: "authenticated", chan: "a".repeat(32), exp: NOW_SEC + 100 };
-  const forged = await signHs256(claims, "not-the-secret");
-  await rejects(verifyHs256(forged, JWT_SECRET, NOW_SEC), 401, /signature/);
-  const old = await signHs256({ ...claims, exp: NOW_SEC - 1 }, JWT_SECRET);
-  await rejects(verifyHs256(old, JWT_SECRET, NOW_SEC), 401, /expired/);
+test("listen: no ping yet is null, the answer carries the poll interval, Redis trouble and the kill switch are 503", async () => {
+  const { redis, store } = fakeRedis();
+  const chan = "b".repeat(32);
+  const token = await mintListenToken(chan, NOW_SEC, JWT_SECRET);
+  const first = (await (await handleListen(listenRequest(token), listenDeps(redis))).json()) as { historyId: string | null; pollSec: number };
+  assert.deepEqual(first, { historyId: null, pollSec: 30 });
+  store.set(pingKey(chan), "18446744073709551615");
+  const second = (await (await handleListen(listenRequest(token), listenDeps(redis))).json()) as { historyId: string };
+  assert.equal(second.historyId, "18446744073709551615");
+  store.set(pingKey(chan), "not-a-history-id");
+  assert.equal(((await (await handleListen(listenRequest(token), listenDeps(redis))).json()) as { historyId: null }).historyId, null);
+  const limited = fakeRedis({ fail: () => true });
+  assert.equal((await handleListen(listenRequest(token), listenDeps(limited.redis))).status, 503);
+  assert.equal((await handleListen(listenRequest(token), listenDeps(redis, { disabled: true }))).status, 503);
+  assert.equal((await handleListen(listenRequest(token), listenDeps(null))).status, 500);
+  assert.equal((await handleListen(listenRequest(token), listenDeps(redis, { config: null }))).status, 500);
 });
 
-test("the SQL migration enforces the same rule canJoin() models", () => {
-  const sql = readFileSync(new URL("../../migrations/20261128000000_gmail_push_channels.sql", import.meta.url), "utf8");
-  const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
-  assert.match(code, /on realtime\.messages\s+for select\s+to authenticated/i, "receive-only, authenticated role only");
-  assert.doesNotMatch(code, /for (insert|update|delete|all)/i, "no client write policy of any kind");
-  assert.doesNotMatch(code, /alter table/i, "RLS is already on; ALTER TABLE would fail with must be owner");
-  assert.match(code, /extension = 'broadcast'/);
-  assert.match(code, /auth\.jwt\(\) ->> 'iss'\) = 'z8l-relay'/);
-  assert.match(code, /realtime\.topic\(\)\) = 'gmail:' \|\| \(select auth\.jwt\(\) ->> 'chan'\)/);
-  assert.equal(JWT_ISSUER, "z8l-relay");
-  assert.equal(TOPIC_PREFIX, "gmail:");
-  assert.match(code, /\^\[0-9a-f\]\{32\}\$/);
+test("listen costs exactly one Redis command, and register costs none", async () => {
+  const { redis, commands } = fakeRedis();
+  const registered = await registerAs("carol@example.com");
+  assert.equal(commands.length, 0);
+  await handleListen(listenRequest(registered.token), listenDeps(redis));
+  assert.deepEqual(commands, [["GET", pingKey(registered.channel)]]);
 });
 
 // ---------------------------------------------------------------- push endpoint
 
 function pushRequest(body: string, token: string | null = "t") {
-  return new Request("https://abc.supabase.co/functions/v1/gmail-push", {
+  return new Request("https://z8l-push-relay.vercel.app/api/gmail-push", {
     method: "POST",
     headers: token ? { authorization: `Bearer ${token}`, "content-type": "application/json" } : { "content-type": "application/json" },
     body,
   });
 }
 
-async function pushDeps(opts: { broadcast?: () => Response; authError?: RelayError } = {}) {
-  const f = fakeFetch({ [`${SUPABASE_URL}/realtime/v1/api/broadcast`]: opts.broadcast ?? (() => new Response(null, { status: 202 })) });
+function pushDeps(opts: { authError?: RelayError; fail?: () => boolean } = {}) {
+  const fake = fakeRedis({ fail: opts.fail });
   return {
-    ...f,
+    ...fake,
     deps: {
       authenticate: async () => {
         if (opts.authError) throw opts.authError;
       },
-      fetch: f.fn,
-      config: { hmacSecret: HMAC, supabaseUrl: SUPABASE_URL, serviceKey: SERVICE_KEY },
+      redis: fake.redis,
+      config: { hmacSecret: HMAC },
     },
   };
 }
 
-test("push: an authenticated notification becomes one private broadcast with only a ping and a historyId", async () => {
-  const { deps, calls } = await pushDeps();
+test("push: an authenticated notification becomes one Redis SET holding only the historyId, under an opaque key", async () => {
+  const { deps, commands, store } = pushDeps();
   const response = await handlePush(pushRequest(pubsubBody("Ryan@Example.com", "9876543210")), deps);
   assert.equal(response.status, 204);
-  assert.equal(calls.length, 1);
-  const sent = JSON.parse(String(calls[0].init?.body)) as { messages: Array<{ topic: string; event: string; payload: unknown; private: boolean }> };
   const chan = await channelId("ryan@example.com", HMAC);
-  assert.deepEqual(sent.messages, [{ topic: `gmail:${chan}`, event: "changed", payload: { historyId: "9876543210" }, private: true }]);
-  assert.ok(!String(calls[0].init?.body).includes("example.com"), "no address and no mail content in the broadcast");
-  const headers = calls[0].init?.headers as Record<string, string>;
-  assert.equal(headers.apikey, SERVICE_KEY);
-  assert.equal(headers.authorization, `Bearer ${SERVICE_KEY}`);
+  assert.deepEqual(commands, [["SET", pingKey(chan), "9876543210", "EX", 7 * 24 * 3600]]);
+  assert.equal(store.get(pingKey(chan)), "9876543210");
+  assert.ok(![...store.keys(), ...store.values()].some((v) => v.includes("example.com")), "no address and no mail content stored");
 });
 
 test("push: a numeric historyId is accepted and normalised to a string", async () => {
-  const { deps, calls } = await pushDeps();
+  const { deps, store } = pushDeps();
   assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", 12345)), deps)).status, 204);
-  assert.equal(JSON.parse(String(calls[0].init?.body)).messages[0].payload.historyId, "12345");
+  assert.deepEqual([...store.values()], ["12345"]);
 });
 
-test("push: failed authentication broadcasts nothing", async () => {
-  const { deps, calls } = await pushDeps({ authError: new RelayError(401, "bad token signature") });
+test("push: failed authentication stores nothing", async () => {
+  const { deps, commands } = pushDeps({ authError: new RelayError(401, "bad token signature") });
   const response = await handlePush(pushRequest(pubsubBody("a@b.co", "1")), deps);
   assert.equal(response.status, 401);
-  assert.equal(calls.length, 0);
+  assert.equal(commands.length, 0);
   assert.equal((await handlePush(new Request("https://x/", { method: "GET" }), deps)).status, 405);
 });
 
-test("push: end to end with the real OIDC check, good token broadcasts and a forged one does not", async () => {
+test("push: end to end with the real OIDC check, a good token is stored and a forged or missing one is not", async () => {
   const certs = certsFor(googleKey).source;
-  const { deps, calls } = await pushDeps();
-  const real = {
-    ...deps,
-    authenticate: (authorization: string | null) => verifyPubsubPushToken(authorization, certs, pushOptions),
-  };
+  const { deps, commands } = pushDeps();
+  const real = { ...deps, authenticate: (authorization: string | null) => verifyPubsubPushToken(authorization, certs, pushOptions) };
   const good = await signRs256(googleKey, pushClaims());
   assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "7"), good), real)).status, 204);
-  assert.equal(calls.length, 1);
+  assert.equal(commands.length, 1);
   const forged = await signRs256(otherKey, pushClaims());
   assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "8"), forged), real)).status, 401);
   assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "9"), null), real)).status, 401);
-  assert.equal(calls.length, 1, "nothing was broadcast for the rejected calls");
+  const wrongAud = await signRs256(googleKey, pushClaims({ aud: "https://elsewhere.example/" }));
+  assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "9"), wrongAud), real)).status, 401);
+  assert.equal(commands.length, 1, "nothing was stored for the rejected calls");
 });
 
-test("push: junk messages are acked and dropped, a Realtime failure is retried by Pub/Sub", async () => {
-  const { deps, calls } = await pushDeps();
+test("push: junk messages are acked and dropped, a Redis failure or limit is a 503 so Pub/Sub retries", async () => {
+  const { deps, commands } = pushDeps();
   for (const body of ["not json", "{}", JSON.stringify({ message: { data: "!!!" } }), pubsubBody("no-at-sign", "1"), pubsubBody("a@b.co", "abc")]) {
     assert.equal((await handlePush(pushRequest(body), deps)).status, 204, body);
   }
-  assert.equal(calls.length, 0);
-  const failing = await pushDeps({ broadcast: () => new Response("down", { status: 500 }) });
-  assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "1")), failing.deps)).status, 502);
-  const unconfigured = { ...(await pushDeps()).deps, config: null };
-  assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "1")), unconfigured)).status, 500);
+  assert.equal(commands.length, 0);
+  const failing = pushDeps({ fail: () => true });
+  assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "1")), failing.deps)).status, 503);
+  assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "1")), { ...deps, config: null })).status, 500);
+  assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "1")), { ...deps, redis: null })).status, 500);
+});
+
+// ---------------------------------------------------------------- Redis client
+
+test("redis: sends one authenticated POST per command and maps a refused or failing Redis to 503", async () => {
+  const ok = fakeFetch({ "https://redis.example": () => json({ result: "OK" }) });
+  const redis = createRedis(ok.fn, { url: "https://redis.example", token: "tok" });
+  assert.equal(await redis.command(["SET", "k", "v"]), "OK");
+  assert.equal(ok.calls.length, 1);
+  assert.equal((ok.calls[0].init?.headers as Record<string, string>).authorization, "Bearer tok");
+  assert.equal(ok.calls[0].init?.body, JSON.stringify(["SET", "k", "v"]));
+  const limited = createRedis(fakeFetch({ "https://redis.example": () => json({ error: "max requests limit exceeded" }, 429) }).fn, { url: "https://redis.example", token: "t" });
+  await rejects(limited.command(["GET", "k"]), 503);
+  const errored = createRedis(fakeFetch({ "https://redis.example": () => json({ error: "ERR" }) }).fn, { url: "https://redis.example", token: "t" });
+  await rejects(errored.command(["GET", "k"]), 503);
+  const down = createRedis(async () => { throw new Error("offline"); }, { url: "https://redis.example", token: "t" });
+  await rejects(down.command(["GET", "k"]), 503);
 });
 
 // ---------------------------------------------------------------- env
 
-test("env: both functions refuse to run without their secrets, and read the right names", () => {
+test("env: each function refuses to run without its settings, and reads the right names", () => {
   const all: Record<string, string> = {
     PUBSUB_AUDIENCE: AUDIENCE,
     PUBSUB_SA_EMAIL: SA_EMAIL,
@@ -358,17 +400,31 @@ test("env: both functions refuse to run without their secrets, and read the righ
     RELAY_JWT_SECRET: JWT_SECRET,
     GOOGLE_OAUTH_CLIENT_IDS: `${CLIENT_ID}, other.apps.googleusercontent.com`,
     GMAIL_WATCH_TOPIC: WATCH_TOPIC,
-    SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
+    KV_REST_API_URL: "https://redis.example",
+    KV_REST_API_TOKEN: "tok",
   };
   const read = (name: string) => all[name];
   assert.deepEqual(pushEnv(read).auth, { audience: AUDIENCE, serviceAccountEmail: SA_EMAIL });
-  assert.equal(pushEnv(read).config?.serviceKey, SERVICE_KEY);
+  assert.ok(pushEnv(read).config && pushEnv(read).redis);
   assert.deepEqual(registerEnv(read).allowedClientIds, [CLIENT_ID, "other.apps.googleusercontent.com"]);
   assert.ok(registerEnv(read).config);
+  assert.ok(listenEnv(read).config);
   assert.equal(pushEnv((name) => (name === "PUBSUB_SA_EMAIL" ? undefined : all[name])).auth, null);
   assert.equal(registerEnv((name) => (name === "RELAY_JWT_SECRET" ? undefined : all[name])).config, null);
   assert.equal(registerEnv((name) => (name === "GMAIL_WATCH_TOPIC" ? "not-a-topic" : all[name])).config, null);
-  const viaSecretKeys = (name: string) => (name === "SUPABASE_SERVICE_ROLE_KEY" ? undefined : name === "SUPABASE_SECRET_KEYS" ? JSON.stringify({ default: "sb_secret_x" }) : all[name]);
-  assert.equal(pushEnv(viaSecretKeys).config?.serviceKey, "sb_secret_x");
+  assert.equal(listenEnv((name) => (name === "RELAY_JWT_SECRET" ? undefined : all[name])).config, null);
+});
+
+test("env: Upstash's own variable names win over the Marketplace ones, insecure URLs are refused, the kill switch and poll interval parse", () => {
+  assert.deepEqual(redisEnv((n) => ({ UPSTASH_REDIS_REST_URL: "https://a.upstash.io", UPSTASH_REDIS_REST_TOKEN: "t1", KV_REST_API_URL: "https://b", KV_REST_API_TOKEN: "t2" })[n]), { url: "https://a.upstash.io", token: "t1" });
+  assert.deepEqual(redisEnv((n) => ({ KV_REST_API_URL: "https://b.upstash.io", KV_REST_API_TOKEN: "t2" })[n]), { url: "https://b.upstash.io", token: "t2" });
+  assert.equal(redisEnv((n) => ({ KV_REST_API_URL: "http://insecure", KV_REST_API_TOKEN: "t" })[n]), null);
+  assert.equal(redisEnv(() => undefined), null);
+  assert.equal(listenEnv((n) => ({ RELAY_JWT_SECRET: "s", RELAY_DISABLED: "1" })[n]).disabled, true);
+  assert.equal(listenEnv((n) => ({ RELAY_JWT_SECRET: "s" })[n]).disabled, false);
+  assert.equal(pollSeconds(() => undefined), 30);
+  assert.equal(pollSeconds((n) => ({ RELAY_POLL_SECONDS: "45" })[n]), 45);
+  assert.equal(pollSeconds((n) => ({ RELAY_POLL_SECONDS: "1" })[n]), 10, "floor of 10 s");
+  assert.equal(pollSeconds((n) => ({ RELAY_POLL_SECONDS: "99999" })[n]), 300, "ceiling of 300 s");
+  assert.equal(pollSeconds((n) => ({ RELAY_POLL_SECONDS: "soon" })[n]), 30);
 });

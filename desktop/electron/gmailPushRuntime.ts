@@ -9,7 +9,6 @@ import { gmailPushPath } from "./paths.js";
 import { PubSubPullClient } from "./pubsubPull.js";
 import { relayConfig } from "./config.js";
 import { RelayPush } from "./relayPush.js";
-import type { SocketLike } from "./relayRealtime.js";
 import { activePushSettings, type PushSettings, type PushSetupDeps } from "./pushSetup.js";
 import { tokenStore } from "./tokenStore.js";
 
@@ -69,7 +68,7 @@ export function enabledPushSettings(): { topic: string; subscription: string } |
 /**
  * Which push runs:
  *   1. The user's own topic, if they turned on "Gmail push (advanced)" (pull subscription, extra consent).
- *   2. Otherwise the default relay (Supabase), when this build has its public URL and anon key. No setup and
+ *   2. Otherwise the default relay (Vercel + Upstash), when this build has its public URL and anon key. No setup and
  *      no extra Google permission: users.watch needs only the gmail.modify scope sign-in already asks for.
  *   3. Otherwise null: the app runs on the slow fallback poll alone and shows no push error anywhere.
  * `onCatchUp` is one normal history check, run after the relay connection (re)joins.
@@ -135,13 +134,10 @@ export function createPushSetupDeps(control: { start(): void; stop(): void }): P
 function createRelayPush(onNotify: (historyId: string) => void, onCatchUp: () => void): RelayPush | null {
   const config = relayConfig.get();
   if (!config) return null;
-  const WS = (globalThis as { WebSocket?: new (url: string) => SocketLike }).WebSocket;
-  if (!WS) return null;
   return new RelayPush({
     config,
     accessToken: (force) => validAccessToken(force),
     fetch: (url, init) => fetch(url, init),
-    createSocket: (url) => new WS(url),
     watch: async (topic) => {
       try {
         return await new GmailAPIClient(await validAccessToken(), { priority: Priority.background }).watch(topic);

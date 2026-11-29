@@ -1,10 +1,14 @@
 import { utf8 } from "./b64.ts";
-import type { Claims } from "./jwt.ts";
+import { RelayError } from "./errors.ts";
+import { signHs256, verifyHs256, type Claims } from "./jwt.ts";
 
-/** `iss` on every token this relay mints. The RLS policy requires it. */
+/** `iss` on every token this relay mints. */
 export const JWT_ISSUER = "z8l-relay";
+/** `aud` of the listen token. A token for anything else is not accepted by gmail-listen. */
+export const LISTEN_AUDIENCE = "z8l-listen";
 export const TOKEN_TTL_SEC = 60 * 60;
-export const TOPIC_PREFIX = "gmail:";
+/** A ping is only ever useful until the app next syncs. Keep it a week, then let Redis drop it. */
+export const PING_TTL_SEC = 7 * 24 * 60 * 60;
 
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -12,7 +16,7 @@ export function normalizeEmail(email: string): string {
 
 /**
  * Opaque channel id for a mailbox: 128 bits of HMAC-SHA256(server secret, email). Without the secret it
- * cannot be computed from, or reversed to, an address, so channel names are unguessable.
+ * cannot be computed from, or reversed to, an address, so the Redis key and the token never contain one.
  */
 export async function channelId(email: string, hmacSecret: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", utf8(hmacSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -22,36 +26,28 @@ export async function channelId(email: string, hmacSecret: string): Promise<stri
   return hex;
 }
 
-export function topicFor(channel: string): string {
-  return `${TOPIC_PREFIX}${channel}`;
+/** The one Redis key a mailbox's pings live under. */
+export function pingKey(channel: string): string {
+  return `z8l:ping:${channel}`;
 }
 
-/** A UUID-shaped `sub`, because Postgres helpers like auth.uid() cast `sub` to uuid. */
-export function subjectFor(channel: string): string {
-  return `${channel.slice(0, 8)}-${channel.slice(8, 12)}-${channel.slice(12, 16)}-${channel.slice(16, 20)}-${channel.slice(20, 32)}`;
+export function listenClaims(channel: string, nowSec: number): Claims {
+  return { iss: JWT_ISSUER, aud: LISTEN_AUDIENCE, chan: channel, iat: nowSec, exp: nowSec + TOKEN_TTL_SEC };
 }
 
-export function realtimeClaims(channel: string, nowSec: number): Claims {
-  return {
-    iss: JWT_ISSUER,
-    aud: "authenticated",
-    role: "authenticated",
-    sub: subjectFor(channel),
-    chan: channel,
-    iat: nowSec,
-    exp: nowSec + TOKEN_TTL_SEC,
-  };
+export function mintListenToken(channel: string, nowSec: number, jwtSecret: string): Promise<string> {
+  return signHs256(listenClaims(channel, nowSec), jwtSecret);
 }
 
 /**
- * The join rule, in TypeScript. The same rule is enforced by the RLS policy in
- * supabase/migrations/20261128000000_gmail_push_channels.sql, and a test keeps the two in step:
- * a token may join exactly one topic, `gmail:<its own chan claim>`, and only to receive broadcasts.
+ * The listen token is the only credential gmail-listen takes, and the channel is read from the verified
+ * token, never from the request. So a caller can only ever read their own mailbox's ping.
  */
-export function canJoin(claims: Claims, topic: string, extension = "broadcast", action: "select" | "insert" = "select"): boolean {
-  if (action !== "select") return false;
-  if (extension !== "broadcast") return false;
-  if (claims.role !== "authenticated" || claims.iss !== JWT_ISSUER) return false;
+export async function channelFromListenToken(token: string, jwtSecret: string, nowSec: number): Promise<string> {
+  const claims = await verifyHs256(token, jwtSecret, nowSec);
   const chan = claims.chan;
-  return typeof chan === "string" && /^[0-9a-f]{32}$/.test(chan) && topic === `${TOPIC_PREFIX}${chan}`;
+  if (claims.iss !== JWT_ISSUER || claims.aud !== LISTEN_AUDIENCE || typeof chan !== "string" || !/^[0-9a-f]{32}$/.test(chan)) {
+    throw new RelayError(401, "not a listen token");
+  }
+  return chan;
 }

@@ -1,7 +1,8 @@
+import { RelayError } from "./errors.ts";
 import { b64urlEncode, b64urlJson, utf8 } from "./b64.ts";
 import type { Jwk } from "./jwt.ts";
 
-/** Test-only: a fake Google signing key, tokens signed with it, and a fake `fetch` for Google and Supabase. */
+/** Test-only: a fake Google signing key, tokens signed with it, and a fake `fetch` for Google and Upstash. */
 
 export type TestKey = { kid: string; jwk: Jwk; privateKey: CryptoKey };
 
@@ -22,7 +23,7 @@ export async function signRs256(key: TestKey, claims: Record<string, unknown>, h
 }
 
 export const NOW_SEC = 1_800_000_000;
-export const AUDIENCE = "https://abc.supabase.co/functions/v1/gmail-push";
+export const AUDIENCE = "https://z8l-push-relay.vercel.app/api/gmail-push";
 export const SA_EMAIL = "z8l-push@z8l-prod.iam.gserviceaccount.com";
 export const CLIENT_ID = "123-abc.apps.googleusercontent.com";
 
@@ -61,4 +62,27 @@ export function json(body: unknown, status = 200): Response {
 export function pubsubBody(email: string, historyId: string | number): string {
   const data = btoa(JSON.stringify({ emailAddress: email, historyId }));
   return JSON.stringify({ message: { data, messageId: "1" }, subscription: "projects/p/subscriptions/s" });
+}
+
+/** An in-memory stand-in for Upstash. Records every command so tests can count them. */
+export function fakeRedis(options: { fail?: () => boolean } = {}) {
+  const store = new Map<string, string>();
+  const commands: Array<Array<string | number>> = [];
+  return {
+    store,
+    commands,
+    redis: {
+      async command(args: Array<string | number>): Promise<unknown> {
+        commands.push(args);
+        if (options.fail?.()) throw new RelayError(503, "Redis refused the command (429)");
+        const [name, key, value] = args;
+        if (name === "SET") {
+          store.set(String(key), String(value));
+          return "OK";
+        }
+        if (name === "GET") return store.get(String(key)) ?? null;
+        throw new Error(`unexpected command ${String(name)}`);
+      },
+    },
+  };
 }

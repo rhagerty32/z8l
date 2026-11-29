@@ -21,9 +21,9 @@
     "test:electron": "tsc -p tsconfig.electron.json && node --test \"electron-dist/**/*.test.js\"",
     "test:jev": "node --experimental-strip-types --test src/jev.test.ts src/emailPeel.test.ts",
     "test:focus": "node scripts/focus-ring-guard.mjs --build",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit && tsc -p ../supabase/tsconfig.json",
-    "test:relay": "node --test \"../supabase/functions/_shared/*.test.ts\" && tsc -p tsconfig.electron.json && node --test electron-dist/relayPush.test.js",
-    "test": "tsc -p tsconfig.electron.json && node --experimental-strip-types --test \"src/**/*.test.ts\" \"electron-dist/**/*.test.js\" \"../supabase/functions/_shared/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit && tsc -p ../push-relay/tsconfig.json",
+    "test:relay": "node --test \"../push-relay/lib/*.test.ts\" && tsc -p tsconfig.electron.json && node --test electron-dist/relayPush.test.js",
+    "test": "tsc -p tsconfig.electron.json && node --experimental-strip-types --test \"src/**/*.test.ts\" \"electron-dist/**/*.test.js\" \"../push-relay/lib/*.test.ts\"",
     "size": "node scripts/check-bundle-size.mjs"
   },
   "dependencies": {

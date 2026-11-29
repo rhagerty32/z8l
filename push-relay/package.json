@@ -4,5 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "description": "z8l Gmail push relay: Pub/Sub push -> Upstash Redis ping -> app. Three small Vercel functions, no dependencies.",
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test lib/*.test.js"
+  }
 }

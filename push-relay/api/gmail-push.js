@@ -1,16 +1,16 @@
 // Pub/Sub push endpoint. Gmail -> Pub/Sub topic -> push subscription (OIDC) -> here -> one Redis SET.
 // Env: PUBSUB_AUDIENCE, PUBSUB_SA_EMAIL, RELAY_HMAC_SECRET, plus the Upstash Redis REST url and token.
-import { pushEnv } from "../lib/env.ts";
-import { RelayError } from "../lib/errors.ts";
-import { createCertSource, verifyPubsubPushToken } from "../lib/google.ts";
-import { handlePush } from "../lib/push.ts";
-import { createRedis } from "../lib/redis.ts";
+import { pushEnv } from "../lib/env.js";
+import { RelayError } from "../lib/errors.js";
+import { createCertSource, verifyPubsubPushToken } from "../lib/google.js";
+import { handlePush } from "../lib/push.js";
+import { createRedis } from "../lib/redis.js";
 
-const doFetch = (url: string, init?: RequestInit) => fetch(url, init);
+const doFetch = (url        , init              ) => fetch(url, init);
 const certs = createCertSource(doFetch, () => Date.now());
 
 export default {
-  fetch(request: Request): Promise<Response> {
+  fetch(request         )                    {
     const env = pushEnv((name) => process.env[name]);
     return handlePush(request, {
       authenticate: async (authorization) => {

@@ -1,31 +1,31 @@
-import { b64urlDecode, b64urlEncode, b64urlJson, fromUtf8, utf8 } from "./b64.ts";
-import { RelayError } from "./errors.ts";
+import { b64urlDecode, b64urlEncode, b64urlJson, fromUtf8, utf8 } from "./b64.js";
+import { RelayError } from "./errors.js";
 
-export type Jwk = { kty?: string; kid?: string; n?: string; e?: string; alg?: string; use?: string };
-export type Claims = Record<string, unknown>;
-export type CertSource = (forceRefresh?: boolean) => Promise<Jwk[]>;
+                                                                                                     
+                                             
+                                                                    
 
-export type VerifyOptions = {
-  issuers: string[];
-  /** The token's `aud` must equal one of these. */
-  audiences: string[];
-  /** Epoch seconds. */
-  now: number;
-  skewSec?: number;
-};
+                             
+                    
+                                                   
+                      
+                       
+              
+                   
+  
 
-type Parsed = { header: Claims; payload: Claims; signingInput: string; signature: Uint8Array<ArrayBuffer> };
+                                                                                                            
 
-export function looksLikeJwt(token: string): boolean {
+export function looksLikeJwt(token        )          {
   return /^[\w-]+\.[\w-]+\.[\w-]+$/.test(token) && token.startsWith("eyJ");
 }
 
-function parse(token: string): Parsed {
+function parse(token        )         {
   const parts = token.split(".");
   if (parts.length !== 3) throw new RelayError(401, "malformed token");
   try {
-    const header = JSON.parse(fromUtf8(b64urlDecode(parts[0]))) as Claims;
-    const payload = JSON.parse(fromUtf8(b64urlDecode(parts[1]))) as Claims;
+    const header = JSON.parse(fromUtf8(b64urlDecode(parts[0])))          ;
+    const payload = JSON.parse(fromUtf8(b64urlDecode(parts[1])))          ;
     if (typeof header !== "object" || header === null || typeof payload !== "object" || payload === null) {
       throw new Error("not objects");
     }
@@ -35,7 +35,7 @@ function parse(token: string): Parsed {
   }
 }
 
-async function rsaVerify(jwk: Jwk, parsed: Parsed): Promise<boolean> {
+async function rsaVerify(jwk     , parsed        )                   {
   const key = await crypto.subtle.importKey(
     "jwk",
     { kty: "RSA", n: jwk.n, e: jwk.e, alg: "RS256", ext: true },
@@ -46,7 +46,7 @@ async function rsaVerify(jwk: Jwk, parsed: Parsed): Promise<boolean> {
   return crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, parsed.signature, utf8(parsed.signingInput));
 }
 
-function audienceMatches(aud: unknown, allowed: string[]): boolean {
+function audienceMatches(aud         , allowed          )          {
   const list = Array.isArray(aud) ? aud : [aud];
   return list.some((item) => typeof item === "string" && allowed.includes(item));
 }
@@ -55,7 +55,7 @@ function audienceMatches(aud: unknown, allowed: string[]): boolean {
  * Verify a Google-signed RS256 JWT: signature against Google's published certs (one refresh when the
  * key id is unknown), then issuer, audience, expiry and not-before. Returns the claims.
  */
-export async function verifyGoogleJwt(token: string, certs: CertSource, options: VerifyOptions): Promise<Claims> {
+export async function verifyGoogleJwt(token        , certs            , options               )                  {
   const parsed = parse(token);
   // Only RS256. This rejects alg "none" and any HS256 token signed with a public value as a "secret".
   if (parsed.header.alg !== "RS256") throw new RelayError(401, "unsupported token algorithm");
@@ -90,19 +90,19 @@ export async function verifyGoogleJwt(token: string, certs: CertSource, options:
   return payload;
 }
 
-async function hmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
+async function hmacKey(secret        , usage                   )                     {
   return crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 }
 
 /** HS256 JWT, used for the relay's own listen tokens. */
-export async function signHs256(claims: Claims, secret: string): Promise<string> {
+export async function signHs256(claims        , secret        )                  {
   const signingInput = `${b64urlJson({ alg: "HS256", typ: "JWT" })}.${b64urlJson(claims)}`;
   const signature = await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), utf8(signingInput));
   return `${signingInput}.${b64urlEncode(new Uint8Array(signature))}`;
 }
 
 /** Test and tooling helper: check an HS256 token's signature and expiry. */
-export async function verifyHs256(token: string, secret: string, now: number): Promise<Claims> {
+export async function verifyHs256(token        , secret        , now        )                  {
   const parsed = parse(token);
   if (parsed.header.alg !== "HS256") throw new RelayError(401, "unsupported token algorithm");
   const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret, "verify"), parsed.signature, utf8(parsed.signingInput));

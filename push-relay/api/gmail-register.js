@@ -2,15 +2,15 @@
 // to one of OUR OAuth client ids) and returns an opaque channel id, a one-hour listen token, the watch topic
 // and the poll interval. No Redis is touched.
 // Env: GOOGLE_OAUTH_CLIENT_IDS, RELAY_HMAC_SECRET, RELAY_JWT_SECRET, GMAIL_WATCH_TOPIC, RELAY_POLL_SECONDS (optional).
-import { registerEnv } from "../lib/env.ts";
-import { createCertSource, verifyGoogleUser } from "../lib/google.ts";
-import { handleRegister } from "../lib/register.ts";
+import { registerEnv } from "../lib/env.js";
+import { createCertSource, verifyGoogleUser } from "../lib/google.js";
+import { handleRegister } from "../lib/register.js";
 
-const doFetch = (url: string, init?: RequestInit) => fetch(url, init);
+const doFetch = (url        , init              ) => fetch(url, init);
 const certs = createCertSource(doFetch, () => Date.now());
 
 export default {
-  fetch(request: Request): Promise<Response> {
+  fetch(request         )                    {
     const env = registerEnv((name) => process.env[name]);
     const nowSec = () => Math.floor(Date.now() / 1000);
     return handleRegister(request, {

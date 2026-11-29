@@ -1,14 +1,14 @@
 /** Reads the relay's settings. Every name here is a Vercel environment variable, never shipped in the app. */
 
-export type EnvReader = (name: string) => string | undefined;
+                                                             
 
-function value(env: EnvReader, name: string): string | null {
+function value(env           , name        )                {
   const raw = env(name)?.trim();
   return raw ? raw : null;
 }
 
 /** Upstash's own names first, then the ones the Vercel Marketplace integration injects. */
-export function redisEnv(env: EnvReader): { url: string; token: string } | null {
+export function redisEnv(env           )                                        {
   const url = value(env, "UPSTASH_REDIS_REST_URL") ?? value(env, "KV_REST_API_URL");
   const token = value(env, "UPSTASH_REDIS_REST_TOKEN") ?? value(env, "KV_REST_API_TOKEN");
   return url && token && /^https:\/\//.test(url) ? { url, token } : null;
@@ -19,13 +19,13 @@ export const MIN_POLL_SEC = 10;
 export const MAX_POLL_SEC = 300;
 
 /** RELAY_POLL_SECONDS, clamped to 10..300 so a typo cannot spin the apps or stall them. */
-export function pollSeconds(env: EnvReader): number {
+export function pollSeconds(env           )         {
   const parsed = Number(value(env, "RELAY_POLL_SECONDS"));
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_POLL_SEC;
   return Math.min(MAX_POLL_SEC, Math.max(MIN_POLL_SEC, Math.round(parsed)));
 }
 
-export function pushEnv(env: EnvReader) {
+export function pushEnv(env           ) {
   const audience = value(env, "PUBSUB_AUDIENCE");
   const serviceAccountEmail = value(env, "PUBSUB_SA_EMAIL");
   const hmacSecret = value(env, "RELAY_HMAC_SECRET");
@@ -36,7 +36,7 @@ export function pushEnv(env: EnvReader) {
   };
 }
 
-export function registerEnv(env: EnvReader) {
+export function registerEnv(env           ) {
   const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")
     .split(",")
     .map((id) => id.trim())
@@ -53,7 +53,7 @@ export function registerEnv(env: EnvReader) {
   };
 }
 
-export function listenEnv(env: EnvReader) {
+export function listenEnv(env           ) {
   const jwtSecret = value(env, "RELAY_JWT_SECRET");
   const flag = value(env, "RELAY_DISABLED")?.toLowerCase();
   return {

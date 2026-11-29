@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { channelFromListenToken, channelId, JWT_ISSUER, LISTEN_AUDIENCE, mintListenToken, pingKey, TOKEN_TTL_SEC } from "./channel.ts";
-import { listenEnv, pollSeconds, pushEnv, redisEnv, registerEnv } from "./env.ts";
-import { RelayError } from "./errors.ts";
+import { channelFromListenToken, channelId, JWT_ISSUER, LISTEN_AUDIENCE, mintListenToken, pingKey, TOKEN_TTL_SEC } from "./channel.js";
+import { listenEnv, pollSeconds, pushEnv, redisEnv, registerEnv } from "./env.js";
+import { RelayError } from "./errors.js";
 import {
   createCertSource,
   GOOGLE_CERTS_URL,
   GOOGLE_TOKENINFO_URL,
   verifyGoogleUser,
   verifyPubsubPushToken,
-} from "./google.ts";
-import { signHs256, verifyHs256 } from "./jwt.ts";
-import { handleListen, type ListenDeps } from "./listen.ts";
-import { handlePush } from "./push.ts";
-import { createRedis } from "./redis.ts";
-import { handleRegister, type RegisterDeps } from "./register.ts";
+} from "./google.js";
+import { signHs256, verifyHs256 } from "./jwt.js";
+import { handleListen,                 } from "./listen.js";
+import { handlePush } from "./push.js";
+import { createRedis } from "./redis.js";
+import { handleRegister,                   } from "./register.js";
 import {
   AUDIENCE,
   CLIENT_ID,
@@ -27,7 +27,7 @@ import {
   pushClaims,
   SA_EMAIL,
   signRs256,
-} from "./testKit.ts";
+} from "./testKit.js";
 
 const HMAC = "hmac-secret-for-tests";
 const JWT_SECRET = "jwt-secret-for-tests-0123456789abcdef";
@@ -37,13 +37,13 @@ const googleKey = await makeKey("google-1");
 const otherKey = await makeKey("google-1"); // same kid, different key material: a forgery
 const rotatedKey = await makeKey("google-2");
 
-function certsFor(...keys: typeof googleKey[]) {
+function certsFor(...keys                    ) {
   const f = fakeFetch({ [GOOGLE_CERTS_URL]: () => json({ keys: keys.map((key) => key.jwk) }) });
   return { source: createCertSource(f.fn, () => NOW_SEC * 1000), ...f };
 }
 
-async function rejects(promise: Promise<unknown>, status: number, message?: RegExp) {
-  await assert.rejects(promise, (error: unknown) => {
+async function rejects(promise                  , status        , message         ) {
+  await assert.rejects(promise, (error         ) => {
     assert.ok(error instanceof RelayError, `expected RelayError, got ${String(error)}`);
     assert.equal(error.status, status);
     if (message) assert.match(error.message, message);
@@ -129,13 +129,13 @@ test("OIDC: if Google's certs cannot be loaded and none are cached, the answer i
 
 // ---------------------------------------------------------------- register auth
 
-function registerDeps(over: Partial<RegisterDeps> & { tokeninfo?: (init?: RequestInit) => Response } = {}) {
+function registerDeps(over                                                                           = {}) {
   const f = fakeFetch({
     [GOOGLE_TOKENINFO_URL]: over.tokeninfo ?? (() => json({ aud: CLIENT_ID, azp: CLIENT_ID, email: "Ryan@Example.com", email_verified: "true", expires_in: "3000" })),
     [GOOGLE_CERTS_URL]: () => json({ keys: [googleKey.jwk] }),
   });
   const certs = createCertSource(f.fn, () => NOW_SEC * 1000);
-  const deps: RegisterDeps = {
+  const deps               = {
     verifyUser: (token) => verifyGoogleUser(token, { fetch: f.fn, certs }, { allowedClientIds: [CLIENT_ID], nowSec: NOW_SEC }),
     nowSec: () => NOW_SEC,
     config: { hmacSecret: HMAC, jwtSecret: JWT_SECRET, watchTopic: WATCH_TOPIC, pollSec: 30 },
@@ -144,21 +144,21 @@ function registerDeps(over: Partial<RegisterDeps> & { tokeninfo?: (init?: Reques
   return { deps, ...f };
 }
 
-function registerRequest(token: string | null, method = "POST") {
+function registerRequest(token               , method = "POST") {
   return new Request("https://z8l-push-relay.vercel.app/api/gmail-register", {
     method,
     headers: token ? { authorization: `Bearer ${token}` } : {},
   });
 }
 
-type Registered = { channel: string; token: string; expiresAt: number; watchTopic: string; pollSec: number };
+                                                                                                             
 
 test("register: a good access token gets an opaque channel id, a one-hour signed token, the watch topic and the poll interval", async () => {
   const { deps, calls } = registerDeps();
   const response = await handleRegister(registerRequest("ya29.good-access-token"), deps);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  const body = (await response.json()) as Registered;
+  const body = (await response.json())              ;
   assert.match(body.channel, /^[0-9a-f]{32}$/);
   assert.equal(body.watchTopic, WATCH_TOPIC);
   assert.equal(body.pollSec, 30);
@@ -216,19 +216,19 @@ test("register: Google being down is a 503, a missing secret is a 500 that leaks
 
 // ---------------------------------------------------------------- channel authorization (listen)
 
-async function registerAs(email: string): Promise<Registered> {
+async function registerAs(email        )                      {
   const r = registerDeps({ tokeninfo: () => json({ aud: CLIENT_ID, email, email_verified: "true", expires_in: "100" }) });
-  return (await (await handleRegister(registerRequest("ya29.any"), r.deps)).json()) as Registered;
+  return (await (await handleRegister(registerRequest("ya29.any"), r.deps)).json())              ;
 }
 
-function listenRequest(token: string | null, method = "GET", extra = "") {
+function listenRequest(token               , method = "GET", extra = "") {
   return new Request(`https://z8l-push-relay.vercel.app/api/gmail-listen${extra}`, {
     method,
     headers: token ? { authorization: `Bearer ${token}` } : {},
   });
 }
 
-function listenDeps(redis: ListenDeps["redis"], over: Partial<ListenDeps> = {}): ListenDeps {
+function listenDeps(redis                     , over                      = {})             {
   return { nowSec: () => NOW_SEC, redis, config: { jwtSecret: JWT_SECRET, pollSec: 30 }, disabled: false, ...over };
 }
 
@@ -240,7 +240,7 @@ test("channel authorization: two accounts get different channels and each token 
   const { redis, store } = fakeRedis();
   store.set(pingKey(alice.channel), "111");
   store.set(pingKey(bob.channel), "222");
-  const ask = async (token: string, extra = "") => (await (await handleListen(listenRequest(token, "GET", extra), listenDeps(redis))).json()) as { historyId: string | null };
+  const ask = async (token        , extra = "") => (await (await handleListen(listenRequest(token, "GET", extra), listenDeps(redis))).json())                                ;
   assert.equal((await ask(alice.token)).historyId, "111");
   assert.equal((await ask(bob.token)).historyId, "222");
   // Nothing in the request can redirect a token to another channel.
@@ -276,13 +276,13 @@ test("listen: no ping yet is null, the answer carries the poll interval, Redis t
   const { redis, store } = fakeRedis();
   const chan = "b".repeat(32);
   const token = await mintListenToken(chan, NOW_SEC, JWT_SECRET);
-  const first = (await (await handleListen(listenRequest(token), listenDeps(redis))).json()) as { historyId: string | null; pollSec: number };
+  const first = (await (await handleListen(listenRequest(token), listenDeps(redis))).json())                                                 ;
   assert.deepEqual(first, { historyId: null, pollSec: 30 });
   store.set(pingKey(chan), "18446744073709551615");
-  const second = (await (await handleListen(listenRequest(token), listenDeps(redis))).json()) as { historyId: string };
+  const second = (await (await handleListen(listenRequest(token), listenDeps(redis))).json())                         ;
   assert.equal(second.historyId, "18446744073709551615");
   store.set(pingKey(chan), "not-a-history-id");
-  assert.equal(((await (await handleListen(listenRequest(token), listenDeps(redis))).json()) as { historyId: null }).historyId, null);
+  assert.equal(((await (await handleListen(listenRequest(token), listenDeps(redis))).json())                       ).historyId, null);
   const limited = fakeRedis({ fail: () => true });
   assert.equal((await handleListen(listenRequest(token), listenDeps(limited.redis))).status, 503);
   assert.equal((await handleListen(listenRequest(token), listenDeps(redis, { disabled: true }))).status, 503);
@@ -300,7 +300,7 @@ test("listen costs exactly one Redis command, and register costs none", async ()
 
 // ---------------------------------------------------------------- push endpoint
 
-function pushRequest(body: string, token: string | null = "t") {
+function pushRequest(body        , token                = "t") {
   return new Request("https://z8l-push-relay.vercel.app/api/gmail-push", {
     method: "POST",
     headers: token ? { authorization: `Bearer ${token}`, "content-type": "application/json" } : { "content-type": "application/json" },
@@ -308,7 +308,7 @@ function pushRequest(body: string, token: string | null = "t") {
   });
 }
 
-function pushDeps(opts: { authError?: RelayError; fail?: () => boolean } = {}) {
+function pushDeps(opts                                                   = {}) {
   const fake = fakeRedis({ fail: opts.fail });
   return {
     ...fake,
@@ -349,7 +349,7 @@ test("push: failed authentication stores nothing", async () => {
 test("push: end to end with the real OIDC check, a good token is stored and a forged or missing one is not", async () => {
   const certs = certsFor(googleKey).source;
   const { deps, commands } = pushDeps();
-  const real = { ...deps, authenticate: (authorization: string | null) => verifyPubsubPushToken(authorization, certs, pushOptions) };
+  const real = { ...deps, authenticate: (authorization               ) => verifyPubsubPushToken(authorization, certs, pushOptions) };
   const good = await signRs256(googleKey, pushClaims());
   assert.equal((await handlePush(pushRequest(pubsubBody("a@b.co", "7"), good), real)).status, 204);
   assert.equal(commands.length, 1);
@@ -380,7 +380,7 @@ test("redis: sends one authenticated POST per command and maps a refused or fail
   const redis = createRedis(ok.fn, { url: "https://redis.example", token: "tok" });
   assert.equal(await redis.command(["SET", "k", "v"]), "OK");
   assert.equal(ok.calls.length, 1);
-  assert.equal((ok.calls[0].init?.headers as Record<string, string>).authorization, "Bearer tok");
+  assert.equal((ok.calls[0].init?.headers                          ).authorization, "Bearer tok");
   assert.equal(ok.calls[0].init?.body, JSON.stringify(["SET", "k", "v"]));
   const limited = createRedis(fakeFetch({ "https://redis.example": () => json({ error: "max requests limit exceeded" }, 429) }).fn, { url: "https://redis.example", token: "t" });
   await rejects(limited.command(["GET", "k"]), 503);
@@ -393,7 +393,7 @@ test("redis: sends one authenticated POST per command and maps a refused or fail
 // ---------------------------------------------------------------- env
 
 test("env: each function refuses to run without its settings, and reads the right names", () => {
-  const all: Record<string, string> = {
+  const all                         = {
     PUBSUB_AUDIENCE: AUDIENCE,
     PUBSUB_SA_EMAIL: SA_EMAIL,
     RELAY_HMAC_SECRET: HMAC,
@@ -403,7 +403,7 @@ test("env: each function refuses to run without its settings, and reads the righ
     KV_REST_API_URL: "https://redis.example",
     KV_REST_API_TOKEN: "tok",
   };
-  const read = (name: string) => all[name];
+  const read = (name        ) => all[name];
   assert.deepEqual(pushEnv(read).auth, { audience: AUDIENCE, serviceAccountEmail: SA_EMAIL });
   assert.ok(pushEnv(read).config && pushEnv(read).redis);
   assert.deepEqual(registerEnv(read).allowedClientIds, [CLIENT_ID, "other.apps.googleusercontent.com"]);

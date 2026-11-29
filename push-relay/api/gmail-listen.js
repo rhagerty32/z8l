@@ -1,14 +1,14 @@
 // Listen endpoint. The app asks every `pollSec` seconds with its listen token; one Redis GET answers with the
 // newest historyId for that mailbox. No hold, no loop: that is what keeps this inside Vercel Hobby.
 // Env: RELAY_JWT_SECRET, RELAY_POLL_SECONDS (optional), RELAY_DISABLED (optional kill switch), Upstash REST url and token.
-import { listenEnv } from "../lib/env.ts";
-import { handleListen } from "../lib/listen.ts";
-import { createRedis } from "../lib/redis.ts";
+import { listenEnv } from "../lib/env.js";
+import { handleListen } from "../lib/listen.js";
+import { createRedis } from "../lib/redis.js";
 
-const doFetch = (url: string, init?: RequestInit) => fetch(url, init);
+const doFetch = (url        , init              ) => fetch(url, init);
 
 export default {
-  fetch(request: Request): Promise<Response> {
+  fetch(request         )                    {
     const env = listenEnv((name) => process.env[name]);
     return handleListen(request, {
       nowSec: () => Math.floor(Date.now() / 1000),

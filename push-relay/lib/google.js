@@ -1,5 +1,5 @@
-import { RelayError } from "./errors.ts";
-import { looksLikeJwt, verifyGoogleJwt, type CertSource, type Jwk } from "./jwt.ts";
+import { RelayError } from "./errors.js";
+import { looksLikeJwt, verifyGoogleJwt,                           } from "./jwt.js";
 
 export const GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 export const GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo";
@@ -8,11 +8,11 @@ const CERT_TTL_MS = 60 * 60 * 1000;
 /** Do not refetch certs more than once a minute, whatever tokens arrive. */
 const CERT_MIN_REFETCH_MS = 60 * 1000;
 
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+                                                                                 
 
 /** Google's signing keys, cached for an hour. A forced refresh (unknown key id) is rate limited. */
-export function createCertSource(fetchFn: FetchLike, nowMs: () => number): CertSource {
-  let keys: Jwk[] = [];
+export function createCertSource(fetchFn           , nowMs              )             {
+  let keys        = [];
   let fetchedAt = 0;
   return async (forceRefresh = false) => {
     const age = nowMs() - fetchedAt;
@@ -22,7 +22,7 @@ export function createCertSource(fetchFn: FetchLike, nowMs: () => number): CertS
     try {
       const response = await fetchFn(GOOGLE_CERTS_URL);
       if (!response.ok) throw new Error(`certs ${response.status}`);
-      const body = (await response.json()) as { keys?: Jwk[] };
+      const body = (await response.json())                    ;
       if (!Array.isArray(body.keys) || body.keys.length === 0) throw new Error("no keys");
       keys = body.keys;
       fetchedAt = nowMs();
@@ -35,14 +35,14 @@ export function createCertSource(fetchFn: FetchLike, nowMs: () => number): CertS
   };
 }
 
-export type PushTokenOptions = { audience: string; serviceAccountEmail: string; nowSec: number };
+                                                                                                 
 
 /**
  * Pub/Sub push authentication: the `Authorization: Bearer` header carries a Google-signed OIDC token for
  * the push subscription's service account, with the audience set on the subscription. All three are
  * checked: signature against Google's certs, audience, and the service-account email (verified).
  */
-export async function verifyPubsubPushToken(authorization: string | null, certs: CertSource, options: PushTokenOptions): Promise<void> {
+export async function verifyPubsubPushToken(authorization               , certs            , options                  )                {
   const token = bearer(authorization);
   const claims = await verifyGoogleJwt(token, certs, {
     issuers: GOOGLE_ISSUERS,
@@ -54,7 +54,7 @@ export async function verifyPubsubPushToken(authorization: string | null, certs:
   if (claims.email_verified !== true && claims.email_verified !== "true") throw new RelayError(403, "service account email not verified");
 }
 
-export type UserTokenOptions = { allowedClientIds: string[]; nowSec: number };
+                                                                              
 
 /**
  * Who is this Google user? Accepts the app's Google access token (checked with Google's tokeninfo
@@ -62,10 +62,10 @@ export type UserTokenOptions = { allowedClientIds: string[]; nowSec: number };
  * issued to one of OUR OAuth client ids, so a token minted for some other app cannot register here.
  */
 export async function verifyGoogleUser(
-  token: string,
-  deps: { fetch: FetchLike; certs: CertSource },
-  options: UserTokenOptions,
-): Promise<{ email: string }> {
+  token        ,
+  deps                                         ,
+  options                  ,
+)                             {
   if (looksLikeJwt(token)) {
     const claims = await verifyGoogleJwt(token, deps.certs, {
       issuers: GOOGLE_ISSUERS,
@@ -75,7 +75,7 @@ export async function verifyGoogleUser(
     return { email: requireEmail(claims.email, claims.email_verified) };
   }
 
-  let response: Response;
+  let response          ;
   try {
     response = await deps.fetch(GOOGLE_TOKENINFO_URL, {
       method: "POST",
@@ -87,7 +87,7 @@ export async function verifyGoogleUser(
   }
   if (response.status >= 500) throw new RelayError(503, "Google token check unavailable");
   if (!response.ok) throw new RelayError(401, "Google rejected the token");
-  const info = (await response.json()) as Record<string, unknown>;
+  const info = (await response.json())                           ;
   const aud = typeof info.aud === "string" ? info.aud : "";
   const azp = typeof info.azp === "string" ? info.azp : aud;
   if (!options.allowedClientIds.includes(aud) || !options.allowedClientIds.includes(azp)) {
@@ -98,13 +98,13 @@ export async function verifyGoogleUser(
   return { email: requireEmail(info.email, info.email_verified) };
 }
 
-function requireEmail(email: unknown, verified: unknown): string {
+function requireEmail(email         , verified         )         {
   if (typeof email !== "string" || !email.includes("@")) throw new RelayError(401, "token has no email");
   if (verified !== true && verified !== "true") throw new RelayError(401, "email is not verified");
   return email;
 }
 
-export function bearer(header: string | null): string {
+export function bearer(header               )         {
   const match = /^Bearer\s+(\S+)$/i.exec(header ?? "");
   if (!match) throw new RelayError(401, "missing bearer token");
   return match[1];

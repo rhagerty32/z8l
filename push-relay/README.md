@@ -1,7 +1,9 @@
 # z8l Gmail push relay (Vercel + Upstash Redis)
 
 A tiny relay so z8l gets instant-ish mail for everyone without each user setting up Google Cloud.
-Three Vercel functions, one Upstash Redis database, no dependencies, no mail content.
+Three Vercel functions, one Upstash Redis database, no dependencies, no mail content. The code is plain JavaScript
+(ES modules): Vercel's Node runtime does not resolve `.ts` imports between files, so there is no build step.
+Tests: `cd push-relay && npm test`.
 
 ```
 Gmail --users.watch--> Pub/Sub topic --push (OIDC)--> POST /api/gmail-push     (one Redis SET)
@@ -21,6 +23,11 @@ z8l   --GET,  listen token--> /api/gmail-listen    (one Redis GET) -> { historyI
   can read its own channel and nothing else.
 - Why short polling, not a held connection: see "Free-tier math". Upstash's REST API has no blocking reads, and a
   held Vercel function bills 2 GB of provisioned memory for its whole lifetime.
+
+Current production: project `z8l-push-relay` on the separate z8l Vercel account, deployed from files (the account has
+no GitHub login connection yet, so it is not auto-deploying from this branch). To make pushes deploy automatically,
+connect GitHub under the account's Login Connections, then Project → Settings → Git → connect `rhagerty32/z8l`,
+and set Root Directory to `push-relay`.
 
 ## Environment variables (Vercel project settings; none are ever in the app)
 

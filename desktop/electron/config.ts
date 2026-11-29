@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPushNames, SUBSCRIPTION_RE, TOPIC_RE } from "./pushNames.js";
+import { parseRelayConfig, type RelayConfig } from "./relayConfig.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -103,6 +104,16 @@ export const pushConfig = {
     const topic = this.topic();
     const subscription = this.subscription();
     return topic && subscription && checkPushNames(topic, subscription).ok ? { topic, subscription } : null;
+  },
+};
+
+/**
+ * Default Gmail push: Gmail -> Pub/Sub -> Supabase Edge Function -> private Realtime channel -> this app.
+ * Needs only public values (the Supabase project URL and its anon key). Absent, the app just polls.
+ */
+export const relayConfig = {
+  get(): RelayConfig | null {
+    return parseRelayConfig(readValue("Z8L_SUPABASE_URL", "SUPABASE_URL"), readValue("Z8L_SUPABASE_ANON_KEY", "SUPABASE_ANON_KEY"));
   },
 };
 

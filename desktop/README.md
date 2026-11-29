@@ -159,9 +159,26 @@ Everything lives in the **same Google Cloud project as your Desktop OAuth client
 
 To stop: click **Disable push**, or run `gcloud pubsub topics delete z8l-gmail`. The watch expires on its own within 7 days; nothing keeps billing (Pub/Sub's free tier is 10 GiB a month and this uses a few KB a day).
 
-### Push for many users (recommendation, not built)
+### Default push for everyone (Supabase relay, built)
 
-Per-user pull needs each user to have a topic, a subscription, and IAM in a project they control, which does not scale to people who just want "Sign in with Google". See the PR description for the relay design (a small service Ryan hosts owns one topic and forwards a tiny "your mailbox changed" ping to each app).
+Most people never open the section above. When the build has the relay's two public values (`Z8L_SUPABASE_URL`, `Z8L_SUPABASE_ANON_KEY`), signing in with Google is all it takes:
+
+```
+Gmail --users.watch--> Pub/Sub topic --push--> Supabase Edge Function --> private Realtime channel <-- z8l
+```
+
+- The app calls `gmail-register` with its Google token and gets a one-hour JWT plus an opaque channel id (an HMAC of the address with a server secret). It joins `gmail:<id>` as a **private** Realtime channel; the RLS policy lets that JWT receive only its own channel.
+- The app calls `users.watch` on the relay's topic (renewed daily, as above). Gmail publishes, Pub/Sub pushes to `gmail-push`, which verifies Google's OIDC token and broadcasts `changed` plus the historyId. No mail content is ever in a ping.
+- The app then runs the same `history.list` and batched gets with the user's own OAuth through the Gmail limiter. The slow poll and the full resync on an expired historyId (404) are unchanged, and after any reconnect the app does one catch-up check.
+- No extra Google scope: `users.watch` works with `gmail.modify`, which sign-in already asks for. The Pub/Sub scope stays only for the advanced section.
+- Settings → Accounts → Gmail push shows **On**, **Off** or **Error** for whichever push is running. A brief reconnect shows *Starting*, not an error, and the app polls every minute meanwhile.
+- If someone enables **Gmail push (advanced)**, their own topic takes over; **Disable push** hands back to the relay.
+
+Setup (GCP topic and push subscription, Supabase project, secrets, deploy) is in [`../supabase/README.md`](../supabase/README.md). The service key, JWT secret and HMAC secret exist only as Supabase function secrets; the app never sees them.
+
+### Public launch: verification and CASA
+
+`gmail.modify` is a **restricted** Gmail scope. Before z8l can be offered to the public (more than test users) the OAuth app must pass Google's **restricted-scope verification** and an annual third-party **CASA** (Cloud Application Security Assessment). Until then the OAuth consent screen stays in **Testing**, which allows up to **100 test users**; each must be added by email, and Google expires their refresh tokens after 7 days, so they sign in again weekly. The relay does not change any of this: it adds no scopes.
 
 ## Gmail quota
 

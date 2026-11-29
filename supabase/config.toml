@@ -1,0 +1,19 @@
+# Supabase project config for the z8l Gmail push relay. Nothing here creates a project:
+# `supabase link --project-ref <ref>` points this folder at one you own (see README.md).
+project_id = "z8l-relay"
+
+[api]
+enabled = true
+
+[realtime]
+enabled = true
+
+# Neither function takes a Supabase JWT. gmail-push is called by Pub/Sub with a Google OIDC token and
+# gmail-register is called with the user's Google token. Both verify those tokens themselves.
+[functions.gmail-push]
+enabled = true
+verify_jwt = false
+
+[functions.gmail-register]
+enabled = true
+verify_jwt = false

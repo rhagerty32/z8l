@@ -1,12 +1,15 @@
 import fs from "node:fs";
 import { PUBSUB_SCOPE } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
-import { GmailPush, type WatchState } from "./gmailPush.js";
+import { GmailPush, type PushLike, type WatchState } from "./gmailPush.js";
 import { Priority, realClock } from "./gmailQuota.js";
 import { prefsStore } from "./mailStore.js";
 import { requestPubsubScope, validAccessToken } from "./oauth.js";
 import { gmailPushPath } from "./paths.js";
 import { PubSubPullClient } from "./pubsubPull.js";
+import { relayConfig } from "./config.js";
+import { RelayPush } from "./relayPush.js";
+import type { SocketLike } from "./relayRealtime.js";
 import { activePushSettings, type PushSettings, type PushSetupDeps } from "./pushSetup.js";
 import { tokenStore } from "./tokenStore.js";
 
@@ -64,12 +67,16 @@ export function enabledPushSettings(): { topic: string; subscription: string } |
 }
 
 /**
- * Null unless the user turned push on: then the app runs on the slow fallback poll alone, asks for no
- * extra Google permission, and shows no push error anywhere.
+ * Which push runs:
+ *   1. The user's own topic, if they turned on "Gmail push (advanced)" (pull subscription, extra consent).
+ *   2. Otherwise the default relay (Supabase), when this build has its public URL and anon key. No setup and
+ *      no extra Google permission: users.watch needs only the gmail.modify scope sign-in already asks for.
+ *   3. Otherwise null: the app runs on the slow fallback poll alone and shows no push error anywhere.
+ * `onCatchUp` is one normal history check, run after the relay connection (re)joins.
  */
-export function createGmailPush(onNotify: (historyId: string) => void): GmailPush | null {
+export function createGmailPush(onNotify: (historyId: string) => void, onCatchUp: () => void = () => {}): PushLike | null {
   const settings = enabledPushSettings();
-  if (!settings) return null;
+  if (!settings) return createRelayPush(onNotify, onCatchUp);
   const { topic, subscription } = settings;
   return new GmailPush({
     topic,
@@ -123,4 +130,32 @@ export function createPushSetupDeps(control: { start(): void; stop(): void }): P
     stop: () => control.stop(),
     now: () => Date.now(),
   };
+}
+
+function createRelayPush(onNotify: (historyId: string) => void, onCatchUp: () => void): RelayPush | null {
+  const config = relayConfig.get();
+  if (!config) return null;
+  const WS = (globalThis as { WebSocket?: new (url: string) => SocketLike }).WebSocket;
+  if (!WS) return null;
+  return new RelayPush({
+    config,
+    accessToken: (force) => validAccessToken(force),
+    fetch: (url, init) => fetch(url, init),
+    createSocket: (url) => new WS(url),
+    watch: async (topic) => {
+      try {
+        return await new GmailAPIClient(await validAccessToken(), { priority: Priority.background }).watch(topic);
+      } catch (error) {
+        if (error instanceof GmailAPIError && error.isUnauthorized) {
+          return new GmailAPIClient(await validAccessToken(true), { priority: Priority.background }).watch(topic);
+        }
+        throw error;
+      }
+    },
+    store: { load: watchStore.load, save: watchStore.save },
+    onNotify,
+    onCatchUp,
+    clock: realClock,
+    log: (message) => console.log(message),
+  });
 }

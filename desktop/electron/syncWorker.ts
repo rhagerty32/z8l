@@ -28,7 +28,7 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
-import { isNewerThanSynced, type GmailPush, type PushStatus } from "./gmailPush.js";
+import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush, createPushSetupDeps, pushSettingsFromPrefs } from "./gmailPushRuntime.js";
 import { pushConfig } from "./config.js";
 import { disablePush, enablePush, type PushEnableResult } from "./pushSetup.js";
@@ -137,7 +137,7 @@ class SyncWorker {
   private syncLabel = "";
   private syncing = false;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
-  private gmailPush: GmailPush | null = null;
+  private gmailPush: PushLike | null = null;
   private lastPushFailure: string | null = null;
   private readonly echoes = new WriteEchoes();
   private readonly labelBatcher = new LabelBatcher<PendingLabelWrite>(
@@ -902,7 +902,7 @@ class SyncWorker {
     return {
       start: () => {
         this.gmailPush?.stop();
-        this.gmailPush = this.prefs.dataMode === "real" ? createGmailPush((historyId) => void this.nudge(historyId)) : null;
+        this.gmailPush = this.prefs.dataMode === "real" ? createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll()) : null;
         this.gmailPush?.start();
       },
       stop: () => {
@@ -919,15 +919,19 @@ class SyncWorker {
     return result;
   }
 
-  /** Stop the watch and go back to the 60 s check. */
+  /** Stop the own-topic watch. The default relay push (if this build has one) takes over again, else the 60 s check. */
   async disablePush(): Promise<void> {
     await disablePush(createPushSetupDeps(this.pushControl()));
     this.lastPushFailure = null;
+    if (this.prefs.dataMode === "real" && tokenStore.load()) {
+      this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll());
+      this.gmailPush?.start();
+    }
   }
 
   private startLive(): void {
     this.stopLive();
-    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId));
+    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll());
     this.gmailPush?.start();
     const arm = () => {
       const wait = this.gmailPush?.active ? FALLBACK_POLL_WITH_PUSH_MS : FALLBACK_POLL_MS;

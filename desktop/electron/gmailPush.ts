@@ -48,6 +48,14 @@ export type PushStatus = {
   lastNotificationAt?: number;
 };
 
+/** What the sync worker needs from either push path (own topic with pull, or the default relay). */
+export type PushLike = {
+  readonly status: PushStatus;
+  readonly active: boolean;
+  start(): void;
+  stop(): void;
+};
+
 export function shouldRenewWatch(state: WatchState | null, topic: string, now: number): boolean {
   if (!state || state.topic !== topic) return true;
   if (now < state.watchedAt) return true;

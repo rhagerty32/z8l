@@ -7,6 +7,9 @@
   "author": "z8l",
   "type": "module",
   "main": "electron-dist/main.js",
+  "engines": {
+    "node": ">=24.5.0"
+  },
   "scripts": {
     "dev": "node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && node scripts/dev.mjs",
     "preview:ui": "Z8L_UI_PREVIEW=1 npm run dev",

@@ -2,6 +2,10 @@ name = "z8l-scheduled-mail"
 main = "src/index.ts"
 compatibility_date = "2024-09-23"
 
+# Outbound Worker fetch() TLS KEX is Cloudflare edge-managed (Automatic key exchange /
+# X25519MLKEM768 when the peer supports it). There is no wrangler or Workers API cipher knob;
+# do not set zone "Post-quantum hybrid" compliance unless every Gmail/OAuth peer allows it.
+
 # Replace with your KV namespace id after `wrangler kv namespace create SCHEDULED_MAIL`.
 [[kv_namespaces]]
 binding = "SCHEDULED_MAIL"

@@ -1,8 +1,13 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
 import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
 import { googleConfig } from "./config.js";
+
+// Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
+preferHybridTlsKeyExchange();
+
 import {
   notificationAccess,
   primeNotificationCenter,

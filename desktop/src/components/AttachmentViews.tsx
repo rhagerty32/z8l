@@ -4,7 +4,6 @@ import { beginAttachmentDrag, endAttachmentDrag } from "../attachmentDrag";
 import { beginNativeAttachmentDrag, canStartNativeAttachmentDrag, primeAttachmentFileDrag } from "../attachmentFileDrag";
 import { downloadAttachment, forwardAttachment } from "../attachmentFileActions";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
-import { pdfPageImages } from "../pdfPreview";
 import { bytes, relativeListTime } from "../format";
 import type { Attachment, Message } from "../types";
 import { ContextMenu, MenuItem } from "./ContextMenu";
@@ -169,7 +168,8 @@ function usePdfPages(src: string | null): { pages: string[]; failed: boolean } {
     }
     let cancelled = false;
     setFailed(false);
-    void pdfPageImages(src).then(
+    // pdf.js stays out of the startup chunk. The tile loads it only when a PDF is on screen.
+    void import("../pdfPreview").then(({ pdfPageImages }) => pdfPageImages(src)).then(
       (images) => {
         if (!cancelled) setPages(images.map((page) => page.src));
       },

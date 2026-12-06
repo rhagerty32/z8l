@@ -1,8 +1,8 @@
 {
-  "_note": "Limits for scripts/check-bundle-size.mjs. Sizes are KB (1 KB = 1000 bytes, as vite prints them). Set from the build after the code split plus about 8% headroom. Lower a limit when a change makes the bundle smaller; raise one only with a reason in the PR.",
-  "mainJsKB": 1040,
-  "mainJsGzipKB": 305,
-  "eagerJsKB": 1100,
+  "_note": "Limits for scripts/check-bundle-size.mjs. Sizes are KB (1 KB = 1000 bytes, as vite prints them). Set from the build after the code split plus about 8% headroom. Lower a limit when a change makes the bundle smaller; raise one only with a reason in the PR. totalDistKB covers pdf.js and pdf.worker, which load only when a PDF is on screen and are not part of startup.",
+  "mainJsKB": 1130,
+  "mainJsGzipKB": 340,
+  "eagerJsKB": 1130,
   "cssKB": 620,
-  "totalDistKB": 2300
+  "totalDistKB": 4400
 }

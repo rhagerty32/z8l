@@ -45,6 +45,45 @@ export function useThreadMultiSelect(): ThreadMultiSelect {
   return useSyncExternalStore(subscribeThreadMultiSelect, getThreadMultiSelect, getThreadMultiSelect);
 }
 
+/** A plain click opens one thread and drops any checked rows. */
+export function plainClickSelection(): ThreadMultiSelect {
+  return EMPTY_THREAD_MULTI_SELECT;
+}
+
+/**
+ * Command-click toggles a row. The first modifier click also keeps the thread
+ * that was already open, so one click plus Command-click selects both.
+ */
+export function commandClickSelection(
+  state: ThreadMultiSelect,
+  id: string,
+  openId: string | null,
+): ThreadMultiSelect {
+  const seeded =
+    state.ids.length === 0 && openId && openId !== id ? { ids: [openId], anchor: openId } : state;
+  return toggleRow(seeded, id);
+}
+
+/** Shift-click checks every visible row from the anchor through the clicked row. */
+export function shiftClickSelection(
+  state: ThreadMultiSelect,
+  visibleIds: string[],
+  id: string,
+  openId: string | null,
+): ThreadMultiSelect {
+  const anchor =
+    state.anchor && visibleIds.includes(state.anchor)
+      ? state.anchor
+      : openId && visibleIds.includes(openId)
+        ? openId
+        : id;
+  const start = visibleIds.indexOf(anchor);
+  const end = visibleIds.indexOf(id);
+  if (start < 0 || end < 0) return { ids: [id], anchor: id };
+  const [from, to] = start < end ? [start, end] : [end, start];
+  return { ids: visibleIds.slice(from, to + 1), anchor };
+}
+
 export function toggleRow(state: ThreadMultiSelect, id: string): ThreadMultiSelect {
   if (!id) return state;
   const ids = state.ids.includes(id) ? state.ids.filter((item) => item !== id) : [...state.ids, id];

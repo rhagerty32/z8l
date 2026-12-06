@@ -53,15 +53,19 @@ function Lights({ compact, showIcons }: { compact?: boolean; showIcons: boolean 
 export function TrafficLights({
   compact = false,
   dragLeft,
+  force = false,
 }: {
   compact?: boolean;
   dragLeft?: string;
+  /** Draw the lights even when the app preference has them off. Does not change that preference. */
+  force?: boolean;
 }) {
-  const enabled = useSyncExternalStore(
+  const preference = useSyncExternalStore(
     subscribeTrafficLights,
     getShowTrafficLights,
     getShowTrafficLights,
   );
+  const enabled = preference || force;
   const [clusterHover, setClusterHover] = useState(false);
   const [overlayHover, setOverlayHover] = useState(false);
   const leaveTimer = useRef<number>(0);

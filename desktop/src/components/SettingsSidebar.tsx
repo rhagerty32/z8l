@@ -1,10 +1,10 @@
 import { CircleUser, Keyboard, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
-import { settingsQueryMatches } from "../settingsKeyboard";
+import { settingsFindsMatching, settingsQueryMatches } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
   { id: "accounts", label: "Accounts", keywords: "google sign-in sign out mailbox sync", icon: CircleUser },
-  { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent team badges", icon: SlidersHorizontal },
+  { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent team badges double-click rename pop out", icon: SlidersHorizontal },
   { id: "theme", label: "Appearance", keywords: "theme color density window gradient icon", icon: SunMoon },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard rebind chords keys", icon: Keyboard },
   { id: "labels", label: "Labels", keywords: "tags color hotkey", icon: Tag },
@@ -18,19 +18,28 @@ export function settingsSectionLabel(id: SettingsSection): string {
   return SETTINGS_SECTIONS.find((section) => section.id === id)?.label ?? "Preferences";
 }
 
+/** True when the pointer is moving onto another settings nav row or the Close chip. */
+export function pointerMovedToSettingsChrome(next: EventTarget | null): boolean {
+  return next instanceof Element && Boolean(next.closest("[data-settings-nav], [data-settings-key='close']"));
+}
+
 export function SettingsSidebar({
   state,
   query = "",
   selectedKey,
   onSelectKey,
+  onPointerSelectionEnd,
 }: {
   state: AppState;
   query?: string;
   selectedKey?: string | null;
   onSelectKey?: (key: string) => void;
+  /** Pointer left the nav without entering another row. Restore keyboard selection. */
+  onPointerSelectionEnd?: () => void;
 }) {
-  const sections = SETTINGS_SECTIONS.filter((section) =>
-    settingsQueryMatches(query, section.label, section.keywords),
+  const findSections = new Set(settingsFindsMatching(query).map((item) => item.section));
+  const sections = SETTINGS_SECTIONS.filter(
+    (section) => settingsQueryMatches(query, section.label, section.keywords) || findSections.has(section.id),
   );
   return (
     <aside className="settings-sidebar">
@@ -55,6 +64,10 @@ export function SettingsSidebar({
               onClick={() => actions().selectSettingsSection(section.id)}
               onFocus={() => onSelectKey?.(section.id)}
               onPointerEnter={() => onSelectKey?.(section.id)}
+              onPointerLeave={(event) => {
+                if (pointerMovedToSettingsChrome(event.relatedTarget)) return;
+                onPointerSelectionEnd?.();
+              }}
             >
               <Icon size={16} strokeWidth={1.75} aria-hidden />
               <span>{section.label}</span>

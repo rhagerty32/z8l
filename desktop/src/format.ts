@@ -28,6 +28,32 @@ export function accountPerson(account: Account, extras?: Partial<Person>): Perso
   };
 }
 
+/** Account chip photo: the saved file if we have one, otherwise the Google profile picture. */
+export function accountAvatarPerson(
+  account: Account | null | undefined,
+  google: { displayName: string; email: string; pictureURL?: string } | null | undefined,
+  people: Record<string, Person> = {},
+): Person | null {
+  const email = account?.email || google?.email;
+  if (!email) return null;
+  const saved = personForEmail(people, email);
+  const base = accountPerson(
+    account ?? {
+      email,
+      displayName: saved?.name || google?.displayName || email,
+      color: saved?.color ?? "green",
+    },
+  );
+  const sessionPhoto = google && google.email.toLowerCase() === email.toLowerCase() ? google.pictureURL : undefined;
+  return {
+    ...base,
+    name: saved?.name || base.name,
+    initials: saved?.initials || base.initials,
+    color: saved?.color || base.color,
+    pictureURL: saved?.pictureURL || sessionPhoto,
+  };
+}
+
 export function personForEmail(
   people: Record<string, Person>,
   email: string,

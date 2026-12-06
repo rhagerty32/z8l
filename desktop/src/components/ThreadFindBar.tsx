@@ -177,8 +177,7 @@ export function ThreadFindBar({
 
   const trimmed = query.trim();
   const countState = !trimmed ? "empty" : total === 0 ? "none" : "hits";
-  const countLabel =
-    countState === "empty" ? "Type to find" : countState === "none" ? "No results" : `${currentIndex + 1} of ${total}`;
+  const countLabel = countState === "none" ? "No results" : countState === "hits" ? `${currentIndex + 1} of ${total}` : "";
   const chipClass = (key: string) =>
     ["thread-find-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
@@ -191,10 +190,11 @@ export function ThreadFindBar({
       tabIndex={-1}
       onKeyDown={onBarKeyDown}
     >
-      <div className="thread-find-head">
-        <span className="thread-find-kicker">Find</span>
-        <span className={`thread-find-count is-${countState}`}>{countLabel}</span>
-      </div>
+      {countLabel ? (
+        <div className="thread-find-head">
+          <span className={`thread-find-count is-${countState}`}>{countLabel}</span>
+        </div>
+      ) : null}
       <div className="thread-find-well">
         <span className="thread-find-mark" aria-hidden>
           <Icon name="search" size={13} />
@@ -241,7 +241,7 @@ export function ThreadFindBar({
         </button>
         <button
           type="button"
-          className={chipClass("close")}
+          className={`${chipClass("close")} is-close`}
           data-find-item=""
           data-find-key="close"
           title="Close"

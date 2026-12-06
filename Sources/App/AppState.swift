@@ -95,7 +95,6 @@ final class AppState {
     init() {
         if ProcessInfo.processInfo.environment["Z8L_FIXTURES"] == "1" {
             store.addAccount(Fixtures.personal)
-            selectedConversationID = FixtureID.offsite
             return
         }
         if let session = googleAuth.restoreSession() {
@@ -1369,7 +1368,6 @@ final class AppState {
         let state = AppState()
         state.store.addAccount(Fixtures.personal)
         state.inboxTab = .primary
-        state.selectedConversationID = FixtureID.offsite
         return state
     }
 

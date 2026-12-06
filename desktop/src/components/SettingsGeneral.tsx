@@ -16,6 +16,7 @@ import {
   requestDesktopNotifications,
   setThreadMuted,
   useAppPrefs,
+  THREAD_DOUBLE_CLICKS,
   WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
 import { sendTestNotification } from "../mailNotifications";
@@ -23,16 +24,18 @@ import { conversationTitle } from "../format";
 import { desktopAPI } from "../desktopApi";
 import { initialsFrom } from "../person";
 import { INBOX_SORT_MODES, defaultInboxNav, resolveNav } from "../inboxSort";
+import { settingsFindId } from "../settingsKeyboard";
+import { ReviewFieldMenu } from "./ReviewBar";
 import { stepPersonItem } from "../personPopoverNav";
-import { actions, conversationWaitingStatus, type AppState } from "../store";
-import { clearWaitingDismiss, useWaitingDismissed, waitingDismissedIDs } from "../waiting";
+import { actions, type AppState } from "../store";
 import type { InboxSortMode, Nav } from "../types";
 import { domainOf, isValidEmail, normalizeEmail, workDomains } from "../teamAlignment";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 
-type GeneralList = "muted-threads" | "waiting-done" | "muted-senders" | "team-people";
+type GeneralList = "muted-threads" | "muted-senders" | "team-people";
 
 function rowKey(list: GeneralList, id: string) {
   return `${list}:${id}`;
@@ -40,7 +43,6 @@ function rowKey(list: GeneralList, id: string) {
 
 export function SettingsGeneral({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
-  useWaitingDismissed();
   const paneRef = useRef<HTMLDivElement>(null);
   const muteInputRef = useRef<HTMLInputElement>(null);
   const teamInputRef = useRef<HTMLInputElement>(null);
@@ -76,20 +78,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         : "Muted thread",
     };
   });
-  const dismissedThreads = waitingDismissedIDs()
-    .map((id) => {
-      const conversation = state.conversations.find((item) => item.id === id);
-      if (!conversation || conversationWaitingStatus(conversation, state) !== "dismissed") return null;
-      return {
-        id,
-        title: conversationTitle(conversation, state.people, new Set(selfEmails.map(normalizeEmail))),
-      };
-    })
-    .filter((item): item is { id: string; title: string } => Boolean(item));
-
   const listIds: Record<GeneralList, string[]> = {
     "muted-threads": mutedThreads.map((item) => item.id),
-    "waiting-done": dismissedThreads.map((item) => item.id),
     "muted-senders": prefs.mutedSenders,
     "team-people": teamPeople.map((person) => person.email),
   };
@@ -206,7 +196,23 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <div className="settings-body settings-general-body">
         <GeneralSection
           kicker="Notifications"
-          note="Your own sends are skipped. Remind me later can still banner after you quit. Send a test banner here. The first run should prompt for permission in System Settings."
+          note="Your own sends are skipped. With this on, a background watcher still banners after you quit, including ⌘Q, about once a minute. macOS may ask you to allow the login item. Send a test banner here. The first run should prompt for permission in System Settings."
+          extra={
+            prefs.desktopNotificationsEnabled ? (
+              <button
+                className="ghost-chip"
+                type="button"
+                onClick={() => {
+                  void sendTestNotification().then((result) => {
+                    setNotifyPermission(result.permission);
+                    setNotifyError(result.error ?? null);
+                  });
+                }}
+              >
+                Send test notification
+              </button>
+            ) : null
+          }
         >
           <div className="pref-control-stack">
             <ToggleRow
@@ -227,20 +233,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
               onChange={(on) => patchAppPrefs({ dockUnreadBadge: on })}
             />
           </div>
-          {prefs.desktopNotificationsEnabled ? (
-            <button
-              className="ghost-chip pref-action"
-              type="button"
-              onClick={() => {
-                void sendTestNotification().then((result) => {
-                  setNotifyPermission(result.permission);
-                  setNotifyError(result.error ?? null);
-                });
-              }}
-            >
-              Send test notification
-            </button>
-          ) : null}
           {prefs.desktopNotificationsEnabled && (notifyError || notifyPermission === "denied") ? (
             <p className="general-settings-status is-warn">
               {notifyError ?? "Notifications are blocked. Allow z8l in System Settings → Notifications, then try again."}
@@ -254,8 +246,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {mutedThreads.length === 0 ? (
             <EmptyState
-              quiet
-              align="start"
               title="No muted threads"
               detail="Mute from the inspector or a thread’s context menu."
             />
@@ -294,60 +284,31 @@ export function SettingsGeneral({ state }: { state: AppState }) {
               }}
             />
           }
-        >
-          {prefs.waitingEnabled ? (
-            <>
-              <div className="general-settings-section-head is-sub">
-                <h4 className="general-settings-kicker">Done control</h4>
-                <p className="general-settings-note">How you mark a waiting thread as not needing a reply.</p>
-              </div>
-              <div className="theme-picker pref-choice-grid" role="radiogroup" aria-label="Done control">
-                {WAITING_DISMISS_CONTROLS.map((option) => (
-                  <button
-                    key={option.id}
-                    className={
-                      prefs.waitingDismissControl === option.id
-                        ? "theme-option is-active pref-choice"
-                        : "theme-option pref-choice"
-                    }
-                    type="button"
-                    role="radio"
-                    aria-checked={prefs.waitingDismissControl === option.id}
-                    onClick={() => patchAppPrefs({ waitingDismissControl: option.id })}
-                  >
-                    {option.title}
-                    <em>{option.detail}</em>
-                  </button>
-                ))}
-              </div>
-              {dismissedThreads.length === 0 ? (
-                <EmptyState
-                  quiet
-                  align="start"
-                  title="Nothing marked Done"
-                  detail="Waiting threads you mark Done show up here."
-                />
-              ) : (
-                <ul className="general-list">
-                  {dismissedThreads.map((item) => (
-                    <GeneralListRow
-                      key={item.id}
-                      list="waiting-done"
-                      id={item.id}
-                      selected={focused?.list === "waiting-done" && focused.id === item.id}
-                      rowRefs={rowRefs}
-                      onFocus={() => setFocused({ list: "waiting-done", id: item.id })}
-                      actionLabel="Wait again"
-                      onAction={() => clearWaitingDismiss(item.id)}
-                    >
-                      <span className="general-list-title">{item.title}</span>
-                    </GeneralListRow>
-                  ))}
-                </ul>
-              )}
-            </>
-          ) : null}
-        </GeneralSection>
+        />
+
+        {prefs.waitingEnabled ? (
+          <GeneralSection
+            kicker="Done control"
+            note="How you mark a waiting thread as not needing a reply."
+            extra={
+              <ReviewFieldMenu
+                className="is-settings"
+                label="Done control"
+                showLabel={false}
+                value={prefs.waitingDismissControl}
+                options={WAITING_DISMISS_CONTROLS.map((option) => ({
+                  id: option.id,
+                  label: option.title,
+                  detail: option.detail,
+                }))}
+                onChange={(id) => {
+                  const choice = WAITING_DISMISS_CONTROLS.find((option) => option.id === id);
+                  if (choice) patchAppPrefs({ waitingDismissControl: choice.id });
+                }}
+              />
+            }
+          />
+        ) : null}
 
         <GeneralSection
           kicker="Muted senders"
@@ -355,8 +316,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {prefs.mutedSenders.length === 0 ? (
             <EmptyState
-              quiet
-              align="start"
               title="No muted senders"
               detail="Add an address or @domain below."
             />
@@ -409,26 +368,46 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Inbox sort"
-          note="z8l keeps people in Inbox, newsletters in Feed, and receipts or codes in Paper Trail. Gmail tabs (legacy) keeps Primary, Social, Promotions, Updates, and Forums."
-        >
-          <div className="theme-picker pref-choice-grid" role="radiogroup" aria-label="Inbox sort">
-            {INBOX_SORT_MODES.map((option) => (
-              <button
-                key={option.id}
-                className={
-                  prefs.inboxSortMode === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"
-                }
-                type="button"
-                role="radio"
-                aria-checked={prefs.inboxSortMode === option.id}
-                onClick={() => applyInboxSort(option.id, state.nav)}
-              >
-                {option.title}
-                <em>{option.detail}</em>
-              </button>
-            ))}
-          </div>
-        </GeneralSection>
+          note="How the inbox is grouped."
+          extra={
+            <ReviewFieldMenu
+              className="is-settings"
+              label="Inbox sort"
+              showLabel={false}
+              value={prefs.inboxSortMode}
+              options={INBOX_SORT_MODES.map((option) => ({
+                id: option.id,
+                label: option.title,
+                detail: option.detail,
+              }))}
+              onChange={(id) => {
+                if (id === "z8l" || id === "gmail") applyInboxSort(id, state.nav);
+              }}
+            />
+          }
+        />
+
+        <GeneralSection
+          kicker="Double-click a thread"
+          note="Single click still opens the thread. This is the extra action on a second click."
+          extra={
+            <ReviewFieldMenu
+              className="is-settings"
+              label="Double-click a thread"
+              showLabel={false}
+              value={prefs.threadDoubleClick}
+              options={THREAD_DOUBLE_CLICKS.map((option) => ({
+                id: option.id,
+                label: option.title,
+                detail: option.detail,
+              }))}
+              onChange={(id) => {
+                const choice = THREAD_DOUBLE_CLICKS.find((option) => option.id === id);
+                if (choice) patchAppPrefs({ threadDoubleClick: choice.id });
+              }}
+            />
+          }
+        />
 
         <GeneralSection
           kicker="Sent mailbox"
@@ -453,10 +432,9 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {teamPeople.length === 0 ? (
             <EmptyState
-              quiet
-              align="start"
               title="No teammates yet"
               detail="Add an email below. Work-domain people can be added in bulk."
+              art={<EmptyIllustration name="teammates" />}
             />
           ) : (
             <ul className="general-list general-people">
@@ -559,7 +537,7 @@ function GeneralSection({
   children?: ReactNode;
 }) {
   return (
-    <section className="general-settings-well">
+    <section className="general-settings-well" data-settings-find={settingsFindId(kicker)}>
       <div className={extra ? "general-settings-section-head is-split" : "general-settings-section-head"}>
         <div>
           <h3 className="general-settings-kicker">{kicker}</h3>

@@ -435,7 +435,7 @@ export function ComposerSizeMenu({
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           onChange(option.id);
-                          close(true);
+                          close(false);
                         }}
                       >
                         <span className={`composer-size-sample is-${option.id}`}>{option.label}</span>

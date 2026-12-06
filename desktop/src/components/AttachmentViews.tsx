@@ -1,7 +1,14 @@
-import { useRef, useState } from "react";
+import { Download, Forward } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { beginAttachmentDrag, endAttachmentDrag } from "../attachmentDrag";
+import { beginNativeAttachmentDrag, canStartNativeAttachmentDrag, primeAttachmentFileDrag } from "../attachmentFileDrag";
+import { downloadAttachment, forwardAttachment } from "../attachmentFileActions";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
+import { pdfPageImages } from "../pdfPreview";
 import { bytes, relativeListTime } from "../format";
 import type { Attachment, Message } from "../types";
+import { ContextMenu, MenuItem } from "./ContextMenu";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { lazyView } from "./lazyView";
 
@@ -141,6 +148,243 @@ export function attachmentMetaLine(
   return parts.join(" · ");
 }
 
+function isPdfFile(file: Attachment, src: string | null): boolean {
+  if (file.filename.toLowerCase().endsWith(".pdf")) return true;
+  return mimeFromSrc(src) === "application/pdf";
+}
+
+function isImageFile(file: Attachment, src: string | null): boolean {
+  if (file.kind === "image") return true;
+  return Boolean(mimeFromSrc(src)?.startsWith("image/"));
+}
+
+function usePdfPages(src: string | null): { pages: string[]; failed: boolean } {
+  const [pages, setPages] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!src) {
+      setPages([]);
+      setFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setFailed(false);
+    void pdfPageImages(src).then(
+      (images) => {
+        if (!cancelled) setPages(images.map((page) => page.src));
+      },
+      () => {
+        if (!cancelled) setFailed(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+  return { pages, failed };
+}
+
+/** Local bytes, or a Gmail fetch for images and PDFs so the tile can show a page. */
+function useTilePreview(file: Attachment, message?: Message) {
+  const local = attachmentPreviewSrc(file, message);
+  const [src, setSrc] = useState<string | null>(local);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const ready = attachmentPreviewSrc(file, message);
+    if (ready) {
+      setSrc(ready);
+      setLoading(false);
+      if (ready.startsWith("data:")) {
+        primeAttachmentFileDrag({ id: file.id, filename: file.filename, dataURL: ready });
+      }
+      return;
+    }
+    setSrc(null);
+    const wantsPreview = file.kind === "image" || file.filename.toLowerCase().endsWith(".pdf");
+    if (!wantsPreview || !isGmailRemoteAttachment(file)) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void fetchGmailAttachment(file, message).then((result) => {
+      if (cancelled) return;
+      setSrc(result?.dataURL ?? null);
+      setLoading(false);
+      if (result?.dataURL) {
+        primeAttachmentFileDrag({ id: file.id, filename: file.filename, dataURL: result.dataURL });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [file, message]);
+
+  return { src, loading };
+}
+
+function AttachmentFileMenu({
+  file,
+  message,
+  menu,
+  onClose,
+}: {
+  file: Attachment;
+  message?: Message;
+  menu: { x: number; y: number; returnTo: HTMLElement | null };
+  onClose: () => void;
+}) {
+  return (
+    <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={onClose}>
+      <MenuItem
+        icon={<Download size={14} strokeWidth={1.75} />}
+        onClick={() => {
+          onClose();
+          void downloadAttachment(file, message);
+        }}
+      >
+        Download
+      </MenuItem>
+      <MenuItem
+        icon={<Forward size={14} strokeWidth={1.75} />}
+        onClick={() => {
+          onClose();
+          void forwardAttachment(file, message);
+        }}
+      >
+        Forward
+      </MenuItem>
+    </ContextMenu>
+  );
+}
+
+function useAttachmentMenu() {
+  const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
+  const openMenu = (event: { preventDefault(): void; stopPropagation(): void; clientX: number; clientY: number; currentTarget: EventTarget }) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const returnTo = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    setMenu({ x: event.clientX, y: event.clientY, returnTo });
+  };
+  return { menu, openMenu, closeMenu: () => setMenu(null) };
+}
+
+function dragDataURL(file: Attachment, src?: string | null): string | undefined {
+  if (file.dataURL) return file.dataURL;
+  if (src?.startsWith("data:")) return src;
+  return undefined;
+}
+
+function stageRequest(file: Attachment, message?: Message, src?: string | null) {
+  return {
+    id: file.id,
+    filename: file.filename,
+    dataURL: dragDataURL(file, src),
+    gmailMessageID: file.gmailMessageID ?? message?.gmailMessageID,
+    gmailAttachmentID: file.gmailAttachmentID,
+  };
+}
+
+function primeAttachmentDrag(file: Attachment, message?: Message, src?: string | null) {
+  const request = stageRequest(file, message, src);
+  if (request.dataURL || request.gmailAttachmentID) {
+    primeAttachmentFileDrag(request);
+    return;
+  }
+  void loadAttachmentDataURL(file, message).then((dataURL) => {
+    if (!dataURL) return;
+    primeAttachmentFileDrag({ id: file.id, filename: file.filename, dataURL });
+  });
+}
+
+function startAttachmentDrag(event: ReactDragEvent, file: Attachment, message?: Message, src?: string | null) {
+  event.stopPropagation();
+  beginAttachmentDrag(event.dataTransfer, { file, message });
+  const request = stageRequest(file, message, src);
+  if (!canStartNativeAttachmentDrag(file.id, request.dataURL)) return;
+  event.preventDefault();
+  beginNativeAttachmentDrag(request);
+}
+
+function AttachmentTile({
+  file,
+  message,
+  senderName,
+  compact = false,
+}: {
+  file: Attachment;
+  message: Message;
+  senderName?: string;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLDivElement>(null);
+  const { menu, openMenu, closeMenu } = useAttachmentMenu();
+  const { src, loading } = useTilePreview(file, message);
+  const image = Boolean(src) && isImageFile(file, src);
+  const pdf = Boolean(src) && isPdfFile(file, src);
+  const { pages, failed } = usePdfPages(pdf ? src : null);
+  const type = attachmentTypeLabel(file);
+  const meta = compact
+    ? attachmentMetaLine(file)
+    : attachmentMetaLine(file, [senderName, relativeListTime(message.sentAt)]);
+
+  const openPreview = () => setOpen(true);
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openPreview();
+  };
+
+  return (
+    <>
+      <div
+        ref={openerRef}
+        className={["attach-tile", compact ? "is-compact" : "", loading || (pdf && !pages[0] && !failed) ? "is-loading" : ""].filter(Boolean).join(" ")}
+        role="button"
+        tabIndex={0}
+        data-ext={type.toLowerCase()}
+        data-attach-opener=""
+        title={file.filename}
+        draggable
+        onClick={openPreview}
+        onKeyDown={onKeyDown}
+        onContextMenu={openMenu}
+        onPointerDown={() => primeAttachmentDrag(file, message, src)}
+        onDragStart={(event) => startAttachmentDrag(event, file, message, src)}
+        onDragEnd={() => endAttachmentDrag()}
+      >
+        <div className="attach-tile-preview">
+          {image && src ? (
+            <img src={src} alt="" draggable={false} />
+          ) : pages[0] ? (
+            <img src={pages[0]} alt="" draggable={false} />
+          ) : (
+            <div className="attach-tile-sheet" aria-hidden>
+              <span>{type}</span>
+            </div>
+          )}
+        </div>
+        <div className="attach-tile-copy">
+          <strong>{file.filename}</strong>
+          <span>{meta}</span>
+        </div>
+      </div>
+      {open ? (
+        <AttachmentPreview
+          attachment={file}
+          message={message}
+          src={src}
+          returnFocus={openerRef.current}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+      {menu ? <AttachmentFileMenu file={file} message={message} menu={menu} onClose={closeMenu} /> : null}
+    </>
+  );
+}
+
 function AttachmentThumb({
   file,
   src,
@@ -155,7 +399,7 @@ function AttachmentThumb({
   return (
     <div className={compact ? "attach-card-thumb is-compact" : "attach-card-thumb"} data-ext={type.toLowerCase()}>
       {image && src ? (
-        <img src={src} alt="" />
+        <img src={src} alt="" draggable={false} />
       ) : (
         <span className="attach-card-type" aria-hidden>{type}</span>
       )}
@@ -210,7 +454,7 @@ export function AttachmentList({ message }: { message: Message }) {
   return (
     <div className="attach-list">
       {files.map((file) => (
-        <AttachmentView key={file.id} attachment={file} message={message} />
+        <AttachmentTile key={file.id} file={file} message={message} compact />
       ))}
     </div>
   );
@@ -239,6 +483,7 @@ export function AttachmentView({
 }) {
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLButtonElement>(null);
+  const { menu, openMenu, closeMenu } = useAttachmentMenu();
   const src = attachmentPreviewSrc(attachment, message);
   const meta =
     layout === "rail"
@@ -261,9 +506,14 @@ export function AttachmentView({
         data-person-key={itemKey}
         data-inspector-item={inspectable ? "" : undefined}
         data-inspector-key={inspectable ? itemKey : undefined}
+        draggable
         onClick={() => setOpen(true)}
         onFocus={onItemFocus}
         onPointerEnter={onItemPointerEnter}
+        onPointerDown={() => primeAttachmentDrag(attachment, message, src)}
+        onContextMenu={openMenu}
+        onDragStart={(event) => startAttachmentDrag(event, attachment, message, src)}
+        onDragEnd={() => endAttachmentDrag()}
         title={attachment.filename}
       >
         <AttachmentThumb file={attachment} src={src} />
@@ -277,6 +527,9 @@ export function AttachmentView({
           returnFocus={openerRef.current}
           onClose={() => setOpen(false)}
         />
+      ) : null}
+      {menu ? (
+        <AttachmentFileMenu file={attachment} message={message} menu={menu} onClose={closeMenu} />
       ) : null}
     </>
   );
@@ -294,10 +547,10 @@ export function ThreadAttachmentRail({
       <div className="thread-files-empty">
         <EmptyState
           well
-          icon="paperclip"
           kicker="Files"
           title="No attachments"
           detail="Files shared in this conversation appear here."
+          art={<EmptyIllustration name="no-attachments" />}
         />
       </div>
     );
@@ -305,11 +558,10 @@ export function ThreadAttachmentRail({
   return (
     <div className="thread-file-rail">
       {files.map(({ file, message }) => (
-        <AttachmentView
+        <AttachmentTile
           key={file.id}
-          attachment={file}
+          file={file}
           message={message}
-          layout="rail"
           senderName={senderName(message.from)}
         />
       ))}

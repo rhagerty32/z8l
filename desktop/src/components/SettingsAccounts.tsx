@@ -3,23 +3,32 @@ import { CircleUser } from "lucide-react";
 import { stepPersonItem } from "../personPopoverNav";
 import { desktopAPI, type GmailPushStatus } from "../desktopApi";
 import { actions, type AppState } from "../store";
+import { settingsFindId } from "../settingsKeyboard";
+import { accountAvatarPerson } from "../format";
+import { Avatar } from "./Avatar";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
-import { GmailPushSettings } from "./GmailPushSettings";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
+
+function googleAccountPerson(state: AppState, google: NonNullable<AppState["google"]>) {
+  const account =
+    state.account && state.account.email.toLowerCase() === google.email.toLowerCase() ? state.account : null;
+  return accountAvatarPerson(account, google, state.people)!;
+}
 
 function visibleActions(state: AppState): AccountAction[] {
   if (state.uiPreview) return [];
   if (state.signingIn && !state.google) return ["cancel"];
   if (state.google) {
-    const ids: AccountAction[] = ["disconnect"];
+    const ids: AccountAction[] = [];
     if (state.dataMode !== "dummy") ids.push("resync");
+    ids.push("disconnect");
     return ids;
   }
   return ["connect"];
 }
 
-/** Quiet by design: only a working push earns a line here. Anything else is just the normal 60 s check. */
 function pushLine(status: GmailPushStatus | null): string | null {
   if (status?.state === "active") return "Live updates: Gmail push is on. A slow check every 2 minutes backs it up.";
   return status ? "Live updates: checking every minute." : null;
@@ -152,12 +161,12 @@ export function SettingsAccounts({ state }: { state: AppState }) {
           <p>
             {preview
               ? "Sample mail on this machine. Google sign-in stays off."
-              : "One Google account. Dummy mail is local sample data."}
+              : "One Google account."}
           </p>
         </div>
       </header>
       <div className="settings-body settings-accounts-body">
-        <section className="account-settings-well">
+        <section className="account-settings-well" data-settings-find={settingsFindId("Google")}>
             <div className="account-settings-section-head is-split">
               <div>
                 <h3 className="account-settings-kicker">Google</h3>
@@ -178,21 +187,33 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </div>
             ) : google ? (
               <div className={focused === "disconnect" ? "account-identity is-selected" : "account-identity"}>
-                <span className="account-mark" aria-hidden>
-                  <CircleUser size={18} strokeWidth={1.6} />
-                </span>
+                <Avatar person={googleAccountPerson(state, google)} size={28} />
                 <div className="account-identity-copy">
                   <strong>{google.displayName}</strong>
                   <span>{google.email}</span>
                 </div>
-                <button
-                  className="ghost-chip"
-                  type="button"
-                  {...bindAction("disconnect")}
-                  onClick={() => void actions().disconnectGoogle()}
-                >
-                  Disconnect
-                </button>
+                <div className="account-identity-actions">
+                  {!dummy ? (
+                    <button
+                      className="ghost-chip"
+                      type="button"
+                      {...bindAction("resync")}
+                      disabled={Boolean(state.syncLabel)}
+                      title={state.syncLabel || "Pull new mail from Gmail"}
+                      onClick={() => void actions().resync()}
+                    >
+                      {state.syncLabel ? "Syncing" : "Resync"}
+                    </button>
+                  ) : null}
+                  <button
+                    className="ghost-chip"
+                    type="button"
+                    {...bindAction("disconnect")}
+                    onClick={() => void actions().disconnectGoogle()}
+                  >
+                    Disconnect
+                  </button>
+                </div>
               </div>
             ) : signing ? (
               <div className={focused === "cancel" ? "account-identity is-selected" : "account-identity"}>
@@ -209,14 +230,10 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </div>
             ) : (
               <EmptyState
-                quiet
-                align="start"
+                className="account-connect"
                 title="No Google account"
-                detail={
-                  dummy
-                    ? "You’re browsing sample mail. Connect Google, then switch to Gmail to see your inbox."
-                    : "Connect Google to load your real mailbox."
-                }
+                detail="Connect Google to load your mailbox."
+                art={<EmptyIllustration name="connect-google" />}
                 action={
                   <button
                     className="primary-chip"
@@ -229,20 +246,6 @@ export function SettingsAccounts({ state }: { state: AppState }) {
                 }
               />
             )}
-
-            {google && !dummy && !preview ? (
-              <div className={focused === "resync" ? "account-action-row is-selected" : "account-action-row"}>
-                <button
-                  className="ghost-chip"
-                  type="button"
-                  {...bindAction("resync")}
-                  onClick={() => void actions().resync()}
-                >
-                  {state.syncLabel ? "Syncing…" : "Resync"}
-                </button>
-                {state.syncLabel ? <span className="account-settings-status">{state.syncLabel}</span> : null}
-              </div>
-            ) : null}
 
             {live && pushLine(push) ? <p className="account-settings-note">{pushLine(push)}</p> : null}
 
@@ -263,7 +266,6 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </p>
             ) : null}
         </section>
-        {live || preview ? <GmailPushSettings preview={preview} /> : null}
       </div>
     </div>
   );

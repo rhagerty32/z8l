@@ -1,4 +1,4 @@
-/** True when Z8L_UI_PREVIEW=1 — login-free sample mailbox for nightly UI polish. */
+/** True when Z8L_UI_PREVIEW=1 — login-free shell for nightly UI polish. */
 export type ReviewPreviewMode = "off" | "compose" | "bar" | "banner" | "scheduled" | "settings" | "confirm" | "detail";
 
 export function reviewPreview(): ReviewPreviewMode {
@@ -33,17 +33,6 @@ export function listStatePreview(): ListStatePreview {
   if (raw === "loading" || raw === "sync") return "loading";
   if (raw === "error" || raw === "offline") return "error";
   return "off";
-}
-
-/** Jev fixtures in UI preview. Default is on so chips and order chrome are reachable. */
-export type JevPreviewMode = "on" | "off" | "pending";
-
-export function jevPreviewMode(): JevPreviewMode {
-  if (!UI_PREVIEW || typeof window === "undefined") return "off";
-  const raw = (new URLSearchParams(window.location.search).get("jev") ?? "").trim().toLowerCase();
-  if (raw === "0" || raw === "off" || raw === "key" || raw === "unconfigured") return "off";
-  if (raw === "pending" || raw === "classifying") return "pending";
-  return "on";
 }
 
 export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error" | "home" | "focus" | "return";
@@ -278,9 +267,9 @@ const RENAME_PREVIEW_OFF: RenamePreview = { mode: "off" };
 const RENAME_PREVIEW_MODES: RenamePreviewMode[] = ["home", "focus", "return"];
 
 /**
- * Inline conversation rename fixtures in UI preview.
+ * Conversation rename fixtures in UI preview.
  * `?rename=home|focus|return` targets the first list row (or pin).
- * `home` and `focus` open the rename field with the input focused.
+ * `home` and `focus` open the rename dialog.
  * `return` leaves that row focused with the presence ring, as after Escape.
  */
 export function renamePreview(): RenamePreview {
@@ -858,15 +847,3 @@ export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTM
   );
 }
 
-export type PushPreviewMode = "off" | "on" | "error" | "starting" | "needs-consent";
-
-/**
- * Gmail push form in UI preview. Shows the section with an in-memory stand-in for Google.
- * `?push=off|on|error|starting|needs-consent` picks the state it opens in. Default is off.
- */
-export function pushPreview(): PushPreviewMode | null {
-  if (!isUiPreviewEnv() || typeof window === "undefined") return null;
-  const raw = (new URLSearchParams(window.location.search).get("push") ?? "off").trim().toLowerCase();
-  if (raw === "on" || raw === "error" || raw === "starting" || raw === "needs-consent") return raw;
-  return "off";
-}

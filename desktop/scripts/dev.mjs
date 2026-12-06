@@ -60,10 +60,12 @@ function startElectron() {
       VITE_DEV_SERVER_URL: url,
     },
   });
-  electron.on("exit", (code) => {
+  electron.on("exit", (code, signal) => {
     electron = null;
     if (stopping || restarting) return;
     stopping = true;
+    const why = signal ? `signal ${signal}` : `code ${code ?? 0}`;
+    console.error(`[dev] electron exited (${why})`);
     vite.kill();
     process.exit(code ?? 0);
   });

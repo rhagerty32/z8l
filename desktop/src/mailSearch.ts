@@ -243,6 +243,20 @@ export function mailSearchDirectory(input: {
   return [...seen.values()];
 }
 
+/**
+ * A Gmail search hit stays in the list even when the local matcher does not
+ * understand the query (`filename:`, `before:`, `OR`, and the rest of Gmail's `q`).
+ */
+export function includeInSearch(
+  hit: MailHit | null,
+  conversationID: string,
+  remoteIDs: ReadonlySet<string> | null,
+): MailHit | null {
+  if (hit) return hit;
+  if (remoteIDs?.has(conversationID)) return { score: 0, titleIndexes: [] };
+  return null;
+}
+
 /** Operator-aware match. An empty trailing operator is ignored when other tokens remain. */
 export function mailMatches(
   conversation: Conversation,

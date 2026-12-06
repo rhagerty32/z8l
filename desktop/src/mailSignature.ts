@@ -564,6 +564,46 @@ export function wrappedHTML(signature: MailSignature): string {
   return `<div class="${WRAPPER_CLASS}" id="${WRAPPER_ID}" data-smartmail="gmail_signature">\n${inner}\n</div>`;
 }
 
+/** Editor-only markup. Selection chrome stays here and is never sent. */
+export function signaturePreviewMarkup(signature: MailSignature, selectedId: string): string {
+  const font = FONT_CSS[signature.font];
+  if (signature.mode === "html") {
+    return signature.htmlSource.trim() || `<p class="sig-preview-empty">Paste HTML to preview it.</p>`;
+  }
+  if (!signature.blocks.length) {
+    return `<p class="sig-preview-empty">Add a block to start your signature.</p>`;
+  }
+  const rows = signature.blocks.flatMap((block) => {
+    const compiled = compileBlock(block, signature);
+    if (!compiled) return [];
+    const inner = compiled.replace(/^<tr><td[^>]*>/, "").replace(/<\/td><\/tr>$/, "");
+    const selected = block.id === selectedId ? " is-selected" : "";
+    return [
+      `<tr class="sig-preview-row${selected}" data-z8l-block="${escapeHtml(block.id)}"><td>${inner}</td></tr>`,
+    ];
+  });
+  if (!rows.length) return `<p class="sig-preview-empty">Add some text to preview the signature.</p>`;
+  return `<table class="sig-preview-table" cellpadding="0" cellspacing="0" border="0" style="font-family:${font};font-size:${signature.fontSize}px;color:${escapeHtml(signature.textColor)};line-height:1.45">${rows.join("")}</table>`;
+}
+
+/** Editor-only document for the HTML mode frame. */
+export function signaturePreviewDoc(signature: MailSignature, selectedId: string): string {
+  return previewShell(signaturePreviewMarkup(signature, selectedId), FONT_CSS[signature.font]);
+}
+
+function previewShell(body: string, font: string) {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+    html,body{margin:0;background:#fff;color:#222}
+    body{padding:16px 18px;font-family:${font}}
+    .sig-preview-empty{margin:0;color:#98a2b3;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    .sig-preview-table{border-collapse:separate;border-spacing:0 2px}
+    .sig-preview-row{cursor:pointer}
+    .sig-preview-row td{padding:4px 6px;border-radius:6px}
+    .sig-preview-row:hover td{background:#f3f6fb}
+    .sig-preview-row.is-selected td{background:#e8f0fe;box-shadow:inset 2px 0 0 #2563eb}
+  </style></head><body>${body}</body></html>`;
+}
+
 export function isBlank(signature: MailSignature) {
   return compiledHTML(signature).trim().length === 0;
 }

@@ -2,6 +2,7 @@ import { editorPlainText } from "./editorSettings";
 import { emailHtmlForBubble, looksLikeHtml } from "./emailHtml";
 import { peelEmail } from "./emailPeel";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
+import { splitHighlight } from "./searchHighlight";
 import type { Message } from "./types";
 
 export type ThreadFindField = "body" | "quoted" | "signature";
@@ -168,6 +169,37 @@ export function highlightHtmlRoot(
       const mark = doc.createElement("mark");
       mark.className = fragment.current ? "thread-find is-current" : "thread-find";
       mark.textContent = fragment.text;
+      parent.insertBefore(mark, node);
+    }
+    parent.removeChild(node);
+  }
+}
+
+/** Paint every search term. Find's single-query highlighter owns the current hit. */
+export function highlightHtmlTerms(root: HTMLElement, terms: readonly string[]): void {
+  unwrapMarks(root);
+  const needles = terms.map((term) => term.trim()).filter((term) => term.length > 0);
+  if (needles.length === 0) return;
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+
+  for (const node of nodes) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest("script, style, mark")) continue;
+    const parts = splitHighlight(node.data, needles);
+    if (parts.length === 0 || (parts.length === 1 && !parts[0]?.mark)) continue;
+    const doc = node.ownerDocument;
+    for (const part of parts) {
+      if (!part.value) continue;
+      if (!part.mark) {
+        parent.insertBefore(doc.createTextNode(part.value), node);
+        continue;
+      }
+      const mark = doc.createElement("mark");
+      mark.className = "thread-find";
+      mark.textContent = part.value;
       parent.insertBefore(mark, node);
     }
     parent.removeChild(node);

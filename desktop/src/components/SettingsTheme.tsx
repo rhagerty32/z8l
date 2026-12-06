@@ -2,12 +2,17 @@ import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "luci
 import {
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   OUTGOING_ACCENTS,
   PREVIEW_LENGTHS,
@@ -16,12 +21,15 @@ import {
   type MessagePreviewLength,
   type OutgoingAccent,
 } from "../appPrefs";
+import { settingsFindId } from "../settingsKeyboard";
 import {
   COLOR_PRESETS,
   COLOR_TOKENS,
   applyImportedColors,
   formatThemeExport,
   getColorTheme,
+  hexToHsl,
+  hslToHex,
   parseHex,
   parseThemeExport,
   resolveColors,
@@ -42,7 +50,7 @@ import {
 } from "../chrome";
 import { desktopAPI, type AppIconStyle } from "../desktopApi";
 import { stepPersonItem } from "../personPopoverNav";
-import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
+import { THREAD_DENSITIES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
 import lightIcon from "../assets/app-icons/AppIconLight.png";
 import darkIcon from "../assets/app-icons/AppIconDark.png";
@@ -50,6 +58,7 @@ import clearIcon from "../assets/app-icons/AppIconClear.png";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
 
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
+  { id: "system", label: "System", src: lightIcon },
   { id: "light", label: "Light", src: lightIcon },
   { id: "dark", label: "Dark", src: darkIcon },
   { id: "clear", label: "Clear", src: clearIcon },
@@ -219,7 +228,7 @@ export function SettingsTheme() {
             <div className="settings-thread-controls">
               <AppearanceBlock
                 kicker="Your messages"
-                note="You and teammates on the right use this color. Incoming stays gray. z8l is the default red."
+                note="You and teammates on the right use this color. Incoming stays gray. z8l is moss."
               >
                 <div className="pref-accents" role="radiogroup" aria-label="Outgoing accent" data-theme-group="accent">
                   {OUTGOING_ACCENTS.map((accent) => (
@@ -268,28 +277,6 @@ export function SettingsTheme() {
                     />
                   </div>
                 ) : null}
-              </AppearanceBlock>
-
-              <AppearanceBlock
-                kicker="Quotes and signatures"
-                note="Quoted history stays collapsed until you open it. None hides quotes in the bubble. Signatures always live on the sender’s avatar and name. Find still expands a hit."
-              >
-                <div className="pref-choice-grid is-triple" role="radiogroup" aria-label="Quotes and signatures" data-theme-group="quotes">
-                  {THREAD_QUOTE_STYLES.map((option) => (
-                    <button
-                      key={option.id}
-                      className={prefs.threadQuoteStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.threadQuoteStyle === option.id}
-                      data-theme-item=""
-                      onClick={() => patchAppPrefs({ threadQuoteStyle: option.id })}
-                    >
-                      {option.title}
-                      <em>{option.detail}</em>
-                    </button>
-                  ))}
-                </div>
               </AppearanceBlock>
 
               <AppearanceBlock kicker="Thread density" note="Padding between bubbles. Compact is the default for mail bursts.">
@@ -378,7 +365,10 @@ function AppearanceWell({
   children?: ReactNode;
 }) {
   return (
-    <section className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}>
+    <section
+      className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}
+      data-settings-find={settingsFindId(kicker)}
+    >
       <div className={extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}>
         <div>
           <h3 className="appearance-settings-kicker">{kicker}</h3>
@@ -654,13 +644,14 @@ function ColorField({
   scheme: ColorScheme;
   onEditingChange: (on: boolean) => void;
 }) {
-  const pickerRef = useRef<HTMLInputElement>(null);
+  const swatchRef = useRef<HTMLButtonElement>(null);
   const hexRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(false);
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false);
 
   const shown = editing ? draft : value;
 
@@ -671,10 +662,10 @@ function ColorField({
   };
 
   useEffect(() => {
-    if (!editing) return;
+    if (!editing && !open) return;
     onEditingChangeRef.current(true);
     return () => onEditingChangeRef.current(false);
-  }, [editing]);
+  }, [editing, open]);
 
   useEffect(() => {
     if (!editing) return;
@@ -701,22 +692,15 @@ function ColorField({
         {label}
         <em>{detail}</em>
       </span>
-      <div className="theme-color-field">
-        <input
-          ref={pickerRef}
-          className="theme-color-native"
-          type="color"
-          tabIndex={-1}
-          value={value.toLowerCase()}
-          aria-label={`${label} color`}
-          onChange={(event) => setColorToken(token, event.target.value, scheme)}
-        />
+      <div className="theme-color-field" data-color-dial-anchor="">
         <button
-          className="theme-color-swatch"
+          ref={swatchRef}
+          className={open ? "theme-color-swatch is-open" : "theme-color-swatch"}
           type="button"
-          style={{ background: value }}
+          style={{ background: value, color: value }}
           aria-label={`${label} color`}
-          onClick={() => pickerRef.current?.click()}
+          aria-expanded={open}
+          onClick={() => setOpen((next) => !next)}
         />
         <input
           ref={hexRef}
@@ -752,17 +736,265 @@ function ColorField({
           className="theme-color-edit"
           type="button"
           aria-label={`Pick ${label}`}
-          onClick={() => pickerRef.current?.click()}
+          aria-expanded={open}
+          onClick={() => setOpen((next) => !next)}
         >
           <Pencil size={14} strokeWidth={1.75} />
         </button>
+      </div>
+      {open ? (
+        <ColorDial
+          label={label}
+          value={value}
+          anchorRef={swatchRef}
+          onChange={(hex) => setColorToken(token, hex, scheme)}
+          onClose={() => {
+            setOpen(false);
+            swatchRef.current?.focus({ preventScroll: true });
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+type DialKind = "hue" | "saturation" | "lightness";
+
+const DIALS: { kind: DialKind; label: string; max: number }[] = [
+  { kind: "hue", label: "Hue", max: 360 },
+  { kind: "saturation", label: "Saturation", max: 100 },
+  { kind: "lightness", label: "Lightness", max: 100 },
+];
+
+function ColorDial({
+  label,
+  value,
+  anchorRef,
+  onChange,
+  onClose,
+}: {
+  label: string;
+  value: string;
+  anchorRef: RefObject<HTMLButtonElement | null>;
+  onChange: (hex: string) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const labelId = useId();
+  const [hsl, setHsl] = useState(() => hexToHsl(value) ?? { h: 12, s: 78, l: 54 });
+  const hslRef = useRef(hsl);
+  hslRef.current = hsl;
+  const [coords, setCoords] = useState({ top: 0, left: 0 });
+  const [placed, setPlaced] = useState(false);
+
+  const commit = (next: { h: number; s: number; l: number }) => {
+    setHsl(next);
+    onChange(hslToHex(next.h, next.s, next.l));
+  };
+
+  const setChannel = (kind: DialKind, raw: number) => {
+    const current = hslRef.current;
+    if (kind === "hue") {
+      let h = raw;
+      if (h > 360) h = 360;
+      if (h < 0) h = ((h % 360) + 360) % 360;
+      commit({ ...current, h });
+      return;
+    }
+    const amount = Math.min(100, Math.max(0, raw));
+    commit(kind === "saturation" ? { ...current, s: amount } : { ...current, l: amount });
+  };
+
+  useEffect(() => {
+    const parsed = hexToHsl(value);
+    if (!parsed) return;
+    const current = hslRef.current;
+    if (parseHex(hslToHex(current.h, current.s, current.l)) === parseHex(value)) return;
+    setHsl(parsed);
+  }, [value]);
+
+  useLayoutEffect(() => {
+    const pop = ref.current;
+    const anchor = anchorRef.current;
+    if (!pop || !anchor) return;
+    const place = () => {
+      const a = anchor.getBoundingClientRect();
+      const p = pop.getBoundingClientRect();
+      let top = a.top - 8 - p.height;
+      let left = a.left - 8;
+      if (top < 12) top = a.bottom + 8;
+      if (left + p.width > window.innerWidth - 12) left = window.innerWidth - 12 - p.width;
+      if (left < 12) left = 12;
+      setCoords({ top, left });
+      setPlaced(true);
+    };
+    place();
+    const id = window.requestAnimationFrame(place);
+    window.addEventListener("resize", place);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.removeEventListener("resize", place);
+    };
+  }, [anchorRef]);
+
+  useLayoutEffect(() => {
+    const first = ref.current?.querySelector<HTMLElement>("[data-dial='hue']");
+    first?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (ref.current?.contains(target as Node)) return;
+      const anchor = anchorRef.current?.closest("[data-color-dial-anchor]");
+      if (target instanceof Node && anchor?.contains(target)) return;
+      onClose();
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="color-dial"
+      role="dialog"
+      aria-label={`${label} color`}
+      style={{ top: coords.top, left: coords.left, visibility: placed ? "visible" : "hidden" }}
+    >
+      {DIALS.map((dial) => (
+        <DialTrack
+          key={dial.kind}
+          kind={dial.kind}
+          label={dial.label}
+          labelId={`${labelId}-${dial.kind}`}
+          max={dial.max}
+          hsl={hsl}
+          onValue={(next) => setChannel(dial.kind, next)}
+        />
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+function dialValue(kind: DialKind, hsl: { h: number; s: number; l: number }): number {
+  if (kind === "hue") return hsl.h;
+  if (kind === "saturation") return hsl.s;
+  return hsl.l;
+}
+
+function dialTrack(kind: DialKind, hsl: { h: number; s: number; l: number }): string {
+  if (kind === "hue") {
+    const stops = [];
+    for (let degrees = 0; degrees <= 360; degrees += 30) {
+      stops.push(`${hslToHex(degrees, 100, 54)} ${((degrees / 360) * 100).toFixed(2)}%`);
+    }
+    return `linear-gradient(90deg, ${stops.join(", ")})`;
+  }
+  if (kind === "saturation") {
+    return `linear-gradient(90deg, ${hslToHex(hsl.h, 0, hsl.l)}, ${hslToHex(hsl.h, 100, hsl.l)})`;
+  }
+  return `linear-gradient(90deg, ${hslToHex(hsl.h, hsl.s, 0)}, ${hslToHex(hsl.h, hsl.s, 50)}, ${hslToHex(hsl.h, hsl.s, 100)})`;
+}
+
+function DialTrack({
+  kind,
+  label,
+  labelId,
+  max,
+  hsl,
+  onValue,
+}: {
+  kind: DialKind;
+  label: string;
+  labelId: string;
+  max: number;
+  hsl: { h: number; s: number; l: number };
+  onValue: (value: number) => void;
+}) {
+  const value = dialValue(kind, hsl);
+  const fraction = Math.min(1, Math.max(0, value / max));
+  const knob = hslToHex(hsl.h, hsl.s, hsl.l);
+
+  const applyPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const knobSize = 22;
+    const span = Math.max(1, rect.width - knobSize);
+    const t = Math.min(1, Math.max(0, (event.clientX - rect.left - knobSize / 2) / span));
+    onValue(t * max);
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const step = event.key === "ArrowRight" || event.key === "ArrowUp" ? 2 : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -2 : 0;
+    if (event.key === "Home") {
+      event.preventDefault();
+      event.stopPropagation();
+      onValue(0);
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      onValue(max);
+      return;
+    }
+    if (!step) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onValue(value + step);
+  };
+
+  return (
+    <div className="color-dial-row">
+      <span className="color-dial-label" id={labelId}>
+        {label}
+      </span>
+      <div
+        className="color-dial-track"
+        data-dial={kind}
+        role="slider"
+        tabIndex={0}
+        aria-labelledby={labelId}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-valuenow={Math.round(value)}
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          applyPointer(event);
+        }}
+        onPointerMove={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          applyPointer(event);
+        }}
+        onKeyDown={onKeyDown}
+      >
+        <span className="color-dial-bar" style={{ background: dialTrack(kind, hsl) }} />
+        <span
+          className="color-dial-knob"
+          style={{ background: knob, left: `calc(${fraction} * (100% - 22px))` }}
+        />
       </div>
     </div>
   );
 }
 
 function AppIconPicker() {
-  const [appIcon, setAppIcon] = useState<AppIconStyle>("light");
+  const [appIcon, setAppIcon] = useState<AppIconStyle>("system");
+  const [deviceDark, setDeviceDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const api = desktopAPI();
 
   useEffect(() => {
@@ -771,14 +1003,22 @@ function AppIconPicker() {
     });
   }, [api]);
 
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setDeviceDark(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
   return (
     <AppearanceWell
       kicker="App icon"
-      note="Light, Dark, and Clear are rendered from the Icon Composer file. This only changes the Dock icon while z8l is running."
+      note="System follows this Mac’s appearance. Light, Dark, and Clear stay put. The Dock icon updates while z8l is running."
     >
       <div className="app-icon-picker" role="radiogroup" aria-label="App icon" data-theme-group="app-icon">
         {APP_ICONS.map((option) => {
           const active = appIcon === option.id;
+          const src = option.id === "system" ? (deviceDark ? darkIcon : lightIcon) : option.src;
           return (
             <button
               key={option.id}
@@ -786,14 +1026,18 @@ function AppIconPicker() {
               type="button"
               role="radio"
               aria-checked={active}
-              title={`Use the ${option.label.toLowerCase()} app icon in the Dock`}
+              title={
+                option.id === "system"
+                  ? "Match this Mac’s light or dark appearance"
+                  : `Use the ${option.label.toLowerCase()} app icon in the Dock`
+              }
               data-theme-item=""
               onClick={() => {
                 setAppIcon(option.id);
                 void api?.setAppIcon?.(option.id);
               }}
             >
-              <img src={option.src} alt="" width={72} height={72} />
+              <img src={src} alt="" width={72} height={72} />
               <span>{option.label}</span>
             </button>
           );

@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, scopesOverlap, getBinding, migratedReplyAll, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
+const { formatShortcut, shortcutKeyParts, eventMatchesBinding, findShortcutConflict, scopesOverlap, getBinding, migratedReplyAll, applyStoredShortcuts, SHORTCUTS, SHORTCUT_SECTIONS, COMPOSER_SHORTCUT_NOTE } =
   await import("./shortcuts.ts");
 
 test("send is ⌘↵ by default; Enter is not send", () => {
@@ -133,8 +133,8 @@ test("mark as read is ⇧I like Gmail and does not collide with other defaults",
   assert.equal(/Ctrl|Windows/i.test(formatShortcut(read.default) + read.label + read.description), false);
   const inspector = SHORTCUTS.find((item) => item.id === "toggleInspector");
   assert.ok(inspector);
-  assert.equal(inspector.default.key, "i");
-  assert.equal(Boolean(inspector.default.meta), true);
+  assert.equal(inspector.default.key, "]");
+  assert.equal(Boolean(inspector.default.meta), false);
   const collisions = SHORTCUTS.filter((item) => {
     if (item.id === "markRead" || !item.default.key || !scopesOverlap(item.scopes, SHORTCUTS.find((d) => d.id === "markRead")!.scopes)) return false;
     const other = item.default;
@@ -363,7 +363,31 @@ test("conversation actions opens with period and no modifiers", () => {
   assert.equal(formatShortcut(item.default).includes("Ctrl"), false);
 });
 
-test("surface focus is bare [ and ] and does not collide", () => {
+test("saved reply chord ⌘R becomes R", () => {
+  const applied = applyStoredShortcuts({
+    bindings: { focusReply: { key: "r", meta: true } },
+  });
+  assert.deepEqual(applied.focusReply, { key: "r" });
+});
+
+test("saved sidebar and inspector chords move to [ and ]", () => {
+  const applied = applyStoredShortcuts({
+    bindings: {
+      toggleSidebar: { key: "s", meta: true },
+      toggleInspector: { key: "i", meta: true },
+      focusPreviousSurface: { key: "[" },
+      focusNextSurface: { key: "]" },
+      archive: { key: "e", shift: true },
+    },
+  });
+  assert.deepEqual(applied.toggleSidebar, { key: "[" });
+  assert.deepEqual(applied.toggleInspector, { key: "]" });
+  assert.deepEqual(applied.focusPreviousSurface, { key: "[", meta: true });
+  assert.deepEqual(applied.focusNextSurface, { key: "]", meta: true, shift: true });
+  assert.deepEqual(applied.archive, { key: "e", shift: true });
+});
+
+test("surface focus is ⌘[ and ⇧⌘] and does not collide", () => {
   const prev = SHORTCUTS.find((item) => item.id === "focusPreviousSurface");
   const next = SHORTCUTS.find((item) => item.id === "focusNextSurface");
   assert.ok(prev);
@@ -374,12 +398,12 @@ test("surface focus is bare [ and ] and does not collide", () => {
   assert.equal(next.label, "Next surface");
   assert.match(prev.description, /mailbox, list, thread, or inspector/);
   assert.match(next.description, /mailbox, list, thread, or inspector/);
-  assert.deepEqual(prev.default, { key: "[" });
-  assert.deepEqual(next.default, { key: "]" });
-  assert.equal(formatShortcut(prev.default), "[");
-  assert.equal(formatShortcut(next.default), "]");
-  assert.deepEqual(shortcutKeyParts(prev.default), ["["]);
-  assert.deepEqual(shortcutKeyParts(next.default), ["]"]);
+  assert.deepEqual(prev.default, { key: "[", meta: true });
+  assert.deepEqual(next.default, { key: "]", meta: true, shift: true });
+  assert.equal(formatShortcut(prev.default), "⌘[");
+  assert.equal(formatShortcut(next.default), "⇧⌘]");
+  assert.deepEqual(shortcutKeyParts(prev.default), ["⌘", "["]);
+  assert.deepEqual(shortcutKeyParts(next.default), ["⇧", "⌘", "]"]);
   const collisions = SHORTCUTS.filter((item) => {
     if (!item.default.key) return false;
     return SHORTCUTS.some((other) => {
@@ -490,14 +514,14 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   expectKey("nextMessage", "navigation", { key: "n" });
   expectKey("previousMessage", "navigation", { key: "p" });
   expectKey("latestMessage", "navigation", { key: "n", shift: true });
-  expectKey("focusReply", "message", { key: "r", meta: true });
+  expectKey("focusReply", "message", { key: "r" });
   expectKey("replyAll", "message", { key: "a" });
   expectKey("forwardMessage", "message", { key: "f" });
   expectKey("toggleMessage", "message", { key: "o" });
   expectKey("toggleAllMessages", "message", { key: "o", shift: true });
   expectKey("openAttachment", "message", { key: "a", shift: true });
-  expectKey("focusPreviousSurface", "navigation", { key: "[" });
-  expectKey("focusNextSurface", "navigation", { key: "]" });
+  expectKey("focusPreviousSurface", "navigation", { key: "[", meta: true });
+  expectKey("focusNextSurface", "navigation", { key: "]", meta: true, shift: true });
   expectKey("togglePin", "thread", { key: "s" });
   expectKey("toggleMute", "thread", { key: "m" });
   expectKey("markRead", "thread", { key: "i", shift: true });
@@ -613,8 +637,8 @@ test("composer Cc, Bcc, and discard chords do not collide", () => {
   assert.deepEqual(shortcutKeyParts(getBinding("revealCc")), ["⇧", "⌘", "C"]);
 
   const close = SHORTCUTS.find((item) => item.id === "cancel");
-  assert.equal(close?.label, "Close composer");
-  assert.match(close?.description ?? "", /keep the draft/);
+  assert.equal(close?.label, "Unfocus composer");
+  assert.match(close?.description ?? "", /stays open/);
   assert.equal(formatShortcut(close!.default), "⎋");
 });
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { htmlToText, peelEmail } from "./emailPeel.ts";
+import { htmlToText, peelEmail, presentQuoted } from "./emailPeel.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 
 test("plain peelEmail decodes Gmail entities without treating them as HTML", () => {
@@ -20,6 +20,48 @@ test("htmlToText decodes entities after stripping tags", () => {
 test("decodeHtmlEntities does not double-unescape", () => {
   assert.equal(decodeHtmlEntities(decodeHtmlEntities("We&#39;ve")), "We've");
   assert.equal(decodeHtmlEntities("&amp;#39;"), "&#39;");
+});
+
+test("peelEmail cuts a Gmail wrote line that was flattened onto the reply", () => {
+  const peeled = peelEmail(
+    "I think it's working On Sat, Dec 5, 2026 at 5:19 PM Ryan Hagerty wrote: Yoooo how's it going? -- created with MySignature.io Ryan Hagerty BeetSaber phone: (509) 655-",
+  );
+  assert.equal(peeled.visibleText, "I think it's working");
+  assert.match(peeled.quotedText, /^On Sat, Dec 5, 2026/);
+  assert.match(peeled.quotedText, /MySignature\.io/);
+});
+
+test("presentQuoted restores lines in a flattened Gmail quote", () => {
+  const quoted = presentQuoted(
+    "On Sat, Dec 5, 2026 at 5:19 PM Ryan Hagerty wrote: Yoooo how's it going? -- created with MySignature.io Ryan Hagerty BeetSaber phone: (509) 655-5401",
+  );
+  assert.match(quoted, /^On Sat, Dec 5, 2026 at 5:19 PM Ryan Hagerty wrote:\nYoooo how's it going\?/);
+  assert.match(quoted, /\n\n--\n/);
+  assert.match(quoted, /\nphone: \(509\) 655-5401$/);
+});
+
+test("presentQuoted keeps a Gmail quote and signature on their own lines", () => {
+  const html = [
+    '<div dir="ltr">I think it&#39;s working</div>',
+    '<div class="gmail_quote"><div class="gmail_attr">On Sat, Dec 5, 2026 at 5:19 PM Ryan Hagerty &lt;<a href="mailto:rdhagerty@gmail.com">rdhagerty@gmail.com</a>&gt; wrote:<br></div>',
+    '<blockquote class="gmail_quote">Yoooo how&#39;s it going?<br></blockquote></div>',
+    '<span class="gmail_signature_prefix">-- </span><br>',
+    '<div class="gmail_signature"><div>Ryan Hagerty</div><div>BeetSaber</div><div>phone: (509) 655-5401</div><div>email: ry2402@gmail.com</div></div>',
+  ].join("");
+  const quoted = presentQuoted("", html);
+  assert.equal(
+    quoted,
+    [
+      "On Sat, Dec 5, 2026 at 5:19 PM Ryan Hagerty <rdhagerty@gmail.com> wrote:",
+      "Yoooo how's it going?",
+      "",
+      "--",
+      "Ryan Hagerty",
+      "BeetSaber",
+      "phone: (509) 655-5401",
+      "email: ry2402@gmail.com",
+    ].join("\n"),
+  );
 });
 
 test("peelEmail returns the remembered result for the same body and hints", () => {

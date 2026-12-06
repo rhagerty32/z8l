@@ -1,0 +1,44 @@
+/* Ghost and faint follow light and dark. The accent is the theme's presence color
+   (the mark color of the chosen preset), so a Greenhouse or Coast theme recolors the drawing. */
+:root {
+  --es-ghost: 0.2;
+  --es-faint: 0.11;
+  --es-accent: var(--theme-presence, var(--accent));
+}
+:root[data-theme="light"] {
+  --es-ghost: 0.32;
+  --es-faint: 0.22;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --es-ghost: 0.32;
+    --es-faint: 0.22;
+  }
+}
+.es-art .es-ghost { stroke-opacity: var(--es-ghost); }
+.es-art .es-faint { stroke-opacity: var(--es-faint); }
+.es-art .es-accent { color: var(--es-accent); }
+
+/* Size by width; the art is 4:3. 200x150 in the message list, 240x180 in the thread pane,
+   160x120 in inspector wells (see HANDOFF.md). */
+.empty-state-art {
+  display: block;
+  width: var(--es-art-w, 200px);
+  aspect-ratio: 4 / 3;
+  margin-bottom: 4px;
+  color: var(--text);
+}
+.empty-state-art > svg { display: block; width: 100%; height: 100%; }
+.thread-pane.empty-thread .empty-state-art,
+.reading-empty .empty-state-art { --es-art-w: 240px; }
+.inspector-vacant .empty-state-art,
+.inspector-scroll > .empty-state .empty-state-art,
+.thread-files-empty .empty-state-art,
+.command-palette .empty-state-art,
+.keyboard-help .empty-state-art,
+.settings-body .empty-state-art,
+.account-connect .empty-state-art { --es-art-w: 160px; }
+.empty-state-art { margin-inline: auto; }
+
+/* Optional knobs. Reverse is faster than the entrance on purpose (a hover should feel quick). */
+.es-art { --es-in: 760ms; --es-out: 520ms; }

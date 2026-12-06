@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { isSenderMuted, isThreadMuted } from "./appPrefs";
+import { stripQuotedHistory } from "./emailLayout";
 import { normalizeEmail } from "./teamAlignment";
+import { looksLikeNoReplyNote } from "./waitingNote";
 import type { Conversation, Message } from "./types";
 
 /** Waiting on a reply older than this is noise unless the thread is pinned. */
@@ -100,6 +102,7 @@ function isWaitingCandidate(conversation: Conversation, ctx: WaitingContext): Me
   if (selves.size === 0) return null;
   if (!selves.has(normalizeEmail(last.from))) return null;
   if (looksCalendarAck(conversation, last)) return null;
+  if (looksLikeNoReplyNote(stripQuotedHistory(last.body || last.htmlBody || ""))) return null;
 
   const others = counterparties(conversation, last, selves);
   const humans = others.filter((email) => !looksAutomatedEmail(email) && !isSenderMuted(email));

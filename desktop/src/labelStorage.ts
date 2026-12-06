@@ -1,4 +1,3 @@
-import { IDs } from "./fixtures";
 import type { ShortcutBinding } from "./shortcuts";
 import { bindingsEqual, saveLabelBindings } from "./shortcuts";
 import type { Conversation, GmailLabel, GmailLabelColor } from "./types";
@@ -36,29 +35,19 @@ export const GMAIL_LABEL_PALETTE: GmailLabelColor[] = [
   { backgroundColor: "#b65775", textColor: "#ffffff" },
 ];
 
-function seedLabels(): GmailLabel[] {
-  return [
-    {
-      id: "local-invoices",
-      name: "Invoices",
-      type: "user",
-      color: { textColor: "#000000", backgroundColor: "#ffad47" },
-    },
-    {
-      id: "local-work",
-      name: "Work",
-      type: "user",
-      color: { textColor: "#ffffff", backgroundColor: "#4a86e8" },
-    },
-  ];
-}
-
-function seedConversationLabels(): Record<string, string[]> {
-  return {
-    [IDs.promo]: ["local-invoices"],
-    [IDs.offsite]: ["local-work"],
-  };
-}
+const DUMMY_LABEL_IDS = new Set(["local-invoices", "local-work"]);
+const DUMMY_THREAD_IDS = new Set([
+  "11111111-1111-1111-1111-111111111111",
+  "22222222-2222-2222-2222-222222222222",
+  "33333333-3333-3333-3333-333333333333",
+  "44444444-4444-4444-4444-444444444444",
+  "55555555-5555-5555-5555-555555555555",
+  "66666666-6666-6666-6666-666666666666",
+  "77777777-7777-7777-7777-777777777777",
+  "88888888-8888-8888-8888-888888888888",
+  "99999999-9999-9999-9999-999999999999",
+  "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+]);
 
 function readJSON<T>(key: string, fallback: T): T {
   try {
@@ -99,16 +88,12 @@ function normalizeStoredLabel(raw: unknown): GmailLabel | null {
 }
 
 export function loadGmailLabels(): GmailLabel[] {
-  if (localStorage.getItem(GMAIL_LABELS_KEY) == null) {
-    const seeded = seedLabels();
-    writeJSON(GMAIL_LABELS_KEY, seeded);
-    if (localStorage.getItem(CONVERSATION_LABELS_KEY) == null) {
-      writeJSON(CONVERSATION_LABELS_KEY, seedConversationLabels());
-    }
-    return seeded;
-  }
+  if (localStorage.getItem(GMAIL_LABELS_KEY) == null) return [];
   const stored = readJSON<unknown[]>(GMAIL_LABELS_KEY, []);
-  return sortLabels(stored.map(normalizeStoredLabel).filter((label): label is GmailLabel => label !== null));
+  const labels = stored
+    .map(normalizeStoredLabel)
+    .filter((label): label is GmailLabel => label !== null && !DUMMY_LABEL_IDS.has(label.id));
+  return sortLabels(labels);
 }
 
 export function saveGmailLabels(labels: GmailLabel[]) {
@@ -117,7 +102,14 @@ export function saveGmailLabels(labels: GmailLabel[]) {
 
 export function loadConversationLabels(): Record<string, string[]> {
   const stored = readJSON<Record<string, string[]>>(CONVERSATION_LABELS_KEY, {});
-  return stored && typeof stored === "object" ? stored : {};
+  if (!stored || typeof stored !== "object") return {};
+  const next: Record<string, string[]> = {};
+  for (const [id, labels] of Object.entries(stored)) {
+    if (DUMMY_THREAD_IDS.has(id) || !Array.isArray(labels)) continue;
+    const kept = labels.filter((label) => !DUMMY_LABEL_IDS.has(label));
+    if (kept.length) next[id] = kept;
+  }
+  return next;
 }
 
 export function saveConversationLabels(map: Record<string, string[]>) {

@@ -174,6 +174,9 @@ function htmlToText(html: string): string {
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/p>/gi, "\n")
       .replace(/<\/div>/gi, "\n")
+      .replace(/<\/t[dh]>/gi, "\n")
+      .replace(/<\/tr>/gi, "\n")
+      .replace(/<\/li>/gi, "\n")
       .replace(/<[^>]+>/g, ""),
   )
     .replace(/\u00a0/g, " ")
@@ -261,7 +264,17 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
       }
     }
   }
-  if (cut >= lines.length) return { visible: plain, quoted: "" };
+  if (cut >= lines.length) {
+    const inline =
+      /\bOn\s+(?:Mon(?:day)?|Tue(?:s(?:day)?)?|Wed(?:nesday)?|Thu(?:rs(?:day)?)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+\S[^\n]{0,160}?(?:\d{4}|<[^>\s]+@[^>\s]+>)[^\n]{0,160}?\s+wrote:/i.exec(
+        plain,
+      );
+    if (inline && inline.index > 0) {
+      const visible = plain.slice(0, inline.index).trim();
+      if (visible) return { visible, quoted: plain.slice(inline.index).trim() };
+    }
+    return { visible: plain, quoted: "" };
+  }
   const visible = lines.slice(0, cut).join("\n").trim();
   const quoted = lines.slice(cut).join("\n").trim();
   if (visible.length < 8) return { visible: plain, quoted: "" };
@@ -288,8 +301,12 @@ function clipMime(payload?: GmailPayload): {
       if (cut > 0) visibleHtml = visibleHtml.slice(0, cut);
     }
     const plainPeeled = peelPlainSignature(plainSplit.visible || htmlToText(visibleHtml));
-    const signature = [htmlToText(peeled.signature), plainPeeled.signature].filter(Boolean).join("\n").trim();
-    const quoted = htmlToText(split.quoted) || plainSplit.quoted || undefined;
+    const sigInQuote = peelHtmlSignature(split.quoted);
+    const signature = [htmlToText(peeled.signature), htmlToText(sigInQuote.signature), plainPeeled.signature]
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    const quoted = htmlToText(sigInQuote.visible || split.quoted) || plainSplit.quoted || undefined;
     return {
       body: plainPeeled.body || htmlToText(visibleHtml) || htmlToText(parts.html),
       quoted,
@@ -575,25 +592,42 @@ export function applyCidDataToMessages(
   byMessage: Map<string, Map<string, { mime: string; base64: string }>>,
 ): void {
   for (const list of Object.values(messages)) {
-    for (const message of list) {
+    for (let i = 0; i < list.length; i++) {
+      const message = list[i]!;
       const gmailId = message.gmailMessageID;
       if (!gmailId) continue;
       const cids = byMessage.get(gmailId);
       if (!cids?.size) continue;
       const inlined = new Set<string>();
+      let htmlBody = message.htmlBody;
+      let rawHtmlBody = message.rawHtmlBody;
+      let changed = false;
       if (message.htmlBody) {
         const next = rewriteCidImages(message.htmlBody, cids);
-        message.htmlBody = next.html;
+        if (next.html !== message.htmlBody) {
+          htmlBody = next.html;
+          changed = true;
+        }
         for (const cid of next.inlined) inlined.add(cid);
       }
       if (message.rawHtmlBody) {
         const next = rewriteCidImages(message.rawHtmlBody, cids);
-        message.rawHtmlBody = next.html;
+        if (next.html !== message.rawHtmlBody) {
+          rawHtmlBody = next.html;
+          changed = true;
+        }
         for (const cid of next.inlined) inlined.add(cid);
       }
+      let attachments = message.attachments;
       if (inlined.size && message.attachments.length) {
-        message.attachments = message.attachments.filter((file) => !filenameMatchesInlined(file.filename, inlined));
+        const filtered = message.attachments.filter((file) => !filenameMatchesInlined(file.filename, inlined));
+        if (filtered.length !== message.attachments.length) {
+          attachments = filtered;
+          changed = true;
+        }
       }
+      // Replace the object when bytes change so a later row diff sees this message.
+      if (changed) list[i] = { ...message, htmlBody, rawHtmlBody, attachments };
     }
   }
 }

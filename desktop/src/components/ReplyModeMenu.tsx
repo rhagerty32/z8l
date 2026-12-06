@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, Reply, ReplyAll } from "lucide-react";
+import { Check, ChevronsUpDown, Forward, Reply, ReplyAll } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { focusComposerToolbar } from "../composerFields";
@@ -12,6 +12,7 @@ import type { ReplyMode } from "./RecipientEditor";
 const OPTIONS: { value: ReplyMode; label: string; icon: typeof Reply }[] = [
   { value: "replyAll", label: "Reply all", icon: ReplyAll },
   { value: "reply", label: "Reply", icon: Reply },
+  { value: "forward", label: "Forward", icon: Forward },
 ];
 
 
@@ -49,7 +50,7 @@ export function ReplyModeMenu({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
-  const current = value === "reply" ? "Reply" : "Reply all";
+  const current = value === "reply" ? "Reply" : value === "forward" ? "Forward" : "Reply all";
 
   useComposerMenuCommand("reply-mode", rootRef, () => setOpen(true));
 
@@ -216,7 +217,7 @@ export function ReplyModeMenu({
         event.stopPropagation();
         const item = active >= 0 ? list[active] : list.find((el) => el.getAttribute("aria-checked") === "true");
         const mode = item?.getAttribute("data-reply-mode-value");
-        if (mode === "reply" || mode === "replyAll") select(mode);
+        if (mode === "reply" || mode === "replyAll" || mode === "forward") select(mode);
       }
     };
     window.addEventListener("mousedown", onPointerDown);
@@ -248,7 +249,7 @@ export function ReplyModeMenu({
         data-reply-opener=""
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Choose Reply or Reply All (${formatShortcut(openBinding)})`}
+        aria-label={`Choose Reply, Reply all, or Forward (${formatShortcut(openBinding)})`}
         title={`Reply mode (${formatShortcut(openBinding)})`}
         onKeyDown={(event) => {
           onTriggerKeyDown(event);
@@ -279,7 +280,7 @@ export function ReplyModeMenu({
               className={pos.placed ? "reply-mode-popover is-placed" : "reply-mode-popover"}
               data-z8l-menu=""
               role="menu"
-              aria-label="Choose Reply or Reply All"
+              aria-label="Choose Reply, Reply all, or Forward"
               style={{ left: pos.left, top: pos.top }}
               onPointerOver={(event) => {
                 const item =

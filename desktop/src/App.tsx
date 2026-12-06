@@ -5,6 +5,7 @@ import {
   toggleConversationList,
   toggleInspector,
   toggleSidebar,
+  getAppPrefs,
   useAppPrefs,
 } from "./appPrefs";
 import { requestInspectorFocus } from "./inspectorFocus";
@@ -20,6 +21,7 @@ import {
 } from "./components/KeyboardHelp";
 import { composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestComposerCommand } from "./composerCommands";
+import { allowReplyFieldFocus } from "./replyFocus";
 import { GoHint } from "./components/GoHint";
 import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "./conversationActions";
 import {
@@ -27,6 +29,7 @@ import {
   alignMute,
   alignPin,
   bulkArchive,
+  bulkForward,
   bulkMarkRead,
   bulkMarkUnread,
   bulkSpam,
@@ -53,6 +56,8 @@ import {
 } from "./messageFocus";
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
+import { RenameThreadDialog } from "./components/RenameThreadDialog";
+import { closeRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/lazyViews";
@@ -67,7 +72,9 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { eventMatchesBinding, eventMatchesShortcut, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
-import { copyThreadLink } from "./copyLinks";
+import { copyForShortcut } from "./copyLinks";
+import { popOutThread, popThreadQuery } from "./popThread";
+import { desktopAPI } from "./desktopApi";
 import { actions, getState, unreadCount, useAppPick } from "./store";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
@@ -98,7 +105,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing", "selectedID"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -125,6 +132,14 @@ export function App() {
   const suppressKeysRestore = useRef(false);
   const find = useWorkspaceFind();
   useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
+  const popped = popThreadQuery();
+
+  useEffect(() => {
+    if (!popped) return;
+    const conversation = state.conversations.find((item) => item.id === popped);
+    const title = conversation?.localTitle?.trim() || conversation?.subject?.trim();
+    document.title = title ? `${title} — z8l` : "z8l";
+  }, [popped, state.conversations]);
 
   // Stable, so the memoized list does not re-render whenever App does.
   const openPalette = useCallback(() => {
@@ -225,6 +240,30 @@ export function App() {
 
   useEffect(() => {
     void refreshSlackStatus();
+  }, []);
+
+  useEffect(() => {
+    return desktopAPI()?.onCloseThread?.(() => {
+      const current = getState();
+      const known = new Set(current.conversations.map((item) => item.id));
+      const threadOpen =
+        current.composing ||
+        Boolean(current.selectedID && known.has(current.selectedID)) ||
+        Boolean(current.threadLayout?.ids.some((id) => known.has(id)));
+      if (threadOpen) {
+        actions().closeReading();
+        return;
+      }
+      void desktopAPI()?.windowClose?.();
+    });
+  }, []);
+
+  useEffect(() => {
+    const park = () => {
+      if (getState().composing) actions().minimizeCompose();
+    };
+    window.addEventListener("pagehide", park);
+    return () => window.removeEventListener("pagehide", park);
   }, []);
 
   useEffect(() => {
@@ -331,6 +370,11 @@ export function App() {
       }
 
       if (eventMatchesShortcut(e, "cancel")) {
+        if (document.querySelector(".rename-scrim")) {
+          e.preventDefault();
+          closeRenameDialog();
+          return;
+        }
         if (getWorkspaceFind().open) {
           e.preventDefault();
           closeWorkspaceFind();
@@ -348,9 +392,9 @@ export function App() {
           return;
         }
         if (composeNestedOverlayOpen()) return;
-        if (state.composing || target?.closest(".composer-wrap, .compose-new")) {
+        if (target?.closest(".composer-wrap, .compose-new")) {
           e.preventDefault();
-          requestComposerCommand("minimize");
+          target.blur();
           return;
         }
         if (returnReadingFocusToList(e)) return;
@@ -477,18 +521,30 @@ export function App() {
       }
 
       if (eventMatchesShortcut(e, "toggleInspector")) {
+        if (popped || typing) return;
         e.preventDefault();
         toggleInspector();
         return;
       }
       if (eventMatchesShortcut(e, "toggleSidebar")) {
+        if (popped || typing) return;
         e.preventDefault();
         toggleSidebar();
         return;
       }
       if (eventMatchesShortcut(e, "toggleConversationList")) {
+        if (popped) return;
         e.preventDefault();
         toggleConversationList();
+        return;
+      }
+      if (eventMatchesShortcut(e, "popThread")) {
+        if (e.repeat || document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        if (!id) return;
+        e.preventDefault();
+        popOutThread(id);
         return;
       }
       if (eventMatchesShortcut(e, "refresh")) {
@@ -641,7 +697,14 @@ export function App() {
       } else if (eventMatchesShortcut(e, "openAttachment")) {
         if (!messageNavBlocked() && openFocusedAttachment()) e.preventDefault();
       } else if (eventMatchesShortcut(e, "forwardMessage")) {
-        if (!messageNavBlocked() && forwardFocusedMessage()) e.preventDefault();
+        if (messageNavBlocked()) return;
+        const checked = getThreadMultiSelect().ids;
+        if (checked.length > 0) {
+          e.preventDefault();
+          void bulkForward(checked);
+        } else if (forwardFocusedMessage()) {
+          e.preventDefault();
+        }
       } else if (eventMatchesShortcut(e, "archive")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
@@ -670,7 +733,13 @@ export function App() {
         const conversation = state.conversations.find((item) => item.id === id);
         if (!conversation) return;
         e.preventDefault();
-        void copyThreadLink(conversation);
+        const self = new Set(state.account ? [state.account.email.toLowerCase()] : []);
+        void copyForShortcut(
+          getAppPrefs().copyShortcutTarget,
+          conversation,
+          state.messages[conversation.id] ?? [],
+          self,
+        );
       } else if (eventMatchesShortcut(e, "toggleMute")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
@@ -754,17 +823,20 @@ export function App() {
         if (!replyToFocusedMessage("replyAll") && state.selectedID) {
           actions().applyReplyMode(state.selectedID, "replyAll");
         }
+        allowReplyFieldFocus();
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
             document.querySelector<HTMLElement>(".composer-editor")?.focus();
           });
         });
       } else if (eventMatchesShortcut(e, "focusReply")) {
+        if (e.repeat || messageNavBlocked() || !state.selectedID) return;
         e.preventDefault();
         requestComposerCommand("open");
         if (!replyToFocusedMessage("reply") && state.selectedID) {
           actions().applyReplyMode(state.selectedID, "reply");
         }
+        allowReplyFieldFocus();
         window.requestAnimationFrame(() => {
           window.requestAnimationFrame(() => {
             document.querySelector<HTMLElement>(".composer-editor")?.focus();
@@ -784,8 +856,9 @@ export function App() {
     find.hits.length,
   ]);
 
-  // A new message has nothing to inspect, so the pane stays out of the way while composing.
-  const inspectorOpen = prefs.inspectorOpen && !state.composing;
+  // Nothing to inspect while composing, or when no thread is selected. The reading pane owns that empty state.
+  const threadOpen = state.conversations.some((item) => item.id === state.selectedID);
+  const inspectorOpen = prefs.inspectorOpen && !state.composing && threadOpen;
   const listOpen = prefs.conversationListOpen;
   const mailMainClass = [
     "mail-main",
@@ -799,11 +872,61 @@ export function App() {
     return <ReviewConfirmScreen />;
   }
 
+  if (popped) {
+    return (
+      <>
+        <div className="shell is-pop">
+          <ShellChrome bare />
+          <div className="mail-main is-list-closed is-pop">
+            <ThreadWorkspace />
+          </div>
+        </div>
+        {state.settingsOpen ? <SettingsModal /> : null}
+        {paletteOpen ? (
+          <CommandPalette
+            initialQuery={paletteSeed.query}
+            initialActive={paletteSeed.active}
+            onClose={(options) => {
+              if (options?.restore === false) {
+                suppressPaletteRestore.current = true;
+                rememberSettingsReturn(paletteReturn.current);
+              }
+              setPaletteOpen(false);
+            }}
+            onShowKeyboardHelp={showKeyboardHelp}
+            onOpenGo={() => {
+              suppressPaletteRestore.current = true;
+              setGoOpen(true);
+            }}
+          />
+        ) : null}
+        {goOpen ? <GoHint hold={goHold} onClose={() => setGoOpen(false)} /> : null}
+        {keysOpen ? (
+          <KeyboardHelp
+            initialId={keysPreviewFocusId(keysSeed)}
+            initialQuery={keysSeed.query}
+            seedFocus={keysSeed.mode === "focus"}
+            onClose={(options) => {
+              if (options?.restore === false) {
+                suppressKeysRestore.current = true;
+                rememberSettingsReturn(keysReturn.current);
+              }
+              setKeysOpen(false);
+            }}
+          />
+        ) : null}
+        <ThreadActionPicker />
+        <RenameThreadDialog />
+        <ActionToasts />
+      </>
+    );
+  }
+
   return (
     <>
       {state.uiPreview ? (
         <div className="ui-preview-banner" role="status">
-          UI preview — sample mail only. No Google sign-in or Gmail traffic.
+          UI preview — no Google sign-in or Gmail traffic.
         </div>
       ) : null}
       <div className="shell">
@@ -857,6 +980,7 @@ export function App() {
         />
       ) : null}
       <ThreadActionPicker />
+      <RenameThreadDialog />
       <ActionToasts />
     </>
   );

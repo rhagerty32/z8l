@@ -1,26 +1,27 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useAttachmentDrop } from "../attachmentDrop";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview } from "../emailHtml";
-import { peelEmail } from "../emailPeel";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
+import { allowReplyFieldFocus } from "../replyFocus";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
 import { initialsFrom } from "../person";
-import { patchAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
-import { isJevClassifiable, useJevMessageUi, useThreadJev } from "../useThreadJev";
+import { previewBodyCap, useAppPrefs } from "../appPrefs";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { Copy, FileCode, Forward, Link2, Quote, Reply, ReplyAll } from "lucide-react";
+import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
+import { openRenameDialog } from "../renameDialog";
 import {
   FORWARD_FOCUSED,
   FRAME_FOCUS,
@@ -36,6 +37,7 @@ import {
 } from "../messageFocus";
 import { linkSegments } from "../messageLinks";
 import { focusSelectedListRow, rememberSurfaceFocus } from "../surfaceFocus";
+import { popThreadQuery } from "../popThread";
 import {
   eventMatchesShortcut,
   isRecordingShortcut,
@@ -50,13 +52,16 @@ import {
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
-import { actions, getState, useAppStable, type StableState } from "../store";
+import { actions, getState, useAppPick, useAppStable, type StableState } from "../store";
 import { copyMessageLink } from "../copyLinks";
 import {
   highlightHtmlRoot,
+  highlightHtmlTerms,
   highlightPlain,
   type ThreadFindHit,
 } from "../threadFind";
+import { searchHighlightTerms, splitHighlight } from "../searchHighlight";
+import { HighlightedText, SearchTermsProvider, useSearchTerms } from "./HighlightedText";
 import {
   namesFromPeople,
   runContaining,
@@ -69,12 +74,10 @@ import {
   digestContaining,
   digestMinCount,
   presentTimeline,
-  quoteMeta,
   splitSignature,
   type PresentedItem,
   type RunRole,
   type SenderDigestItem,
-  type ThreadQuoteStyle,
   type ThreadRunStyle,
 } from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
@@ -100,6 +103,7 @@ import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackHeaderButton";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
+import { MessageReactionRow } from "./MessageReactions";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
@@ -146,9 +150,11 @@ export function Thread({
   restIndex?: number;
 }) {
   const state = useAppStable();
+  const searchQuery = useAppPick(["search"]).search;
   const prefs = useAppPrefs();
   useShortcutBindings();
   const splitDrag = useSplitDrag();
+  const attachDrop = useAttachmentDrop(conversation.id);
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = new Set(state.account ? [state.account.email.toLowerCase()] : []);
   const title = conversationTitle(conversation, state.people, selfEmails);
@@ -157,21 +163,6 @@ export function Thread({
     .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
   const messages = state.messages[conversation.id] ?? [];
-  const jev = useThreadJev({
-    conversation,
-    messages,
-    selfEmail: state.account?.email ?? null,
-    subject: conversation.subject,
-    enabled: prefs.jevEnabled,
-    mode: prefs.threadUnreadOrder,
-    settingsOpen: state.settingsOpen,
-  });
-  const classifyLatest = useRef(jev.classifyMessage);
-  classifyLatest.current = jev.classifyMessage;
-  const classifyMessage = useCallback((message: Message) => {
-    classifyLatest.current(message);
-  }, []);
-  // Draft text is not in the app store. Only "has any text" is read here, so typing does not re-render Thread.
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -195,16 +186,36 @@ export function Thread({
     returnTo: HTMLElement | null;
     submenu?: string | null;
   } | null>(null);
-  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [headerProfile, setHeaderProfile] = useState<{
+    person: Person;
+    anchor: DOMRect;
+    returnFocus: HTMLElement;
+  } | null>(null);
   const [rawView, setRawView] = useState<{
     message: Message;
     section: RawSection;
     returnTo: HTMLElement | null;
   } | null>(null);
+  const [threadRaw, setThreadRaw] = useState<{
+    section: RawSection;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   const [threadView, setThreadView] = useState<"messages" | "files">("messages");
   const moreBtnRef = useRef<HTMLButtonElement>(null);
-  const linkBtnRef = useRef<HTMLButtonElement>(null);
-  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
+  const [popActionsSlot, setPopActionsSlot] = useState<HTMLElement | null>(null);
+  const [chromeActionsSlot, setChromeActionsSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (popThreadQuery()) {
+      setPopActionsSlot(document.getElementById("shell-pop-actions"));
+      setChromeActionsSlot(null);
+      return;
+    }
+    if (canDragPane || !active) {
+      setChromeActionsSlot(null);
+      return;
+    }
+    setChromeActionsSlot(document.getElementById("shell-thread-actions"));
+  }, [active, canDragPane]);
   useEffect(() => {
     registerHeaderConversationMenu(conversation.id, (anchor, seed) => {
       const point = headerMenuPoint(anchor);
@@ -214,12 +225,17 @@ export function Thread({
       registerHeaderConversationMenu(conversation.id, null);
     };
   }, [conversation.id]);
+  const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
+  useEffect(() => {
+    if (!threadFiles.length) setThreadView("messages");
+  }, [threadFiles.length]);
   useEffect(() => {
     if (!active) return;
     const onCommand = (event: Event) => {
       const name = (event as CustomEvent<ThreadCommand>).detail;
       if (name === "rename") {
-        setRenamingTitle(true);
+        const heading = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-heading h2");
+        openRenameDialog(conversation.id, heading);
         return;
       }
       if (name === "reset-title") {
@@ -227,27 +243,29 @@ export function Thread({
         return;
       }
       if (name === "toggle-files") {
+        if (!threadFiles.length) return;
         setThreadView((view) => (view === "files" ? "messages" : "files"));
         return;
       }
       if (name === "grok") {
-        document.querySelector<HTMLButtonElement>(".thread-pane:not(.is-inactive) [data-grok-opener]")?.click();
+        document.querySelector<HTMLButtonElement>(
+          ".thread-pane:not(.is-inactive) [data-grok-opener], #shell-thread-actions [data-grok-opener], .shell.is-pop [data-grok-opener]",
+        )?.click();
         return;
       }
       if (name === "slack") {
-        document.querySelector<HTMLButtonElement>(".thread-pane:not(.is-inactive) [data-slack-opener]")?.click();
+        document.querySelector<HTMLButtonElement>(".thread-pane:not(.is-inactive) [data-slack-opener], .shell.is-pop [data-slack-opener]")?.click();
       }
     };
     window.addEventListener(THREAD_COMMAND, onCommand as EventListener);
     return () => window.removeEventListener(THREAD_COMMAND, onCommand as EventListener);
-  }, [active, conversation.id]);
-  const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
+  }, [active, conversation.id, threadFiles.length]);
 
   const names = useMemo(
     () => namesFromPeople(state.people, selfEmails),
     [state.people, state.account?.email],
   );
-  const items = useMemo(() => timelineItems(jev.messages, names), [jev.messages, names]);
+  const items = useMemo(() => timelineItems(messages, names), [messages, names]);
   const presented = useMemo(
     () => presentTimeline(items, digestMinCount(prefs.threadRunStyle, prefs.threadAutoDigest)),
     [items, prefs.threadRunStyle, prefs.threadAutoDigest],
@@ -263,11 +281,27 @@ export function Thread({
     stickToBottom.current = true;
   }
 
+  const searchTerms = useMemo(() => {
+    if (findOpen && findQuery.trim()) return EMPTY_SEARCH_TERMS;
+    return searchHighlightTerms(searchQuery);
+  }, [findOpen, findQuery, searchQuery]);
+
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || findOpenRef.current) return;
     scrollThreadToEnd(el);
   }, [conversation.id]);
+
+  useLayoutEffect(() => {
+    if (searchTerms.length === 0) return;
+    const mark = scroller.current?.querySelector("mark.thread-find");
+    if (!mark) return;
+    const box = scroller.current?.getBoundingClientRect();
+    const markBox = mark.getBoundingClientRect();
+    if (box && markBox.top >= box.top && markBox.bottom <= box.bottom) return;
+    stickToBottom.current = false;
+    mark.scrollIntoView({ block: "center" });
+  }, [conversation.id, searchTerms]);
 
   const personSeed = useRef(personPreview()).current;
   useLayoutEffect(() => {
@@ -381,8 +415,8 @@ export function Thread({
     setDraftError(null);
     setExpandedBranchIDs(new Set());
     setExpandedDigestIDs(new Set());
-    setRenamingTitle(false);
     setThreadView("messages");
+    setThreadRaw(null);
     if (rawSeed.mode === "off" || rawSeed.mode === "return") {
       setRawView(null);
       return;
@@ -553,6 +587,15 @@ export function Thread({
     });
   };
 
+  const openHeaderProfile = (person: Person, opener: HTMLElement) => {
+    const cluster = opener.closest<HTMLElement>(".thread-people") ?? opener;
+    const face =
+      cluster.querySelector<HTMLElement>(`[data-person-email="${CSS.escape(person.email)}"]`) ?? opener;
+    const rect = profileAnchorRect(face);
+    if (!rect) return;
+    setHeaderProfile({ person, anchor: rect, returnFocus: opener });
+  };
+
   const toggleDigest = (id: string) => {
     setExpandedDigestIDs((prev) => {
       const next = new Set(prev);
@@ -575,22 +618,50 @@ export function Thread({
       }
     : replyAddressing({ mode: "replyAll", room, primary: lastOther?.from ?? room[0] });
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
-
-  const jevContext = useMemo(
-    () => ({
-      classifyMessage,
-      configured: jev.configured,
-      enabled: prefs.jevEnabled,
-    }),
-    [classifyMessage, jev.configured, prefs.jevEnabled],
+  const threadActions = (
+    <div className="thread-actions">
+      {threadFiles.length > 0 ? (
+        <button
+          className={threadView === "files" ? "icon-btn is-on" : "icon-btn"}
+          type="button"
+          title={threadView === "files" ? "Show messages" : "Show attachments"}
+          aria-pressed={threadView === "files"}
+          onClick={() => setThreadView((view) => (view === "files" ? "messages" : "files"))}
+        >
+          <Icon name="frame" />
+        </button>
+      ) : null}
+      <GrokBotHeaderButton conversation={conversation} />
+      <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
+      <button
+        ref={moreBtnRef}
+        className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
+        type="button"
+        data-thread-action="more"
+        title="Conversation actions"
+        aria-label="Conversation actions"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(headerMenu)}
+        onClick={(event) => {
+          event.stopPropagation();
+          const button = moreBtnRef.current;
+          if (!button) return;
+          const point = headerMenuPoint(button);
+          setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
+        }}
+      >
+        <Icon name="more" />
+      </button>
+    </div>
   );
 
   return (
-    <ThreadJevContext.Provider value={jevContext}>
+    <SearchTermsProvider terms={searchTerms}>
     <section
       className={[
         active ? "thread-pane" : "thread-pane is-inactive",
         splitSource ? "is-split-source" : "",
+        attachDrop.over ? "is-attach-drop" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -601,6 +672,10 @@ export function Thread({
       data-slot={slot}
       {...(restIndex != null && restIndex >= 0 ? { "data-rest": restIndex } : {})}
       onPointerDown={() => onActivate?.()}
+      onDragEnter={attachDrop.onDragEnter}
+      onDragOver={attachDrop.onDragOver}
+      onDragLeave={attachDrop.onDragLeave}
+      onDrop={attachDrop.onDrop}
     >
       <header
         className="thread-header"
@@ -617,104 +692,82 @@ export function Thread({
           <span className="thread-kicker">Conversation</span>
           <h2>
             {conversation.forkParentID ? <Icon name="fork" size={14} /> : null}
-            {renamingTitle ? (
-              <ThreadTitleRename conversation={conversation} displayTitle={title} onDone={() => setRenamingTitle(false)} />
-            ) : (
-              <span
-                className={canDragPane ? "thread-subject-handle" : undefined}
-                title={canDragPane ? "Drag to move this pane. Double-click to rename." : "Double-click to rename"}
-                onPointerDown={(event) => {
-                  if (!canDragPane || event.button !== 0) return;
-                  const handle = event.currentTarget.getBoundingClientRect();
-                  const card = listCardRect(conversation.id);
-                  const width = Math.round(card?.width ?? Math.max(handle.width, 160));
-                  const height = Math.round(card?.height ?? Math.max(handle.height, 28));
-                  beginSplitDrag(
-                    {
-                      conversationID: conversation.id,
-                      title,
-                      snippet: snippet(messages),
-                      width,
-                      height,
-                      offsetX: Math.min(Math.max(event.clientX - handle.left, 12), width - 12),
-                      offsetY: Math.min(Math.max(height / 2, 8), height - 6),
-                    },
-                    event.nativeEvent,
-                  );
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  setRenamingTitle(true);
-                }}
-              >
-                {title}
-              </span>
-            )}
+            <span
+              className={canDragPane ? "thread-subject-handle" : undefined}
+              title={canDragPane ? "Drag to move this pane. Double-click to rename." : "Double-click to rename"}
+              onPointerDown={(event) => {
+                if (!canDragPane || event.button !== 0) return;
+                const handle = event.currentTarget.getBoundingClientRect();
+                const card = listCardRect(conversation.id);
+                const width = Math.round(card?.width ?? Math.max(handle.width, 160));
+                const height = Math.round(card?.height ?? Math.max(handle.height, 28));
+                beginSplitDrag(
+                  {
+                    conversationID: conversation.id,
+                    title,
+                    snippet: snippet(messages),
+                    width,
+                    height,
+                    offsetX: Math.min(Math.max(event.clientX - handle.left, 12), width - 12),
+                    offsetY: Math.min(Math.max(height / 2, 8), height - 6),
+                  },
+                  event.nativeEvent,
+                );
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                openRenameDialog(conversation.id, e.currentTarget);
+              }}
+            >
+              <HighlightedText text={title} terms={searchTerms} />
+            </span>
           </h2>
-          <div className="thread-people">
-            <AvatarStack people={others} />
-            <span>{others.map((p) => p.name).join(", ") || "Just you"}</span>
-          </div>
         </div>
-        <div className="thread-actions">
-          <ThreadJevOrder
-            count={jev.unreadCount}
-            classifiableCount={jev.classifiableCount}
-            mode={prefs.threadUnreadOrder}
-            enabled={prefs.jevEnabled}
-            configured={jev.configured}
-            reordered={jev.reordered}
-          />
-          <button
-            className={threadView === "files" ? "icon-btn is-on" : "icon-btn"}
-            type="button"
-            title={threadView === "files" ? "Show messages" : "Show attachments"}
-            aria-pressed={threadView === "files"}
-            onClick={() => setThreadView((view) => (view === "files" ? "messages" : "files"))}
-          >
-            <Icon name="frame" />
-          </button>
-          <GrokBotHeaderButton conversation={conversation} />
-          <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
-          <button
-            ref={linkBtnRef}
-            className={linkMenu ? "icon-btn is-on" : "icon-btn"}
-            type="button"
-            data-thread-action="copy-link"
-            title="Copy link"
-            aria-label="Copy link"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(linkMenu)}
-            onClick={(event) => {
-              event.stopPropagation();
-              const button = linkBtnRef.current;
-              if (!button) return;
-              const point = headerMenuPoint(button);
-              setLinkMenu((open) => (open ? null : { ...point, returnTo: button }));
-            }}
-          >
-            <Link2 size={16} strokeWidth={1.75} />
-          </button>
-          <button
-            ref={moreBtnRef}
-            className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
-            type="button"
-            data-thread-action="more"
-            title="Conversation actions"
-            aria-label="Conversation actions"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(headerMenu)}
-            onClick={(event) => {
-              event.stopPropagation();
-              const button = moreBtnRef.current;
-              if (!button) return;
-              const point = headerMenuPoint(button);
-              setHeaderMenu((open) => (open ? null : { ...point, returnTo: button }));
-            }}
-          >
-            <Icon name="more" />
-          </button>
+        <div className="thread-people">
+          {others.length === 0 ? (
+            <span>Just you</span>
+          ) : others.length === 1 ? (
+            <button
+              type="button"
+              className="thread-people-btn"
+              data-profile-toggle=""
+              title={`Profile · ${others[0]!.name}`}
+              onClick={(event) => openHeaderProfile(others[0]!, event.currentTarget)}
+            >
+              <AvatarStack people={others} />
+              <span>
+                <HighlightedText text={others[0]!.name} terms={searchTerms} />
+              </span>
+            </button>
+          ) : (
+            <>
+              <AvatarStack
+                people={others}
+                onPersonClick={(person, event) => openHeaderProfile(person, event.currentTarget)}
+              />
+              <span className="thread-people-names">
+                {others.map((person, index) => (
+                  <button
+                    key={person.email}
+                    type="button"
+                    className="thread-person-name"
+                    data-profile-toggle=""
+                    title={`Profile · ${person.name}`}
+                    onClick={(event) => openHeaderProfile(person, event.currentTarget)}
+                  >
+                    {index > 0 ? ", " : null}
+                    <HighlightedText text={person.name} terms={searchTerms} />
+                  </button>
+                ))}
+              </span>
+            </>
+          )}
         </div>
+        {popActionsSlot
+          ? createPortal(threadActions, popActionsSlot)
+          : chromeActionsSlot
+            ? createPortal(threadActions, chromeActionsSlot)
+            : threadActions}
       </header>
       <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
       <div ref={scroller} className="thread-scroll">
@@ -739,7 +792,6 @@ export function Thread({
               findQuery={findQueryActive}
               findHit={findOpen ? currentHit : null}
               runStyle={prefs.threadRunStyle}
-              quoteStyle={prefs.threadQuoteStyle}
               compact={prefs.threadDensity === "compact"}
               onToggle={toggleBranch}
               onToggleDigest={toggleDigest}
@@ -805,7 +857,14 @@ export function Thread({
         addressing={addressing}
         onAddressingChange={(next) => actions().setReplyAddressing(conversation.id, next)}
         replyMode={replyMode}
-        onReplyModeChange={(mode) => actions().applyReplyMode(conversation.id, mode)}
+        onReplyModeChange={(mode) => {
+          if (mode === "forward") {
+            const message = messages.at(-1);
+            if (message) forwardMessage(state, conversation, message);
+            return;
+          }
+          actions().applyReplyMode(conversation.id, mode);
+        }}
         dock="reply"
         canDiscard={Boolean(
           draftHasText ||
@@ -817,15 +876,18 @@ export function Thread({
         sending={(state.messages[conversation.id] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={conversation.id}
       />
-      {linkMenu ? (
-        <ContextMenu x={linkMenu.x} y={linkMenu.y} returnTo={linkMenu.returnTo} onClose={() => setLinkMenu(null)}>
-          <CopyLinkItems
-            conversation={conversation}
-            messages={messages}
-            message={null}
-            onDone={() => setLinkMenu(null)}
-          />
-        </ContextMenu>
+      {headerProfile ? (
+        <PersonProfilePopover
+          person={headerProfile.person}
+          isSelf={false}
+          align="end"
+          anchor={headerProfile.anchor}
+          files={filesInMessages(
+            messages.filter((message) => message.from.toLowerCase() === headerProfile.person.email.toLowerCase()),
+          )}
+          returnFocus={headerProfile.returnFocus}
+          onClose={() => setHeaderProfile(null)}
+        />
       ) : null}
       {headerMenu ? (
         <ContextMenu
@@ -839,10 +901,14 @@ export function Thread({
             state={state}
             conversation={conversation}
             onClose={() => setHeaderMenu(null)}
-            onRename={() => setRenamingTitle(true)}
+            onRename={() => openRenameDialog(conversation.id, headerMenu.returnTo)}
             onOpenPicker={(kind) => {
               const anchor = headerMenu.returnTo ?? moreBtnRef.current;
               if (anchor) openThreadPicker(kind, conversation.id, anchor);
+            }}
+            onViewRaw={(section) => {
+              setRawView(null);
+              setThreadRaw({ section, returnTo: headerMenu.returnTo });
             }}
           />
         </ContextMenu>
@@ -863,16 +929,26 @@ export function Thread({
           onClose={() => setRawView(null)}
         />
       ) : null}
+      {threadRaw ? (
+        <RawMessageSheet
+          state={state}
+          conversation={conversation}
+          messages={messages}
+          section={threadRaw.section}
+          focusKey={threadRaw.section}
+          returnFocus={threadRaw.returnTo}
+          onSection={(section) => setThreadRaw((prev) => (prev ? { ...prev, section } : prev))}
+          onClose={() => setThreadRaw(null)}
+        />
+      ) : null}
     </section>
-    </ThreadJevContext.Provider>
+    </SearchTermsProvider>
   );
 }
 
-const JEV_HOVER_CLASSIFY_MS = 250;
-const JEV_SCROLL_IDLE_MS = 140;
+const EMPTY_SEARCH_TERMS: readonly string[] = [];
 
-const hoverPauseListeners = new Set<() => void>();
-const hoverResumeListeners = new Set<() => void>();
+const THREAD_SCROLL_IDLE_MS = 140;
 let threadScrolling = false;
 let threadScrollIdle = 0;
 
@@ -880,156 +956,12 @@ function noteThreadScrolling() {
   if (!threadScrolling) {
     threadScrolling = true;
     document.documentElement.classList.add("is-thread-scrolling");
-    hoverPauseListeners.forEach((listener) => listener());
   }
   window.clearTimeout(threadScrollIdle);
   threadScrollIdle = window.setTimeout(() => {
     threadScrolling = false;
     document.documentElement.classList.remove("is-thread-scrolling");
-    hoverResumeListeners.forEach((listener) => listener());
-  }, JEV_SCROLL_IDLE_MS);
-}
-
-const ThreadJevContext = createContext<{
-  classifyMessage: (message: Message) => void;
-  configured: boolean | null;
-  enabled: boolean;
-}>({
-  classifyMessage: () => {},
-  configured: null,
-  enabled: false,
-});
-
-/** Play tone-enter only when a tone appears or the tone value changes — not on every render. */
-function useToneEnter(tone: string | undefined) {
-  const shown = useRef<string | undefined>(undefined);
-  const [enter, setEnter] = useState(false);
-
-  useLayoutEffect(() => {
-    if (!tone) {
-      shown.current = undefined;
-      setEnter(false);
-      return;
-    }
-    if (shown.current === tone) {
-      setEnter(false);
-      return;
-    }
-    setEnter(true);
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const id = window.setTimeout(() => {
-      shown.current = tone;
-      setEnter(false);
-    }, reduce ? 180 : 280);
-    return () => window.clearTimeout(id);
-  }, [tone]);
-
-  return enter;
-}
-
-
-function ThreadJevOrder({
-  count,
-  classifiableCount,
-  mode,
-  enabled,
-  configured,
-  reordered,
-}: {
-  count: number;
-  classifiableCount: number;
-  mode: "prioritized" | "chronological";
-  enabled: boolean;
-  configured: boolean | null;
-  reordered: boolean;
-}) {
-  const groupRef = useRef<HTMLDivElement>(null);
-
-  const setMode = useCallback((next: "prioritized" | "chronological") => {
-    patchAppPrefs({ threadUnreadOrder: next });
-  }, []);
-
-  const onOrderKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        const pane = groupRef.current?.closest(".thread-pane");
-        const scroll = pane?.querySelector<HTMLElement>(".thread-scroll");
-        if (scroll) {
-          if (!scroll.hasAttribute("tabindex")) scroll.tabIndex = -1;
-          scroll.focus();
-        }
-        return;
-      }
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const next: "prioritized" | "chronological" =
-        event.key === "Home" || event.key === "ArrowLeft" ? "prioritized" : "chronological";
-      setMode(next);
-      requestAnimationFrame(() => {
-        const btn = groupRef.current?.querySelector<HTMLButtonElement>(
-          `button[data-jev-order="${next}"]`,
-        );
-        btn?.focus();
-      });
-    },
-    [setMode],
-  );
-
-  if (!enabled) return null;
-  if (configured == null) return null;
-  if (!configured) {
-    if (count < 1 && classifiableCount < 1) return null;
-    return (
-      <button
-        type="button"
-        className="jev-unconfigured"
-        title="Add a Jev key in Settings → Plugins"
-        onClick={() => actions().openSettings("integrations")}
-      >
-        <span className="jev-unconfigured-kicker">Jev</span>
-        <span className="jev-unconfigured-title">Add API key</span>
-      </button>
-    );
-  }
-  if (count < 1) return null;
-  return (
-    <div className="thread-jev">
-      <div
-        ref={groupRef}
-        className="pref-segment jev-order"
-        role="radiogroup"
-        aria-label="Unread order"
-        onKeyDown={onOrderKeyDown}
-      >
-        <button
-          type="button"
-          role="radio"
-          data-jev-order="prioritized"
-          aria-checked={mode === "prioritized"}
-          tabIndex={mode === "prioritized" ? 0 : -1}
-          className={mode === "prioritized" ? "is-active" : undefined}
-          onClick={() => setMode("prioritized")}
-        >
-          Prioritized
-        </button>
-        <button
-          type="button"
-          role="radio"
-          data-jev-order="chronological"
-          aria-checked={mode === "chronological"}
-          tabIndex={mode === "chronological" ? 0 : -1}
-          className={mode === "chronological" ? "is-active" : undefined}
-          onClick={() => setMode("chronological")}
-        >
-          Chronological
-        </button>
-      </div>
-      {reordered ? <span className="thread-jev-note">Priority order</span> : null}
-      <span className="sr-only">Use arrow keys to switch order. Press Escape to leave.</span>
-    </div>
-  );
+  }, THREAD_SCROLL_IDLE_MS);
 }
 
 function scrollThreadToEnd(el: HTMLElement) {
@@ -1091,7 +1023,6 @@ function TimelineRow({
   findQuery,
   findHit,
   runStyle,
-  quoteStyle,
   compact,
   onToggle,
   onToggleDigest,
@@ -1107,7 +1038,6 @@ function TimelineRow({
   findQuery: string;
   findHit: ThreadFindHit | null;
   runStyle: ThreadRunStyle;
-  quoteStyle: ThreadQuoteStyle;
   compact: boolean;
   onToggle: (run: BranchRun) => void;
   onToggleDigest: (id: string) => void;
@@ -1131,7 +1061,6 @@ function TimelineRow({
         findQuery={findQuery}
         findHit={findHit}
         runStyle={runStyle === "digest" ? "spine" : runStyle}
-        quoteStyle={quoteStyle}
         compact={compact}
         onToggle={() => onToggleDigest(item.id)}
         onReply={onReply}
@@ -1152,7 +1081,6 @@ function TimelineRow({
         grouped={item.grouped}
         runRole={runRole}
         runStyle={runStyle}
-        quoteStyle={quoteStyle}
         findQuery={findQuery}
         findHit={findHit}
         compact={compact}
@@ -1229,7 +1157,6 @@ function TimelineRow({
                       branchMessages.findIndex((item) => item.id === message.id),
                     )}
                     runStyle={runStyle === "digest" ? "spine" : runStyle}
-                    quoteStyle={quoteStyle}
                     findQuery={findQuery}
                     findHit={findHit}
                     compact
@@ -1255,7 +1182,6 @@ function SenderDigest({
   findQuery,
   findHit,
   runStyle,
-  quoteStyle,
   compact,
   onToggle,
   onReply,
@@ -1268,7 +1194,6 @@ function SenderDigest({
   findQuery: string;
   findHit: ThreadFindHit | null;
   runStyle: ThreadRunStyle;
-  quoteStyle: ThreadQuoteStyle;
   compact: boolean;
   onToggle: () => void;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
@@ -1277,6 +1202,7 @@ function SenderDigest({
 }) {
   const person = personForEmail(state.people, item.from);
   const name = person?.name ?? item.from;
+  const searchTerms = useSearchTerms();
   const first = item.messages[0];
   const last = item.messages.at(-1);
   const range =
@@ -1302,12 +1228,16 @@ function SenderDigest({
       >
         <Avatar person={person ?? { name, email: item.from, initials: name.slice(0, 1).toUpperCase(), color: "gray" }} size={22} />
         <span className="sender-digest-title">
-          {name} · {item.messages.length} messages
+          <HighlightedText text={name} terms={searchTerms} /> · {item.messages.length} messages
         </span>
         <span className="sender-digest-time">{range}</span>
         <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} />
       </button>
-      {!expanded && previews ? <p className="sender-digest-peek">{previews}</p> : null}
+      {!expanded && previews ? (
+        <p className="sender-digest-peek">
+          <HighlightedText text={previews} terms={searchTerms} />
+        </p>
+      ) : null}
       {expanded
         ? item.messages.map((message, index) => (
             <Bubble
@@ -1320,7 +1250,6 @@ function SenderDigest({
               grouped
               runRole={item.runRoles[index] ?? (index === 0 ? "first" : index === item.messages.length - 1 ? "last" : "middle")}
               runStyle={runStyle === "digest" ? "spine" : runStyle}
-              quoteStyle={quoteStyle}
               findQuery={findQuery}
               findHit={findHit}
               subject={conversationSubject(state, message.conversationID)}
@@ -1406,9 +1335,40 @@ function BubbleCopyLinks({
   threadMessages: Message[];
   onDone: () => void;
 }) {
-  const conversation = getState().conversations.find((item) => item.id === message.conversationID);
+  const state = getState();
+  const conversation = state.conversations.find((item) => item.id === message.conversationID);
   if (!conversation) return null;
-  return <CopyLinkItems conversation={conversation} messages={threadMessages} message={message} onDone={onDone} />;
+  const selfEmails = new Set(
+    [state.account?.email, state.google?.email]
+      .filter((email): email is string => Boolean(email?.trim()))
+      .map((email) => email.toLowerCase()),
+  );
+  return (
+    <CopyLinkItems
+      conversation={conversation}
+      messages={threadMessages}
+      message={message}
+      selfEmails={selfEmails}
+      details
+      onDone={onDone}
+    />
+  );
+}
+
+const MESSAGE_LOADING_DELAY_MS = 400;
+
+/** Skip the note when the rest of the message arrives immediately. */
+function useShowAfter(active: boolean, delay = MESSAGE_LOADING_DELAY_MS): boolean {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setShow(false);
+      return;
+    }
+    const id = window.setTimeout(() => setShow(true), delay);
+    return () => window.clearTimeout(id);
+  }, [active, delay]);
+  return show;
 }
 
 function Bubble({
@@ -1420,7 +1380,6 @@ function Bubble({
   grouped,
   runRole,
   runStyle,
-  quoteStyle,
   findQuery,
   findHit,
   compact,
@@ -1437,7 +1396,6 @@ function Bubble({
   grouped: boolean;
   runRole: RunRole;
   runStyle: ThreadRunStyle;
-  quoteStyle: ThreadQuoteStyle;
   findQuery: string;
   findHit: ThreadFindHit | null;
   compact?: boolean;
@@ -1452,9 +1410,9 @@ function Bubble({
     initials: "?",
     color: "gray",
   };
+  const searchTerms = useSearchTerms();
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(who.name);
-  const [showingQuote, setShowingQuote] = useState(false);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
@@ -1466,23 +1424,13 @@ function Bubble({
   const [bodyOverflows, setBodyOverflows] = useState(false);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
-  const htmlSource = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
-  const peeled = useMemo(
-    () =>
-      peelEmail(htmlSource || message.body, {
-        senderName: who.name,
-        senderEmail: message.from,
-        knownSignature: who.signatureText,
-      }),
-    [htmlSource, message.body, message.from, who.name, who.signatureText],
-  );
-  const quoted = decodeHtmlEntities((message.quotedBody ?? "").trim()) || peeled.quotedText;
   const { body: visibleBody } = splitSignature(message.body, message.signatureBody, who.signatureText);
-  const isQuotedHit = findHit?.messageID === message.id && findHit.field === "quoted";
   const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
   const fullHtml = fullHtmlBody(message);
   const htmlAvailable = Boolean(fullHtml);
   const richLayout = useMemo(() => messageUsesRichPreview(message, subject), [message, subject]);
+  const [htmlPending, setHtmlPending] = useState(false);
+  const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
   const showName = !grouped;
   const showTime = true;
   const scheduled = Boolean(message.scheduledAt || message.isDraft);
@@ -1490,57 +1438,7 @@ function Bubble({
   const showAvatar = !grouped;
   const prefs = useAppPrefs();
   const previewCap = previewBodyCap(prefs.messagePreviewLength);
-  const jev = useContext(ThreadJevContext);
-  const { chip: jevChip, classifying } = useJevMessageUi(message, jev.enabled);
-  const toneEnter = useToneEnter(jevChip?.tone);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
-
-  const clearHoverClassify = useCallback(() => {
-    if (hoverTimer.current == null) return;
-    clearTimeout(hoverTimer.current);
-    hoverTimer.current = null;
-  }, []);
-
-  const startHoverClassify = useCallback(() => {
-    if (threadScrolling) return;
-    if (!jev.enabled || jev.configured !== true) return;
-    if (!isJevClassifiable(message) || message.isDraft || classifying || jevChip) return;
-    if (hoverTimer.current != null) return;
-    hoverTimer.current = setTimeout(() => {
-      hoverTimer.current = null;
-      if (threadScrolling) return;
-      jev.classifyMessage(message);
-    }, JEV_HOVER_CLASSIFY_MS);
-  }, [classifying, jev, jevChip, message]);
-
-  const onBubblePointerEnter = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch") return;
-    startHoverClassify();
-  };
-
-  const onBubblePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch") return;
-    startHoverClassify();
-  };
-
-  useEffect(() => {
-    clearHoverClassify();
-    return () => clearHoverClassify();
-  }, [clearHoverClassify, message.id]);
-
-  useEffect(() => {
-    hoverPauseListeners.add(clearHoverClassify);
-    const onResume = () => {
-      if (!bubbleRef.current?.matches(":hover")) return;
-      startHoverClassify();
-    };
-    hoverResumeListeners.add(onResume);
-    return () => {
-      hoverPauseListeners.delete(clearHoverClassify);
-      hoverResumeListeners.delete(onResume);
-    };
-  }, [clearHoverClassify, startHoverClassify]);
 
   const personFiles = filesInMessages(
     threadMessages.filter((item) => item.from.toLowerCase() === who.email.toLowerCase()),
@@ -1558,10 +1456,6 @@ function Bubble({
     setProfileAnchor(rect);
     setShowingProfile(true);
   };
-
-  useEffect(() => {
-    if (isQuotedHit) setShowingQuote(true);
-  }, [isQuotedHit, findHit?.occurrence]);
 
   const close = () => setMenu(null);
 
@@ -1582,14 +1476,8 @@ function Bubble({
     };
     const onForwardEvent = () => onForward(message);
     const onToggle = () => {
-      if (el.hasAttribute("data-message-expand")) {
-        setBodyOpen((open) => !open);
-        return;
-      }
-      const quote = el.querySelector<HTMLElement>("[data-quote-toggle]");
-      if (!quote) return;
-      quote.click();
-      focusMessageBubble(el);
+      if (!el.hasAttribute("data-message-expand")) return;
+      setBodyOpen((open) => !open);
     };
     const onFrameFocus = (event: Event) => {
       if ((event as CustomEvent<boolean>).detail === true) {
@@ -1661,7 +1549,7 @@ function Bubble({
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [previewCap, message.id, message.body, message.htmlBody, visibleBody, showingQuote, richLayout]);
+  }, [previewCap, message.id, message.body, message.htmlBody, visibleBody, richLayout]);
 
   const onBubbleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -1672,9 +1560,7 @@ function Bubble({
     const plain =
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.repeat;
 
-    const canToggle =
-      event.currentTarget.hasAttribute("data-message-expand") ||
-      Boolean(event.currentTarget.querySelector("[data-quote-toggle]"));
+    const canToggle = event.currentTarget.hasAttribute("data-message-expand");
     if (
       canToggle &&
       !event.repeat &&
@@ -1815,26 +1701,9 @@ function Bubble({
                     setRenaming(true);
                   }}
                 >
-                  {bubbleSenderLabel(outgoing, who.name)}
+                  <HighlightedText text={bubbleSenderLabel(outgoing, who.name)} terms={searchTerms} />
                 </strong>
               )
-            ) : null}
-            {prefs.jevToneStyle === "chip" && (jevChip || classifying) ? (
-              <span
-                className={[
-                  "tone-chip",
-                  jevChip && toneEnter ? "tone-enter" : "",
-                  !jevChip ? "is-pending" : "",
-                  jevChip?.high ? "is-high" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                data-tone={jevChip?.tone}
-                data-high={jevChip?.high ? "" : undefined}
-                aria-label={jevChip ? `${jevChip.label}${jevChip.high ? ", high priority" : ""}` : "Classifying tone"}
-              >
-                {jevChip ? jevChip.label : "Classifying"}
-              </span>
             ) : null}
             {showTime ? (
               scheduled ? (
@@ -1855,31 +1724,19 @@ function Bubble({
           data-raw-opener=""
           data-raw-html={htmlAvailable ? "1" : "0"}
           role="group"
+          aria-busy={Boolean(message.isPartial) || htmlPending}
           aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
             richLayout ? "is-rich-mail" : "",
+            filling ? "is-filling" : "",
             clamped ? "is-clamped" : "",
             keyTarget ? "is-message-target" : "",
-            prefs.jevToneStyle === "gradient" && jevChip && toneEnter ? "tone-enter" : "",
           ]
             .filter(Boolean)
             .join(" ")}
           data-message-expand={expandable ? (bodyOpen ? "open" : "closed") : undefined}
           aria-expanded={expandable ? bodyOpen : undefined}
-          data-tone={
-            prefs.jevToneStyle === "gradient" && jevChip
-              ? jevChip.tone
-              : prefs.jevToneStyle === "gradient" && classifying
-                ? "neutral"
-                : undefined
-          }
-          data-jev-pending={prefs.jevToneStyle === "gradient" && classifying && !jevChip ? "" : undefined}
-          data-jev-high={jevChip?.high ? "" : undefined}
-          onPointerEnter={onBubblePointerEnter}
-          onPointerMove={onBubblePointerMove}
-          onPointerLeave={clearHoverClassify}
-          onPointerCancel={clearHoverClassify}
           onKeyDown={onBubbleKeyDown}
           onClick={(event) => {
             if (!clamped) return;
@@ -1930,16 +1787,18 @@ function Bubble({
             senderName={who.name}
             knownSignature={who.signatureText}
             clamped={clamped}
+            onHtmlPending={setHtmlPending}
           />
-          <QuoteChrome
-            quoted={quoted}
-            style={quoteStyle}
-            quoteOpen={showingQuote}
-            onQuote={() => setShowingQuote((open) => !open)}
-            message={message}
-            findQuery={findQuery}
-            findHit={findHit}
-          />
+          {filling ? (
+            <div className="bubble-loading" role="status">
+              <span className="imessage-dots" aria-hidden>
+                <i />
+                <i />
+                <i />
+              </span>
+              Loading the rest
+            </div>
+          ) : null}
           <AttachmentList message={message} />
         </div>
         {queued ? (
@@ -1967,6 +1826,14 @@ function Bubble({
       </div>
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
+          <MessageReactionRow
+            onPick={() => {
+              const target = bubbleRef.current;
+              close();
+              if (target) restoreContextMenuFocus(target);
+            }}
+          />
+          <MenuDivider />
           <MenuItem
             icon={<Reply size={14} strokeWidth={1.75} />}
             onClick={() => {
@@ -1995,38 +1862,40 @@ function Bubble({
             Forward
           </MenuItem>
           <MenuDivider />
-          <MenuItem
-            icon={<Copy size={14} strokeWidth={1.75} />}
-            onClick={() => {
-              void navigator.clipboard.writeText(copyMessageText(who.name, message));
-              const target = bubbleRef.current;
-              close();
-              if (target) restoreContextMenuFocus(target);
-            }}
-          >
-            Copy message
-          </MenuItem>
-          <MenuItem
-            icon={<Quote size={14} strokeWidth={1.75} />}
-            onClick={() => {
-              void navigator.clipboard.writeText(quotedLines(plainBody(message)));
-              const target = bubbleRef.current;
-              close();
-              if (target) restoreContextMenuFocus(target);
-            }}
-          >
-            Copy as quote
-          </MenuItem>
-          <MenuDivider />
-          <BubbleCopyLinks
-            message={message}
-            threadMessages={threadMessages}
-            onDone={() => {
-              const target = bubbleRef.current;
-              close();
-              if (target) restoreContextMenuFocus(target);
-            }}
-          />
+          <MenuSubmenu label="Copy" icon={<Copy size={14} strokeWidth={1.75} />}>
+            <MenuItem
+              icon={<Copy size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                void navigator.clipboard.writeText(copyMessageText(who.name, message));
+                const target = bubbleRef.current;
+                close();
+                if (target) restoreContextMenuFocus(target);
+              }}
+            >
+              Copy message
+            </MenuItem>
+            <MenuItem
+              icon={<Quote size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                void navigator.clipboard.writeText(quotedLines(plainBody(message)));
+                const target = bubbleRef.current;
+                close();
+                if (target) restoreContextMenuFocus(target);
+              }}
+            >
+              Copy as quote
+            </MenuItem>
+            <MenuDivider />
+            <BubbleCopyLinks
+              message={message}
+              threadMessages={threadMessages}
+              onDone={() => {
+                const target = bubbleRef.current;
+                close();
+                if (target) restoreContextMenuFocus(target);
+              }}
+            />
+          </MenuSubmenu>
           <MenuDivider />
           <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
             <div className="menu-kicker">Raw</div>
@@ -2035,9 +1904,6 @@ function Bubble({
             </MenuItem>
             <MenuItem onClick={() => { onViewRaw(message, "plain", bubbleRef.current); close(); }}>
               Plain body
-            </MenuItem>
-            <MenuItem onClick={() => { onViewRaw(message, "mime", bubbleRef.current); close(); }}>
-              Full MIME
             </MenuItem>
             <MenuItem
               disabled={!htmlAvailable}
@@ -2078,74 +1944,6 @@ function Bubble({
   );
 }
 
-function QuoteChrome({
-  quoted,
-  style,
-  quoteOpen,
-  onQuote,
-  message,
-  findQuery,
-  findHit,
-}: {
-  quoted: string;
-  style: ThreadQuoteStyle;
-  quoteOpen: boolean;
-  onQuote: () => void;
-  message: Message;
-  findQuery: string;
-  findHit: ThreadFindHit | null;
-}) {
-  const meta = quoteMeta(quoted);
-  if (style === "none") {
-    if (findHit?.field === "quoted" && quoted) {
-      return <QuotedBody message={message} findQuery={findQuery} findHit={findHit} />;
-    }
-    return null;
-  }
-  if (!quoted) return null;
-
-  if (style === "chips") {
-    return (
-      <div className="quote-block">
-        <div className="quote-chips">
-          <button
-            type="button"
-            className={quoteOpen ? "quote-chip is-on" : "quote-chip"}
-            data-quote-toggle=""
-            aria-expanded={quoteOpen}
-            onClick={onQuote}
-          >
-            {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
-          </button>
-        </div>
-        {quoteOpen ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
-      </div>
-    );
-  }
-
-  if (style === "peek") {
-    return (
-      <div className="quote-block">
-        <button type="button" className="quote-toggle" data-quote-toggle="" aria-expanded={quoteOpen} onClick={onQuote}>
-          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-          {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
-        </button>
-        {quoteOpen ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className="quote-block">
-      <button type="button" className="quote-toggle" data-quote-toggle="" aria-expanded={quoteOpen} onClick={onQuote}>
-        <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-        {quoteOpen ? "Hide quoted text" : "Show quoted text"}
-      </button>
-      {quoteOpen ? <QuotedBody message={message} findQuery={findQuery} findHit={findHit} /> : null}
-    </div>
-  );
-}
-
 function MessageBody({
   message,
   findQuery,
@@ -2155,6 +1953,7 @@ function MessageBody({
   senderName,
   knownSignature,
   clamped = false,
+  onHtmlPending,
 }: {
   message: Message;
   findQuery: string;
@@ -2164,14 +1963,16 @@ function MessageBody({
   senderName?: string;
   knownSignature?: string;
   clamped?: boolean;
+  onHtmlPending?: (pending: boolean) => void;
 }) {
   const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
+  const searchTerms = useSearchTerms();
   if (richLayout) {
     const full = fullHtmlBody(message);
     if (full) {
       return (
         <div className="bubble-rich-mail">
-          <RawHtmlViewer html={full} variant="inline" />
+          <RawHtmlViewer html={full} variant="inline" onPendingChange={onHtmlPending} />
           {fade}
         </div>
       );
@@ -2182,7 +1983,7 @@ function MessageBody({
   if (safe) {
     return (
       <div className="message-clamp">
-        <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} />
+        <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} terms={searchTerms} />
         {fade}
       </div>
     );
@@ -2190,7 +1991,13 @@ function MessageBody({
   const plain = messageBubblePlain(message, bodyHints);
   if (!plain) return null;
   const bodyHit = findHit?.field === "body" && findHit.messageID === message.id ? findHit : null;
-  const parts = highlightPlain(plain, findQuery, bodyHit, "body", message.id);
+  const parts = findQuery.trim()
+    ? highlightPlain(plain, findQuery, bodyHit, "body", message.id)
+    : splitHighlight(plain, searchTerms).map((part) => ({
+        kind: part.mark ? ("mark" as const) : ("text" as const),
+        value: part.value,
+        current: false,
+      }));
   return (
     <div className="message-clamp">
       <div className="bubble-body is-plain">
@@ -2235,42 +2042,26 @@ function HtmlBody({
   findQuery,
   findHit,
   messageID,
+  terms,
 }: {
   html: string;
   findQuery: string;
   findHit: ThreadFindHit | null;
   messageID: string;
+  terms: readonly string[];
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const hit = findHit?.field === "body" && findHit.messageID === messageID ? findHit : null;
-    highlightHtmlRoot(root, findQuery, hit, "body", messageID);
-  }, [html, findQuery, findHit, messageID]);
+    if (findQuery.trim()) {
+      const hit = findHit?.field === "body" && findHit.messageID === messageID ? findHit : null;
+      highlightHtmlRoot(root, findQuery, hit, "body", messageID);
+      return;
+    }
+    highlightHtmlTerms(root, terms);
+  }, [html, findQuery, findHit, messageID, terms]);
   return <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-function QuotedBody({
-  message,
-  findQuery,
-  findHit,
-}: {
-  message: Message;
-  findQuery: string;
-  findHit: ThreadFindHit | null;
-}) {
-  const quoted = decodeHtmlEntities((message.quotedBody ?? "").trim());
-  if (!quoted) return null;
-  const quotedHit = findHit?.field === "quoted" && findHit.messageID === message.id ? findHit : null;
-  const parts = highlightPlain(quoted, findQuery, quotedHit, "quoted", message.id);
-  return (
-    <div className="bubble-quote">
-      <p>
-        <LinkedParts parts={parts} />
-      </p>
-    </div>
-  );
 }
 
 function plainBody(message: Message): string {
@@ -2309,7 +2100,7 @@ function replyPlaceholder(others: Person[]): string {
   return `Reply to ${others[0].name} and ${others.length - 1} other${others.length === 2 ? "" : "s"}…`;
 }
 
-type RawSection = "headers" | "plain" | "mime" | "html";
+export type RawSection = "headers" | "plain" | "mime" | "html";
 
 function replyAround(
   state: StableState,
@@ -2339,6 +2130,7 @@ function replyAround(
     to = room;
   }
   actions().setReplyAddressing(conversation.id, { to, cc, bcc: [] });
+  allowReplyFieldFocus();
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
 }
 
@@ -2419,48 +2211,10 @@ function escapeHtml(value: string) {
     .replaceAll('"', "&quot;");
 }
 
-function ThreadTitleRename({
-  conversation,
-  displayTitle,
-  onDone,
-}: {
-  conversation: Conversation;
-  displayTitle: string;
-  onDone: () => void;
-}) {
-  const [draft, setDraft] = useState(conversation.localTitle?.trim() || displayTitle);
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    ref.current?.focus();
-    ref.current?.select();
-  }, []);
-  const commit = () => {
-    actions().renameConversation(conversation.id, draft);
-    onDone();
-  };
-  return (
-    <input
-      ref={ref}
-      className="name-rename"
-      value={draft}
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") commit();
-        if (e.key === "Escape") onDone();
-      }}
-    />
-  );
-}
-
-
 const RAW_SECTIONS: { key: RawSection; label: string }[] = [
   { key: "headers", label: "Headers" },
-  { key: "plain", label: "Plain" },
-  { key: "mime", label: "MIME" },
-  { key: "html", label: "HTML" },
+  { key: "plain", label: "Plain body" },
+  { key: "html", label: "Rendered HTML" },
 ];
 
 const RAW_SECTION_TITLE: Record<RawSection, string> = {
@@ -2486,19 +2240,80 @@ function isRawSection(value: string | undefined): value is RawSection {
   return value === "headers" || value === "plain" || value === "mime" || value === "html";
 }
 
-function RawMessageSheet({
+function orderedMessages(messages: Message[]): Message[] {
+  return [...messages].sort((a, b) => a.sentAt.localeCompare(b.sentAt) || a.id.localeCompare(b.id));
+}
+
+function rawDate(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "long", timeStyle: "medium" });
+}
+
+function messageHeaderRows(
+  message: Message,
+  subject: string,
+  people: Record<string, { name?: string }>,
+): [string, string][] {
+  const name = people[message.from.toLowerCase()]?.name ?? message.from;
+  return [
+    ["From", `${name} <${message.from}>`],
+    ["To", message.recipientEmails.join(", ")],
+    ["Date", rawDate(message.sentAt)],
+    ["Subject", subject],
+    ["Message-ID", message.gmailMessageID ?? ""],
+  ].filter((row): row is [string, string] => row[1].trim().length > 0);
+}
+
+function messagePlain(message: Message): string {
+  return [message.body, (message.quotedBody ?? "").trim()].filter(Boolean).join("\n\n");
+}
+
+function htmlFragment(html: string): string {
+  if (!/<\s*(html|body)\b/i.test(html)) return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const styles = [...doc.head.querySelectorAll("style")].map((node) => node.outerHTML).join("");
+  return styles + (doc.body?.innerHTML ?? html);
+}
+
+function threadPlain(messages: Message[], people: Record<string, { name?: string }>): string {
+  return orderedMessages(messages)
+    .map((message) => {
+      const name = people[message.from.toLowerCase()]?.name ?? message.from;
+      return `${name} <${message.from}>\n${rawDate(message.sentAt)}\n\n${messagePlain(message)}`;
+    })
+    .join("\n\n——\n\n");
+}
+
+function threadHtml(messages: Message[], people: Record<string, { name?: string }>): string {
+  const ordered = orderedMessages(messages);
+  if (!ordered.some((message) => fullHtmlBody(message))) return "";
+  return ordered
+    .map((message) => {
+      const name = people[message.from.toLowerCase()]?.name ?? message.from;
+      const html = fullHtmlBody(message);
+      const body = html
+        ? htmlFragment(html)
+        : `<pre style="margin:0;white-space:pre-wrap;font:13px ui-monospace,monospace">${escapeHtml(messagePlain(message))}</pre>`;
+      return `<section class="z8l-thread-msg"><p class="z8l-thread-kicker">${escapeHtml(name)} · ${escapeHtml(rawDate(message.sentAt))}</p><div>${body}</div></section>`;
+    })
+    .join("");
+}
+
+export function RawMessageSheet({
   state,
   conversation,
   message,
+  messages,
   section,
   focusKey,
   returnFocus,
   onSection,
   onClose,
 }: {
-  state: StableState;
+  state: { people: Record<string, { name?: string }> };
   conversation: Conversation;
-  message: Message;
+  message?: Message;
+  /** Whole thread, oldest first. Omit to show one message. */
+  messages?: Message[];
   section: RawSection;
   /** Chip to focus on open. Falls back to the visible section. */
   focusKey?: string | null;
@@ -2516,16 +2331,14 @@ function RawMessageSheet({
   const onSectionRef = useRef(onSection);
   onSectionRef.current = onSection;
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
-  const headers = [
-    ["From", `${name} <${message.from}>`],
-    ["To", message.recipientEmails.join(", ")],
-    ["Date", new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "medium" })],
-    ["Subject", conversation.subject],
-    ["Message-ID", message.gmailMessageID ?? ""],
-  ].filter((row) => row[1].trim());
-  const plain = [message.body, (message.quotedBody ?? "").trim()].filter(Boolean).join("\n\n");
-  const html = fullHtmlBody(message);
+  const thread = messages != null;
+  const headerGroups = thread
+    ? orderedMessages(messages).map((item) => messageHeaderRows(item, conversation.subject, state.people))
+    : message
+      ? [messageHeaderRows(message, conversation.subject, state.people)]
+      : [];
+  const plain = thread ? threadPlain(messages, state.people) : message ? messagePlain(message) : "";
+  const html = thread ? threadHtml(messages, state.people) : message ? fullHtmlBody(message) : "";
 
   const close = (restore: boolean) => {
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
@@ -2617,8 +2430,7 @@ function RawMessageSheet({
 
   const chipClass = (key: string, current = false) =>
     [
-      "attach-preview-chip",
-      key === "close" ? "" : "raw-section-chip",
+      key === "close" ? "attach-preview-chip" : "ghost-chip raw-section-chip",
       current ? "is-current" : "",
       selectedKey === key ? "is-selected" : "",
     ]
@@ -2641,7 +2453,7 @@ function RawMessageSheet({
       >
         <header className="attach-preview-header">
           <div className="attach-preview-heading">
-            <span className="attach-preview-kicker">View raw</span>
+            <span className="attach-preview-kicker">{thread ? "Whole thread" : "View raw"}</span>
             <strong id="raw-preview-title">{RAW_SECTION_TITLE[section]}</strong>
           </div>
           <button
@@ -2680,17 +2492,21 @@ function RawMessageSheet({
         </div>
         <div className={htmlFrame ? "attach-preview-body html-preview-body" : "attach-preview-body raw-preview-body"}>
           {section === "headers" ? (
-            <dl className="raw-headers">
-              {headers.map(([label, value]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
+            <div className="raw-thread">
+              {headerGroups.map((rows, index) => (
+                <dl key={index} className="raw-headers">
+                  {rows.map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
               ))}
-            </dl>
+            </div>
           ) : null}
           {section === "plain" ? <pre>{plain}</pre> : null}
-          {section === "mime" ? <pre>{message.body}</pre> : null}
+          {section === "mime" && message ? <pre>{message.body}</pre> : null}
           {section === "html" && html ? <RawHtmlViewer html={html} /> : null}
           {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
         </div>

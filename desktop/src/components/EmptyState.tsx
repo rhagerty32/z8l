@@ -22,6 +22,7 @@ export function EmptyState({
   quiet = false,
   align = "center",
   well = false,
+  art,
 }: {
   id?: string;
   className?: string;
@@ -36,6 +37,8 @@ export function EmptyState({
   quiet?: boolean;
   align?: EmptyAlign;
   well?: boolean;
+  /** Animated illustration. Replaces the icon mark. Skipped on compact and quiet rows. */
+  art?: ReactNode;
 }) {
   return (
     <div
@@ -56,7 +59,8 @@ export function EmptyState({
       aria-atomic="true"
       aria-busy={tone === "loading" ? true : undefined}
     >
-      {icon && !quiet ? (
+      {art && !quiet && !compact ? art : null}
+      {icon && !quiet && !(art && !compact) ? (
         <span className="empty-state-mark" aria-hidden>
           <Icon name={icon} size={compact ? 15 : 17} />
         </span>

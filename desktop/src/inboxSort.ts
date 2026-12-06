@@ -10,8 +10,8 @@ import { looksAutomatedEmail } from "./waiting";
 import type { Conversation, InboxSortMode, InboxTab, Message, Nav, Z8lBucket } from "./types";
 
 export const INBOX_SORT_MODES: { id: InboxSortMode; title: string; detail: string }[] = [
-  { id: "z8l", title: "z8l", detail: "Inbox, Feed, and Paper Trail." },
-  { id: "gmail", title: "Gmail tabs (legacy)", detail: "Primary, Social, Promotions, Updates, Forums." },
+  { id: "z8l", title: "z8l", detail: "One Inbox." },
+  { id: "gmail", title: "Gmail tabs (legacy)", detail: "Primary, Social, Promotions, Updates, and Forums." },
 ];
 
 export const Z8L_BUCKETS: { id: Z8lBucket; label: string; detail: string }[] = [

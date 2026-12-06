@@ -408,6 +408,53 @@ export function clearTypingFormatting(root: HTMLElement) {
   exitUnwantedInline(root, { ...emptyInlineFlags }, { ...emptyTypingPaint, plain: true });
 }
 
+function paintHost(node: Node, root: HTMLElement): HTMLElement | null {
+  let el: HTMLElement | null = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  let host: HTMLElement | null = null;
+  while (el && el !== root) {
+    if (el.tagName === "CODE" || inlineColorOf(el) || inlineBackgroundOf(el)) host = el;
+    el = el.parentElement;
+  }
+  return host;
+}
+
+/** Drop color, highlight, and code on the selection, or on the run the caret is in. */
+export function clearActivePaint(root: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+
+  if (range.collapsed) {
+    const host = paintHost(range.startContainer, root);
+    if (!host) {
+      clearTypingFormatting(root);
+      return;
+    }
+    const around = document.createRange();
+    around.selectNode(host);
+    selection.removeAllRanges();
+    selection.addRange(around);
+  }
+
+  applyInlineCode(root, false);
+  applyForeground(root, null);
+  applyBackground(root, null);
+  clearTypingFormatting(root);
+}
+
+function restoreInsertedRange(contents: DocumentFragment) {
+  const first = contents.firstChild;
+  const last = contents.lastChild;
+  const selection = window.getSelection();
+  if (!selection || !first || !last || !first.parentNode) return;
+  const restored = document.createRange();
+  restored.setStartBefore(first);
+  restored.setEndAfter(last);
+  selection.removeAllRanges();
+  selection.addRange(restored);
+}
+
 function wrapSelectionWithSpan(root: HTMLElement, style: { color?: string; backgroundColor?: string }) {
   const selection = window.getSelection();
   if (!selection?.rangeCount) return;
@@ -445,6 +492,7 @@ export function applyForeground(root: HTMLElement, hex: string | null) {
     const contents = range.extractContents();
     stripInlineStyle(contents, "color");
     range.insertNode(contents);
+    restoreInsertedRange(contents);
     return;
   }
   wrapSelectionWithSpan(root, { color: hex });
@@ -459,6 +507,7 @@ export function applyBackground(root: HTMLElement, hex: string | null) {
     const contents = range.extractContents();
     stripInlineStyle(contents, "background");
     range.insertNode(contents);
+    restoreInsertedRange(contents);
     return;
   }
   wrapSelectionWithSpan(root, { backgroundColor: hex });
@@ -480,6 +529,7 @@ export function applyInlineCode(root: HTMLElement, on: boolean) {
     const contents = range.extractContents();
     for (const child of [...contents.querySelectorAll("code")]) unwrapElement(child);
     range.insertNode(contents);
+    restoreInsertedRange(contents);
     return;
   }
   const contents = range.extractContents();
@@ -510,6 +560,92 @@ export function toggleInlineFormat(root: HTMLElement, kind: InlineFormatId, pend
   }
 
   return next;
+}
+
+const BLOCK_TAG = /^(p|div|h[1-6]|blockquote|pre|li)$/i;
+
+function findEditableBlock(node: Node, root: HTMLElement): HTMLElement | null {
+  let el: HTMLElement | null = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+  while (el && el !== root) {
+    if (BLOCK_TAG.test(el.tagName)) return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
+function textOffsetWithin(root: HTMLElement, range: Range): number {
+  if (root !== range.startContainer && !root.contains(range.startContainer)) return 0;
+  const pre = document.createRange();
+  pre.selectNodeContents(root);
+  try {
+    pre.setEnd(range.startContainer, range.startOffset);
+  } catch {
+    return 0;
+  }
+  return pre.toString().length;
+}
+
+function placeCaretAtTextOffset(root: HTMLElement, offset: number) {
+  const selection = window.getSelection();
+  if (!selection) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = Math.max(0, offset);
+  let text: Text | null = null;
+  let current: Node | null;
+  while ((current = walker.nextNode())) {
+    text = current as Text;
+    if (left <= text.length) {
+      const range = document.createRange();
+      range.setStart(text, left);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return;
+    }
+    left -= text.length;
+  }
+  const range = document.createRange();
+  if (text) range.setStart(text, text.length);
+  else {
+    range.selectNodeContents(root);
+    range.collapse(true);
+  }
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+/** Turn the caret's block into `tag` so the next characters use that size. */
+export function applyBlockTag(root: HTMLElement, tag: string) {
+  const selection = window.getSelection();
+  if (!selection) return;
+  if (!selection.rangeCount) {
+    const range = document.createRange();
+    range.selectNodeContents(root);
+    range.collapse(true);
+    selection.addRange(range);
+  }
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+
+  const block = findEditableBlock(range.startContainer, root);
+  if (!block) {
+    const el = document.createElement(tag);
+    const offset = textOffsetWithin(root, range);
+    while (root.firstChild) el.appendChild(root.firstChild);
+    if (!el.firstChild) el.appendChild(document.createElement("br"));
+    root.appendChild(el);
+    placeCaretAtTextOffset(el, offset);
+    return;
+  }
+
+  if (block.tagName.toLowerCase() === tag.toLowerCase()) return;
+  const offset = textOffsetWithin(block, range);
+  const next = document.createElement(tag);
+  while (block.firstChild) next.appendChild(block.firstChild);
+  if (!next.firstChild) next.appendChild(document.createElement("br"));
+  block.replaceWith(next);
+  placeCaretAtTextOffset(next, offset);
 }
 
 export function caretAnchor(range: Range) {

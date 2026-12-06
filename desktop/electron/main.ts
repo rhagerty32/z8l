@@ -1,4 +1,8 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent, type NativeImage } from "electron";
+import fs from "node:fs";
+import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
+import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
+import { readClipboardFiles } from "./clipboardRead.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
@@ -41,7 +45,6 @@ import {
   type SlackSendPayload,
 } from "./slackApi.js";
 import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slackOAuth.js";
-import { jevCached, jevClassify, jevSetKey, jevStatus } from "./jevBridge.js";
 import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
@@ -51,6 +54,9 @@ import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
+import { syncMailWatchAgent } from "./mailWatchInstall.js";
+import { clearAppPresence, readMailWatchPrefs, startMailWatch, writeAppPresence, writeMailWatchPrefs } from "./mailWatchMain.js";
+import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
@@ -60,6 +66,9 @@ app.setName(APP_NAME);
 app.setAboutPanelOptions({ applicationName: APP_NAME });
 if (process.platform === "win32") app.setAppUserModelId("app.z8l.desktop");
 process.title = APP_NAME;
+if (process.argv.includes("--mailwatch") && process.platform === "darwin") {
+  app.setActivationPolicy("accessory");
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -90,7 +99,7 @@ const desktopRoot = googleConfig.desktopRoot;
 const devUrl = process.env.VITE_DEV_SERVER_URL;
 
 function chromeBackground() {
-  return nativeTheme.shouldUseDarkColors ? "#111111" : "#ececee";
+  return nativeTheme.shouldUseDarkColors ? "#09090A" : "#F4F2ED";
 }
 
 function windowFrom(event: IpcMainInvokeEvent) {
@@ -102,6 +111,67 @@ const tailscale = createTailscalePresence({
     broadcastToWindows("z8l:tailscale", snapshot);
   },
 });
+
+function rendererWebPreferences() {
+  return {
+    preload: path.join(desktopRoot, "electron/preload.cjs"),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    scrollBounce: true,
+    spellcheck: true,
+  };
+}
+
+function isCloseWindowChord(input: Electron.Input) {
+  if (input.type !== "keyDown" || input.isAutoRepeat) return false;
+  if (input.alt || input.shift) return false;
+  if (input.key.toLowerCase() !== "w") return false;
+  if (process.platform === "darwin") return input.meta && !input.control;
+  return input.control && !input.meta;
+}
+
+/** Set once ⌘Q has started. Until then, closing the main window only hides it. */
+let appQuitting = false;
+
+/**
+ * The red button and ⌘W with nothing open close the main window.
+ * On macOS that hides the app and leaves the process running. Hiding only the
+ * window would leave z8l active, so a later dock click would not emit `activate`.
+ * ⌘Q still quits.
+ */
+function closeKeepsAppRunning(win: BrowserWindow) {
+  win.on("close", (event) => {
+    if (appQuitting || process.platform !== "darwin") return;
+    event.preventDefault();
+    app.hide();
+  });
+}
+
+/** Main window: ⌘W closes the open thread, then the window. Pop-out: ⌘W closes that window. */
+function bindCloseChord(win: BrowserWindow, mode: "thread" | "window") {
+  win.webContents.on("before-input-event", (event, input) => {
+    if (!isCloseWindowChord(input)) return;
+    event.preventDefault();
+    if (mode === "window") {
+      win.close();
+      return;
+    }
+    win.webContents.send("z8l:close-thread");
+  });
+}
+
+function loadRenderer(win: BrowserWindow, search?: Record<string, string>) {
+  if (devUrl) {
+    const url = new URL(devUrl);
+    if (search) {
+      for (const [key, value] of Object.entries(search)) url.searchParams.set(key, value);
+    }
+    void win.loadURL(url.href);
+    return;
+  }
+  void win.loadFile(path.join(desktopRoot, "dist/index.html"), search ? { query: search } : undefined);
+}
 
 function createWindow() {
   const icon = loadAppIcon(prefsStore.load().appIcon);
@@ -115,14 +185,7 @@ function createWindow() {
     titleBarStyle: "hidden",
     backgroundColor: chromeBackground(),
     ...(icon ? { icon } : {}),
-    webPreferences: {
-      preload: path.join(desktopRoot, "electron/preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      scrollBounce: true,
-      spellcheck: true,
-    },
+    webPreferences: rendererWebPreferences(),
   });
 
   enableSpellcheck(win.webContents.session);
@@ -144,12 +207,157 @@ function createWindow() {
     void shell.openExternal(url);
     return { action: "deny" };
   });
+  closeKeepsAppRunning(win);
+  bindCloseChord(win, "thread");
 
-  if (devUrl) {
-    void win.loadURL(devUrl);
-  } else {
-    void win.loadFile(path.join(desktopRoot, "dist/index.html"));
+  win.webContents.once("did-fail-load", () => {
+    if (!win.isDestroyed() && !win.isVisible()) win.show();
+  });
+  loadRenderer(win);
+}
+
+const threadWindows = new Map<string, BrowserWindow>();
+
+function openThreadWindow(conversationID: string) {
+  const existing = threadWindows.get(conversationID);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.show();
+    existing.focus();
+    return;
   }
+  const icon = loadAppIcon(prefsStore.load().appIcon);
+  const parent = BrowserWindow.getFocusedWindow();
+  const bounds = parent?.getBounds();
+  const win = new BrowserWindow({
+    width: 760,
+    height: 860,
+    minWidth: 480,
+    minHeight: 420,
+    ...(bounds ? { x: bounds.x + 36, y: bounds.y + 36 } : {}),
+    title: "z8l",
+    show: false,
+    titleBarStyle: "hidden",
+    backgroundColor: chromeBackground(),
+    ...(icon ? { icon } : {}),
+    webPreferences: rendererWebPreferences(),
+  });
+  threadWindows.set(conversationID, win);
+  win.on("closed", () => {
+    if (threadWindows.get(conversationID) === win) threadWindows.delete(conversationID);
+  });
+  enableSpellcheck(win.webContents.session);
+  attachEditableContextMenu(win);
+  if (process.platform === "darwin") win.setWindowButtonVisibility(false);
+  win.once("ready-to-show", () => win.show());
+  win.on("focus", () => {
+    void syncWorker.poll();
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  bindCloseChord(win, "window");
+  loadRenderer(win, { pop: conversationID });
+}
+
+let attachmentDragEpoch = 0;
+let attachmentFiles: AttachmentFileDragStore | null = null;
+
+function fileDragIconDir(): string {
+  return path.join(app.getPath("temp"), "z8l-drag-icons");
+}
+
+const dragReleaseTimers = new Map<string, NodeJS.Timeout>();
+let lastDraggedAttachment: string | null = null;
+
+function attachmentFileStore(): AttachmentFileDragStore {
+  if (!attachmentFiles) {
+    const root = path.join(app.getPath("temp"), "z8l-drag");
+    fs.mkdirSync(root, { recursive: true });
+    attachmentFiles = new AttachmentFileDragStore(root);
+    attachmentFiles.clear();
+  }
+  return attachmentFiles;
+}
+
+function releaseDraggedAttachment(id: string | null) {
+  if (!id) return;
+  const pending = dragReleaseTimers.get(id);
+  if (pending) clearTimeout(pending);
+  const timer = setTimeout(() => {
+    dragReleaseTimers.delete(id);
+    attachmentFiles?.discard(id);
+  }, 10 * 60 * 1000);
+  timer.unref();
+  dragReleaseTimers.set(id, timer);
+}
+
+function dragCursorIcon(filename: string): NativeImage {
+  return (
+    fileDragIconFor(filename) ??
+    nativeImage.createFromBuffer(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    )
+  );
+}
+
+type AttachmentStageBody = {
+  id: string;
+  filename: string;
+  dataURL?: string;
+  gmailMessageID?: string;
+  gmailAttachmentID?: string;
+};
+
+function attachmentStageBody(value: unknown): AttachmentStageBody | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== "string" || !record.id.trim()) return null;
+  if (typeof record.filename !== "string") return null;
+  const dataURL = typeof record.dataURL === "string" ? record.dataURL : undefined;
+  if (dataURL && dataURL.length > 28_000_000) return null;
+  return {
+    id: record.id.slice(0, 200),
+    filename: record.filename.slice(0, 300),
+    dataURL,
+    gmailMessageID: typeof record.gmailMessageID === "string" ? record.gmailMessageID : undefined,
+    gmailAttachmentID: typeof record.gmailAttachmentID === "string" ? record.gmailAttachmentID : undefined,
+  };
+}
+
+async function stageAttachmentFile(body: AttachmentStageBody): Promise<boolean> {
+  const store = attachmentFileStore();
+  if (store.has(body.id)) return true;
+  let bytes = body.dataURL ? decodeAttachmentDataURL(body.dataURL) : null;
+  if (!bytes && body.gmailMessageID && body.gmailAttachmentID) {
+    const fetched = await syncWorker.fetchAttachment({
+      gmailMessageID: body.gmailMessageID,
+      gmailAttachmentID: body.gmailAttachmentID,
+      filename: body.filename,
+    });
+    bytes = fetched ? decodeAttachmentDataURL(fetched.dataURL) : null;
+  }
+  if (!bytes) return false;
+  const ok = store.stage(body.id, body.filename, bytes);
+  if (ok) void rememberFileDragIcon(body.filename, fileDragIconDir());
+  return ok;
+}
+
+function isSharedAttachmentDrag(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const file = (value as { file?: unknown }).file;
+  if (!file || typeof file !== "object") return false;
+  const record = file as Record<string, unknown>;
+  if (typeof record.id !== "string" || typeof record.filename !== "string") return false;
+  if (record.kind !== "image" && record.kind !== "file") return false;
+  if (typeof record.byteCount !== "number" || !Number.isFinite(record.byteCount)) return false;
+  const dataURL = record.dataURL;
+  if (dataURL !== undefined && (typeof dataURL !== "string" || dataURL.length > 1_600_000)) return false;
+  return true;
 }
 
 function registerIpc() {
@@ -161,6 +369,8 @@ function registerIpc() {
     syncWorker.cancelSignIn();
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
+  ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
+  ipcMain.handle("z8l:search-mail", (_event, request: unknown) => syncWorker.searchMail(request));
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
       ? syncWorker.resolveMessageID(conversationID, messageID)
@@ -168,14 +378,58 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
   ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
-  ipcMain.handle("z8l:push-settings", () => syncWorker.pushSettings());
-  ipcMain.handle("z8l:push-enable", (_event, payload: unknown) => {
-    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
-    const topic = typeof body.topic === "string" ? body.topic.slice(0, 400) : "";
-    const subscription = typeof body.subscription === "string" ? body.subscription.slice(0, 400) : "";
-    return syncWorker.enablePush(topic, subscription);
+  ipcMain.handle("z8l:pop-thread", (_event, id: unknown) => {
+    if (typeof id !== "string") return;
+    const conversationID = id.trim().slice(0, 400);
+    if (!conversationID) return;
+    openThreadWindow(conversationID);
   });
-  ipcMain.handle("z8l:push-disable", () => syncWorker.disablePush());
+  ipcMain.on("z8l:attachment-drag", (_event, payload: unknown) => {
+    if (!isSharedAttachmentDrag(payload)) return;
+    attachmentDragEpoch += 1;
+    broadcastToWindows("z8l:attachment-drag", payload);
+  });
+  ipcMain.handle("z8l:stage-attachment-file", (_event, payload: unknown) => {
+    const body = attachmentStageBody(payload);
+    if (!body) return false;
+    return stageAttachmentFile(body);
+  });
+  ipcMain.on("z8l:start-attachment-file-drag", (event, payload: unknown) => {
+    const body = attachmentStageBody(payload);
+    if (!body) {
+      event.returnValue = false;
+      return;
+    }
+    try {
+      const store = attachmentFileStore();
+      if (body.dataURL) {
+        const bytes = decodeAttachmentDataURL(body.dataURL);
+        if (bytes) store.stage(body.id, body.filename, bytes);
+      }
+      const file = store.path(body.id);
+      if (!file) {
+        event.returnValue = false;
+        return;
+      }
+      const pending = dragReleaseTimers.get(body.id);
+      if (pending) clearTimeout(pending);
+      lastDraggedAttachment = body.id;
+      void rememberFileDragIcon(body.filename, fileDragIconDir());
+      event.sender.startDrag({ file, icon: dragCursorIcon(body.filename) });
+      event.returnValue = true;
+    } catch {
+      event.returnValue = false;
+    }
+  });
+  ipcMain.on("z8l:attachment-drag-end", () => {
+    releaseDraggedAttachment(lastDraggedAttachment);
+    const epoch = attachmentDragEpoch;
+    // Drop in the other window can land after dragend. Hold the payload until that drop has read it.
+    setTimeout(() => {
+      if (epoch !== attachmentDragEpoch) return;
+      broadcastToWindows("z8l:attachment-drag-end");
+    }, 80);
+  });
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
   ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
     syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
@@ -214,10 +468,6 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
-  ipcMain.handle("z8l:jev-status", () => jevStatus());
-  ipcMain.handle("z8l:jev-set-key", (_event, key: string) => jevSetKey(String(key ?? "")));
-  ipcMain.handle("z8l:jev-cached", (_event, payload: unknown) => jevCached(payload));
-  ipcMain.handle("z8l:jev-classify", (_event, payload: unknown) => jevClassify(payload));
   ipcMain.handle("z8l:hubspot-status", () => ({ configured: hubspotConfigured() }));
   ipcMain.handle("z8l:hubspot-set-token", async (_event, token: string) => {
     const trimmed = String(token ?? "").trim();
@@ -309,6 +559,15 @@ function registerIpc() {
     return cancelSnoozeNotification(String(conversationID ?? ""));
   });
   ipcMain.handle("z8l:cancel-all-snooze-notifications", () => cancelAllSnoozeNotifications());
+  ipcMain.handle("z8l:mail-watch-prefs", (_event, payload: MailWatchPrefs) => {
+    const next: MailWatchPrefs = {
+      enabled: payload?.enabled !== false,
+      mutedSenders: Array.isArray(payload?.mutedSenders) ? payload.mutedSenders.filter((item) => typeof item === "string") : [],
+      mutedThreadIDs: Array.isArray(payload?.mutedThreadIDs) ? payload.mutedThreadIDs.filter((item) => typeof item === "string") : [],
+    };
+    writeMailWatchPrefs(next);
+    syncMailWatchAgent(next.enabled);
+  });
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
   ipcMain.handle("z8l:tailscale", () => tailscale.snapshot());
   ipcMain.handle("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
@@ -339,6 +598,7 @@ function registerIpc() {
     }
     app.setBadgeCount(n);
   });
+  ipcMain.handle("z8l:clipboard-files", () => readClipboardFiles());
 }
 
 /** Menus the renderer builds from its keymap. Accelerators are display only, so the renderer still gets the key. */
@@ -419,8 +679,17 @@ function stripImageReferrers(ses: Electron.Session) {
   });
 }
 
+const mailWatchProcess = process.argv.includes("--mailwatch");
+
 app.whenReady().then(() => {
+  if (mailWatchProcess) {
+    startMailWatch();
+    return;
+  }
   applyDockIcon();
+  writeAppPresence();
+  syncMailWatchAgent(readMailWatchPrefs().enabled);
+  preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
   stripImageReferrers(session.defaultSession);
   protocol.handle(AVATAR_SCHEME, (request) => {
     const file = avatarFileForRequest(request.url);
@@ -439,18 +708,44 @@ app.whenReady().then(() => {
   syncWorker.restore();
   tailscale.start();
   createWindow();
+  // If macOS still ate the first window during crash recovery, put one on screen.
+  setTimeout(() => {
+    const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
+    if (open.length === 0) {
+      createWindow();
+      return;
+    }
+    for (const win of open) {
+      if (!win.isVisible()) win.show();
+    }
+  }, 600);
   void followSnoozeNotificationClick({ includeDelivered: true });
   nativeTheme.on("updated", () => {
     const color = chromeBackground();
     for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(color);
+    if (prefsStore.load().appIcon === "system") applyDockIcon("system");
   });
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
+    if (open.length === 0) createWindow();
+    else {
+      for (const win of open) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+      }
+      (open.find((win) => win.isFocused()) ?? open[0])?.focus();
+    }
     void followSnoozeNotificationClick();
   });
 });
 
 app.on("before-quit", () => {
+  appQuitting = true;
+  if (mailWatchProcess) return;
+  for (const timer of dragReleaseTimers.values()) clearTimeout(timer);
+  dragReleaseTimers.clear();
+  attachmentFiles?.clear();
+  clearAppPresence();
   syncWorker.flushCache();
   tailscale.stop();
 });

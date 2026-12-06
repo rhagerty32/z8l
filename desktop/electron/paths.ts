@@ -28,6 +28,10 @@ export function mailPath(): string {
   return path.join(userDataDir(), "mail.json");
 }
 
+export function mailDbPath(): string {
+  return path.join(userDataDir(), "mail.sqlite");
+}
+
 export function tokensPath(): string {
   return path.join(userDataDir(), "google-tokens.bin");
 }
@@ -38,14 +42,6 @@ export function hubspotTokenPath(): string {
 
 export function slackTokenPath(): string {
   return path.join(userDataDir(), "slack-token.bin");
-}
-
-export function jevTokenPath(): string {
-  return path.join(userDataDir(), "jev-token.bin");
-}
-
-export function jevCachePath(): string {
-  return path.join(userDataDir(), "jev-insights.json");
 }
 
 export function avatarsDir(): string {

@@ -3,7 +3,7 @@ import { useAppPrefs, type AppPrefs } from "../appPrefs";
 import { messageTime } from "../format";
 import { Icon } from "../icons";
 import { applyingProfile, parseProfile } from "../personProfile";
-import { bubbleSenderLabel, digestMinCount, quoteMeta, type RunRole, type ThreadQuoteStyle } from "../threadDisplay";
+import { bubbleSenderLabel, digestMinCount, type RunRole } from "../threadDisplay";
 import type { Person } from "../types";
 import { Avatar } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
@@ -151,7 +151,6 @@ function ThreadPreviewStage({ prefs }: { prefs: AppPrefs }) {
                 grouped={Boolean(digest && digestOpen) || index > 0}
                 runRole={runRole(index, MAYA_RUN.length)}
                 runStyle={runStyle === "digest" ? "spine" : runStyle}
-                quoteStyle={prefs.threadQuoteStyle}
                 compact={prefs.threadDensity === "compact"}
                 previewLength={prefs.messagePreviewLength}
               />
@@ -162,7 +161,6 @@ function ThreadPreviewStage({ prefs }: { prefs: AppPrefs }) {
           grouped={false}
           runRole="solo"
           runStyle={runStyle === "digest" ? "spine" : runStyle}
-          quoteStyle={prefs.threadQuoteStyle}
           compact={prefs.threadDensity === "compact"}
           previewLength={prefs.messagePreviewLength}
         />
@@ -183,7 +181,6 @@ function PreviewBubble({
   grouped,
   runRole,
   runStyle,
-  quoteStyle,
   compact,
   previewLength,
 }: {
@@ -191,11 +188,9 @@ function PreviewBubble({
   grouped: boolean;
   runRole: RunRole;
   runStyle: AppPrefs["threadRunStyle"];
-  quoteStyle: ThreadQuoteStyle;
   compact: boolean;
   previewLength: AppPrefs["messagePreviewLength"];
 }) {
-  const [quoteOpen, setQuoteOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
@@ -208,6 +203,10 @@ function PreviewBubble({
   const person = msg.from;
   const clamped = Boolean(msg.long) && previewLength !== "unlimited" && !expanded;
   const openProfile = (event?: { currentTarget: EventTarget | null }) => {
+    if (showingProfile) {
+      setShowingProfile(false);
+      return;
+    }
     const rect = profileAnchorRect(avatarRef.current);
     if (!rect) return;
     const from = event?.currentTarget;
@@ -235,7 +234,7 @@ function PreviewBubble({
     >
       <div className="bubble-avatar">
         {showAvatar ? (
-          <div className="bubble-avatar-face" ref={avatarRef}>
+          <div className="bubble-avatar-face" ref={avatarRef} data-profile-toggle="">
             <Avatar
               person={person}
               size={compact ? 22 : 28}
@@ -260,7 +259,7 @@ function PreviewBubble({
         {showName || showTime ? (
           <div className="bubble-meta">
             {showName ? (
-              <strong className="bubble-name" onClick={openProfile}>
+              <strong className="bubble-name" data-profile-toggle="" onClick={openProfile}>
                 {bubbleSenderLabel(msg.outgoing, person.name)}
               </strong>
             ) : null}
@@ -285,71 +284,8 @@ function PreviewBubble({
             <p style={{ whiteSpace: "pre-wrap" }}>{msg.body}</p>
           </div>
           {clamped ? <div className="bubble-clamp-fade" /> : null}
-          {quoteStyle === "none" ? null : (
-            <PreviewQuote
-              quoted={msg.quoted ?? ""}
-              style={quoteStyle}
-              quoteOpen={quoteOpen}
-              onQuote={() => setQuoteOpen((open) => !open)}
-            />
-          )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function PreviewQuote({
-  quoted,
-  style,
-  quoteOpen,
-  onQuote,
-}: {
-  quoted: string;
-  style: ThreadQuoteStyle;
-  quoteOpen: boolean;
-  onQuote: () => void;
-}) {
-  const meta = quoteMeta(quoted);
-  if (!quoted) return null;
-
-  if (style === "chips") {
-    return (
-      <div className="quote-block" onClick={(e) => e.stopPropagation()}>
-        <div className="quote-chips">
-          <button
-            type="button"
-            className={quoteOpen ? "quote-chip is-on" : "quote-chip"}
-            aria-expanded={quoteOpen}
-            onClick={onQuote}
-          >
-            {quoteOpen ? "Quoted" : `Quoted · ${meta.lines}`}
-          </button>
-        </div>
-        {quoteOpen ? <p className="bubble-quote">{quoted}</p> : null}
-      </div>
-    );
-  }
-
-  if (style === "peek") {
-    return (
-      <div className="quote-block" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="quote-toggle" onClick={onQuote}>
-          <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-          {quoteOpen ? "Hide quote" : `${meta.peek} · ${meta.lines} lines`}
-        </button>
-        {quoteOpen ? <p className="bubble-quote">{quoted}</p> : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className="quote-block" onClick={(e) => e.stopPropagation()}>
-      <button type="button" className="quote-toggle" onClick={onQuote}>
-        <Icon name={quoteOpen ? "chevronDown" : "chevronRight"} size={12} />
-        {quoteOpen ? "Hide quoted text" : "Show quoted text"}
-      </button>
-      {quoteOpen ? <p className="bubble-quote">{quoted}</p> : null}
     </div>
   );
 }

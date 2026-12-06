@@ -49,6 +49,16 @@ test("hover pause holds the timer, then it dismisses from the remaining time", (
   assert.deepEqual(getActionToasts(), []);
 });
 
+test("a notice with no undo still leaves while the pointer is holding Undo", () => {
+  resetActionToasts();
+  pushActionToast({ id: "undo", verb: "Archived" }, 1_000);
+  pushActionToast({ id: "note", verb: "Unsubscribed from Frontier Airlines", undoable: false }, 1_000);
+  pauseActionToasts(1_000);
+  assert.equal(sweepActionToasts(1_000 + TOAST_MS), true);
+  assert.deepEqual(getActionToasts().map((toast) => toast.id), ["undo"]);
+  assert.equal(sweepActionToasts(1_000 + TOAST_MS + 10_000), false);
+});
+
 test("dismiss removes one toast and a fresh push replaces the same id", () => {
   resetActionToasts();
   pushActionToast({ id: "a", verb: "Archived" }, 0);

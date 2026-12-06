@@ -1,6 +1,6 @@
 # z8l desktop
 
-A basic port of the native Mac client: threads as chats, bubbles that hug the text, sample mail or a live Gmail inbox.
+z8l is a Gmail client for your Mac that turns every thread into one calm conversation and keeps your mail on your machine.
 
 ## Run
 
@@ -32,7 +32,7 @@ Or use the shortcut:
 npm run preview:ui
 ```
 
-`Z8L_UI_PREVIEW=1` loads seeded sample threads (fixtures in `src/fixtures.ts`). Google sign-in, OAuth, and Gmail sync are disabled. Sends stay local in the UI.
+`Z8L_UI_PREVIEW=1` keeps Google sign-in, OAuth, and Gmail sync off. The mailbox stays empty. Sends stay local in the UI.
 
 `npm run web` with the same env flag serves the renderer in a browser tab at http://localhost:5173 (no Electron shell).
 
@@ -74,7 +74,6 @@ The preview switch is a build-time flag. A normal build folds `Z8L_UI_PREVIEW` t
 - Attachment preview overlay: quieter filename hierarchy, clay chips, Esc keycap, well-style loading/error body
 - Person profile popover: profile kicker, details/files wells, finished empty, mute as inspector chip
 - Composer chrome: clay formatting well, size and color menus, send bar with Mac keycaps, and attachment/markdown prompts
-- Unread thread tone: Jev classifies each unread message (Settings → Plugins). The key is read from the Settings secret store, then `TYPESAFE_API_KEY`, then `JEV_API_KEY`. Prioritized order lifts confident unread messages inside their own slots; Chronological restores the original timeline. No key means chronological order and no chips.
 
 ## Google OAuth (live Gmail)
 
@@ -88,7 +87,7 @@ The Swift app uses an **iOS** OAuth client (`Config/Google.xcconfig`). Electron 
    - `https://www.googleapis.com/auth/contacts.readonly`
    - `https://www.googleapis.com/auth/contacts.other.readonly`
 
-   Sign-in asks for exactly these, for every user. The Pub/Sub scope (`https://www.googleapis.com/auth/pubsub`) is never part of sign-in; see Gmail push below.
+   Sign-in asks for exactly these, for every user. Gmail push uses the same `gmail.modify` scope; it does not ask for Pub/Sub.
 
    These are the narrowest scopes that cover every feature. `gmail.modify` is the smallest Gmail scope that can archive, label, trash, draft, and send; the two contacts scopes feed name and photo lookup; `profile` is the account name and picture.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**
@@ -105,74 +104,23 @@ Some older Desktop clients also show a client secret. PKCE does not require it; 
 
 Then **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your system browser and returns to z8l over a local loopback port.
 
-Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is cached as JSON in that same folder. The native app’s Postgres at `~/Library/Application Support/z8l/` is left alone.
+Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is a SQLite file, `mail.sqlite`, in that same folder: one row per person, thread, and message, so a change rewrites those rows. An older `mail.json` is imported once and removed on the following launch. The native app’s Postgres at `~/Library/Application Support/z8l/` is left alone.
 
-## Gmail push (optional, advanced)
+## Gmail push
 
-Without this the app checks Gmail's `history.list` once a minute, and that is the normal, fully supported mode: nothing is shown as missing or broken. Push is for someone who wants new mail in a second or two and has their own Google Cloud project. With it, Gmail tells the app the moment something changes and the minute-by-minute check drops to every 2 minutes as a backstop.
-
-**Sign-in stays plain "Sign in with Google" for everyone.** The Pub/Sub permission is never requested at sign-in. It is requested once, by an incremental consent for that one user, when they click **Enable push** in Settings → Accounts → *Gmail push (advanced)*. A user who never opens that section never sees it, and nobody needs IAM on anyone else's project.
-
-**How it works.** A desktop app has no public URL for Gmail to call, so push goes through a Cloud Pub/Sub **pull** subscription that the app reads with the user's own Google sign-in:
-
-```
-Gmail --users.watch--> Pub/Sub topic --> pull subscription <-- z8l (long-poll, your OAuth token)
-```
-
-A notification only says "mailbox changed, newest historyId is N". z8l answers with one `history.list` (2 quota units) from the historyId it already holds, and skips even that when N is not newer than what it has. `users.watch` is renewed every 24 hours (and at startup when the saved watch is older than a day, expired, for another topic, or has under 2 days left). Notifications can be late or lost, so the slow poll stays on. A stale or invalid historyId (404) triggers one full resync, at most once per 10 minutes, doubling up to 2 hours; a change set bigger than a full sync (more than 120 threads) is handled the same way.
-
-### The Settings section
-
-Settings → Accounts → **Gmail push (advanced)** (shown once Google is connected):
-
-- **Topic** and **Subscription**: paste `projects/X/topics/Y` and `projects/X/subscriptions/Z`. The format is checked as you type (both must be in the same project; swapped fields get a hint).
-- **Enable push** runs, in order: check the names → incremental Google consent for the Pub/Sub scope (only if not already granted, and only for the signed-in account) → a short test pull from the subscription with that token → `users.watch` on the topic → save and start. Any step that fails stops there, push stays off, and the section says why in plain words (consent canceled, wrong Google account, subscription not found, missing Subscriber role, Pub/Sub API off, topic missing the Gmail publisher grant, offline). Mail keeps updating every minute in every case.
-- **Status**: *On*, *Off*, *Starting*, *Needs permission*, or *Error*. Errors appear only in this section, never as a toast or banner; the rest of Accounts just says "Live updates: checking every minute."
-- **Disable push** stops the pull loop, calls `users.stop`, forgets the saved watch, and goes back to the 60 s check. The names stay in the form so Enable is one click later.
-- **How to set this up** (a disclosure in the section) shows the commands below with your project filled in, and a Copy button.
-
-The names are stored in `prefs.json` next to the other settings (`~/Library/Application Support/z8l-desktop/`, mode 0600). They are not secrets, but every log line that could contain them is redacted (`projects/…/topics/…`). `GMAIL_PUSH_TOPIC` and `GMAIL_PUSH_SUBSCRIPTION` in `desktop/.env` are optional defaults that only prefill the empty form. They never turn push on by themselves.
-
-### One-time Google Cloud setup
-
-Everything lives in the **same Google Cloud project as your Desktop OAuth client**. Gmail only publishes to topics in that project.
-
-1. Pick the project id of the OAuth client (Cloud Console, top bar). Below it is `YOUR_PROJECT`.
-2. Enable the APIs: `gcloud services enable pubsub.googleapis.com gmail.googleapis.com --project YOUR_PROJECT`
-3. Create the topic:
-   `gcloud pubsub topics create z8l-gmail --project YOUR_PROJECT`
-4. Let Gmail publish to it:
-   ```
-   gcloud pubsub topics add-iam-policy-binding z8l-gmail --project YOUR_PROJECT \
-     --member=serviceAccount:gmail-api-push@system.gserviceaccount.com \
-     --role=roles/pubsub.publisher
-   ```
-   (Console: Pub/Sub → Topics → z8l-gmail → Permissions → Add principal `gmail-api-push@system.gserviceaccount.com`, role **Pub/Sub Publisher**. If an organization policy blocks it, add an exception for that service account.)
-5. Create the pull subscription:
-   ```
-   gcloud pubsub subscriptions create z8l-gmail-desktop --project YOUR_PROJECT --topic z8l-gmail \
-     --ack-deadline 30 --message-retention-duration 10m --expiration-period never
-   ```
-   `never` matters: by default an idle subscription is deleted after 31 days. The signed-in account needs `roles/pubsub.subscriber` on it; project owners already have it.
-6. Optional: OAuth consent screen → Scopes → add `https://www.googleapis.com/auth/pubsub` so Google's consent page lists it cleanly.
-7. In z8l: Settings → Accounts → Gmail push (advanced), paste `projects/YOUR_PROJECT/topics/z8l-gmail` and `projects/YOUR_PROJECT/subscriptions/z8l-gmail-desktop`, click **Enable push**, approve the Google prompt. No disconnect, no resync, no restart.
-
-To stop: click **Disable push**, or run `gcloud pubsub topics delete z8l-gmail`. The watch expires on its own within 7 days; nothing keeps billing (Pub/Sub's free tier is 10 GiB a month and this uses a few KB a day).
-
-### Default push for everyone (Supabase relay, built)
-
-Most people never open the section above. When the build has the relay's two public values (`Z8L_SUPABASE_URL`, `Z8L_SUPABASE_ANON_KEY`), signing in with Google is all it takes:
+When the build has the relay's two public values (`Z8L_SUPABASE_URL`, `Z8L_SUPABASE_ANON_KEY`), signing in with Google is enough. New mail shows up in a second or two. Without those values the app checks Gmail's `history.list` once a minute, and that is a fully supported mode.
 
 ```
 Gmail --users.watch--> Pub/Sub topic --push--> Supabase Edge Function --> private Realtime channel <-- z8l
 ```
 
+A notification only says "mailbox changed, newest historyId is N". z8l answers with one `history.list` (2 quota units) from the historyId it already holds, and skips even that when N is not newer than what it has. `users.watch` is renewed every 24 hours (and at startup when the saved watch is older than a day, expired, for another topic, or has under 2 days left). Notifications can be late or lost, so the slow poll stays on and drops to every 2 minutes while push is connected. A stale or invalid historyId (404) triggers one full resync, at most once per 10 minutes, doubling up to 2 hours; a change set bigger than a full sync (more than 120 threads) is handled the same way.
+
 - The app calls `gmail-register` with its Google token and gets a one-hour JWT plus an opaque channel id (an HMAC of the address with a server secret). It joins `gmail:<id>` as a **private** Realtime channel; the RLS policy lets that JWT receive only its own channel.
-- The app calls `users.watch` on the relay's topic (renewed daily, as above). Gmail publishes, Pub/Sub pushes to `gmail-push`, which verifies Google's OIDC token and broadcasts `changed` plus the historyId. No mail content is ever in a ping.
-- The app then runs the same `history.list` and batched gets with the user's own OAuth through the Gmail limiter. The slow poll and the full resync on an expired historyId (404) are unchanged, and after any reconnect the app does one catch-up check.
-- No extra Google scope: `users.watch` works with `gmail.modify`, which sign-in already asks for. The Pub/Sub scope stays only for the advanced section.
-- Settings → Accounts → Gmail push shows **On**, **Off** or **Error** for whichever push is running. A brief reconnect shows *Starting*, not an error, and the app polls every minute meanwhile.
-- If someone enables **Gmail push (advanced)**, their own topic takes over; **Disable push** hands back to the relay.
+- Gmail publishes, Pub/Sub pushes to `gmail-push`, which verifies Google's OIDC token and broadcasts `changed` plus the historyId. No mail content is ever in a ping.
+- The app then runs `history.list` and batched gets with the user's own OAuth through the Gmail limiter. After any reconnect the app does one catch-up check.
+- No extra Google scope: `users.watch` works with `gmail.modify`, which sign-in already asks for.
+- Accounts says "Live updates: Gmail push is on" while the relay is connected, and "checking every minute" otherwise.
 
 Setup (GCP topic and push subscription, Supabase project, secrets, deploy) is in [`../supabase/README.md`](../supabase/README.md). The service key, JWT secret and HMAC secret exist only as Supabase function secrets; the app never sees them.
 
@@ -242,7 +190,7 @@ Sending uses Slack Web API `chat.postMessage` for the email summary and `files.g
 
 | | |
 |---|---|
-| **Sample mailbox** (default) | Local fixtures. No Google required. |
+| **Not signed in** (default) | Empty mailbox. No Google required. |
 | **Gmail**, signed in | Sync worker: full pull, then Gmail history: pushed by Gmail when the user enabled push in Settings, plus a slow check every 60 s (120 s with push). Opening a thread hydrates full MIME. |
 | **Gmail**, not signed in | Empty mailbox. Connect Google from Settings → Accounts — no splash screen. |
 
@@ -258,7 +206,7 @@ Sending uses Slack Web API `chat.postMessage` for the email summary and `files.g
 - Double-click a sender name to lock a local display name (Gmail sync won’t overwrite it)
 - Suggested replies via Apple Intelligence (same on-device model as the Mac app)
 
-Sending new mail over Gmail SMTP/API is still local-only in this pass (replies stay in the UI until a later send pipeline).
+New mail, replies and forwards send through the Gmail API.
 
 ## Apple Intelligence drafts
 

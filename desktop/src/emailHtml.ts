@@ -134,6 +134,7 @@ export function emailHtmlForBubble(html: string, hints?: PeelHints): string {
   dropQuotedSubtrees(doc);
   dropBannersAndNotices(doc);
   flattenTables(doc);
+  dropDecorativeImages(doc.body);
   const out = doc.createElement("div");
   copySafe(doc.body, out, doc);
   pruneEmpty(out);
@@ -191,14 +192,20 @@ export function messageBubblePlain(message: BodySource, hints: MessageBodyHints 
   return messageBodyEntry(message, hints).plain;
 }
 
+const RAW_QUOTE_SELECTOR = ".gmail_quote_container, .gmail_quote, .yahoo_quoted, blockquote[type='cite']";
+
 /**
  * Full document for View Raw — tables, styles, images, branded layout.
  * Scripts and active content are removed; links open in a new context.
+ * `gmailQuotes` collapses quoted history behind Gmail’s “…” control. The
+ * signature after the quote stays visible. The host page toggles it; this
+ * document cannot run mail scripts.
  */
-export function emailHtmlForRawDocument(html: string): string {
+export function emailHtmlForRawDocument(html: string, options?: { gmailQuotes?: boolean }): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   dropTags(doc, RAW_DROP_TAGS);
   sanitizeRawTree(doc.documentElement);
+  if (options?.gmailQuotes) installGmailQuoteToggles(doc);
   const head = doc.head ?? doc.createElement("head");
   if (!doc.head) doc.documentElement.prepend(head);
   if (!doc.querySelector("meta[charset], meta[http-equiv='content-type' i]")) {
@@ -213,10 +220,47 @@ export function emailHtmlForRawDocument(html: string): string {
     head.prepend(viewport);
   }
   const reset = doc.createElement("style");
-  reset.textContent =
-    "html,body{margin:0;background:#fff;color-scheme:light;}a:focus,a:focus-visible{outline:2px solid #3d6f9c;outline-offset:2px;border-radius:2px;}";
+  reset.textContent = options?.gmailQuotes ? RAW_SHEET_CSS : RAW_INLINE_CSS;
   head.prepend(reset);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
+}
+
+const RAW_INLINE_CSS =
+  "html,body{margin:0;background:#fff;color-scheme:light;}a:focus,a:focus-visible{outline:2px solid #3d6f9c;outline-offset:2px;border-radius:2px;}";
+
+const RAW_SHEET_CSS = `${RAW_INLINE_CSS}
+body{padding:18px 22px 22px;box-sizing:border-box;}
+.z8l-thread-msg{margin:0;padding:2px 0 16px;}
+.z8l-thread-msg + .z8l-thread-msg{margin-top:8px;padding-top:18px;border-top:1px solid #ececec;}
+.z8l-thread-kicker{margin:0 0 12px;font:600 12px/1.4 ui-sans-serif,system-ui,sans-serif;color:#6b7280;}
+.z8l-quote-collapsed{display:none !important;}
+.z8l-quote-toggle{
+  display:inline-flex;align-items:center;justify-content:center;gap:3px;
+  box-sizing:border-box;width:26px;height:16px;margin:10px 0 12px;padding:0;
+  border:1px solid #dadce0;border-radius:5px;background:#fff;cursor:pointer;vertical-align:middle;
+}
+.z8l-quote-toggle span{width:3px;height:3px;border-radius:50%;background:#5f6368;display:block;}
+.z8l-quote-toggle:hover{background:#f1f3f4;}
+.z8l-quote-toggle:focus,.z8l-quote-toggle:focus-visible{outline:2px solid #3d6f9c;outline-offset:2px;}
+blockquote.gmail_quote{margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex;}`;
+
+/** Outermost quoted block only, so a nested quote stays inside the one toggle. */
+function installGmailQuoteToggles(doc: Document) {
+  const quotes = [...doc.querySelectorAll(RAW_QUOTE_SELECTOR)].filter(
+    (el) => !el.parentElement?.closest(RAW_QUOTE_SELECTOR),
+  );
+  for (const quote of quotes) {
+    if (quote.previousElementSibling?.hasAttribute("data-z8l-quote-toggle")) continue;
+    quote.classList.add("z8l-quote-collapsed");
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.className = "z8l-quote-toggle";
+    button.setAttribute("data-z8l-quote-toggle", "");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-label", "Show trimmed content");
+    for (let i = 0; i < 3; i++) button.appendChild(doc.createElement("span"));
+    quote.parentElement?.insertBefore(button, quote);
+  }
 }
 
 function dropTags(doc: Document, tags: Set<string>) {
@@ -326,6 +370,7 @@ function safeImage(doc: Document, sourceDoc: Document, source: HTMLElement): HTM
   const img = doc.createElement("img");
   img.setAttribute("src", src);
   img.setAttribute("referrerpolicy", "no-referrer");
+  if (!isEmbeddedPhoto(src)) img.className = "mail-remote";
   const alt = (source.getAttribute("alt") ?? "").trim();
   if (alt) img.setAttribute("alt", alt);
   return img;
@@ -370,6 +415,84 @@ function isSpacerImage(el: HTMLElement, src: string): boolean {
   const height = parseDim(el.getAttribute("height")) ?? parseDim(styleValue(el, "height"));
   if (width !== null && height !== null && width <= 2 && height <= 2) return true;
   return /spacer|pixel|blank|transparent|tracking/i.test(src);
+}
+
+const CHROME_IMAGE = /\b(logo|icon|banner|header|footer|badge|sprite|wordmark|lockup|hero)\b/i;
+
+function isEmbeddedPhoto(src: string): boolean {
+  const lower = src.trim().toLowerCase();
+  return (
+    lower.startsWith("cid:") ||
+    lower.startsWith("data:image/") ||
+    lower.startsWith("blob:") ||
+    lower.startsWith("z8l-blob:")
+  );
+}
+
+/** The link exists to track a click on the picture. People don't send photos this way. */
+function imageOnlyLink(img: HTMLImageElement): HTMLElement | null {
+  const link = img.closest("a");
+  if (!link || link.tagName !== "A") return null;
+  const text = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+  const alt = (img.getAttribute("alt") ?? "").replace(/\s+/g, " ").trim();
+  if (!text || text === alt) return link;
+  return null;
+}
+
+function isChromeImage(img: HTMLImageElement): boolean {
+  const alt = img.getAttribute("alt") ?? "";
+  const src = img.getAttribute("src") ?? "";
+  if (CHROME_IMAGE.test(`${alt} ${src}`)) return true;
+  const width = parseDim(img.getAttribute("width")) ?? parseDim(styleValue(img, "width"));
+  const height = parseDim(img.getAttribute("height")) ?? parseDim(styleValue(img, "height"));
+  if (width === null || height === null) return false;
+  if (Math.max(width, height) <= 48) return true;
+  if (height <= 96 && width >= 160) return true;
+  if (width >= 480 && height <= 220) return true;
+  return false;
+}
+
+function imageKey(src: string): string {
+  return src.trim().split("?")[0].toLowerCase();
+}
+
+/**
+ * Marketing mail repeats logos, hero art, and a mobile copy of the same file.
+ * Embedded photos (cid / pasted) stay. A couple of ordinary pictures stay too.
+ */
+function dropDecorativeImages(root: HTMLElement) {
+  const images = [...root.querySelectorAll("img")];
+  const remote = images.filter((img) => !isEmbeddedPhoto(img.getAttribute("src") ?? ""));
+  const linked = remote.filter((img) => imageOnlyLink(img));
+  const keys = remote.map((img) => imageKey(img.getAttribute("src") ?? "")).filter(Boolean);
+  const duplicated = keys.length !== new Set(keys).size;
+  const poster = linked.length >= 3 && (duplicated || remote.some((img) => isChromeImage(img)));
+  const seen = new Set<string>();
+
+  for (const img of images) {
+    const src = (img.getAttribute("src") ?? "").trim();
+    const key = imageKey(src);
+    if (key && seen.has(key)) {
+      removeImageNode(img);
+      continue;
+    }
+    if (key) seen.add(key);
+    if (isEmbeddedPhoto(src)) continue;
+    if (isChromeImage(img)) {
+      removeImageNode(img);
+      continue;
+    }
+    if (poster && imageOnlyLink(img)) removeImageNode(img);
+  }
+}
+
+function removeImageNode(img: HTMLImageElement) {
+  const link = imageOnlyLink(img);
+  if (link && link.querySelectorAll("img").length === 1) {
+    link.remove();
+    return;
+  }
+  img.remove();
 }
 
 function parseDim(value: string | null): number | null {
@@ -569,6 +692,7 @@ function isBlankNode(node: Node): boolean {
   }
   if (!(node instanceof HTMLElement)) return false;
   if (node.tagName === "BR") return true;
+  if (node.tagName === "IMG" || node.tagName === "HR") return false;
   if (node.querySelector("img, hr")) return false;
   const text = (node.textContent ?? "").replace(/\u00a0/g, " ").trim();
   return !text;

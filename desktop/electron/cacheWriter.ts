@@ -43,8 +43,8 @@ export type CacheWriterOptions<T> = {
  * file is serialized once per burst and written as temp file plus rename, so a crash
  * can never leave a half-written cache. `flushSync` is for quit and sign-out.
  *
- * Later this is the seam to swap for SQLite in a utility process (see docs note in
- * mailStore.ts); callers only see schedule, flush and flushSync.
+ * Mail no longer uses this writer. Threads live in SQLite (mailDb.ts) and only
+ * changed rows are written.
  */
 export function createCacheWriter<T>(options: CacheWriterOptions<T>) {
   const io = options.io ?? nodeCacheWriterIO;

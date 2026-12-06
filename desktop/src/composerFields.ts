@@ -68,6 +68,21 @@ export function focusAfterComposer(from: HTMLElement): boolean {
   return true;
 }
 
+/** Shift-Tab from the reply body. Expands a collapsed recipient row, then lands in To. */
+export function focusComposerTo(from: HTMLElement): boolean {
+  const surface = composerSurface(from);
+  if (!surface) return false;
+  const to = fieldElement(surface, "to");
+  if (to) {
+    to.focus({ preventScroll: true });
+    return true;
+  }
+  const opener = surface.querySelector<HTMLElement>("[data-recipient-opener]");
+  if (!opener) return false;
+  opener.click();
+  return true;
+}
+
 /** Reply / Reply all sits after the body, not between To and Subject. */
 export function focusReplyMode(from: HTMLElement): boolean {
   const surface = composerSurface(from);

@@ -1,11 +1,24 @@
-import { Clock } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
 import { eventMatchesShortcut, getBinding, isRecordingShortcut } from "../shortcuts";
-import { placeContextMenu } from "./ContextMenu";
 import { restoreComposerTrigger } from "./ComposerSizeMenu";
 import { cycleLaterFocus, LaterPicker, type LaterPickerHandle } from "./LaterPicker";
+
+const PAD = 8;
+
+/** Prefer above the send control. The toolbar sits under the draft, so the picker opens upward. */
+function placeScheduleMenu(trigger: DOMRect, width: number, height: number) {
+  const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
+  const maxTop = Math.max(PAD, window.innerHeight - PAD - height);
+  let left = trigger.right - width;
+  left = Math.min(Math.max(left, PAD), maxLeft);
+  let top = trigger.top - 6 - height;
+  if (top < PAD) top = trigger.bottom + 6;
+  top = Math.min(Math.max(top, PAD), maxTop);
+  return { left, top };
+}
 
 export function SendLaterMenu({
   disabled,
@@ -41,12 +54,7 @@ export function SendLaterMenu({
     const menu = menuRef.current;
     if (!trigger || !menu) return;
     const rect = trigger.getBoundingClientRect();
-    const next = placeContextMenu(
-      rect.right - menu.offsetWidth,
-      rect.bottom + 4,
-      menu.offsetWidth,
-      menu.offsetHeight,
-    );
+    const next = placeScheduleMenu(rect, menu.offsetWidth, menu.offsetHeight);
     setPos((prev) =>
       prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true },
     );
@@ -118,6 +126,7 @@ export function SendLaterMenu({
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
+      if (target instanceof Element && target.closest(".sched-cal-popover")) return;
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       event.preventDefault();
       close(true);
@@ -133,12 +142,13 @@ export function SendLaterMenu({
       if (event.key === "Tab") {
         event.preventDefault();
         event.stopPropagation();
-        cycleLaterFocus(menuRef.current, event.shiftKey ? -1 : 1);
+        const calendar = document.querySelector<HTMLElement>(".sched-cal-popover");
+        cycleLaterFocus(calendar ?? menuRef.current, event.shiftKey ? -1 : 1);
         return;
       }
       if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const target = event.target as HTMLElement | null;
-        if (target?.closest(".send-later-add-form, button, [role='menuitem']")) return;
+        if (target?.closest(".send-later-add-form, button, [role='menuitem'], .sched-cal-popover")) return;
         event.preventDefault();
         pickerRef.current?.submitCustom();
       }
@@ -159,18 +169,18 @@ export function SendLaterMenu({
     <div className="send-later" ref={rootRef}>
       <button
         ref={triggerRef}
-        className={open ? "composer-tool is-active" : "composer-tool"}
+        className={open ? "composer-send-chevron is-active" : "composer-send-chevron"}
         type="button"
         data-composer-tool=""
         disabled={disabled && !returnHold}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Send later"
-        title="Send later"
+        aria-label="Schedule send"
+        title="Schedule send"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((on) => !on)}
       >
-        <Clock size={15} strokeWidth={1.75} aria-hidden />
+        <ChevronDown size={14} strokeWidth={2} aria-hidden />
       </button>
       {open
         ? createPortal(
@@ -179,12 +189,12 @@ export function SendLaterMenu({
               className="menu send-later-menu"
               data-z8l-menu=""
               role="dialog"
-              aria-label="Send later"
+              aria-label="Schedule send"
               style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
             >
               <LaterPicker
                 ref={pickerRef}
-                heading="Send later"
+                heading="Schedule send"
                 confirmLabel="Schedule"
                 confirmTitle="Schedule"
                 confirmShortcut={getBinding("scheduleSend")}

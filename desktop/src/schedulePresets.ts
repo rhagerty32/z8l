@@ -1,6 +1,5 @@
-import { laterToday, nextMonday, tomorrowMorning } from "./snooze";
-
 const STORAGE_KEY = "z8l.schedulePresets";
+const SEND_MINUTE = 8;
 
 export type RelativeUnit = "minutes" | "hours" | "days";
 
@@ -120,18 +119,47 @@ export function removeSchedulePreset(id: string) {
   emit();
 }
 
+function atSendTime(base: Date, hour: number): Date {
+  const next = new Date(base);
+  next.setHours(hour, SEND_MINUTE, 0, 0);
+  return next;
+}
+
+function scheduleLaterToday(now: Date): Date {
+  const six = atSendTime(now, 18);
+  if (now.getTime() < six.getTime() - 60 * 60 * 1000) return six;
+  const plus3 = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  plus3.setMinutes(SEND_MINUTE, 0, 0);
+  return plus3;
+}
+
+function scheduleTomorrowMorning(now: Date): Date {
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
+  return atSendTime(next, 8);
+}
+
+function scheduleTomorrowAfternoon(now: Date): Date {
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
+  return atSendTime(next, 14);
+}
+
+function scheduleNextMonday(now: Date): Date {
+  const day = now.getDay();
+  const add = day === 0 ? 1 : 8 - day;
+  const next = new Date(now);
+  next.setDate(next.getDate() + add);
+  return atSendTime(next, 8);
+}
+
 export function resolveSchedulePreset(preset: SchedulePreset, now = new Date()): Date {
   if (preset.kind === "builtin") {
     if (preset.builtin === "in-1-hour") return new Date(now.getTime() + 60 * 60 * 1000);
-    if (preset.builtin === "later-today") return laterToday(now);
-    if (preset.builtin === "tomorrow-morning") return tomorrowMorning(now);
-    if (preset.builtin === "tomorrow-afternoon") {
-      const next = new Date(now);
-      next.setDate(next.getDate() + 1);
-      next.setHours(14, 0, 0, 0);
-      return next;
-    }
-    return nextMonday(now);
+    if (preset.builtin === "later-today") return scheduleLaterToday(now);
+    if (preset.builtin === "tomorrow-morning") return scheduleTomorrowMorning(now);
+    if (preset.builtin === "tomorrow-afternoon") return scheduleTomorrowAfternoon(now);
+    return scheduleNextMonday(now);
   }
   if (preset.kind === "timeOfDay") {
     const next = new Date(now);

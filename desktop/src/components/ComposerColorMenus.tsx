@@ -28,9 +28,16 @@ function colorsEqual(a: string | null, b: string | null) {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-/** One preset when the paint is unambiguous. Default and Code share an empty paint. */
-function matchingPresetId(color: string | null, background: string | null): ComposeColorPresetId | null {
+/** One preset when the paint is unambiguous. Code is the empty paint with the code flag. */
+function matchingPresetId(
+  color: string | null,
+  background: string | null,
+  code: boolean,
+): ComposeColorPresetId | null {
+  if (code && !color && !background) return "code";
+  if (!code && !color && !background) return "default";
   const hits = COMPOSE_COLOR_PRESETS.filter((preset) => {
+    if (preset.id === "code" || preset.id === "default") return false;
     const paint = presetPaint(preset.id);
     return colorsEqual(paint.color, color) && colorsEqual(paint.background, background);
   });
@@ -53,7 +60,7 @@ function SwatchRow({
   return (
     <div className="composer-swatch-row">
       {colors.map((color, index) => {
-        const active = color === value;
+        const active = colorsEqual(color, value);
         const name = names[index] ?? (color ? color : "Default");
         const label = `${group} ${name}`;
         return (
@@ -89,6 +96,7 @@ function SwatchRow({
 export function ComposerColorMenus({
   color,
   background,
+  code,
   onForeground,
   onBackground,
   onPreset,
@@ -96,6 +104,7 @@ export function ComposerColorMenus({
 }: {
   color: string | null;
   background: string | null;
+  code: boolean;
   onForeground: (hex: string | null) => void;
   onBackground: (hex: string | null) => void;
   onPreset: (id: ComposeColorPresetId) => void;
@@ -110,7 +119,7 @@ export function ComposerColorMenus({
   const restoreFocus = useRef(false);
   const [position, setPosition] = useState({ left: 0, top: 0, placed: false });
   const active = Boolean(color || background);
-  const activePresetId = matchingPresetId(color, background);
+  const activePresetId = matchingPresetId(color, background, code);
 
   useComposerMenuCommand("text-color", rootRef, () => setOpen(true));
 
@@ -255,7 +264,7 @@ export function ComposerColorMenus({
                   value={color}
                   onPick={(hex) => {
                     onForeground(hex);
-                    close(true);
+                    close(false);
                   }}
                 />
               </section>
@@ -271,7 +280,7 @@ export function ComposerColorMenus({
                   value={background}
                   onPick={(hex) => {
                     onBackground(hex);
-                    close(true);
+                    close(false);
                   }}
                 />
               </section>
@@ -292,7 +301,7 @@ export function ComposerColorMenus({
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           onPreset(preset.id);
-                          close(true);
+                          close(false);
                         }}
                       >
                         <span className="composer-size-sample">{preset.title}</span>

@@ -1,4 +1,6 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ReviewFieldMenu } from "./ReviewBar";
+import { settingsFindId } from "../settingsKeyboard";
 import type { Person } from "../types";
 import {
   SUGGEST_REVIEW_FLAG,
@@ -10,7 +12,6 @@ import {
   settingsFor,
   uniqueEmails,
   useReviewWindow,
-  type DefaultDelay,
   type QuietHours,
   type ReviewGroup,
 } from "../reviewWindow";
@@ -44,10 +45,12 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
         </div>
       </header>
       <div className="settings-body settings-general-body">
-        <section className="general-settings-section">
+        <section className="general-settings-well" data-settings-find={settingsFindId("Reviewer groups")}>
           <div className="general-settings-section-head">
-            <span className="general-settings-kicker">Reviewer groups</span>
-            <p className="general-settings-note">One group is the default. Members are email addresses.</p>
+            <div>
+              <h3 className="general-settings-kicker">Reviewer groups</h3>
+              <p className="general-settings-note">One group is the default. Members are email addresses.</p>
+            </div>
           </div>
           {groups.length === 0 ? (
             <p className="general-settings-note">No groups yet.</p>
@@ -86,33 +89,33 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
           </button>
         </section>
 
-        <section className="general-settings-section">
-          <div className="general-settings-section-head is-split">
+        <section className="general-settings-well" data-settings-find={settingsFindId("Default delay")}>
+          <div className="general-settings-section-head">
             <div>
-              <span className="general-settings-kicker">Default delay</span>
+              <h3 className="general-settings-kicker">Default delay</h3>
               <p className="general-settings-note">Used when you turn Review Window on. Tomorrow 9am stays a one-off in the composer.</p>
             </div>
           </div>
-          <select
-            aria-label="Default review delay"
-            data-review-row=""
+          <ReviewFieldMenu
+            className="is-settings"
+            label="Default review delay"
+            showLabel={false}
+            navRow
             value={String(settings.defaultDelay)}
-            onChange={(event) =>
-              patchReviewSettings(accountId, { defaultDelay: event.target.value as DefaultDelay })
-            }
-          >
-            {defaultDelayChoices().map((choice) => (
-              <option key={String(choice.id)} value={String(choice.id)}>
-                {choice.label}
-              </option>
-            ))}
-          </select>
+            options={defaultDelayChoices().map((choice) => ({ id: String(choice.id), label: choice.label }))}
+            onChange={(id) => {
+              const parsed = id === "until_approved" ? id : Number(id);
+              if (parsed === 15 || parsed === 60 || parsed === 180 || parsed === "until_approved") {
+                patchReviewSettings(accountId, { defaultDelay: parsed });
+              }
+            }}
+          />
         </section>
 
-        <section className="general-settings-section">
+        <section className="general-settings-well" data-settings-find={settingsFindId("Notify me on Send early votes")}>
           <div className="general-settings-section-head is-split">
             <div>
-              <span className="general-settings-kicker">Notify me on Send early votes</span>
+              <h3 className="general-settings-kicker">Notify me on Send early votes</h3>
               <p className="general-settings-note">Off by default. The vote that sends the email always notifies.</p>
             </div>
             <button
@@ -135,10 +138,10 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
         />
 
         {SUGGEST_REVIEW_FLAG ? (
-          <section className="general-settings-section">
+          <section className="general-settings-well">
             <div className="general-settings-section-head is-split">
               <div>
-                <span className="general-settings-kicker">Suggest review</span>
+                <h3 className="general-settings-kicker">Suggest review</h3>
                 <p className="general-settings-note">Suggest Review Window for large external sends. Off until you turn it on.</p>
               </div>
               <button
@@ -257,10 +260,10 @@ function QuietHoursBlock({
   onZone: (zone: string) => void;
 }) {
   return (
-    <section className="general-settings-section">
+    <section className="general-settings-well" data-settings-find={settingsFindId("Quiet hours")}>
       <div className="general-settings-section-head is-split">
         <div>
-          <span className="general-settings-kicker">Quiet hours</span>
+          <h3 className="general-settings-kicker">Quiet hours</h3>
           <p className="general-settings-note">
             When this is on, automatic sends wait for the allowed window. Suggested: weekdays 8:00 to 18:00.
           </p>

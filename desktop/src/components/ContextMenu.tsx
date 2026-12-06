@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { EmptyState } from "./EmptyState";
 import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
+import { aimApex, boxContains, bridgeContains, type MenuBox, type MenuPoint } from "../submenuTriangle";
 
 const RETURN_CLASS = "context-menu-return";
 
@@ -54,7 +55,154 @@ export function restoreContextMenuFocus(target: HTMLElement | null) {
 const MENU_PAD = 8;
 const SUBMENU_OVERLAP = 4;
 const SUBMENU_NUDGE = 6;
-const SUBMENU_CLOSE_MS = 120;
+/** How long the pointer may rest on another row inside the triangle before that row wins. */
+const SUBMENU_REST_MS = 140;
+
+type SubmenuGrace = {
+  trigger: HTMLElement;
+  menu: HTMLElement;
+  apex: MenuPoint;
+  from: MenuBox;
+  to: MenuBox;
+  close: () => void;
+};
+
+function snapshotBox(rect: DOMRect): MenuBox {
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+let submenuGrace: SubmenuGrace | null = null;
+let submenuGraceTimer: number | null = null;
+const openSubmenus = new Set<() => void>();
+
+function closeOtherSubmenus(keep: () => void) {
+  for (const close of [...openSubmenus]) {
+    if (close !== keep) close();
+  }
+}
+
+function clearSubmenuGraceTimer() {
+  if (submenuGraceTimer == null) return;
+  window.clearTimeout(submenuGraceTimer);
+  submenuGraceTimer = null;
+}
+
+function clearSubmenuGrace(trigger?: HTMLElement | null) {
+  if (!submenuGrace) return;
+  if (trigger && submenuGrace.trigger !== trigger) return;
+  clearSubmenuGraceTimer();
+  submenuGrace = null;
+  window.removeEventListener("pointermove", onSubmenuGraceMove, true);
+}
+
+function menuItemAt(point: MenuPoint): HTMLElement | null {
+  const el = document.elementFromPoint(point.x, point.y);
+  if (!(el instanceof Element)) return null;
+  const item = el.closest<HTMLElement>("[data-menu-item]");
+  return item instanceof HTMLElement ? item : null;
+}
+
+function activateMenuItemAt(point: MenuPoint) {
+  const item = menuItemAt(point);
+  if (!item) return;
+  const root = item.closest<HTMLElement>("[data-z8l-menu]");
+  if (!root) return;
+  const layer = layers.find((entry) => entry.root === root);
+  if (!layer || layer.nested) return;
+  layer.setActiveId(itemId(item));
+  if (document.activeElement !== item) item.focus({ preventScroll: true });
+}
+
+function releaseSubmenuTrigger(trigger: HTMLElement | null) {
+  if (!trigger) return;
+  const parent = trigger.closest<HTMLElement>("[data-z8l-menu]");
+  if (!parent) return;
+  const active = parent.querySelector<HTMLElement>("[data-menu-item].is-active");
+  if (active && active !== trigger) return;
+  layers.find((entry) => entry.root === parent)?.setActiveId(null);
+  if (document.activeElement === trigger) parent.focus({ preventScroll: true });
+}
+
+function bridgeStillHolds(trigger: HTMLElement, point: MenuPoint): boolean {
+  const grace = submenuGrace;
+  if (!grace || grace.trigger === trigger) return false;
+  return bridgeContains(point, grace.apex, grace.from, grace.to);
+}
+
+function exitSubmenuGrace(point: MenuPoint | null) {
+  const grace = submenuGrace;
+  if (!grace) return;
+  clearSubmenuGrace();
+  grace.close();
+  if (!point) {
+    releaseSubmenuTrigger(grace.trigger);
+    return;
+  }
+  activateMenuItemAt(point);
+  const item = menuItemAt(point);
+  if (item && item !== grace.trigger && item.getAttribute("aria-haspopup") === "menu") {
+    openSubmenu(item);
+  }
+}
+
+function scheduleSubmenuGraceRest(point: MenuPoint) {
+  clearSubmenuGraceTimer();
+  const snapshot = { x: point.x, y: point.y };
+  submenuGraceTimer = window.setTimeout(() => {
+    submenuGraceTimer = null;
+    const grace = submenuGrace;
+    if (!grace) return;
+    const item = menuItemAt(snapshot);
+    if (!item || item === grace.trigger) return;
+    exitSubmenuGrace(snapshot);
+  }, SUBMENU_REST_MS);
+}
+
+function onSubmenuGraceMove(event: PointerEvent) {
+  const grace = submenuGrace;
+  if (!grace) return;
+  const point = { x: event.clientX, y: event.clientY };
+  const menuBox = grace.menu.getBoundingClientRect();
+  const triggerBox = grace.trigger.getBoundingClientRect();
+  if (boxContains(menuBox, point)) {
+    clearSubmenuGrace();
+    return;
+  }
+  if (boxContains(triggerBox, point)) {
+    clearSubmenuGrace();
+    return;
+  }
+  if (!bridgeContains(point, grace.apex, grace.from, grace.to)) {
+    exitSubmenuGrace(point);
+    return;
+  }
+  const item = menuItemAt(point);
+  if (item && item !== grace.trigger) scheduleSubmenuGraceRest(point);
+  else clearSubmenuGraceTimer();
+}
+
+function armSubmenuGrace(grace: SubmenuGrace) {
+  clearSubmenuGrace();
+  submenuGrace = grace;
+  window.addEventListener("pointermove", onSubmenuGraceMove, true);
+}
+
+/** Sibling rows stay quiet while the pointer is still heading into the open submenu. */
+function submenuGraceHolds(item: HTMLElement, x: number, y: number): boolean {
+  const grace = submenuGrace;
+  if (!grace || item === grace.trigger) return false;
+  const point = { x, y };
+  if (bridgeContains(point, grace.apex, grace.from, grace.to)) return true;
+  exitSubmenuGrace(null);
+  return false;
+}
 
 const MenuActiveContext = createContext<{ activeId: string | null } | null>(null);
 
@@ -85,6 +233,11 @@ function clampBox(left: number, top: number, width: number, height: number, pad 
     left: Math.min(Math.max(left, pad), maxLeft),
     top: Math.min(Math.max(top, pad), maxTop),
   };
+}
+
+/** Place a menu so its bottom edge sits just above a control. */
+export function placeMenuAbove(x: number, anchorTop: number, width: number, height: number) {
+  return clampBox(x, anchorTop - height - MENU_PAD, width, height);
 }
 
 /** Place a context menu at a click: prefer below/right of the point, flip, then clamp. */
@@ -181,6 +334,15 @@ function onMenuKey(event: KeyboardEvent) {
     return;
   }
 
+  const inReaction =
+    event.target instanceof Element && Boolean(event.target.closest(".react-picker, .react-row"));
+  const typing =
+    event.target instanceof HTMLElement &&
+    (event.target.tagName === "INPUT" ||
+      event.target.tagName === "TEXTAREA" ||
+      event.target.isContentEditable);
+  if (inReaction || typing) return;
+
   if (key === "Tab") {
     event.preventDefault();
     event.stopPropagation();
@@ -199,10 +361,6 @@ function onMenuKey(event: KeyboardEvent) {
     if (key === "Home" || key === "End") {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
     }
-    const typing =
-      event.target instanceof HTMLElement &&
-      (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA" || event.target.isContentEditable);
-    if (typing && move) return;
     event.preventDefault();
     event.stopPropagation();
     typeBuffer = "";
@@ -326,6 +484,7 @@ function MenuSurface({
   style,
   menuRef,
   onPointerEnter,
+  onPointerMove,
   onPointerLeave,
   initialItemLabel,
   openSubmenuLabel,
@@ -337,8 +496,9 @@ function MenuSurface({
   className?: string;
   style?: CSSProperties;
   menuRef?: RefObject<HTMLDivElement | null>;
-  onPointerEnter?: () => void;
-  onPointerLeave?: () => void;
+  onPointerEnter?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerMove?: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onPointerLeave?: (event: React.PointerEvent<HTMLDivElement>) => void;
   hints?: boolean;
   initialItemLabel?: string | null;
   openSubmenuLabel?: string | null;
@@ -384,9 +544,9 @@ function MenuSurface({
         !submenu && seed.item
           ? items.find((el) => el.querySelector(".menu-label")?.textContent?.trim() === seed.item)
           : null;
-      const first = submenu ?? named ?? items[0];
-      const target = first ?? root;
-      if (first) setActiveId(itemId(first));
+      const seeded = submenu ?? named ?? null;
+      if (seeded) setActiveId(itemId(seeded));
+      const target = seeded ?? root;
       target.focus({ preventScroll: true });
       if (document.activeElement === target) primed.current = true;
     };
@@ -398,7 +558,9 @@ function MenuSurface({
       const item = event.target instanceof Element ? event.target.closest("[data-menu-item]") : null;
       if (!(item instanceof HTMLElement) || item.closest("[data-z8l-menu]") !== root) return;
       if ("disabled" in item && (item as HTMLButtonElement).disabled) return;
+      if (submenuGraceHolds(item, event.clientX, event.clientY)) return;
       setActiveId(itemId(item));
+      if (document.activeElement !== item) item.focus({ preventScroll: true });
     };
     root.addEventListener("pointerover", onPointer);
     const unregister = registerLayer(layer);
@@ -432,6 +594,7 @@ function MenuSurface({
         role="menu"
         tabIndex={-1}
         onPointerEnter={onPointerEnter}
+        onPointerMove={onPointerMove}
         onPointerLeave={onPointerLeave}
         onContextMenu={(event) => event.preventDefault()}
       >
@@ -448,6 +611,7 @@ export function ContextMenu({
   returnTo,
   initialItemLabel,
   openSubmenuLabel,
+  placement = "point",
   children,
 }: {
   x: number;
@@ -456,6 +620,8 @@ export function ContextMenu({
   returnTo?: HTMLElement | null;
   initialItemLabel?: string | null;
   openSubmenuLabel?: string | null;
+  /** `above` keeps the menu above `y`, which is the top of the control that opened it. */
+  placement?: "point" | "above";
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -468,8 +634,9 @@ export function ContextMenu({
     const el = ref.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
+    if (placement === "above") return placeMenuAbove(originX.current, originY.current, rect.width, rect.height);
     return placeContextMenu(originX.current, originY.current, rect.width, rect.height);
-  }, []);
+  }, [placement]);
 
   const pos = useFitOnScreen(ref, true, fit, `${x},${y}`, { left: x, top: y });
   const returnToRef = useRef(returnTo ?? null);
@@ -586,32 +753,122 @@ export function MenuSubmenu({
   const active = nav?.activeId === id;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const aimRef = useRef<MenuPoint | null>(null);
+  const enterFrame = useRef(0);
   const [open, setOpen] = useState(false);
-  const closeTimer = useRef<number | null>(null);
   const restoreTrigger = useRef(false);
 
-  const cancelClose = () => {
-    if (closeTimer.current != null) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = null;
+  const rememberAim = (event: React.PointerEvent) => {
+    const next = { x: event.clientX, y: event.clientY };
+    const prev = aimRef.current;
+    if (!prev) {
+      aimRef.current = next;
+      return;
     }
+    const trigger = triggerRef.current?.getBoundingClientRect();
+    const menuRect = menuRef.current?.getBoundingClientRect();
+    const menuReady = Boolean(menuRect && menuRect.width > 1 && menuRect.height > 1);
+    const submenuOnRight = menuReady
+      ? menuRect!.left + menuRect!.width / 2 >= (trigger?.left ?? next.x)
+      : true;
+    const edge = menuReady
+      ? submenuOnRight
+        ? menuRect!.left
+        : menuRect!.right
+      : submenuOnRight
+        ? (trigger?.right ?? next.x)
+        : (trigger?.left ?? next.x);
+    const prevDist = submenuOnRight ? edge - prev.x : prev.x - edge;
+    const nextDist = submenuOnRight ? edge - next.x : next.x - edge;
+    if (nextDist > prevDist) aimRef.current = next;
   };
 
-  const scheduleClose = () => {
-    cancelClose();
-    closeTimer.current = window.setTimeout(() => setOpen(false), SUBMENU_CLOSE_MS);
+  const movingWithinSub = (event: React.PointerEvent) => {
+    const next = event.relatedTarget;
+    if (!(next instanceof Node)) return false;
+    return Boolean(triggerRef.current?.contains(next) || menuRef.current?.contains(next));
   };
 
-  const openSub = useCallback(() => {
-    cancelClose();
-    setOpen(true);
+  const closeSelf = useCallback(() => {
+    setOpen(false);
   }, []);
 
+  const openSub = useCallback(() => {
+    const trigger = triggerRef.current;
+    clearSubmenuGrace();
+    if (trigger) {
+      const parent = trigger.closest<HTMLElement>("[data-z8l-menu]");
+      layers.find((entry) => entry.root === parent)?.setActiveId(itemId(trigger));
+    }
+    closeOtherSubmenus(closeSelf);
+    openSubmenus.add(closeSelf);
+    setOpen(true);
+  }, [closeSelf]);
+
   const closeSub = useCallback((restoreFocus?: boolean) => {
-    cancelClose();
+    clearSubmenuGrace(triggerRef.current);
     restoreTrigger.current = Boolean(restoreFocus);
     setOpen(false);
   }, []);
+
+  const dismissSub = () => {
+    setOpen(false);
+    releaseSubmenuTrigger(triggerRef.current);
+  };
+
+  const leaveSub = (event: React.PointerEvent) => {
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (movingWithinSub(event)) {
+      clearSubmenuGrace(trigger);
+      return;
+    }
+    if (!trigger || !menu) {
+      dismissSub();
+      return;
+    }
+    const point = { x: event.clientX, y: event.clientY };
+    const triggerBox = trigger.getBoundingClientRect();
+    const menuBox = menu.getBoundingClientRect();
+    if (boxContains(triggerBox, point) || boxContains(menuBox, point)) return;
+    const fromMenu = event.currentTarget === menu;
+    const from = fromMenu ? menuBox : triggerBox;
+    const to = fromMenu ? triggerBox : menuBox;
+    if (to.width < 1 || to.height < 1) {
+      dismissSub();
+      return;
+    }
+    const fromBox = snapshotBox(from);
+    const toBox = snapshotBox(to);
+    const apex = aimApex(point, aimRef.current, fromBox);
+    if (!bridgeContains(point, apex, fromBox, toBox)) {
+      dismissSub();
+      return;
+    }
+    armSubmenuGrace({
+      trigger,
+      menu,
+      apex,
+      from: fromBox,
+      to: toBox,
+      close: dismissSub,
+    });
+    const item = menuItemAt(point);
+    if (item && item !== trigger) scheduleSubmenuGraceRest(point);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      openSubmenus.delete(closeSelf);
+      clearSubmenuGrace(triggerRef.current);
+      return;
+    }
+    openSubmenus.add(closeSelf);
+    return () => {
+      openSubmenus.delete(closeSelf);
+      clearSubmenuGrace(triggerRef.current);
+    };
+  }, [open, closeSelf]);
 
   useLayoutEffect(() => {
     if (open || !restoreTrigger.current) return;
@@ -641,8 +898,6 @@ export function MenuSubmenu({
 
   const pos = useFitOnScreen(menuRef, open, fit);
 
-  useEffect(() => () => cancelClose(), []);
-
   useEffect(() => {
     const trigger = triggerRef.current;
     if (!trigger) return;
@@ -654,8 +909,21 @@ export function MenuSubmenu({
   return (
     <div
       className={open ? "menu-sub is-open" : "menu-sub"}
-      onPointerEnter={openSub}
-      onPointerLeave={scheduleClose}
+      onPointerEnter={(event) => {
+        aimRef.current = { x: event.clientX, y: event.clientY };
+        const point = { x: event.clientX, y: event.clientY };
+        window.cancelAnimationFrame(enterFrame.current);
+        enterFrame.current = window.requestAnimationFrame(() => {
+          const trigger = triggerRef.current;
+          if (!trigger || bridgeStillHolds(trigger, point)) return;
+          openSub();
+        });
+      }}
+      onPointerMove={rememberAim}
+      onPointerLeave={(event) => {
+        window.cancelAnimationFrame(enterFrame.current);
+        leaveSub(event);
+      }}
     >
       <button
         ref={triggerRef}
@@ -685,8 +953,12 @@ export function MenuSubmenu({
               hints
               trigger={triggerRef.current}
               onClose={closeSub}
-              onPointerEnter={openSub}
-              onPointerLeave={scheduleClose}
+              onPointerEnter={(event) => {
+                rememberAim(event);
+                openSub();
+              }}
+              onPointerMove={rememberAim}
+              onPointerLeave={leaveSub}
               style={{
                 left: pos.left,
                 top: pos.top,

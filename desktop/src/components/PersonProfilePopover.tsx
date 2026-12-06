@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Building2, Globe, Mail, MapPin, Phone } from "lucide-react";
+import { Globe, MapPin, Phone } from "lucide-react";
 import {
   addMutedSender,
   isSenderMuted,
@@ -9,12 +9,10 @@ import {
 } from "../appPrefs";
 import { normalizeEmail } from "../teamAlignment";
 import { stepPersonItem } from "../personPopoverNav";
-import { hasSignatureDetails } from "../personProfile";
 import type { Person } from "../types";
 import { personPreview, personPreviewFocusKey } from "../uiPreview";
 import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
-import { EmptyState } from "./EmptyState";
 import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
 
 
@@ -115,6 +113,10 @@ export function PersonProfilePopover({
     const onDown = (event: MouseEvent) => {
       const node = event.target as Node | null;
       if (node && ref.current?.contains(node)) return;
+      const opener = returnFocusRef.current;
+      if (opener && node && (opener === node || opener.contains(node))) return;
+      const row = opener?.closest(".bubble-row");
+      if (node instanceof Element && row?.contains(node) && node.closest("[data-profile-toggle]")) return;
       event.preventDefault();
       close(true);
     };
@@ -124,25 +126,23 @@ export function PersonProfilePopover({
       event.stopPropagation();
       close(true);
     };
-    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDown), 0);
+    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDown, true), 0);
     document.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("mousedown", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
   }, []);
 
-  const rows: { key: string; icon: ReactNode; text: string; href?: string }[] = [
-    { key: "email", icon: <Mail size={13} strokeWidth={1.75} />, text: person.email, href: `mailto:${person.email}` },
-  ];
+  const rows: { key: string; icon: ReactNode; text: string; href?: string }[] = [];
   if (person.phone) rows.push({ key: "phone", icon: <Phone size={13} strokeWidth={1.75} />, text: person.phone });
-  if (person.company) rows.push({ key: "company", icon: <Building2 size={13} strokeWidth={1.75} />, text: person.company });
   if (person.website) {
     const href = person.website.includes("://") ? person.website : `https://${person.website}`;
     rows.push({ key: "website", icon: <Globe size={13} strokeWidth={1.75} />, text: person.website, href });
   }
   if (person.address) rows.push({ key: "address", icon: <MapPin size={13} strokeWidth={1.75} />, text: person.address });
+  const role = [person.title, person.company].filter(Boolean).join(" · ");
 
   const toggleMute = () => {
     const key = normalizeEmail(person.email);
@@ -210,15 +210,24 @@ export function PersonProfilePopover({
       onKeyDown={onPopoverKeyDown}
     >
       <div className="person-popover-head">
-        <Avatar person={person} size={36} />
+        <Avatar person={person} size={40} />
         <div className="person-popover-meta">
-          <span className="person-popover-kicker">Profile</span>
           <strong>{isSelf ? "You" : person.name}</strong>
-          {person.title ? <span>{person.title}</span> : null}
+          <a
+            className={["person-popover-email", selectedKey === "email" ? "is-selected" : ""].filter(Boolean).join(" ")}
+            href={`mailto:${person.email}`}
+            data-person-item=""
+            data-person-key="email"
+            onClick={(event) => event.stopPropagation()}
+            onFocus={() => setSelectedKey("email")}
+            onPointerEnter={() => setSelectedKey("email")}
+          >
+            {person.email}
+          </a>
+          {role ? <span className="person-popover-role">{role}</span> : null}
         </div>
       </div>
-      <section className="person-popover-section">
-        <div className="person-popover-kicker">Details</div>
+      {rows.length > 0 ? (
         <div className="person-popover-list" role="list">
           {rows.map((row) =>
             row.href ? (
@@ -229,7 +238,7 @@ export function PersonProfilePopover({
                 role="listitem"
                 data-person-item=""
                 data-person-key={row.key}
-                onClick={(e) => e.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
                 onFocus={() => setSelectedKey(row.key)}
                 onPointerEnter={() => setSelectedKey(row.key)}
               >
@@ -244,39 +253,7 @@ export function PersonProfilePopover({
             ),
           )}
         </div>
-        {!hasSignatureDetails(person) ? (
-          <EmptyState
-            compact
-            align="start"
-            title="No extra contact details"
-            detail="Title, phone, and company appear when they are in the signature."
-          />
-        ) : null}
-        {!isSelf ? (
-          <button
-            className={
-              [
-                "person-popover-chip",
-                exactMuted ? "is-on" : "",
-                selectedKey === "mute" ? "is-selected" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")
-            }
-            type="button"
-            data-person-item=""
-            data-person-key="mute"
-            disabled={senderMuted && !exactMuted}
-            title={senderMuted && !exactMuted ? "Muted by a domain rule in Settings" : undefined}
-            onClick={toggleMute}
-            onFocus={() => setSelectedKey("mute")}
-            onPointerEnter={() => setSelectedKey("mute")}
-          >
-            {exactMuted ? "Unmute sender" : "Mute sender"}
-            {muteNote ? <span className="person-popover-chip-note">{muteNote}</span> : null}
-          </button>
-        ) : null}
-      </section>
+      ) : null}
       {files.length > 0 ? (
         <section className="person-popover-section">
           <div className="person-popover-kicker">Files</div>
@@ -299,17 +276,22 @@ export function PersonProfilePopover({
           </div>
         </section>
       ) : null}
-      <footer className="person-popover-footer">
-        <span>
-          move
-        </span>
-        <span>
-          open
-        </span>
-        <span>
-          close
-        </span>
-      </footer>
+      {!isSelf ? (
+        <button
+          className={["person-popover-mute", exactMuted ? "is-on" : "", selectedKey === "mute" ? "is-selected" : ""].filter(Boolean).join(" ")}
+          type="button"
+          data-person-item=""
+          data-person-key="mute"
+          disabled={senderMuted && !exactMuted}
+          title={senderMuted && !exactMuted ? "Muted by a domain rule in Settings" : undefined}
+          onClick={toggleMute}
+          onFocus={() => setSelectedKey("mute")}
+          onPointerEnter={() => setSelectedKey("mute")}
+        >
+          {exactMuted ? "Unmute sender" : "Mute sender"}
+          {muteNote ? <span className="person-popover-chip-note">{muteNote}</span> : null}
+        </button>
+      ) : null}
     </div>,
     document.body,
   );

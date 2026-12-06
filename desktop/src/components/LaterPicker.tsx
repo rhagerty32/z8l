@@ -25,6 +25,7 @@ import {
 } from "../schedulePresets";
 import { formatSnoozeWhen, toDatetimeLocalValue } from "../snooze";
 import { EmptyState } from "./EmptyState";
+import { ScheduleWhenField, type ScheduleWhenFieldHandle } from "./ScheduleCalendar";
 
 function defaultLocalDatetime(): string {
   const date = new Date();
@@ -143,6 +144,7 @@ export const LaterPicker = forwardRef<
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
   const addFormRef = useRef<HTMLFormElement>(null);
+  const calendarRef = useRef<ScheduleWhenFieldHandle>(null);
   const [when, setWhen] = useState(defaultLocalDatetime);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -186,6 +188,7 @@ export const LaterPicker = forwardRef<
   useImperativeHandle(ref, () => ({
     submitCustom,
     handleEscape: () => {
+      if (calendarRef.current?.close()) return true;
       if (!addingRef.current) return false;
       setAdding(false);
       return true;
@@ -255,6 +258,7 @@ export const LaterPicker = forwardRef<
     if (!down && !up) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (isAddFormField(event.target)) return;
+    if (event.target instanceof Element && event.target.closest(".sched-cal-grid")) return;
     event.preventDefault();
     moveLaterFocus(down ? 1 : -1);
   };
@@ -414,19 +418,14 @@ export const LaterPicker = forwardRef<
       </section>
       <section className="send-later-well send-later-custom">
         <div className="send-later-kicker">Custom time</div>
-        <label className="send-later-field">
-          <span>Date and time</span>
-          <input
-            type="datetime-local"
-            data-later-item=""
-            value={when}
-            min={defaultLocalDatetime()}
-            onChange={(event) => {
-              setWhen(event.target.value);
-              setError(null);
-            }}
-          />
-        </label>
+        <ScheduleWhenField
+          ref={calendarRef}
+          value={when}
+          onChange={(next) => {
+            setWhen(next);
+            setError(null);
+          }}
+        />
         {unavailable && !error ? <p className="send-later-hint">{unavailable}</p> : null}
         {when && !unavailable ? (
           <p className="send-later-hint">

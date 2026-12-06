@@ -69,7 +69,11 @@ export function threadHeaderMore(selectedId?: string | null, active: Element | n
     const selected = usable(pane?.querySelector<HTMLElement>(HEADER_MORE) ?? null);
     if (selected) return selected;
   }
-  return usable(document.querySelector<HTMLElement>(`.thread-pane:not(.is-inactive) ${HEADER_MORE}`));
+  return (
+    usable(document.querySelector<HTMLElement>(`.thread-pane:not(.is-inactive) ${HEADER_MORE}`)) ??
+    usable(document.querySelector<HTMLElement>(`#shell-thread-actions ${HEADER_MORE}`)) ??
+    usable(document.querySelector<HTMLElement>(`#shell-pop-actions ${HEADER_MORE}`))
+  );
 }
 
 export function headerMenuPoint(anchor: HTMLElement): { x: number; y: number } {

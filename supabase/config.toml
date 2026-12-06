@@ -17,3 +17,8 @@ verify_jwt = false
 [functions.gmail-register]
 enabled = true
 verify_jwt = false
+
+# Scheduled send checks SCHEDULE_INGEST_KEY itself. Cron posts {"cron":true} with that bearer.
+[functions.scheduled-mail]
+enabled = true
+verify_jwt = false

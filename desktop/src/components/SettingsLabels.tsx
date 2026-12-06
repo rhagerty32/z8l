@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { colorsEqual, GMAIL_LABEL_PALETTE } from "../labelStorage";
+import { settingsFindId } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import {
   bindingFromEvent,
@@ -376,14 +377,12 @@ export function SettingsLabels({ state }: { state: AppState }) {
       </header>
 
       <div className="settings-body settings-labels-body">
-        <section className="label-settings-well">
+        <section className="label-settings-well" data-settings-find={settingsFindId("Your labels")}>
           <div className="label-settings-section-head">
             <h3 className="label-settings-kicker">Your labels</h3>
           </div>
           {empty ? (
             <EmptyState
-              quiet
-              align="start"
               title={emptyTitle}
               hint={
                 query ? (

@@ -3,10 +3,13 @@ import {
   AlignLeft,
   Bold,
   Italic,
+  Strikethrough,
+  Underline,
   Minus,
   Paperclip,
   Plus,
   Quote,
+  Send,
   Sparkles,
   Tag,
   User,
@@ -48,13 +51,13 @@ import {
   COMPOSER_COMMAND_EVENT,
   composerIsActive,
   focusComposerOrigin,
-  requestComposerCommand,
   type ComposerCommand,
 } from "../composerCommands";
 import {
   COMPOSER_TOOLBAR_TAB,
   focusAfterComposer,
   focusComposerField,
+  focusComposerTo,
   focusComposerToolbar,
   focusReplyMode,
 } from "../composerFields";
@@ -62,6 +65,9 @@ import { clearComposerSendFailure, composerSendFailed, subscribeComposerSendFail
 import { previewFromHTML } from "../replyDraft";
 import {
   applyBackground,
+  applyBlockTag,
+  clearActivePaint,
+  clearTypingFormatting,
   applyForeground,
   applyInlineCode,
   caretAnchor,
@@ -79,22 +85,29 @@ import {
   type TypingPaint,
 } from "../composerInlineFormat";
 import {
+  editorHasContent,
   editorPlainText,
   getEditorSettings,
   subscribeEditorSettings,
   type HeadingTag,
 } from "../editorSettings";
+import { clipboardOffersFile, filesFromClipboard, isPlainPaste, pastedImageTag, plainToHtml, sanitizePastedHtml } from "../composerPaste";
+import { desktopAPI } from "../desktopApi";
 import {
   eventMatchesShortcut,
+  getBindings,
   isRecordingShortcut,
   matchesAnyShortcut,
+  type ShortcutId,
 } from "../shortcuts";
+import { allowReplyFieldFocus, replyFocusShouldStick, shouldFocusReplyOnButtonClick } from "../replyFocus";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
-import { ReviewBar } from "./ReviewBar";
+import { ReviewMenu } from "./ReviewBar";
 import {
   composerReview,
+  reviewReady,
   setComposerReview,
   toggleComposerReview,
   useReviewWindow,
@@ -119,6 +132,7 @@ type FormatState = {
   block: HeadingTag;
   color: string | null;
   background: string | null;
+  code: boolean;
 };
 
 const defaultFormatState: FormatState = {
@@ -129,6 +143,7 @@ const defaultFormatState: FormatState = {
   block: "p",
   color: null,
   background: null,
+  code: false,
 };
 
 function isBlockTag(tag: string): boolean {
@@ -167,24 +182,28 @@ function inlineFormatCommand(command: string): InlineFormatId | null {
   return null;
 }
 
-function readFormatState(root: HTMLElement, typing: InlineFlags, paint: TypingPaint): FormatState {
+function readFormatState(root: HTMLElement, typing: InlineFlags, paint: TypingPaint, pinned: boolean): FormatState {
   const selection = window.getSelection();
-  if (!selection?.rangeCount) {
-    return { ...defaultFormatState, ...typing, color: paint.color, background: paint.background };
-  }
+  const fromTyping = (): FormatState => ({
+    ...defaultFormatState,
+    ...typing,
+    color: paint.color,
+    background: paint.background,
+    code: paint.code,
+  });
+  if (!selection?.rangeCount) return fromTyping();
 
   const range = selection.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) {
-    return { ...defaultFormatState, ...typing, color: paint.color, background: paint.background };
-  }
+  if (!root.contains(range.commonAncestorContainer)) return fromTyping();
 
-  const inline = range.collapsed ? typing : flagsForSelection(root, range);
-  const shown = range.collapsed ? paint : paintAtNode(range.startContainer, root);
+  const inline = range.collapsed || pinned ? typing : flagsForSelection(root, range);
+  const shown = range.collapsed || pinned ? paint : paintAtNode(range.startContainer, root);
   return {
     ...inline,
     block: blockTagAtSelection(root),
     color: shown.color,
     background: shown.background,
+    code: shown.code,
   };
 }
 
@@ -262,7 +281,28 @@ function insertHtmlAtRange(root: HTMLElement, range: Range, html: string) {
 }
 
 function isEmptyHtml(html: string) {
-  return editorPlainText(html).length === 0;
+  return !editorHasContent(html);
+}
+
+function hasRecipient(addressing: AddressBook | undefined) {
+  if (!addressing) return true;
+  return [...addressing.to, ...addressing.cc, ...addressing.bcc].some((email) => email.trim().length > 0);
+}
+
+function insertHtmlInEditor(root: HTMLElement, html: string) {
+  root.focus();
+  const selection = window.getSelection();
+  let range: Range | null = null;
+  if (selection?.rangeCount && root.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+    range = selection.getRangeAt(0);
+  } else {
+    range = document.createRange();
+    range.selectNodeContents(root);
+    range.collapse(false);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+  if (!document.execCommand("insertHTML", false, html)) insertHtmlAtRange(root, range, html);
 }
 
 function normalizeHtml(html: string) {
@@ -469,7 +509,23 @@ export function Composer({
   noticeKey?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const pointerFocus = useRef(false);
+  const tabFocus = useRef(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.key === "Tab") tabFocus.current = true;
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.key === "Tab") tabFocus.current = false;
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+    };
+  }, []);
   const discardRef = useRef<HTMLButtonElement>(null);
   const originRef = useRef<HTMLElement | null>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
@@ -484,6 +540,9 @@ export function Composer({
   const typingFormats = useRef<InlineFlags>({ ...emptyInlineFlags });
   const typingPaint = useRef<TypingPaint>({ ...emptyTypingPaint });
   const typingAnchor = useRef<{ node: Node; offset: number } | null>(null);
+  const stylePinned = useRef(false);
+  /** Color and highlight stay on new characters until Default, a none swatch, or ⌘\. */
+  const paintLocked = useRef(false);
   const editorSettings = useEditorSettings();
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
@@ -545,22 +604,42 @@ export function Composer({
   const readEditorFormatState = () => {
     const root = ref.current;
     if (!root) return defaultFormatState;
-    return readFormatState(root, typingFormats.current, typingPaint.current);
+    return readFormatState(root, typingFormats.current, typingPaint.current, stylePinned.current);
   };
 
-  const rememberPaint = (paint: TypingPaint) => {
+  const rememberPaint = (paint: TypingPaint, lock = false) => {
     typingPaint.current = paint;
+    if (lock) paintLocked.current = true;
+    stylePinned.current = true;
+    const selection = window.getSelection();
+    if (selection?.rangeCount) typingAnchor.current = caretAnchor(selection.getRangeAt(0));
   };
 
   const rememberTyping = (flags: InlineFlags) => {
     typingFormats.current = flags;
+    stylePinned.current = true;
     const selection = window.getSelection();
     if (selection?.rangeCount) {
       typingAnchor.current = caretAnchor(selection.getRangeAt(0));
     }
   };
 
+  const releasePinnedStyle = () => {
+    if (!stylePinned.current) return false;
+    const root = ref.current;
+    const selection = window.getSelection();
+    if (!root || !selection?.rangeCount) {
+      stylePinned.current = false;
+      return true;
+    }
+    const range = selection.getRangeAt(0);
+    if (root.contains(range.commonAncestorContainer) && sameCaretAnchor(range, typingAnchor.current)) return false;
+    stylePinned.current = false;
+    return true;
+  };
+
   const syncTypingFromCaret = () => {
+    if (stylePinned.current) return;
     const root = ref.current;
     const selection = window.getSelection();
     if (!root || !selection?.rangeCount) return;
@@ -573,9 +652,11 @@ export function Composer({
     typingFormats.current = range.collapsed
       ? flagsAtNode(range.startContainer, root)
       : flagsForSelection(root, range);
-    typingPaint.current = range.collapsed
-      ? { ...paintAtNode(range.startContainer, root), plain: false }
-      : paintAtNode(range.startContainer, root);
+    if (!paintLocked.current) {
+      typingPaint.current = range.collapsed
+        ? { ...paintAtNode(range.startContainer, root), plain: false }
+        : paintAtNode(range.startContainer, root);
+    }
     typingAnchor.current = range.collapsed ? caretAnchor(range) : null;
   };
 
@@ -603,7 +684,9 @@ export function Composer({
     const sel = window.getSelection();
     if (sel?.rangeCount) {
       rememberTyping(flagsAtNode(sel.getRangeAt(0).startContainer, root));
-      rememberPaint({ ...paintAtNode(sel.getRangeAt(0).startContainer, root), plain: false });
+      if (!paintLocked.current) {
+        rememberPaint({ ...paintAtNode(sel.getRangeAt(0).startContainer, root), plain: false });
+      }
     }
     emitHtmlChange();
     syncFormatStateNow();
@@ -650,6 +733,39 @@ export function Composer({
     selection.addRange(range);
   };
 
+  const clearTypingStyle = () => {
+    const root = ref.current;
+    if (!root) return;
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const inEditor = Boolean(range && root.contains(range.commonAncestorContainer));
+    if (inEditor && range && !range.collapsed) clearActivePaint(root);
+    else if (inEditor) clearTypingFormatting(root);
+    typingFormats.current = { ...emptyInlineFlags };
+    rememberPaint({ ...emptyTypingPaint }, true);
+    emitHtmlChange();
+    syncFormatStateNow();
+  };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const clearsTyping =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key === "\\" || event.code === "Backslash");
+      if (event.repeat || !clearsTyping) return;
+      const root = ref.current;
+      const target = event.target;
+      if (!root || !(target instanceof Node) || !root.contains(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      clearTypingStyle();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
   const resize = () => {
     const el = ref.current;
     if (!el) return;
@@ -674,6 +790,7 @@ export function Composer({
     }
     if (acceptedSuggestion.current) {
       acceptedSuggestion.current = false;
+      allowReplyFieldFocus();
       el.focus();
       placeCaretAtEnd(el);
     }
@@ -682,6 +799,10 @@ export function Composer({
 
   useEffect(() => {
     const sync = () => {
+      if (stylePinned.current) {
+        syncFormatState();
+        return;
+      }
       syncTypingFromCaret();
       syncFormatState();
     };
@@ -775,6 +896,42 @@ export function Composer({
     setSlashHighlight(0);
   };
 
+  const insertedOnKey = useRef(false);
+
+  /** Put the next character in ourselves. The browser otherwise drops a styled insert and types plain text. */
+  const insertPendingText = (text: string): boolean => {
+    const root = ref.current;
+    const selection = window.getSelection();
+    if (!root || !text || !selection?.rangeCount) return false;
+    if (!root.contains(selection.getRangeAt(0).commonAncestorContainer)) return false;
+    const wanted = typingFormats.current;
+    const wantedPaint = typingPaint.current;
+    const range = selection.getRangeAt(0);
+    const actual = flagsAtNode(range.startContainer, root);
+    const actualPaint = paintAtNode(range.startContainer, root);
+    const paintDiffers =
+      wantedPaint.plain ||
+      wantedPaint.color !== actualPaint.color ||
+      wantedPaint.background !== actualPaint.background ||
+      wantedPaint.code !== actualPaint.code;
+    const sticky =
+      paintLocked.current && Boolean(wantedPaint.color || wantedPaint.background || wantedPaint.code);
+    const plainLocked =
+      paintLocked.current && !wantedPaint.color && !wantedPaint.background && !wantedPaint.code;
+    if (flagsEqual(wanted, actual) && !paintDiffers && !sticky && !plainLocked) return false;
+    if (isEmptyHtml(root.innerHTML)) {
+      root.innerHTML = "";
+      placeCaretAtStart(root);
+    }
+    insertTextWithFlags(root, text, wanted, wantedPaint);
+    rememberTyping(wanted);
+    rememberPaint(wantedPaint, paintLocked.current);
+    emitHtmlChange();
+    syncFormatStateNow();
+    refreshSlash();
+    return true;
+  };
+
   const applySlashItem = (item: SlashMenuItem) => {
     const root = ref.current;
     if (!root || !canCommitSlash(item)) return;
@@ -825,7 +982,7 @@ export function Composer({
     const seed = previewSlashSeed();
     if (!seed) return;
     const root = ref.current;
-    if (!root || editorPlainText(root.innerHTML).length > 0) return;
+    if (!root || editorHasContent(root.innerHTML)) return;
     root.textContent = seed;
     placeCaretAtEnd(root);
     lastValue.current = root.innerHTML;
@@ -907,7 +1064,10 @@ export function Composer({
   const applyInlineKind = (kind: InlineFormatId) => {
     const el = ref.current;
     if (!el) return;
+    stylePinned.current = true;
     rememberTyping(toggleInlineFormat(el, kind, typingFormats.current));
+    allowReplyFieldFocus();
+    el.focus();
     syncFormatStateNow();
     emitHtmlChange();
   };
@@ -915,64 +1075,81 @@ export function Composer({
   const setForeground = (hex: string | null) => {
     const el = ref.current;
     if (!el) return;
+    stylePinned.current = true;
+    allowReplyFieldFocus();
     el.focus();
     restoreSelection();
-    rememberPaint({ ...typingPaint.current, color: hex, plain: false });
     const selection = window.getSelection();
     if (selection?.rangeCount && !selection.getRangeAt(0).collapsed) {
       applyForeground(el, hex);
       emitHtmlChange();
     }
+    rememberPaint({ ...typingPaint.current, color: hex, plain: false }, true);
     syncFormatStateNow();
   };
 
   const setBackground = (hex: string | null) => {
     const el = ref.current;
     if (!el) return;
+    stylePinned.current = true;
+    allowReplyFieldFocus();
     el.focus();
     restoreSelection();
-    rememberPaint({ ...typingPaint.current, background: hex, plain: false });
     const selection = window.getSelection();
     if (selection?.rangeCount && !selection.getRangeAt(0).collapsed) {
       applyBackground(el, hex);
       emitHtmlChange();
     }
+    rememberPaint({ ...typingPaint.current, background: hex, plain: false }, true);
     syncFormatStateNow();
   };
 
   const applyColorPreset = (id: ComposeColorPresetId) => {
     const el = ref.current;
     if (!el) return;
+    stylePinned.current = true;
+    allowReplyFieldFocus();
     el.focus();
     restoreSelection();
     const colors = presetPaint(id);
     if (id === "code") {
-      rememberPaint({ ...emptyTypingPaint, code: true });
       applyInlineCode(el, true);
+      rememberPaint({ ...emptyTypingPaint, code: true }, true);
       emitHtmlChange();
       syncFormatStateNow();
       return;
     }
-    rememberPaint({
-      color: colors.color,
-      background: colors.background,
-      code: false,
-      plain: false,
-    });
     const selection = window.getSelection();
-    const collapsed = !selection?.rangeCount || selection.getRangeAt(0).collapsed;
-    if (id === "default") applyInlineCode(el, false);
-    if (!collapsed) {
+    let range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    if (range && el.contains(range.commonAncestorContainer) && id === "default") {
+      applyInlineCode(el, false);
+      range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0) : null;
+    }
+    const inEditor = Boolean(range && el.contains(range.commonAncestorContainer));
+    const paints = Boolean(colors.color || colors.background);
+    if (range && inEditor && !range.collapsed && (paints || id === "default")) {
       applyForeground(el, colors.color);
       applyBackground(el, colors.background);
       emitHtmlChange();
+    } else if (inEditor && id === "default") {
+      clearActivePaint(el);
     }
+    rememberPaint(
+      {
+        color: colors.color,
+        background: colors.background,
+        code: false,
+        plain: false,
+      },
+      true,
+    );
     syncFormatStateNow();
   };
 
   const runFormat = (command: string, value?: string) => {
     const el = ref.current;
     if (!el) return;
+    allowReplyFieldFocus();
     el.focus();
     restoreSelection();
 
@@ -989,9 +1166,10 @@ export function Composer({
   const applyHeading = (tag: HeadingTag) => {
     const el = ref.current;
     if (!el) return;
+    allowReplyFieldFocus();
     el.focus();
     restoreSelection();
-    document.execCommand("formatBlock", false, tag === "p" ? "p" : tag);
+    applyBlockTag(el, tag === "p" ? "p" : tag);
     emitChange();
   };
 
@@ -999,7 +1177,7 @@ export function Composer({
     if (editorSettings.defaultSize === "p") return;
     const el = ref.current;
     if (!el || !isEmptyHtml(el.innerHTML)) return;
-    document.execCommand("formatBlock", false, editorSettings.defaultSize);
+    applyBlockTag(el, editorSettings.defaultSize);
   };
 
   const hasFormatButtons =
@@ -1011,7 +1189,7 @@ export function Composer({
     editorSettings.showItalic ||
     editorSettings.showSize;
 
-  const addFiles = async (fileList: FileList | null) => {
+  const addFiles = async (fileList: FileList | File[] | null) => {
     if (!fileList || !onPendingAttachmentsChange) return;
     const added: Attachment[] = [];
     for (const file of Array.from(fileList)) {
@@ -1029,10 +1207,48 @@ export function Composer({
     attachOverride.current = false;
   };
 
+  const placePastedFiles = (
+    root: HTMLElement,
+    range: Range | null,
+    ready: Array<{ name: string; mimeType: string; dataURL: string }>,
+  ) => {
+    const images = ready.filter((file) => file.mimeType.startsWith("image/"));
+    const others = ready.filter((file) => !file.mimeType.startsWith("image/"));
+    if (images.length) {
+      root.focus();
+      const sel = window.getSelection();
+      if (range && root.contains(range.commonAncestorContainer)) {
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+      insertHtmlInEditor(root, images.map((file) => pastedImageTag(file.dataURL, file.name)).join(""));
+      emitChange();
+    }
+    if (!others.length || !onPendingAttachmentsChange) return;
+    onPendingAttachmentsChange([
+      ...pendingAttachments,
+      ...others.map((file) => ({
+        id: crypto.randomUUID(),
+        filename: file.name || "Pasted file",
+        byteCount: dataUrlByteCount(file.dataURL),
+        kind: "file" as const,
+        dataURL: file.dataURL,
+      })),
+    ]);
+    setAttachWarn(false);
+    attachOverride.current = false;
+  };
+
   const reviewData = useReviewWindow();
-  const reviewOn = Boolean(
-    reviewKey && accountId && (reviewData.composer[reviewKey]?.enabled || composerReview(reviewKey, accountId).enabled),
-  );
+  const reviewDraft =
+    reviewKey && accountId ? (reviewData.composer[reviewKey] ?? composerReview(reviewKey, accountId)) : null;
+  const reviewOn = Boolean(reviewDraft && accountId && reviewDraft.enabled && reviewReady(accountId, reviewDraft));
+
+  useEffect(() => {
+    if (!reviewKey || !accountId || !reviewDraft?.enabled) return;
+    if (reviewReady(accountId, reviewDraft)) return;
+    setComposerReview(reviewKey, accountId, { enabled: false });
+  }, [reviewKey, accountId, reviewDraft]);
 
   useEffect(() => {
     if (!reviewKey || !accountId || !onSendReviewed) return;
@@ -1048,24 +1264,28 @@ export function Composer({
       if (eventMatchesShortcut(event, "sendWithReview")) {
         event.preventDefault();
         event.stopPropagation();
-        if (!composerReview(reviewKey, accountId).enabled) {
-          setComposerReview(reviewKey, accountId, { enabled: true });
-        }
+        if (isEmptyHtml(value) || !hasRecipient(addressing)) return;
+        const current = composerReview(reviewKey, accountId);
+        if (!reviewReady(accountId, current)) return;
+        if (!current.enabled) setComposerReview(reviewKey, accountId, { enabled: true });
         onSendReviewed();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [reviewKey, accountId, onSendReviewed]);
+  }, [reviewKey, accountId, onSendReviewed, value, addressing]);
+
+  const sendReady = !isEmptyHtml(value) && hasRecipient(addressing);
 
   const deliver = () => {
+    if (!sendReady) return;
     if (reviewOn) onSendReviewed?.();
     else onSend();
   };
 
   const trySend = () => {
     if (noticeKey) clearComposerSendFailure(noticeKey);
-    if (isEmptyHtml(value)) return;
+    if (!sendReady) return;
     if (
       pendingAttachments.length === 0 &&
       shouldWarnForgottenAttachment(editorPlainText(value)) &&
@@ -1085,7 +1305,7 @@ export function Composer({
   const sendAnyway = () => {
     attachOverride.current = true;
     setAttachWarn(false);
-    if (!isEmptyHtml(value)) deliver();
+    if (sendReady) deliver();
   };
 
   const canDiscardRef = useRef(canDiscard);
@@ -1121,6 +1341,7 @@ export function Composer({
 
   const resumeParked = () => {
     setParked(false);
+    allowReplyFieldFocus();
     window.requestAnimationFrame(() => ref.current?.focus());
   };
 
@@ -1197,7 +1418,9 @@ export function Composer({
         const account = accountIdRef.current;
         const send = onSendReviewedRef.current;
         if (!key || !account || !send) return;
-        if (!composerReview(key, account).enabled) setComposerReview(key, account, { enabled: true });
+        const current = composerReview(key, account);
+        if (!reviewReady(account, current)) return;
+        if (!current.enabled) setComposerReview(key, account, { enabled: true });
         send();
         return;
       }
@@ -1228,7 +1451,36 @@ export function Composer({
   const parkedText = parkedPreview || pendingAttachments[0]?.filename || "Write a reply";
 
   return (
-    <div className="composer-wrap" ref={wrapRef} onFocusCapture={rememberOrigin}>
+    <div
+      className="composer-wrap"
+      ref={wrapRef}
+      onFocusCapture={rememberOrigin}
+      onClickCapture={(event) => {
+        if (dock !== "reply" || event.button !== 0) return;
+        const button = event.target instanceof Element ? event.target.closest("button") : null;
+        if (!button) return;
+        const ignored = Boolean(
+          button.closest(".composer-editor, .composer-confirm, .composer-prompt, .slash-menu, [data-z8l-menu]"),
+        );
+        const focus = shouldFocusReplyOnButtonClick(
+          {
+            disabled: button.disabled,
+            shortcutId: button.dataset.shortcut ?? null,
+            popup: button.getAttribute("aria-haspopup"),
+            ignored,
+          },
+          (id) => Object.hasOwn(getBindings(), id) && Boolean(getBindings()[id as ShortcutId].key),
+        );
+        if (!focus) return;
+        const el = ref.current;
+        if (!el) return;
+        allowReplyFieldFocus();
+        el.focus();
+        const selection = window.getSelection();
+        const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+        if (!range || !el.contains(range.commonAncestorContainer)) placeCaretAtEnd(el);
+      }}
+    >
       <input
         ref={attachInputRef}
         className="composer-attach-input"
@@ -1302,180 +1554,6 @@ export function Composer({
             ) : null}
           </div>
         ) : null}
-        {hasFormatButtons ? (
-          <div className="composer-toolbar-frame">
-            <div
-              ref={toolbarRef}
-              className="composer-toolbar"
-              onFocus={(event) => {
-                const tool =
-                  event.target instanceof Element
-                    ? event.target.closest<HTMLElement>("[data-composer-tool]")
-                    : null;
-                if (!tool || tool.hasAttribute("disabled")) return;
-                primeRovingTab(event.currentTarget, "[data-composer-tool]", tool);
-              }}
-              onKeyDown={(event) => {
-                const plainTab =
-                  event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey;
-                const menuOpen = document.querySelector(
-                  ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .send-later-menu",
-                );
-                if (plainTab && !menuOpen) {
-                  if (event.shiftKey) {
-                    const trigger = wrapRef.current?.querySelector<HTMLElement>("[data-reply-opener]");
-                    const editor = wrapRef.current?.querySelector<HTMLElement>("[data-composer-field='body']");
-                    const back = trigger && !trigger.closest("[hidden]") ? trigger : editor;
-                    if (back && !back.closest("[hidden]")) {
-                      event.preventDefault();
-                      back.focus({ preventScroll: true });
-                      return;
-                    }
-                  } else if (focusAfterComposer(event.currentTarget)) {
-                    event.preventDefault();
-                    return;
-                  }
-                }
-                focusSibling(event, COMPOSER_TOOLBAR_TAB);
-              }}
-            >
-              <div className="composer-toolbar-groups">
-                <div className="composer-toolbar-group">
-                  {onPendingAttachmentsChange ? (
-                    <button
-                      className="composer-tool"
-                      type="button"
-                      data-composer-tool=""
-                      title="Attach file"
-                      aria-label="Attach file"
-                      onClick={() => attachInputRef.current?.click()}
-                    >
-                      <Paperclip size={15} strokeWidth={1.75} aria-hidden />
-                    </button>
-                  ) : null}
-                  {onDraftReply ? (
-                    <button
-                      className="composer-tool"
-                      type="button"
-                      data-composer-tool=""
-                      title={draftReplyHelp}
-                      aria-label={draftReplyHelp || "Draft a reply"}
-                      disabled={isDraftingReply || !draftReplyEnabled}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={onDraftReply}
-                    >
-                      <Sparkles size={15} strokeWidth={1.75} aria-hidden />
-                    </button>
-                  ) : null}
-                  {showHubSpot ? (
-                    <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
-                  ) : null}
-                  {onScheduleLater ? (
-                    <SendLaterMenu
-                      disabled={isEmptyHtml(value)}
-                      unavailable={scheduleHelp}
-                      onSchedule={onScheduleLater}
-                    />
-                  ) : null}
-                </div>
-                {editorSettings.showBold || editorSettings.showItalic ? (
-                  <>
-                    <span className="composer-toolbar-sep" aria-hidden />
-                    <div className="composer-toolbar-group">
-                      {editorSettings.showBold ? (
-                        <button
-                          className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
-                          type="button"
-                          data-composer-tool=""
-                          title="Bold"
-                          aria-label="Bold"
-                          aria-pressed={formatState.bold}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            captureSelection();
-                          }}
-                          onClick={() => runFormat("bold")}
-                        >
-                          <Bold size={15} strokeWidth={1.75} aria-hidden />
-                        </button>
-                      ) : null}
-                      {editorSettings.showItalic ? (
-                        <button
-                          className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
-                          type="button"
-                          data-composer-tool=""
-                          title="Italic"
-                          aria-label="Italic"
-                          aria-pressed={formatState.italic}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            captureSelection();
-                          }}
-                          onClick={() => runFormat("italic")}
-                        >
-                          <Italic size={15} strokeWidth={1.75} aria-hidden />
-                        </button>
-                      ) : null}
-                    </div>
-                  </>
-                ) : null}
-                {editorSettings.showSize ? (
-                  <>
-                    <span className="composer-toolbar-sep" aria-hidden />
-                    <div className="composer-toolbar-group">
-                      <ComposerSizeMenu
-                        value={formatState.block}
-                        onChange={applyHeading}
-                        onMouseDown={captureSelection}
-                      />
-                    </div>
-                  </>
-                ) : null}
-                <>
-                  <span className="composer-toolbar-sep" aria-hidden />
-                  <div className="composer-toolbar-group">
-                    <ComposerColorMenus
-                      color={formatState.color}
-                      background={formatState.background}
-                      onForeground={setForeground}
-                      onBackground={setBackground}
-                      onPreset={applyColorPreset}
-                      onMouseDown={captureSelection}
-                    />
-                  </div>
-                </>
-              </div>
-              {reviewKey && accountId ? (
-                <div className="composer-review-actions">
-                  <button
-                    type="button"
-                    className={reviewOn ? "composer-review-toggle is-on" : "composer-review-toggle"}
-                    aria-pressed={reviewOn}
-                    onClick={() => toggleComposerReview(reviewKey, accountId)}
-                  >
-                    Review Window
-                  </button>
-                  <button type="button" className="composer-send" onClick={() => trySend()}>
-                    {reviewOn ? "Send with review" : "Send"}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        {reviewOn && reviewKey && accountId ? (
-          <ReviewBar
-            accountId={accountId}
-            reviewKey={reviewKey}
-            recipientEmails={uniquedEmails([
-              ...(addressing?.to ?? []),
-              ...(addressing?.cc ?? []),
-              ...(addressing?.bcc ?? []),
-            ])}
-            people={people}
-          />
-        ) : null}
-
         {discardOpen ? (
           <div
             className="composer-confirm"
@@ -1683,6 +1761,9 @@ export function Composer({
             aria-activedescendant={slashOpen ? slashActiveId : undefined}
             data-placeholder={suggestionPlaceholder ? "" : shownPlaceholder}
             suppressContentEditableWarning
+            onPointerDown={() => {
+              pointerFocus.current = true;
+            }}
             onBeforeInput={(e) => {
               const root = ref.current;
               const selection = window.getSelection();
@@ -1698,35 +1779,81 @@ export function Composer({
               }
 
               if (native.inputType !== "insertText" || inserted == null) return;
-
-              if (isEmptyHtml(root.innerHTML)) {
-                root.innerHTML = "";
-                placeCaretAtStart(root);
+              if (insertedOnKey.current) {
+                insertedOnKey.current = false;
+                e.preventDefault();
+                return;
               }
-
-              const range = selection.getRangeAt(0);
-              const wanted = typingFormats.current;
-              const wantedPaint = typingPaint.current;
-              const actual = flagsAtNode(range.startContainer, root);
-              const actualPaint = paintAtNode(range.startContainer, root);
-              const paintDiffers =
-                wantedPaint.plain ||
-                wantedPaint.color !== actualPaint.color ||
-                wantedPaint.background !== actualPaint.background ||
-                wantedPaint.code !== actualPaint.code;
-              if (flagsEqual(wanted, actual) && !paintDiffers) return;
-
+              if (!insertPendingText(inserted)) return;
               e.preventDefault();
-              insertTextWithFlags(root, inserted, wanted, wantedPaint);
-              rememberTyping(wanted);
-              rememberPaint(wantedPaint);
-              emitHtmlChange();
-              syncFormatStateNow();
-              refreshSlash();
             }}
             onPaste={(e) => {
-              if (clipboardHasRichText(e.clipboardData)) return;
-              const plain = normalizeMarkdown(e.clipboardData?.getData("text/plain") ?? "");
+              const data = e.clipboardData;
+              const root = ref.current;
+              if (!data || !root) return;
+              if (isPlainPaste(e)) {
+                const plain = data.getData("text/plain");
+                if (!plain) return;
+                e.preventDefault();
+                insertHtmlInEditor(root, plainToHtml(plain));
+                emitChange();
+                return;
+              }
+              const files = filesFromClipboard(data);
+              if (files.length || clipboardOffersFile(data)) {
+                const htmlNow = data.getData("text/html");
+                const plainNow = data.getData("text/plain");
+                const selection = window.getSelection();
+                const range =
+                  selection?.rangeCount && root.contains(selection.getRangeAt(0).commonAncestorContainer)
+                    ? selection.getRangeAt(0).cloneRange()
+                    : null;
+                e.preventDefault();
+                void (async () => {
+                  const ready: Array<{ name: string; mimeType: string; dataURL: string }> = [];
+                  for (const file of files) {
+                    try {
+                      ready.push({
+                        name: file.name || "Pasted file",
+                        mimeType: file.type || "application/octet-stream",
+                        dataURL: await readFileAsDataURL(file),
+                      });
+                    } catch {
+                      continue;
+                    }
+                  }
+                  if (!ready.length) {
+                    const native = await desktopAPI()?.readClipboardFiles?.();
+                    if (Array.isArray(native)) ready.push(...native.filter((file) => file?.dataURL && file.mimeType));
+                  }
+                  if (ready.length) {
+                    placePastedFiles(root, range, ready);
+                    return;
+                  }
+                  const clean = htmlNow ? sanitizePastedHtml(htmlNow) : "";
+                  if (clean) {
+                    insertHtmlInEditor(root, clean);
+                    emitChange();
+                    return;
+                  }
+                  if (plainNow) {
+                    insertHtmlInEditor(root, plainToHtml(plainNow));
+                    emitChange();
+                  }
+                })();
+                return;
+              }
+              const html = data.getData("text/html");
+              if (html && clipboardHasRichText(data)) {
+                const clean = sanitizePastedHtml(html);
+                if (clean) {
+                  e.preventDefault();
+                  insertHtmlInEditor(root, clean);
+                  emitChange();
+                  return;
+                }
+              }
+              const plain = normalizeMarkdown(data.getData("text/plain") ?? "");
               if (!plain || !looksLikeMarkdown(plain)) return;
               e.preventDefault();
               captureSelection();
@@ -1737,8 +1864,10 @@ export function Composer({
               const root = ref.current;
               if (root && isEmptyHtml(root.innerHTML)) {
                 root.innerHTML = "";
-                rememberTyping({ ...emptyInlineFlags });
-                rememberPaint({ ...emptyTypingPaint });
+                if (!paintLocked.current) {
+                  rememberTyping({ ...emptyInlineFlags });
+                  rememberPaint({ ...emptyTypingPaint });
+                }
                 placeCaretAtStart(root);
                 emitHtmlChange();
                 syncFormatStateNow();
@@ -1747,7 +1876,24 @@ export function Composer({
               }
               emitChange();
             }}
-            onFocus={() => {
+            onFocus={(event) => {
+              const fromPointer = pointerFocus.current;
+              const fromTab = tabFocus.current;
+              pointerFocus.current = false;
+              tabFocus.current = false;
+              if (!replyFocusShouldStick({ dock, fromPointer, fromTab })) {
+                const row = document.querySelector<HTMLElement>(
+                  ".list-pane .conv-row.is-selected, .list-pane .pin-cell.is-selected",
+                );
+                const back =
+                  event.relatedTarget instanceof HTMLElement && event.relatedTarget.isConnected
+                    ? event.relatedTarget
+                    : null;
+                const restore = back && !back.closest(".composer-editor") ? back : row;
+                if (restore && restore !== event.currentTarget) restore.focus({ preventScroll: true });
+                else event.currentTarget.blur();
+                return;
+              }
               applyDefaultBlock();
               syncTypingFromCaret();
               syncFormatState();
@@ -1757,6 +1903,19 @@ export function Composer({
               syncFormatState();
             }}
             onMouseUp={() => {
+              const root = ref.current;
+              const selection = window.getSelection();
+              const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+              const inEditor = Boolean(root && range && root.contains(range.commonAncestorContainer));
+              if (stylePinned.current && inEditor && range?.collapsed) {
+                typingAnchor.current = caretAnchor(range);
+                syncFormatState();
+                return;
+              }
+              if (!releasePinnedStyle()) {
+                syncFormatState();
+                return;
+              }
               syncTypingFromCaret();
               syncFormatState();
             }}
@@ -1778,28 +1937,35 @@ export function Composer({
                 setAttachWarn(false);
                 return;
               }
+              if (
+                e.key.length === 1 &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !e.nativeEvent.isComposing &&
+                insertPendingText(e.key)
+              ) {
+                e.preventDefault();
+                insertedOnKey.current = true;
+                return;
+              }
+              if (
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                (e.key === "ArrowLeft" ||
+                  e.key === "ArrowRight" ||
+                  e.key === "ArrowUp" ||
+                  e.key === "ArrowDown" ||
+                  e.key === "Home" ||
+                  e.key === "End")
+              ) {
+                stylePinned.current = false;
+              }
               if (eventMatchesShortcut(e, "moveLineUp") || eventMatchesShortcut(e, "moveLineDown")) {
                 e.preventDefault();
                 const root = ref.current;
                 if (root && moveComposerLines(root, eventMatchesShortcut(e, "moveLineUp") ? -1 : 1)) emitChange();
-                return;
-              }
-              if (
-                e.key === "Escape" &&
-                !e.metaKey &&
-                !e.ctrlKey &&
-                !e.altKey &&
-                !e.shiftKey
-              ) {
-                if (
-                  document.querySelector(
-                    ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .slash-menu, .recipient-typeahead, .send-later-menu, .reply-mode-popover, .composer-confirm",
-                  )
-                ) {
-                  return;
-                }
-                e.preventDefault();
-                requestComposerCommand("minimize");
                 return;
               }
               const markdownKey = markdownCharFromKey(e.key, {
@@ -1837,8 +2003,12 @@ export function Composer({
                 !attachWarn
               ) {
                 const moved = e.shiftKey
-                  ? focusComposerField(e.currentTarget, -1)
-                  : focusReplyMode(e.currentTarget) || focusComposerToolbar(e.currentTarget);
+                  ? dock === "reply"
+                    ? focusComposerTo(e.currentTarget)
+                    : focusComposerField(e.currentTarget, -1)
+                  : dock === "reply"
+                    ? focusComposerToolbar(e.currentTarget)
+                    : focusReplyMode(e.currentTarget) || focusComposerToolbar(e.currentTarget);
                 if (moved) {
                   e.preventDefault();
                   return;
@@ -1904,10 +2074,248 @@ export function Composer({
             ))}
           </div>
         ) : null}
+        {hasFormatButtons ? (
+          <div className="composer-toolbar-frame">
+            <div
+              ref={toolbarRef}
+              className="composer-toolbar"
+              onFocus={(event) => {
+                const tool =
+                  event.target instanceof Element
+                    ? event.target.closest<HTMLElement>("[data-composer-tool]")
+                    : null;
+                if (!tool || tool.hasAttribute("disabled")) return;
+                primeRovingTab(event.currentTarget, "[data-composer-tool]", tool);
+              }}
+              onKeyDown={(event) => {
+                const plainTab =
+                  event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey;
+                const menuOpen = document.querySelector(
+                  ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .send-later-menu, .review-popover",
+                );
+                if (plainTab && !menuOpen) {
+                  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(COMPOSER_TOOLBAR_TAB)].filter(
+                    (el) => !el.hasAttribute("disabled") && !el.closest("[hidden]"),
+                  );
+                  const active =
+                    event.target instanceof Element
+                      ? event.target.closest<HTMLElement>(COMPOSER_TOOLBAR_TAB)
+                      : null;
+                  const index = active ? items.indexOf(active) : -1;
+                  const nextIndex = index + (event.shiftKey ? -1 : 1);
+                  const next = items[nextIndex];
+                  if (next) {
+                    event.preventDefault();
+                    for (const el of items) el.tabIndex = el === next ? 0 : -1;
+                    next.focus({ preventScroll: true });
+                    return;
+                  }
+                  if (event.shiftKey) {
+                    const editor = wrapRef.current?.querySelector<HTMLElement>("[data-composer-field='body']");
+                    if (editor && !editor.closest("[hidden]")) {
+                      event.preventDefault();
+                      editor.focus({ preventScroll: true });
+                      return;
+                    }
+                  } else if (focusAfterComposer(event.currentTarget)) {
+                    event.preventDefault();
+                    return;
+                  }
+                }
+                focusSibling(event, COMPOSER_TOOLBAR_TAB);
+              }}
+            >
+              <div className="composer-toolbar-groups">
+                <div className="composer-toolbar-group">
+                  {onPendingAttachmentsChange ? (
+                    <button
+                      className="composer-tool"
+                      type="button"
+                      data-composer-tool=""
+                      data-shortcut="attachFile"
+                      title="Attach file"
+                      aria-label="Attach file"
+                      onClick={() => attachInputRef.current?.click()}
+                    >
+                      <Paperclip size={15} strokeWidth={1.75} aria-hidden />
+                    </button>
+                  ) : null}
+                  {onDraftReply ? (
+                    <button
+                      className="composer-tool"
+                      type="button"
+                      data-composer-tool=""
+                      title={draftReplyHelp}
+                      aria-label={draftReplyHelp || "Draft a reply"}
+                      disabled={isDraftingReply || !draftReplyEnabled}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={onDraftReply}
+                    >
+                      <Sparkles size={15} strokeWidth={1.75} aria-hidden />
+                    </button>
+                  ) : null}
+                  {showHubSpot ? (
+                    <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
+                  ) : null}
+                </div>
+                {editorSettings.showBold ||
+                editorSettings.showItalic ||
+                editorSettings.showUnderline ||
+                editorSettings.showStrikethrough ? (
+                  <>
+                    <span className="composer-toolbar-sep" aria-hidden />
+                    <div className="composer-toolbar-group">
+                      {editorSettings.showBold ? (
+                        <button
+                          className={formatState.bold ? "composer-tool is-active" : "composer-tool"}
+                          type="button"
+                          data-composer-tool=""
+                          data-shortcut="formatBold"
+                          title="Bold"
+                          aria-label="Bold"
+                          aria-pressed={formatState.bold}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            captureSelection();
+                          }}
+                          onClick={() => runFormat("bold")}
+                        >
+                          <Bold size={15} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      ) : null}
+                      {editorSettings.showItalic ? (
+                        <button
+                          className={formatState.italic ? "composer-tool is-active" : "composer-tool"}
+                          type="button"
+                          data-composer-tool=""
+                          data-shortcut="formatItalic"
+                          title="Italic"
+                          aria-label="Italic"
+                          aria-pressed={formatState.italic}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            captureSelection();
+                          }}
+                          onClick={() => runFormat("italic")}
+                        >
+                          <Italic size={15} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      ) : null}
+                      {editorSettings.showUnderline ? (
+                        <button
+                          className={formatState.underline ? "composer-tool is-active" : "composer-tool"}
+                          type="button"
+                          data-composer-tool=""
+                          data-shortcut="formatUnderline"
+                          title="Underline"
+                          aria-label="Underline"
+                          aria-pressed={formatState.underline}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            captureSelection();
+                          }}
+                          onClick={() => runFormat("underline")}
+                        >
+                          <Underline size={15} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      ) : null}
+                      {editorSettings.showStrikethrough ? (
+                        <button
+                          className={formatState.strikethrough ? "composer-tool is-active" : "composer-tool"}
+                          type="button"
+                          data-composer-tool=""
+                          title="Strikethrough"
+                          aria-label="Strikethrough"
+                          aria-pressed={formatState.strikethrough}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            captureSelection();
+                          }}
+                          onClick={() => runFormat("strikeThrough")}
+                        >
+                          <Strikethrough size={15} strokeWidth={1.75} aria-hidden />
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
+                {editorSettings.showSize ? (
+                  <>
+                    <span className="composer-toolbar-sep" aria-hidden />
+                    <div className="composer-toolbar-group">
+                      <ComposerSizeMenu
+                        value={formatState.block}
+                        onChange={applyHeading}
+                        onMouseDown={captureSelection}
+                      />
+                    </div>
+                  </>
+                ) : null}
+                <>
+                  <span className="composer-toolbar-sep" aria-hidden />
+                  <div className="composer-toolbar-group">
+                    <ComposerColorMenus
+                      color={formatState.color}
+                      background={formatState.background}
+                      code={formatState.code}
+                      onForeground={setForeground}
+                      onBackground={setBackground}
+                      onPreset={applyColorPreset}
+                      onMouseDown={captureSelection}
+                    />
+                  </div>
+                </>
+              </div>
+              {reviewKey && accountId ? (
+                <div className="composer-review-actions">
+                  <ReviewMenu
+                    accountId={accountId}
+                    reviewKey={reviewKey}
+                    reviewOn={reviewOn}
+                    recipientEmails={uniquedEmails([
+                      ...(addressing?.to ?? []),
+                      ...(addressing?.cc ?? []),
+                      ...(addressing?.bcc ?? []),
+                    ])}
+                    people={people}
+                  />
+                  <div className="composer-send-split">
+                    <button
+                      type="button"
+                      className="composer-send"
+                      data-shortcut="send"
+                      aria-label={reviewOn ? "Send with review" : "Send"}
+                      title={reviewOn ? "Send with review" : "Send"}
+                      disabled={!sendReady}
+                      onClick={() => trySend()}
+                    >
+                      <Send size={15} strokeWidth={1.75} aria-hidden />
+                    </button>
+                    {onScheduleLater ? (
+                      <SendLaterMenu
+                        disabled={!sendReady}
+                        unavailable={scheduleHelp}
+                        onSchedule={onScheduleLater}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         </div>
       </div>
     </div>
   );
+}
+
+function dataUrlByteCount(dataURL: string): number {
+  const comma = dataURL.indexOf(",");
+  if (comma < 0) return 0;
+  const body = dataURL.slice(comma + 1);
+  const padding = body.endsWith("==") ? 2 : body.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((body.length * 3) / 4) - padding);
 }
 
 function readFileAsDataURL(file: File): Promise<string> {

@@ -12,6 +12,7 @@ import {
 import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
+import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
 import type { InboxSortMode } from "./types";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
@@ -33,7 +34,9 @@ export type UnreadAccent =
 export type OutgoingAccent = "z8l" | UnreadAccent;
 
 export type WaitingDismissControl = "done" | "icon";
-export type JevToneStyle = "chip" | "gradient";
+
+/** Extra action when a thread row is double-clicked. Single click still opens it. */
+export type ThreadDoubleClick = "none" | "rename" | "archive" | "unread" | "pop";
 
 export type AppPrefs = {
   sidebarOpen: boolean;
@@ -64,12 +67,9 @@ export type AppPrefs = {
   threadSplitRatio: number;
   threadSplitCol1: number;
   threadSplitRow: number;
-  /** Classify unread messages with Jev when a key is available. */
-  jevEnabled: boolean;
-  /** How Jev tone renders on a message. */
-  jevToneStyle: JevToneStyle;
-  /** Unread ordering inside an open thread. */
-  threadUnreadOrder: "prioritized" | "chronological";
+  /** What ⇧⌘C writes. The key itself is still a normal shortcut binding. */
+  copyShortcutTarget: CopyShortcutTarget;
+  threadDoubleClick: ThreadDoubleClick;
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -102,9 +102,8 @@ export const PREF_KEYS = {
   threadSplitRatio: "z8l.threadSplitRatio",
   threadSplitCol1: "z8l.threadSplitCol1",
   threadSplitRow: "z8l.threadSplitRow",
-  jevEnabled: "z8l.jevEnabled",
-  jevToneStyle: "z8l.jevToneStyle",
-  threadUnreadOrder: "z8l.threadUnreadOrder",
+  copyShortcutTarget: "z8l.copyShortcutTarget",
+  threadDoubleClick: "z8l.threadDoubleClick",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -121,8 +120,16 @@ export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] 
 ];
 
 export const OUTGOING_ACCENTS: { id: OutgoingAccent; title: string; hex: string }[] = [
-  { id: "z8l", title: "z8l", hex: "D57878" },
+  { id: "z8l", title: "z8l", hex: "3D7A59" },
   ...UNREAD_ACCENTS,
+];
+
+export const THREAD_DOUBLE_CLICKS: { id: ThreadDoubleClick; title: string; detail: string }[] = [
+  { id: "none", title: "Nothing", detail: "Double-click does not run an action." },
+  { id: "rename", title: "Rename", detail: "Open the rename dialog." },
+  { id: "archive", title: "Archive", detail: "Archive the thread. In Archive, this restores it." },
+  { id: "unread", title: "Unread", detail: "Mark the thread unread." },
+  { id: "pop", title: "Pop out", detail: "Open the thread in its own window." },
 ];
 
 export const WAITING_DISMISS_CONTROLS: { id: WaitingDismissControl; title: string; detail: string }[] = [
@@ -174,13 +181,13 @@ const DEFAULTS: AppPrefs = {
   threadSplitRatio: 0.5,
   threadSplitCol1: 1 / 3,
   threadSplitRow: 0.5,
-  jevEnabled: true,
-  jevToneStyle: "chip",
-  threadUnreadOrder: "prioritized",
+  copyShortcutTarget: "thread",
+  threadDoubleClick: "none",
 };
 
 const listeners = new Set<() => void>();
 let prefs: AppPrefs = loadPrefs();
+publishMailWatchPrefs(prefs);
 
 function emit() {
   for (const listener of listeners) listener();
@@ -307,12 +314,15 @@ function loadPrefs(): AppPrefs {
     threadSplitRatio: readStoredRatio(PREF_KEYS.threadSplitRatio, DEFAULTS.threadSplitRatio),
     threadSplitCol1: readStoredRatio(PREF_KEYS.threadSplitCol1, DEFAULTS.threadSplitCol1),
     threadSplitRow: readStoredRatio(PREF_KEYS.threadSplitRow, DEFAULTS.threadSplitRow),
-    jevEnabled: readBool(PREF_KEYS.jevEnabled, DEFAULTS.jevEnabled),
-    jevToneStyle: readString(PREF_KEYS.jevToneStyle, ["chip", "gradient"] as const, DEFAULTS.jevToneStyle),
-    threadUnreadOrder: readString(
-      PREF_KEYS.threadUnreadOrder,
-      ["prioritized", "chronological"] as const,
-      DEFAULTS.threadUnreadOrder,
+    copyShortcutTarget: readString(
+      PREF_KEYS.copyShortcutTarget,
+      COPY_SHORTCUT_TARGETS.map((item) => item.id),
+      DEFAULTS.copyShortcutTarget,
+    ),
+    threadDoubleClick: readString(
+      PREF_KEYS.threadDoubleClick,
+      THREAD_DOUBLE_CLICKS.map((item) => item.id),
+      DEFAULTS.threadDoubleClick,
     ),
   };
 }
@@ -377,7 +387,7 @@ export function accentHex(accent: UnreadAccent): string {
 }
 
 export function outgoingAccentHex(accent: OutgoingAccent): string {
-  return OUTGOING_ACCENTS.find((item) => item.id === accent)?.hex ?? "D57878";
+  return OUTGOING_ACCENTS.find((item) => item.id === accent)?.hex ?? "3D7A59";
 }
 
 export function applyListChrome(next: AppPrefs = prefs) {
@@ -441,11 +451,20 @@ function commit(next: AppPrefs) {
   persistFloat(PREF_KEYS.threadSplitRatio, next.threadSplitRatio);
   persistFloat(PREF_KEYS.threadSplitCol1, next.threadSplitCol1);
   persistFloat(PREF_KEYS.threadSplitRow, next.threadSplitRow);
-  persistBool(PREF_KEYS.jevEnabled, next.jevEnabled);
-  persistString(PREF_KEYS.jevToneStyle, next.jevToneStyle);
-  persistString(PREF_KEYS.threadUnreadOrder, next.threadUnreadOrder);
+  persistString(PREF_KEYS.copyShortcutTarget, next.copyShortcutTarget);
+  persistString(PREF_KEYS.threadDoubleClick, next.threadDoubleClick);
   applyListChrome(next);
+  publishMailWatchPrefs(next);
   emit();
+}
+
+function publishMailWatchPrefs(next: AppPrefs) {
+  if (typeof window === "undefined") return;
+  void desktopAPI()?.setMailWatchPrefs?.({
+    enabled: next.desktopNotificationsEnabled,
+    mutedSenders: next.mutedSenders,
+    mutedThreadIDs: next.mutedThreadIDs,
+  });
 }
 
 export function subscribeAppPrefs(listener: () => void) {

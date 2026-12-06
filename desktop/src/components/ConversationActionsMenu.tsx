@@ -1,23 +1,37 @@
-import { Bell, BellOff, Pencil, RotateCcw } from "lucide-react";
+import { AppWindow, Bell, BellOff, Copy, FileCode, Pencil, RotateCcw } from "lucide-react";
 import { isThreadMuted } from "../appPrefs";
+import { looksLikeHtml } from "../emailHtml";
 import { Icon } from "../icons";
 import { actions, conversationWaitingStatus, getState, type CountState } from "../store";
 import {
+  alignLabel,
   alignMute,
   alignPin,
   bulkArchive,
   bulkMarkRead,
   bulkMarkUnread,
+  bulkMove,
   bulkSpam,
   bulkTrash,
   bulkWaiting,
   idsTouching,
 } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
-import type { Conversation } from "../types";
+import type { Conversation, Mailbox, Message } from "../types";
 import type { ThreadPickerKind } from "../threadPicker";
-import { MenuDivider, MenuItem } from "./ContextMenu";
+import { MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
 import { CopyLinkItems } from "./CopyLinkItems";
+import { popOutThread } from "../popThread";
+import { formatShortcut, getBinding } from "../shortcuts";
+import { sortLabels } from "../labelStorage";
+import { LabelTagIcon } from "./LabelTag";
+
+const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [
+  { id: "inbox", label: "Inbox", icon: "primary" },
+  { id: "archive", label: "Archive", icon: "archive" },
+  { id: "spam", label: "Spam", icon: "spam" },
+  { id: "trash", label: "Trash", icon: "trash" },
+];
 
 export function ConversationActionsMenu({
   state,
@@ -25,12 +39,14 @@ export function ConversationActionsMenu({
   onClose,
   onRename,
   onOpenPicker,
+  onViewRaw,
 }: {
   state: CountState;
   conversation: Conversation;
   onClose: () => void;
   onRename: () => void;
   onOpenPicker?: (kind: ThreadPickerKind) => void;
+  onViewRaw: (section: "headers" | "plain" | "html") => void;
 }) {
   const run = (fn: () => void) => {
     fn();
@@ -40,6 +56,10 @@ export function ConversationActionsMenu({
   const waiting = conversationWaitingStatus(conversation, state);
   const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
   const canRemind = conversation.mailbox !== "trash" && conversation.mailbox !== "spam";
+  const labels = sortLabels(getState().gmailLabels);
+  const onLabels = new Set(conversation.userLabelIDs ?? []);
+  const threadMessages = state.messages[conversation.id] ?? [];
+  const htmlAvailable = threadMessages.some((message) => messageHasHtml(message));
 
   return (
     <>
@@ -48,6 +68,13 @@ export function ConversationActionsMenu({
         onClick={() => run(() => alignPin(idsTouching(conversation.id), conversation.id))}
       >
         {conversation.pinnedAt ? "Unpin" : "Pin"}
+      </MenuItem>
+      <MenuItem
+        icon={<AppWindow size={14} strokeWidth={1.75} />}
+        hint={formatShortcut(getBinding("popThread"))}
+        onClick={() => run(() => popOutThread(conversation.id))}
+      >
+        Pop out
       </MenuItem>
       {conversation.forkParentID ? (
         <MenuItem
@@ -98,18 +125,44 @@ export function ConversationActionsMenu({
       <MenuItem icon={<Pencil size={14} strokeWidth={1.75} />} onClick={() => run(onRename)}>
         Rename
       </MenuItem>
-      <MenuItem
-        icon={<Icon name="tag" size={14} />}
-        onClick={() => run(() => onOpenPicker?.("label"))}
-      >
-        Label
-      </MenuItem>
-      <MenuItem
-        icon={<Icon name="folder" size={14} />}
-        onClick={() => run(() => onOpenPicker?.("move"))}
-      >
-        Move
-      </MenuItem>
+      <MenuSubmenu label="Label" icon={<Icon name="tag" size={14} />}>
+        {labels.length === 0 ? (
+          <MenuItem disabled>No labels</MenuItem>
+        ) : (
+          labels.map((label) => {
+            const on = onLabels.has(label.id);
+            return (
+              <MenuItem
+                key={label.id}
+                icon={<LabelTagIcon label={label} size={14} />}
+                checked={on}
+                onClick={() => run(() => alignLabel(idsTouching(conversation.id), label.id, !on))}
+              >
+                {label.name}
+              </MenuItem>
+            );
+          })
+        )}
+      </MenuSubmenu>
+      <MenuSubmenu label="Move" icon={<Icon name="folder" size={14} />}>
+        {MOVE_FOLDERS.map((folder) => {
+          const here = conversation.mailbox === folder.id;
+          return (
+            <MenuItem
+              key={folder.id}
+              icon={<Icon name={folder.icon} size={14} />}
+              checked={here}
+              className={here ? "is-unavailable" : undefined}
+              onClick={() => {
+                if (here) return;
+                run(() => bulkMove(conversation.id, folder.id));
+              }}
+            >
+              {folder.label}
+            </MenuItem>
+          );
+        })}
+      </MenuSubmenu>
       {conversation.localTitle?.trim() ? (
         <MenuItem
           icon={<RotateCcw size={14} strokeWidth={1.75} />}
@@ -121,6 +174,7 @@ export function ConversationActionsMenu({
       <MenuDivider />
       {canArchive ? (
         <MenuItem
+          className="archive"
           icon={<Icon name="archive" size={14} />}
           onClick={() => run(() => bulkArchive(idsTouching(conversation.id)))}
         >
@@ -151,12 +205,31 @@ export function ConversationActionsMenu({
         </MenuItem>
       ) : null}
       <MenuDivider />
-      <CopyLinkItems
-        conversation={conversation}
-        messages={state.messages[conversation.id] ?? []}
-        message={null}
-        onDone={onClose}
-      />
+      <MenuSubmenu label="Copy" icon={<Copy size={14} strokeWidth={1.75} />}>
+        <CopyLinkItems
+          conversation={conversation}
+          messages={state.messages[conversation.id] ?? []}
+          message={null}
+          selfEmails={selfEmails(state)}
+          details
+          onDone={onClose}
+        />
+      </MenuSubmenu>
+      <MenuDivider />
+      <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
+        <div className="menu-kicker">Whole thread</div>
+        <MenuItem onClick={() => run(() => onViewRaw("headers"))}>Headers</MenuItem>
+        <MenuItem onClick={() => run(() => onViewRaw("plain"))}>Plain body</MenuItem>
+        <MenuItem
+          disabled={!htmlAvailable}
+          onClick={() => {
+            if (!htmlAvailable) return;
+            run(() => onViewRaw("html"));
+          }}
+        >
+          Rendered HTML
+        </MenuItem>
+      </MenuSubmenu>
       <MenuDivider />
       <MenuItem
         danger
@@ -166,5 +239,17 @@ export function ConversationActionsMenu({
         {conversation.mailbox === "trash" ? "Delete forever" : "Delete"}
       </MenuItem>
     </>
+  );
+}
+
+function messageHasHtml(message: Message): boolean {
+  return Boolean(message.rawHtmlBody?.trim() || message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : ""));
+}
+
+function selfEmails(state: CountState): Set<string> {
+  return new Set(
+    [state.account?.email, state.google?.email]
+      .filter((email): email is string => Boolean(email?.trim()))
+      .map((email) => email.toLowerCase()),
   );
 }

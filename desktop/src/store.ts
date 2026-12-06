@@ -2,8 +2,9 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 import { createKeyedMemo, createLastValueMemo, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
-import { desktopAPI, type Bootstrap, type BootstrapFlags, type DataMode, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type BootstrapFlags, type DataMode, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
+import { noteThreadOpened } from "./replyFocus";
 import { conversationTitle, snippet } from "./format";
 import {
   absorbPreviewReplies,
@@ -35,10 +36,9 @@ import {
   upsertReviewedSend,
   type ReviewedSend,
 } from "./reviewWindow";
-import { peopleMap, personal, seedPersonal } from "./fixtures";
-import { forgetOpenedUnread, noteVisibleThreads } from "./jevFocus";
+import { popThreadQuery } from "./popThread";
 import { mailMatches } from "./mailSearch";
-import { isUiPreviewEnv, listStatePreview, mailSearchPreview } from "./uiPreview";
+import { isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -90,7 +90,15 @@ import { getSignature } from "./signatureStore";
 import { mergeHubSpotBcc } from "./hubspotStore";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { noteComposerSendFailure } from "./composerNotice";
-import { editorPlainText } from "./editorSettings";
+import { editorHasContent, editorPlainText } from "./editorSettings";
+import {
+  composeDraftById,
+  composeDraftRecord,
+  forgetComposeDraft,
+  isComposeDraftId,
+  overlayComposeDrafts,
+  saveComposeDraft,
+} from "./composeDrafts";
 import { looksLikeHtml } from "./emailHtml";
 import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
 import {
@@ -102,6 +110,7 @@ import {
   type WaitingStatus,
 } from "./waiting";
 import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
+import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import {
   clearSnoozeUntil,
   dismissSnoozeUnread,
@@ -161,6 +170,8 @@ export type AppState = {
   selectedID: string | null;
   threadLayout: ThreadLayout | null;
   search: string;
+  /** Threads Gmail returned for `search`. Local matching cannot see the rest of the mailbox. */
+  remoteSearch: RemoteSearch | null;
   composing: boolean;
   /** Thread to restore when the new-message composer closes. */
   composeReturnId: string | null;
@@ -193,11 +204,20 @@ export type AppState = {
 export type CountState = Pick<AppState, "conversations" | "messages" | "account" | "google">;
 
 /** Everything `listedConversations` reads. */
-export type ListState = CountState & Pick<AppState, "people" | "gmailLabels" | "nav" | "search">;
+export type RemoteSearch = {
+  query: string;
+  ids: string[];
+  loading: boolean;
+  exhausted: boolean;
+  error: string | null;
+};
+
+export type ListState = CountState & Pick<AppState, "people" | "gmailLabels" | "nav" | "search" | "remoteSearch">;
 
 /** Fields that change while the user types, moves the list cursor or syncs. Panels that don't show them should not subscribe to them. */
 type VolatileKey =
   | "search"
+  | "remoteSearch"
   | "nav"
   | "selectedID"
   | "composing"
@@ -212,6 +232,7 @@ export type StableState = Omit<AppState, VolatileKey>;
 
 const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "search",
+  "remoteSearch",
   "nav",
   "selectedID",
   "composing",
@@ -230,7 +251,7 @@ function composeHasContent(draft: ComposeDraft): boolean {
       draft.cc?.length ||
       draft.bcc?.length ||
       draft.subject.trim() ||
-      editorPlainText(draft.body) ||
+      editorHasContent(draft.body) ||
       draft.attachments?.length ||
       draft.pendingLabels?.length,
   );
@@ -256,6 +277,7 @@ let state: AppState = {
   selectedID: null,
   threadLayout: null,
   search: "",
+  remoteSearch: null,
   composing: false,
   composeReturnId: null,
   compose: emptyCompose,
@@ -478,8 +500,106 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
+/** User closed the reading pane with ⌘W. Snapshots must not open the first thread again. */
+let readingClosed = false;
+
+/** The parked new-message draft currently open in the composer, if it was reopened. */
+let openComposeDraftId: string | null = null;
+
+function cloneCompose(draft: ComposeDraft): ComposeDraft {
+  return {
+    ...emptyCompose,
+    ...draft,
+    toEmails: draft.toEmails ? [...draft.toEmails] : [],
+    cc: draft.cc ? [...draft.cc] : [],
+    bcc: draft.bcc ? [...draft.bcc] : [],
+    pendingLabels: draft.pendingLabels ? [...draft.pendingLabels] : [],
+    attachments: (draft.attachments ?? []).map(copyAttachment),
+  };
+}
+
+function dropComposeDraftFromState(current: AppState, id: string): AppState {
+  if (!current.conversations.some((item) => item.id === id) && !current.messages[id]) return current;
+  const messages = { ...current.messages };
+  delete messages[id];
+  return {
+    ...current,
+    conversations: current.conversations.filter((item) => item.id !== id),
+    messages,
+  };
+}
+
+/** File the open new message into Drafts and clear the composer buffer. */
+function parkOpenCompose() {
+  if (!composeHasContent(state.compose)) {
+    if (openComposeDraftId) {
+      forgetComposeDraft(openComposeDraftId);
+      state = dropComposeDraftFromState(state, openComposeDraftId);
+      openComposeDraftId = null;
+    }
+    return;
+  }
+  const id = openComposeDraftId ?? `local-draft:${crypto.randomUUID()}`;
+  const compose = cloneCompose(state.compose);
+  const savedAt = new Date().toISOString();
+  saveComposeDraft(id, compose, savedAt);
+  openComposeDraftId = null;
+  const accountEmail = state.account?.email ?? "";
+  const record = composeDraftRecord(id, compose, accountEmail, savedAt);
+  const people = { ...state.people };
+  for (const email of record.message.recipientEmails) {
+    if (people[email]) continue;
+    const name = email.split("@")[0] || email;
+    people[email] = { name, email, initials: initialsFrom(name), color: "gray" };
+  }
+  state = {
+    ...state,
+    compose: emptyCompose,
+    people,
+    conversations: [record.conversation, ...state.conversations.filter((item) => item.id !== id)],
+    messages: { ...state.messages, [id]: [record.message] },
+  };
+}
+
+function releaseOpenComposeDraft() {
+  const id = openComposeDraftId;
+  if (!id) return;
+  openComposeDraftId = null;
+  forgetComposeDraft(id);
+  state = dropComposeDraftFromState(state, id);
+}
+
+function openStoredComposeDraft(id: string): boolean {
+  if (!isComposeDraftId(id) || !composeDraftById(id)) return false;
+  if (state.composing && openComposeDraftId === id) return true;
+  if (composeHasContent(state.compose) || openComposeDraftId) parkOpenCompose();
+  const stored = composeDraftById(id);
+  if (!stored) return false;
+  openComposeDraftId = id;
+  set({
+    composing: true,
+    selectedID: null,
+    threadLayout: null,
+    settingsOpen: false,
+    composeReturnId: state.selectedID ?? state.composeReturnId,
+    compose: cloneCompose(stored.compose),
+  });
+  return true;
+}
+
 function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
+  const prev = state;
   state = typeof patch === "function" ? patch(state) : { ...state, ...patch };
+  if (prev.composing && !state.composing && composeHasContent(state.compose)) parkOpenCompose();
+  if (state.selectedID) readingClosed = false;
+  if (
+    state.dataMode === "real" &&
+    state.account?.email &&
+    !state.composing &&
+    (prev.selectedID !== state.selectedID || prev.dataMode !== state.dataMode || prev.account?.email !== state.account.email)
+  ) {
+    writeOpenThread(state.account.email, readingClosed ? null : state.selectedID);
+  }
   emit();
 }
 
@@ -501,21 +621,23 @@ function markThreadOpened(id: string) {
   }
 }
 
-function visibleThreadIDs(selectedID: string | null, layout: ThreadLayout | null): string[] {
-  const ids: string[] = [];
-  if (selectedID) ids.push(selectedID);
-  for (const id of layout?.ids ?? []) {
-    if (!ids.includes(id)) ids.push(id);
-  }
-  return ids;
+function navIsUnread(nav: Nav = state.nav): boolean {
+  return resolveNav(nav, getAppPrefs().inboxSortMode).kind === "unread";
 }
 
-function messagesForVisibleThreads(
-  prev: Pick<AppState, "account" | "conversations" | "messages">,
-  selectedID: string | null,
-  layout: ThreadLayout | null,
-) {
-  return noteVisibleThreads(prev, visibleThreadIDs(selectedID, layout));
+function conversationsMarkingRead(conversations: Conversation[], ids: readonly string[]): Conversation[] {
+  if (ids.length === 0) return conversations;
+  const drop = new Set(ids);
+  return conversations.map((conversation) =>
+    drop.has(conversation.id) && conversation.unread ? { ...conversation, unread: false } : conversation,
+  );
+}
+
+function markReadNow(ids: readonly string[]) {
+  if (state.dataMode !== "real" || ids.length === 0) return;
+  const api = desktopAPI();
+  if (!api) return;
+  for (const id of ids) void api.markRead(id);
 }
 
 function prefersReducedMotion() {
@@ -673,12 +795,26 @@ function memoCount(s: CountState, key: string, compute: () => number): number {
 export const listedStats = listedMemo.stats;
 
 export function listedConversations(s: ListState = state): Conversation[] {
-  return listedMemo.get([...listInputs(s), s.nav, s.search], () => computeListedConversations(s));
+  const remote = s.remoteSearch;
+  return listedMemo.get(
+    [...listInputs(s), s.nav, s.search, remote?.query ?? "", remote?.ids.join("\n") ?? ""],
+    () => computeListedConversations(s),
+  );
 }
 
 function computeListedConversations(s: ListState): Conversation[] {
   const query = s.search.trim();
   if (query) {
+    const remote = s.remoteSearch && s.remoteSearch.query === query ? s.remoteSearch : null;
+    if (remote) {
+      const byId = new Map(s.conversations.map((conversation) => [conversation.id, conversation]));
+      const ordered: Conversation[] = [];
+      for (const id of remote.ids) {
+        const conversation = byId.get(id);
+        if (conversation) ordered.push(conversation);
+      }
+      return ordered;
+    }
     const selfEmails = [s.account?.email, s.google?.email].filter((email): email is string => Boolean(email));
     return s.conversations
       .map((conversation) => {
@@ -768,6 +904,11 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
 
 export function unreadCount(s: CountState, nav: Nav): number {
   return memoCount(s, `unread|${JSON.stringify(nav)}`, () => s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length);
+}
+
+/** Unread threads currently shown in a sidebar list. */
+export function unreadConversationIds(nav: Nav, s: CountState = state): string[] {
+  return s.conversations.filter((c) => c.unread && inNav(c, nav, s)).map((c) => c.id);
 }
 
 export function waitingCount(s: CountState): number {
@@ -878,24 +1019,13 @@ function enrichPeopleFromMessages(
   return next;
 }
 
-function dummyMailbox(): Pick<AppState, "account" | "people" | "conversations" | "messages" | "selectedID"> {
-  const seed = seedPersonal();
-  const selectedID = seed.conversations.find((c) => c.unread)?.id ?? seed.conversations[0]?.id ?? null;
-  const messages = messagesForVisibleThreads(
-    { account: personal, conversations: seed.conversations, messages: seed.messages },
-    selectedID,
-    null,
-  );
+function emptyMailbox(): Pick<AppState, "account" | "people" | "conversations" | "messages" | "selectedID"> {
   return {
-    account: personal,
-    people: withLockedNames(enrichPeopleFromMessages(peopleMap(), messages)),
-    conversations: overlaySnoozeUnread(
-      overlayConversationLabels(
-        seed.conversations.map((c) => (c.id === selectedID ? { ...c, unread: false } : c)),
-      ),
-    ),
-    messages,
-    selectedID,
+    account: null,
+    people: {},
+    conversations: [],
+    messages: {},
+    selectedID: null,
   };
 }
 
@@ -903,6 +1033,33 @@ function pickSelected(conversations: Conversation[], nav: Nav, current: string |
   const listed = listedConversations({ ...state, conversations, nav });
   if (current && listed.some((c) => c.id === current)) return current;
   return listed[0]?.id ?? null;
+}
+
+const OPEN_THREAD_KEY = "z8l.openThread";
+
+/** Last thread this account had open. `id: null` means the reading pane was closed. */
+function readOpenThread(account: string): { known: boolean; id: string | null } {
+  if (!account || typeof localStorage === "undefined") return { known: false, id: null };
+  try {
+    const raw = localStorage.getItem(OPEN_THREAD_KEY);
+    if (!raw) return { known: false, id: null };
+    const parsed = JSON.parse(raw) as { account?: string; id?: string | null };
+    if (parsed.account !== account) return { known: false, id: null };
+    if (parsed.id === null) return { known: true, id: null };
+    if (typeof parsed.id === "string" && parsed.id) return { known: true, id: parsed.id };
+    return { known: false, id: null };
+  } catch {
+    return { known: false, id: null };
+  }
+}
+
+function writeOpenThread(account: string, id: string | null) {
+  if (!account || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(OPEN_THREAD_KEY, JSON.stringify({ account, id }));
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
@@ -941,28 +1098,20 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
 
   if (boot.dataMode === "dummy") {
     resetMailNotifications();
-    const dummyReady = state.account?.email === personal.email && state.conversations.length > 0;
-    if (!dummyReady) {
-      set({
-        ...flags,
-        ...dummyMailbox(),
-        nav: defaultInboxNav(getAppPrefs().inboxSortMode),
-        search: "",
-        composing: false,
-        compose: emptyCompose,
-      });
-      return;
-    }
-    set(flags);
+    cancelRemoteSearch();
+    set({
+      ...flags,
+      ...emptyMailbox(),
+      nav: defaultInboxNav(getAppPrefs().inboxSortMode),
+      search: "",
+      remoteSearch: null,
+      composing: false,
+      compose: emptyCompose,
+    });
     return;
   }
 
   const mail = overlayScheduledSends(overlayPendingSends(boot));
-  const selectedID = boot.focusConversationID && mail.conversations.some((c) => c.id === boot.focusConversationID)
-    ? boot.focusConversationID
-    : resetSelection
-      ? pickSelected(mail.conversations, defaultInboxNav(getAppPrefs().inboxSortMode), null)
-      : pickSelected(mail.conversations, state.nav, state.selectedID);
   const remoteLabels = applyRemoteGmailLabels(boot.gmailLabels);
   const conversations = overlaySnoozeUnread(
     overlayConversationLabels(
@@ -972,19 +1121,64 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       })),
     ),
   );
+  const popped = popThreadQuery();
+  const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
+  // A reload used to select the first listed row (pinned threads sort first) and only
+  // afterwards restore the saved thread, so the pinned row flashed open on every start.
+  const cold =
+    !boot.focusConversationID &&
+    !locked &&
+    (resetSelection || (state.conversations.length === 0 && !state.selectedID));
+  let selectedID: string | null;
+  if (locked) {
+    selectedID = locked;
+  } else if (boot.focusConversationID && conversations.some((item) => item.id === boot.focusConversationID)) {
+    selectedID = boot.focusConversationID;
+  } else if (cold) {
+    const saved = readOpenThread(boot.account?.email ?? "");
+    if (saved.known && saved.id && conversations.some((item) => item.id === saved.id)) {
+      selectedID = saved.id;
+      readingClosed = false;
+    } else {
+      selectedID = null;
+      readingClosed = true;
+    }
+  } else {
+    selectedID = pickSelected(conversations, state.nav, state.selectedID);
+  }
+  if (boot.focusConversationID || locked) readingClosed = false;
+  const focused = boot.focusConversationID
+    ? conversations.find((item) => item.id === boot.focusConversationID)
+    : undefined;
+  const openedPop = Boolean(locked && locked !== state.selectedID);
+  const drafted = overlayComposeDrafts(
+    conversations,
+    mail.messages,
+    boot.account?.email ?? state.account?.email ?? "",
+    openComposeDraftId,
+  );
   set({
     ...flags,
+    ...(focused ? { nav: navForConversation(focused), composing: false, settingsOpen: false } : {}),
     account: boot.account,
-    people: withLockedNames(enrichPeopleFromMessages(boot.people, mail.messages)),
-    conversations,
-    messages: mail.messages,
-    selectedID,
-    threadLayout:
-      !resetSelection && !boot.focusConversationID
-        ? retainLayout(state.threadLayout, (id) => conversations.some((item) => item.id === id))
+    people: withLockedNames(enrichPeopleFromMessages(boot.people, drafted.messages)),
+    conversations: drafted.conversations,
+    messages: drafted.messages,
+    selectedID: locked ?? (readingClosed ? null : selectedID),
+    threadLayout: locked
+      ? null
+      : !resetSelection && !boot.focusConversationID
+        ? retainLayout(state.threadLayout, (id) => drafted.conversations.some((item) => item.id === id))
         : null,
     gmailLabels: remoteLabels.labels,
   });
+  if (openedPop && locked && boot.dataMode === "real") {
+    void desktopAPI()?.markRead(locked);
+    void desktopAPI()?.hydrateThread(locked);
+  } else if (cold && selectedID && boot.dataMode === "real") {
+    void desktopAPI()?.hydrateThread(selectedID);
+  }
+  hydrateOpenPartials();
   ingestMailSnapshot({
     dataMode: boot.dataMode,
     accountEmail: boot.account?.email ?? null,
@@ -993,6 +1187,24 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     messages: state.messages,
   });
   applyDueSnoozes();
+}
+
+const hydratedPartialKeys = new Set<string>();
+
+/** A live sync only carries Gmail's snippet. Fetch the open thread so the signature and phone are intact. */
+function hydrateOpenPartials() {
+  if (state.dataMode !== "real") return;
+  const ids = new Set<string>();
+  if (state.selectedID) ids.add(state.selectedID);
+  for (const id of state.threadLayout?.ids ?? []) ids.add(id);
+  for (const id of ids) {
+    const partials = (state.messages[id] ?? []).filter((message) => message.isPartial).map((message) => message.id);
+    if (!partials.length) continue;
+    const key = `${id}:${partials.join(",")}`;
+    if (hydratedPartialKeys.has(key)) continue;
+    hydratedPartialKeys.add(key);
+    void desktopAPI()?.hydrateThread(id);
+  }
 }
 
 let resyncing = false;
@@ -1103,7 +1315,15 @@ function applyDelta(delta: MailDelta) {
   const next = { ...state, conversations, messages };
   const current = state.selectedID ? conversations.find((c) => c.id === state.selectedID) : undefined;
   const keepSelected = Boolean(current) && !state.search.trim() && inNav(current!, state.nav, next);
-  const selectedID = keepSelected ? state.selectedID : pickSelected(conversations, state.nav, state.selectedID);
+  const popped = popThreadQuery();
+  const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
+  const selectedID = locked
+    ? locked
+    : readingClosed
+      ? null
+      : keepSelected
+        ? state.selectedID
+        : pickSelected(conversations, state.nav, state.selectedID);
   set({
     ...snapshotFlags(delta),
     account: delta.account,
@@ -1111,9 +1331,11 @@ function applyDelta(delta: MailDelta) {
     conversations,
     messages,
     selectedID,
-    threadLayout: state.threadLayout
-      ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
-      : state.threadLayout,
+    threadLayout: readingClosed
+      ? null
+      : state.threadLayout
+        ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
+        : state.threadLayout,
   });
   ingestMailDelta({
     accountEmail: delta.account?.email ?? null,
@@ -1226,15 +1448,12 @@ function startSnoozeClock() {
 export async function boot() {
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
-    const mail = dummyMailbox();
-    const blankList = listStatePreview() !== "off";
     const previewSearch = mailSearchPreview();
     set({
       electron: false,
       dataMode: "dummy",
       uiPreview: isUiPreviewEnv(),
-      ...mail,
-      selectedID: blankList ? null : mail.selectedID,
+      ...emptyMailbox(),
       ...(previewSearch ? { search: previewSearch } : {}),
     });
     applyDueSnoozes();
@@ -1259,7 +1478,7 @@ export async function boot() {
   } catch (error) {
     set({
       electron: true,
-      ...dummyMailbox(),
+      ...emptyMailbox(),
       authError: error instanceof Error ? error.message : String(error),
     });
     applyDueSnoozes();
@@ -1272,6 +1491,53 @@ export async function boot() {
     if (on === notifyPref) return;
     notifyPref = on;
     syncAllSnoozeNotifications();
+  });
+}
+
+let remoteSearchGen = 0;
+
+function beginRemoteSearch(): number {
+  remoteSearchGen += 1;
+  return remoteSearchGen;
+}
+
+function cancelRemoteSearch() {
+  remoteSearchGen += 1;
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  return "Couldn’t search Gmail";
+}
+
+function mergeSearchIds(current: string[], incoming: string[]): string[] {
+  if (incoming.length === 0) return current;
+  const seen = new Set(current);
+  const next = current.slice();
+  for (const id of incoming) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    next.push(id);
+  }
+  return next;
+}
+
+function finishRemoteSearch(gen: number, query: string, result: SearchMailResult, append: boolean) {
+  if (gen !== remoteSearchGen) return;
+  const prev = state.remoteSearch;
+  if (!prev || prev.query !== query) return;
+  if (result.stale) {
+    set({ remoteSearch: { ...prev, loading: false } });
+    return;
+  }
+  set({
+    remoteSearch: {
+      query,
+      ids: append ? mergeSearchIds(prev.ids, result.conversationIDs) : result.conversationIDs,
+      loading: false,
+      exhausted: result.exhausted,
+      error: result.error ?? null,
+    },
   });
 }
 
@@ -1387,46 +1653,56 @@ export function actions() {
           ? state.selectedID
           : (listed[0]?.id ?? null);
       if (selectedID) dismissSnoozeUnread(selectedID);
+      const clearIDs = readClearsOnNav({
+        fromUnread: navIsUnread(),
+        toUnread: navIsUnread(nav),
+        fromID: state.selectedID,
+        toID: selectedID,
+      });
       set({
         nav,
         composing: false,
         selectedID,
-        conversations: state.conversations.map((c) =>
-          c.id === selectedID ? { ...c, unread: false } : c,
-        ),
-        messages: messagesForVisibleThreads(state, selectedID, state.threadLayout),
+        conversations: conversationsMarkingRead(state.conversations, clearIDs),
+        messages: state.messages,
       });
-      if (selectedID && state.dataMode === "real") {
-        void desktopAPI()?.markRead(selectedID);
-        void desktopAPI()?.hydrateThread(selectedID);
-      }
+      markReadNow(clearIDs);
+      if (selectedID && state.dataMode === "real") void desktopAPI()?.hydrateThread(selectedID);
     },
 
     selectConversation(id: string) {
+      if (openStoredComposeDraft(id)) return;
       if (isMultiLayout(state.threadLayout)) {
         actions().focusPane(id);
         return;
       }
+      if (id !== state.selectedID || state.composing) noteThreadOpened();
       dismissSnoozeUnread(id);
       const from = state.conversations.find((c) => c.id === state.selectedID);
       const to = state.conversations.find((c) => c.id === id);
+      const clearID = readClearOnSelect({
+        inUnread: navIsUnread(),
+        fromID: state.selectedID,
+        toID: id,
+      });
       runWithForkTransition(from, to, () => {
         set((prev) => ({
           ...prev,
           selectedID: id,
           composing: false,
-          conversations: prev.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-          messages: messagesForVisibleThreads(prev, id, prev.threadLayout),
+          conversations: conversationsMarkingRead(prev.conversations, clearID ? [clearID] : []),
+          messages: prev.messages,
         }));
       });
+      if (clearID) markReadNow([clearID]);
       if (state.dataMode === "real") {
-        void desktopAPI()?.markRead(id);
         void desktopAPI()?.hydrateThread(id);
         threadPrefetcher.schedule(id, from?.id ?? null);
       }
     },
 
     placeThread(id: string, zone: PlaceZone) {
+      if (openStoredComposeDraft(id)) return;
       if (!state.conversations.some((c) => c.id === id)) return;
       const result = placePane(state.threadLayout, state.selectedID, id, zone);
       if (!result) return;
@@ -1435,13 +1711,15 @@ export function actions() {
         selectedID: result.selectedID,
         composing: false,
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-        messages: messagesForVisibleThreads(state, result.selectedID, result.layout),
+        messages: state.messages,
       });
       markThreadOpened(id);
     },
 
     focusPane(id: string) {
+      if (openStoredComposeDraft(id)) return;
       if (!state.conversations.some((c) => c.id === id)) return;
+      if (id !== state.selectedID || state.composing) noteThreadOpened();
       if (layoutHasID(state.threadLayout, id)) {
         if (id === state.selectedID) {
           markThreadOpened(id);
@@ -1451,7 +1729,7 @@ export function actions() {
           selectedID: id,
           composing: false,
           conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-          messages: messagesForVisibleThreads(state, id, state.threadLayout),
+          messages: state.messages,
         });
         markThreadOpened(id);
         return;
@@ -1463,7 +1741,7 @@ export function actions() {
           selectedID: id,
           composing: false,
           conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-          messages: messagesForVisibleThreads(state, id, threadLayout),
+          messages: state.messages,
         });
         markThreadOpened(id);
         return;
@@ -1472,7 +1750,7 @@ export function actions() {
         selectedID: id,
         composing: false,
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-        messages: messagesForVisibleThreads(state, id, state.threadLayout),
+        messages: state.messages,
       });
       markThreadOpened(id);
     },
@@ -1480,6 +1758,12 @@ export function actions() {
     unsplit() {
       if (!state.threadLayout) return;
       set({ threadLayout: null });
+    },
+
+    /** Leave the reading pane with nothing selected. A later sync must not reopen a thread. */
+    closeReading() {
+      readingClosed = true;
+      set({ selectedID: null, threadLayout: null, composing: false });
     },
 
     removeFromSplit(id: string) {
@@ -1499,7 +1783,54 @@ export function actions() {
     },
 
     setSearch(search: string) {
-      set({ search });
+      cancelRemoteSearch();
+      set({ search, remoteSearch: null });
+    },
+
+    /** Filter the list and search the whole mailbox through Gmail. */
+    searchGmail(query: string) {
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      const gen = beginRemoteSearch();
+      set({
+        search: trimmed,
+        remoteSearch: { query: trimmed, ids: [], loading: true, exhausted: false, error: null },
+      });
+      const api = desktopAPI();
+      if (!api?.searchMail || state.dataMode !== "real") {
+        cancelRemoteSearch();
+        set({ search: trimmed, remoteSearch: null });
+        return;
+      }
+      void api
+        .searchMail({ query: trimmed, more: false })
+        .then((result) => finishRemoteSearch(gen, trimmed, result, false))
+        .catch((error) =>
+          finishRemoteSearch(gen, trimmed, { conversationIDs: [], exhausted: false, added: 0, error: errorText(error) }, false),
+        );
+    },
+
+    /** Next page of the Gmail search already on screen. */
+    loadMoreSearch(): Promise<{ added: number; exhausted: boolean }> {
+      const remote = state.remoteSearch;
+      const query = state.search.trim();
+      if (!remote || remote.query !== query || remote.loading || remote.exhausted) {
+        return Promise.resolve({ added: 0, exhausted: Boolean(remote?.exhausted) });
+      }
+      const gen = remoteSearchGen;
+      set({ remoteSearch: { ...remote, loading: true, error: null } });
+      const api = desktopAPI();
+      if (!api?.searchMail) return Promise.resolve({ added: 0, exhausted: true });
+      return api
+        .searchMail({ query, more: true })
+        .then((result) => {
+          finishRemoteSearch(gen, query, result, true);
+          return { added: result.stale ? 0 : result.conversationIDs.length, exhausted: result.exhausted };
+        })
+        .catch((error) => {
+          finishRemoteSearch(gen, query, { conversationIDs: [], exhausted: false, added: 0, error: errorText(error) }, true);
+          return { added: 0, exhausted: false };
+        });
     },
 
     /** Replace a reply draft from outside the editor. Typing never comes through here; see replyDrafts.ts. */
@@ -1514,8 +1845,7 @@ export function actions() {
         return;
       }
       const html = getReplyDraft(conversationID);
-      const body = editorPlainText(html);
-      if (!body || !state.account) return;
+      if (!editorHasContent(html) || !state.account) return;
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
@@ -1681,25 +2011,25 @@ export function actions() {
         set({ settingsOpen: true, settingsSection: "accounts" });
         return;
       }
-      const resume = !seed && composeHasContent(state.compose);
+      if (composeHasContent(state.compose) || openComposeDraftId) parkOpenCompose();
       set({
         composing: true,
         selectedID: null,
         threadLayout: null,
         composeReturnId: state.selectedID ?? state.composeReturnId,
-        compose: resume
-          ? state.compose
-          : {
+        compose: seed
+          ? {
               ...emptyCompose,
               ...seed,
-              attachments: (seed?.attachments ?? []).map(copyAttachment),
-              pendingLabels: seed?.pendingLabels ?? [],
-            },
+              attachments: (seed.attachments ?? []).map(copyAttachment),
+              pendingLabels: seed.pendingLabels ?? [],
+            }
+          : { ...emptyCompose },
         settingsOpen: false,
       });
     },
 
-    /** Leave the new-message surface and keep whatever was typed. */
+    /** Leave the new-message surface. Anything typed is filed in Drafts. */
     minimizeCompose() {
       set({
         composing: false,
@@ -1709,6 +2039,7 @@ export function actions() {
     },
 
     cancelCompose() {
+      releaseOpenComposeDraft();
       set({
         composing: false,
         compose: emptyCompose,
@@ -1757,8 +2088,7 @@ export function actions() {
       const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
       const to = toList[0] ?? "";
       const html = state.compose.body;
-      const body = editorPlainText(html);
-      if (!state.account || !to || !body) return;
+      if (!state.account || !to || !editorHasContent(html)) return;
       const composeSnapshot = {
         ...state.compose,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
@@ -1817,6 +2147,7 @@ export function actions() {
         to: uniqueMailAddresses([...toList, ...cc]),
         associations: takeHubSpotAssociations("new"),
       };
+      releaseOpenComposeDraft();
       set({
         people: { ...nextPeople, [to]: person },
         conversations: [conversation, ...state.conversations],
@@ -1885,8 +2216,7 @@ export function actions() {
 
     scheduleReply(conversationID: string, sendAt: string) {
       const html = getReplyDraft(conversationID);
-      const body = editorPlainText(html);
-      if (!body || !state.account) return;
+      if (!editorHasContent(html) || !state.account) return;
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
@@ -2029,8 +2359,7 @@ export function actions() {
       const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
       const to = toList[0] ?? "";
       const html = state.compose.body;
-      const body = editorPlainText(html);
-      if (!state.account || !to || !body) return;
+      if (!state.account || !to || !editorHasContent(html)) return;
       const composeSnapshot = {
         ...state.compose,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
@@ -2083,6 +2412,7 @@ export function actions() {
       const peoplePatch = Object.fromEntries(
         toList.filter((email) => !state.people[email]).map((email) => [email, nextPeople[email]!]),
       );
+      releaseOpenComposeDraft();
       set({
         people: { ...nextPeople, [to]: person },
         conversations: [conversation, ...state.conversations],
@@ -2418,14 +2748,9 @@ export function actions() {
         return { ...message, unread: true };
       });
       const messages = { ...state.messages, [id]: list };
-      forgetOpenedUnread(id);
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: true } : c)),
-        messages: messagesForVisibleThreads(
-          { account: state.account, conversations: state.conversations, messages },
-          state.selectedID,
-          state.threadLayout,
-        ),
+        messages,
       });
       if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
       recordMailboxUndo(
@@ -2443,7 +2768,6 @@ export function actions() {
       if (!conversation || !conversation.unread) return;
       const snap = captureSelection();
       dismissSnoozeUnread(id);
-      forgetOpenedUnread(id);
       const list = state.messages[id] ?? [];
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
@@ -2931,7 +3255,7 @@ export function actions() {
 
     installReviewPreview(mode: "compose" | "bar" | "banner" | "scheduled" | "settings" | "detail") {
       if (!isUiPreviewEnv()) return;
-      const accountId = state.account?.email ?? personal.email;
+      const accountId = state.account?.email ?? "preview@local";
       saveReviewGroup({
         id: "preview-review-group",
         accountId,
@@ -3072,7 +3396,7 @@ function commitReviewedNew() {
   const bcc = uniqueMailAddresses(stateNow.compose.bcc ?? []);
   const to = toList[0] ?? "";
   const html = stateNow.compose.body;
-  if (!to || !editorPlainText(html)) return;
+  if (!to || !editorHasContent(html)) return;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const signed = appendedTo(getSignature(), html, false);
@@ -3121,9 +3445,11 @@ function commitReviewedNew() {
     events: [],
     idempotencyKey: reviewIdempotencyKey(sendId, 1),
   };
+  releaseOpenComposeDraft();
+  const live = getState();
   set({
-    conversations: [conversation, ...stateNow.conversations],
-    messages: { ...stateNow.messages, [id]: [message] },
+    conversations: [conversation, ...live.conversations],
+    messages: { ...live.messages, [id]: [message] },
     composing: false,
     compose: emptyCompose,
     selectedID: id,
@@ -3170,7 +3496,7 @@ function commitReviewedReply(conversationID: string) {
     return;
   }
   const html = getReplyDraft(conversationID);
-  if (!editorPlainText(html)) return;
+  if (!editorHasContent(html)) return;
   const conversation = stateNow.conversations.find((item) => item.id === conversationID);
   if (!conversation) return;
   const now = new Date().toISOString();

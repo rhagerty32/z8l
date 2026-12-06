@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
-import { editorPlainText } from "../editorSettings";
+import { editorHasContent } from "../editorSettings";
 import { actions, useAppState } from "../store";
 import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
 import { Composer, scheduleHelpFor } from "./Composer";
@@ -73,13 +73,13 @@ export function ComposeNew() {
   );
   const cc = uniquedEmails(state.compose.cc ?? []);
   const bcc = uniquedEmails(state.compose.bcc ?? []);
-  const canSend = Boolean(to.length && editorPlainText(state.compose.body));
+  const canSend = Boolean(to.length && editorHasContent(state.compose.body));
   const canDiscard = Boolean(
     to.length ||
       cc.length ||
       bcc.length ||
       state.compose.subject.trim() ||
-      editorPlainText(state.compose.body) ||
+      editorHasContent(state.compose.body) ||
       state.compose.attachments?.length ||
       state.compose.pendingLabels?.length,
   );

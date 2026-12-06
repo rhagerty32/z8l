@@ -1,8 +1,14 @@
-# z8l scheduled mail worker
+# z8l scheduled mail
 
-Queues Gmail draft sends by `draftId` and `sendAt`. Mail bodies and attachments stay on the Mac in a Gmail draft; KV only stores scheduling metadata and a refresh token.
+The live scheduler is the Supabase Edge Function `scheduled-mail`. This folder keeps the rules and their tests. The Cloudflare Worker is no longer the path the app calls.
+
+Queues Gmail draft sends by `draftId` and `sendAt`. Mail bodies and attachments stay on the Mac in a Gmail draft. Supabase stores scheduling metadata and a refresh token.
 
 ## Setup
+
+Deploy and secrets for the live path are in `supabase/README.md` under Scheduled send. The steps below are the old Cloudflare Worker. The app does not call it.
+
+## Cloudflare Worker (unused)
 
 1. Create a KV namespace and note its id:
 

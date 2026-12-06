@@ -5,6 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { editorPlainText } from "../editorSettings";
+import { settingsFindId } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import {
   htmlToPreview,
@@ -163,7 +164,7 @@ export function SettingsSlash() {
         </div>
       </header>
       <div className="settings-body settings-slash-body">
-        <section className="slash-settings-well">
+        <section className="slash-settings-well" data-settings-find={settingsFindId("Built-in commands")}>
           <div className="slash-settings-section-head">
             <h3 className="slash-settings-kicker">Built-in commands</h3>
             <p className="slash-settings-note">These triggers can’t be used for snippets.</p>
@@ -178,15 +179,13 @@ export function SettingsSlash() {
           </ul>
         </section>
 
-        <section className="slash-settings-well">
+        <section className="slash-settings-well" data-settings-find={settingsFindId("Snippets")}>
           <div className="slash-settings-section-head">
             <h3 className="slash-settings-kicker">Snippets</h3>
             <p className="slash-settings-note">Custom HTML inserted when you type the trigger.</p>
           </div>
           {empty ? (
             <EmptyState
-              quiet
-              align="start"
               title="No custom snippets"
               detail="Add one below. The word after / inserts custom HTML in the composer."
             />

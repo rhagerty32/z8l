@@ -1,6 +1,6 @@
 /** Rows in the account switcher. No mailbox data lives here. */
 
-export type AccountChoiceAction = "stay" | "sample" | "google" | "manage";
+export type AccountChoiceAction = "stay" | "google" | "manage";
 
 export type AccountChoice = {
   id: string;
@@ -29,18 +29,11 @@ export function accountChoices(input: {
       checked: true,
       action: "stay",
     });
-    rows.push({
-      id: "sample",
-      label: "Sample mailbox",
-      detail: "Local mail on this machine",
-      checked: false,
-      action: "sample",
-    });
   } else {
     rows.push({
       id: "current",
-      label: input.accountName || "Sample mailbox",
-      detail: input.accountEmail || "Local mail on this machine",
+      label: input.accountName || "Mailbox",
+      detail: input.accountEmail || "On this Mac",
       checked: true,
       action: "stay",
     });
@@ -65,7 +58,7 @@ export function accountChoices(input: {
 
   rows.push({
     id: "manage",
-    label: "Manage accounts",
+    label: "Settings",
     detail: "",
     checked: false,
     action: "manage",

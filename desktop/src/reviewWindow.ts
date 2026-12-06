@@ -289,9 +289,34 @@ export function setComposerReview(key: string, accountId: string, patch: Partial
   emit();
 }
 
+/** A group with people, or someone added under Also. An empty picker does not count. */
+export function reviewReady(accountId: string, review: Pick<ComposerReview, "groupId" | "extraEmails">): boolean {
+  const group = review.groupId
+    ? groupsFor(accountId).find((item) => item.id === review.groupId) ?? null
+    : null;
+  return resolveReviewers(group, review.extraEmails).length > 0;
+}
+
+/** Field edits arm review only once a group or another reviewer is actually there. */
+export function updateComposerReview(key: string, accountId: string, patch: Partial<ComposerReview>) {
+  const current = composerReview(key, accountId);
+  const next = { ...current, ...patch };
+  const ready = reviewReady(accountId, next);
+  const wasReady = reviewReady(accountId, current);
+  let enabled = patch.enabled !== undefined ? patch.enabled : current.enabled;
+  if (!ready) enabled = false;
+  else if (patch.enabled === undefined && !wasReady) enabled = true;
+  setComposerReview(key, accountId, { ...patch, enabled });
+}
+
 export function toggleComposerReview(key: string, accountId: string) {
   const current = composerReview(key, accountId);
-  setComposerReview(key, accountId, { enabled: !current.enabled });
+  if (current.enabled) {
+    setComposerReview(key, accountId, { enabled: false });
+    return;
+  }
+  if (!reviewReady(accountId, current)) return;
+  setComposerReview(key, accountId, { enabled: true });
 }
 
 export function listReviewedSends(): ReviewedSend[] {

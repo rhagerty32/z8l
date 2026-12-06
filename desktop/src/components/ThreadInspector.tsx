@@ -14,6 +14,7 @@ import type { Attachment, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
 import { AttachmentView, filesInMessages } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
@@ -209,6 +210,7 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
         <div className="inspector-scroll">
           <EmptyState
             title="Nothing open"
+            art={<EmptyIllustration name="nothing-selected" />}
             hint={
               <SurfaceHint
                 label="Compose"
@@ -290,14 +292,18 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
                     data-inspector-key={key}
                     tabIndex={0}
                     onFocus={() => setSelectedKey(key)}
-                    onPointerEnter={() => setSelectedKey(key)}
                   >
-                    <input
-                      type="checkbox"
-                      tabIndex={-1}
-                      checked={on}
-                      onChange={() => alignLabel(idsTouching(conversation.id), label.id, !on)}
-                    />
+                    <span className="label-check">
+                      <input
+                        type="checkbox"
+                        tabIndex={-1}
+                        checked={on}
+                        onChange={() => alignLabel(idsTouching(conversation.id), label.id, !on)}
+                      />
+                      <svg viewBox="0 0 12 12" aria-hidden>
+                        <path d="M2.4 6.1 5.05 8.7 9.7 3.4" />
+                      </svg>
+                    </span>
                     <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
                     <span>{label.name}</span>
                   </label>
@@ -309,7 +315,7 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
         <section className="inspector-section">
           <div className="inspector-kicker">Files</div>
           {files.length === 0 ? (
-            <EmptyState quiet align="start" title="No files" />
+            <EmptyState title="No files" />
           ) : (
             <div className="inspector-rows inspector-file-list">
               {files.map(({ file, message }) => {
@@ -367,14 +373,7 @@ function InspectorPersonRow({
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
   const [returnFocus, setReturnFocus] = useState<HTMLElement | null>(null);
   const avatarRef = useRef<HTMLDivElement>(null);
-  const openTimer = useRef<number | null>(null);
   const itemKey = `person:${normalizeEmail(person.email)}`;
-
-  useEffect(() => {
-    return () => {
-      if (openTimer.current) window.clearTimeout(openTimer.current);
-    };
-  }, []);
 
   const openProfile = () => {
     const rect = profileAnchorRect(avatarRef.current);
@@ -383,26 +382,11 @@ function InspectorPersonRow({
     setShowingProfile(true);
   };
 
-  const clearOpenTimer = () => {
-    if (openTimer.current) {
-      window.clearTimeout(openTimer.current);
-      openTimer.current = null;
-    }
-  };
-
   const onRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (renaming) return;
     setReturnFocus(event.currentTarget);
-    if (event.detail === 0) {
-      openProfile();
-      return;
-    }
     if (event.detail > 1) return;
-    clearOpenTimer();
-    openTimer.current = window.setTimeout(() => {
-      openProfile();
-      openTimer.current = null;
-    }, 220);
+    openProfile();
   };
 
   return (
@@ -424,7 +408,6 @@ function InspectorPersonRow({
         aria-label={isSelf ? "You" : `Profile · ${person.name}`}
         onClick={onRowClick}
         onFocus={onSelect}
-        onPointerEnter={onSelect}
       >
         <div ref={avatarRef}>
           <Avatar person={person} size={26} title={isSelf ? "You" : `Profile · ${person.name}`} />
@@ -462,7 +445,6 @@ function InspectorPersonRow({
               onDoubleClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                clearOpenTimer();
                 if (isSelf) return;
                 setShowingProfile(false);
                 setNameDraft(person.name);

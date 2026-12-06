@@ -22,7 +22,7 @@ test("preview lists the current mailbox, connect, and manage", () => {
   assert.match(rows[1].detail, /preview/);
 });
 
-test("a connected Google account can switch back to the sample mailbox", () => {
+test("a connected Google account stays on that account", () => {
   const rows = accountChoices({
     uiPreview: false,
     dataMode: "real",
@@ -30,11 +30,17 @@ test("a connected Google account can switch back to the sample mailbox", () => {
     accountEmail: "ryan@z8l.app",
     google: { displayName: "Ryan", email: "ryan@gmail.com" },
   });
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.action]),
+    [
+      ["google", "stay"],
+      ["manage", "manage"],
+    ],
+  );
   assert.equal(rows.find((row) => row.checked)?.id, "google");
-  assert.equal(rows.find((row) => row.id === "sample")?.action, "sample");
 });
 
-test("sample mail offers the connected Google account", () => {
+test("local mail offers the connected Google account", () => {
   const rows = accountChoices({
     uiPreview: false,
     dataMode: "dummy",

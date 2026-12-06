@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  GmailAPIClient,
   GmailAPIError,
   formatGmailQuotaWait,
   gmailRetryBackoffMs,
@@ -8,6 +9,15 @@ import {
   isGmailQuotaWaitMessage,
   shouldRetryGmailRequest,
 } from "./gmailApi.js";
+
+test("an empty 200 from a field-masked thread list is an empty page", async () => {
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async () => new Response("", { status: 200 }),
+  });
+  const page = await client.threadPage({ labelIds: ["DRAFT"], maxResults: 5 });
+  assert.deepEqual(page.ids, []);
+  assert.equal(page.nextPageToken, undefined);
+});
 
 test("isGmailQuotaStatus recognizes quota 403 reasons", () => {
   assert.equal(

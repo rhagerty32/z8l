@@ -25,10 +25,12 @@ import {
   type ShortcutDefinition,
   type ShortcutId,
 } from "../shortcuts";
-import { useAppPrefs } from "../appPrefs";
+import { patchAppPrefs, useAppPrefs } from "../appPrefs";
+import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "../copyLinks";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { shortcutNavLabel } from "../inboxSort";
 import { stepPersonItem } from "../personPopoverNav";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import { Keycaps, ShortcutKeys } from "./ShortcutHint";
 
@@ -322,9 +324,8 @@ export function SettingsShortcuts() {
       <div className="settings-body settings-shortcuts-body">
         {sections.length === 0 ? (
           <EmptyState
-            quiet
-            align="start"
             title="No shortcuts match"
+            art={<EmptyIllustration name="no-shortcuts" />}
             hint={
               query.trim() ? (
                 <SurfaceHint label="Clear" onClick={() => setQuery("")} />
@@ -405,6 +406,24 @@ export function SettingsShortcuts() {
                             )}
                           </div>
                         </button>
+                        {shortcut.id === "copyThreadLink" ? (
+                          <label className="shortcut-copy-target">
+                            Copies
+                            <select
+                              aria-label="What Copy writes"
+                              value={prefs.copyShortcutTarget}
+                              onChange={(event) =>
+                                patchAppPrefs({ copyShortcutTarget: event.target.value as CopyShortcutTarget })
+                              }
+                            >
+                              {COPY_SHORTCUT_TARGETS.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : null}
                         {!isListening && (!isDefault || binding.key) ? (
                           <div className="shortcut-row-tools">
                             {binding.key ? (

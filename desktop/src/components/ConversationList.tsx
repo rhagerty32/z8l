@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { MessageSquare } from "lucide-react";
-import { getAppPrefs, useAppPrefs } from "../appPrefs";
+import { useAttachmentDrop } from "../attachmentDrop";
+import { getAppPrefs, useAppPrefs, type ThreadDoubleClick } from "../appPrefs";
 import {
   accountPerson,
   conversationTitle,
@@ -13,6 +14,8 @@ import {
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
+import { desktopAPI } from "../desktopApi";
+import { loadOlderRequest } from "../olderMail";
 import { actions, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, type AppState } from "../store";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
@@ -20,7 +23,9 @@ import { PinnedAvatarCluster } from "./Avatar";
 import { contextMenuSeed, contextPreview, listStatePreview, pickerPreview, renamePreview, type ListStatePreview } from "../uiPreview";
 import { registerListConversationMenu, requestOpenLabel, requestOpenMove, requestOpenRemind } from "../conversationActions";
 import {
+  applyRowClick,
   bulkArchive,
+  bulkForward,
   bulkMarkRead,
   bulkMarkUnread,
   bulkSpam,
@@ -39,10 +44,17 @@ import {
   type RowWindow,
 } from "../listLayout";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
+import { openRenameDialog } from "../renameDialog";
+import { searchHighlightTerms, searchListLine } from "../searchHighlight";
+import { HighlightedText } from "./HighlightedText";
+import { popOutThread } from "../popThread";
 import { openThreadPicker, type ThreadPickerKind } from "../threadPicker";
 import { PanelResizeHandle } from "./PanelResizeHandle";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
+import type { EmptyArtName } from "./empty-art/emptyArtLoaders";
 import { EmptyState, ListSkeleton, SurfaceHint, type EmptyTone } from "./EmptyState";
 import { ReviewBadge } from "./ReviewSurfaces";
 import { listFocusAction } from "../listFocus";
@@ -101,12 +113,11 @@ function shownControl(el: HTMLElement | null): HTMLElement | undefined {
 function handleRowChromeKeys(
   event: ReactKeyboardEvent<HTMLElement>,
   opts: {
-    renaming: boolean;
     onOpen: () => void;
     onOpenMenu: (x: number, y: number, returnTo: HTMLElement) => void;
   },
 ) {
-  if (opts.renaming || event.nativeEvent.isComposing || event.key === "Process") return;
+  if (event.nativeEvent.isComposing || event.key === "Process") return;
   const row = event.currentTarget;
   const target = event.target instanceof HTMLElement ? event.target : null;
   if (target?.closest("input, textarea, .name-rename")) return;
@@ -157,6 +168,10 @@ function handleRowChromeKeys(
   }
 }
 
+const OLDER_NEAR_PX = 480;
+/** Pages to keep fetching while this view's list is not growing (a z8l bucket hides most of Inbox). */
+const OLDER_MISS_CAP = 8;
+
 const LIST_KEYS = [
   "conversations",
   "messages",
@@ -166,6 +181,7 @@ const LIST_KEYS = [
   "google",
   "nav",
   "search",
+  "remoteSearch",
   "selectedID",
   "threadLayout",
   "dataMode",
@@ -204,12 +220,17 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   }, [state.threadLayout]);
   const title = listTitle(state, prefs.inboxSortMode);
   const searchQuery = state.search.trim();
+  const searchTerms = useMemo(() => searchHighlightTerms(searchQuery), [searchQuery]);
   const vacant = emptyView(state, prefs.inboxSortMode, listState);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [threadRaw, setThreadRaw] = useState<{
+    conversationID: string;
+    section: RawSection;
+    returnTo: HTMLElement | null;
+  } | null>(null);
   const previewSeed = useRef(contextPreview()).current;
   const menuSeed = useRef(contextMenuSeed(previewSeed)).current;
   const renameSeed = useRef(renamePreview()).current;
-  const [renamingID, setRenamingID] = useState<string | null>(null);
   const listRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -226,6 +247,11 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const geometry = useRef({ offset: 0, viewport: 0 });
   const restCount = useRef(rest.length);
   restCount.current = rest.length;
+  const restRef = useRef(rest);
+  restRef.current = rest;
+  /** Row to keep parked while an older page streams in. */
+  const scrollHold = useRef<{ id: string; viewportOffset: number } | null>(null);
+  const applyingScrollHold = useRef(false);
 
   const measureWindow = useCallback(() => {
     const scroller = scrollRef.current;
@@ -245,7 +271,18 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
 
   useLayoutEffect(() => {
     measureWindow();
-  }, [measureWindow, rest.length, pinned.length, listed.length === 0]);
+    const scroller = scrollRef.current;
+    const frozen = scrollHold.current;
+    if (!scroller || !frozen) return;
+    const index = restIndex.get(frozen.id);
+    if (index === undefined) return;
+    const rowTop = geometry.current.offset + index * CONV_ROW_HEIGHT;
+    const next = Math.max(0, rowTop - frozen.viewportOffset);
+    if (Math.abs(scroller.scrollTop - next) <= 1) return;
+    applyingScrollHold.current = true;
+    scroller.scrollTop = next;
+    applyingScrollHold.current = false;
+  }, [measureWindow, rest.length, pinned.length, listed.length === 0, restIndex]);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -258,6 +295,130 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       observer.disconnect();
     };
   }, [measureWindow]);
+
+  const remoteForPage =
+    state.remoteSearch && state.remoteSearch.query === searchQuery
+      ? { query: state.remoteSearch.query, exhausted: state.remoteSearch.exhausted }
+      : null;
+  const olderRequest = loadOlderRequest(state.nav, searchQuery, remoteForPage);
+  const searchLoadingRef = useRef(false);
+  searchLoadingRef.current = Boolean(state.remoteSearch?.loading);
+  const olderKey = olderRequest ? JSON.stringify(olderRequest) : "";
+  const olderRequestRef = useRef(olderRequest);
+  olderRequestRef.current = olderRequest;
+  const dataModeRef = useRef(state.dataMode);
+  dataModeRef.current = state.dataMode;
+  const listedCount = useRef(listed.length);
+  listedCount.current = listed.length;
+  const older = useRef({ key: olderKey, busy: false, exhausted: false, misses: 0, away: true });
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderStalled, setOlderStalled] = useState(false);
+  const [olderExhausted, setOlderExhausted] = useState(false);
+
+  const considerOlder = useCallback(() => {
+    const page = older.current;
+    const request = olderRequestRef.current;
+    if (!request || page.key !== JSON.stringify(request) || page.busy || page.exhausted) return;
+    const key = page.key;
+    if (dataModeRef.current !== "real") return;
+    if (request.kind === "search" && searchLoadingRef.current) return;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const gap = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+    if (gap > OLDER_NEAR_PX) {
+      page.away = true;
+      setOlderStalled(false);
+      return;
+    }
+    page.away = false;
+    if (page.misses >= OLDER_MISS_CAP) {
+      setOlderStalled(true);
+      return;
+    }
+    const api = desktopAPI();
+    const run =
+      request.kind === "search" ? actions().loadMoreSearch() : api?.loadOlder ? api.loadOlder(request) : null;
+    if (!run) return;
+    page.busy = true;
+    if (!scrollHold.current) {
+      const rows = restRef.current;
+      const index = Math.min(
+        rows.length - 1,
+        Math.max(0, Math.floor((scroller.scrollTop - geometry.current.offset) / CONV_ROW_HEIGHT)),
+      );
+      const anchor = rows[index];
+      if (anchor) {
+        const rowTop = geometry.current.offset + index * CONV_ROW_HEIGHT;
+        scrollHold.current = { id: anchor.id, viewportOffset: rowTop - scroller.scrollTop };
+      }
+    }
+    const visibleBefore = listedCount.current;
+    let failed = false;
+    setLoadingOlder(true);
+    setOlderStalled(false);
+    void run
+      .then((result) => {
+        if (older.current.key !== key) return;
+        if (result.exhausted) {
+          older.current.exhausted = true;
+          setOlderExhausted(true);
+        }
+      })
+      .catch(() => {
+        failed = true;
+      })
+      .finally(() => {
+        if (older.current.key !== key) return;
+        older.current.busy = false;
+        setLoadingOlder(false);
+        // Wait until the rows from this page have rendered, then see if this list grew.
+        window.setTimeout(() => {
+          if (older.current.key !== key || older.current.exhausted) {
+            scrollHold.current = null;
+            return;
+          }
+          const grew = !failed && listedCount.current > visibleBefore;
+          older.current.misses = grew ? 0 : older.current.misses + 1;
+          const el = scrollRef.current;
+          const gap = el ? el.scrollHeight - el.clientHeight - el.scrollTop : Infinity;
+          if (older.current.misses >= OLDER_MISS_CAP || gap > OLDER_NEAR_PX) scrollHold.current = null;
+          considerOlder();
+        }, 0);
+      });
+  }, []);
+
+  useEffect(() => {
+    older.current = { key: olderKey, busy: false, exhausted: false, misses: 0, away: true };
+    scrollHold.current = null;
+    setLoadingOlder(false);
+    setOlderStalled(false);
+    setOlderExhausted(false);
+  }, [olderKey]);
+
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const onScroll = () => {
+      if (applyingScrollHold.current) return;
+      scrollHold.current = null;
+      const gap = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+      const near = gap <= OLDER_NEAR_PX;
+      if (near && older.current.away && !older.current.busy) {
+        older.current.misses = 0;
+      }
+      older.current.away = !near;
+      considerOlder();
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    considerOlder();
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [considerOlder, olderKey, listed.length]);
+
+  function resumeOlder() {
+    older.current.misses = 0;
+    setOlderStalled(false);
+    considerOlder();
+  }
 
   useEffect(() => {
     registerListViewport({
@@ -290,7 +451,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     focusKeepId,
     revealId,
     menu?.id,
-    renamingID,
   ].map((id) => (id ? restIndex.get(id) : undefined));
   const shown = renderedIndexes(win, keepAlive, rest.length);
 
@@ -298,9 +458,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     (id: string, x: number, y: number, returnTo: HTMLElement) => setMenu({ id, x, y, returnTo }),
     [],
   );
-  const onBeginRename = useCallback((id: string) => setRenamingID(id), []);
-  const onRenameEnd = useCallback(() => setRenamingID(null), []);
-
   useEffect(() => {
     setSplitListTarget(listRef.current);
     return () => setSplitListTarget(null);
@@ -315,7 +472,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       return;
     }
     const id = row.getAttribute("data-conversation-id");
-    if (id) setRenamingID(id);
+    if (id) openRenameDialog(id, row);
   }, [renameSeed.mode]);
 
   useLayoutEffect(() => {
@@ -477,9 +634,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     people: rowPeople,
     labels: state.gmailLabels,
     onMenu,
-    onBeginRename,
-    onRenameEnd,
     minute,
+    terms: searchTerms,
   };
 
   return (
@@ -491,7 +647,13 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       <header className="list-header">
         <div className="list-title-block">
           <div className="list-title">{searchQuery ? "Search" : title}</div>
-          {searchQuery ? <div className="list-search-query">{searchQuery}</div> : null}
+          {searchQuery ? (
+            <div className="list-search-query">
+              {searchQuery}
+              {state.remoteSearch?.query === searchQuery && state.remoteSearch.loading ? " · Searching Gmail" : null}
+              {state.remoteSearch?.query === searchQuery && state.remoteSearch.error ? " · Couldn’t search Gmail" : null}
+            </div>
+          ) : null}
           {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
         </div>
         <div className="list-header-actions">
@@ -533,7 +695,13 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
           vacant.tone === "loading" ? (
             <ListSkeleton label={vacant.title} />
           ) : (
-            <EmptyState tone={vacant.tone} title={vacant.title} hint={emptyHint(vacant.action)} />
+            <EmptyState
+              tone={vacant.tone}
+              title={vacant.title}
+              detail={vacant.detail}
+              hint={emptyHint(vacant.action)}
+              art={vacant.art ? <EmptyIllustration name={vacant.art} /> : undefined}
+            />
           )
         ) : (
           <>
@@ -546,7 +714,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                     selected={state.selectedID === c.id}
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
-                    renaming={renamingID === c.id}
                     actionsOpen={menu?.id === c.id}
                     {...rowCommon}
                   />
@@ -569,7 +736,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                     selected={state.selectedID === c.id}
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
-                    renaming={renamingID === c.id}
                     actionsOpen={menu?.id === c.id}
                     {...rowCommon}
                   />
@@ -578,6 +744,17 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             </div>
           </>
         )}
+        {olderRequest && state.dataMode === "real" && !olderExhausted && (loadingOlder || olderStalled) ? (
+          <div className="list-older">
+            {loadingOlder ? (
+              <span>{olderRequest.kind === "search" ? "Searching Gmail…" : "Loading older mail…"}</span>
+            ) : (
+              <button type="button" onClick={resumeOlder}>
+                {olderRequest.kind === "search" ? "Search further" : "Load older mail"}
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
       {menu ? (
         (() => {
@@ -597,13 +774,34 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                 state={state}
                 conversation={conversation}
                 onClose={() => setMenu(null)}
-                onRename={() => setRenamingID(menu.id)}
+                onRename={() => openRenameDialog(menu.id, menu.returnTo)}
                 onOpenPicker={(kind) => openPickerFrom(kind, conversation.id, menu.returnTo)}
+                onViewRaw={(section) =>
+                  setThreadRaw({ conversationID: conversation.id, section, returnTo: menu.returnTo })
+                }
               />
             </ContextMenu>
           );
         })()
       ) : null}
+      {threadRaw
+        ? (() => {
+            const conversation = state.conversations.find((item) => item.id === threadRaw.conversationID);
+            if (!conversation) return null;
+            return (
+              <RawMessageSheet
+                state={state}
+                conversation={conversation}
+                messages={state.messages[conversation.id] ?? []}
+                section={threadRaw.section}
+                focusKey={threadRaw.section}
+                returnFocus={threadRaw.returnTo}
+                onSection={(section) => setThreadRaw((prev) => (prev ? { ...prev, section } : prev))}
+                onClose={() => setThreadRaw(null)}
+              />
+            );
+          })()
+        : null}
     </section>
   );
 });
@@ -634,58 +832,23 @@ const SELECTION_KEYS = ["conversations", "selectedID"] as const;
 function SelectionBar({ ids }: { ids: string[] }) {
   const state = useAppPick(SELECTION_KEYS);
   useShortcutBindings();
-  const barRef = useRef<HTMLDivElement>(null);
   const mailbox = state.conversations.find((conversation) => conversation.id === ids[0])?.mailbox;
   const archiveLabel = mailbox === "archive" ? "Restore" : mailbox === "spam" ? "Not spam" : "Archive";
   const anchor = ids.includes(state.selectedID ?? "") ? state.selectedID! : ids[0]!;
   const canLeave = mailbox !== "trash" && mailbox !== "spam";
-
-  useLayoutEffect(() => {
-    const bar = barRef.current;
-    if (!bar) return;
-    const place = () => {
-      const list = document.querySelector(".list-pane");
-      if (!list) return;
-      const listRect = list.getBoundingClientRect();
-      const composer = document.querySelector(".composer-wrap, .compose-new");
-      const height = bar.offsetHeight || 36;
-      const gap = 10;
-      const composerTop = composer ? composer.getBoundingClientRect().top : window.innerHeight - 16;
-      const minTop = listRect.top + 8;
-      const maxTop = Math.min(listRect.bottom, window.innerHeight) - height - 12;
-      let top = composerTop - gap - height;
-      if (top > maxTop) top = maxTop;
-      if (top < minTop) top = minTop;
-      const left = listRect.left + 10;
-      bar.style.left = `${Math.round(left)}px`;
-      bar.style.top = `${Math.round(top)}px`;
-      bar.style.maxWidth = `${Math.max(240, Math.round(window.innerWidth - left - 16))}px`;
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(document.documentElement);
-    const list = document.querySelector(".list-pane");
-    const thread = document.querySelector(".thread-pane");
-    if (list) observer.observe(list);
-    if (thread) observer.observe(thread);
-    window.addEventListener("resize", place);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [ids.length, mailbox]);
-
-  if (typeof document === "undefined") return null;
+  const slot = typeof document === "undefined" ? null : document.getElementById("shell-select-actions");
+  if (!slot) return null;
 
   return createPortal(
-    <div ref={barRef} className="list-select-bar" role="toolbar" aria-label="Selection">
+    <div className="list-select-bar" role="toolbar" aria-label="Selection">
       <span className="list-select-count">{ids.length === 1 ? "1 selected" : `${ids.length} selected`}</span>
       <div className="list-select-actions">
         {mailbox !== "trash" ? (
-          <SelectAction label={archiveLabel} binding="archive" onClick={() => bulkArchive(ids)} />
+          <SelectAction label={archiveLabel} tone="archive" binding="archive" onClick={() => bulkArchive(ids)} />
         ) : null}
         <SelectAction label="Unread" binding="markUnread" onClick={() => bulkMarkUnread(ids)} />
         <SelectAction label="Read" binding="markRead" onClick={() => bulkMarkRead(ids)} />
+        <SelectAction label="Forward" binding="forwardMessage" onClick={() => void bulkForward(ids)} />
         <SelectAction label="Label" binding="openLabel" onClick={(event) => openPickerFrom("label", anchor, event.currentTarget)} />
         {canLeave ? (
           <SelectAction
@@ -696,7 +859,7 @@ function SelectionBar({ ids }: { ids: string[] }) {
         ) : null}
         <SelectAction label="Move" binding="moveToFolder" onClick={(event) => openPickerFrom("move", anchor, event.currentTarget)} />
         {canLeave ? <SelectAction label="Spam" binding="spam" onClick={() => bulkSpam(ids)} /> : null}
-        <SelectAction label="Delete" binding="trash" onClick={() => bulkTrash(ids)} />
+        <SelectAction label="Delete" tone="delete" binding="trash" onClick={() => bulkTrash(ids)} />
       </div>
       <button
         className="list-select-clear"
@@ -706,23 +869,38 @@ function SelectionBar({ ids }: { ids: string[] }) {
       >
       </button>
     </div>,
-    document.body,
+    slot,
   );
 }
 
 function SelectAction({
   label,
+  tone,
   onClick,
 }: {
   label: string;
+  tone?: "archive" | "delete";
   binding: Parameters<typeof getBinding>[0];
   onClick: (event: { currentTarget: HTMLButtonElement }) => void;
 }) {
   return (
-    <button className="list-select-action" type="button" aria-label={label} onClick={onClick}>
+    <button
+      className={tone ? `list-select-action is-${tone}` : "list-select-action"}
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+    >
       <span className="list-select-name">{label}</span>
     </button>
   );
+}
+
+function runThreadDoubleClick(id: string, anchor: HTMLElement) {
+  const action: ThreadDoubleClick = getAppPrefs().threadDoubleClick;
+  if (action === "rename") openRenameDialog(id, anchor);
+  else if (action === "archive") actions().archive(id);
+  else if (action === "unread") actions().markUnread(id);
+  else if (action === "pop") popOutThread(id);
 }
 
 type RowProps = {
@@ -732,12 +910,10 @@ type RowProps = {
   selected: boolean;
   slot: RowSlot | null;
   checked: boolean;
-  renaming: boolean;
   actionsOpen: boolean;
-  onBeginRename: (id: string) => void;
-  onRenameEnd: () => void;
   /** Changes once a minute so relative times ("2m", "Yesterday") refresh on rows that are otherwise memoized. */
   minute: number;
+  terms: readonly string[];
   onMenu: (id: string, x: number, y: number, returnTo: HTMLElement) => void;
 };
 
@@ -748,18 +924,16 @@ const PinCell = memo(function PinCell({
   selected,
   slot,
   checked,
-  renaming,
   actionsOpen,
-  onBeginRename: beginRename,
-  onRenameEnd,
+  terms,
   onMenu: openMenu,
 }: RowProps) {
   const self = new Set(state.account ? [state.account.email] : []);
   const title = conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
+  const attachDrop = useAttachmentDrop(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
-  const onBeginRename = () => beginRename(conversation.id);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {
@@ -776,6 +950,7 @@ const PinCell = memo(function PinCell({
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
         actionsOpen ? "is-actions-open" : "",
+        attachDrop.over ? "is-attach-drop" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -783,18 +958,19 @@ const PinCell = memo(function PinCell({
       role="button"
       tabIndex={0}
       aria-selected={checked}
-      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, "")}
-      onClick={() => {
-        if (renaming || consumeSplitDragClick()) return;
-        open();
-      }}
-      onDoubleClick={() => onBeginRename()}
+      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, "")}
+      onClick={(event) => clickConversation(event, conversation.id)}
+      onDoubleClick={(event) => runThreadDoubleClick(conversation.id, event.currentTarget)}
       onContextMenu={(e) => {
         e.preventDefault();
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: openFromKeys, onOpenMenu: onMenu })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { onOpen: openFromKeys, onOpenMenu: onMenu })}
+      onDragEnter={attachDrop.onDragEnter}
+      onDragOver={attachDrop.onDragOver}
+      onDragLeave={attachDrop.onDragLeave}
+      onDrop={attachDrop.onDrop}
     >
       <span className={conversation.unread ? "pin-dot" : "pin-dot is-off"} />
       {slot ? (
@@ -805,11 +981,7 @@ const PinCell = memo(function PinCell({
       <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={46} />
       <span className="pin-title">
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
-        {renaming ? (
-          <RenameField conversation={conversation} displayTitle={title} onDone={onRenameEnd} />
-        ) : (
-          title
-        )}
+        <HighlightedText text={title} terms={terms} />
       </span>
       <ConversationLabelMarks labels={userLabelsOn(conversation, labels)} size={9} />
       <OverflowMoreButton menuOpen={actionsOpen} className="pin-more" onOpenMenu={onMenu} />
@@ -861,23 +1033,20 @@ const ConversationRow = memo(function ConversationRow({
   selected,
   slot,
   checked,
-  renaming,
   actionsOpen,
-  onBeginRename: beginRename,
-  onRenameEnd,
+  terms,
   onMenu: openMenu,
 }: RowProps & { messages: Message[]; top: number }) {
-  const self = new Set(state.account ? [state.account.email] : []);
-  const title = conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
+  const attachDrop = useAttachmentDrop(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
-  const onBeginRename = () => beginRename(conversation.id);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
   const preview = snippet(messages);
   const last = messages.at(-1);
   const sender = listSenderName(state, conversation);
   const subject = (conversation.localTitle?.trim() || conversation.subject.trim());
+  const detail = terms.length > 0 ? searchListLine(subject, preview, messages, terms) : subject || preview || "(no subject)";
   const attachCount = messages.reduce((count, message) => count + message.attachments.length, 0);
   const messageCount = messages.length;
   const rowLabels = userLabelsOn(conversation, labels);
@@ -898,37 +1067,37 @@ const ConversationRow = memo(function ConversationRow({
         source ? "is-split-source" : "",
         conversation.unread ? "is-unread" : "",
         actionsOpen ? "is-actions-open" : "",
+        attachDrop.over ? "is-attach-drop" : "",
       ].join(" ")}
       data-conversation-id={conversation.id}
       role="button"
       tabIndex={0}
       aria-selected={checked}
-      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, renaming, preview)}
-      onClick={() => {
-        if (renaming || consumeSplitDragClick()) return;
-        open();
-      }}
-      onDoubleClick={() => onBeginRename()}
+      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, preview)}
+      onClick={(event) => clickConversation(event, conversation.id)}
+      onDoubleClick={(event) => runThreadDoubleClick(conversation.id, event.currentTarget)}
       onContextMenu={(e) => {
         e.preventDefault();
         const opener = contextMenuReturnTarget(e.currentTarget);
         if (opener) onMenu(e.clientX, e.clientY, opener);
       }}
-      onKeyDown={(e) => handleRowChromeKeys(e, { renaming, onOpen: openFromKeys, onOpenMenu: onMenu })}
+      onKeyDown={(e) => handleRowChromeKeys(e, { onOpen: openFromKeys, onOpenMenu: onMenu })}
+      onDragEnter={attachDrop.onDragEnter}
+      onDragOver={attachDrop.onDragOver}
+      onDragLeave={attachDrop.onDragLeave}
+      onDrop={attachDrop.onDrop}
     >
       {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
       <div className="conv-copy">
-        {renaming ? (
-          <RenameField conversation={conversation} displayTitle={title} onDone={onRenameEnd} />
-        ) : (
-          <>
             <div className="conv-top">
               {conversation.forkParentID ? (
                 <span className="conv-fork" title="Split from another thread">
                   <Icon name="fork" size={12} />
                 </span>
               ) : null}
-              <span className="conv-sender">{sender}</span>
+              <span className="conv-sender">
+                <HighlightedText text={sender} terms={terms} />
+              </span>
               {slot ? (
                 <span className="conv-split-slot" title={slot.label} aria-label={slot.label}>
                   <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
@@ -966,7 +1135,9 @@ const ConversationRow = memo(function ConversationRow({
               </span>
             </div>
             <div className="conv-detail">
-              <span className={subject ? "conv-title" : "conv-title is-empty"}>{subject || preview || "(no subject)"}</span>
+              <span className={detail && detail !== "(no subject)" ? "conv-title" : "conv-title is-empty"}>
+                <HighlightedText text={detail} terms={terms} />
+              </span>
               {rowLabels.length > 0 || attachCount > 0 || messageCount > 1 ? (
                 <span className="conv-glyphs">
                   <ListLabelChips labels={rowLabels} />
@@ -989,8 +1160,6 @@ const ConversationRow = memo(function ConversationRow({
                 </span>
               ) : null}
             </div>
-          </>
-        )}
       </div>
     </div>
   );
@@ -1021,14 +1190,25 @@ function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
   );
 }
 
+function clickConversation(
+  event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; currentTarget: HTMLElement },
+  id: string,
+) {
+  if (consumeSplitDragClick()) return;
+  if (event.shiftKey) event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
+  const result = applyRowClick(event, id);
+  if (result === "open") actions().selectConversation(id);
+  event.currentTarget.focus({ preventScroll: true });
+}
+
 function beginRowSplitDrag(
   event: ReactPointerEvent,
   state: RowPeople,
   conversation: Conversation,
-  renaming: boolean,
   preview: string,
 ) {
-  if (renaming || event.button !== 0) return;
+  if (event.button !== 0) return;
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, .name-rename")) return;
   const rect = event.currentTarget.getBoundingClientRect();
@@ -1044,65 +1224,6 @@ function beginRowSplitDrag(
       offsetY: event.clientY - rect.top,
     },
     event.nativeEvent,
-  );
-}
-
-function RenameField({
-  conversation,
-  displayTitle,
-  onDone,
-}: {
-  conversation: Conversation;
-  displayTitle: string;
-  onDone: () => void;
-}) {
-  const [draft, setDraft] = useState(conversation.localTitle?.trim() || displayTitle);
-  const ref = useRef<HTMLInputElement>(null);
-  const settled = useRef(false);
-  useEffect(() => {
-    ref.current?.focus();
-    ref.current?.select();
-  }, []);
-  const finish = (mode: "commit" | "cancel") => {
-    if (settled.current) return;
-    settled.current = true;
-    const row = ref.current?.closest<HTMLElement>(".conv-row, .pin-cell") ?? null;
-    if (mode === "commit") actions().renameConversation(conversation.id, draft);
-    onDone();
-    restoreContextMenuFocus(row);
-  };
-  return (
-    <span
-      className="conv-rename-well"
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-    >
-      <input
-        ref={ref}
-        className="name-rename conv-rename"
-        value={draft}
-        aria-label="Rename conversation"
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => {
-          if (settled.current) return;
-          settled.current = true;
-          actions().renameConversation(conversation.id, draft);
-          onDone();
-        }}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.nativeEvent.isComposing || e.key === "Process") return;
-          if (e.key === "Enter") {
-            e.preventDefault();
-            finish("commit");
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            finish("cancel");
-          }
-        }}
-      />
-    </span>
   );
 }
 
@@ -1187,56 +1308,106 @@ function refreshErrorTitle(authError: string | null | undefined): string {
   return reason;
 }
 
+function isAuthExpired(authError: string | null | undefined): boolean {
+  const text = (authError ?? "").toLowerCase();
+  return /sign in again|refresh token|invalid_grant|reconnect|auth(?:entication)? expired|token expired/.test(text);
+}
+
 function emptyView(
-  state: Pick<AppState, "nav" | "gmailLabels" | "search" | "dataMode" | "uiPreview" | "syncLabel" | "authError" | "google">,
+  state: Pick<
+    AppState,
+    | "nav"
+    | "gmailLabels"
+    | "search"
+    | "remoteSearch"
+    | "dataMode"
+    | "uiPreview"
+    | "syncLabel"
+    | "authError"
+    | "google"
+    | "conversations"
+  >,
   mode: InboxSortMode,
   preview: ListStatePreview,
 ): {
   title: string;
+  detail?: string;
   tone: EmptyTone;
+  art?: EmptyArtName;
   action?: EmptyActionKind;
 } {
-  if (preview === "loading" || (state.dataMode === "real" && !state.uiPreview && state.syncLabel && !state.authError)) {
-    return { title: state.syncLabel || "Syncing mail", tone: "loading" };
+  const syncing = preview === "loading" || (state.dataMode === "real" && !state.uiPreview && state.syncLabel && !state.authError);
+  if (syncing) {
+    const title = state.syncLabel || "Syncing mail";
+    // The skeleton stays for a refresh that already has mail. The drawing is the first sync, when the list is blank.
+    if (state.conversations.length === 0) return { title, tone: "default", art: "syncing" };
+    return { title, tone: "loading" };
   }
   if (preview === "error" || (state.dataMode === "real" && !state.uiPreview && state.authError)) {
-    return { title: refreshErrorTitle(state.authError), tone: "error", action: "retry" };
+    return {
+      title: refreshErrorTitle(state.authError),
+      tone: "error",
+      art: isAuthExpired(state.authError) ? "auth-expired" : "refresh-error",
+      action: "retry",
+    };
   }
   if (state.dataMode === "real" && !state.uiPreview && !state.google) {
-    return { title: "Connect Google", tone: "default", action: "accounts" };
+    return { title: "Connect Google", tone: "default", art: "connect-google", action: "accounts" };
   }
 
   if (state.search.trim()) {
-    return { title: "No matches", tone: "default", action: "clearSearch" };
+    const remote = state.remoteSearch?.query === state.search.trim() ? state.remoteSearch : null;
+    if (remote?.loading) return { title: "Searching Gmail", tone: "loading" };
+    if (remote?.error) {
+      return { title: "Couldn’t search Gmail", detail: remote.error, tone: "error", art: "refresh-error", action: "clearSearch" };
+    }
+    return { title: "No matches", tone: "default", art: "no-matches", action: "clearSearch" };
   }
 
   const nav = resolveNav(state.nav, mode);
-  if (nav.kind === "unread") return { title: "You’re caught up", tone: "default", action: "inbox" };
-  if (nav.kind === "waiting") return { title: "Nothing waiting", tone: "default", action: "inbox" };
-  if (nav.kind === "snoozed") return { title: "Nothing snoozed", tone: "default", action: "inbox" };
-  if (nav.kind === "scheduled") return { title: "Nothing scheduled", tone: "default", action: "inbox" };
+  if (nav.kind === "unread") return { title: "You’re caught up", tone: "default", art: "caught-up", action: "inbox" };
+  if (nav.kind === "waiting") return { title: "Nothing waiting", tone: "default", art: "waiting", action: "inbox" };
+  if (nav.kind === "snoozed") return { title: "Nothing snoozed", tone: "default", art: "snoozed", action: "inbox" };
+  if (nav.kind === "scheduled") return { title: "Nothing scheduled", tone: "default", art: "scheduled", action: "inbox" };
   if (nav.kind === "z8l") {
-    if (nav.bucket === "imbox") return { title: "Inbox is empty", action: "compose", tone: "default" };
-    if (nav.bucket === "feed") return { title: "Feed is empty", tone: "default", action: "inbox" };
-    return { title: "Paper Trail is empty", tone: "default", action: "inbox" };
+    if (nav.bucket === "imbox") {
+      return {
+        title: "Nothing waiting",
+        detail: "The thread picks up when someone writes.",
+        action: "compose",
+        tone: "default",
+        art: "inbox-empty",
+      };
+    }
+    if (nav.bucket === "feed") return { title: "Feed is empty", tone: "default", art: "feed", action: "inbox" };
+    return { title: "Paper Trail is empty", tone: "default", art: "paper-trail", action: "inbox" };
   }
   if (nav.kind === "tab") {
-    if (nav.tab === "primary") return { title: "Inbox is empty", action: "compose", tone: "default" };
+    if (nav.tab === "primary") {
+      return {
+        title: "Nothing waiting",
+        detail: "The thread picks up when someone writes.",
+        action: "compose",
+        tone: "default",
+        art: "inbox-empty",
+      };
+    }
     const name = nav.tab[0].toUpperCase() + nav.tab.slice(1);
-    return { title: `${name} is empty`, tone: "default", action: "inbox" };
+    return { title: `${name} is empty`, tone: "default", art: "feed", action: "inbox" };
   }
   if (nav.kind === "label") {
     const name = state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "this label";
-    return { title: `Nothing in ${name}`, tone: "default", action: "inbox" };
+    return { title: `Nothing in ${name}`, tone: "default", art: "label-empty", action: "inbox" };
   }
-  if (nav.mailbox === "drafts") return { title: "No drafts", action: "compose", tone: "default" };
-  if (nav.mailbox === "trash") return { title: "Trash is empty", tone: "default", action: "inbox" };
-  if (nav.mailbox === "spam") return { title: "Spam is empty", tone: "default", action: "inbox" };
-  if (nav.mailbox === "archive") return { title: "Archive is empty", tone: "default", action: "inbox" };
+  if (nav.mailbox === "drafts") return { title: "No drafts", action: "compose", tone: "default", art: "drafts" };
+  if (nav.mailbox === "trash") return { title: "Trash is empty", tone: "default", art: "trash", action: "inbox" };
+  if (nav.mailbox === "spam") return { title: "Spam is empty", tone: "default", art: "spam", action: "inbox" };
+  if (nav.mailbox === "archive") return { title: "Archive is empty", tone: "default", art: "archive", action: "inbox" };
   const name = nav.mailbox[0].toUpperCase() + nav.mailbox.slice(1);
   return {
     title: `${name} is empty`,
     action: nav.mailbox === "inbox" ? "compose" : "inbox",
     tone: "default",
+    art: nav.mailbox === "inbox" ? "inbox-empty" : "archive",
   };
 }

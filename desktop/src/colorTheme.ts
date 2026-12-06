@@ -34,16 +34,16 @@ export const DEFAULT_PRESET_ID = "z8l";
 
 export const DEFAULT_COLORS: Record<ColorScheme, ThemeColors> = {
   dark: {
-    navigation: "#111111",
-    selected: "#2A2A2A",
-    presence: "#5B9CFF",
-    notifications: "#A3A3A3",
+    navigation: "#09090A",
+    selected: "#8DBE9F",
+    presence: "#8DBE9F",
+    notifications: "#62665F",
   },
   light: {
-    navigation: "#ECECEE",
-    selected: "#DBDBDD",
-    presence: "#5B9CFF",
-    notifications: "#5C5C5C",
+    navigation: "#F4F2ED",
+    selected: "#3D7A59",
+    presence: "#3D7A59",
+    notifications: "#62665F",
   },
 };
 
@@ -51,9 +51,26 @@ export const COLOR_PRESETS: ColorPreset[] = [
   {
     id: "z8l",
     name: "z8l",
-    purpose: "The house look. Charcoal, cream, and quiet counts.",
+    purpose: "Paper, graphite, and moss.",
     light: DEFAULT_COLORS.light,
     dark: DEFAULT_COLORS.dark,
+  },
+  {
+    id: "monochrome",
+    name: "Monochrome",
+    purpose: "Ink and paper. Quiet chrome, like Linear.",
+    dark: {
+      navigation: "#101113",
+      selected: "#2A2C31",
+      presence: "#F4F5F7",
+      notifications: "#94979C",
+    },
+    light: {
+      navigation: "#F4F5F7",
+      selected: "#E4E5EA",
+      presence: "#1C1D21",
+      notifications: "#5A5E64",
+    },
   },
   {
     id: "night-desk",
@@ -247,7 +264,29 @@ export function tintedFieldBackground(hex: string): string {
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`;
 }
 
-function hslToHex(h: number, s: number, l: number): string {
+export function hexToHsl(hex: string): { h: number; s: number; l: number } | null {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return null;
+  const r = rgb.r / 255;
+  const g = rgb.g / 255;
+  const b = rgb.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let h = 0;
+  if (delta !== 0) {
+    if (max === r) h = ((g - b) / delta) % 6;
+    else if (max === g) h = (b - r) / delta + 2;
+    else h = (r - g) / delta + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const l = (max + min) / 2;
+  const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
+  return { h, s: s * 100, l: l * 100 };
+}
+
+export function hslToHex(h: number, s: number, l: number): string {
   const sat = s / 100;
   const light = l / 100;
   const a = sat * Math.min(light, 1 - light);
@@ -474,7 +513,14 @@ export function applyColorTheme(next: ColorThemeState = state) {
   if (selectedRgb) {
     const wash = `rgba(${selectedRgb.r}, ${selectedRgb.g}, ${selectedRgb.b}, 0.2)`;
     const tint = `rgba(${selectedRgb.r}, ${selectedRgb.g}, ${selectedRgb.b}, 0.1)`;
-    root.style.setProperty("--selected", `rgba(${selectedRgb.r}, ${selectedRgb.g}, ${selectedRgb.b}, 0.42)`);
+    // A light selected token (the moss accent) would otherwise paint the whole row. Dark surface tokens stay strong.
+    const lightSelected = relativeLuminance(colors.selected) > 0.35;
+    root.style.setProperty("--selected-strength", lightSelected ? "22%" : "58%");
+    root.style.setProperty("--selected-strength-hover", lightSelected ? "34%" : "82%");
+    root.style.setProperty(
+      "--selected",
+      `rgba(${selectedRgb.r}, ${selectedRgb.g}, ${selectedRgb.b}, ${lightSelected ? 0.18 : 0.42})`,
+    );
     root.style.setProperty("--accent", colors.selected);
     root.style.setProperty("--accent-soft", wash);
     root.style.setProperty("--accent-fg", selectedFg);

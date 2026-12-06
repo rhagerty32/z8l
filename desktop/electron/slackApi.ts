@@ -141,7 +141,7 @@ export async function listSlackConversations(query = ""): Promise<SlackConversat
       name = `#${channel.name ?? channel.id}`;
       subtitle = channel.is_private ? "Private channel" : "Channel";
     }
-    if (q && !name.toLowerCase().includes(q) && !subtitle.toLowerCase().includes(q)) continue;
+    if (q && !slackQueryHits(name, subtitle, q)) continue;
     rows.push({
       id: channel.id,
       kind,
@@ -149,9 +149,32 @@ export async function listSlackConversations(query = ""): Promise<SlackConversat
       subtitle,
       isPrivate: Boolean(channel.is_private),
     });
-    if (rows.length >= 20) break;
   }
-  return rows;
+  if (q) {
+    rows.sort((a, b) => slackMatchRank(a.name, a.subtitle, q) - slackMatchRank(b.name, b.subtitle, q));
+  }
+  return rows.slice(0, 20);
+}
+
+/** Exact name, then exact handle, then a name that starts with the query, then a slug that merely contains it. */
+export function slackMatchRank(name: string, subtitle: string, query: string): number {
+  const q = query.trim().toLowerCase().replace(/^[@#]/, "");
+  if (!q) return 0;
+  const nameKey = name.trim().toLowerCase().replace(/^[@#]/, "");
+  const handle = subtitle.trim().toLowerCase().replace(/^@/, "");
+  if (nameKey === q) return 0;
+  if (handle === q) return 1;
+  if (nameKey.startsWith(q)) return 2;
+  if (handle.startsWith(q)) return 3;
+  const tokens = nameKey.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.some((token) => token === q)) return 4;
+  if (tokens.some((token) => token.startsWith(q))) return 5;
+  if (nameKey.includes(q) || handle.includes(q)) return 6;
+  return 7;
+}
+
+function slackQueryHits(name: string, subtitle: string, query: string): boolean {
+  return slackMatchRank(name, subtitle, query) < 7 || subtitle.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 async function resolveUserNames(

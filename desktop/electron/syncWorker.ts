@@ -10,6 +10,7 @@ import {
   isGmailQuotaError,
   isGmailQuotaWaitMessage,
 } from "./gmailApi.js";
+import { keepHydratedRead, keepLocalMailbox } from "./keepHydratedRead.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { decodeBase64Url } from "./pkce.js";
 import {
@@ -20,6 +21,7 @@ import {
   messageHasLeftoverInlineChips,
   normalizeRfcMessageID,
   setInlineImageSink,
+  stableUuid,
 } from "./gmailMap.js";
 import {
   buildRfc822,
@@ -28,10 +30,10 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
+import { gmailSearchText, olderQuery, searchQuery, type OlderQuery } from "./olderMail.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
-import { createGmailPush, createPushSetupDeps, pushSettingsFromPrefs } from "./gmailPushRuntime.js";
-import { pushConfig } from "./config.js";
-import { disablePush, enablePush, type PushEnableResult } from "./pushSetup.js";
+import { takePendingConversationOpen } from "./mailWatchMain.js";
+import { createGmailPush } from "./gmailPushRuntime.js";
 import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
 import { WriteEchoes } from "./historyEchoes.js";
@@ -59,7 +61,7 @@ import {
   postScheduleIngest,
   type SchedulePatchBody,
 } from "./scheduleMail.js";
-import { ProfilePhotoSync } from "./profilePhotoSync.js";
+import { isPlaceholderPhoto, ProfilePhotoSync } from "./profilePhotoSync.js";
 import { tokenStore } from "./tokenStore.js";
 import type {
   Bootstrap,
@@ -81,17 +83,6 @@ import type {
 } from "./types.js";
 
 type SyncKind = "full" | "automatic";
-
-export type PushSettingsView = {
-  topic: string;
-  subscription: string;
-  enabled: boolean;
-  prefilledFromEnv: boolean;
-  signedIn: boolean;
-  hasPubsubPermission: boolean;
-  status: PushStatus;
-  lastFailure: string | null;
-};
 
 type PendingLabelWrite = { op: WriteFailureOp; conversationID: string; undo: UndoWrite };
 
@@ -115,8 +106,14 @@ setInlineImageSink((mime, bytes) => blobStore.put(bytes, mime));
 
 type UndoWrite = () => void;
 
+function sessionPhoto(session: { pictureURL?: string }): string | undefined {
+  const picture = session.pictureURL?.trim();
+  if (!picture || isPlaceholderPhoto(picture)) return undefined;
+  return picture;
+}
+
 class SyncWorker {
-  private prefs: Prefs = { dataMode: "dummy", appIcon: "light" };
+  private prefs: Prefs = { dataMode: "dummy", appIcon: "system" };
   /** Loaded once, on first use. It used to be parsed at import and again in restore(). */
   private loadedCache: MailCache | null = null;
   private seq = 0;
@@ -138,7 +135,6 @@ class SyncWorker {
   private syncing = false;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private gmailPush: PushLike | null = null;
-  private lastPushFailure: string | null = null;
   private readonly echoes = new WriteEchoes();
   private readonly labelBatcher = new LabelBatcher<PendingLabelWrite>(
     {
@@ -154,6 +150,8 @@ class SyncWorker {
   );
   private resyncGate = new ResyncGate();
   private hydrating = new Set<string>();
+  private olderFlight = new Map<string, Promise<{ added: number; exhausted: boolean }>>();
+  private searchGen = new Map<string, number>();
   private photosRefreshing = false;
   private photosQueued = false;
   private labelsFetchedAt = 0;
@@ -163,6 +161,10 @@ class SyncWorker {
   private quotaLogged = false;
   private quotaResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private syncChain: Promise<void> = Promise.resolve();
+  /** Thread a quit-time notification click asked to open once its mail is loaded. */
+  private pendingNotificationID: string | null = null;
+  /** Focus is held until the window has asked for its first snapshot, so an early sync cannot drop it. */
+  private bootstrapped = false;
 
   private get uiPreview(): boolean {
     return uiPreviewConfig.isEnabled();
@@ -183,6 +185,7 @@ class SyncWorker {
     }
     this.migrateInlineImages();
     this.restoreQuotaBackoff();
+    this.pendingNotificationID = takePendingConversationOpen();
     const session = tokenStore.load();
     if (session) {
       if (!this.cache.account) {
@@ -214,6 +217,8 @@ class SyncWorker {
     const real = flags.dataMode === "real";
     this.mirror.reset(real ? this.cache : EMPTY_CACHE);
     this.lastFlagsKey = JSON.stringify(flags);
+    this.bootstrapped = true;
+    const focusConversationID = this.takeReadyNotificationOpen();
     return {
       ...flags,
       seq: ++this.seq,
@@ -222,6 +227,7 @@ class SyncWorker {
       conversations: real ? this.cache.conversations : [],
       messages: real ? this.cache.messages : {},
       gmailLabels: real ? this.cache.gmailLabels : [],
+      ...(focusConversationID ? { focusConversationID } : {}),
     };
   }
 
@@ -250,7 +256,7 @@ class SyncWorker {
   async setDataMode(mode: DataMode): Promise<Bootstrap> {
     if (this.uiPreview) {
       if (mode === "real") {
-        this.authError = "UI preview mode — sample mail only.";
+        this.authError = "UI preview mode — Google sign-in is off.";
         this.push();
         return this.bootstrap();
       }
@@ -638,7 +644,14 @@ class SyncWorker {
       const token = await validAccessToken();
       const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority);
       if (mail.conversations.length === 0) return;
-      this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+      const current = this.cache.conversations.find((item) => item.id === conversationID);
+      const stillRead = current?.unread === false;
+      let hydrated = stillRead ? keepHydratedRead(mail, conversationID) : mail;
+      const incoming = hydrated.conversations.find((item) => item.id === conversationID);
+      if (current && incoming && current.mailbox !== incoming.mailbox) {
+        hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
+      }
+      this.cache = upsertCache(this.cache, { ...hydrated, replaceMessages: true });
       this.persist();
       this.push();
     } catch (error) {
@@ -650,6 +663,142 @@ class SyncWorker {
     } finally {
       this.hydrating.delete(conversationID);
     }
+  }
+
+  /** Next page of the list the sidebar is showing. One flight per cursor key. */
+  async loadOlder(request: unknown): Promise<{ added: number; exhausted: boolean }> {
+    if (this.prefs.dataMode !== "real") return { added: 0, exhausted: true };
+    const query = olderQuery(request);
+    if (!query) return { added: 0, exhausted: true };
+    const inflight = this.olderFlight.get(query.key);
+    if (inflight) return inflight;
+    const run = this.fetchOlder(query)
+      .catch((error) => {
+        const root = error instanceof GmailPartialFetchError ? error.failure : error;
+        if (isGmailQuotaError(root)) this.noteQuota(root);
+        else console.log("[z8l] older mail failed:", messageOf(root));
+        return { added: 0, exhausted: false };
+      })
+      .finally(() => {
+        this.olderFlight.delete(query.key);
+      });
+    this.olderFlight.set(query.key, run);
+    return run;
+  }
+
+  /**
+   * One page of Gmail's own search (`users.threads.list?q=`). The query is passed through, so
+   * operators match the Gmail website. Threads already cached are not fetched again. A new search
+   * (`more: false`) starts at the first page; scroll passes `more: true`.
+   */
+  async searchMail(request: unknown): Promise<{
+    conversationIDs: string[];
+    exhausted: boolean;
+    added: number;
+    stale?: boolean;
+    error?: string;
+  }> {
+    const empty = { conversationIDs: [] as string[], exhausted: true, added: 0 };
+    if (this.prefs.dataMode !== "real") return empty;
+    const parsed = searchQuery(request);
+    if (!parsed) return empty;
+    const email = this.cache.account?.email;
+    if (!email || !tokenStore.load()) return { ...empty, error: "Connect Google to search all mail" };
+    let gen = this.searchGen.get(parsed.spec.key) ?? 0;
+    if (!parsed.more) {
+      gen += 1;
+      this.searchGen.set(parsed.spec.key, gen);
+      const pageCursors = { ...this.cache.pageCursors };
+      delete pageCursors[parsed.spec.key];
+      this.cache = { ...this.cache, pageCursors };
+    }
+    return this.fetchSearch(parsed.spec, gen, email);
+  }
+
+  private async fetchSearch(
+    query: OlderQuery,
+    gen: number,
+    email: string,
+  ): Promise<{ conversationIDs: string[]; exhausted: boolean; added: number; stale?: boolean; error?: string }> {
+    const stale = { conversationIDs: [] as string[], exhausted: false, added: 0, stale: true as const };
+    if (this.searchGen.get(query.key) !== gen) return stale;
+    const before = this.cache.pageCursors[query.key];
+    if (before === "") return { conversationIDs: [], exhausted: true, added: 0 };
+    if (this.inQuotaBackoff()) {
+      return { conversationIDs: [], exhausted: false, added: 0, error: "Gmail is rate limited. Try again in a moment." };
+    }
+    try {
+      const token = await validAccessToken();
+      if (this.searchGen.get(query.key) !== gen) return stale;
+      const client = new GmailAPIClient(token, { priority: Priority.interactive });
+      const sent = gmailSearchText(query.query ?? "");
+      const page = await client.messageThreadPage({
+        query: sent,
+        maxResults: query.pageSize,
+        pageToken: before || undefined,
+      });
+      console.log(`[z8l] gmail search '${query.query}' as '${sent}' -> ${page.ids.length} threads`);
+      if (this.searchGen.get(query.key) !== gen) return stale;
+      const known = new Set(
+        this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
+      );
+      const fresh = page.ids.filter((id) => !known.has(id));
+      let added = 0;
+      if (fresh.length > 0) {
+        const mail = await GmailSync.hydrate(email, token, fresh, "metadata", Priority.interactive);
+        if (this.searchGen.get(query.key) !== gen) return stale;
+        added = mail.conversations.length;
+        if (added > 0) {
+          this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+          this.persist();
+          this.push();
+        }
+      }
+      if (this.searchGen.get(query.key) !== gen) return stale;
+      const next = page.nextPageToken ?? "";
+      if (this.cache.pageCursors[query.key] === before) {
+        this.cache = { ...this.cache, pageCursors: { ...this.cache.pageCursors, [query.key]: next } };
+        this.persist();
+      }
+      return {
+        conversationIDs: page.ids.map((id) => stableUuid("thread", email, id)),
+        exhausted: next === "",
+        added,
+      };
+    } catch (error) {
+      if (this.searchGen.get(query.key) !== gen) return stale;
+      const root = error instanceof GmailPartialFetchError ? error.failure : error;
+      if (isGmailQuotaError(root)) this.noteQuota(root);
+      else console.log("[z8l] gmail search failed:", messageOf(root));
+      return { conversationIDs: [], exhausted: false, added: 0, error: messageOf(root) };
+    }
+  }
+
+  private async fetchOlder(query: OlderQuery): Promise<{ added: number; exhausted: boolean }> {
+    const email = this.cache.account?.email;
+    if (!email) return { added: 0, exhausted: true };
+    const before = this.cache.pageCursors[query.key];
+    if (before === "") return { added: 0, exhausted: true };
+    if (this.inQuotaBackoff()) return { added: 0, exhausted: false };
+    const token = await validAccessToken();
+    const known = new Set(
+      this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
+    );
+    console.log(`[z8l] older ${query.key}: fetching`);
+    const page = await GmailSync.pullOlder(email, token, query, known, before, (mail) => {
+      if (mail.conversations.length === 0) return;
+      this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+      this.persist();
+      this.push();
+    });
+    console.log(`[z8l] older ${query.key}: ${page.mail.conversations.length} threads`);
+    // Threads were already pushed as they arrived. Writing the page again would put
+    // Inbox back on a thread the user archived while the page was still loading.
+    if (page.cursor !== undefined && this.cache.pageCursors[query.key] === before) {
+      this.cache = { ...this.cache, pageCursors: { ...this.cache.pageCursors, [query.key]: page.cursor } };
+      this.persist();
+    }
+    return { added: page.mail.conversations.length, exhausted: page.cursor !== undefined && page.exhausted };
   }
 
   /**
@@ -879,54 +1028,6 @@ class SyncWorker {
 
   pushStatus(): PushStatus {
     return this.gmailPush?.status ?? { state: "off" };
-  }
-
-  /** Everything the Settings, Accounts push form shows. Names are not secrets but never go to logs. */
-  pushSettings(): PushSettingsView {
-    const saved = pushSettingsFromPrefs();
-    const defaults = pushConfig.defaults();
-    const session = tokenStore.load();
-    return {
-      topic: saved?.topic ?? defaults?.topic ?? "",
-      subscription: saved?.subscription ?? defaults?.subscription ?? "",
-      enabled: saved?.enabled === true,
-      prefilledFromEnv: !saved && Boolean(defaults),
-      signedIn: Boolean(session),
-      hasPubsubPermission: Boolean(session?.scopes.includes("https://www.googleapis.com/auth/pubsub")),
-      status: this.pushStatus(),
-      lastFailure: this.lastPushFailure,
-    };
-  }
-
-  private pushControl() {
-    return {
-      start: () => {
-        this.gmailPush?.stop();
-        this.gmailPush = this.prefs.dataMode === "real" ? createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll()) : null;
-        this.gmailPush?.start();
-      },
-      stop: () => {
-        this.gmailPush?.stop();
-        this.gmailPush = null;
-      },
-    };
-  }
-
-  /** Check the names, ask for the Pub/Sub permission, prove pull access, watch, start. Only on the user's click. */
-  async enablePush(topic: string, subscription: string): Promise<PushEnableResult> {
-    const result = await enablePush(topic, subscription, createPushSetupDeps(this.pushControl()));
-    this.lastPushFailure = result.ok ? null : result.message;
-    return result;
-  }
-
-  /** Stop the own-topic watch. The default relay push (if this build has one) takes over again, else the 60 s check. */
-  async disablePush(): Promise<void> {
-    await disablePush(createPushSetupDeps(this.pushControl()));
-    this.lastPushFailure = null;
-    if (this.prefs.dataMode === "real" && tokenStore.load()) {
-      this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll());
-      this.gmailPush?.start();
-    }
   }
 
   private startLive(): void {
@@ -1288,6 +1389,7 @@ class SyncWorker {
    * Move base64 inline images that older caches carry into the blob store. Blobs are
    * written first; the cache is rewritten only afterwards, and the original file is
    * kept as mail.json.pre-blobs until a later launch confirms the blobs are all there.
+   * The mailbox itself is mail.sqlite; this backup is only the pre-blob JSON copy.
    */
   private migrateInlineImages(): void {
     try {
@@ -1323,7 +1425,7 @@ class SyncWorker {
       website: prev?.website,
       address: prev?.address,
       nameLocked: prev?.nameLocked,
-      pictureURL: prev?.pictureURL,
+      pictureURL: prev?.pictureURL || sessionPhoto(session),
     };
     // Keep the same object when nothing changed, so it is not pushed again.
     if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
@@ -1494,13 +1596,22 @@ class SyncWorker {
     console.log("[z8l] sync failed:", messageOf(root));
   }
 
+  /** The pending notification thread, once it is in the cache. Clears it so it opens once. */
+  private takeReadyNotificationOpen(): string | undefined {
+    const id = this.pendingNotificationID;
+    if (!id || !this.cache.conversations.some((conversation) => conversation.id === id)) return undefined;
+    this.pendingNotificationID = null;
+    return id;
+  }
+
   /** Send what changed since the last push. Sends nothing when nothing did. */
   private push(focusConversationID?: string): void {
+    const focus = focusConversationID ?? (this.bootstrapped ? this.takeReadyNotificationOpen() : undefined);
     const flags = this.flags();
     const real = flags.dataMode === "real";
     const diff = this.mirror.advance(real ? this.cache : EMPTY_CACHE);
     const flagsKey = JSON.stringify(flags);
-    if (!focusConversationID && isEmptyDiff(diff) && flagsKey === this.lastFlagsKey) return;
+    if (!focus && isEmptyDiff(diff) && flagsKey === this.lastFlagsKey) return;
     this.lastFlagsKey = flagsKey;
     const baseSeq = this.seq;
     this.seq += 1;
@@ -1509,7 +1620,7 @@ class SyncWorker {
       ...diff,
       seq: this.seq,
       baseSeq,
-      ...(focusConversationID ? { focusConversationID } : {}),
+      ...(focus ? { focusConversationID: focus } : {}),
     });
   }
 

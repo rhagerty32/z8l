@@ -83,3 +83,76 @@ export function settingsQueryMatches(query: string, label: string, keywords = ""
   const hay = `${label} ${keywords}`.toLowerCase();
   return q.split(/\s+/).every((part) => hay.includes(part));
 }
+
+export type SettingsFindSection =
+  | "general"
+  | "accounts"
+  | "theme"
+  | "shortcuts"
+  | "labels"
+  | "signature"
+  | "slash"
+  | "integrations"
+  | "review";
+
+export type SettingsFind = {
+  section: SettingsFindSection;
+  label: string;
+  keywords: string;
+};
+
+/** Settings blocks the filter can scroll to. `id` matches `data-settings-find` on the block. */
+export const SETTINGS_FINDS: SettingsFind[] = [
+  { section: "general", label: "Notifications", keywords: "desktop dock banner unread count" },
+  { section: "general", label: "Muted threads", keywords: "mute banner" },
+  { section: "general", label: "Waiting", keywords: "reply sent last done" },
+  { section: "general", label: "Done control", keywords: "waiting dismiss icon" },
+  { section: "general", label: "Muted senders", keywords: "mute domain" },
+  { section: "general", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums" },
+  { section: "general", label: "Double-click a thread", keywords: "rename archive unread pop out double click" },
+  { section: "general", label: "Sent mailbox", keywords: "legacy sent folder" },
+  { section: "general", label: "Team members", keywords: "teammates domain" },
+  { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
+  { section: "theme", label: "Color mode", keywords: "light dark system appearance" },
+  { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
+  { section: "theme", label: "App icon", keywords: "dock light dark clear" },
+  { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
+  { section: "theme", label: "Thread list", keywords: "unread dot bold background preview" },
+  { section: "theme", label: "Thread studio", keywords: "layout quotes density messages" },
+  { section: "theme", label: "Panels", keywords: "sidebar list inspector width" },
+  { section: "labels", label: "Your labels", keywords: "tags color hotkey" },
+  { section: "slash", label: "Built-in commands", keywords: "slash quote" },
+  { section: "slash", label: "Snippets", keywords: "slash custom html" },
+  { section: "signature", label: "Signature", keywords: "sign-off template" },
+  { section: "review", label: "Reviewer groups", keywords: "members reviewers" },
+  { section: "review", label: "Default delay", keywords: "15 min 1 hr 3 hr until approved" },
+  { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
+  { section: "review", label: "Quiet hours", keywords: "window weekdays timezone send" },
+  { section: "integrations", label: "Tailscale", keywords: "tailnet" },
+  { section: "integrations", label: "Grok Bot", keywords: "grok summarize" },
+  { section: "integrations", label: "HubSpot", keywords: "crm" },
+  { section: "integrations", label: "Slack", keywords: "slack channel" },
+];
+
+export function settingsFindId(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+function settingsFindRank(query: string, item: SettingsFind): number {
+  const q = query.trim().toLowerCase();
+  const label = item.label.toLowerCase();
+  if (label === q) return 0;
+  if (label.includes(q)) return 1;
+  return 2;
+}
+
+export function settingsFindsMatching(query: string): SettingsFind[] {
+  const q = query.trim();
+  if (!q) return [];
+  return SETTINGS_FINDS.filter((item) => settingsQueryMatches(q, item.label, item.keywords)).sort(
+    (a, b) => settingsFindRank(q, a) - settingsFindRank(q, b),
+  );
+}

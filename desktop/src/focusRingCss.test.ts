@@ -101,8 +101,8 @@ test("focus outlines sit inside the box (non-positive offset)", () => {
   assert.deepEqual(bad, [], `Outline focus ring without a negative outline-offset:\n${bad.join("\n")}`);
 });
 
-test("the shared focus token is inset", () => {
-  assert.match(css, /--focus-ring:\s*inset 0 0 0 \d+px/);
+test("the shared focus token draws no ring", () => {
+  assert.match(css, /--focus-ring:\s*none/);
 });
 
 /**

@@ -43,7 +43,7 @@ export function composerIsActive(root: HTMLElement | null): boolean {
   return candidates[0] === root;
 }
 
-/** After Escape, land on the message or list row the composer was opened from. */
+/** After the composer closes, land on the message or list row it was opened from. */
 export function focusComposerOrigin(origin?: HTMLElement | null) {
   const target =
     (origin?.isConnected ? origin : null) ??

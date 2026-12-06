@@ -17,6 +17,7 @@ import {
 } from "../shortcuts";
 import { actions } from "../store";
 import { Icon } from "../icons";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import { ShortcutAlternates } from "./ShortcutHint";
 
@@ -397,8 +398,8 @@ export function KeyboardHelp({
           <EmptyState
             id="keyboard-help-list"
             className="keyboard-help-empty"
-            align="start"
             title="No shortcuts match"
+            art={<EmptyIllustration name="no-shortcuts" />}
             hint={
               query.trim() ? (
                 <SurfaceHint label="Clear" buttonRef={clearRef} onClick={clearQuery} />

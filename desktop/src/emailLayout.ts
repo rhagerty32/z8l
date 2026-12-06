@@ -147,6 +147,8 @@ function detectRichLayout(html: string, hints?: RichLayoutHints): boolean {
   const images = [...root.querySelectorAll("img")];
   const remoteImages = images.filter((img) => isRemoteContentImage(img)).length;
   const logoHero = hasLogoHero(images);
+  // A designed poster is real HTML even when the from-address looks like a person.
+  if (isPosterLayout(root, images)) return true;
 
   const fullText = (root.textContent ?? "").replace(/\s+/g, " ").trim();
   const text = stripQuotedHistory(fullText);
@@ -282,6 +284,43 @@ function countBgcolors(root: Element): number {
     if (bg && !/transparent|inherit|none/i.test(bg)) n += 1;
   }
   return n;
+}
+
+/** Presentation table, logo plus hero, or a stack of tracked images. */
+function isPosterLayout(root: Element, images: Element[]): boolean {
+  const presentation = [...root.querySelectorAll("table")].some(
+    (table) => (table.getAttribute("role") ?? "").toLowerCase() === "presentation",
+  );
+  if (presentation) return true;
+  if (hasPosterLogoHero(images)) return true;
+  return images.filter((img) => isTrackedImageLink(img)).length >= 3;
+}
+
+function isTrackedImageLink(img: Element): boolean {
+  if (!isRemoteContentImage(img)) return false;
+  const link = img.closest("a");
+  if (!link || link.tagName !== "A") return false;
+  const text = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+  const alt = (img.getAttribute("alt") ?? "").replace(/\s+/g, " ").trim();
+  return !text || text === alt;
+}
+
+function hasPosterLogoHero(images: Element[]): boolean {
+  let logo = false;
+  let hero = false;
+  for (const img of images) {
+    if (!isRemoteContentImage(img)) continue;
+    const src = img.getAttribute("src") ?? "";
+    const alt = img.getAttribute("alt") ?? "";
+    const width = parseDim(img.getAttribute("width")) ?? parseDim(styleValue(img, "width"));
+    const height = parseDim(img.getAttribute("height")) ?? parseDim(styleValue(img, "height"));
+    const named = /logo|brand|wordmark|lockup/i.test(`${src} ${alt}`);
+    const bar = width !== null && height !== null && height <= 96 && width >= 140 && width > height * 1.4;
+    const heroSize = (width !== null && width >= 360) || (height !== null && height >= 160 && !(bar));
+    if (named || bar) logo = true;
+    if (heroSize && !bar) hero = true;
+  }
+  return logo && hero;
 }
 
 function isRemoteContentImage(img: Element): boolean {

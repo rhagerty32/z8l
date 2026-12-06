@@ -90,8 +90,15 @@ export type GrokBotConfig = {
   key: string;
 };
 
+export type GrokAuthFailure = {
+  /** Hash of the POST URL and key that were rejected. Not the secret. */
+  stamp: string;
+  detail: string;
+};
+
 export type Integrations = {
   grokBot: GrokBotConfig;
+  grokAuthFailure: GrokAuthFailure | null;
 };
 
 const DEFAULTS: Integrations = {
@@ -101,6 +108,7 @@ const DEFAULTS: Integrations = {
     header: "",
     key: "",
   },
+  grokAuthFailure: null,
 };
 
 /** UI preview: header button + modal without walking Settings. */
@@ -113,6 +121,24 @@ const PREVIEW_GROK: GrokBotConfig = {
 
 function isBlankGrok(config: GrokBotConfig): boolean {
   return !config.enabled && !config.postUrl.trim() && !config.key.trim();
+}
+
+/** Stable id for the saved URL and key. Used to forget a 401 after either one changes. */
+export function grokBotAuthStamp(config: GrokBotConfig): string {
+  const source = `${config.postUrl.trim()}\n${webhookSecretToken(config.key)}`;
+  let hash = 5381;
+  for (let i = 0; i < source.length; i += 1) {
+    hash = Math.imul(hash, 33) ^ source.charCodeAt(i);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function asAuthFailure(value: unknown): GrokAuthFailure | null {
+  if (!value || typeof value !== "object") return null;
+  const stamp = asString((value as { stamp?: unknown }).stamp);
+  const detail = asString((value as { detail?: unknown }).detail);
+  if (!stamp || !detail) return null;
+  return { stamp, detail };
 }
 
 const listeners = new Set<() => void>();
@@ -139,6 +165,7 @@ function readStored(): Integrations {
         header: asString(grok.header),
         key: asString(grok.key),
       },
+      grokAuthFailure: asAuthFailure(parsed.grokAuthFailure),
     };
   } catch {
     return DEFAULTS;
@@ -148,7 +175,7 @@ function readStored(): Integrations {
 function load(): Integrations {
   const stored = readStored();
   if (isUiPreviewEnv() && isBlankGrok(stored.grokBot)) {
-    return { grokBot: { ...PREVIEW_GROK } };
+    return { grokBot: { ...PREVIEW_GROK }, grokAuthFailure: null };
   }
   return stored;
 }
@@ -191,10 +218,29 @@ export function useIntegrations() {
 }
 
 export function patchGrokBot(patch: Partial<GrokBotConfig>) {
+  const grokBot = { ...integrations.grokBot, ...patch };
+  const failure = integrations.grokAuthFailure;
+  const grokAuthFailure = failure && failure.stamp === grokBotAuthStamp(grokBot) ? failure : null;
+  persist({ grokBot, grokAuthFailure });
+}
+
+/** The saved key was rejected. Empty once the URL or key changes. */
+export function grokAuthRejection(config: GrokBotConfig = integrations.grokBot): string | null {
+  const failure = integrations.grokAuthFailure;
+  if (!failure || failure.stamp !== grokBotAuthStamp(config)) return null;
+  return failure.detail;
+}
+
+export function rememberGrokAuthRejection(config: GrokBotConfig, detail: string) {
   persist({
     ...integrations,
-    grokBot: { ...integrations.grokBot, ...patch },
+    grokAuthFailure: { stamp: grokBotAuthStamp(config), detail },
   });
+}
+
+export function clearGrokAuthRejection() {
+  if (!integrations.grokAuthFailure) return;
+  persist({ ...integrations, grokAuthFailure: null });
 }
 
 export function grokBotConfigured(config: GrokBotConfig = integrations.grokBot): boolean {

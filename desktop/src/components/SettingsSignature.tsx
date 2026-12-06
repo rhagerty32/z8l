@@ -1,11 +1,14 @@
-import { PenLine } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, Plus, X } from "lucide-react";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
+import { settingsFindId } from "../settingsKeyboard";
 import {
   ALIGN_TITLES,
   BLOCK_TITLES,
@@ -22,6 +25,8 @@ import {
   compiledHTML,
   emptyBlock,
   setColumnCount,
+  signaturePreviewDoc,
+  signaturePreviewMarkup,
   wrappedHTML,
   type MailSignature,
   type SignatureAlign,
@@ -40,19 +45,10 @@ import { eventMatchesShortcut } from "../shortcuts";
 import { setSignature, useSignature } from "../signatureStore";
 import type { AppState } from "../store";
 import type { Person } from "../types";
-import { EmptyState } from "./EmptyState";
-
-const KINDS: SignatureBlockKind[] = [
-  "text",
-  "image",
-  "contact",
-  "grid",
-  "divider",
-  "spacer",
-  "social",
-  "button",
-  "disclaimer",
-  "html",
+const BLOCK_GROUPS: { label: string; kinds: SignatureBlockKind[] }[] = [
+  { label: "Content", kinds: ["text", "image", "contact", "social", "button"] },
+  { label: "Layout", kinds: ["grid", "divider", "spacer"] },
+  { label: "Other", kinds: ["disclaimer", "html"] },
 ];
 
 const TEMPLATES: SignatureTemplate[] = [
@@ -85,18 +81,33 @@ function isTypingField(target: HTMLElement | null): boolean {
   return Boolean(target.closest("input, textarea, select"));
 }
 
+function rowDetail(block: SignatureBlock): string {
+  const title = canvasTitle(block);
+  const kind = BLOCK_TITLES[block.kind];
+  if (title === kind || title === "Custom HTML") return "";
+  if (block.kind === "spacer") return `${block.spacerHeight}px`;
+  if (block.kind === "grid") return `${block.columns} columns`;
+  return title;
+}
+
 export function SettingsSignature({ state }: { state: AppState }) {
   const signature = useSignature();
   const [selectedID, setSelectedID] = useState(signature.blocks[0]?.id ?? "");
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [armed, setArmed] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [note, setNote] = useState("");
   const paneRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const person = accountPerson(state);
   const selected = signature.blocks.find((block) => block.id === selectedID) ?? null;
-  const preview = useMemo(() => wrappedHTML(signature), [signature]);
+  const preview = useMemo(() => signaturePreviewDoc(signature, selectedID), [signature, selectedID]);
+  const previewMarkup = useMemo(
+    () => signaturePreviewMarkup(signature, selectedID),
+    [signature, selectedID],
+  );
   const blockIds = useMemo(() => signature.blocks.map((block) => block.id), [signature.blocks]);
 
   const patch = (next: MailSignature) => {
@@ -190,6 +201,13 @@ export function SettingsSignature({ state }: { state: AppState }) {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (addOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setAddOpen(false);
+        paneRef.current?.querySelector<HTMLElement>(".sig-add-trigger")?.focus({ preventScroll: true });
+        return;
+      }
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (!target || !paneRef.current?.contains(target)) return;
       const inInspector = Boolean(target.closest("[data-sig-inspector]"));
@@ -213,7 +231,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [armed, selectedID, focusedId, blockIds]);
+  }, [addOpen, armed, selectedID, focusedId, blockIds]);
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
@@ -276,10 +294,34 @@ export function SettingsSignature({ state }: { state: AppState }) {
 
   const empty = signature.blocks.length === 0;
 
+  const pasteHtml = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) return;
+      patch({ ...signature, mode: "html", htmlSource: text.trim() });
+      setNote("Pasted HTML.");
+    } catch {
+      setNote("Couldn’t read the clipboard.");
+    }
+  };
+
+  const copyHtml = async () => {
+    try {
+      await navigator.clipboard.writeText(wrappedHTML(signature));
+      setNote("Copied HTML.");
+    } catch {
+      setNote("Couldn’t copy HTML.");
+    }
+  };
+
   return (
     <div
       ref={paneRef}
-      className={armed ? "settings-signature signature-settings is-armed" : "settings-signature signature-settings"}
+      className={
+        armed || addOpen
+          ? "settings-signature signature-settings is-armed"
+          : "settings-signature signature-settings"
+      }
       onKeyDown={onPaneKeyDown}
       onFocusCapture={(event) => updateArmedFrom(event.target)}
       onBlur={(event) => {
@@ -292,195 +334,159 @@ export function SettingsSignature({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Signature</h2>
-          <p>Blocks or HTML, appended when you send a new message or reply.</p>
+          <p>Added at the end of messages you send.</p>
         </div>
       </header>
-      <div className="settings-body settings-signature-body">
-        <div className="sig-settings-well">
-          <section className="sig-settings-section">
-            <div className="sig-settings-section-head">
-              <h3 className="sig-settings-kicker">Usage</h3>
-            </div>
-            <div className="signature-toolbar is-switches">
-              <div className="sig-switch-pair">
-                <span>Use signature</span>
-                <PrefSwitch
-                  label="Use signature"
-                  on={signature.enabled}
-                  onChange={(on) => patch({ ...signature, enabled: on })}
-                />
-              </div>
-              <div className="sig-switch-pair">
-                <span>New messages</span>
-                <PrefSwitch
-                  label="New messages"
-                  on={signature.onNewMessages}
-                  disabled={!signature.enabled}
-                  onChange={(on) => patch({ ...signature, onNewMessages: on })}
-                />
-              </div>
-              <div className="sig-switch-pair">
-                <span>Replies</span>
-                <PrefSwitch
-                  label="Replies"
-                  on={signature.onReplies}
-                  disabled={!signature.enabled}
-                  onChange={(on) => patch({ ...signature, onReplies: on })}
-                />
-              </div>
-              <div className="pref-segment sig-mode" role="radiogroup" aria-label="Signature editor">
-                <button
-                  className={signature.mode === "visual" ? "is-active" : undefined}
-                  type="button"
-                  role="radio"
-                  aria-checked={signature.mode === "visual"}
-                  onClick={() => patch({ ...signature, mode: "visual" })}
-                >
-                  Visual
-                </button>
-                <button
-                  className={signature.mode === "html" ? "is-active" : undefined}
-                  type="button"
-                  role="radio"
-                  aria-checked={signature.mode === "html"}
-                  onClick={() =>
-                    patch({
-                      ...signature,
-                      mode: "html",
-                      htmlSource: signature.htmlSource.trim() || compiledHTML({ ...signature, mode: "visual" }),
-                    })
-                  }
-                >
-                  HTML
-                </button>
-              </div>
-            </div>
-          </section>
+      <div className="settings-body settings-signature-body" data-settings-find={settingsFindId("Signature")}>
+        <div className="sig-bar">
+          <div className="sig-switch-pair">
+            <span>Use signature</span>
+            <PrefSwitch
+              label="Use signature"
+              on={signature.enabled}
+              onChange={(on) => patch({ ...signature, enabled: on })}
+            />
+          </div>
+          <div className="sig-when">
+            <span className="sig-when-label">Include on</span>
+            <button
+              type="button"
+              className={signature.onNewMessages ? "sig-when-chip is-on" : "sig-when-chip"}
+              aria-pressed={signature.onNewMessages}
+              disabled={!signature.enabled}
+              onClick={() => patch({ ...signature, onNewMessages: !signature.onNewMessages })}
+            >
+              {signature.onNewMessages ? <Check size={12} strokeWidth={2.25} aria-hidden /> : null}
+              New messages
+            </button>
+            <button
+              type="button"
+              className={signature.onReplies ? "sig-when-chip is-on" : "sig-when-chip"}
+              aria-pressed={signature.onReplies}
+              disabled={!signature.enabled}
+              onClick={() => patch({ ...signature, onReplies: !signature.onReplies })}
+            >
+              {signature.onReplies ? <Check size={12} strokeWidth={2.25} aria-hidden /> : null}
+              Replies
+            </button>
+          </div>
+          <div className="pref-segment sig-mode" role="radiogroup" aria-label="Editor">
+            <button
+              className={signature.mode === "visual" ? "is-active" : undefined}
+              type="button"
+              role="radio"
+              aria-checked={signature.mode === "visual"}
+              onClick={() => patch({ ...signature, mode: "visual" })}
+            >
+              Visual
+            </button>
+            <button
+              className={signature.mode === "html" ? "is-active" : undefined}
+              type="button"
+              role="radio"
+              aria-checked={signature.mode === "html"}
+              onClick={() =>
+                patch({
+                  ...signature,
+                  mode: "html",
+                  htmlSource: signature.htmlSource.trim() || compiledHTML({ ...signature, mode: "visual" }),
+                })
+              }
+            >
+              HTML
+            </button>
+          </div>
         </div>
 
-        <div className="sig-settings-well">
-          <section className="sig-settings-section">
-            <div className="sig-settings-section-head">
-              <h3 className="sig-settings-kicker">Actions</h3>
+        <section className="sig-preview" aria-label="Signature preview">
+          <div className="sig-preview-head">
+            <div>
+              <h3 className="sig-kicker">Preview</h3>
+              <p className="sig-preview-note">
+                {signature.mode === "visual"
+                  ? "Click a line to edit it. Recipients see this without the highlight."
+                  : "Recipients see this."}
+                {note ? (
+                  <span className="sig-note" role="status">
+                    {note}
+                  </span>
+                ) : null}
+              </p>
             </div>
-            <div className="signature-toolbar is-actions">
-              <select
-                className="sig-template-select"
-                value=""
-                aria-label="Templates"
-                onChange={(e) => {
-                  const template = e.target.value as SignatureTemplate;
-                  if (!template) return;
-                  const next = applyTemplate(signature, template, person);
-                  patch(next);
-                  setSelectedID(next.blocks[0]?.id ?? "");
-                  setFocusedId(null);
-                  setNote(`Applied ${TEMPLATE_TITLES[template].toLowerCase()}.`);
-                }}
-              >
-                <option value="">Templates</option>
-                {TEMPLATES.map((template) => (
-                  <option key={template} value={template}>
-                    {TEMPLATE_TITLES[template]}
-                  </option>
-                ))}
-              </select>
-              <button
-                className="ghost-chip"
-                type="button"
-                onClick={() => {
-                  patch(applyingPerson(signature, person));
-                  setNote(person ? `Filled from ${person.email}.` : "Sign in to fill from your account.");
-                }}
-              >
-                Fill from account
-              </button>
-              <button
-                className="ghost-chip"
-                type="button"
-                onClick={async () => {
-                  try {
-                    const text = await navigator.clipboard.readText();
-                    if (!text.trim()) return;
-                    patch({ ...signature, mode: "html", htmlSource: text.trim() });
-                    setNote("Pasted HTML signature.");
-                  } catch {
-                    setNote("Couldn’t read the clipboard.");
-                  }
-                }}
-              >
-                Paste HTML
-              </button>
-              <button
-                className="ghost-chip"
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(wrappedHTML(signature));
-                  setNote("Copied signature HTML.");
-                }}
-              >
+            <div className="sig-preview-actions">
+              {signature.mode === "visual" ? (
+                <button className="ghost-chip sig-text-btn" type="button" onClick={() => void pasteHtml()}>
+                  Paste HTML
+                </button>
+              ) : null}
+              <button className="ghost-chip sig-text-btn" type="button" onClick={() => void copyHtml()}>
                 Copy HTML
               </button>
-              {note ? <span className="sig-note">{note}</span> : null}
             </div>
-          </section>
-        </div>
+          </div>
+          <div className="sig-preview-paper">
+            {signature.mode === "html" ? (
+              <iframe
+                ref={frameRef}
+                title="Signature preview"
+                className="sig-frame"
+                tabIndex={0}
+                sandbox="allow-same-origin"
+                srcDoc={preview}
+              />
+            ) : (
+              <div
+                className="sig-preview-live"
+                dangerouslySetInnerHTML={{ __html: previewMarkup }}
+                onClick={(event) => {
+                  const target = event.target instanceof Element ? event.target : null;
+                  const row = target?.closest("[data-z8l-block]");
+                  const id = row?.getAttribute("data-z8l-block");
+                  if (!id) return;
+                  event.preventDefault();
+                  focusRow(id);
+                }}
+              />
+            )}
+          </div>
+        </section>
 
         {signature.mode === "html" ? (
-          <div className="sig-settings-well sig-html-well">
-            <section className="sig-settings-section">
-              <div className="sig-settings-section-head">
-                <h3 className="sig-settings-kicker">HTML</h3>
-                <span className="sig-settings-note">Paste Gmail HTML or write your own.</span>
+          <div className="sig-html-well">
+            <div className="sig-col-head">
+              <div>
+                <h3 className="sig-kicker">HTML</h3>
+                <p className="sig-preview-note">Paste from Gmail, or write your own. The preview updates as you type.</p>
               </div>
-              <textarea
-                className="sig-html"
-                value={signature.htmlSource}
-                onChange={(e) => patch({ ...signature, htmlSource: e.target.value })}
-                spellCheck={false}
-                placeholder="Paste Gmail HTML or write your own…"
-                aria-label="Signature HTML"
-              />
-            </section>
+              <button className="ghost-chip sig-text-btn" type="button" onClick={() => void pasteHtml()}>
+                Paste HTML
+              </button>
+            </div>
+            <textarea
+              className="sig-html"
+              value={signature.htmlSource}
+              onChange={(e) => patch({ ...signature, htmlSource: e.target.value })}
+              spellCheck={false}
+              placeholder="Paste Gmail HTML or write your own…"
+              aria-label="Signature HTML"
+            />
           </div>
         ) : (
           <div className="signature-visual">
-            <div className="sig-settings-well sig-palette">
-              <section className="sig-settings-section">
-                <div className="sig-settings-section-head">
-                  <h3 className="sig-settings-kicker">Blocks</h3>
-                </div>
-                <div className="sig-add-list">
-                  {KINDS.map((kind) => (
-                    <button
-                      key={kind}
-                      className="sig-add"
-                      type="button"
-                      onClick={() => addBlock(kind)}
-                    >
-                      {BLOCK_TITLES[kind]}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            </div>
-            <div className="sig-settings-well sig-canvas">
-              <section className="sig-settings-section">
-                <div className="sig-settings-section-head">
-                  <h3 className="sig-settings-kicker">Layout</h3>
-                </div>
+            <div className="sig-canvas">
+              <div className="sig-col-head">
+                <h3 className="sig-kicker">Blocks</h3>
+                <AddBlockMenu open={addOpen} onOpenChange={setAddOpen} onAdd={addBlock} />
+              </div>
+              <div className="sig-canvas-scroll">
                 {empty ? (
-                  <EmptyState
-                    quiet
-                    align="start"
-                    title="No blocks yet"
-                    detail="Add one from Blocks, or apply a template."
-                  />
+                  <p className="sig-empty">No blocks yet. Add one, or start from a template.</p>
                 ) : (
                   <div className="sig-row-list">
                     {signature.blocks.map((block, index) => {
                       const selectedRow = focusedId === block.id;
                       const active = selectedID === block.id;
+                      const detail = rowDetail(block);
                       const rowClass = [
                         "sig-row",
                         selectedRow ? "is-selected" : "",
@@ -513,64 +519,125 @@ export function SettingsSignature({ state }: { state: AppState }) {
                               setFocusedId(block.id);
                             }}
                           >
-                            <PenLine size={14} strokeWidth={1.75} aria-hidden />
-                            <span>{canvasTitle(block)}</span>
+                            <span className="sig-kind">{BLOCK_TITLES[block.kind]}</span>
+                            {detail ? <span className="sig-row-title">{detail}</span> : null}
                           </button>
-                          <button
-                            type="button"
-                            className="sig-tiny"
-                            tabIndex={-1}
-                            disabled={index === 0}
-                            aria-label="Move up"
-                            onClick={() => moveBlock(index, -1)}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            className="sig-tiny"
-                            tabIndex={-1}
-                            disabled={index === signature.blocks.length - 1}
-                            aria-label="Move down"
-                            onClick={() => moveBlock(index, 1)}
-                          >
-                            ↓
-                          </button>
-                          <button
-                            type="button"
-                            className="sig-tiny"
-                            tabIndex={-1}
-                            aria-label="Duplicate"
-                            title="Duplicate"
-                            onClick={() => duplicateBlock(block, index)}
-                          >
-                            ⧉
-                          </button>
-                          <button
-                            type="button"
-                            className="sig-tiny"
-                            tabIndex={-1}
-                            aria-label="Remove"
-                            onClick={() => removeBlock(block, index)}
-                          >
-                            ×
-                          </button>
+                          <div className="sig-row-actions">
+                            <button
+                              type="button"
+                              className="sig-tiny"
+                              tabIndex={-1}
+                              disabled={index === 0}
+                              aria-label="Move up"
+                              title="Move up"
+                              onClick={() => moveBlock(index, -1)}
+                            >
+                              <ChevronUp size={14} strokeWidth={1.75} aria-hidden />
+                            </button>
+                            <button
+                              type="button"
+                              className="sig-tiny"
+                              tabIndex={-1}
+                              disabled={index === signature.blocks.length - 1}
+                              aria-label="Move down"
+                              title="Move down"
+                              onClick={() => moveBlock(index, 1)}
+                            >
+                              <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
+                            </button>
+                            <button
+                              type="button"
+                              className="sig-tiny"
+                              tabIndex={-1}
+                              aria-label="Duplicate"
+                              title="Duplicate"
+                              onClick={() => duplicateBlock(block, index)}
+                            >
+                              <Copy size={13} strokeWidth={1.75} aria-hidden />
+                            </button>
+                            <button
+                              type="button"
+                              className="sig-tiny"
+                              tabIndex={-1}
+                              aria-label="Remove"
+                              title="Remove"
+                              onClick={() => removeBlock(block, index)}
+                            >
+                              <X size={14} strokeWidth={1.75} aria-hidden />
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
                   </div>
                 )}
-              </section>
+              </div>
+              <div className="sig-stack-foot">
+                <label className="sig-tool">
+                  <span>Start from</span>
+                  <select
+                    className="sig-template-select"
+                    value=""
+                    aria-label="Replace the signature with a template"
+                    onChange={(e) => {
+                      const template = e.target.value as SignatureTemplate;
+                      if (!template) return;
+                      const next = applyTemplate(signature, template, person);
+                      patch({ ...next, mode: "visual" });
+                      setSelectedID(next.blocks[0]?.id ?? "");
+                      setFocusedId(null);
+                      setNote(`Replaced with ${TEMPLATE_TITLES[template].toLowerCase()}.`);
+                    }}
+                  >
+                    <option value="">Template…</option>
+                    {TEMPLATES.map((template) => (
+                      <option key={template} value={template}>
+                        {TEMPLATE_TITLES[template]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="ghost-chip sig-text-btn"
+                  type="button"
+                  onClick={() => {
+                    patch({ ...applyingPerson(signature, person), mode: "visual" });
+                    setNote(person ? `Filled from ${person.email}.` : "Sign in to fill from your account.");
+                  }}
+                >
+                  Fill from account
+                </button>
+              </div>
             </div>
-            <div className="sig-settings-well sig-inspector" data-sig-inspector="" ref={inspectorRef}>
-              <section className="sig-settings-section">
-                <div className="sig-settings-section-head">
-                  <h3 className="sig-settings-kicker">Inspector</h3>
-                  <span className="sig-settings-note">
-                    {selected ? BLOCK_TITLES[selected.kind] : "Select a block to edit it."}
-                  </span>
+            <div className="sig-inspector" data-sig-inspector="" ref={inspectorRef}>
+              <div className="sig-col-head is-stack">
+                <h3 className="sig-kicker">{selected ? BLOCK_TITLES[selected.kind] : "Block"}</h3>
+                <p className="sig-preview-note">
+                  {selected ? "This block only." : "Select a block to edit it."}
+                </p>
+              </div>
+              <div className="sig-inspector-scroll">
+                {selected ? (
+                  <BlockInspector
+                    block={selected}
+                    onChange={updateSelected}
+                    onReplace={(nextBlock) =>
+                      patch({
+                        ...signature,
+                        blocks: signature.blocks.map((item) => (item.id === nextBlock.id ? nextBlock : item)),
+                      })
+                    }
+                  />
+                ) : (
+                  <p className="sig-empty">Choose a block in the list or the preview.</p>
+                )}
+              </div>
+              <div className="sig-look">
+                <div className="sig-col-head is-stack">
+                  <h3 className="sig-kicker">Appearance</h3>
+                  <p className="sig-preview-note">Shared by every block.</p>
                 </div>
-                <div className="sig-fields">
+                <div className="sig-fields sig-look-grid">
                   <label>
                     Font
                     <select
@@ -585,7 +652,7 @@ export function SettingsSignature({ state }: { state: AppState }) {
                     </select>
                   </label>
                   <label>
-                    Base size {signature.fontSize}px
+                    Size {signature.fontSize}px
                     <input
                       type="number"
                       min={10}
@@ -594,61 +661,21 @@ export function SettingsSignature({ state }: { state: AppState }) {
                       onChange={(e) => patch({ ...signature, fontSize: Number(e.target.value) })}
                     />
                   </label>
-                  <label>
-                    Text
-                    <input
-                      value={signature.textColor}
-                      onChange={(e) => patch({ ...signature, textColor: e.target.value })}
-                      spellCheck={false}
-                    />
-                  </label>
-                  <label>
-                    Accent
-                    <input
-                      value={signature.accentHex}
-                      onChange={(e) => patch({ ...signature, accentHex: e.target.value })}
-                      spellCheck={false}
-                    />
-                  </label>
+                  <ColorField
+                    label="Text color"
+                    value={signature.textColor}
+                    onChange={(textColor) => patch({ ...signature, textColor })}
+                  />
+                  <ColorField
+                    label="Accent"
+                    value={signature.accentHex}
+                    onChange={(accentHex) => patch({ ...signature, accentHex })}
+                  />
                 </div>
-                {selected ? (
-                  <BlockInspector
-                    block={selected}
-                    onChange={updateSelected}
-                    onReplace={(nextBlock) =>
-                      patch({
-                        ...signature,
-                        blocks: signature.blocks.map((item) => (item.id === nextBlock.id ? nextBlock : item)),
-                      })
-                    }
-                  />
-                ) : (
-                  <EmptyState
-                    quiet
-                    align="start"
-                    title="No block selected"
-                    detail="Choose a layout row."
-                  />
-                )}
-              </section>
+              </div>
             </div>
           </div>
         )}
-
-        <div className="sig-settings-well sig-preview">
-          <section className="sig-settings-section">
-            <div className="sig-settings-section-head">
-              <h3 className="sig-settings-kicker">Inbox preview</h3>
-              <span className="sig-settings-note">Recipients see this. Your bubbles do not.</span>
-            </div>
-            <iframe
-              title="Signature preview"
-              className="sig-frame"
-              tabIndex={0}
-              srcDoc={preview || "<p></p>"}
-            />
-          </section>
-        </div>
       </div>
     </div>
   );
@@ -918,14 +945,11 @@ function BlockInspector({
       ) : null}
       {block.kind === "divider" ? (
         <>
-          <label>
-            Color
-            <input
-              value={block.dividerColor}
-              onChange={(e) => onChange({ dividerColor: e.target.value })}
-              spellCheck={false}
-            />
-          </label>
+          <ColorField
+            label="Color"
+            value={block.dividerColor}
+            onChange={(dividerColor) => onChange({ dividerColor })}
+          />
           <label>
             Thickness {block.dividerThickness}px
             <input
@@ -1034,22 +1058,12 @@ function BlockInspector({
             URL
             <input value={block.buttonURL} onChange={(e) => onChange({ buttonURL: e.target.value })} />
           </label>
-          <label>
-            Fill
-            <input
-              value={block.buttonFill}
-              onChange={(e) => onChange({ buttonFill: e.target.value })}
-              spellCheck={false}
-            />
-          </label>
-          <label>
-            Text
-            <input
-              value={block.buttonTextColor}
-              onChange={(e) => onChange({ buttonTextColor: e.target.value })}
-              spellCheck={false}
-            />
-          </label>
+          <ColorField label="Fill" value={block.buttonFill} onChange={(buttonFill) => onChange({ buttonFill })} />
+          <ColorField
+            label="Text"
+            value={block.buttonTextColor}
+            onChange={(buttonTextColor) => onChange({ buttonTextColor })}
+          />
           <label>
             Radius {block.buttonRadius}px
             <input
@@ -1082,14 +1096,7 @@ function BlockInspector({
               onChange={(e) => onChange({ fontSize: Number(e.target.value) })}
             />
           </label>
-          <label>
-            Color
-            <input
-              value={block.colorHex}
-              onChange={(e) => onChange({ colorHex: e.target.value })}
-              spellCheck={false}
-            />
-          </label>
+          <ColorField label="Color" value={block.colorHex} onChange={(colorHex) => onChange({ colorHex })} />
         </>
       ) : null}
       {block.kind === "html" ? (
@@ -1121,14 +1128,7 @@ function TextStyleControls({
           onChange={(e) => onChange({ fontSize: Number(e.target.value) })}
         />
       </label>
-      <label>
-        Color
-        <input
-          value={block.colorHex}
-          onChange={(e) => onChange({ colorHex: e.target.value })}
-          spellCheck={false}
-        />
-      </label>
+      <ColorField label="Color" value={block.colorHex} onChange={(colorHex) => onChange({ colorHex })} />
       <div className="sig-toggle-row">
         <div className="sig-switch-pair">
           <span>Bold</span>
@@ -1173,6 +1173,142 @@ function AlignPicker({
         ))}
       </div>
     </div>
+  );
+}
+
+function ColorField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const swatch = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value) ? value : "#222222";
+  return (
+    <label>
+      {label}
+      <span className="sig-color">
+        <input
+          type="color"
+          value={swatch.length === 4 ? `#${swatch[1]}${swatch[1]}${swatch[2]}${swatch[2]}${swatch[3]}${swatch[3]}` : swatch}
+          aria-label={`${label} swatch`}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <input value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} />
+      </span>
+    </label>
+  );
+}
+
+function AddBlockMenu({
+  open,
+  onOpenChange,
+  onAdd,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onAdd: (kind: SignatureBlockKind) => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const width = 220;
+    const height = 360;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 12));
+    const below = window.innerHeight - rect.bottom;
+    const top = below < height && rect.top > height ? rect.top - height - 6 : rect.bottom + 6;
+    setPos({ top, left });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (popRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      onOpenChange(false);
+    };
+    document.addEventListener("mousedown", onPointer);
+    return () => document.removeEventListener("mousedown", onPointer);
+  }, [open, onOpenChange]);
+
+  useEffect(() => {
+    if (!open) return;
+    const first = popRef.current?.querySelector<HTMLElement>("[role='menuitem']");
+    first?.focus();
+  }, [open]);
+
+  const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(popRef.current?.querySelectorAll<HTMLElement>("[role='menuitem']") ?? []);
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      const next =
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? items.length - 1
+            : event.key === "ArrowDown"
+              ? (current + 1) % items.length
+              : (current - 1 + items.length) % items.length;
+      items[next]?.focus();
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={open ? "sig-add-trigger is-open" : "sig-add-trigger"}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => onOpenChange(!open)}
+      >
+        <Plus size={14} strokeWidth={1.75} aria-hidden />
+        Add block
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="sig-add-pop"
+              role="menu"
+              aria-label="Add block"
+              style={{ top: pos.top, left: pos.left }}
+              onKeyDown={onMenuKey}
+            >
+              {BLOCK_GROUPS.map((group) => (
+                <div key={group.label} className="sig-add-group" role="group" aria-label={group.label}>
+                  <span className="sig-add-group-label">{group.label}</span>
+                  {group.kinds.map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      role="menuitem"
+                      className="sig-add-item"
+                      onClick={() => {
+                        onAdd(kind);
+                        onOpenChange(false);
+                      }}
+                    >
+                      {BLOCK_TITLES[kind]}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }
 

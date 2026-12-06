@@ -273,6 +273,38 @@ export class GmailAPIClient {
     };
   }
 
+  /**
+   * Messages matching `q`, collapsed to thread ids in Gmail's order.
+   * Message search is what the API actually indexes. `threads.list` misses
+   * mail the website still shows.
+   */
+  async messageThreadPage(args: {
+    query?: string;
+    maxResults?: number;
+    pageToken?: string;
+  }): Promise<GmailThreadPage> {
+    const items = new URLSearchParams();
+    items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 30))));
+    const query = args.query?.trim();
+    if (query) items.set("q", query);
+    if (args.pageToken) items.set("pageToken", args.pageToken);
+    items.set("fields", "messages(id,threadId),nextPageToken");
+    const page = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
+      "users/me/messages",
+      items,
+      gmailUnits("messages.list"),
+    );
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    for (const message of page.messages ?? []) {
+      const threadID = message.threadId || message.id;
+      if (!threadID || seen.has(threadID)) continue;
+      seen.add(threadID);
+      ids.push(threadID);
+    }
+    return { ids, nextPageToken: page.nextPageToken };
+  }
+
   thread(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread> {
     const items = new URLSearchParams();
     const path = `users/me/threads/${encodeURIComponent(id)}`;
@@ -302,6 +334,26 @@ export class GmailAPIClient {
     );
     const header = message.payload?.headers?.find((h) => h.name.toLowerCase() === "message-id");
     return header?.value;
+  }
+
+  /** From, Subject, snippet, and labels for a banner. Metadata only, no body. */
+  messageNotice(id: string): Promise<{
+    id?: string;
+    threadId?: string;
+    labelIds?: string[];
+    snippet?: string;
+    payload?: { headers?: GmailHeader[] };
+  }> {
+    const items = new URLSearchParams();
+    items.set("format", "metadata");
+    items.append("metadataHeaders", "From");
+    items.append("metadataHeaders", "Subject");
+    items.set("fields", "id,threadId,labelIds,snippet,payload/headers");
+    return this.get(
+      `users/me/messages/${encodeURIComponent(id)}`,
+      items,
+      gmailUnits("messages.get", "metadata"),
+    );
   }
 
   async threadIfExists(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread | null> {
@@ -464,6 +516,9 @@ export class GmailAPIClient {
 
   private async get<T>(path: string, items: URLSearchParams | undefined, cost: number): Promise<T> {
     const text = await this.execute({ method: "GET", path, query: items, cost });
+    // A fields mask that matches nothing (an empty Drafts, Trash, or Spam list) comes back
+    // as a 200 with no body. That is an empty object, not a broken response.
+    if (!text.trim()) return {} as T;
     return JSON.parse(text) as T;
   }
 

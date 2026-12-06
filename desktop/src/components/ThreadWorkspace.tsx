@@ -6,8 +6,9 @@ import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { useWorkspaceFind } from "../workspaceFind";
+import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { ComposeNew } from "./ComposeNew";
-import { EmptyState, SurfaceHint } from "./EmptyState";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
@@ -94,23 +95,7 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
   }, [layout, state.conversations]);
 
   const needsAccount = state.dataMode === "real" && !state.google && !state.uiPreview;
-  const empty = (
-    <section className="thread-pane empty-thread">
-      <EmptyState
-        title={needsAccount ? "Connect Google" : "Nothing selected"}
-        hint={
-          needsAccount ? (
-            <SurfaceHint
-              label="Accounts"
-              onClick={() => actions().openSettings("accounts")}
-            />
-          ) : (
-            <SurfaceHint label="Compose" onClick={() => actions().beginCompose()} />
-          )
-        }
-      />
-    </section>
-  );
+  const empty = <ReadingEmpty needsAccount={needsAccount} />;
 
   return (
     <section
@@ -151,6 +136,34 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
     </section>
   );
 });
+
+function ReadingEmpty({ needsAccount }: { needsAccount: boolean }) {
+  useShortcutBindings();
+  const composeKey = formatShortcut(getBinding("newMessage"));
+  return (
+    <section className="thread-pane empty-thread">
+      <div className="reading-empty empty-state">
+        <EmptyIllustration name={needsAccount ? "connect-google" : "nothing-selected"} />
+        <h2>{needsAccount ? "Connect Google" : "Nothing open"}</h2>
+        <p className="reading-empty-lead">
+          {needsAccount
+            ? "Sign in and the thread you pick shows up here."
+            : "Pick a conversation from the list, or start a new one."}
+        </p>
+        {needsAccount ? (
+          <button className="primary-chip" type="button" onClick={() => actions().openSettings("accounts")}>
+            Open Accounts
+          </button>
+        ) : (
+          <button className="primary-chip reading-empty-compose" type="button" onClick={() => actions().beginCompose()}>
+            New message
+            <kbd>{composeKey}</kbd>
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function LayoutPanes({
   selectedID,

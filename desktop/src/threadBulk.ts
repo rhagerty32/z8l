@@ -1,7 +1,10 @@
 import { isThreadMuted, setThreadMuted } from "./appPrefs";
+import { desktopAPI } from "./desktopApi";
 import { actions, beginMailboxAction, endMailboxAction, getState, listedConversations } from "./store";
+import type { Conversation, Message, Person } from "./types";
 import {
   clearThreadMultiSelect,
+  commandClickSelection,
   currentSelectionIds,
   extendSelection,
   focusListRow,
@@ -9,8 +12,10 @@ import {
   getThreadMultiSelect,
   listPaneHasFocus,
   nextFocusAfterRemoval,
+  plainClickSelection,
   selectAllVisible,
   setThreadMultiSelect,
+  shiftClickSelection,
   toggleRow,
 } from "./threadMultiSelect";
 
@@ -49,6 +54,24 @@ export function extendFocusedSelection(delta: 1 | -1, fallback: string | null) {
 export function selectAllVisibleRows(fallback: string | null) {
   const visible = listedConversations().map((conversation) => conversation.id);
   setThreadMultiSelect(selectAllVisible(visible, focusedListConversationId(fallback)));
+}
+
+export function applyRowClick(
+  event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean },
+  id: string,
+): "open" | "keep" {
+  const openId = getState().selectedID;
+  const visible = listedConversations().map((conversation) => conversation.id);
+  if (event.shiftKey) {
+    setThreadMultiSelect(shiftClickSelection(getThreadMultiSelect(), visible, id, openId));
+    return "keep";
+  }
+  if (event.metaKey || event.ctrlKey) {
+    setThreadMultiSelect(commandClickSelection(getThreadMultiSelect(), id, openId));
+    return "keep";
+  }
+  setThreadMultiSelect(plainClickSelection());
+  return "open";
 }
 
 export function clearRowSelection(fallback: string | null) {
@@ -113,6 +136,94 @@ export function bulkMarkRead(ids: string[]) {
 
 export function bulkMarkUnread(ids: string[]) {
   runBulk(ids, (id) => actions().markUnread(id), false);
+}
+
+/** One new message containing the newest message from each selected thread. */
+export async function bulkForward(ids: string[]) {
+  const api = desktopAPI();
+  if (api && getState().dataMode === "real") {
+    await Promise.all(
+      ids.map((id) => {
+        const loaded = getState().messages[id]?.some((message) => !message.isPartial && (message.body || message.htmlBody));
+        return loaded ? Promise.resolve() : api.hydrateThread(id);
+      }),
+    );
+  }
+  const state = getState();
+  const blocks: string[] = [];
+  const attachments: Message["attachments"] = [];
+  let subject = "";
+  for (const id of ids) {
+    const conversation = state.conversations.find((item) => item.id === id);
+    const message = state.messages[id]?.at(-1);
+    if (!conversation) continue;
+    if (!subject) subject = forwardSubject(conversation.subject);
+    blocks.push(forwardedBlock(conversation, message, state.people));
+    if (message) attachments.push(...message.attachments.map((file) => ({ ...file })));
+  }
+  if (blocks.length === 0) return;
+  if (blocks.length > 1) subject = `Fwd: ${blocks.length} conversations`;
+  actions().beginCompose({
+    subject,
+    body: `<p></p>${blocks.join("")}`,
+    attachments,
+    to: "",
+    toEmails: [],
+    cc: [],
+    bcc: [],
+  });
+}
+
+function forwardSubject(subject: string) {
+  const trimmed = subject.trim();
+  if (!trimmed) return "";
+  const folded = trimmed.toLowerCase();
+  if (folded.startsWith("fwd:") || folded.startsWith("fw:")) return trimmed;
+  return `Fwd: ${trimmed}`;
+}
+
+function forwardedBlock(
+  conversation: Conversation,
+  message: Message | undefined,
+  people: Record<string, Person>,
+): string {
+  const from = message?.from ?? "";
+  const name = (from && people[from.toLowerCase()]?.name) || from || conversation.participantEmails[0] || "";
+  const date = message
+    ? new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" })
+    : "";
+  const body = escapeHtml(message ? messageText(message) : "").replaceAll("\n", "<br>");
+  return [
+    "<p>---------- Forwarded message ---------</p>",
+    `<p>From: ${escapeHtml(from ? `${name} <${from}>` : name)}</p>`,
+    `<p>Date: ${escapeHtml(date)}</p>`,
+    `<p>Subject: ${escapeHtml(conversation.subject)}</p>`,
+    `<p>To: ${escapeHtml(message?.recipientEmails.join(", ") ?? "")}</p>`,
+    "<p></p>",
+    `<p>${body}</p>`,
+    "<p></p>",
+  ].join("");
+}
+
+function messageText(message: Message): string {
+  const source = message.htmlBody?.trim() || message.body || "";
+  return source
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .trim();
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 export function alignPin(ids: string[], anchorId: string | null) {

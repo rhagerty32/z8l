@@ -202,3 +202,24 @@ test("empty reviewer list is detectable and groups persist a default", () => {
   assert.equal(review.settingsFor("ryan@z8l.app").defaultDelay, 60);
   assert.equal(review.settingsFor("ryan@z8l.app").notifyOnVotes, false);
 });
+
+test("review stays off until a group or another reviewer exists", () => {
+  review.resetReviewWindowForTests();
+  const account = "solo@z8l.app";
+  review.toggleComposerReview("compose", account);
+  assert.equal(review.composerReview("compose", account).enabled, false);
+  review.updateComposerReview("compose", account, { extraEmails: ["ada@firm.test"] });
+  assert.equal(review.composerReview("compose", account).enabled, true);
+  review.updateComposerReview("compose", account, { extraEmails: [] });
+  assert.equal(review.composerReview("compose", account).enabled, false);
+  review.saveReviewGroup({
+    id: "solo-group",
+    accountId: account,
+    name: "Desk",
+    memberEmails: ["bee@firm.test"],
+    isDefault: true,
+  });
+  review.updateComposerReview("compose", account, { groupId: "solo-group" });
+  assert.equal(review.reviewReady(account, review.composerReview("compose", account)), true);
+  assert.equal(review.composerReview("compose", account).enabled, true);
+});

@@ -13,6 +13,7 @@ import {
   useSlack,
 } from "../slackStore";
 import { eventMatchesShortcut } from "../shortcuts";
+import { settingsFindId } from "../settingsKeyboard";
 import { isUiPreviewEnv, slackPreview, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
@@ -213,7 +214,7 @@ export function SlackSendPopover({
           !q || channel.name.toLowerCase().includes(q) || channel.subtitle.toLowerCase().includes(q),
       );
       setConversations(rows);
-      setSelectedId((prev) => (prev && rows.some((row) => row.id === prev) ? prev : rows[0]?.id ?? null));
+      setSelectedId((prev) => (q ? rows[0]?.id ?? null : prev && rows.some((row) => row.id === prev) ? prev : rows[0]?.id ?? null));
       if (rows.length) setError(null);
       setLoading(false);
       return;
@@ -226,7 +227,7 @@ export function SlackSendPopover({
       void list(query)
         .then((rows) => {
           setConversations(rows);
-          setSelectedId((prev) => (prev && rows.some((row) => row.id === prev) ? prev : rows[0]?.id ?? null));
+          setSelectedId((prev) => (q ? rows[0]?.id ?? null : prev && rows.some((row) => row.id === prev) ? prev : rows[0]?.id ?? null));
           setError(null);
         })
         .catch((err: unknown) => {
@@ -416,10 +417,11 @@ export function SlackSendPopover({
 
   const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.metaKey) {
       event.preventDefault();
       event.stopPropagation();
-      sendSelected();
+      const channel = selectedChannel ?? conversations[0];
+      if (channel) setSelectedId(channel.id);
       return;
     }
     if (event.key === "ArrowDown") {
@@ -449,7 +451,8 @@ export function SlackSendPopover({
       const channel = active >= 0 ? conversations[active] : selectedChannel;
       if (!channel) return;
       event.preventDefault();
-      void send(channel);
+      event.stopPropagation();
+      setSelectedId(channel.id);
       return;
     }
     if (event.key === "ArrowUp") {
@@ -596,8 +599,8 @@ export function SlackSendPopover({
                     if (!busy) setSelectedId(channel.id);
                   }}
                   onClick={() => {
+                    if (busy) return;
                     setSelectedId(channel.id);
-                    void send(channel);
                   }}
                 >
                   <span className={`slack-send-kind is-${channel.kind}`} aria-hidden>
@@ -679,7 +682,7 @@ export function SlackCard() {
   const statusLabel = slack.configured ? "Connected" : slack.connecting ? "Connecting" : "Off";
 
   return (
-    <div className="plugin-settings-well">
+    <div className="plugin-settings-well" data-settings-find={settingsFindId("Slack")}>
       <section className="plugin-settings-section">
         <div className="plugin-settings-section-head is-split">
           <img className="plugin-mark" src={slackIcon} alt="" width={28} height={28} />

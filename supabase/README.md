@@ -105,7 +105,7 @@ Z8L_SUPABASE_URL=https://your-supabase-project-ref.supabase.co
 Z8L_SUPABASE_ANON_KEY=<publishable (or legacy anon) key from Project Settings -> API Keys>
 ```
 
-Without them the app simply polls every minute, as before. Settings → Accounts → Gmail push (advanced) still lets someone use their own topic instead; that takes priority when enabled.
+Without them the app simply polls every minute, as before.
 
 ### Check it
 
@@ -131,6 +131,41 @@ In z8l, the Gmail push status in Settings → Accounts shows **On** once the cha
 | Push service account email `z8l-push-invoker@<project>.iam.gserviceaccount.com` | from the step above | function secret `PUBSUB_SA_EMAIL` | no |
 | Push audience (the gmail-push URL) | `https://<ref>.supabase.co/functions/v1/gmail-push` | function secret `PUBSUB_AUDIENCE` and the `--push-auth-token-audience` flag (they must match exactly) | no |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | injected into every Edge Function by Supabase | nothing to do | **secret** (never copy it anywhere) |
+
+## Scheduled send
+
+The Mac saves a Gmail draft, then `POST`s the draft id, send time, and refresh token to `scheduled-mail`. A `pg_cron` job calls that function every two minutes. Held reviews are skipped. Message bodies are not stored.
+
+```bash
+supabase db push
+supabase functions deploy scheduled-mail --no-verify-jwt
+
+supabase secrets set \
+  SCHEDULE_INGEST_KEY="$(openssl rand -hex 32)" \
+  GOOGLE_CLIENT_ID="the same Desktop OAuth client id" \
+  GOOGLE_CLIENT_SECRET="only if that client has a secret" \
+  REVIEW_LINK_SECRET="$(openssl rand -hex 32)"
+```
+
+Then, in the SQL editor, store the three vault secrets the cron reads. `schedule_ingest_key` is the same string as `SCHEDULE_INGEST_KEY`. `schedule_apikey` is the anon key, only so the function gateway accepts the cron call.
+
+```sql
+select vault.create_secret(
+  'https://YOUR_PROJECT_REF.supabase.co/functions/v1/scheduled-mail',
+  'schedule_function_url'
+);
+select vault.create_secret('the same SCHEDULE_INGEST_KEY', 'schedule_ingest_key');
+select vault.create_secret('the anon key', 'schedule_apikey');
+```
+
+In `desktop/.env`:
+
+```
+SCHEDULE_WORKER_URL=https://YOUR_PROJECT_REF.supabase.co/functions/v1/scheduled-mail
+SCHEDULE_INGEST_KEY=the same SCHEDULE_INGEST_KEY
+```
+
+A daily GitHub Action (`.github/workflows/supabase-keepalive.yml`) runs three reads of `_keepalive` so the free project is not paused for inactivity. That ping does not send mail. Repository secrets for that workflow are `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 
 ## Free tier
 

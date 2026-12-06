@@ -16,7 +16,7 @@ import {
 const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google"] as const;
 type ShellState = Pick<AppState, (typeof SHELL_KEYS)[number]>;
 
-export const ShellChrome = memo(function ShellChrome() {
+export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: boolean }) {
   const state = useAppPick(SHELL_KEYS);
   useListInputsVersion();
   const prefs = useAppPrefs();
@@ -26,24 +26,27 @@ export const ShellChrome = memo(function ShellChrome() {
   return (
     <div className="shell-chrome">
       <div className="shell-chrome-start">
-        <TrafficLights dragLeft="0px" />
-        <button
-          className={prefs.sidebarOpen ? "icon-btn inspector-toggle is-on" : "icon-btn inspector-toggle"}
-          type="button"
-          title={
-            prefs.sidebarOpen
-              ? "Hide sidebar"
-              : "Show sidebar"
-          }
-          aria-label={prefs.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          aria-pressed={prefs.sidebarOpen}
-          onClick={() => toggleSidebar()}
-        >
-          <Icon name="sidebar" />
-        </button>
-        <InboxPulse state={state} />
+        <TrafficLights force={bare} dragLeft="0px" />
+        {bare ? null : (
+          <button
+            className={prefs.sidebarOpen ? "icon-btn inspector-toggle is-on" : "icon-btn inspector-toggle"}
+            type="button"
+            title={
+              prefs.sidebarOpen
+                ? "Hide sidebar"
+                : "Show sidebar"
+            }
+            aria-label={prefs.sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+            aria-pressed={prefs.sidebarOpen}
+            onClick={() => toggleSidebar()}
+          >
+            <Icon name="sidebar" />
+          </button>
+        )}
+        {bare ? null : <InboxPulse state={state} />}
+        {bare ? null : <div id="shell-select-actions" className="shell-select-slot" />}
       </div>
-      <div className="shell-chrome-end">
+      <div className="shell-chrome-end" id={bare ? "shell-pop-actions" : undefined}>
         {find.open ? (
           <div className="shell-chrome-find">
             <ThreadFindBar
@@ -60,7 +63,7 @@ export const ShellChrome = memo(function ShellChrome() {
             />
           </div>
         ) : null}
-        {isMultiLayout(state.threadLayout) ? (
+        {bare || !isMultiLayout(state.threadLayout) ? null : (
           <button
             className="icon-btn"
             type="button"
@@ -70,21 +73,24 @@ export const ShellChrome = memo(function ShellChrome() {
           >
             <Icon name="unsplit" />
           </button>
-        ) : null}
-        <button
-          className={prefs.inspectorOpen ? "icon-btn inspector-toggle is-on" : "icon-btn inspector-toggle"}
-          type="button"
-          title={
-            prefs.inspectorOpen
-              ? "Hide inspector"
-              : "Show inspector"
-          }
-          aria-label={prefs.inspectorOpen ? "Hide inspector" : "Show inspector"}
-          aria-pressed={prefs.inspectorOpen}
-          onClick={() => toggleInspector()}
-        >
-          <Icon name="inspector" />
-        </button>
+        )}
+        {bare ? null : <div id="shell-thread-actions" className="shell-thread-actions" />}
+        {bare ? null : (
+          <button
+            className={prefs.inspectorOpen ? "icon-btn inspector-toggle is-on" : "icon-btn inspector-toggle"}
+            type="button"
+            title={
+              prefs.inspectorOpen
+                ? "Hide inspector"
+                : "Show inspector"
+            }
+            aria-label={prefs.inspectorOpen ? "Hide inspector" : "Show inspector"}
+            aria-pressed={prefs.inspectorOpen}
+            onClick={() => toggleInspector()}
+          >
+            <Icon name="inspector" />
+          </button>
+        )}
       </div>
     </div>
   );

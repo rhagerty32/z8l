@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, X } from "lucide-react";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
@@ -8,6 +9,7 @@ import type { Person } from "../types";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { restoreContextMenuFocus } from "./ContextMenu";
+import { pushActionToast } from "../actionToast";
 
 
 export type RecipientLane = "to" | "cc" | "bcc";
@@ -18,10 +20,19 @@ export type AddressBook = {
   bcc: string[];
 };
 
-export type ReplyMode = "reply" | "replyAll";
+export type ReplyMode = "reply" | "replyAll" | "forward";
 
 const DRAG_TYPE = "text/plain";
 const DRAG_THRESHOLD = 5;
+
+function copyRecipientEmail(email: string) {
+  const address = email.trim();
+  if (!address) return;
+  void navigator.clipboard.writeText(address).then(
+    () => pushActionToast({ verb: "Copied email", undoable: false }),
+    () => pushActionToast({ verb: "Could not copy email", undoable: false, tone: "error" }),
+  );
+}
 const RECIPIENT_PREVIEW_OFF: RecipientPreview = {
   mode: "off",
   lane: "to",
@@ -203,15 +214,10 @@ export function RecipientHeader({
   const headerRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLButtonElement>(null);
   const surfaceRef = useRef<HTMLElement | null>(null);
-  const focusSummary = useRef(false);
   const previewSeed = useRef(isUiPreviewEnv() ? recipientPreview() : RECIPIENT_PREVIEW_OFF).current;
   const previewApplied = useRef(false);
   const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
   const bookRef = useRef(book);
-  const seedLane =
-    previewSeed.mode === "focus" || previewSeed.mode === "typeahead" ? previewSeed.lane : null;
-  const [ccOpen, setCcOpen] = useState(book.cc.length > 0 || seedLane === "cc");
-  const [bccOpen, setBccOpen] = useState(book.bcc.length > 0 || seedLane === "bcc");
   const pendingFocus = useRef<RecipientLane | null>(null);
   bookRef.current = book;
   const onChangeRef = useRef(onChange);
@@ -228,19 +234,14 @@ export function RecipientHeader({
     if (draggingEmail) onExpandedChange(true);
   }, [draggingEmail, onExpandedChange]);
 
-  useEffect(() => {
-    if (book.cc.length > 0) setCcOpen(true);
-  }, [book.cc.length]);
-
-  useEffect(() => {
-    if (book.bcc.length > 0) setBccOpen(true);
-  }, [book.bcc.length]);
-
   const revealLane = (lane: "cc" | "bcc") => {
-    if (lane === "cc") setCcOpen(true);
-    else setBccOpen(true);
     pendingFocus.current = lane;
-    if (!expanded) onExpandedChange(true);
+    if (!expanded) {
+      onExpandedChange(true);
+      return;
+    }
+    headerRef.current?.querySelector<HTMLElement>(`[data-recipient-key='${lane}']`)?.focus({ preventScroll: true });
+    pendingFocus.current = null;
   };
 
   useLayoutEffect(() => {
@@ -250,7 +251,7 @@ export function RecipientHeader({
     if (!input) return;
     pendingFocus.current = null;
     input.focus({ preventScroll: true });
-  }, [expanded, ccOpen, bccOpen]);
+  }, [expanded]);
 
   useEffect(() => {
     const onCommand = (event: Event) => {
@@ -264,12 +265,6 @@ export function RecipientHeader({
     window.addEventListener(COMPOSER_COMMAND_EVENT, onCommand);
     return () => window.removeEventListener(COMPOSER_COMMAND_EVENT, onCommand);
   });
-
-  useLayoutEffect(() => {
-    if (expanded || !focusSummary.current) return;
-    focusSummary.current = false;
-    restoreContextMenuFocus(summaryRef.current);
-  }, [expanded]);
 
   useLayoutEffect(() => {
     if (previewApplied.current) return;
@@ -301,11 +296,6 @@ export function RecipientHeader({
     done.focus({ preventScroll: true });
     done.scrollIntoView({ block: "center", inline: "nearest" });
   }, [expanded, previewSeed]);
-
-  const collapseHeader = () => {
-    focusSummary.current = true;
-    onExpandedChange(false);
-  };
 
   const receive = (email: string, lane: RecipientLane) => {
     onChange(applyRecipientMove(email, lane, bookRef.current));
@@ -387,7 +377,10 @@ export function RecipientHeader({
         type="button"
         className="recipient-summary"
         data-recipient-opener=""
-        onClick={() => onExpandedChange(true)}
+        onClick={() => {
+          pendingFocus.current = "to";
+          onExpandedChange(true);
+        }}
         aria-expanded="false"
         aria-label={summaryLabel}
         title="Edit recipients"
@@ -422,6 +415,17 @@ export function RecipientHeader({
         surfaceRef.current = node;
       }}
       className="recipient-header"
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        window.setTimeout(() => {
+          if (sessionRef.current) return;
+          const active = document.activeElement;
+          if (active instanceof Node && headerRef.current?.contains(active)) return;
+          if (active instanceof Element && active.closest(".recipient-typeahead")) return;
+          onExpandedChange(false);
+        }, 0);
+      }}
     >
       <div className="recipient-row">
         <RecipientEditor
@@ -436,71 +440,32 @@ export function RecipientHeader({
           onReceive={(email) => dropOnLane(email, "to")}
           onChange={(emails) => onChange({ ...book, to: emails })}
         />
-        {!ccOpen || !bccOpen ? (
-          <div className="recipient-reveals">
-            {!ccOpen ? (
-              <button
-                type="button"
-                className="recipient-reveal"
-                tabIndex={-1}
-                title="Cc"
-                onClick={() => revealLane("cc")}
-              >
-                Cc
-              </button>
-            ) : null}
-            {!bccOpen ? (
-              <button
-                type="button"
-                className="recipient-reveal"
-                tabIndex={-1}
-                title="Bcc"
-                onClick={() => revealLane("bcc")}
-              >
-                Bcc
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        <button
-          type="button"
-          className="recipient-done"
-          data-recipient-key="done"
-          tabIndex={-1}
-          onClick={collapseHeader}
-        >
-          Done
-        </button>
       </div>
-      {ccOpen ? (
-        <RecipientEditor
-          lane="cc"
-          label="Cc"
-          emails={book.cc}
-          people={people}
-          excluding={[...book.to, ...book.bcc]}
-          draggingEmail={draggingEmail}
-          dropTargeted={hoverLane === "cc"}
-          onChipPointerDown={beginChipPointer}
-          onReceive={(email) => dropOnLane(email, "cc")}
-          onChange={(emails) => onChange({ ...book, cc: emails })}
-        />
-      ) : null}
-      {bccOpen ? (
-        <RecipientEditor
-          lane="bcc"
-          label="Bcc"
-          emails={book.bcc}
-          placeholder="Hidden from other recipients"
-          people={people}
-          excluding={[...book.to, ...book.cc]}
-          draggingEmail={draggingEmail}
-          dropTargeted={hoverLane === "bcc"}
-          onChipPointerDown={beginChipPointer}
-          onReceive={(email) => dropOnLane(email, "bcc")}
-          onChange={(emails) => onChange({ ...book, bcc: emails })}
-        />
-      ) : null}
+      <RecipientEditor
+        lane="cc"
+        label="Cc"
+        emails={book.cc}
+        people={people}
+        excluding={[...book.to, ...book.bcc]}
+        draggingEmail={draggingEmail}
+        dropTargeted={hoverLane === "cc"}
+        onChipPointerDown={beginChipPointer}
+        onReceive={(email) => dropOnLane(email, "cc")}
+        onChange={(emails) => onChange({ ...book, cc: emails })}
+      />
+      <RecipientEditor
+        lane="bcc"
+        label="Bcc"
+        emails={book.bcc}
+        placeholder="Hidden from other recipients"
+        people={people}
+        excluding={[...book.to, ...book.cc]}
+        draggingEmail={draggingEmail}
+        dropTargeted={hoverLane === "bcc"}
+        onChipPointerDown={beginChipPointer}
+        onReceive={(email) => dropOnLane(email, "bcc")}
+        onChange={(emails) => onChange({ ...book, bcc: emails })}
+      />
       {ghost && draggingEmail ? (
         <div className="recipient-drag-ghost" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>
           {ghostName}
@@ -562,6 +527,34 @@ export function RecipientEditor({
 
   const sourceKey = draggingEmail?.toLowerCase() ?? null;
   const showPicker = focused && listOpen && matches.length > 0;
+  const [menuBox, setMenuBox] = useState({ left: 0, top: 0, maxHeight: 320, above: false });
+
+  useLayoutEffect(() => {
+    if (!showPicker) return;
+    const place = () => {
+      const field = inputRef.current?.closest(".recipient-field");
+      if (!(field instanceof HTMLElement)) return;
+      const rect = field.getBoundingClientRect();
+      const gap = 6;
+      const edge = 8;
+      const below = window.innerHeight - rect.bottom - edge - gap;
+      const above = rect.top - edge - gap;
+      const openAbove = below < 160 && above > below;
+      setMenuBox({
+        left: Math.max(edge, rect.left),
+        top: openAbove ? rect.top - gap : rect.bottom + gap,
+        maxHeight: Math.max(96, Math.min(320, openAbove ? above : below)),
+        above: openAbove,
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [showPicker, matches.length]);
 
   useEffect(() => {
     setHighlight((index) => (matches.length ? Math.min(index, matches.length - 1) : 0));
@@ -572,13 +565,13 @@ export function RecipientEditor({
     const input = inputRef.current;
     if (!input) return;
     input.focus({ preventScroll: true });
-    const menu = input.closest(".recipient-field")?.querySelector(".recipient-typeahead");
+    const menu = document.getElementById(typeaheadId);
     (menu ?? input).scrollIntoView({ block: "center", inline: "nearest" });
     const id = window.requestAnimationFrame(() => {
       if (document.activeElement !== input) input.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [seedTypeahead, seedFocus]);
+  }, [seedTypeahead, seedFocus, typeaheadId]);
 
   const commitPerson = (person: Person) => {
     const email = person.email.toLowerCase();
@@ -703,6 +696,7 @@ export function RecipientEditor({
                   }
                 }}
                 onPointerDown={(event) => {
+                  if (event.button !== 0) return;
                   if ((event.target as HTMLElement).closest("button")) return;
                   event.preventDefault();
                   try {
@@ -711,6 +705,11 @@ export function RecipientEditor({
                     /* synthetic / non-capturing pointers */
                   }
                   onChipPointerDown(email, event);
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  copyRecipientEmail(email);
                 }}
                 onDragStart={(event) => {
                   // Keep pointer events in control — HTML5 drag is cancelled by
@@ -794,6 +793,16 @@ export function RecipientEditor({
                 }
                 if (focusComposerField(event.currentTarget, event.shiftKey ? -1 : 1)) {
                   event.preventDefault();
+                  return;
+                }
+                if (event.shiftKey) {
+                  const body = event.currentTarget
+                    .closest(".composer-wrap, .compose-new")
+                    ?.querySelector<HTMLElement>("[data-composer-field='body']");
+                  if (body) {
+                    event.preventDefault();
+                    body.focus({ preventScroll: true });
+                  }
                 }
                 return;
               }
@@ -837,12 +846,14 @@ export function RecipientEditor({
             }}
           />
         </div>
-        {showPicker ? (
+        {showPicker
+          ? createPortal(
           <div
             id={typeaheadId}
-            className="recipient-typeahead"
+            className={menuBox.above ? "recipient-typeahead is-above" : "recipient-typeahead"}
             role="listbox"
             aria-label="People"
+            style={{ left: menuBox.left, top: menuBox.top, maxHeight: menuBox.maxHeight }}
           >
             <div className="recipient-typeahead-head">
               <span className="recipient-typeahead-kicker">People</span>
@@ -876,8 +887,10 @@ export function RecipientEditor({
             </div>
             <footer className="recipient-typeahead-footer">
             </footer>
-          </div>
-        ) : null}
+          </div>,
+          document.body,
+        )
+          : null}
       </div>
     </div>
   );

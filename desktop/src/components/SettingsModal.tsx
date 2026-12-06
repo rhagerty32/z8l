@@ -8,6 +8,8 @@ import {
   peekSettingsNav,
   resolveSettingsReturn,
   settingsEscapeAction,
+  settingsFindId,
+  settingsFindsMatching,
   settingsQueryMatches,
   subscribeSettingsNav,
   type SettingsNavRequest,
@@ -23,7 +25,7 @@ import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPre
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { Icon } from "../icons";
 import { Settings } from "./Settings";
-import { SETTINGS_SECTIONS, SettingsSidebar, settingsSectionLabel } from "./SettingsSidebar";
+import { SETTINGS_SECTIONS, SettingsSidebar, pointerMovedToSettingsChrome, settingsSectionLabel } from "./SettingsSidebar";
 
 
 const FOCUSABLE_SELECTOR = [
@@ -74,7 +76,9 @@ function firstPaneControl(root: HTMLElement | null): HTMLElement | null {
 function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null): boolean {
   if (isRecordingShortcut()) return true;
   if (document.querySelector(".keyboard-help")) return true;
+  if (document.querySelector(".person-popover")) return true;
   if (document.querySelector(".label-color-picker")) return true;
+  if (document.querySelector(".color-dial")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
   if (root?.querySelector(".settings-slash.is-editing")) return true;
   if (root?.querySelector(".settings-signature.is-armed")) return true;
@@ -228,14 +232,27 @@ function SettingsModalView({ state }: { state: AppState }) {
   closeRef.current = close;
 
   useEffect(() => {
-    const visible = SETTINGS_SECTIONS.filter((section) =>
-      settingsQueryMatches(query, section.label, section.keywords),
+    const findSections = new Set(settingsFindsMatching(query).map((item) => item.section));
+    const visible = SETTINGS_SECTIONS.filter(
+      (section) => settingsQueryMatches(query, section.label, section.keywords) || findSections.has(section.id),
     );
     if (!visible.length) return;
     if (!visible.some((section) => section.id === state.settingsSection)) {
       actions().selectSettingsSection(visible[0].id);
       setSelectedKey(visible[0].id);
     }
+  }, [query, state.settingsSection]);
+
+  useLayoutEffect(() => {
+    const root = dialogRef.current;
+    if (!root) return;
+    root.querySelectorAll(".is-settings-hit").forEach((el) => el.classList.remove("is-settings-hit"));
+    const hits = settingsFindsMatching(query).filter((item) => item.section === state.settingsSection);
+    const nodes = hits
+      .map((item) => root.querySelector<HTMLElement>(`[data-settings-find="${CSS.escape(settingsFindId(item.label))}"]`))
+      .filter((el): el is HTMLElement => Boolean(el));
+    for (const node of nodes) node.classList.add("is-settings-hit");
+    nodes[0]?.scrollIntoView({ block: "start" });
   }, [query, state.settingsSection]);
 
   useLayoutEffect(() => {
@@ -259,6 +276,7 @@ function SettingsModalView({ state }: { state: AppState }) {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (isRecordingShortcut()) return;
+      if (document.querySelector(".color-dial")) return;
 
       if (eventMatchesShortcut(event, "openSettings")) {
         event.preventDefault();
@@ -472,8 +490,22 @@ function SettingsModalView({ state }: { state: AppState }) {
     }
   };
 
-  const chipClass = (key: string) =>
-    ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
+  // Hover moves the keyboard cursor onto a row. Leaving that row should put the
+  // cursor back on whatever actually has focus, so a passed-over section does not
+  // stay painted like a second current page.
+  const releasePointerSelection = () => {
+    const root = dialogRef.current;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !root?.contains(active)) {
+      setSelectedKey(null);
+      return;
+    }
+    if (active.dataset.settingsKey === "filter") {
+      setSelectedKey(activeNavRow(root)?.dataset.settingsKey ?? null);
+      return;
+    }
+    setSelectedKey(active.dataset.settingsKey ?? null);
+  };
 
   return createPortal(
     <div
@@ -493,23 +525,25 @@ function SettingsModalView({ state }: { state: AppState }) {
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onDialogKeyDown}
       >
-        <header className="settings-modal-head">
-          <div className="settings-modal-heading">
-            <span className="settings-modal-kicker">Preferences</span>
-            <strong id="settings-modal-title">{sectionTitle}</strong>
-          </div>
-          <button
-            className={chipClass("close")}
-            type="button"
-            data-settings-item=""
-            data-settings-key="close"
-            onClick={close}
-            onFocus={() => setSelectedKey("close")}
-            onPointerEnter={() => setSelectedKey("close")}
-          >
-            Close
-          </button>
-        </header>
+        <h2 id="settings-modal-title" className="sr-only">
+          {sectionTitle}
+        </h2>
+        <button
+          className={["settings-modal-close", selectedKey === "close" ? "is-selected" : ""].filter(Boolean).join(" ")}
+          type="button"
+          aria-label="Close"
+          data-settings-item=""
+          data-settings-key="close"
+          onClick={close}
+          onFocus={() => setSelectedKey("close")}
+          onPointerEnter={() => setSelectedKey("close")}
+          onPointerLeave={(event) => {
+            if (pointerMovedToSettingsChrome(event.relatedTarget)) return;
+            releasePointerSelection();
+          }}
+        >
+          <Icon name="close" size={15} />
+        </button>
         <div className="settings-modal-body">
           <div className="settings-modal-nav-well">
             <label className="settings-modal-filter">
@@ -532,6 +566,7 @@ function SettingsModalView({ state }: { state: AppState }) {
               query={query}
               selectedKey={selectedKey}
               onSelectKey={setSelectedKey}
+              onPointerSelectionEnd={releasePointerSelection}
             />
           </div>
           <div className="settings-modal-pane-well">

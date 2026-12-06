@@ -54,8 +54,15 @@ export function PanelResizeHandle({ panel, edge }: Props) {
   const commit = useCallback(
     (width: number) => {
       const clamped = measure(width);
+      const draggingNow = drag.current != null;
+      if (!draggingNow) document.documentElement.classList.add("is-panel-resizing");
       applyPanelWidthVar(panel, clamped);
       patchAppPrefs({ [PREF_KEY[panel]]: clamped });
+      if (!draggingNow) {
+        requestAnimationFrame(() => {
+          if (drag.current == null) document.documentElement.classList.remove("is-panel-resizing");
+        });
+      }
     },
     [measure, panel],
   );
@@ -102,6 +109,7 @@ export function PanelResizeHandle({ panel, edge }: Props) {
       tabIndex={0}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
+        if (document.querySelector("[data-z8l-menu]")) return;
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -133,8 +141,12 @@ export function PanelResizeHandle({ panel, edge }: Props) {
         if (!session) return;
         endDrag(session.lastWidth);
       }}
-      onDoubleClick={() => commit(spec.default)}
+      onDoubleClick={() => {
+        if (document.querySelector("[data-z8l-menu]")) return;
+        commit(spec.default);
+      }}
       onKeyDown={(event) => {
+        if (document.querySelector("[data-z8l-menu]")) return;
         const step = event.shiftKey ? 32 : 8;
         if (event.key === "ArrowLeft") {
           event.preventDefault();

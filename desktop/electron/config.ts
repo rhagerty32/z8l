@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkPushNames, SUBSCRIPTION_RE, TOPIC_RE } from "./pushNames.js";
 import { parseRelayConfig, type RelayConfig } from "./relayConfig.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,12 +13,6 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/contacts.readonly",
   "https://www.googleapis.com/auth/contacts.other.readonly",
 ];
-
-/**
- * Never part of sign-in. Requested later, by an incremental consent, only for a user who turns on
- * Gmail push in Settings, Accounts. Lets the app pull Gmail's change notifications from Pub/Sub.
- */
-export const PUBSUB_SCOPE = "https://www.googleapis.com/auth/pubsub";
 
 function loadDotEnv() {
   const envPath = path.join(desktopRoot, ".env");
@@ -57,19 +50,6 @@ function readValue(...keys: string[]): string | null {
   return null;
 }
 
-/**
- * Env candidates for Jev, after `desktop/.env` is loaded into `process.env`
- * when a name is not already set. Resolution order lives in `resolveJevApiKey`:
- * Settings secret, then TYPESAFE_API_KEY, then JEV_API_KEY.
- */
-export function jevProcessEnv(): { typesafeApiKey: string | null; jevApiKey: string | null } {
-  loadDotEnv();
-  return {
-    typesafeApiKey: process.env.TYPESAFE_API_KEY ?? null,
-    jevApiKey: process.env.JEV_API_KEY ?? null,
-  };
-}
-
 export const googleConfig = {
   desktopRoot,
   /** The sign-in scopes. Always exactly this set, for every user, whatever is in .env or Settings. */
@@ -88,26 +68,6 @@ export const googleConfig = {
 };
 
 /**
- * Optional defaults for the Gmail push form (Settings, Accounts). They only prefill the fields; push
- * stays off until the user clicks Enable there, which is also where the Pub/Sub permission is asked for.
- */
-export const pushConfig = {
-  topic(): string | null {
-    const raw = readValue("GMAIL_PUSH_TOPIC", "Z8L_GMAIL_PUSH_TOPIC");
-    return raw && TOPIC_RE.test(raw) ? raw : null;
-  },
-  subscription(): string | null {
-    const raw = readValue("GMAIL_PUSH_SUBSCRIPTION", "Z8L_GMAIL_PUSH_SUBSCRIPTION");
-    return raw && SUBSCRIPTION_RE.test(raw) ? raw : null;
-  },
-  defaults(): { topic: string; subscription: string } | null {
-    const topic = this.topic();
-    const subscription = this.subscription();
-    return topic && subscription && checkPushNames(topic, subscription).ok ? { topic, subscription } : null;
-  },
-};
-
-/**
  * Default Gmail push: Gmail -> Pub/Sub -> Supabase Edge Function -> private Realtime channel -> this app.
  * Needs only public values (the Supabase project URL and its anon key). Absent, the app just polls.
  */
@@ -122,7 +82,7 @@ function envTruthy(key: string): boolean {
   return raw === "1" || raw === "true" || raw === "yes";
 }
 
-/** Login-free sample mailbox for nightly UI polish. No OAuth or Gmail traffic. */
+/** Login-free shell for nightly UI polish. No OAuth or Gmail traffic. */
 export const uiPreviewConfig = {
   isEnabled(): boolean {
     return envTruthy("Z8L_UI_PREVIEW");
@@ -137,7 +97,8 @@ export const scheduleConfig = {
       const url = new URL(raw);
       if (url.protocol !== "https:") return null;
       if (url.username || url.password) return null;
-      return url.origin;
+      const path = url.pathname.replace(/\/$/, "");
+      return path && path !== "/" ? `${url.origin}${path}` : url.origin;
     } catch {
       return null;
     }

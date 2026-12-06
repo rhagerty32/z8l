@@ -3,12 +3,15 @@ import test from "node:test";
 import {
   EMPTY_THREAD_MULTI_SELECT,
   clearThreadMultiSelect,
+  commandClickSelection,
   extendSelection,
   getThreadMultiSelect,
   nextFocusAfterRemoval,
+  plainClickSelection,
   pruneSelection,
   selectAllVisible,
   setThreadMultiSelect,
+  shiftClickSelection,
   toggleRow,
 } from "./threadMultiSelect.ts";
 
@@ -72,6 +75,26 @@ test("after a bulk remove, focus lands on the next remaining row", () => {
   assert.equal(nextFocusAfterRemoval(visible, ["a"]), "b");
   assert.equal(nextFocusAfterRemoval(visible, visible), null);
   assert.equal(nextFocusAfterRemoval(visible, ["missing"]), "a");
+});
+
+test("command-click keeps the open thread and toggles the clicked row", () => {
+  const both = commandClickSelection(EMPTY_THREAD_MULTI_SELECT, "c", "a");
+  assert.deepEqual(both.ids, ["a", "c"]);
+  assert.equal(both.anchor, "c");
+  const dropped = commandClickSelection(both, "a", "a");
+  assert.deepEqual(dropped.ids, ["c"]);
+  const onlyOpen = commandClickSelection(EMPTY_THREAD_MULTI_SELECT, "a", "a");
+  assert.deepEqual(onlyOpen.ids, ["a"]);
+});
+
+test("shift-click checks the visible range from the anchor", () => {
+  const fromOpen = shiftClickSelection(EMPTY_THREAD_MULTI_SELECT, visible, "d", "b");
+  assert.deepEqual(fromOpen.ids, ["b", "c", "d"]);
+  assert.equal(fromOpen.anchor, "b");
+  const upward = shiftClickSelection(fromOpen, visible, "a", "b");
+  assert.deepEqual(upward.ids, ["a", "b"]);
+  assert.equal(upward.anchor, "b");
+  assert.deepEqual(plainClickSelection(), EMPTY_THREAD_MULTI_SELECT);
 });
 
 test("clearing the selection store drops every checked row", () => {

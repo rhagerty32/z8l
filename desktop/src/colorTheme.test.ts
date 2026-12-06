@@ -6,6 +6,8 @@ import {
   contrastRatio,
   formatThemeExport,
   paletteFromHue,
+  hexToHsl,
+  hslToHex,
   parseHex,
   parseThemeExport,
   relativeLuminance,
@@ -38,8 +40,10 @@ test("parseThemeExport reads csv and json", () => {
 test("z8l is the default resolved palette", () => {
   const z8l = COLOR_PRESETS[0];
   assert.equal(z8l.id, "z8l");
-  assert.equal(z8l.dark.navigation, "#111111");
-  assert.equal(z8l.light.navigation, "#ECECEE");
+  assert.equal(z8l.dark.navigation, "#09090A");
+  assert.equal(z8l.light.navigation, "#F4F2ED");
+  assert.equal(z8l.dark.presence, "#8DBE9F");
+  assert.equal(z8l.light.presence, "#3D7A59");
   assert.deepEqual(resolveColors(), z8l.dark);
 });
 
@@ -67,6 +71,39 @@ test("every preset is readable in light and dark", () => {
     assertReadable("light", preset.light, preset.id);
   }
 });
+
+test("hex and hsl round-trip through the color dial", () => {
+  for (const hex of ["#101113", "#8DBE9F", "#F4F5F7", "#000000", "#FFFFFF", "#5B9CFF"]) {
+    const hsl = hexToHsl(hex);
+    assert.ok(hsl);
+    const next = hslToHex(hsl.h, hsl.s, hsl.l);
+    const again = hexToHsl(next);
+    assert.ok(again);
+    assert.equal(hslToHex(again.h, again.s, again.l), next);
+  }
+  assert.equal(hslToHex(200, 0, 100), "#FFFFFF");
+  assert.equal(hslToHex(20, 80, 0), "#000000");
+});
+
+test("monochrome is a Linear-like gray preset", () => {
+  const mono = COLOR_PRESETS.find((preset) => preset.id === "monochrome");
+  assert.ok(mono);
+  assert.equal(mono.name, "Monochrome");
+  for (const scheme of ["dark", "light"] as const) {
+    const colors = mono[scheme];
+    for (const token of ["navigation", "selected", "presence", "notifications"] as const) {
+      const { r, g, b } = hexToRgb(colors[token]) ?? { r: -1, g: -2, b: -3 };
+      assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 12, `${scheme} ${token} stays gray`);
+    }
+  }
+});
+
+function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
+  const parsed = parseHex(hex);
+  if (!parsed) return null;
+  const value = Number.parseInt(parsed.slice(1), 16);
+  return { r: (value >> 16) & 0xff, g: (value >> 8) & 0xff, b: value & 0xff };
+}
 
 test("paletteFromHue stays light/dark friendly", () => {
   for (const hue of [12, 80, 160, 220, 300]) {

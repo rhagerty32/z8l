@@ -19,6 +19,7 @@ export const MENU_LAYOUT: { group: string; ids: ShortcutId[] }[] = [
       "focusReply",
       "replyAll",
       "forwardMessage",
+      "popThread",
       "archive",
       "trash",
       "spam",

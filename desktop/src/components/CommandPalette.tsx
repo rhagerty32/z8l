@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { filesInMessages } from "./AttachmentViews";
+import { allowReplyFieldFocus } from "../replyFocus";
 import { accountChoices } from "../accountSwitcher";
 import {
   getAppPrefs,
@@ -11,6 +13,7 @@ import {
   toggleConversationList,
   toggleInspector,
   toggleSidebar,
+  THREAD_DOUBLE_CLICKS,
   WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
 import { getShowTrafficLights, setShowTrafficLights } from "../chrome";
@@ -57,10 +60,11 @@ import {
 import { recentSearchPreview } from "../uiPreview";
 import { getSignature, setSignature } from "../signatureStore";
 import { getTheme, setTheme, type Theme } from "../theme";
-import { copyThreadLink } from "../copyLinks";
+import { COPY_SHORTCUT_TARGETS, copyForShortcut } from "../copyLinks";
+import { popOutThread } from "../popThread";
 import { runUnsubscribe } from "../unsubscribe";
 import { unsubscribeHint, unsubscribeTarget } from "../unsubscribeLinks";
-import { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES } from "../threadDisplay";
+import { THREAD_DENSITIES, THREAD_RUN_STYLES } from "../threadDisplay";
 import {
   dispatchMessageAction,
   focusLatestMessage,
@@ -73,6 +77,7 @@ import {
   toggleFocusedMessage,
 } from "../messageFocus";
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, surfaceOf } from "../surfaceFocus";
+import { ShortcutKeys } from "./ShortcutHint";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { selectNodeContents } from "../threadCopy";
@@ -88,6 +93,7 @@ import {
 } from "../shortcuts";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { focusLatestActionToast } from "./ActionToasts";
+import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
@@ -207,8 +213,7 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   "copy-quote": ["quote"],
   "view-raw-headers": ["headers", "raw"],
   "view-raw-plain": ["plain", "raw body"],
-  "view-raw-mime": ["mime", "source"],
-  "view-raw-html": ["html", "rendered"],
+  "view-raw-html": ["html", "rendered", "gmail"],
   "delete-message": ["delete message"],
   "unsend-message": ["unsend"],
   "cancel-scheduled": ["cancel send", "unschedule"],
@@ -434,7 +439,7 @@ function CommandPaletteView({
     const trimmed = next.trim();
     if (!trimmed) return;
     rememberRecentSearch(trimmed);
-    actions().setSearch(trimmed);
+    actions().searchGmail(trimmed);
     onClose({ restore: false });
     window.setTimeout(() => {
       const row = document.querySelector<HTMLElement>(".list-pane .conv-row, .list-pane .pin-cell");
@@ -578,14 +583,24 @@ function CommandPaletteView({
               aria-activedescendant={activeId}
               aria-label="Search mail and commands"
             />
+            {query.trim() ? (
+              <span className="command-palette-search-all">
+                <ShortcutKeys binding={FILTER_BINDING} />
+                <span>All mail</span>
+              </span>
+            ) : null}
           </label>
           {rows.length === 0 ? (
             <EmptyState
               id="command-palette-list"
               className="command-palette-empty"
               tone={state.syncLabel && searching ? "loading" : "default"}
-              align="start"
               title={state.syncLabel && searching ? "Looking through mail" : searching ? "No matches" : "Nothing to run"}
+              art={
+                state.syncLabel && searching ? undefined : (
+                  <EmptyIllustration name={searching ? "no-matches" : "no-shortcuts"} />
+                )
+              }
               hint={
                 canClear ? (
                   <SurfaceHint
@@ -726,6 +741,7 @@ function commandSearchText(item: PaletteCommand): string {
 }
 
 function focusReply(id: string, mode: "reply" | "replyAll") {
+  allowReplyFieldFocus();
   window.setTimeout(() => {
     if (replyToFocusedMessage(mode)) return;
     actions().applyReplyMode(id, mode);
@@ -937,7 +953,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "reply",
       title: "Reply",
-      subtitle: "Reply from the list or the open thread",
+      subtitle: "Focus the reply field on the open thread",
       shortcut: "focusReply",
       icon: <Reply size={14} strokeWidth={1.75} />,
       home: single,
@@ -1212,21 +1228,25 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "rename-thread",
       title: "Rename thread",
-      subtitle: "Edit the title shown in the list and the reading pane",
+      subtitle: "A name only you see, in your list and the reading pane",
       icon: <Pencil size={14} strokeWidth={1.75} />,
       keepFocus: true,
       group: "thread",
       run: laterThread("rename"),
     },
-    {
-      id: "toggle-files",
-      title: "Show attachments",
-      subtitle: "Switch the reading pane between messages and files",
-      icon: <Paperclip size={14} strokeWidth={1.75} />,
-      keepFocus: true,
-      group: "thread",
-      run: laterThread("toggle-files"),
-    },
+    ...(id && filesInMessages(state.messages[id] ?? []).length
+      ? [
+          {
+            id: "toggle-files",
+            title: "Show attachments",
+            subtitle: "Switch the reading pane between messages and files",
+            icon: <Paperclip size={14} strokeWidth={1.75} />,
+            keepFocus: true,
+            group: "thread" as const,
+            run: laterThread("toggle-files"),
+          },
+        ]
+      : []),
     {
       id: "ask-grok",
       title: "Ask Grok",
@@ -1255,13 +1275,31 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     },
     {
       id: "copy-thread-link",
-      title: "Copy thread link",
-      subtitle: "Gmail link to this thread. Only opens when signed in to this account",
+      title: `Copy ${(COPY_SHORTCUT_TARGETS.find((item) => item.id === getAppPrefs().copyShortcutTarget) ?? COPY_SHORTCUT_TARGETS[0]).label.toLowerCase()}`,
+      subtitle: "What ⇧⌘C copies. Change it under Keyboard shortcuts",
       icon: <Link2 size={14} strokeWidth={1.75} />,
       group: "thread",
       shortcut: "copyThreadLink",
-      run: () => void copyThreadLink(selected),
+      run: () => {
+        if (!selected) return;
+        const self = new Set(state.account ? [state.account.email.toLowerCase()] : []);
+        void copyForShortcut(getAppPrefs().copyShortcutTarget, selected, state.messages[selected.id] ?? [], self);
+      },
     },
+    ...(selected
+      ? [
+          {
+            id: "pop-thread",
+            title: "Pop out thread",
+            subtitle: "Open this thread in its own window",
+            icon: <AppWindow size={14} strokeWidth={1.75} />,
+            home: true,
+            group: "thread" as const,
+            shortcut: "popThread" as const,
+            run: () => popOutThread(selected.id),
+          },
+        ]
+      : []),
     {
       id: "copy-message-link",
       title: "Copy message link",
@@ -1297,18 +1335,9 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       run: laterMessage("raw-plain"),
     },
     {
-      id: "view-raw-mime",
-      title: "View full MIME",
-      subtitle: "Open the full MIME source for the focused message",
-      icon: <FileCode size={14} strokeWidth={1.75} />,
-      keepFocus: true,
-      group: "thread",
-      run: laterMessage("raw-mime"),
-    },
-    {
       id: "view-raw-html",
       title: "View rendered HTML",
-      subtitle: "Open the rendered HTML for the focused message",
+      subtitle: "Open the focused message the way Gmail shows it",
       icon: <FileCode size={14} strokeWidth={1.75} />,
       keepFocus: true,
       group: "thread",
@@ -1552,7 +1581,6 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
       id: "close-composer",
       title: "Close composer",
       subtitle: "Keep the draft and return to the list or message",
-      shortcut: "cancel",
       icon: <Icon name="close" size={14} />,
       home,
       keepFocus: true,
@@ -1728,6 +1756,14 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
         if (!on && state.nav.kind === "waiting") actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode));
       },
     },
+    ...THREAD_DOUBLE_CLICKS.map((option) => ({
+      id: `thread-double-click-${option.id}`,
+      title: `Double-click · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Icon name="mailOpen" size={14} />,
+      group: "settings" as const,
+      run: () => togglePref("threadDoubleClick", option.id),
+    })),
     ...WAITING_DISMISS_CONTROLS.map((option) => ({
       id: `waiting-done-${option.id}`,
       title: `Done control · ${option.title}`,
@@ -1747,7 +1783,7 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
     {
       id: "inbox-sort-z8l",
       title: "Sort inbox the z8l way",
-      subtitle: "Inbox, Feed, and Paper Trail",
+      subtitle: "One Inbox",
       icon: <Icon name="imbox" size={14} />,
       group: "settings",
       run: () => {
@@ -1798,30 +1834,6 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       group: "settings",
       run: () => togglePref("threadAutoDigest", !getAppPrefs().threadAutoDigest),
     },
-    {
-      id: "toggle-jev",
-      title: flip("Jev", prefs.jevEnabled),
-      subtitle: "Tone chips and unread order",
-      icon: <Sparkles size={14} strokeWidth={1.75} />,
-      group: "settings",
-      run: () => togglePref("jevEnabled", !getAppPrefs().jevEnabled),
-    },
-    {
-      id: "unread-order-priority",
-      title: "Order unread by priority",
-      subtitle: "Jev puts important unread mail first",
-      icon: <Icon name="chevronUp" size={14} />,
-      group: "settings",
-      run: () => togglePref("threadUnreadOrder", "prioritized"),
-    },
-    {
-      id: "unread-order-time",
-      title: "Order unread by time",
-      subtitle: "Newest unread mail first",
-      icon: <Clock size={14} strokeWidth={1.75} />,
-      group: "settings",
-      run: () => togglePref("threadUnreadOrder", "chronological"),
-    },
     ...THREAD_DENSITIES.map((option) => ({
       id: `density-${option.id}`,
       title: `Thread density · ${option.title}`,
@@ -1837,14 +1849,6 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       icon: <Icon name="mailOpen" size={14} />,
       group: "settings" as const,
       run: () => togglePref("threadRunStyle", option.id),
-    })),
-    ...THREAD_QUOTE_STYLES.map((option) => ({
-      id: `quotes-${option.id}`,
-      title: `Quotes · ${option.title}`,
-      subtitle: option.detail,
-      icon: <Quote size={14} strokeWidth={1.75} />,
-      group: "settings" as const,
-      run: () => togglePref("threadQuoteStyle", option.id),
     })),
     ...PREVIEW_LENGTHS.map((option) => ({
       id: `preview-${option.id}`,
@@ -2508,17 +2512,13 @@ function paletteCommands(
       .filter((choice) => choice.action !== "stay")
       .map((choice) => ({
         id: `account-${choice.id}`,
-        title: choice.action === "manage" ? "Manage accounts" : `Switch to ${choice.label}`,
+        title: choice.id === "manage" ? choice.label : choice.action === "manage" ? "Manage accounts" : `Switch to ${choice.label}`,
         subtitle: choice.detail || "Accounts",
         shortcut: choice.action === "manage" ? ("openSettings" as const) : undefined,
         icon: <Users size={14} strokeWidth={1.75} />,
         keepFocus: true,
         group: "navigate" as const,
         run: () => {
-          if (choice.action === "sample") {
-            void actions().setDataMode("dummy");
-            return;
-          }
           if (choice.action === "google") {
             void actions().setDataMode("real");
             return;

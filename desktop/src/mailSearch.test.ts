@@ -22,6 +22,7 @@ try {
 
 const {
   activeMailToken,
+  includeInSearch,
   mailMatches,
   mailOperatorSuggestions,
   readRecentSearches,
@@ -121,6 +122,15 @@ test("mail queries honor operators and free text together", () => {
   assert.equal(mailMatches(conversation, messages, scope, "zzzz-no-match"), null);
   assert.equal(mailMatches({ ...conversation, mailbox: "archive" }, messages, scope, "in:snoozed"), null);
   assert.ok(mailMatches(conversation, messages, { ...scope, snoozed: true }, "in:sn"));
+});
+
+test("a Gmail hit stays listed when the local query language does not match it", () => {
+  const remote = new Set(["thread-old"]);
+  assert.equal(includeInSearch(null, "thread-old", remote)?.score, 0);
+  assert.equal(includeInSearch(null, "thread-other", remote), null);
+  assert.equal(includeInSearch(null, "thread-old", null), null);
+  const local = mailMatches(conversation, messages, scope, "offsite");
+  assert.equal(includeInSearch(local, conversation.id, remote), local);
 });
 
 test("recent searches stay newest-first and capped", () => {

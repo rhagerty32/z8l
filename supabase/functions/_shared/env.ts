@@ -36,6 +36,11 @@ export function registerEnv(env: EnvReader) {
   };
 }
 
+/** The legacy service_role key if present, else the default secret key. Either bypasses RLS. */
+export function serviceRoleKey(env: EnvReader): string | null {
+  return serviceKeyFrom(env);
+}
+
 /** The legacy service_role key if present, else the default secret key. Either bypasses RLS for the broadcast. */
 function serviceKeyFrom(env: EnvReader): string | null {
   const legacy = value(env, "SUPABASE_SERVICE_ROLE_KEY");

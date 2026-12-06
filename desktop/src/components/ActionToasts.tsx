@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   dismissActionToast,
   toastCopy,
@@ -6,6 +6,7 @@ import {
   useToastAnnouncement,
   pauseActionToasts,
   resumeActionToasts,
+  type ActionToast,
 } from "../actionToast";
 import { useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
@@ -28,15 +29,25 @@ function restoreReturn() {
 /** Move focus to the newest toast without taking it when the toast first appears. */
 export function focusLatestActionToast(): boolean {
   if (typeof document === "undefined") return false;
-  const latest = document.querySelector<HTMLElement>(".action-toasts .action-toast:last-child");
+  const toasts = document.querySelectorAll<HTMLElement>(".action-toasts .action-toast:not(.is-leaving)");
+  const latest = toasts[toasts.length - 1];
   if (!latest) return false;
   rememberReturn(document.activeElement);
   latest.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
   return true;
 }
 
+const LEAVE_MS = 320;
+
+type ShownToast = { toast: ActionToast; leaving: boolean };
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function ActionToasts() {
-  const toasts = useActionToasts();
+  const live = useActionToasts();
+  const [shown, setShown] = useState<ShownToast[]>([]);
   const announcement = useToastAnnouncement();
   useShortcutBindings();
   const hoverRef = useRef(false);
@@ -55,39 +66,68 @@ export function ActionToasts() {
     };
   }, []);
 
+  useEffect(() => {
+    const reduce = prefersReducedMotion();
+    setShown((prev) => {
+      const liveById = new Map(live.map((toast) => [toast.id, toast]));
+      const next: ShownToast[] = [];
+      for (const item of prev) {
+        const fresh = liveById.get(item.toast.id);
+        if (fresh) next.push({ toast: fresh, leaving: false });
+        else if (!reduce && item.leaving) next.push(item);
+        else if (!reduce) next.push({ ...item, leaving: true });
+      }
+      for (const toast of live) {
+        if (!next.some((item) => item.toast.id === toast.id)) next.push({ toast, leaving: false });
+      }
+      return next;
+    });
+  }, [live]);
+
+  useEffect(() => {
+    const leaving = shown.filter((item) => item.leaving).map((item) => item.toast.id);
+    if (leaving.length === 0) return;
+    const timer = window.setTimeout(() => {
+      setShown((prev) => prev.filter((item) => !item.leaving || !leaving.includes(item.toast.id)));
+    }, LEAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [shown]);
+
   return (
     <>
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
-      {toasts.length > 0 ? (
-        <div
-          className="action-toasts"
-          onMouseEnter={() => {
-            hoverRef.current = true;
-            syncPause();
-          }}
-          onMouseLeave={() => {
-            hoverRef.current = false;
-            syncPause();
-          }}
-          onFocusCapture={(event) => {
-            focusRef.current = true;
-            rememberReturn(event.relatedTarget);
-            syncPause();
-          }}
-          onBlurCapture={(event) => {
-            const next = event.relatedTarget;
-            if (next instanceof Node && event.currentTarget.contains(next)) return;
-            focusRef.current = false;
-            syncPause();
-          }}
-        >
-          {toasts.map((toast) => (
+      {shown.length > 0 ? (
+        <div className="action-toasts">
+          <div
+            className="action-toast-stack"
+            onMouseEnter={() => {
+              hoverRef.current = true;
+              syncPause();
+            }}
+            onMouseLeave={() => {
+              hoverRef.current = false;
+              syncPause();
+            }}
+            onFocusCapture={(event) => {
+              focusRef.current = true;
+              rememberReturn(event.relatedTarget);
+              syncPause();
+            }}
+            onBlurCapture={(event) => {
+              const next = event.relatedTarget;
+              if (next instanceof Node && event.currentTarget.contains(next)) return;
+              focusRef.current = false;
+              syncPause();
+            }}
+          >
+          {shown.map(({ toast, leaving }, index) => (
             <div
               key={toast.id}
-              className="action-toast"
+              className={leaving ? "action-toast is-leaving" : "action-toast"}
               data-toast-id={toast.id}
+              data-depth={shown.length - 1 - index}
               data-tone={toast.tone}
               role={toast.tone === "error" ? "alert" : undefined}
               tabIndex={-1}
@@ -142,6 +182,7 @@ export function ActionToasts() {
               ) : null}
             </div>
           ))}
+          </div>
         </div>
       ) : null}
     </>

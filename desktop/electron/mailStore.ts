@@ -1,30 +1,22 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createCacheWriter } from "./cacheWriter.js";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
-import { mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
+import { MailDatabase, normalizeMailCache } from "./mailDb.js";
+import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
-import type { Conversation, DataMode, GmailLabel, GmailLabelColor, MailCache, Message, Person } from "./types.js";
+import type { Conversation, DataMode, MailCache, Message, Person } from "./types.js";
 
-export type AppIconStyle = "light" | "dark" | "clear";
+export type AppIconStyle = "system" | "light" | "dark" | "clear";
 
 export type Prefs = {
   dataMode: DataMode;
   appIcon: AppIconStyle;
-  /** Gmail push (Settings, Accounts). Names are not secrets. Absent until the user fills the form. */
-  gmailPush?: { topic: string; subscription: string; enabled: boolean };
 };
 
-function parseGmailPush(value: unknown): Prefs["gmailPush"] {
-  if (!value || typeof value !== "object") return undefined;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.topic !== "string" || typeof raw.subscription !== "string") return undefined;
-  return { topic: raw.topic, subscription: raw.subscription, enabled: raw.enabled === true };
-}
-
 function parseAppIcon(value: unknown): AppIconStyle {
-  return value === "dark" || value === "clear" ? value : "light";
+  if (value === "system" || value === "light" || value === "dark" || value === "clear") return value;
+  return "system";
 }
 
 export const emptyMail = (): MailCache => ({
@@ -38,33 +30,6 @@ export const emptyMail = (): MailCache => ({
   lastSyncedAt: null,
 });
 
-function readCachedLabels(raw: unknown): GmailLabel[] {
-  if (!Array.isArray(raw)) return [];
-  const labels: GmailLabel[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const value = item as { id?: unknown; name?: unknown; type?: unknown; color?: unknown };
-    if (typeof value.id !== "string" || typeof value.name !== "string") continue;
-    let color: GmailLabelColor | undefined;
-    if (value.color && typeof value.color === "object" && "backgroundColor" in value.color) {
-      const pair = value.color as GmailLabelColor;
-      if (typeof pair.backgroundColor === "string") {
-        color = {
-          backgroundColor: pair.backgroundColor,
-          textColor: typeof pair.textColor === "string" ? pair.textColor : "#ffffff",
-        };
-      }
-    }
-    labels.push({
-      id: value.id,
-      name: value.name,
-      type: typeof value.type === "string" ? value.type : "user",
-      color,
-    });
-  }
-  return labels;
-}
-
 export const prefsStore = {
   load(): Prefs {
     try {
@@ -72,10 +37,9 @@ export const prefsStore = {
       return {
         dataMode: raw.dataMode === "real" ? "real" : "dummy",
         appIcon: parseAppIcon(raw.appIcon),
-        ...(parseGmailPush(raw.gmailPush) ? { gmailPush: parseGmailPush(raw.gmailPush) } : {}),
       };
     } catch {
-      return { dataMode: "dummy", appIcon: "light" };
+      return { dataMode: "dummy", appIcon: "system" };
     }
   },
   save(patch: Partial<Prefs>): void {
@@ -140,20 +104,63 @@ export const quotaBackoffStore = {
 };
 
 /**
- * Cache persistence. Writes are debounced and atomic (see cacheWriter.ts): callers
- * `schedule` the newest cache and the file is written once per burst, off the poll
- * path. Quit and sign-out call `flushSync`.
- *
- * Note for later: the next step is SQLite (one row per thread, written from a
- * utility process) so a one-thread change costs one row instead of a full
- * `JSON.stringify` of the mailbox. Not done here; `schedule/flush/flushSync` is the
- * seam that would change.
+ * Mail persistence. `schedule` remembers the newest cache and, after a short quiet
+ * period, writes the changed rows to mail.sqlite. Quit and sign-out call `flushSync`.
  */
-const writer = createCacheWriter<MailCache>({
-  path: () => mailPath(),
-  serialize: (cache) => JSON.stringify(cache),
-  onError: (error) => console.log("[z8l] cache write failed:", error instanceof Error ? error.message : error),
-});
+const WRITE_DELAY_MS = 1500;
+const WRITE_MAX_WAIT_MS = 10_000;
+
+let database: MailDatabase | null = null;
+let pending: MailCache | undefined;
+let dirty = false;
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+let firstDirtyAt = 0;
+
+function databaseOrOpen(): MailDatabase {
+  if (!database) database = MailDatabase.open(mailDbPath());
+  return database;
+}
+
+function clearWriteTimer() {
+  if (writeTimer) clearTimeout(writeTimer);
+  writeTimer = null;
+}
+
+function writeError(error: unknown) {
+  console.log("[z8l] cache write failed:", error instanceof Error ? error.message : error);
+}
+
+function writePending() {
+  if (!dirty || !pending) return;
+  const cache = pending;
+  dirty = false;
+  try {
+    databaseOrOpen().apply(cache);
+  } catch (error) {
+    dirty = true;
+    pending = cache;
+    writeError(error);
+  }
+}
+
+function armWrite() {
+  clearWriteTimer();
+  const waited = Date.now() - firstDirtyAt;
+  const wait = Math.max(0, Math.min(WRITE_DELAY_MS, WRITE_MAX_WAIT_MS - waited));
+  writeTimer = setTimeout(() => {
+    writeTimer = null;
+    writePending();
+  }, wait);
+  writeTimer.unref?.();
+}
+
+function legacyJsonBackupPath() {
+  return `${mailPath()}.pre-sqlite`;
+}
+
+function blobBackupPath() {
+  return `${mailPath()}.pre-blobs`;
+}
 
 function dropStaleTempFiles() {
   try {
@@ -167,58 +174,66 @@ function dropStaleTempFiles() {
   }
 }
 
-function blobBackupPath() {
-  return `${mailPath()}.pre-blobs`;
-}
-
 export const mailStore = {
   load(): MailCache {
     dropStaleTempFiles();
-    try {
-      const raw = JSON.parse(fs.readFileSync(mailPath(), "utf8")) as MailCache;
-      return {
-        account: raw.account ?? null,
-        people: raw.people ?? {},
-        conversations: raw.conversations ?? [],
-        messages: raw.messages ?? {},
-        gmailLabels: readCachedLabels(raw.gmailLabels),
-        historyID: raw.historyID ?? "",
-        pageCursors: raw.pageCursors ?? {},
-        lastSyncedAt: raw.lastSyncedAt ?? null,
-      };
-    } catch {
-      return emptyMail();
+    const db = databaseOrOpen();
+    if (db.isReady()) {
+      db.retireLegacy(mailPath(), legacyJsonBackupPath());
+      return db.load();
     }
+    if (db.isEmpty() && fs.existsSync(mailPath())) {
+      try {
+        const cache = normalizeMailCache(JSON.parse(fs.readFileSync(mailPath(), "utf8")) as unknown);
+        db.importCache(cache);
+        const backup = legacyJsonBackupPath();
+        if (!fs.existsSync(backup)) fs.renameSync(mailPath(), backup);
+        else fs.rmSync(mailPath(), { force: true });
+        console.log("[z8l] migrated mail.json into mail.sqlite");
+        return cache;
+      } catch (error) {
+        console.log("[z8l] mail.json import failed:", error instanceof Error ? error.message : error);
+      }
+    }
+    db.markReady();
+    return db.load();
   },
 
-  /** Queue the newest cache for a debounced atomic write. */
+  /** Queue the newest cache. Changed rows are written after a short quiet period. */
   schedule(cache: MailCache): void {
-    writer.schedule(cache);
+    pending = cache;
+    if (!dirty) firstDirtyAt = Date.now();
+    dirty = true;
+    armWrite();
   },
 
   flush(): Promise<void> {
-    return writer.flush();
+    clearWriteTimer();
+    writePending();
+    return Promise.resolve();
   },
 
   /** Write pending changes now. Used on quit and before sign-out. */
   flushSync(): void {
-    writer.flushSync();
+    clearWriteTimer();
+    writePending();
   },
 
-  isDirty: () => writer.isDirty(),
-  writerStats: () => writer.stats(),
+  isDirty: () => dirty,
 
-  /** Immediate atomic write. */
+  /** Immediate write of this cache. Cancels a pending debounced write. */
   save(cache: MailCache): void {
-    writer.cancel();
-    const target = mailPath();
-    const tmp = `${target}.tmp-direct`;
-    fs.writeFileSync(tmp, JSON.stringify(cache), { mode: 0o600 });
-    fs.renameSync(tmp, target);
+    clearWriteTimer();
+    dirty = false;
+    pending = undefined;
+    databaseOrOpen().apply(cache);
   },
 
   clear(): void {
-    this.save(emptyMail());
+    clearWriteTimer();
+    dirty = false;
+    pending = undefined;
+    databaseOrOpen().clear();
     fs.rmSync(blobBackupPath(), { force: true });
   },
 
@@ -240,12 +255,28 @@ export const mailStore = {
   },
 };
 
+/** A metadata sync is a snippet. Keep the body, quote, and signature already fetched. */
+function keepFullBody(prev: Message | undefined, next: Message): Message {
+  if (!prev || !next.isPartial || prev.isPartial) return next;
+  return {
+    ...prev,
+    unread: next.unread,
+    isDraft: next.isDraft,
+    recipientEmails: next.recipientEmails.length ? next.recipientEmails : prev.recipientEmails,
+  };
+}
+
 export function mergeMessages(
   existing: Message[] | undefined,
   incoming: Message[],
+  replace = false,
 ): Message[] {
-  if (!incoming.length) return existing ?? [];
+  if (!incoming.length) return replace ? [] : (existing ?? []);
   if (!existing?.length) return incoming;
+  if (replace) {
+    const prevById = new Map(existing.map((message) => [message.id, message]));
+    return incoming.map((next) => keepFullBody(prevById.get(next.id), next));
+  }
   const incomingPartial = incoming.every((m) => m.isPartial);
   const existingFull = existing.some((m) => !m.isPartial);
   if (incomingPartial && existingFull) return existing;
@@ -281,7 +312,7 @@ export function upsertCache(
   const messages = { ...cache.messages };
   for (const id of removed) delete messages[id];
   for (const [id, list] of Object.entries(incoming.messages)) {
-    messages[id] = incoming.replaceMessages ? list : mergeMessages(messages[id], list);
+    messages[id] = mergeMessages(messages[id], list, incoming.replaceMessages);
   }
 
   const people = { ...cache.people };

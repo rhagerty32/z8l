@@ -46,9 +46,12 @@ export function parseProfile(signature: string, senderName: string, senderEmail:
   const profile = emptyProfile();
   const addressParts: string[] = [];
   for (const line of lines) {
-    if (!profile.phone && isPhone(line)) {
-      profile.phone = normalizePhone(line);
-      continue;
+    if (!profile.phone) {
+      const phone = phoneFromLine(line);
+      if (phone) {
+        profile.phone = phone;
+        continue;
+      }
     }
     if (!profile.website && isWebsite(line)) {
       profile.website = normalizeWebsite(line);
@@ -87,16 +90,23 @@ function initialsFromName(name: string): string {
   return parts.slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "?";
 }
 
-function isPhone(line: string): boolean {
-  const digits = line.replace(/\D/g, "");
-  if (digits.length < 10 || digits.length > 15) return false;
-  const folded = line.toLowerCase();
-  if (/(tel|phone|mobile|cell)\b/.test(folded) || folded.startsWith("m:") || folded.startsWith("o:")) return true;
-  return /[()\-+.]/.test(line);
+const PHONE_RE = /(?:\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}\b/;
+
+function phoneFromLine(line: string): string | null {
+  const labeled = line.match(
+    /(?:tel|phone|mobile|cell|direct|office)\s*[:.]?\s*(\+?\d[\d\s().-]{8,}\d)/i,
+  );
+  const candidate = labeled?.[1] ?? line.match(PHONE_RE)?.[0];
+  if (!candidate) return null;
+  const value = candidate.trim().replace(/[.,;]+$/, "");
+  const digits = value.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) return null;
+  if (!labeled && !/[()\-+.]/.test(value)) return null;
+  return value;
 }
 
-function normalizePhone(line: string): string {
-  return line.replace(/^(tel|phone|mobile|cell|m|o|direct|office)\s*[:.]\s*/i, "").trim();
+function isPhone(line: string): boolean {
+  return phoneFromLine(line) !== null;
 }
 
 function isWebsite(line: string): boolean {

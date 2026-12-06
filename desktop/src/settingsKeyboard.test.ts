@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { settingsEscapeAction, settingsQueryMatches } from "./settingsKeyboard.ts";
+import { settingsEscapeAction, settingsFindId, settingsFindsMatching, settingsQueryMatches } from "./settingsKeyboard.ts";
 
 test("escape backs out of a section, then a filter, then closes", () => {
   assert.equal(settingsEscapeAction({ query: "", inPane: true, nested: true }), "ignore");
@@ -18,4 +18,10 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsQueryMatches("quiet hours", "Review Window", "reviewers delay quiet hours"), true);
   assert.equal(settingsQueryMatches("slack", "General", "notifications"), false);
   assert.equal(settingsQueryMatches("zebra", "Appearance", "theme color"), false);
+  const doubleClick = settingsFindsMatching("double");
+  assert.equal(doubleClick[0]?.label, "Double-click a thread");
+  assert.equal(doubleClick[0]?.section, "general");
+  assert.equal(settingsFindId(doubleClick[0]?.label ?? ""), "double-click-a-thread");
+  assert.equal(settingsFindsMatching("forums")[0]?.label, "Inbox sort");
+  assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
 });

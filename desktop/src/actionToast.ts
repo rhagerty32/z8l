@@ -65,10 +65,20 @@ function clearTimer() {
   timer = null;
 }
 
+/** Undo and Retry stay while the pointer or focus is on the stack. A plain notice still leaves. */
+function holdsForInteraction(toast: Toast): boolean {
+  return toast.undoable || Boolean(toast.action);
+}
+
+function tickingToasts(): Toast[] {
+  return toasts.filter((toast) => !(paused && holdsForInteraction(toast)));
+}
+
 function arm(now = Date.now()) {
   clearTimer();
-  if (paused || toasts.length === 0) return;
-  const soonest = Math.min(...toasts.map((toast) => toast.expiresAt));
+  const ticking = tickingToasts();
+  if (ticking.length === 0) return;
+  const soonest = Math.min(...ticking.map((toast) => toast.expiresAt));
   const delay = Math.max(0, soonest - now);
   timer = setTimeout(() => {
     timer = null;
@@ -145,22 +155,27 @@ export function dismissActionToast(id: string) {
 export function pauseActionToasts(now = Date.now()) {
   if (paused) return;
   paused = true;
-  for (const toast of toasts) toast.remainingMs = Math.max(0, toast.expiresAt - now);
-  clearTimer();
+  for (const toast of toasts) {
+    if (!holdsForInteraction(toast)) continue;
+    toast.remainingMs = Math.max(0, toast.expiresAt - now);
+  }
+  arm(now);
 }
 
 export function resumeActionToasts(now = Date.now()) {
   if (!paused) return;
   paused = false;
-  for (const toast of toasts) toast.expiresAt = now + toast.remainingMs;
+  for (const toast of toasts) {
+    if (!holdsForInteraction(toast)) continue;
+    toast.expiresAt = now + toast.remainingMs;
+  }
   emit();
   arm(now);
 }
 
-/** Drop toasts whose deadline has passed. A no-op while paused. */
+/** Drop toasts whose deadline has passed. Undo and Retry wait while the stack is paused. */
 export function sweepActionToasts(now = Date.now()): boolean {
-  if (paused) return false;
-  const next = toasts.filter((toast) => toast.expiresAt > now);
+  const next = toasts.filter((toast) => (paused && holdsForInteraction(toast)) || toast.expiresAt > now);
   if (next.length === toasts.length) return false;
   toasts = next;
   emit();

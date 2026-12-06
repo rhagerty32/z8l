@@ -1,16 +1,18 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { accountChoices, type AccountChoice } from "../accountSwitcher";
-import { accountPerson } from "../format";
+import { accountAvatarPerson } from "../format";
 import { useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, scheduledCount, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { FOLDERS, TABS, actions, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { bulkMarkRead } from "../threadBulk";
+import type { InboxTab, Mailbox, Nav, Z8lBucket } from "../types";
 import { snoozedCount } from "../snooze";
-import { resolveNav, Z8L_BUCKETS } from "../inboxSort";
+import { resolveNav } from "../inboxSort";
 import { accountsPreview, sidebarPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
@@ -28,6 +30,37 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "./ui/sidebar";
+
+function isZ8lBucket(id: string): id is Z8lBucket {
+  return id === "imbox" || id === "feed" || id === "paperTrail";
+}
+
+function isInboxTab(id: string): id is InboxTab {
+  return id === "primary" || id === "social" || id === "promotions" || id === "updates" || id === "forums";
+}
+
+function isMailbox(id: string): id is Mailbox {
+  return id === "sent" || id === "drafts" || id === "trash" || id === "spam" || id === "archive";
+}
+
+/** The list behind a sidebar row, so Mark all as read stays inside that row. */
+function navForSidebarStop(stopId: string, z8lMode: boolean): Nav | null {
+  if (stopId.startsWith("view:")) {
+    const id = stopId.slice("view:".length);
+    if (z8lMode && isZ8lBucket(id)) return { kind: "z8l", bucket: id };
+    if (!z8lMode && isInboxTab(id)) return { kind: "tab", tab: id };
+    return null;
+  }
+  if (stopId === "box:snoozed") return { kind: "snoozed" };
+  if (stopId === "box:scheduled") return { kind: "scheduled" };
+  if (stopId.startsWith("box:")) {
+    const id = stopId.slice("box:".length);
+    if (isMailbox(id)) return { kind: "mailbox", mailbox: id };
+    return null;
+  }
+  if (stopId.startsWith("label:") && stopId !== "label:empty") return { kind: "label", id: stopId.slice("label:".length) };
+  return null;
+}
 
 function readStops(root: HTMLElement | null): SidebarStop[] {
   if (!root) return [];
@@ -90,6 +123,7 @@ function restoreMailFocus(restore: HTMLElement | null) {
 const SIDEBAR_KEYS = [
   "account",
   "google",
+  "people",
   "nav",
   "syncLabel",
   "uiPreview",
@@ -109,11 +143,12 @@ export const Sidebar = memo(function Sidebar() {
   const folders = prefs.legacySentMailbox ? [{ id: "sent" as const, label: "Sent" }, ...FOLDERS] : FOLDERS;
   const resolved = resolveNav(state.nav, prefs.inboxSortMode);
   const z8lMode = prefs.inboxSortMode === "z8l";
+  const self = accountAvatarPerson(account, state.google, state.people);
   const headerName = account?.displayName ?? (state.google?.displayName || "z8l");
   const headerEmail =
     state.syncLabel ||
     account?.email ||
-    (state.uiPreview ? "UI preview" : state.dataMode === "real" ? "Connect Google in Accounts" : "Sample mailbox");
+    (state.uiPreview ? "UI preview" : "Connect Google in Accounts");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [switcher, setSwitcher] = useState<{ x: number; y: number; returnTo: HTMLElement } | null>(null);
   const [sideMenu, setSideMenu] = useState<{
@@ -122,6 +157,7 @@ export const Sidebar = memo(function Sidebar() {
     returnTo: HTMLElement;
     kind: "header" | "item" | "account";
     groupId: string | null;
+    nav: Nav | null;
   } | null>(null);
   const [peeking, setPeeking] = useState(false);
   const [hoverHost, setHoverHost] = useState<Element | null>(null);
@@ -136,6 +172,8 @@ export const Sidebar = memo(function Sidebar() {
   const [typed, setTyped] = useState("");
   const peekLeave = useRef(0);
   const peekExit = useRef(0);
+  const menuOpenRef = useRef(false);
+  menuOpenRef.current = Boolean(switcher || sideMenu);
   const sidebarWidth = prefs.sidebarWidth;
   const interactive = open || peeking;
 
@@ -168,7 +206,7 @@ export const Sidebar = memo(function Sidebar() {
     peekExit.current = window.setTimeout(() => {
       peekExit.current = 0;
       wrap?.classList.remove("is-sidebar-peek-leaving");
-    }, 160);
+    }, 320);
   };
 
   const endPeek = (immediate = false) => {
@@ -196,6 +234,14 @@ export const Sidebar = memo(function Sidebar() {
       window.clearTimeout(typeTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (open || switcher || sideMenu) return;
+    const active = document.activeElement;
+    if (active instanceof Node && navRef.current?.contains(active)) return;
+    focusedRef.current = false;
+    if (peekingRef.current) endPeek();
+  }, [open, switcher, sideMenu]);
 
   useEffect(() => {
     if (open) {
@@ -242,7 +288,7 @@ export const Sidebar = memo(function Sidebar() {
         peekExit.current = window.setTimeout(() => {
           peekExit.current = 0;
           wraps.forEach((wrap) => wrap.classList.remove("is-sidebar-peek-leaving"));
-        }, 160);
+        }, 320);
       }
       if (inSidebar) restoreMailFocus(restoreRef.current);
     };
@@ -263,6 +309,10 @@ export const Sidebar = memo(function Sidebar() {
         event.clientY >= rect.top &&
         event.clientY <= rect.bottom &&
         event.clientX <= rect.left + (peekingRef.current ? holdWidth : 28);
+      if (menuOpenRef.current) {
+        startPeek();
+        return;
+      }
       if (inZone || (target && sidebar?.contains(target)) || focusedRef.current) {
         if (peekLockedRef.current && !focusedRef.current) return;
         startPeek();
@@ -284,7 +334,7 @@ export const Sidebar = memo(function Sidebar() {
     const place = () => {
       const rect = btn.getBoundingClientRect();
       setSideMenu(null);
-      setSwitcher({ x: Math.max(12, rect.left + 4), y: Math.round(rect.bottom + 6), returnTo: btn });
+      setSwitcher({ x: Math.max(12, rect.left), y: Math.round(rect.top), returnTo: btn });
     };
     if (btn.getBoundingClientRect().right <= 8) window.setTimeout(place, 180);
     else place();
@@ -294,12 +344,16 @@ export const Sidebar = memo(function Sidebar() {
     const rect = el.getBoundingClientRect();
     const kind = el.dataset.sidebarKind;
     setSwitcher(null);
+    const itemKind = kind === "header" || kind === "account" ? kind : "item";
+    const nav = itemKind === "item" ? navForSidebarStop(el.dataset.sidebarStop ?? "", z8lMode) : null;
+    if (itemKind === "item" && !nav) return;
     setSideMenu({
       x: x ?? Math.round(rect.right - 8),
       y: y ?? Math.round(rect.top + 6),
       returnTo: el,
-      kind: kind === "header" || kind === "account" ? kind : "item",
+      kind: itemKind,
       groupId: el.dataset.sidebarGroup || null,
+      nav,
     });
   };
 
@@ -325,7 +379,7 @@ export const Sidebar = memo(function Sidebar() {
         return;
       }
       if (current.dataset.sidebarKind === "account") {
-        openSwitcher(current);
+        current.click();
         return;
       }
       if (current.hasAttribute("data-sidebar-nav-item")) {
@@ -500,6 +554,7 @@ export const Sidebar = memo(function Sidebar() {
   const onNavBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
     if (next instanceof HTMLElement && navRef.current?.contains(next)) return;
+    if (menuOpenRef.current) return;
     focusedRef.current = false;
     clearSidebarCursor(navRef.current);
     if (!open) endPeek();
@@ -518,10 +573,6 @@ export const Sidebar = memo(function Sidebar() {
     setSwitcher(null);
     if (choice.action === "stay") {
       if (returnTo) focusStop(navRef.current ?? returnTo, returnTo);
-      return;
-    }
-    if (choice.action === "sample") {
-      void actions().setDataMode("dummy");
       return;
     }
     if (choice.action === "google") {
@@ -550,50 +601,47 @@ export const Sidebar = memo(function Sidebar() {
         <SidebarContent>
           <SidebarGroup className="sidebar-nav-group">
             <SidebarGroupContent className="sidebar-nav-groups">
+              {z8lMode ? null : (
               <section className="sidebar-nav-well" data-sidebar-nav-group="views">
                 <GroupHeading id="views" label="Go to" collapsed={Boolean(collapsed.views)} interactive={interactive} onToggle={() => toggleGroup("views")} />
                 {collapsed.views ? null : (
                 <SidebarMenu>
-                  {z8lMode
-                    ? Z8L_BUCKETS.map((bucket) => (
-                        <NavRow
-                          key={bucket.id}
-                          stopId={`view:${bucket.id}`}
-                          group="views"
-                          active={resolved.kind === "z8l" && resolved.bucket === bucket.id}
-                          icon={bucket.id}
-                          label={bucket.label}
-                          count={unreadCount(state, { kind: "z8l", bucket: bucket.id })}
-                          countKind={bucket.id === "imbox" ? "number" : "quiet"}
-                          interactive={interactive}
-                          onClick={() => actions().selectNav({ kind: "z8l", bucket: bucket.id })}
-                        />
-                      ))
-                    : TABS.map((tab) => (
-                        <NavRow
-                          key={tab.id}
-                          stopId={`view:${tab.id}`}
-                          group="views"
-                          active={resolved.kind === "tab" && resolved.tab === tab.id}
-                          icon={tab.id}
-                          label={tab.label}
-                          count={unreadCount(state, { kind: "tab", tab: tab.id })}
-                          interactive={interactive}
-                          onClick={() => actions().selectNav({ kind: "tab", tab: tab.id })}
-                        />
-                      ))}
+                  {TABS.map((tab) => (
+                    <NavRow
+                      key={tab.id}
+                      stopId={`view:${tab.id}`}
+                      group="views"
+                      active={resolved.kind === "tab" && resolved.tab === tab.id}
+                      icon={tab.id}
+                      label={tab.label}
+                      count={unreadCount(state, { kind: "tab", tab: tab.id })}
+                      interactive={interactive}
+                      onClick={() => actions().selectNav({ kind: "tab", tab: tab.id })}
+                    />
+                  ))}
                 </SidebarMenu>
                 )}
               </section>
-              <section className="sidebar-nav-well" data-sidebar-nav-group="mailboxes">
-                <GroupHeading id="mailboxes" label="Mailboxes" collapsed={Boolean(collapsed.mailboxes)} interactive={interactive} onToggle={() => toggleGroup("mailboxes")} />
-                {collapsed.mailboxes ? null : (
+              )}
+              <section className="sidebar-nav-well" data-sidebar-nav-group="root">
                 <SidebarMenu>
+                  {z8lMode ? (
+                    <NavRow
+                      stopId="view:imbox"
+                      group=""
+                      active={resolved.kind === "z8l" && resolved.bucket === "imbox"}
+                      icon="imbox"
+                      label="Inbox"
+                      count={unreadCount(state, { kind: "z8l", bucket: "imbox" })}
+                      interactive={interactive}
+                      onClick={() => actions().selectNav({ kind: "z8l", bucket: "imbox" })}
+                    />
+                  ) : null}
                   {folders.map((folder) => (
                     <NavRow
                       key={folder.id}
                       stopId={`box:${folder.id}`}
-                      group="mailboxes"
+                      group=""
                       active={state.nav.kind === "mailbox" && state.nav.mailbox === folder.id}
                       icon={folder.id}
                       label={folder.label}
@@ -604,7 +652,7 @@ export const Sidebar = memo(function Sidebar() {
                   ))}
                   <NavRow
                     stopId="box:snoozed"
-                    group="mailboxes"
+                    group=""
                     active={state.nav.kind === "snoozed"}
                     icon="snooze"
                     label="Snoozed"
@@ -614,7 +662,7 @@ export const Sidebar = memo(function Sidebar() {
                   />
                   <NavRow
                     stopId="box:scheduled"
-                    group="mailboxes"
+                    group=""
                     active={state.nav.kind === "scheduled"}
                     icon="schedule"
                     label="Scheduled"
@@ -623,7 +671,6 @@ export const Sidebar = memo(function Sidebar() {
                     onClick={() => actions().selectNav({ kind: "scheduled" })}
                   />
                 </SidebarMenu>
-                )}
               </section>
               <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
                 <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
@@ -647,8 +694,6 @@ export const Sidebar = memo(function Sidebar() {
                 ) : (
                   <EmptyState
                     className="sidebar-section-empty"
-                    quiet
-                    align="start"
                     title="No labels"
                     hint={
                       <SurfaceHint
@@ -676,21 +721,19 @@ export const Sidebar = memo(function Sidebar() {
             </div>
           ) : null}
           <button
-            className={switcher || state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
+            className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
             type="button"
-            onClick={() => openSwitcher()}
-            aria-label="Accounts"
-            aria-haspopup="menu"
-            aria-expanded={Boolean(switcher)}
-            title={`${headerName} · Accounts`}
+            onClick={() => actions().openSettings()}
+            aria-label="Settings"
+            title={`${headerName} · Settings`}
             data-sidebar-account=""
             data-sidebar-stop="account"
             data-sidebar-kind="account"
             data-sidebar-label={headerName}
             tabIndex={interactive ? 0 : -1}
           >
-            {account ? (
-              <Avatar person={accountPerson(account)} size={24} />
+            {self ? (
+              <Avatar person={self} size={24} />
             ) : (
               <span className="sidebar-account-fallback" aria-hidden>
                 z
@@ -700,9 +743,6 @@ export const Sidebar = memo(function Sidebar() {
               <div className="sidebar-name">{headerName}</div>
               <div className="sidebar-email">{headerEmail}</div>
             </div>
-            <span className="sidebar-account-caret" aria-hidden>
-              <Icon name="chevronRight" size={12} />
-            </span>
           </button>
         </SidebarFooter>
       </div>
@@ -719,7 +759,17 @@ export const Sidebar = memo(function Sidebar() {
           hoverHost,
         )}
     {switcher ? (
-      <ContextMenu x={switcher.x} y={switcher.y} returnTo={switcher.returnTo} onClose={() => setSwitcher(null)}>
+      <ContextMenu
+        x={switcher.x}
+        y={switcher.y}
+        placement="above"
+        returnTo={switcher.returnTo}
+        onClose={() => {
+          menuOpenRef.current = false;
+          setSwitcher(null);
+          if (!open) endPeek();
+        }}
+      >
         {choices.map((choice) => (
           <Fragment key={choice.id}>
             {choice.id === "manage" ? <MenuDivider /> : null}
@@ -735,7 +785,16 @@ export const Sidebar = memo(function Sidebar() {
       </ContextMenu>
     ) : null}
     {sideMenu ? (
-      <ContextMenu x={sideMenu.x} y={sideMenu.y} returnTo={sideMenu.returnTo} onClose={() => setSideMenu(null)}>
+      <ContextMenu
+        x={sideMenu.x}
+        y={sideMenu.y}
+        returnTo={sideMenu.returnTo}
+        onClose={() => {
+          menuOpenRef.current = false;
+          setSideMenu(null);
+          if (!open) endPeek();
+        }}
+      >
         {sideMenu.kind === "account" ? (
           <MenuItem
             onClick={() => {
@@ -746,31 +805,28 @@ export const Sidebar = memo(function Sidebar() {
           >
             Switch account
           </MenuItem>
-        ) : (
-          <>
-            {sideMenu.kind === "item" ? (
-              <MenuItem
-                onClick={() => {
-                  sideMenu.returnTo.click();
-                  setSideMenu(null);
-                }}
-              >
-                Open
-              </MenuItem>
-            ) : null}
-            {sideMenu.groupId ? (
-              <MenuItem
-                onClick={() => {
-                  const group = sideMenu.groupId;
-                  setSideMenu(null);
-                  if (group) toggleGroup(group);
-                }}
-              >
-                {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
-              </MenuItem>
-            ) : null}
-          </>
-        )}
+        ) : sideMenu.nav ? (
+          <MenuItem
+            icon={<Icon name="mailOpen" size={14} />}
+            onClick={() => {
+              const nav = sideMenu.nav;
+              setSideMenu(null);
+              if (nav) bulkMarkRead(unreadConversationIds(nav));
+            }}
+          >
+            Mark all as read
+          </MenuItem>
+        ) : sideMenu.groupId ? (
+          <MenuItem
+            onClick={() => {
+              const group = sideMenu.groupId;
+              setSideMenu(null);
+              if (group) toggleGroup(group);
+            }}
+          >
+            {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
+          </MenuItem>
+        ) : null}
       </ContextMenu>
     ) : null}
     </>

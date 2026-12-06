@@ -3,6 +3,7 @@ import { shell } from "electron";
 import { slackConfig } from "./config.js";
 import { randomURLSafe } from "./pkce.js";
 import { slackTokenStore, type SlackSession } from "./slackToken.js";
+import { authDonePage } from "./authPage.js";
 
 export const SLACK_OAUTH_PORT = 53821;
 export const SLACK_OAUTH_PATH = "/slack/oauth";
@@ -33,14 +34,7 @@ type Pending = {
 
 let pending: Pending | null = null;
 
-const SUCCESS_HTML = `<!doctype html>
-<html><head><meta charset="utf-8"><title>z8l</title>
-<style>
-  body { font: 16px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #eee;
-    display: grid; place-items: center; min-height: 100vh; margin: 0; }
-  main { text-align: center; max-width: 22rem; }
-</style></head>
-<body><main><h1>Slack connected</h1><p>You can close this tab and return to z8l.</p></main></body></html>`;
+const SUCCESS_HTML = authDonePage("Slack connected");
 
 export function cancelSlackSignIn(): void {
   failPending(new SlackAuthError("Slack sign-in was canceled."));

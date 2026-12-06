@@ -1,39 +1,18 @@
-import type { JevInsight, JevKeySource } from "../electron/jevCore";
-import type { Account, Conversation, GmailLabel, Message, Person } from "./types";
+import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
+import type { AttachmentDrag } from "./attachmentDrag.ts";
+import type { LoadOlderRequest, LoadOlderResult } from "./olderMail.ts";
 
-export type { JevInsight, JevKeySource };
+/** Gmail `q` search. `more` asks for the next page of the same query. */
+export type SearchMailRequest = { query: string; more?: boolean };
 
-export type JevStatus = {
-  configured: boolean;
-  source: JevKeySource | null;
+export type SearchMailResult = {
+  conversationIDs: string[];
+  exhausted: boolean;
+  added: number;
+  stale?: boolean;
+  error?: string;
 };
-
-export type JevClassifyMessage = {
-  messageId: string;
-  from: string;
-  subject: string;
-  /** Renderer-computed excerpt. Preferred over re-deriving from a truncated body. */
-  excerpt?: string;
-  body?: string;
-  htmlBody?: string;
-  quotedBody?: string;
-  signatureBody?: string;
-  sentByMe?: boolean;
-  /** Skip the insight cache (context-menu classify). */
-  force?: boolean;
-};
-
-export type JevClassifyPayload = {
-  selfEmail?: string;
-  force?: boolean;
-  messages: JevClassifyMessage[];
-};
-
-export type JevClassifyResult = {
-  configured: boolean;
-  offline: boolean;
-  insights: JevInsight[];
-};
+import type { Account, Conversation, GmailLabel, Message, Person } from "./types.ts";
 
 export type DataMode = "dummy" | "real";
 
@@ -45,7 +24,7 @@ export type StoredShortcutPrefs = {
 };
 export type MenuShortcutItem = { group: string; id: string; label: string; binding: StoredShortcutBinding | null };
 
-export type AppIconStyle = "light" | "dark" | "clear";
+export type AppIconStyle = "system" | "light" | "dark" | "clear";
 
 export type GoogleProfile = {
   email: string;
@@ -379,23 +358,6 @@ export type GmailPushStatus = {
   lastNotificationAt?: number;
 };
 
-export type PushSettingsView = {
-  topic: string;
-  subscription: string;
-  enabled: boolean;
-  /** The fields were filled from desktop/.env defaults; nothing is saved or on yet. */
-  prefilledFromEnv: boolean;
-  signedIn: boolean;
-  hasPubsubPermission: boolean;
-  status: GmailPushStatus;
-  /** Plain reason the last Enable attempt did not work. Cleared on success or Disable. */
-  lastFailure: string | null;
-};
-
-export type PushEnableResult =
-  | { ok: true }
-  | { ok: false; reason: string; message: string; field?: "topic" | "subscription" | "both" };
-
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -404,6 +366,10 @@ export type DesktopAPI = {
   googleSignOut: () => Promise<Bootstrap>;
   googleCancel: () => Promise<void>;
   resync: () => Promise<void>;
+  /** Next page of the mailbox, tab, or label on screen. */
+  loadOlder?: (request: LoadOlderRequest) => Promise<LoadOlderResult>;
+  /** One page of Gmail search across the whole mailbox. */
+  searchMail?: (request: SearchMailRequest) => Promise<SearchMailResult>;
   hydrateThread: (id: string) => Promise<void>;
   /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (ids: string[]) => Promise<void>;
@@ -411,9 +377,8 @@ export type DesktopAPI = {
   messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
   unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
   gmailPushStatus?: () => Promise<GmailPushStatus>;
-  pushSettings?: () => Promise<PushSettingsView>;
-  enablePush?: (payload: { topic: string; subscription: string }) => Promise<PushEnableResult>;
-  disablePush?: () => Promise<void>;
+  /** Open this thread in a window with no sidebar or inbox list. */
+  popThread?: (conversationID: string) => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
@@ -445,10 +410,6 @@ export type DesktopAPI = {
   renamePerson?: (email: string, name: string) => Promise<Bootstrap>;
   draftStatus?: () => Promise<DraftStatus>;
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
-  jevStatus?: () => Promise<JevStatus>;
-  jevSetKey?: (key: string) => Promise<JevStatus>;
-  jevCached?: (payload: JevClassifyPayload) => Promise<JevClassifyResult>;
-  jevClassify?: (payload: JevClassifyPayload) => Promise<JevClassifyResult>;
   hubspotStatus?: () => Promise<{ configured: boolean }>;
   hubspotSetToken?: (token: string) => Promise<{ configured: boolean }>;
   hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;
@@ -475,7 +436,14 @@ export type DesktopAPI = {
   setCustomTrafficLights?: (ready: boolean) => Promise<void> | void;
   /** Dock / taskbar unread count. Main channel: `z8l:set-badge-count`. */
   setBadgeCount?: (count: number) => Promise<void> | void;
+  /** Files and images the OS clipboard has, when the paste event itself has none. */
+  readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;
   notificationAccess?: () => Promise<{ supported: boolean; detail?: string }>;
+  setMailWatchPrefs?: (payload: {
+    enabled: boolean;
+    mutedSenders: string[];
+    mutedThreadIDs: string[];
+  }) => Promise<void> | void;
   showNotification?: (payload: {
     title: string;
     subtitle?: string;
@@ -502,11 +470,22 @@ export type DesktopAPI = {
   tailscale?: () => Promise<TailscaleSnapshot>;
   setTailscaleIdentity?: (identity: { email: string; name: string }) => Promise<void> | void;
   setTailscaleTyping?: (payload: { ids: string[]; typing: boolean }) => Promise<void> | void;
+  /** Write attachment bytes to a temp file so a later drag can leave the app. */
+  stageAttachmentFile?: (payload: AttachmentFileStage) => Promise<boolean>;
+  /** Drag the temp file. Sync, during dragstart. The receiver copies it; z8l deletes it later. */
+  startAttachmentFileDrag?: (payload: AttachmentFileStage) => boolean;
+  /** Tell every window about an attachment drag so a popped-out thread can take the drop. */
+  publishAttachmentDrag?: (drag: AttachmentDrag) => void;
+  endAttachmentDrag?: () => void;
+  onAttachmentDrag?: (callback: (drag: AttachmentDrag) => void) => () => void;
+  onAttachmentDragEnd?: (callback: () => void) => () => void;
   onSnapshot: (callback: (snapshot: Bootstrap) => void) => () => void;
   onDelta?: (callback: (delta: MailDelta) => void) => () => void;
   onWriteFailed?: (callback: (failure: WriteFailure) => void) => () => void;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
   onOpenConversation?: (callback: (id: string) => void) => () => void;
+  /** ⌘W in the main window. Pop-out windows close themselves instead. */
+  onCloseThread?: (callback: () => void) => () => void;
   onTailscale?: (callback: (snapshot: TailscaleSnapshot) => void) => () => void;
 };
 

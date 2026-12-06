@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { emailHtmlForRawDocument } from "../emailHtml";
+import { highlightHtmlTerms } from "../threadFind";
+import { useSearchTerms } from "./HighlightedText";
 import { frameDocumentHasFocus, publishFrameFocus } from "../messageFocus";
 import { focusSelectedListRow } from "../surfaceFocus";
 import { stepPersonItem } from "../personPopoverNav";
@@ -16,44 +18,109 @@ function htmlPreviewActionChips(root: HTMLElement | null): HTMLElement[] {
 }
 
 const INLINE_MIN = 180;
-const INLINE_MAX = 760;
+/** Safety cap so a broken document cannot stretch the thread without limit. */
+const INLINE_MAX = 8000;
+const SHEET_MIN_W = 640;
+const SHEET_MIN_H = 320;
+
+function sheetLimit() {
+  const maxW = Math.max(SHEET_MIN_W, Math.min(window.innerWidth * 0.9 - 48, window.innerWidth - 80));
+  const maxH = Math.max(SHEET_MIN_H, Math.min(window.innerHeight * 0.9 - 180, window.innerHeight - 220));
+  return { maxW, maxH };
+}
 
 type Props = {
   html: string;
   /** sheet fills View Raw; inline sizes to the thread column. */
   variant?: "sheet" | "inline";
+  /** True while the document or its images are still coming in. */
+  onPendingChange?: (pending: boolean) => void;
 };
 
 /** Sandboxed full-document render of an HTML email (Gmail-style, no mail JS). */
-export function RawHtmlViewer({ html, variant = "sheet" }: Props) {
-  const srcDoc = useMemo(() => emailHtmlForRawDocument(html), [html]);
+function paintSearchMarks(doc: Document, terms: readonly string[]) {
+  if (!doc.body) return;
+  if (!doc.getElementById("z8l-search-mark")) {
+    const style = doc.createElement("style");
+    style.id = "z8l-search-mark";
+    style.textContent =
+      "mark.thread-find{background:color-mix(in srgb,#eab308 55%,transparent);color:inherit;border-radius:2px;padding:0 0.05em;}";
+    doc.head?.appendChild(style);
+  }
+  highlightHtmlTerms(doc.body, terms);
+}
+
+export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Props) {
+  const searchTerms = useSearchTerms();
+  const searchTermsRef = useRef(searchTerms);
+  searchTermsRef.current = searchTerms;
+  const srcDoc = useMemo(() => {
+    const doc = emailHtmlForRawDocument(html, { gmailQuotes: variant !== "inline" });
+    if (variant !== "inline") return doc;
+    return doc.replace(
+      "</head>",
+      "<style>html,body{overflow:hidden;scrollbar-width:none;}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;}</style></head>",
+    );
+  }, [html, variant]);
   const ref = useRef<HTMLIFrameElement>(null);
+  const onPendingRef = useRef(onPendingChange);
+  onPendingRef.current = onPendingChange;
   const [height, setHeight] = useState(INLINE_MIN);
+  const [sheetBox, setSheetBox] = useState({ width: SHEET_MIN_W, height: SHEET_MIN_H });
   const inline = variant === "inline";
 
   useLayoutEffect(() => {
-    if (!inline) return;
     const frame = ref.current;
     if (!frame) return;
     let cancelled = false;
+    let settled = false;
+    const settle = () => {
+      if (cancelled || settled) return;
+      settled = true;
+      onPendingRef.current?.(false);
+    };
+    onPendingRef.current?.(true);
 
     const measure = () => {
       if (cancelled) return;
       try {
         const doc = frame.contentDocument;
         if (!doc?.documentElement) return;
-        const next = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0, INLINE_MIN);
-        setHeight(Math.min(next + 2, INLINE_MAX));
+        // Chrome reports scrollHeight as at least the iframe height, so a frame
+        // that was sized for a narrower column never shrinks after a resize.
+        if (inline) {
+          const previous = frame.style.height;
+          frame.style.height = "1px";
+          const contentHeight = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
+          const next = Math.min(Math.max(contentHeight, INLINE_MIN) + 2, INLINE_MAX);
+          frame.style.height = `${next}px`;
+          if (previous !== `${next}px`) setHeight((prev) => (prev === next ? prev : next));
+          return;
+        }
+        const contentHeight = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
+        const contentWidth = Math.max(doc.documentElement.scrollWidth, doc.body?.scrollWidth ?? 0);
+        const { maxW, maxH } = sheetLimit();
+        const wider = contentWidth > frame.clientWidth + 2;
+        const width = Math.round(Math.min(maxW, Math.max(SHEET_MIN_W, wider ? contentWidth : SHEET_MIN_W)));
+        const nextHeight = Math.round(Math.min(maxH, Math.max(SHEET_MIN_H, contentHeight + 2)));
+        setSheetBox((prev) => (prev.width === width && prev.height === nextHeight ? prev : { width, height: nextHeight }));
       } catch {
         /* sandbox without same-origin */
       }
     };
 
     const cleanups: Array<() => void> = [];
+    const giveUp = window.setTimeout(settle, 8000);
+    cleanups.push(() => window.clearTimeout(giveUp));
+    let armed = false;
     const onLoad = () => {
-      measure();
+      if (cancelled || armed) return;
       const doc = frame.contentDocument;
-      if (!doc) return;
+      if (!doc?.body) return;
+      if (!doc.body.childElementCount && !(doc.body.textContent ?? "").trim()) return;
+      armed = true;
+      paintSearchMarks(doc, searchTermsRef.current);
+      measure();
       if (inline) {
         const onFrameKey = (event: KeyboardEvent) => {
           if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -75,38 +142,89 @@ export function RawHtmlViewer({ html, variant = "sheet" }: Props) {
           publishFrameFocus(frame, false);
         });
       }
-      for (const img of doc.images) {
-        img.addEventListener("load", measure);
-        img.addEventListener("error", measure);
-        cleanups.push(() => {
-          img.removeEventListener("load", measure);
-          img.removeEventListener("error", measure);
-        });
+      const onQuoteToggle = (event: Event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const button = target.closest("[data-z8l-quote-toggle]");
+        if (!(button instanceof HTMLElement)) return;
+        const quote = button.nextElementSibling;
+        if (!(quote instanceof HTMLElement)) return;
+        event.preventDefault();
+        const open = quote.classList.toggle("z8l-quote-collapsed") === false;
+        button.setAttribute("aria-expanded", open ? "true" : "false");
+        button.setAttribute("aria-label", open ? "Hide trimmed content" : "Show trimmed content");
+        requestAnimationFrame(measure);
+      };
+      doc.addEventListener("click", onQuoteToggle);
+      cleanups.push(() => doc.removeEventListener("click", onQuoteToggle));
+      const waiting = Array.from(doc.images).filter((img) => !img.complete);
+      const cap = window.setTimeout(settle, 6000);
+      cleanups.push(() => window.clearTimeout(cap));
+      if (waiting.length === 0) {
+        settle();
+      } else {
+        let left = waiting.length;
+        const one = () => {
+          if (cancelled) return;
+          measure();
+          left -= 1;
+          if (left <= 0) settle();
+        };
+        for (const img of waiting) {
+          img.addEventListener("load", one);
+          img.addEventListener("error", one);
+          cleanups.push(() => {
+            img.removeEventListener("load", one);
+            img.removeEventListener("error", one);
+          });
+        }
       }
     };
 
     frame.addEventListener("load", onLoad);
     if (frame.contentDocument?.readyState === "complete") onLoad();
+    if (inline) {
+      let lastWidth = -1;
+      const onWidth = () => {
+        const width = frame.clientWidth;
+        if (width === 0 || Math.abs(width - lastWidth) < 2) return;
+        lastWidth = width;
+        measure();
+      };
+      const ro = new ResizeObserver(onWidth);
+      ro.observe(frame);
+      cleanups.push(() => ro.disconnect());
+    } else {
+      window.addEventListener("resize", measure);
+      cleanups.push(() => window.removeEventListener("resize", measure));
+    }
     return () => {
+      settle();
       cancelled = true;
       frame.removeEventListener("load", onLoad);
       for (const stop of cleanups) stop();
     };
   }, [srcDoc, inline]);
 
+  useLayoutEffect(() => {
+    const doc = ref.current?.contentDocument;
+    if (!doc?.body || doc.readyState !== "complete") return;
+    paintSearchMarks(doc, searchTerms);
+  }, [searchTerms, srcDoc]);
+
   return (
     <iframe
       ref={ref}
       className={inline ? "raw-html-frame is-inline" : "raw-html-frame"}
       title={inline ? "Email" : "Rendered HTML"}
-      sandbox={
-        inline
-          ? "allow-popups allow-popups-to-escape-sandbox allow-same-origin"
-          : "allow-popups allow-popups-to-escape-sandbox"
-      }
+      sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
       srcDoc={srcDoc}
       referrerPolicy="no-referrer"
-      style={inline ? { height, colorScheme: "light" } : undefined}
+      style={
+        inline
+          ? { height, colorScheme: "light" }
+          : { width: sheetBox.width, height: sheetBox.height, colorScheme: "light" }
+      }
     />
   );
 }

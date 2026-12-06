@@ -57,6 +57,7 @@ export type ShortcutId =
   | "togglePin"
   | "toggleMute"
   | "copyThreadLink"
+  | "popThread"
   | "openConversationMenu"
   | "openMessageMenu"
   | "openContextMenu"
@@ -331,16 +332,16 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   {
     id: "cancel",
     section: "composer",
-    label: "Close composer",
-    description: "Close or minimize the composer and keep the draft. Focus returns to the list or message.",
+    label: "Unfocus composer",
+    description: "Move focus out of the composer. The draft stays open.",
     default: { key: "escape" },
   },
   {
     id: "focusReply",
     section: "message",
     label: "Reply",
-    description: "Reply to the focused message, from the list or the open thread. Uses the newest message when none is focused.",
-    default: { key: "r", meta: true },
+    description: "Focus the reply field on the open thread. Uses the focused message, or the newest one.",
+    default: { key: "r" },
   },
   {
     id: "replyAll",
@@ -485,10 +486,17 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   {
     id: "copyThreadLink",
     section: "thread",
-    label: "Copy thread link",
+    label: "Copy",
     description:
-      "Copy the Gmail link for the focused row or open thread. It only opens when signed in to this account. In the composer the same chord still shows Cc.",
+      "Copy the thread link, the latest message link, the sender, the recipients, or the subject. Choose which on this row. In the composer the same chord still shows Cc.",
     default: { key: "c", meta: true, shift: true },
+  },
+  {
+    id: "popThread",
+    section: "thread",
+    label: "Pop out thread",
+    description: "Open the selected thread in its own window, with no sidebar or inbox list.",
+    default: { key: "p", meta: true, shift: true },
   },
   {
     id: "openConversationMenu",
@@ -840,7 +848,7 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     section: "view",
     label: "Toggle sidebar",
     description: "Show or hide the mailbox sidebar.",
-    default: { key: "s", meta: true, ctrl: true },
+    default: { key: "[" },
   },
   {
     id: "toggleConversationList",
@@ -854,21 +862,21 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     section: "view",
     label: "Toggle inspector",
     description: "Show or hide the inspector.",
-    default: { key: "i", meta: true, shift: true },
+    default: { key: "]" },
   },
   {
     id: "focusPreviousSurface",
     section: "navigation",
     label: "Previous surface",
     description: "Focus the mailbox, list, thread, or inspector to the left.",
-    default: { key: "[" },
+    default: { key: "[", meta: true },
   },
   {
     id: "focusNextSurface",
     section: "navigation",
     label: "Next surface",
     description: "Focus the mailbox, list, thread, or inspector to the right.",
-    default: { key: "]" },
+    default: { key: "]", meta: true, shift: true },
   },
   {
     id: "openSettings",
@@ -1074,6 +1082,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   togglePin: ["list", "thread"],
   toggleMute: ["list", "thread"],
   copyThreadLink: ["list", "thread"],
+  popThread: ["list", "thread"],
   openConversationMenu: ["list", "thread"],
   openMessageMenu: ["thread"],
   openContextMenu: ["list", "thread", "sidebar"],
@@ -1263,12 +1272,42 @@ export function serializeShortcuts(
 export function applyStoredShortcuts(stored: unknown): Record<ShortcutId, ShortcutBinding> {
   const next = defaultBindings();
   const raw = stored && typeof stored === "object" ? ((stored as Record<string, unknown>).bindings as unknown) : null;
-  if (!raw || typeof raw !== "object") return next;
-  for (const def of SHORTCUTS) {
-    const entry = cleanBinding((raw as Record<string, unknown>)[def.id]);
-    if (entry) next[def.id] = entry;
+  if (raw && typeof raw === "object") {
+    for (const def of SHORTCUTS) {
+      const entry = cleanBinding((raw as Record<string, unknown>)[def.id]);
+      if (entry) next[def.id] = entry;
+    }
   }
+  return migrateShortcutDefaults(next);
+}
+
+/** Saved copies of the old sidebar and inspector chords become [ and ]. A custom chord is kept. */
+function migrateShortcutDefaults(next: Record<ShortcutId, ShortcutBinding>): Record<ShortcutId, ShortcutBinding> {
+  const defaults = defaultBindings();
+  next.toggleSidebar = migratedChord(
+    next.toggleSidebar,
+    defaults.toggleSidebar,
+    { key: "s", meta: true, ctrl: true },
+    { key: "s", meta: true },
+  );
+  next.toggleInspector = migratedChord(
+    next.toggleInspector,
+    defaults.toggleInspector,
+    { key: "i", meta: true, shift: true },
+    { key: "i", meta: true },
+  );
+  next.focusPreviousSurface = migratedChord(next.focusPreviousSurface, defaults.focusPreviousSurface, { key: "[" });
+  next.focusNextSurface = migratedChord(next.focusNextSurface, defaults.focusNextSurface, { key: "]" });
+  next.focusReply = migratedChord(next.focusReply, defaults.focusReply, { key: "r", meta: true });
   return next;
+}
+
+function migratedChord(
+  binding: ShortcutBinding,
+  factory: ShortcutBinding,
+  ...previous: ShortcutBinding[]
+): ShortcutBinding {
+  return previous.some((chord) => bindingsEqual(binding, chord)) ? { ...factory } : binding;
 }
 
 function storedLabels(stored: unknown): Record<string, ShortcutBinding> {
@@ -1317,7 +1356,7 @@ function migrateLegacyMap(parsed: Partial<Record<ShortcutId, ShortcutBinding>>):
   if (next.sendWithReview.key && bindingsEqual(next.sendWithReview, next.scheduleSend)) {
     next.sendWithReview = { key: "" };
   }
-  return next;
+  return migrateShortcutDefaults(next);
 }
 
 function loadBindings(): Record<ShortcutId, ShortcutBinding> {

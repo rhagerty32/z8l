@@ -1,181 +1,189 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/cover-dark.png">
+  <img alt="z8l: the app icon and wordmark beside a Gmail thread shown as one conversation, with the reply composer and its Review Window button underneath" src="docs/readme/cover-light.png" width="100%">
+</picture>
+
 # z8l
 
-A native macOS Gmail client that reads like a chat: threads as conversations, bubbles that hug the text, and mail that stays on your machine.
+**Mail that reads like a conversation.** A Gmail client for your Mac where every thread is one calm conversation and every action is a keystroke.
 
-z8l talks to Gmail over OAuth, stores mail in a local Postgres database, and never sends your inbox through a third-party server.
+![macOS](https://img.shields.io/badge/macOS-desktop-1F2124)
+![Electron 42](https://img.shields.io/badge/Electron-42-3D7A59)
+![Gmail API](https://img.shields.io/badge/Gmail-API-3D7A59)
+![Status: run from source](https://img.shields.io/badge/status-run%20from%20source-62665F)
 
-## Requirements
+[Install](#install) · [Connect Gmail](#connect-gmail) · [Shortcuts](#shortcuts) · [Integrations](#integrations) · [Build](#build-and-checks) · [Contributing](#contributing)
+
+</div>
+
+---
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-conversation-dark.png">
+  <img alt="A thread shown as one conversation: Jordan, Maya and Priya’s messages stacked with their attachments" src="docs/readme/card-conversation-light.png" width="100%">
+</picture>
+
+### One conversation
+
+Quoted history folds away, so a long reply-all chain reads like a chat. Pick Spine, Envelope or Digest layouts, and your teammates’ replies line up on the right.
+</td>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-palette-dark.png">
+  <img alt="The command bar open over a thread, listing Reply, Reply all, Forward, Archive and more" src="docs/readme/card-palette-light.png" width="100%">
+</picture>
+
+### ⌘K for everything
+
+The command bar searches mail and about 75 commands at once. All 107 shortcuts can be rebound in **Settings → Shortcuts**, which flags conflicts as you type.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-review-dark.png">
+  <img alt="The composer with Review Window on: group Founders, a one-hour delay, and a note that it sends around 5:28 PM unless someone holds it" src="docs/readme/card-review-light.png" width="100%">
+</picture>
+
+### Review Window
+
+Press ⇧⌘↵ and a teammate gets a window to read your email before it goes out. They can hold it or send it early, and quiet hours keep it from going out at 2 AM. Needs the included Worker.
+</td>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-slack-dark.png">
+  <img alt="The Send to Slack popover with a note field, an include attachments toggle and a channel list" src="docs/readme/card-slack-light.png" width="100%">
+</picture>
+
+### Send to Slack
+
+Share a thread to any channel or DM from the thread header, with a note and its attachments. It posts as you, using your own Slack app.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-hubspot-dark.png">
+  <img alt="The HubSpot menu in the composer with tracking on and a contact, company and deal attached" src="docs/readme/card-hubspot-light.png" width="100%">
+</picture>
+
+### Log to HubSpot
+
+Turn on tracking from the composer (⌥⌘U) and the email is logged with a hidden BCC. Search and attach the contact, company and deal before you send.
+</td>
+<td width="50%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-sort-dark.png">
+  <img alt="The sidebar with Inbox, Feed and Paper Trail above the mailboxes, next to the inbox list" src="docs/readme/card-sort-light.png" width="100%">
+</picture>
+
+### Inbox, Feed, Paper Trail
+
+People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs on your Mac, and so does search, operators included.
+</td>
+</tr>
+</table>
+
+### Also in the box
 
 | | |
-|---|---|
-| Mac | **Apple Silicon**, **macOS 26** or later |
-| Xcode | **26** or later (macOS 26 SDK, Swift 6) |
-| Homebrew | [brew.sh](https://brew.sh) |
+| --- | --- |
+| **Waiting** | Threads where you’re owed a reply, in their own list (⇧⌘1) |
+| **Remind me later** | Snooze a thread back to the top at a time you pick |
+| **Undo** | ⌘Z and ⇧⌘Z step back and forward through what you did to your mail |
+| **Unsubscribe** | One click, using the sender’s RFC 8058 header when there is one |
+| **Forks and split view** | Branch a side conversation off a thread and read two at once |
+| **Copy links** | ⇧⌘C copies a link to the focused thread or message |
+| **Compose** | Slash commands, snippets, signatures, rich text and spellcheck |
+| **Grok Bot** | Send a thread to your own bot webhook |
+| **Teammates** | Presence and typing indicators over Tailscale |
+| **Looks** | Light, dark or system, 8 sidebar themes, accent colors, a Dock unread badge |
 
-Scripts and the app itself expect Homebrew at `/opt/homebrew`. Intel Macs and custom Postgres installs are not supported out of the box.
+## Install
 
-## Quick start
+There’s no packaged build yet. You run z8l from source on a Mac.
 
-```bash
-git clone https://github.com/YOUR_USER/z8l.git
-cd z8l
-
-brew install xcodegen postgresql@18
-
-cp Config/Google.xcconfig.example Config/Google.xcconfig
-# paste your iOS OAuth client ID (see below) — or skip this and use sample mail
-
-./scripts/install.sh
-```
-
-That copies a Release build to **`/Applications/z8l.app`** and opens it. After that, launch it from Applications, Spotlight, or the Dock like any other Mac app — no terminal left open.
-
-On first launch you can **Continue with Google** or **Use sample data** to poke at the UI without an account.
-
-The app starts local Postgres 18 if needed and creates the `z8l` database. Data lives at `~/Library/Application Support/z8l/postgres`. It connects over the Unix socket as your macOS username; no password.
-
-With **Desktop notifications** on (Settings), a LaunchAgent (`z8l-mailwatch`) keeps watching Gmail after you quit the app (including ⌘Q). It polls history about once a minute and does not boot Postgres. macOS may prompt once to allow a background item (System Settings → General → Login Items). Clicking a banner opens z8l.
-
-## Install, update, and run from the repo
-
-| Script | What it does |
-|---|---|
-| `./scripts/install.sh` | Release build → `/Applications/z8l.app`, then opens it |
-| `./scripts/update.sh` | Rebuilds Release, replaces that copy. Relaunches only if z8l was already running |
-| `./scripts/run.sh` | Debug build from the repo and `open`s it (detached). Does not install to Applications |
-| `./scripts/ensure-postgres.sh` | Start/init Postgres without launching the app |
-
-After you change code and want the Applications copy refreshed:
+1. Install Node (CI uses Node 24).
+2. Clone the repo and start the desktop app:
 
 ```bash
-./scripts/update.sh
+git clone https://github.com/rhagerty32/z8l.git
+cd z8l/desktop
+npm install
+npm run dev
 ```
 
-If `/Applications/z8l.app` is missing, `update.sh` runs `install.sh` instead.
+That opens a real Electron window with hot reload. The mailbox stays empty until you connect Gmail. `npm run preview:ui` keeps Google sign-in off, and `npm start` runs a production build.
 
-`run.sh` is for a quick Debug launch while developing. It no longer `exec`s the binary, so the terminal is free as soon as the app opens.
+## Connect Gmail
 
-## Google sign-in
+z8l talks to Gmail with your own Google Cloud OAuth client. Nothing goes through a z8l server.
 
-Sample mailboxes work with no Google setup. Live Gmail needs an **iOS** OAuth client (not a Web client). PKCE + the reversed-client-ID URL scheme is how the Mac app gets the callback.
+1. In Google Cloud, enable the **Gmail API** and **People API**.
+2. Create an OAuth client of type **Desktop app** (not iOS or Web). Add yourself as a test user while the consent screen is in Testing.
+3. Copy `desktop/.env.example` to `desktop/.env` and set `GOOGLE_CLIENT_ID`.
+4. In z8l, open **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your browser and comes back over a local loopback port.
 
-### 1. Google Cloud project
+Tokens are stored encrypted in the macOS Keychain, and your mail is cached in `~/Library/Application Support/z8l-desktop/`. z8l checks for new mail every 60 seconds. Gmail push is optional; the setup is in [desktop/README.md](desktop/README.md).
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a project (or pick one).
-2. Enable **Gmail API** and **People API**.
-3. Under **APIs & Services → OAuth consent screen**, configure the app. While it is in Testing, add your Gmail address as a test user.
-4. Add these scopes:
-   - `openid`, `email`, `profile`
-   - `https://www.googleapis.com/auth/gmail.modify`
-   - `https://www.googleapis.com/auth/contacts.readonly`
-   - `https://www.googleapis.com/auth/contacts.other.readonly`
+## Shortcuts
 
-### 2. Create an iOS OAuth client
+Press **?** in the app for the full sheet.
 
-**APIs & Services → Credentials → Create credentials → OAuth client ID**
+| Action | Keys |
+| --- | --- |
+| Command bar | ⌘K |
+| Search | / |
+| Next / previous thread | J / K |
+| Open | ↵ |
+| Archive · Pin · Mute | E · S · M |
+| Reply · Reply all · Forward | ⌘R · A · F |
+| Send | ⌘↵ |
+| Send with review | ⇧⌘↵ |
+| Schedule send | ⌥⌘↵ |
+| Hold or release a review send | H |
+| Log to HubSpot | ⌥⌘U |
+| Undo · Redo | ⌘Z · ⇧⌘Z |
+| Go to (then I, F, P…) | G |
+| Inbox · Feed · Paper Trail | ⌘2 · ⇧⌘3 · ⌘5 |
+| New message | ⌘N |
+| Settings | ⌘, |
 
-| Field | Value |
-|---|---|
-| Application type | **iOS** |
-| Bundle ID | `app.z8l` |
+## Integrations
 
-Do not create a Web client for this. JavaScript origins and authorized redirect URIs are not used.
+All of these are optional and off until you set them up.
 
-Copy:
+| Integration | What you need |
+| --- | --- |
+| **Slack** | A Slack app with user-token scopes and the redirect `http://127.0.0.1:53821/slack/oauth`. Put `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` in `desktop/.env`, then **Settings → Plugins → Slack → Connect** |
+| **HubSpot** | Your HubSpot BCC address, plus a private app token (contacts, companies and deals read, emails write) in **Settings → Plugins** |
+| **Review Window and Send later** | Deploy `workers/scheduled-mail` with Wrangler (see its README), then set `SCHEDULE_WORKER_URL` and `SCHEDULE_INGEST_KEY` in `desktop/.env` |
+| **Grok Bot** | A webhook URL in **Settings → Plugins** |
+| **Teammates** | The Tailscale CLI, signed in to the same tailnet as your teammates |
+| **Jev tone chips** | A TypeSafe key in **Settings → Plugins** (or `TYPESAFE_API_KEY`). Without one, threads stay in plain time order |
 
-- **Client ID** — `1234567890-abcdefg.apps.googleusercontent.com`
-- **iOS URL scheme** (reversed client ID) — `com.googleusercontent.apps.1234567890-abcdefg`
+## Build and checks
 
-### 3. Local config
+Run these from `desktop/`. CI runs the same four on every pull request.
 
-```bash
-cp Config/Google.xcconfig.example Config/Google.xcconfig
-```
+| Command | What it does |
+| --- | --- |
+| `npm run typecheck` | TypeScript for the renderer and the Electron main process |
+| `npm test` | Unit tests |
+| `npm run build` | Production build |
+| `npm run size` | Fails if the bundle grows past `bundle-budget.json` |
 
-Edit `Config/Google.xcconfig`:
+The app lives in `desktop/` (Electron, React and Vite). `workers/` holds the scheduled-mail Worker. `Sources/` and `project.yml` are the earlier Swift prototype and aren’t built anymore.
 
-```
-GOOGLE_CLIENT_ID = 1234567890-abcdefg.apps.googleusercontent.com
-GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.1234567890-abcdefg
-```
+## Contributing
 
-That file is gitignored. Rebuild after changing it (`./scripts/update.sh` for the Applications copy, `./scripts/run.sh` for Debug, or **Product → Build** in Xcode).
+Issues and pull requests are welcome.
 
-### 4. Sign in
+### How changes land
 
-1. Launch z8l → **Continue with Google**
-2. Finish the prompt in your browser
-3. When macOS asks, **Open z8l**
-4. Click **Allow** on the consent screen so Google returns a refresh token
-
-Tokens are stored in the macOS Keychain. Mail is stored only in local Postgres.
-
-## Open in Xcode
-
-```bash
-brew install xcodegen
-xcodegen generate
-open z8l.xcodeproj
-```
-
-`z8l.xcodeproj` is generated — do not commit it. After adding Swift files, run `xcodegen generate` (or `./scripts/update.sh` / `./scripts/run.sh`) so they join the target.
-
-Select the **z8l** scheme, destination **My Mac**, then Run.
-
-## Layout
-
-```
-Config/          Google OAuth xcconfig (example checked in, secrets not)
-Sources/
-  App/           SwiftUI app, state, preferences, menu commands
-  Auth/          PKCE OAuth, Keychain tokens
-  MailWatch/     Background mail watcher (Gmail history → banners)
-  MailWatchAgent/ LaunchAgent entry point
-  DB/            Postgres schema, local server bootstrap, access
-  Features/      sidebar, inbox, thread, composer, settings
-  Gmail/         Gmail + People API, sync, send, MIME
-  Models/        conversations, messages, people
-  Store/         in-memory store + sample fixtures
-Resources/       Info.plist, dock icons, LaunchAgent plist
-scripts/         install.sh, update.sh, run.sh, ensure-postgres.sh, build-release.sh
-project.yml      XcodeGen project (source of truth)
-```
-
-## Troubleshooting
-
-**`PostgreSQL 18 is not installed`**  
-`brew install postgresql@18`
-
-**`Could not connect to Postgres`**  
-The app starts Postgres on launch. Check `~/Library/Application Support/z8l/postgres/server.log`, or run `./scripts/ensure-postgres.sh`. If another Postgres is already bound to port 5432, z8l will use that instance and just `createdb z8l`.
-
-**macOS won’t open `/Applications/z8l.app`**  
-The build is ad-hoc signed. Right-click the app → **Open** the first time, or run `./scripts/install.sh` again.
-
-**Applications copy is stale after I edited code**  
-`./scripts/update.sh` — `run.sh` only launches the Debug build in `build/`, not the Applications copy.
-
-**No banners after quit**  
-Turn on Desktop notifications in z8l Settings and allow the background item in System Settings → General → Login Items. Rebuild/reinstall so `z8l-mailwatch` is inside the app bundle. The watcher skips polling while the main app is already running.
-
-**Sign-in says Google OAuth is not configured**  
-`Config/Google.xcconfig` is missing, still has `YOUR_CLIENT_ID`, or you have not rebuilt since editing it.
-
-**Browser signs in but the app never opens**  
-The OAuth client must be type **iOS** with bundle ID `app.z8l`. A Web client will not call back into the app.
-
-**`Google did not return a refresh token`**  
-Sign in again and click **Allow** on the consent screen (`prompt=consent` is already requested).
-
-**New `.swift` files do not compile in**  
-Run `xcodegen generate`. Files are not added to the Xcode project by dropping them in Finder.
-
-## Optional environment
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `Z8L_PGDATA` | `~/Library/Application Support/z8l/postgres` | Postgres data directory (app and scripts) |
-| `Z8L_PGDATABASE` | `z8l` | Database name |
-| `Z8L_PGUSER` | your macOS username | Role used by the app |
-| `Z8L_PGSOCKET` | `/tmp/.s.PGSQL.5432` | Unix socket |
-| `Z8L_PGPASSWORD` | empty | Password, if your server requires one |
+Open a pull request against `main`. CI has to pass (typecheck, tests, build and bundle size), and only [@rhagerty32](https://github.com/rhagerty32) merges to `main`.

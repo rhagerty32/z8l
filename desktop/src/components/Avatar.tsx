@@ -22,7 +22,12 @@ export function Avatar({
   const style = {
     width: size,
     height: size,
-    fontSize: Math.max(11, size * 0.36),
+    minWidth: size,
+    maxWidth: size,
+    minHeight: size,
+    maxHeight: size,
+    // Two initials have to fit the diameter. A fixed 11px floor overflows the 16px chip.
+    fontSize: size <= 18 ? Math.max(7, Math.round(size * 0.46)) : Math.max(11, Math.round(size * 0.36)),
     background: swatch.fill,
     color: swatch.on,
   };
@@ -48,14 +53,31 @@ export function Avatar({
   );
 }
 
-export function AvatarStack({ people, size = 22 }: { people: Person[]; size?: number }) {
+export function AvatarStack({
+  people,
+  size = 22,
+  onPersonClick,
+}: {
+  people: Person[];
+  size?: number;
+  onPersonClick?: (person: Person, event: ReactMouseEvent<HTMLButtonElement>) => void;
+}) {
   const shown = people.slice(0, 3);
   const width = shown.length === 0 ? size : size + (shown.length - 1) * size * 0.64;
   return (
     <span className="avatar-stack" style={{ width, height: size }}>
       {shown.map((person, i) => (
-        <span key={person.email} style={{ left: i * size * 0.64, zIndex: shown.length - i }}>
-          <Avatar person={person} size={size} />
+        <span
+          key={person.email}
+          data-person-email={person.email}
+          style={{ left: i * size * 0.64, zIndex: shown.length - i }}
+        >
+          <Avatar
+            person={person}
+            size={size}
+            title={onPersonClick ? `Profile · ${person.name}` : undefined}
+            onClick={onPersonClick ? (event) => onPersonClick(person, event) : undefined}
+          />
         </span>
       ))}
     </span>

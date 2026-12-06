@@ -1,6 +1,4 @@
 const SCROLLER_SELECTOR = [
-  ".list-scroll",
-  ".thread-scroll",
   ".sidebar-nav",
   ".settings-body",
   ".settings-sidebar-nav",
@@ -8,9 +6,8 @@ const SCROLLER_SELECTOR = [
   "[data-slot='sidebar-content']",
   ".thread-settings-preview-thread",
   ".raw-sheet-body",
-  ".sig-palette",
-  ".sig-canvas",
-  ".sig-inspector",
+  ".sig-canvas-scroll",
+  ".sig-inspector-scroll",
   ".attach-preview-body",
   ".command-palette-list",
   ".keyboard-help-list",

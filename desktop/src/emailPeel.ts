@@ -28,6 +28,12 @@ const OUTLOOK_FROM_SENT = new RegExp(
 
 const MIN_VISIBLE = 8;
 
+/** Gmail often flattens "On Sat, Dec 5, 2026 … wrote:" onto the reply line. */
+const INLINE_WROTE = new RegExp(
+  `\\bOn\\s+(?:${WEEKDAY}),?\\s+\\S[^\\n]{0,160}?(?:\\d{4}|<[^>\\s]+@[^>\\s]+>)[^\\n]{0,160}?\\s+wrote:`,
+  "i",
+);
+
 const peelCache = new BoundedCache<string, { source: string; value: PeeledEmail }>(400);
 
 /** Peeling parses and scans the whole body, so a result is remembered per source and hints. Treat it as read-only. */
@@ -158,7 +164,7 @@ export function splitPlainQuote(text: string): { visible: string; quoted: string
       }
     }
   }
-  if (cut >= lines.length) return { visible: source, quoted: "" };
+  if (cut >= lines.length) return inlineWroteCut(source) ?? { visible: source, quoted: "" };
   const visible = lines.slice(0, cut).join("\n");
   const quoted = lines.slice(cut).join("\n");
   const visibleText = visible.trim();
@@ -437,6 +443,52 @@ function markerCore(line: string): string {
     .replace(/[^a-z:\s]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Turn a flattened Gmail quote into an attribution, the replied message, and the signature. */
+export function presentQuoted(plain: string, rawHtml?: string): string {
+  const html = rawHtml?.trim() ?? "";
+  if (html && looksLikeHtml(html)) {
+    const built = quotedPlainFromHtml(html);
+    if (built) return built;
+  }
+  return formatFlatQuote(plain);
+}
+
+function quotedPlainFromHtml(html: string): string {
+  const signature = peelHtmlSignature(html);
+  const split = splitHtmlQuote(signature.visible);
+  const quote = tightenBlock(htmlToText(split.quoted));
+  const sig = tightenBlock(htmlToText(signature.signature).replace(/^--\s*/, ""));
+  if (!quote) return "";
+  if (!sig) return formatFlatQuote(quote);
+  return `${formatFlatQuote(quote)}\n\n--\n${sig}`;
+}
+
+function tightenBlock(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
+export function formatFlatQuote(text: string): string {
+  let value = text.replace(/\r\n/g, "\n").replace(/\u00a0/g, " ").trim();
+  if (!value) return "";
+  value = value.replace(new RegExp(`([^\\n])\\s+(${INLINE_WROTE.source})`, "i"), "$1\n\n$2");
+  value = value.replace(/wrote:[ \t]*\n*/gi, "wrote:\n");
+  value = value.replace(/([^\n])\s+--\s+/g, "$1\n\n--\n");
+  value = value.replace(/([^\n])\s+((?:phone|email|tel|mobile|cell)\s*:)/gi, "$1\n$2");
+  return value.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function inlineWroteCut(text: string): { visible: string; quoted: string } | null {
+  const match = INLINE_WROTE.exec(text);
+  if (!match || match.index <= 0) return null;
+  const visible = text.slice(0, match.index).trim();
+  if (!visible) return null;
+  return { visible, quoted: text.slice(match.index).trim() };
 }
 
 function isOnWrote(line: string): boolean {

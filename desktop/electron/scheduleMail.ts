@@ -2,6 +2,13 @@ import { scheduleConfig } from "./config.js";
 
 const TIMEOUT_MS = 20_000;
 
+/** `/r/token` against a function URL must stay under that path, not the site root. */
+function absoluteScheduleLink(base: string, path: string): string {
+  const relative = path.startsWith("/") ? path.slice(1) : path;
+  const root = base.endsWith("/") ? base : `${base}/`;
+  return new URL(relative, root).toString();
+}
+
 export type ScheduleReviewMeta = {
   kind: "review";
   reviewerEmails: string[];
@@ -128,8 +135,8 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
     }
     const actionLinks = (body.actionLinks ?? []).map((link) => ({
       email: link.email,
-      sendEarly: new URL(link.sendEarly, `${base}/`).toString(),
-      hold: new URL(link.hold, `${base}/`).toString(),
+      sendEarly: absoluteScheduleLink(base, link.sendEarly),
+      hold: absoluteScheduleLink(base, link.hold),
     }));
     return {
       ok: true,
@@ -195,8 +202,8 @@ export async function patchScheduleIngest(scheduleId: string, patch: SchedulePat
     const sendAt = typeof body.sendAt === "number" ? new Date(body.sendAt).toISOString() : null;
     const actionLinks = (body.actionLinks ?? []).map((link) => ({
       email: link.email,
-      sendEarly: base ? new URL(link.sendEarly, `${base}/`).toString() : link.sendEarly,
-      hold: base ? new URL(link.hold, `${base}/`).toString() : link.hold,
+      sendEarly: base ? absoluteScheduleLink(base, link.sendEarly) : link.sendEarly,
+      hold: base ? absoluteScheduleLink(base, link.hold) : link.hold,
     }));
     return { ok: true, id, sendAt, actionLinks, status: response.status };
   } catch (error) {

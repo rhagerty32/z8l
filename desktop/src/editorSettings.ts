@@ -81,6 +81,12 @@ export function setEditorSettings(patch: Partial<EditorSettings>) {
 
 const plainTextCache = new BoundedCache<string, string>(64);
 
+/** Text, or an image pasted into the draft. An image-only body is still a body. */
+export function editorHasContent(html: string): boolean {
+  if (editorPlainText(html).length > 0) return true;
+  return /<img\b/i.test(html);
+}
+
 export function editorPlainText(html: string) {
   // The reply editor asks for the same text several times per render, so the last few answers are kept.
   const cached = html.length <= 20_000 ? plainTextCache.get(html) : undefined;

@@ -11,6 +11,7 @@ import {
   isGmailRemoteAttachment,
   mimeFromSrc,
 } from "./AttachmentViews";
+import { pdfPageImages, type PdfPageImage } from "../pdfPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 
@@ -22,6 +23,13 @@ function attachActionChips(root: HTMLElement | null): HTMLElement[] {
     if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
     return el.offsetParent !== null;
   });
+}
+
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 4;
+
+function clampZoom(value: number) {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * 100) / 100));
 }
 
 function attachFocusables(root: HTMLElement | null): HTMLElement[] {
@@ -71,6 +79,11 @@ export function AttachmentPreview({
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [zoom, setZoom] = useState(1);
+  const [fitTick, setFitTick] = useState(0);
+  const [frame, setFrame] = useState<{ viewW: number; viewH: number; itemW: number } | null>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const returnFocusRef = useRef(returnFocus ?? null);
   returnFocusRef.current = returnFocus ?? null;
@@ -83,8 +96,57 @@ export function AttachmentPreview({
   const threadID = message?.conversationID ?? null;
   const previewSrc = loadedSrc ?? src;
   const pdf = Boolean(previewSrc) && isPdfAttachment(attachment, previewSrc);
+  const [pdfPages, setPdfPages] = useState<PdfPageImage[]>([]);
+  const [pdfFailed, setPdfFailed] = useState(false);
   const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
+  const canZoom = image || (pdf && pdfPages.length > 0);
   const canDownload = Boolean(previewSrc);
+
+  useEffect(() => {
+    setZoom(1);
+    setFrame(null);
+  }, [attachment.id]);
+
+  useLayoutEffect(() => {
+    if (!canZoom) return;
+    const body = bodyRef.current;
+    const stage = stageRef.current;
+    if (!body || !stage) return;
+    const prevZoom = stage.style.zoom;
+    const prevStageW = stage.style.width;
+    const prevW = body.style.width;
+    const prevH = body.style.height;
+    stage.style.zoom = "1";
+    stage.style.width = "";
+    body.style.width = "";
+    body.style.height = "";
+    const viewW = body.offsetWidth;
+    const viewH = body.offsetHeight;
+    const itemW = stage.offsetWidth;
+    stage.style.zoom = prevZoom;
+    stage.style.width = prevStageW;
+    body.style.width = prevW;
+    body.style.height = prevH;
+    if (viewW < 8 || viewH < 8 || itemW < 8) return;
+    setFrame((current) =>
+      current && current.viewW === viewW && current.viewH === viewH && current.itemW === itemW
+        ? current
+        : { viewW, viewH, itemW },
+    );
+  }, [canZoom, pdfPages, previewSrc, attachment.id, fitTick]);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !canZoom) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08;
+      setZoom((current) => clampZoom(current * factor));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [canZoom]);
 
   const close = (restore: boolean) => {
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
@@ -111,6 +173,27 @@ export function AttachmentPreview({
     });
     return () => window.cancelAnimationFrame(id);
   }, [previewSeed]);
+
+  useEffect(() => {
+    if (!pdf || !previewSrc) {
+      setPdfPages([]);
+      setPdfFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setPdfFailed(false);
+    void pdfPageImages(previewSrc).then(
+      (images) => {
+        if (!cancelled) setPdfPages(images);
+      },
+      () => {
+        if (!cancelled) setPdfFailed(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [pdf, previewSrc]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -196,6 +279,24 @@ export function AttachmentPreview({
     const chips = attachActionChips(dialogRef.current);
     const activeChip = target ? chips.indexOf(target) : -1;
 
+    if (canZoom && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        setZoom((current) => clampZoom(current * 1.25));
+        return;
+      }
+      if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        setZoom((current) => clampZoom(current / 1.25));
+        return;
+      }
+      if (event.key === "0") {
+        event.preventDefault();
+        setZoom(1);
+        return;
+      }
+    }
+
     if (
       event.key === "ArrowDown" ||
       event.key === "ArrowUp" ||
@@ -214,6 +315,9 @@ export function AttachmentPreview({
   const chipClass = (key: string) =>
     ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
+  const actionClass = (key: string) =>
+    ["ghost-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
+
   const meta = attachmentMetaLine(attachment);
   const missingLabel =
     status === "loading"
@@ -230,9 +334,41 @@ export function AttachmentPreview({
 
   let body: ReactNode;
   if (image && previewSrc) {
-    body = <img className="attach-preview-img" src={previewSrc} alt={attachment.filename} />;
-  } else if (pdf && previewSrc) {
-    body = <iframe className="attach-preview-pdf" title={attachment.filename} src={previewSrc} />;
+    body = (
+      <img
+        className="attach-preview-img"
+        src={previewSrc}
+        alt={attachment.filename}
+        onLoad={() => setFitTick((tick) => tick + 1)}
+      />
+    );
+  } else if (pdf && pdfPages.length) {
+    body = (
+      <div className="attach-preview-pages">
+        {pdfPages.map((page, index) => (
+          <img
+            key={index}
+            className="attach-preview-img"
+            src={page.src}
+            width={page.width}
+            height={page.height}
+            style={{ width: page.width, maxWidth: "100%", height: "auto" }}
+            alt=""
+            onLoad={() => setFitTick((tick) => tick + 1)}
+          />
+        ))}
+      </div>
+    );
+  } else if (pdf && previewSrc && !pdfFailed) {
+    body = (
+      <EmptyState
+        compact
+        icon="paperclip"
+        tone="loading"
+        title="Loading preview"
+        detail="Preparing this page…"
+      />
+    );
   } else if (status === "loading") {
     body = (
       <EmptyState
@@ -273,7 +409,7 @@ export function AttachmentPreview({
     <div className="attach-preview-overlay" role="presentation" onClick={() => close(true)}>
       <div
         ref={dialogRef}
-        className="attach-preview-card"
+        className="attach-preview-card file-preview-card"
         role="dialog"
         aria-modal="true"
         aria-labelledby="attach-preview-title"
@@ -290,22 +426,75 @@ export function AttachmentPreview({
             {meta ? <span className="attach-preview-meta">{meta}</span> : null}
           </div>
           <button
-            className={chipClass("close")}
+            className={`${chipClass("close")} attach-preview-close`}
             type="button"
             data-attach-item=""
             data-attach-key="close"
+            aria-label="Close"
             onClick={() => close(true)}
             onFocus={() => setSelectedKey("close")}
             onPointerEnter={() => setSelectedKey("close")}
           >
-            Close
+            ×
           </button>
         </header>
-        <div className="attach-preview-body">{body}</div>
+        <div
+          className={["attach-preview-body", frame ? "is-locked" : ""].filter(Boolean).join(" ")}
+          ref={bodyRef}
+          style={
+            frame
+              ? { width: frame.viewW, height: frame.viewH, boxSizing: "border-box" }
+              : undefined
+          }
+        >
+          <div
+            className="attach-preview-zoom"
+            ref={stageRef}
+            style={{
+              zoom,
+              width: frame ? frame.itemW : undefined,
+              margin: zoom < 1 ? "auto" : undefined,
+            }}
+          >
+            {body}
+          </div>
+        </div>
         <footer className="attach-preview-footer">
+          {canZoom ? (
+            <div className="attach-zoom" aria-label="Zoom">
+              <button
+                className="ghost-chip attach-zoom-btn"
+                type="button"
+                aria-label="Zoom out"
+                disabled={zoom <= ZOOM_MIN}
+                onClick={() => setZoom((current) => clampZoom(current / 1.25))}
+              >
+                −
+              </button>
+              <button
+                className="attach-zoom-readout"
+                type="button"
+                aria-label="Reset zoom"
+                onClick={() => setZoom(1)}
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                className="ghost-chip attach-zoom-btn"
+                type="button"
+                aria-label="Zoom in"
+                disabled={zoom >= ZOOM_MAX}
+                onClick={() => setZoom((current) => clampZoom(current * 1.25))}
+              >
+                +
+              </button>
+            </div>
+          ) : (
+            <span />
+          )}
           <div className="attach-preview-actions">
             <button
-              className={chipClass("download")}
+              className={actionClass("download")}
               type="button"
               data-attach-item=""
               data-attach-key="download"
@@ -318,7 +507,7 @@ export function AttachmentPreview({
               Download
             </button>
             <button
-              className={chipClass("forward")}
+              className={actionClass("forward")}
               type="button"
               data-attach-item=""
               data-attach-key="forward"
@@ -329,7 +518,7 @@ export function AttachmentPreview({
               Forward
             </button>
             <button
-              className={chipClass("attach")}
+              className={actionClass("attach")}
               type="button"
               data-attach-item=""
               data-attach-key="attach"

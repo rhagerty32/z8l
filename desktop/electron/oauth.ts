@@ -1,10 +1,11 @@
 import http from "node:http";
 import { shell } from "electron";
-import { googleConfig, PUBSUB_SCOPE } from "./config.js";
+import { googleConfig } from "./config.js";
 import { buildAuthorizationURL } from "./oauthUrl.js";
 import { makePKCE, randomURLSafe } from "./pkce.js";
 import { tokenStore } from "./tokenStore.js";
 import type { GoogleSession } from "./types.js";
+import { authDonePage } from "./authPage.js";
 
 export class GoogleAuthError extends Error {
   constructor(message: string) {
@@ -21,14 +22,7 @@ type Pending = {
 
 let pending: Pending | null = null;
 
-const SUCCESS_HTML = `<!doctype html>
-<html><head><meta charset="utf-8"><title>z8l</title>
-<style>
-  body { font: 16px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; background: #111; color: #eee;
-    display: grid; place-items: center; min-height: 100vh; margin: 0; }
-  main { text-align: center; max-width: 22rem; }
-</style></head>
-<body><main><h1>All set</h1><p>You can close this tab and return to z8l.</p></main></body></html>`;
+const SUCCESS_HTML = authDonePage("All set");
 
 export function cancelGoogleSignIn(): void {
   failPending(new GoogleAuthError("Sign-in was canceled."));
@@ -41,46 +35,6 @@ function failPending(error: Error): void {
   clearTimeout(current.timer);
   current.server.close();
   current.reject(error);
-}
-
-/**
- * Incremental consent for Gmail push: asks Google for the Pub/Sub scope only, for the account that is
- * already signed in, and only when the user clicks Enable. Sign-in itself never asks for it.
- * Nothing is saved unless Google granted the scope to the same account.
- */
-export async function requestPubsubScope(): Promise<GoogleSession> {
-  const clientID = googleConfig.clientID();
-  if (!clientID) throw new GoogleAuthError("Google OAuth is not configured.");
-  const session = tokenStore.load();
-  if (!session) throw new GoogleAuthError("Connect Google first.");
-  cancelGoogleSignIn();
-  const pkce = makePKCE();
-  const state = randomURLSafe();
-  const { code, redirectUri } = await waitForCode({
-    state,
-    challenge: pkce.challenge,
-    clientID,
-    scopes: [PUBSUB_SCOPE],
-    loginHint: session.email,
-  });
-  const tokens = await exchangeCode({ clientID, code, redirectUri, verifier: pkce.verifier });
-  const granted = (tokens.scope ?? "").split(/\s+/).filter(Boolean);
-  if (!granted.includes(PUBSUB_SCOPE)) {
-    throw new GoogleAuthError("Google did not grant Pub/Sub access.");
-  }
-  const profile = await loadProfile(tokens.access_token, tokens.id_token);
-  if (profile.email.toLowerCase() !== session.email.toLowerCase()) {
-    throw new GoogleAuthError(`That was ${profile.email}, not ${session.email}. Gmail push was not turned on.`);
-  }
-  const next: GoogleSession = {
-    ...session,
-    accessToken: tokens.access_token,
-    expiry: Date.now() + tokens.expires_in * 1000,
-    refreshToken: tokens.refresh_token || session.refreshToken,
-    scopes: [...new Set([...session.scopes, ...granted])],
-  };
-  tokenStore.save(next);
-  return next;
 }
 
 export async function signInWithGoogle(): Promise<GoogleSession> {

@@ -1,0 +1,276 @@
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { app, Notification } from "electron";
+import { googleConfig } from "./config.js";
+import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
+import {
+  MAIL_WATCH_MAX_BANNERS,
+  MAIL_WATCH_POLL_MS,
+  MAIL_WATCH_TICK_MS,
+  addedMessageIDs,
+  headerValue,
+  parseFrom,
+  parseMailWatchPrefs,
+  parseMailWatchState,
+  senderMuted,
+  shouldSkipLabels,
+  uiProcessIsRunning,
+  type MailWatchPrefs,
+  type MailWatchState,
+} from "./mailWatch.js";
+import { stableUuid } from "./gmailMap.js";
+import { GoogleAuthError, validAccessToken } from "./oauth.js";
+import { conversationIDFromPending, pendingOpenRecord } from "./pendingConversationOpen.js";
+import { userDataDir } from "./paths.js";
+import { tokenStore } from "./tokenStore.js";
+
+const live = new Set<Notification>();
+
+function prefsFile(): string {
+  return path.join(userDataDir(), "mailwatch.json");
+}
+
+function stateFile(): string {
+  return path.join(userDataDir(), "mailwatch-state.json");
+}
+
+function pidFile(): string {
+  return path.join(userDataDir(), "app.pid");
+}
+
+function pendingOpenFile(): string {
+  return path.join(userDataDir(), "pending-open.json");
+}
+
+/** Remember a notification click so the next app launch opens that thread. */
+export function writePendingConversationOpen(conversationID: string): void {
+  const id = conversationID.trim();
+  if (!id) return;
+  fs.mkdirSync(userDataDir(), { recursive: true });
+  fs.writeFileSync(pendingOpenFile(), JSON.stringify(pendingOpenRecord(id)), { mode: 0o600 });
+}
+
+/** Read and clear a notification click. Missing or stale notes return null. */
+export function takePendingConversationOpen(now = Date.now()): string | null {
+  const file = pendingOpenFile();
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    /* already gone */
+  }
+  return conversationIDFromPending(raw, now);
+}
+
+function readJson(file: string): unknown {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+export function readMailWatchPrefs(): MailWatchPrefs {
+  return parseMailWatchPrefs(readJson(prefsFile()));
+}
+
+export function writeMailWatchPrefs(prefs: MailWatchPrefs): void {
+  fs.mkdirSync(userDataDir(), { recursive: true });
+  fs.writeFileSync(prefsFile(), JSON.stringify(prefs), { mode: 0o600 });
+}
+
+function readState(): MailWatchState {
+  return parseMailWatchState(readJson(stateFile()));
+}
+
+function writeState(state: MailWatchState): void {
+  fs.mkdirSync(userDataDir(), { recursive: true });
+  fs.writeFileSync(stateFile(), JSON.stringify(state), { mode: 0o600 });
+}
+
+export function writeAppPresence(): void {
+  fs.mkdirSync(userDataDir(), { recursive: true });
+  fs.writeFileSync(pidFile(), String(process.pid), { mode: 0o600 });
+}
+
+export function clearAppPresence(): void {
+  try {
+    if (fs.readFileSync(pidFile(), "utf8").trim() === String(process.pid)) fs.unlinkSync(pidFile());
+  } catch {
+    /* another process owns it, or it is already gone */
+  }
+}
+
+function processCommand(pid: number): string | null {
+  try {
+    return execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
+  } catch {
+    return null;
+  }
+}
+
+export function uiAppIsRunning(): boolean {
+  let text: string | null = null;
+  try {
+    text = fs.readFileSync(pidFile(), "utf8");
+  } catch {
+    return false;
+  }
+  const pid = Number(text.trim());
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  return uiProcessIsRunning(text, processCommand(pid), process.pid);
+}
+
+function log(message: string): void {
+  console.log(`[z8l-mailwatch] ${message}`);
+}
+
+function postBanner(title: string, subtitle: string, body: string, conversationID: string): void {
+  const notification = new Notification({
+    title,
+    ...(subtitle ? { subtitle } : {}),
+    body: body || "New message",
+    silent: false,
+  });
+  live.add(notification);
+  notification.on("click", () => {
+    writePendingConversationOpen(conversationID);
+    void openDesktopApp();
+  });
+  notification.on("close", () => live.delete(notification));
+  notification.show();
+}
+
+function portOpen(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, "127.0.0.1");
+    const done = (open: boolean) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(open);
+    };
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+
+async function openDesktopApp(): Promise<void> {
+  if (uiAppIsRunning()) return;
+  const desktop = googleConfig.desktopRoot;
+  const vite = await portOpen(5173);
+  const child = vite
+    ? spawn(process.execPath, [desktop], {
+        cwd: desktop,
+        detached: true,
+        stdio: "ignore",
+        env: { ...process.env, VITE_DEV_SERVER_URL: "http://localhost:5173" },
+      })
+    : spawn("npm", ["run", "dev"], { cwd: desktop, detached: true, stdio: "ignore", env: process.env });
+  child.unref();
+}
+
+async function pollOnce(): Promise<void> {
+  const prefs = readMailWatchPrefs();
+  if (!prefs.enabled) return;
+  const session = tokenStore.load();
+  if (!session) return;
+  let token: string;
+  try {
+    token = await validAccessToken();
+  } catch (error) {
+    const detail = error instanceof GoogleAuthError ? error.message : "token refresh failed";
+    log(detail);
+    return;
+  }
+  const client = new GmailAPIClient(token);
+  const email = session.email.toLowerCase();
+  const state = readState();
+  const start = state.historyByEmail[email];
+  if (!start) {
+    const profile = await client.profile();
+    if (profile.historyId) {
+      state.historyByEmail[email] = profile.historyId;
+      writeState(state);
+      log("seeded history cursor");
+    }
+    return;
+  }
+  let delta: Awaited<ReturnType<GmailAPIClient["history"]>>;
+  try {
+    delta = await client.history(start);
+  } catch (error) {
+    if (error instanceof GmailAPIError && (error.isNotFound || error.status === 400)) {
+      const profile = await client.profile();
+      if (profile.historyId) {
+        state.historyByEmail[email] = profile.historyId;
+        writeState(state);
+      }
+      return;
+    }
+    throw error;
+  }
+  const mutedThreads = new Set(prefs.mutedThreadIDs);
+  let posted = 0;
+  for (const messageID of addedMessageIDs(delta.records)) {
+    if (posted >= MAIL_WATCH_MAX_BANNERS) break;
+    let message: Awaited<ReturnType<GmailAPIClient["messageNotice"]>>;
+    try {
+      message = await client.messageNotice(messageID);
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) continue;
+      throw error;
+    }
+    if (shouldSkipLabels(message.labelIds)) continue;
+    const threadID = message.threadId ?? "";
+    if (threadID && mutedThreads.has(threadID)) continue;
+    const headers = message.payload?.headers;
+    const from = parseFrom(headerValue(headers, "From"));
+    if (!from.email || from.email.toLowerCase() === email) continue;
+    if (senderMuted(from.email, prefs.mutedSenders)) continue;
+    const subject = headerValue(headers, "Subject");
+    const conversationID = threadID ? stableUuid("thread", email, threadID) : "";
+    postBanner(from.name || from.email, subject, (message.snippet ?? "").replace(/\s+/g, " ").trim(), conversationID);
+    posted += 1;
+  }
+  if (delta.historyId) {
+    state.historyByEmail[email] = delta.historyId;
+    writeState(state);
+  }
+  if (posted > 0) log(`posted ${posted}`);
+}
+
+export function startMailWatch(): void {
+  if (process.platform === "darwin") app.dock?.hide();
+  let polling = false;
+  let lastPoll = 0;
+  const tick = () => {
+    if (polling) return;
+    if (uiAppIsRunning()) return;
+    if (lastPoll !== 0 && Date.now() - lastPoll < MAIL_WATCH_POLL_MS) return;
+    polling = true;
+    lastPoll = Date.now();
+    void pollOnce()
+      .catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        log(detail);
+      })
+      .finally(() => {
+        polling = false;
+      });
+  };
+  tick();
+  setInterval(tick, MAIL_WATCH_TICK_MS);
+  log("watching");
+}

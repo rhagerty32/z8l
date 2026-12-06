@@ -16,10 +16,11 @@ if (tag.startsWith("v") && tag.slice(1) !== version) {
 const built = spawnSync("npm", ["run", "build"], { cwd: desktopRoot, stdio: "inherit" });
 if (built.status !== 0) process.exit(built.status ?? 1);
 
-const publish = process.env.GH_TOKEN ? "always" : "never";
+// Upload happens once in the release workflow. electron-builder's own publish
+// races when both Mac architectures finish and creates two draft releases.
 const packaged = spawnSync(
   path.join(desktopRoot, "node_modules", ".bin", "electron-builder"),
-  ["--mac", "--publish", publish, "--config", "packaging/electron-builder.config.cjs"],
+  ["--mac", "--publish", "never", "--config", "packaging/electron-builder.config.cjs"],
   { cwd: desktopRoot, stdio: "inherit" },
 );
 process.exit(packaged.status ?? 1);

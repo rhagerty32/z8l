@@ -695,7 +695,12 @@ export async function verifyToken(
   let valid = false;
   try {
     // Invalid base64url makes atob throw; a bad signature length can throw from verify.
-    valid = await crypto.subtle.verify("HMAC", key, base64UrlToBytes(sig), new TextEncoder().encode(body));
+    valid = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      base64UrlToBytes(sig) as BufferSource,
+      new TextEncoder().encode(body),
+    );
   } catch {
     return { ok: false, error: "bad_token" };
   }
@@ -898,7 +903,7 @@ async function handleSchedule(request: Request, ctx: WorkerCtx): Promise<Respons
   }
   const parsed = parseScheduleBody(body, ctx.now());
   if (!parsed.ok) return json({ error: parsed.error }, 400);
-  let id = crypto.randomUUID();
+  let id: string = crypto.randomUUID();
   if (parsed.idempotencyKey) {
     const index = idempotencyIndexKey(parsed.idempotencyKey);
     const prior = (await ctx.kv.get(index))?.trim();

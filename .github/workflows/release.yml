@@ -67,13 +67,11 @@ jobs:
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
           fi
 
-      - name: Build and publish
+      - name: Build
         working-directory: desktop
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run release
 
-      - name: Name the release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -84,7 +82,18 @@ jobs:
             echo
             gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="v${VERSION}" --jq .body || true
           } > release-notes.md
-          gh release edit "v${VERSION}" --repo "$GITHUB_REPOSITORY" --title "z8l v${VERSION}" --notes-file release-notes.md
+          # A failed earlier attempt can leave a draft on this tag. Drop those before creating one release.
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" --jq ".[] | select(.tag_name == \"v${VERSION}\" and .draft == true) | .id" | while read -r id; do
+            [ -n "$id" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
+          done
+          gh release create "v${VERSION}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "z8l v${VERSION}" \
+            --notes-file release-notes.md \
+            desktop/release/latest-mac.yml \
+            desktop/release/*.dmg \
+            desktop/release/*.zip \
+            desktop/release/*.blockmap
 
       - name: Remove Apple certificate
         if: always()

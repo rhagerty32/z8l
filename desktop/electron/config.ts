@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assignBundledEnv } from "./bundledConfig.js";
 import { parseRelayConfig, type RelayConfig } from "./relayConfig.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,22 +60,40 @@ function loadDotEnv() {
       /* missing file */
     }
   }
-  if (!text) return;
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq < 1) continue;
-    const key = line.slice(0, eq).trim();
-    let value = line.slice(eq + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
+  if (text) {
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq < 1) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (!(key in process.env)) process.env[key] = value;
     }
-    if (!(key in process.env)) process.env[key] = value;
   }
+  loadBundledConfig();
+}
+
+/** A downloaded build has no checkout `.env`. The release writes this file next to the compiled main. */
+function loadBundledConfig() {
+  const bundled = path.join(path.dirname(fileURLToPath(import.meta.url)), "bundled-config.json");
+  try {
+    assignBundledEnv(process.env, fs.readFileSync(bundled, "utf8"));
+  } catch {
+    /* dev builds, and releases that failed closed before packaging */
+  }
+}
+
+export function googleMissingClientMessage(): string {
+  const packaged = Boolean(process.resourcesPath) && !process.defaultApp;
+  if (packaged) return "This build has no Google client ID, so sign-in cannot start.";
+  return "Add a Desktop OAuth client ID to desktop/.env (GOOGLE_CLIENT_ID). Copy desktop/.env.example, then restart npm run dev.";
 }
 
 function readValue(...keys: string[]): string | null {
@@ -127,25 +146,28 @@ export const uiPreviewConfig = {
   },
 };
 
+function normalizeWorkerURL(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
+    const path = url.pathname.replace(/\/$/, "");
+    return path && path !== "/" ? `${url.origin}${path}` : url.origin;
+  } catch {
+    return null;
+  }
+}
+
 export const scheduleConfig = {
+  /** Explicit worker URL, or the Supabase function derived from the public project URL. */
   workerURL(): string | null {
     const raw = readValue("SCHEDULE_WORKER_URL", "Z8L_SCHEDULE_WORKER_URL");
-    if (!raw) return null;
-    try {
-      const url = new URL(raw);
-      if (url.protocol !== "https:") return null;
-      if (url.username || url.password) return null;
-      const path = url.pathname.replace(/\/$/, "");
-      return path && path !== "/" ? `${url.origin}${path}` : url.origin;
-    } catch {
-      return null;
-    }
-  },
-  ingestKey(): string | null {
-    return readValue("SCHEDULE_INGEST_KEY", "Z8L_SCHEDULE_INGEST_KEY");
+    if (raw) return normalizeWorkerURL(raw);
+    const relay = relayConfig.get();
+    return relay ? `${relay.functionsUrl}/scheduled-mail` : null;
   },
   isConfigured(): boolean {
-    return Boolean(this.workerURL() && this.ingestKey());
+    return Boolean(this.workerURL());
   },
 };
 
@@ -153,10 +175,11 @@ export const slackConfig = {
   clientID(): string | null {
     return readValue("SLACK_CLIENT_ID", "Z8L_SLACK_CLIENT_ID");
   },
+  /** Dev only. A downloaded build exchanges the code through the Supabase function. */
   clientSecret(): string | null {
     return readValue("SLACK_CLIENT_SECRET", "Z8L_SLACK_CLIENT_SECRET");
   },
   isConfigured(): boolean {
-    return Boolean(this.clientID() && this.clientSecret());
+    return Boolean(this.clientID() && (this.clientSecret() || relayConfig.get()));
   },
 };

@@ -34,7 +34,32 @@ function ctxFrom(env: Env): WorkerCtx {
     ingestKey: env.INGEST_KEY ?? "",
     linkSecret: env.REVIEW_LINK_SECRET ?? "",
     gmail: gmailFrom(env),
+    verifyUser: (token) => verifyGoogleAccessToken(token, env.GOOGLE_CLIENT_ID),
   };
+}
+
+async function verifyGoogleAccessToken(token: string, clientId: string): Promise<{ email: string }> {
+  const response = await fetch("https://oauth2.googleapis.com/tokeninfo", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ access_token: token }),
+  });
+  if (!response.ok) throw new Error("unauthorized");
+  const info = (await response.json()) as {
+    aud?: string;
+    azp?: string;
+    email?: string;
+    email_verified?: string | boolean;
+    expires_in?: string | number;
+  };
+  const aud = info.aud ?? "";
+  const azp = info.azp || aud;
+  const expiresIn = Number(info.expires_in);
+  const verified = info.email_verified === true || info.email_verified === "true";
+  if (!clientId || aud !== clientId || azp !== clientId || !verified || !info.email?.includes("@") || !(expiresIn > 0)) {
+    throw new Error("unauthorized");
+  }
+  return { email: info.email.toLowerCase() };
 }
 
 function kvFrom(ns: KVNamespace): Kv {

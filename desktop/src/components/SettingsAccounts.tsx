@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { CircleUser } from "lucide-react";
 import { stepPersonItem } from "../personPopoverNav";
 import { desktopAPI, type GmailPushStatus } from "../desktopApi";
+import { missingGoogleClientMessage, missingGoogleClientNote } from "../oauthSetupCopy";
 import { actions, type AppState } from "../store";
 import { settingsFindId } from "../settingsKeyboard";
 import { accountAvatarPerson } from "../format";
@@ -142,7 +143,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         ? "Finish in the browser, or cancel to stay signed out."
         : state.oauthConfigured
           ? "Sign in with a Desktop OAuth client. Tokens stay in the OS keychain."
-          : "Add GOOGLE_CLIENT_ID to desktop/.env. Copy desktop/.env.example to get started.";
+          : missingGoogleClientNote();
 
   return (
     <div
@@ -256,8 +257,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             ) : null}
             {!state.authError && state.electron && !state.oauthConfigured && !preview ? (
               <p className="status-callout is-danger" role="alert">
-                Add a Desktop OAuth client ID to desktop/.env (GOOGLE_CLIENT_ID). Copy desktop/.env.example, then
-                restart npm run dev.
+                {missingGoogleClientMessage()}
               </p>
             ) : null}
             {!preview && !state.electron ? (

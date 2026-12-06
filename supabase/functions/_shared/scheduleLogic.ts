@@ -71,6 +71,8 @@ export type ScheduleRecord = {
   sendEarlyVotes?: string[];
   version?: number;
   senderEmail?: string;
+  /** Google account that created the row. Client calls must be this account. Cron does not check it. */
+  ownerEmail?: string;
   untilApproved?: boolean;
   quietHours?: QuietHours;
   usedTokens?: string[];
@@ -114,9 +116,12 @@ export type GmailPorts = {
 export type WorkerCtx = {
   kv: Kv;
   now: () => number;
+  /** Cron only. Client routes ignore this and require a verified Google account. */
   ingestKey: string;
   linkSecret: string;
   gmail: GmailPorts;
+  /** Google access token to the z8l account that is calling. */
+  verifyUser(token: string): Promise<{ email: string }>;
 };
 
 type Parsed =
@@ -830,12 +835,36 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function authorized(request: Request, ingestKey: string): boolean {
-  const expected = ingestKey.trim();
-  if (!expected) return false;
-  const auth = request.headers.get("Authorization")?.trim();
-  if (auth === `Bearer ${expected}`) return true;
-  return request.headers.get("X-Ingest-Key")?.trim() === expected;
+function errorStatus(error: unknown): number {
+  if (error && typeof error === "object" && "status" in error) {
+    const status = (error as { status: unknown }).status;
+    if (typeof status === "number" && status >= 400 && status <= 599) return status;
+  }
+  return 401;
+}
+
+/** The signed-in Google account. The shared ingest key is not accepted here. */
+async function requireCaller(request: Request, ctx: WorkerCtx): Promise<{ email: string } | Response> {
+  const match = /^Bearer\s+(\S+)$/i.exec(request.headers.get("Authorization")?.trim() ?? "");
+  if (!match) return json({ error: "Unauthorized" }, 401);
+  try {
+    const user = await ctx.verifyUser(match[1]);
+    const email = normalizeEmail(user.email);
+    if (!email.includes("@")) return json({ error: "Unauthorized" }, 401);
+    return { email };
+  } catch (error) {
+    const status = errorStatus(error);
+    return json({ error: status === 503 ? "Could not verify the Google account." : "Unauthorized" }, status === 503 ? 503 : 401);
+  }
+}
+
+function ownerOf(record: ScheduleRecord): string {
+  return normalizeEmail(record.ownerEmail || record.senderEmail || "");
+}
+
+function owns(record: ScheduleRecord, email: string): boolean {
+  const owner = ownerOf(record);
+  return Boolean(owner) && owner === email;
 }
 
 export async function route(request: Request, ctx: WorkerCtx): Promise<Response> {
@@ -884,7 +913,8 @@ async function existingForKey(ctx: WorkerCtx, key: string): Promise<{ id: string
 }
 
 async function handleSchedule(request: Request, ctx: WorkerCtx): Promise<Response> {
-  if (!authorized(request, ctx.ingestKey)) return json({ error: "Unauthorized" }, 401);
+  const caller = await requireCaller(request, ctx);
+  if (caller instanceof Response) return caller;
   let body: unknown;
   try {
     body = await request.json();
@@ -899,24 +929,37 @@ async function handleSchedule(request: Request, ctx: WorkerCtx): Promise<Respons
       : undefined;
   if (claimedKey) {
     const existing = await existingForKey(ctx, claimedKey);
-    if (existing) return json(await scheduleBody(ctx, existing.id, existing.record, labelHint, true), 200);
+    if (existing) {
+      if (!owns(existing.record, caller.email)) return json({ error: "Not found" }, 404);
+      return json(await scheduleBody(ctx, existing.id, existing.record, labelHint, true), 200);
+    }
   }
   const parsed = parseScheduleBody(body, ctx.now());
   if (!parsed.ok) return json({ error: parsed.error }, 400);
+  if (parsed.record.senderEmail && parsed.record.senderEmail !== caller.email) {
+    return json({ error: "senderEmail does not match the signed-in account" }, 403);
+  }
+  parsed.record.ownerEmail = caller.email;
   let id: string = crypto.randomUUID();
   if (parsed.idempotencyKey) {
     const index = idempotencyIndexKey(parsed.idempotencyKey);
     const prior = (await ctx.kv.get(index))?.trim();
     if (prior) {
       const priorRecord = await readRecord(ctx.kv, prior);
-      if (priorRecord) return json(await scheduleBody(ctx, prior, priorRecord, parsed.label, true), 200);
+      if (priorRecord) {
+        if (!owns(priorRecord, caller.email)) return json({ error: "Not found" }, 404);
+        return json(await scheduleBody(ctx, prior, priorRecord, parsed.label, true), 200);
+      }
       id = prior;
     } else {
       await ctx.kv.put(index, id);
       const winner = (await ctx.kv.get(index))?.trim();
       if (winner && winner !== id) {
         const winnerRecord = await readRecord(ctx.kv, winner);
-        if (winnerRecord) return json(await scheduleBody(ctx, winner, winnerRecord, parsed.label, true), 200);
+        if (winnerRecord) {
+          if (!owns(winnerRecord, caller.email)) return json({ error: "Not found" }, 404);
+          return json(await scheduleBody(ctx, winner, winnerRecord, parsed.label, true), 200);
+        }
         id = winner;
       }
     }
@@ -926,17 +969,19 @@ async function handleSchedule(request: Request, ctx: WorkerCtx): Promise<Respons
 }
 
 async function handleGet(request: Request, ctx: WorkerCtx, id: string): Promise<Response> {
-  if (!authorized(request, ctx.ingestKey)) return json({ error: "Unauthorized" }, 401);
+  const caller = await requireCaller(request, ctx);
+  if (caller instanceof Response) return caller;
   const record = await readRecord(ctx.kv, id.trim());
-  if (!record) return json({ error: "Not found" }, 404);
+  if (!record || !owns(record, caller.email)) return json({ error: "Not found" }, 404);
   return json({ id: id.trim(), ...publicSchedule(record) });
 }
 
 async function handlePatch(request: Request, ctx: WorkerCtx, id: string): Promise<Response> {
-  if (!authorized(request, ctx.ingestKey)) return json({ error: "Unauthorized" }, 401);
+  const caller = await requireCaller(request, ctx);
+  if (caller instanceof Response) return caller;
   const trimmed = id.trim();
   const current = await readRecord(ctx.kv, trimmed);
-  if (!current) return json({ error: "Not found" }, 404);
+  if (!current || !owns(current, caller.email)) return json({ error: "Not found" }, 404);
   let body: unknown;
   try {
     body = await request.json();
@@ -969,7 +1014,10 @@ async function handlePatch(request: Request, ctx: WorkerCtx, id: string): Promis
 }
 
 async function handleCancel(request: Request, ctx: WorkerCtx, id: string): Promise<Response> {
-  if (!authorized(request, ctx.ingestKey)) return json({ error: "Unauthorized" }, 401);
+  const caller = await requireCaller(request, ctx);
+  if (caller instanceof Response) return caller;
+  const existing = await readRecord(ctx.kv, id.trim());
+  if (!existing || !owns(existing, caller.email)) return json({ error: "Not found" }, 404);
   const trimmed = id.trim();
   if (!trimmed) return json({ error: "Missing schedule id" }, 400);
   await ctx.kv.delete(recordKey(trimmed));

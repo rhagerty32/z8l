@@ -69,6 +69,11 @@ jobs:
 
       - name: Build
         working-directory: desktop
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SLACK_CLIENT_ID: ${{ secrets.SLACK_CLIENT_ID }}
         run: npm run release
 
       - name: Publish the release

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -15,6 +15,13 @@ if (tag.startsWith("v") && tag.slice(1) !== version) {
 
 const built = spawnSync("npm", ["run", "build"], { cwd: desktopRoot, stdio: "inherit" });
 if (built.status !== 0) process.exit(built.status ?? 1);
+
+const { writeReleaseBundle } = await import(pathToFileURL(path.join(desktopRoot, "electron-dist/bundledConfig.js")).href);
+const bundled = writeReleaseBundle(desktopRoot, process.env);
+if (!bundled.ok) {
+  console.error(bundled.error);
+  process.exit(1);
+}
 
 // Upload happens once in the release workflow. electron-builder's own publish
 // races when both Mac architectures finish and creates two draft releases.

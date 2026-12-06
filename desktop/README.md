@@ -16,7 +16,7 @@ That compiles the Electron main process, starts Vite, and opens a real **Electro
 
 `npm start` builds the UI and opens Electron against the production files (no Vite).
 
-Release builds are published from a `v*` tag. See **Cut a release** in the repo README. On a release build, **Settings → General → Updates → Check for updates** downloads the latest GitHub Release and relaunches.
+Release builds are published from a `v*` tag. See **Cut a release** in the repo README. The tag build bakes the Google client ID, Supabase URL, anon key, and Slack client ID into the app. Slack’s secret and the schedule ingest key stay in Supabase. On a release build, **Settings → General → Updates → Check for updates** downloads the latest GitHub Release and relaunches.
 
 ## UI preview (nightly polish)
 
@@ -177,14 +177,13 @@ Inspired by Slack for Gmail: connect once in **Settings → Plugins**, then use 
 1. Create a Slack app at [api.slack.com/apps](https://api.slack.com/apps).
 2. **OAuth & Permissions** → **User Token Scopes**: `chat:write`, `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read`, `files:write`.
 3. **Redirect URLs** → add exactly `http://127.0.0.1:53821/slack/oauth` (fixed loopback port — register this URL on your Slack app).
-4. Copy **Client ID** and **Client Secret** into `desktop/.env` (same file as `GOOGLE_CLIENT_ID`; do not commit `.env`):
+4. Put the **Client ID** in `desktop/.env` for local dev. A release build gets it from the `SLACK_CLIENT_ID` Actions secret. The **Client Secret** stays a Supabase function secret (`slack-oauth`). A local `.env` secret still exchanges the code on this machine, so dev works before that function is deployed.
 
 ```
 SLACK_CLIENT_ID=YOUR_SLACK_CLIENT_ID
-SLACK_CLIENT_SECRET=YOUR_SLACK_CLIENT_SECRET
 ```
 
-Then **Settings → Plugins → Slack → Connect**. Sign-in opens your browser and returns over the local loopback URL. The user token is stored encrypted in `~/Library/Application Support/z8l-desktop/slack-token.bin`.
+Then **Settings → Plugins → Slack → Connect**. Sign-in opens the browser and returns over the loopback URL. The user token is stored encrypted in `~/Library/Application Support/z8l-desktop/slack-token.bin`. Sign in with Google first. The Supabase function checks that Google token before it talks to Slack.
 
 Sending uses Slack Web API `chat.postMessage` for the email summary and `files.getUploadURLExternal` / `files.completeUploadExternal` when attachments are included.
 

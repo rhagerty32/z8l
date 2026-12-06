@@ -36,6 +36,7 @@ import {
   upsertReviewedSend,
   type ReviewedSend,
 } from "./reviewWindow";
+import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { mailMatches } from "./mailSearch";
 import { isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
@@ -1591,8 +1592,7 @@ export function actions() {
       }
       if (state.electron && !state.oauthConfigured) {
         set({
-          authError:
-            "Add a Desktop OAuth client ID to desktop/.env (GOOGLE_CLIENT_ID). Copy desktop/.env.example, then restart npm run dev.",
+          authError: missingGoogleClientMessage(),
           settingsOpen: true,
           settingsSection: "accounts",
           signingIn: false,

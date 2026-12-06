@@ -1,6 +1,6 @@
 import http from "node:http";
 import { shell } from "electron";
-import { googleConfig } from "./config.js";
+import { googleConfig, googleMissingClientMessage } from "./config.js";
 import { buildAuthorizationURL } from "./oauthUrl.js";
 import { makePKCE, randomURLSafe } from "./pkce.js";
 import { tokenStore } from "./tokenStore.js";
@@ -40,9 +40,7 @@ function failPending(error: Error): void {
 export async function signInWithGoogle(): Promise<GoogleSession> {
   const clientID = googleConfig.clientID();
   if (!clientID) {
-    throw new GoogleAuthError(
-      "Add a Desktop OAuth client ID in desktop/.env (GOOGLE_CLIENT_ID). See desktop/.env.example.",
-    );
+    throw new GoogleAuthError(googleMissingClientMessage());
   }
 
   cancelGoogleSignIn();

@@ -31,7 +31,9 @@ module.exports = {
     minimumSystemVersion: "12.0",
     hardenedRuntime: signed,
     gatekeeperAssess: false,
-    identity: signed ? process.env.CSC_NAME || undefined : null,
+    // "-" is an ad-hoc signature, same as Tap's signingIdentity. Skipping signing leaves
+    // Electron's original signature, which no longer matches the bundle, so macOS says "damaged".
+    identity: signed ? process.env.CSC_NAME || undefined : "-",
     entitlements: "packaging/entitlements.mac.plist",
     entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
     notarize,

@@ -1,4 +1,5 @@
-import { scheduleConfig } from "./config.js";
+import { relayConfig, scheduleConfig } from "./config.js";
+import { validAccessToken } from "./oauth.js";
 
 const TIMEOUT_MS = 20_000;
 
@@ -66,11 +67,29 @@ export type SchedulePatchBody = {
   sendEarlyVotes?: string[];
 };
 
+async function googleBearer(): Promise<string> {
+  return validAccessToken();
+}
+
+function authHeaders(token: string, extra?: Record<string, string>): Record<string, string> {
+  const relay = relayConfig.get();
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(relay ? { apikey: relay.anonKey } : {}),
+    ...extra,
+  };
+}
+
 export async function postScheduleIngest(payload: ScheduleIngestPayload): Promise<ScheduleIngestResult> {
   const base = scheduleConfig.workerURL();
-  const key = scheduleConfig.ingestKey();
-  if (!base || !key) {
+  if (!base) {
     return { ok: false, error: "Scheduled send is not configured." };
+  }
+  let key: string;
+  try {
+    key = await googleBearer();
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Sign in with Google before scheduling." };
   }
 
   const draftId = payload.draftId.trim();
@@ -85,10 +104,7 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
   try {
     const response = await fetch(`${base}/schedule`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${key}`,
-      },
+      headers: authHeaders(key, { "Content-Type": "application/json" }),
       body: JSON.stringify({
         draftId,
         sendAt,
@@ -159,17 +175,14 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
 
 async function authed(path: string, method: string, body?: unknown): Promise<Response> {
   const base = scheduleConfig.workerURL();
-  const key = scheduleConfig.ingestKey();
-  if (!base || !key) throw new Error("Scheduled send is not configured.");
+  if (!base) throw new Error("Scheduled send is not configured.");
+  const key = await googleBearer();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     return await fetch(`${base}${path}`, {
       method,
-      headers: {
-        Authorization: `Bearer ${key}`,
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
+      headers: authHeaders(key, body === undefined ? {} : { "Content-Type": "application/json" }),
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
       redirect: "error",
@@ -229,9 +242,14 @@ export async function getScheduleIngest(scheduleId: string): Promise<{ ok: boole
 
 export async function deleteScheduleIngest(scheduleId: string): Promise<ScheduleIngestResult> {
   const base = scheduleConfig.workerURL();
-  const key = scheduleConfig.ingestKey();
-  if (!base || !key) {
+  if (!base) {
     return { ok: false, error: "Scheduled send is not configured." };
+  }
+  let key: string;
+  try {
+    key = await googleBearer();
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Sign in with Google before scheduling." };
   }
   const id = scheduleId.trim();
   if (!id) return { ok: false, error: "Missing schedule id." };
@@ -241,7 +259,7 @@ export async function deleteScheduleIngest(scheduleId: string): Promise<Schedule
   try {
     const response = await fetch(`${base}/schedule/${encodeURIComponent(id)}`, {
       method: "DELETE",
-      headers: { Authorization: `Bearer ${key}` },
+      headers: authHeaders(key),
       signal: controller.signal,
       redirect: "error",
     });

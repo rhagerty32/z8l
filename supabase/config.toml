@@ -18,7 +18,12 @@ verify_jwt = false
 enabled = true
 verify_jwt = false
 
-# Scheduled send checks SCHEDULE_INGEST_KEY itself. Cron posts {"cron":true} with that bearer.
+# Scheduled send checks the caller's Google token. Cron posts {"cron":true} with SCHEDULE_INGEST_KEY.
 [functions.scheduled-mail]
+enabled = true
+verify_jwt = false
+
+# Slack code exchange. The app sends its Google token; the Slack client secret stays here.
+[functions.slack-oauth]
 enabled = true
 verify_jwt = false

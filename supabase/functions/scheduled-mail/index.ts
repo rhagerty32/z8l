@@ -1,7 +1,9 @@
 // Scheduled send. The Mac creates a Gmail draft, then this function stores the draft id,
 // send time, and refresh token. A pg_cron job POSTs {"cron":true} every two minutes.
-// Secrets: SCHEDULE_INGEST_KEY, GOOGLE_CLIENT_ID, optional GOOGLE_CLIENT_SECRET, optional REVIEW_LINK_SECRET.
+// Client routes verify the caller's Google token. SCHEDULE_INGEST_KEY is cron only.
+// Secrets: SCHEDULE_INGEST_KEY, GOOGLE_CLIENT_ID (or GOOGLE_OAUTH_CLIENT_IDS), optional GOOGLE_CLIENT_SECRET, optional REVIEW_LINK_SECRET.
 import { serviceRoleKey } from "../_shared/env.ts";
+import { createCertSource, verifyGoogleUser } from "../_shared/google.ts";
 import { scheduleKv } from "../_shared/scheduleKv.ts";
 import {
   plainTextsFromGmailThread,
@@ -16,6 +18,9 @@ declare const Deno: {
   env: { get(name: string): string | undefined };
   serve(handler: (request: Request) => Response | Promise<Response>): unknown;
 };
+
+const doFetch = (url: string, init?: RequestInit) => fetch(url, init);
+const certs = createCertSource(doFetch, () => Date.now());
 
 Deno.serve((request) => handle(request, (name) => Deno.env.get(name)));
 
@@ -63,15 +68,25 @@ function workerCtx(env: (name: string) => string | undefined): WorkerCtx | null 
   const supabaseUrl = env("SUPABASE_URL")?.trim();
   const serviceKey = serviceRoleKey(env);
   const ingestKey = env("SCHEDULE_INGEST_KEY")?.trim() ?? "";
-  const clientId = env("GOOGLE_CLIENT_ID")?.trim() ?? "";
-  if (!supabaseUrl || !serviceKey || !ingestKey || !clientId) return null;
+  const clientIds = allowedClientIds(env);
+  if (!supabaseUrl || !serviceKey || !ingestKey || clientIds.length === 0) return null;
   return {
     kv: scheduleKv(supabaseUrl, serviceKey),
     now: () => Date.now(),
     ingestKey,
     linkSecret: env("REVIEW_LINK_SECRET")?.trim() ?? "",
-    gmail: gmailPorts(clientId, env("GOOGLE_CLIENT_SECRET")?.trim() ?? ""),
+    gmail: gmailPorts(clientIds[0]!, env("GOOGLE_CLIENT_SECRET")?.trim() ?? ""),
+    verifyUser: (token) =>
+      verifyGoogleUser(token, { fetch: doFetch, certs }, { allowedClientIds: clientIds, nowSec: Math.floor(Date.now() / 1000) }),
   };
+}
+
+function allowedClientIds(env: (name: string) => string | undefined): string[] {
+  const raw = env("GOOGLE_OAUTH_CLIENT_IDS")?.trim() || env("GOOGLE_CLIENT_ID")?.trim() || "";
+  return raw
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
 }
 
 function gmailPorts(clientId: string, clientSecret: string): GmailPorts {

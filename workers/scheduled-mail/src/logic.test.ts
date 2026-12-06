@@ -74,6 +74,10 @@ function makeCtx(kv: MemoryKv, hooks?: Partial<WorkerCtx["gmail"]> & { now?: num
     now: () => hooks?.now ?? NOW,
     ingestKey: "ingest",
     linkSecret: SECRET,
+    verifyUser: async (token) => {
+      if (token !== "user") throw new Error("unauthorized");
+      return { email: "ryan@z8l.app" };
+    },
     gmail: {
       refresh: async () => "access",
       sendDraft: async (_access, draftId) => {
@@ -94,7 +98,7 @@ test("send later rows schedule without review fields and reject message content"
   const ok = await route(
     new Request("https://worker.test/schedule", {
       method: "POST",
-      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
       body: JSON.stringify({
         draftId: "d1",
         sendAt: new Date(NOW + 3600_000).toISOString(),
@@ -328,7 +332,7 @@ test("the same idempotency key returns the first schedule", async () => {
   const first = await route(
     new Request("https://worker.test/schedule", {
       method: "POST",
-      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
     ctx,
@@ -341,7 +345,7 @@ test("the same idempotency key returns the first schedule", async () => {
   const retry = await route(
     new Request("https://worker.test/schedule", {
       method: "POST",
-      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, draftId: "draft-v1-retry" }),
     }),
     ctx,
@@ -362,7 +366,7 @@ test("the same idempotency key returns the first schedule", async () => {
   const other = await route(
     new Request("https://worker.test/schedule", {
       method: "POST",
-      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, draftId: "draft-v2", idempotencyKey: "send-1:v2" }),
     }),
     ctx,
@@ -387,6 +391,55 @@ test("dropping the last reviewer keeps the same send time as send later", () => 
   const waiting = applyPatch(reviewRecord({ sendAt: null, untilApproved: true }), { reviewerEmails: [] }, NOW);
   assert.match(waiting.error ?? "", /send time/);
   assert.equal(waiting.record.kind, "review");
+});
+
+test("another Google account cannot read or change a schedule", async () => {
+  const kv = new MemoryKv();
+  const ctx = makeCtx(kv);
+  const created = await route(
+    new Request("https://worker.test/schedule", {
+      method: "POST",
+      headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        draftId: "d1",
+        sendAt: new Date(NOW + 3600_000).toISOString(),
+        refreshToken: "refresh-secret",
+      }),
+    }),
+    ctx,
+  );
+  const { id } = (await created.json()) as { id: string };
+  ctx.verifyUser = async () => ({ email: "other@firm.test" });
+  const got = await route(new Request(`https://worker.test/schedule/${id}`, { headers: { Authorization: "Bearer user" } }), ctx);
+  assert.equal(got.status, 404);
+  const patched = await route(
+    new Request(`https://worker.test/schedule/${id}`, {
+      method: "PATCH",
+      headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
+      body: JSON.stringify({ releaseNow: true }),
+    }),
+    ctx,
+  );
+  assert.equal(patched.status, 404);
+  assert.equal(ctx.sent.length, 0);
+});
+
+test("the shared ingest key is not a client credential", async () => {
+  const kv = new MemoryKv();
+  const ctx = makeCtx(kv);
+  const denied = await route(
+    new Request("https://worker.test/schedule", {
+      method: "POST",
+      headers: { Authorization: "Bearer ingest", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        draftId: "d1",
+        sendAt: new Date(NOW + 3600_000).toISOString(),
+        refreshToken: "refresh-secret",
+      }),
+    }),
+    ctx,
+  );
+  assert.equal(denied.status, 401);
 });
 
 test("confirm page is one frame and does not auto-submit", () => {

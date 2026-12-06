@@ -419,7 +419,9 @@ function placeCaretAtEnd(root: HTMLElement) {
 export function scheduleHelpFor(state: { dataMode: string; scheduleConfigured: boolean }): string | null {
   if (state.dataMode !== "real") return "Sign in with Google to schedule a send.";
   if (!state.scheduleConfigured) {
-    return "Add SCHEDULE_WORKER_URL and SCHEDULE_INGEST_KEY to desktop/.env, then restart.";
+    return import.meta.env.DEV
+      ? "Add the Supabase URL and anon key to desktop/.env, then restart."
+      : "Send later is unavailable in this build.";
   }
   return null;
 }

@@ -134,7 +134,7 @@ In z8l, the Gmail push status in Settings → Accounts shows **On** once the cha
 
 ## Scheduled send
 
-The Mac saves a Gmail draft, then `POST`s the draft id, send time, and refresh token to `scheduled-mail`. A `pg_cron` job calls that function every two minutes. Held reviews are skipped. Message bodies are not stored.
+The Mac saves a Gmail draft, then `POST`s the draft id, send time, and refresh token to `scheduled-mail`, with the person’s Google access token. The function checks that token the same way `gmail-register` does and stores the row under that account. A `pg_cron` job calls the function every two minutes with `SCHEDULE_INGEST_KEY`. That key never goes in the app. Held reviews are skipped. Message bodies are not stored.
 
 ```bash
 supabase db push
@@ -158,11 +158,17 @@ select vault.create_secret('the same SCHEDULE_INGEST_KEY', 'schedule_ingest_key'
 select vault.create_secret('the anon key', 'schedule_apikey');
 ```
 
-In `desktop/.env`:
+The app finds `scheduled-mail` from `Z8L_SUPABASE_URL`. It does not need `SCHEDULE_INGEST_KEY`.
 
-```
-SCHEDULE_WORKER_URL=https://YOUR_PROJECT_REF.supabase.co/functions/v1/scheduled-mail
-SCHEDULE_INGEST_KEY=the same SCHEDULE_INGEST_KEY
+Slack connect posts the loopback code to `slack-oauth`. The function holds the Slack secret and returns the user token.
+
+```bash
+supabase secrets set \
+  SLACK_CLIENT_ID="the Slack app client id" \
+  SLACK_CLIENT_SECRET="the Slack app client secret"
+
+supabase functions deploy slack-oauth --no-verify-jwt
+supabase functions deploy scheduled-mail --no-verify-jwt
 ```
 
 A daily GitHub Action (`.github/workflows/supabase-keepalive.yml`) runs three reads of `_keepalive` so the free project is not paused for inactivity. That ping does not send mail. Repository secrets for that workflow are `SUPABASE_URL` and `SUPABASE_ANON_KEY`.

@@ -694,8 +694,9 @@ export function SlackCard() {
         </div>
         {!slack.oauthConfigured && !preview ? (
           <p className="plugin-note">
-            Add <code>SLACK_CLIENT_ID</code> and <code>SLACK_CLIENT_SECRET</code> to <code>desktop/.env</code>. Register
-            redirect URL <code>http://127.0.0.1:53821/slack/oauth</code> on your Slack app.
+            {import.meta.env.DEV
+              ? "Add SLACK_CLIENT_ID to desktop/.env. Register redirect URL http://127.0.0.1:53821/slack/oauth on the Slack app."
+              : "This build cannot connect Slack."}
           </p>
         ) : null}
         {slack.connecting ? (

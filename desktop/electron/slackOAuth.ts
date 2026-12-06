@@ -1,6 +1,7 @@
 import http from "node:http";
 import { shell } from "electron";
-import { slackConfig } from "./config.js";
+import { relayConfig, slackConfig } from "./config.js";
+import { validAccessToken } from "./oauth.js";
 import { randomURLSafe } from "./pkce.js";
 import { slackTokenStore, type SlackSession } from "./slackToken.js";
 import { authDonePage } from "./authPage.js";
@@ -55,19 +56,48 @@ export function slackOAuthConfigured(): boolean {
 
 export async function signInWithSlack(): Promise<SlackSession> {
   const clientID = slackConfig.clientID();
-  const clientSecret = slackConfig.clientSecret();
-  if (!clientID || !clientSecret) {
+  if (!slackConfig.isConfigured() || !clientID) {
+    const packaged = Boolean(process.resourcesPath) && !process.defaultApp;
     throw new SlackAuthError(
-      "Add SLACK_CLIENT_ID and SLACK_CLIENT_SECRET in desktop/.env. See desktop/.env.example.",
+      packaged
+        ? "This build cannot connect Slack."
+        : "Add SLACK_CLIENT_ID to desktop/.env. The Slack secret stays in Supabase.",
     );
   }
 
   cancelSlackSignIn();
   const state = randomURLSafe();
   const code = await waitForCode(state);
-  const session = await exchangeCode({ clientID, clientSecret, code });
+  const secret = slackConfig.clientSecret();
+  const session = secret ? await exchangeCode({ clientID, clientSecret: secret, code }) : await exchangeViaSupabase(code);
   slackTokenStore.save(session);
   return session;
+}
+
+async function exchangeViaSupabase(code: string): Promise<SlackSession> {
+  const relay = relayConfig.get();
+  if (!relay) throw new SlackAuthError("This build has no Supabase URL, so Slack cannot connect.");
+  const googleToken = await validAccessToken();
+  const response = await fetch(`${relay.functionsUrl}/slack-oauth`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${googleToken}`,
+      apikey: relay.anonKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ code }),
+  });
+  const payload = (await response.json().catch(() => null)) as Partial<SlackSession> & { error?: string } | null;
+  if (!response.ok || !payload?.accessToken) {
+    throw new SlackAuthError(payload?.error || "Slack token exchange failed.");
+  }
+  return {
+    accessToken: payload.accessToken,
+    userId: payload.userId ?? "",
+    teamId: payload.teamId ?? "",
+    teamName: payload.teamName ?? "",
+    userName: payload.userName ?? "",
+  };
 }
 
 function waitForCode(state: string): Promise<string> {

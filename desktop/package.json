@@ -2,7 +2,7 @@
   "name": "z8l",
   "productName": "z8l",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "z8l Electron client — mail that reads like a conversation",
   "author": "z8l",
   "type": "module",

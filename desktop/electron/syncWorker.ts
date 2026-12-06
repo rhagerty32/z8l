@@ -3,6 +3,7 @@ import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
 import { isEmptyDiff, MailMirror } from "./snapshotDiff.js";
 import { restoreConversationFields, restoreRemovedConversation } from "./writeRollback.js";
+import { deleteGmailDrafts, isLocalComposeDraftID, removeDraftMessages } from "./draftDelete.js";
 import {
   formatGmailQuotaWait,
   GmailAPIClient,
@@ -383,6 +384,16 @@ class SyncWorker {
   }
 
   async deleteMessage(conversationID: string, messageID: string): Promise<void> {
+    if (isLocalComposeDraftID(conversationID)) {
+      console.warn("[z8l] deleteMessage got a local compose draft; the renderer owns those:", conversationID);
+      return;
+    }
+    const target = (this.cache.messages[conversationID] ?? []).find((message) => message.id === messageID);
+    if (target?.isDraft && target.gmailMessageID) {
+      // Gmail drafts only go away through drafts.delete. Dropping it locally (or trashing the thread) brings it back.
+      await this.deleteDrafts(conversationID, [messageID]);
+      return;
+    }
     const remaining = (this.cache.messages[conversationID] ?? []).filter((message) => message.id !== messageID);
     if (remaining.length === 0) {
       await this.trash(conversationID);
@@ -916,8 +927,17 @@ class SyncWorker {
   }
 
   async trash(conversationID: string): Promise<void> {
+    if (isLocalComposeDraftID(conversationID)) {
+      console.warn("[z8l] trash got a local compose draft; the renderer owns those:", conversationID);
+      return;
+    }
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
+    if (conversation.mailbox === "drafts") {
+      // Gmail drafts can't be trashed, and threads.trash would also trash any real messages in the thread.
+      await this.deleteDrafts(conversationID);
+      return;
+    }
     if (conversation.mailbox === "trash") {
       const undo = this.undoRemoval(conversationID);
       this.cache = removeConversations(this.cache, [conversationID]);
@@ -936,6 +956,47 @@ class SyncWorker {
     if (conversation.forkParentID || !conversation.gmailThreadID) return;
     const threadID = conversation.gmailThreadID;
     await this.trashRemote(conversationID, threadID, undo);
+  }
+
+  /**
+   * Delete Gmail drafts in a conversation (all of them, or only `messageIDs`) with `drafts.delete`.
+   * Non-draft messages are left alone. The cache change shows first; a failed delete puts back only
+   * the drafts that failed. A draft already deleted elsewhere counts as deleted. Permanent, like
+   * Gmail's own Discard drafts, so there is no Undo.
+   */
+  async deleteDrafts(conversationID: string, messageIDs?: string[]): Promise<void> {
+    if (isLocalComposeDraftID(conversationID)) return;
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    if (!messageIDs && (this.cache.messages[conversationID] ?? []).length === 0) {
+      // Sync can list a Drafts thread before its messages are cached. Load them so there is something to delete.
+      await this.hydrateThread(conversationID).catch(() => undefined);
+    }
+    const removal = removeDraftMessages(this.cache, conversationID, messageIDs);
+    if (removal.removed.length === 0) {
+      console.warn("[z8l] no Gmail drafts to delete in", conversationID);
+      return;
+    }
+    this.cache = removal.cache;
+    this.persist();
+    this.push();
+    if (this.prefs.dataMode !== "real") return;
+    await this.labelBatcher.drain();
+    const threadID = conversation.gmailThreadID;
+    if (threadID) this.echoes.note([threadID], [], ["DRAFT"]);
+    let failed = removal.removed;
+    await this.writeToGmail(
+      "deleteDraft",
+      conversationID,
+      () => {
+        this.cache = removal.restore(failed)(this.cache);
+      },
+      async (client) => {
+        const result = await deleteGmailDrafts(client, removal.removed);
+        failed = result.failed;
+        if (result.failed.length > 0) throw result.error ?? new Error("Couldn’t delete the draft in Gmail.");
+      },
+    );
   }
 
   /** Trash stays a per-thread call. Queued label writes go first so they cannot land after it. */

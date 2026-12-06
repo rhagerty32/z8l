@@ -86,7 +86,15 @@ export type MailDelta = BootstrapFlags & {
   focusConversationID?: string;
 };
 
-export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "markUnread" | "setSpam" | "unspam";
+export type WriteFailureOp =
+  | "archive"
+  | "unarchive"
+  | "trash"
+  | "deleteDraft"
+  | "markRead"
+  | "markUnread"
+  | "setSpam"
+  | "unspam";
 
 /** A Gmail write failed after its optimistic change was shown; main already rolled it back. */
 export type WriteFailure = {

@@ -47,8 +47,13 @@ const KEEP_STYLE = new Set([
   "text-align",
 ]);
 
-export function isPlainPaste(event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }): boolean {
-  return event.shiftKey && (event.metaKey || event.ctrlKey);
+export function isPlainPaste(event: {
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  clipboardData?: DataTransfer | null;
+}): boolean {
+  return Boolean(event.shiftKey && (event.metaKey || event.ctrlKey));
 }
 
 export function clipboardOffersFile(data: { types?: ArrayLike<string>; files?: ArrayLike<unknown> }): boolean {

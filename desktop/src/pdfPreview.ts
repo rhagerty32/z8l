@@ -3,7 +3,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-const cache = new Map<string, Promise<string[]>>();
+const cache = new Map<string, Promise<PdfPageImage[]>>();
 const MAX_PAGES = 12;
 
 function bytesFromDataUrl(src: string): Uint8Array | null {

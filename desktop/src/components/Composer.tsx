@@ -1791,7 +1791,7 @@ export function Composer({
               const data = e.clipboardData;
               const root = ref.current;
               if (!data || !root) return;
-              if (isPlainPaste(e)) {
+              if (isPlainPaste(e.nativeEvent)) {
                 const plain = data.getData("text/plain");
                 if (!plain) return;
                 e.preventDefault();

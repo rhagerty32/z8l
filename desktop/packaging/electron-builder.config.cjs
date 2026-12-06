@@ -36,4 +36,17 @@ module.exports = {
     entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
     notarize,
   },
+  dmg: {
+    title: "z8l",
+    icon: "packaging/dmg/volume.icns",
+    background: "packaging/dmg/background.png",
+    // Window size is the pixel size of background.png (the @2x sibling is only for sharpness).
+    // A 2x file used alone opens a window twice as big as this artwork.
+    iconSize: 128,
+    window: { width: 660, height: 400 },
+    contents: [
+      { x: 180, y: 188, type: "file" },
+      { x: 480, y: 188, type: "link", path: "/Applications" },
+    ],
+  },
 };

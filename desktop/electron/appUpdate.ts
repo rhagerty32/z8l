@@ -1,6 +1,12 @@
+import { createRequire } from "node:module";
 import { app } from "electron";
-import { autoUpdater } from "electron-updater";
+import type { AppUpdater } from "electron-updater";
 import { broadcastToWindows } from "./ipcSend.js";
+
+// electron-updater is CommonJS and exposes autoUpdater through a getter.
+// A named ESM import throws inside the packaged app.
+const require = createRequire(import.meta.url);
+const { autoUpdater } = require("electron-updater") as { autoUpdater: AppUpdater };
 
 export type UpdatePhase = "idle" | "checking" | "current" | "downloading" | "restarting" | "error";
 

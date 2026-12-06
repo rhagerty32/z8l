@@ -2,12 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Values a downloaded build needs. These identify the app. Passwords (Slack secret, schedule ingest
- * key, Google client secret) stay in Supabase and are not in this list.
+ * Values a downloaded build needs. The Google client secret is included because this Desktop client
+ * rejects token exchange without it. Google does not treat an installed-app secret as confidential.
+ * The Slack secret and the schedule ingest key stay in Supabase and are not in this list.
  */
 export const BUNDLED_PUBLIC_KEYS = [
   "GOOGLE_CLIENT_ID",
   "Z8L_GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "Z8L_GOOGLE_CLIENT_SECRET",
   "SUPABASE_URL",
   "Z8L_SUPABASE_URL",
   "SUPABASE_ANON_KEY",
@@ -80,6 +83,7 @@ export function assignBundledEnv(env: NodeJS.ProcessEnv, text: string): void {
 export function missingPublicValues(values: Record<string, string>): string[] {
   const missing: string[] = [];
   if (!values.GOOGLE_CLIENT_ID && !values.Z8L_GOOGLE_CLIENT_ID) missing.push("GOOGLE_CLIENT_ID");
+  if (!values.GOOGLE_CLIENT_SECRET && !values.Z8L_GOOGLE_CLIENT_SECRET) missing.push("GOOGLE_CLIENT_SECRET");
   if (!values.SUPABASE_URL && !values.Z8L_SUPABASE_URL) missing.push("SUPABASE_URL");
   if (!values.SUPABASE_ANON_KEY && !values.Z8L_SUPABASE_ANON_KEY) missing.push("SUPABASE_ANON_KEY");
   if (!values.SLACK_CLIENT_ID && !values.Z8L_SLACK_CLIENT_ID) missing.push("SLACK_CLIENT_ID");

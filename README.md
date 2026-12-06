@@ -207,13 +207,14 @@ git push origin v0.1.0
 
 That workflow builds Apple Silicon and Intel `.dmg` files, plus the `.zip` files the in-app updater downloads, and publishes them to [GitHub Releases](https://github.com/rhagerty32/z8l/releases). The updater reads `latest-mac.yml` from the latest release.
 
-A downloaded build has no `desktop/.env`. The workflow bakes the public app identity into the app: the Google client ID, the Supabase URL, the anon key, and the Slack client ID. The Slack secret and the schedule ingest key stay in Supabase. The build stops if any of those four public values is missing.
+A downloaded build has no `desktop/.env`. The workflow bakes the Google client ID and secret, the Supabase URL, the anon key, and the Slack client ID into the app. The Slack secret and the schedule ingest key stay in Supabase. The build stops if any of those values is missing.
 
 Apple signing uses the same secret names as Tap. With them set, the build is Developer ID signed and notarized. Without them, the release is still published and macOS treats the app as unsigned.
 
 | Secret | What it is |
 | --- | --- |
 | `GOOGLE_CLIENT_ID` | Desktop OAuth client ID. Required |
+| `GOOGLE_CLIENT_SECRET` | Desktop OAuth client secret. Required. Google rejects this client's token exchange without it |
 | `SUPABASE_URL` | Public Supabase project URL. Required |
 | `SUPABASE_ANON_KEY` | Public anon key. Required |
 | `SLACK_CLIENT_ID` | Slack app client ID. Required |

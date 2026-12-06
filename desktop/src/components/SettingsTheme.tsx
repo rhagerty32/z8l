@@ -993,13 +993,18 @@ function DialTrack({
 }
 
 function AppIconPicker() {
-  const [appIcon, setAppIcon] = useState<AppIconStyle>("system");
-  const [deviceDark, setDeviceDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const api = desktopAPI();
+  // Start from the choice main handed this window, so the saved icon is selected
+  // on first paint instead of flashing System until IPC answers.
+  const [appIcon, setAppIcon] = useState<AppIconStyle>(() => api?.initialAppIcon ?? "system");
+  const [deviceDark, setDeviceDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+  const pickedRef = useRef(false);
 
   useEffect(() => {
     void api?.appIcon?.().then((style) => {
-      if (style) setAppIcon(style);
+      // A click that landed before this answer wins; don't snap back to the old choice.
+      if (style && !pickedRef.current) setAppIcon(style);
     });
   }, [api]);
 
@@ -1033,6 +1038,7 @@ function AppIconPicker() {
               }
               data-theme-item=""
               onClick={() => {
+                pickedRef.current = true;
                 setAppIcon(option.id);
                 void api?.setAppIcon?.(option.id);
               }}

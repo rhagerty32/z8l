@@ -431,6 +431,8 @@ export type DesktopAPI = {
   slackListConversations?: (query: string) => Promise<SlackConversation[]>;
   slackSend?: (payload: SlackSendPayload) => Promise<void>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
+  /** Saved app icon at window creation, so Settings paints it without waiting on IPC. */
+  initialAppIcon?: AppIconStyle | null;
   appIcon?: () => Promise<AppIconStyle>;
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;
   /** prefs.json `shortcuts`, or null if nothing was ever saved there. */

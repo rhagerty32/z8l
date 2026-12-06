@@ -1,5 +1,22 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Main passes the saved app icon choice as `--z8l-app-icon=<style>` (see
+// electron/appIconChoice.ts APP_ICON_ARG_PREFIX) so Settings paints it on the
+// first frame instead of flashing "System" until IPC answers.
+const APP_ICON_ARG_PREFIX = "--z8l-app-icon=";
+const APP_ICON_STYLES = ["system", "light", "dark", "clear"];
+
+function initialAppIconFromArgv(argv) {
+  if (!Array.isArray(argv)) return null;
+  for (let i = argv.length - 1; i >= 0; i -= 1) {
+    const arg = argv[i];
+    if (typeof arg !== "string" || !arg.startsWith(APP_ICON_ARG_PREFIX)) continue;
+    const value = arg.slice(APP_ICON_ARG_PREFIX.length);
+    return APP_ICON_STYLES.includes(value) ? value : null;
+  }
+  return null;
+}
+
 contextBridge.exposeInMainWorld("z8l", {
   platform: process.platform,
   bootstrap: () => ipcRenderer.invoke("z8l:bootstrap"),
@@ -51,6 +68,7 @@ contextBridge.exposeInMainWorld("z8l", {
   slackListConversations: (query) => ipcRenderer.invoke("z8l:slack-list-conversations", query),
   slackSend: (payload) => ipcRenderer.invoke("z8l:slack-send", payload),
   setTheme: (theme) => ipcRenderer.invoke("z8l:set-theme", theme),
+  initialAppIcon: initialAppIconFromArgv(process.argv),
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
   shortcutPrefs: () => ipcRenderer.invoke("z8l:shortcut-prefs"),

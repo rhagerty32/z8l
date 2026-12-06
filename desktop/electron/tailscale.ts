@@ -56,12 +56,23 @@ export type TailscaleTyper = {
   ids: string[];
 };
 
+export type StatusErrorKind = "timeout" | "exec" | "parse";
+
 export type TailscaleSnapshot = {
   cliFound: boolean;
   backendState: string;
   connected: boolean;
+  /** z8l's teammate channel is open AND Tailscale is connected. Never true while Tailscale is off. */
   listening: boolean;
   help: string;
+  /** False until the first Tailscale status check has finished. */
+  checked: boolean;
+  /** Why the last status check failed. Null when it did not fail. */
+  statusError: StatusErrorKind | null;
+  /** Error code from the last failed attempt to open the teammate channel (for example EADDRINUSE). Null when it is open or has not failed. */
+  listenError: string | null;
+  /** When Tailscale was last seen connected, in ms since the epoch. Null if never in this run. */
+  lastConnectedAt: number | null;
   tailnet: string | null;
   self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
   peers: TailscalePeer[];
@@ -83,6 +94,10 @@ const emptySnapshot = (): TailscaleSnapshot => ({
   connected: false,
   listening: false,
   help: "Checking Tailscale…",
+  checked: false,
+  statusError: null,
+  listenError: null,
+  lastConnectedAt: null,
   tailnet: null,
   self: null,
   peers: [],
@@ -157,6 +172,30 @@ function forgetCli() {
 async function runTailscaleStatus(cli: string): Promise<string> {
   const { stdout } = await execFileAsync(cli, ["status", "--json"], { timeout: STATUS_TIMEOUT_MS, maxBuffer: 8_000_000 });
   return stdout;
+}
+
+export const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
+
+/** Open the Tailscale app. macOS launches it; anywhere else (or if it will not launch) the download page opens instead. */
+export async function openTailscaleApp(
+  deps: {
+    platform?: NodeJS.Platform;
+    run?: (file: string, args: string[]) => Promise<unknown>;
+    openExternal: (url: string) => unknown;
+  },
+): Promise<"opened" | "download"> {
+  const platform = deps.platform ?? process.platform;
+  const run = deps.run ?? ((file: string, args: string[]) => execFileAsync(file, args, { timeout: 5000 }));
+  if (platform === "darwin") {
+    try {
+      await run("open", ["-a", "Tailscale"]);
+      return "opened";
+    } catch {
+      /* not installed or would not launch: fall through to the download page */
+    }
+  }
+  await deps.openExternal(TAILSCALE_DOWNLOAD_URL);
+  return "download";
 }
 
 /** Cheap fingerprint of the Mac's network interfaces and addresses. A change means Wi-Fi, VPN or Tailscale moved. */
@@ -247,19 +286,22 @@ export function describeBindError(code: string): string {
   return `z8l could not listen for other apps on the tailnet${code ? ` (${code})` : ""}. z8l keeps retrying.`;
 }
 
-/** Short, plain reason `tailscale status` failed, for the existing Tailscale note. */
+/** Why `tailscale status --json` failed: it timed out, the CLI would not run or exited with an error, or its output was not JSON. */
+export function statusFailureKind(err: unknown): StatusErrorKind {
+  const rec = asRecord(err);
+  if (rec?.killed === true || errorCode(err) === "ETIMEDOUT") return "timeout";
+  if (err instanceof SyntaxError) return "parse";
+  return "exec";
+}
+
+/** Short, plain reason `tailscale status` failed, for the help note. */
 export function describeStatusError(err: unknown): string {
   const rec = asRecord(err);
   const code = errorCode(err);
-  if (rec?.killed === true || code === "ETIMEDOUT") {
-    return `Tailscale did not answer within ${STATUS_TIMEOUT_MS / 1000} seconds.`;
-  }
-  if (code === "ENOENT" || code === "EACCES") {
-    return "z8l could not run the Tailscale app or CLI that it found.";
-  }
-  if (err instanceof SyntaxError) {
-    return "Tailscale gave z8l a status z8l could not read.";
-  }
+  const kind = statusFailureKind(err);
+  if (kind === "timeout") return `Tailscale did not answer within ${STATUS_TIMEOUT_MS / 1000} seconds.`;
+  if (code === "ENOENT" || code === "EACCES") return "z8l could not run the Tailscale app or CLI that it found.";
+  if (kind === "parse") return "Tailscale gave z8l a status z8l could not read.";
   const stderr = asString(rec?.stderr).trim().split("\n")[0]?.trim().slice(0, 140) ?? "";
   if (stderr) return `Tailscale said: ${stderr}`;
   return "Tailscale's status check failed.";
@@ -365,7 +407,10 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
   let identity: TailscaleIdentity = { email: "", name: "" };
   let typingIds: string[] = [];
   let typingOn = false;
-  let listening = false;
+  let bound = false;
+  let checked = false;
+  let lastConnectedAt: number | null = null;
+  let statusKind: StatusErrorKind | null = null;
   let cliFound = false;
   let parsed: ParsedStatus = { backendState: "unknown", tailnet: null, self: null, peers: [] };
   const z8l = new Map<string, Z8lHit>();
@@ -421,12 +466,19 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       const ids = clipIds([...(prev?.ids ?? []), ...hit.ids]);
       typerByEmail.set(email, { email: hit.email.trim(), name: hit.name.trim() || hit.email.trim(), ids });
     }
+    const connected = cliFound && parsed.backendState === "Running" && Boolean(parsed.self?.ip);
+    if (connected) lastConnectedAt = now;
     snapshot = {
       cliFound,
       backendState: parsed.backendState,
-      connected: cliFound && parsed.backendState === "Running" && Boolean(parsed.self?.ip),
-      listening,
-      help: helpFor(cliFound, parsed.backendState, listening, bindError, statusError),
+      connected,
+      // The socket can be bound while Tailscale is off. That is not "listening on the tailnet".
+      listening: bound && connected,
+      help: helpFor(cliFound, parsed.backendState, bound, bindError, statusError),
+      checked,
+      statusError: statusKind,
+      listenError: bound ? null : bindError,
+      lastConnectedAt,
       tailnet: parsed.tailnet,
       self: parsed.self,
       peers,
@@ -440,7 +492,7 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
   }
 
   function send(ip: string, packet: PresencePacket) {
-    if (!socket || !listening) return;
+    if (!socket || !bound) return;
     if (!isTailscaleIPv4(ip) || ip === parsed.self?.ip) return;
     let payload: PresencePacket = packet;
     let body = Buffer.from(JSON.stringify(payload), "utf8");
@@ -584,9 +636,11 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       cli = null;
     }
     cliFound = Boolean(cli);
+    checked = true;
     if (!cli) {
       statusFailures = 0;
       statusError = null;
+      statusKind = null;
       parsed = UNKNOWN_STATUS;
       emit();
       return;
@@ -595,9 +649,11 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       parsed = parseStatus(JSON.parse(await runStatus(cli)));
       statusFailures = 0;
       statusError = null;
+      statusKind = null;
     } catch (err) {
       statusFailures += 1;
       statusError = describeStatusError(err);
+      statusKind = statusFailureKind(err);
       const code = errorCode(err);
       if (code === "ENOENT") forgetCli();
       // One bad call (busy app, sleep, 4 s timeout) keeps the last good status. Two in a row reset it.
@@ -626,7 +682,7 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
   function closeSocket() {
     const old = socket;
     socket = null;
-    listening = false;
+    bound = false;
     if (!old) return;
     old.removeAllListeners("message");
     // A late error from a socket we already dropped must not crash the main process.
@@ -673,7 +729,7 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
     try {
       next.bind(port, () => {
         if (socket !== next) return;
-        listening = true;
+        bound = true;
         bindError = null;
         rebindAttempt = 0;
         emit();

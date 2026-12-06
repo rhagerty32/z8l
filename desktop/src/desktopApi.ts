@@ -283,6 +283,10 @@ export type TailscaleSnapshot = {
   connected: boolean;
   listening: boolean;
   help: string;
+  checked?: boolean;
+  statusError?: "timeout" | "exec" | "parse" | null;
+  listenError?: string | null;
+  lastConnectedAt?: number | null;
   tailnet: string | null;
   self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
   peers: TailscalePeer[];
@@ -482,6 +486,10 @@ export type DesktopAPI = {
     prompt: string;
   }) => Promise<WebhookPostResult>;
   tailscale?: () => Promise<TailscaleSnapshot>;
+  /** Open the Tailscale app (or its download page if it cannot be opened). */
+  openTailscale?: () => Promise<"opened" | "download">;
+  /** Rebind the teammate channel and recheck Tailscale right now. */
+  retryTailscale?: () => Promise<void>;
   setTailscaleIdentity?: (identity: { email: string; name: string }) => Promise<void> | void;
   setTailscaleTyping?: (payload: { ids: string[]; typing: boolean }) => Promise<void> | void;
   /** Write attachment bytes to a temp file so a later drag can leave the app. */

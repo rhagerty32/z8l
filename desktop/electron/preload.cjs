@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld("z8l", {
   cancelAllSnoozeNotifications: () => ipcRenderer.invoke("z8l:cancel-all-snooze-notifications"),
   postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
   tailscale: () => ipcRenderer.invoke("z8l:tailscale"),
+  openTailscale: () => ipcRenderer.invoke("z8l:tailscale-open"),
+  retryTailscale: () => ipcRenderer.invoke("z8l:tailscale-retry"),
   setTailscaleIdentity: (identity) => ipcRenderer.send("z8l:tailscale-identity", identity),
   setTailscaleTyping: (payload) => ipcRenderer.send("z8l:tailscale-typing", payload),
   stageAttachmentFile: (payload) => ipcRenderer.invoke("z8l:stage-attachment-file", payload),

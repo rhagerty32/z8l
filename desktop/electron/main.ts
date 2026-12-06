@@ -50,7 +50,7 @@ import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
-import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
+import { createTailscalePresence, openTailscaleApp, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
@@ -548,6 +548,10 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
   ipcMain.handle("z8l:tailscale", () => tailscale.snapshot());
+  ipcMain.handle("z8l:tailscale-open", () => openTailscaleApp({ openExternal: (url) => shell.openExternal(url) }));
+  ipcMain.handle("z8l:tailscale-retry", () => {
+    tailscale.restart();
+  });
   ipcMain.handle("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
     if (!next || typeof next !== "object") return;
     tailscale.setIdentity({

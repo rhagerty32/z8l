@@ -5,6 +5,8 @@ import {
   createTailscalePresence,
   describeBindError,
   describeStatusError,
+  openTailscaleApp,
+  TAILSCALE_DOWNLOAD_URL,
   isTailscaleIPv4,
   type TailscaleDeps,
   type TailscaleSnapshot,
@@ -388,4 +390,238 @@ test("error text for bind and status failures", () => {
   assert.match(describeStatusError(new SyntaxError("bad json")), /could not read/);
   assert.match(describeStatusError(Object.assign(new Error("x"), { stderr: "failed to connect to local tailscaled\nmore" })), /^Tailscale said: failed to connect to local tailscaled$/);
   assert.equal(describeStatusError(new Error("x")), "Tailscale's status check failed.");
+});
+
+// ---- Bug (b): "listening" must never be reported while Tailscale is off ----
+
+test("listening is false while Tailscale is off, even though the socket is bound", async () => {
+  const port = await freePort();
+  const h = harness(port);
+  try {
+    h.setStatus(async () => statusJson("Stopped"));
+    h.presence.start();
+    await waitFor(() => h.latest().backendState === "Stopped", "stopped read");
+    await waitFor(() => h.sockets.length >= 1, "socket exists");
+    // Prove the socket really is bound, so the false below comes from the Tailscale gate and not from a failed bind.
+    await sleep(60);
+    assert.doesNotThrow(() => h.sockets[0]!.address());
+    assert.equal(h.latest().connected, false);
+    assert.equal(h.latest().listening, false);
+    assert.equal(h.latest().listenError, null);
+
+    h.setStatus(async () => statusJson("Running"));
+    await waitFor(() => h.latest().connected && h.latest().listening, "listening once Tailscale is running");
+  } finally {
+    h.presence.stop();
+  }
+});
+
+test("listening drops to false when Tailscale is turned off while z8l is open, and returns when it is back on", async () => {
+  const port = await freePort();
+  const h = harness(port);
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().listening, "listening");
+    h.setStatus(async () => statusJson("Stopped"));
+    await waitFor(() => h.latest().backendState === "Stopped", "stopped");
+    assert.equal(h.latest().listening, false);
+    h.setStatus(async () => statusJson("Running"));
+    await waitFor(() => h.latest().listening, "listening again");
+  } finally {
+    h.presence.stop();
+  }
+});
+
+test("listening is false when Tailscale is running but has no address, signed out, or the status check fails", async () => {
+  const port = await freePort();
+  const h = harness(port, { statusEveryMs: 15, statusFailingEveryMs: 25 });
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().listening, "listening");
+    for (const state of ["NeedsLogin", "NeedsMachineAuth", "Starting"]) {
+      h.setStatus(async () => statusJson(state));
+      await waitFor(() => h.latest().backendState === state, state);
+      assert.equal(h.latest().listening, false, `${state} must not read as listening`);
+    }
+    h.setStatus(async () => JSON.stringify({ BackendState: "Running", Self: { HostName: "h", UserID: 1, TailscaleIPs: [] }, User: {} }));
+    await waitFor(() => h.latest().backendState === "Running" && !h.latest().self, "running without an address");
+    assert.equal(h.latest().connected, false);
+    assert.equal(h.latest().listening, false);
+
+    h.setStatus(async () => {
+      throw Object.assign(new Error("x"), { killed: true });
+    });
+    await waitFor(() => h.latest().backendState === "unknown", "status check failing");
+    assert.equal(h.latest().listening, false);
+  } finally {
+    h.presence.stop();
+  }
+});
+
+test("listening is false when the Tailscale CLI is not installed", async () => {
+  const port = await freePort();
+  const h = harness(port, { findCli: async () => null });
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().checked, "first check done");
+    await sleep(60);
+    assert.equal(h.latest().cliFound, false);
+    assert.equal(h.latest().listening, false);
+  } finally {
+    h.presence.stop();
+  }
+});
+
+// ---- Bug (a): once the teammate connection fails it keeps retrying with no restart ----
+
+test("teammate connection keeps retrying across a long outage and recovers without a restart", async () => {
+  const port = await freePort();
+  const blocker = await occupy(port);
+  const h = harness(port, { rebindMinMs: 5, rebindMaxMs: 20 });
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().connected, "Tailscale connected");
+    await waitFor(() => h.latest().listenError === "EADDRINUSE", "listenError captured");
+    assert.equal(h.latest().listening, false);
+    // Far more attempts than the doubling phase, so the capped steady-state retry is what keeps going.
+    await waitFor(() => h.sockets.length >= 12, "twelve attempts", 5000);
+    assert.equal(h.latest().listening, false);
+    assert.equal(h.latest().listenError, "EADDRINUSE");
+
+    await closeSocket(blocker);
+    await waitFor(() => h.latest().listening, "recovered after the port came free");
+    assert.equal(h.latest().listenError, null);
+  } finally {
+    h.presence.stop();
+    try {
+      blocker.close();
+    } catch {
+      /* closed */
+    }
+  }
+});
+
+test("retry keeps going while Tailscale is off, and listening only turns true once both are ready", async () => {
+  const port = await freePort();
+  const blocker = await occupy(port);
+  const h = harness(port, { rebindMinMs: 5, rebindMaxMs: 20 });
+  try {
+    h.setStatus(async () => statusJson("Stopped"));
+    h.presence.start();
+    await waitFor(() => h.latest().backendState === "Stopped", "stopped");
+    await waitFor(() => h.sockets.length >= 5, "retries during the Tailscale outage");
+    await closeSocket(blocker);
+    await sleep(80);
+    assert.equal(h.latest().listening, false, "port is free but Tailscale is still off");
+    h.setStatus(async () => statusJson("Running"));
+    await waitFor(() => h.latest().listening, "listening once Tailscale is on");
+  } finally {
+    h.presence.stop();
+    try {
+      blocker.close();
+    } catch {
+      /* closed */
+    }
+  }
+});
+
+test("restart() ('Try again') while the port is still blocked fails cleanly and keeps retrying, then succeeds when freed", async () => {
+  const port = await freePort();
+  const blocker = await occupy(port);
+  const h = harness(port, { rebindMinMs: 5, rebindMaxMs: 20 });
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().listenError === "EADDRINUSE", "blocked");
+    h.presence.restart();
+    await waitFor(() => h.latest().listenError === "EADDRINUSE", "still blocked after Try again");
+    assert.equal(h.latest().listening, false);
+    await closeSocket(blocker);
+    h.presence.restart();
+    await waitFor(() => h.latest().listening, "Try again works once the port is free");
+  } finally {
+    h.presence.stop();
+    try {
+      blocker.close();
+    } catch {
+      /* closed */
+    }
+  }
+});
+
+// ---- Snapshot fields the card reads ----
+
+test("snapshot says whether the first check finished and remembers when Tailscale was last connected", async () => {
+  const port = await freePort();
+  const h = harness(port);
+  try {
+    assert.equal(h.latest().checked, false);
+    assert.equal(h.latest().lastConnectedAt, null);
+    h.presence.start();
+    await waitFor(() => h.latest().checked && h.latest().connected, "checked and connected");
+    const at = h.latest().lastConnectedAt;
+    assert.ok(typeof at === "number" && at > 0);
+    h.setStatus(async () => statusJson("Starting"));
+    await waitFor(() => h.latest().backendState === "Starting", "starting");
+    assert.equal(h.latest().connected, false);
+    assert.ok((h.latest().lastConnectedAt ?? 0) >= at!, "last connected time survives the outage");
+  } finally {
+    h.presence.stop();
+  }
+});
+
+test("statusError says why the check failed: timeout, exec or parse; it clears on success", async () => {
+  const port = await freePort();
+  const h = harness(port, { statusEveryMs: 10, statusFailingEveryMs: 15 });
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().connected, "connected");
+    assert.equal(h.latest().statusError, null);
+    const cases: Array<[unknown, string]> = [
+      [Object.assign(new Error("t"), { killed: true }), "timeout"],
+      [Object.assign(new Error("e"), { code: 1, stderr: "failed to connect to local tailscaled" }), "exec"],
+      [new SyntaxError("bad json"), "parse"],
+    ];
+    for (const [err, kind] of cases) {
+      h.setStatus(async () => {
+        throw err;
+      });
+      await waitFor(() => h.latest().statusError === kind, `statusError ${kind}`);
+      assert.equal(h.latest().backendState === "unknown" || h.latest().connected, true);
+    }
+    h.setStatus(async () => "this is not json");
+    await waitFor(() => h.latest().statusError === "parse", "real junk output is a parse failure");
+    h.setStatus(async () => statusJson());
+    await waitFor(() => h.latest().statusError === null && h.latest().connected, "cleared on success");
+  } finally {
+    h.presence.stop();
+  }
+});
+
+test("openTailscaleApp launches the app on macOS and falls back to the download page", async () => {
+  const opened: string[] = [];
+  const ran: string[][] = [];
+  const openExternal = (url: string) => void opened.push(url);
+
+  assert.equal(
+    await openTailscaleApp({ platform: "darwin", run: async (file, args) => void ran.push([file, ...args]), openExternal }),
+    "opened",
+  );
+  assert.deepEqual(ran, [["open", "-a", "Tailscale"]]);
+  assert.deepEqual(opened, []);
+
+  assert.equal(
+    await openTailscaleApp({
+      platform: "darwin",
+      run: async () => {
+        throw new Error("Unable to find application named 'Tailscale'");
+      },
+      openExternal,
+    }),
+    "download",
+  );
+  assert.deepEqual(opened, [TAILSCALE_DOWNLOAD_URL]);
+
+  opened.length = 0;
+  assert.equal(await openTailscaleApp({ platform: "linux", run: async () => assert.fail("must not run on linux"), openExternal }), "download");
+  assert.deepEqual(opened, [TAILSCALE_DOWNLOAD_URL]);
 });

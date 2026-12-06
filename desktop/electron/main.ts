@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent, type NativeImage } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
@@ -688,6 +688,8 @@ app.whenReady().then(() => {
   primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
   syncWorker.restore();
   tailscale.start();
+  // Sleep or a network change can knock the Teammates listener off its socket. Rebind and recheck on wake.
+  powerMonitor.on("resume", () => tailscale.restart());
   createWindow();
   // If macOS still ate the first window during crash recovery, put one on screen.
   setTimeout(() => {

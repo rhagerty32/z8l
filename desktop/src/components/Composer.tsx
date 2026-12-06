@@ -749,11 +749,7 @@ export function Composer({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const clearsTyping =
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        (event.key === "\\" || event.code === "Backslash");
+      const clearsTyping = eventMatchesShortcut(event, "focusSidebar");
       if (event.repeat || !clearsTyping) return;
       const root = ref.current;
       const target = event.target;

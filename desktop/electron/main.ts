@@ -124,14 +124,6 @@ function rendererWebPreferences() {
   };
 }
 
-function isCloseWindowChord(input: Electron.Input) {
-  if (input.type !== "keyDown" || input.isAutoRepeat) return false;
-  if (input.alt || input.shift) return false;
-  if (input.key.toLowerCase() !== "w") return false;
-  if (process.platform === "darwin") return input.meta && !input.control;
-  return input.control && !input.meta;
-}
-
 /** Set once ⌘Q has started. Until then, closing the main window only hides it. */
 let appQuitting = false;
 
@@ -146,19 +138,6 @@ function closeKeepsAppRunning(win: BrowserWindow) {
     if (appQuitting || process.platform !== "darwin") return;
     event.preventDefault();
     app.hide();
-  });
-}
-
-/** Main window: ⌘W closes the open thread, then the window. Pop-out: ⌘W closes that window. */
-function bindCloseChord(win: BrowserWindow, mode: "thread" | "window") {
-  win.webContents.on("before-input-event", (event, input) => {
-    if (!isCloseWindowChord(input)) return;
-    event.preventDefault();
-    if (mode === "window") {
-      win.close();
-      return;
-    }
-    win.webContents.send("z8l:close-thread");
   });
 }
 
@@ -209,7 +188,6 @@ function createWindow() {
     return { action: "deny" };
   });
   closeKeepsAppRunning(win);
-  bindCloseChord(win, "thread");
 
   win.webContents.once("did-fail-load", () => {
     if (!win.isDestroyed() && !win.isVisible()) win.show();
@@ -258,7 +236,6 @@ function openThreadWindow(conversationID: string) {
     void shell.openExternal(url);
     return { action: "deny" };
   });
-  bindCloseChord(win, "window");
   loadRenderer(win, { pop: conversationID });
 }
 

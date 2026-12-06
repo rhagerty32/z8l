@@ -1,4 +1,4 @@
-import { cssColorToHex } from "./composeColors";
+import { cssColorToHex } from "./composeColors.ts";
 
 export type InlineFormatId = "bold" | "italic" | "underline" | "strikethrough";
 

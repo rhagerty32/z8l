@@ -69,7 +69,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
+import { eventMatchesBinding, eventMatchesShortcut, isCloseWindowEvent, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
@@ -273,6 +273,25 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
+      if (isCloseWindowEvent(e)) {
+        e.preventDefault();
+        if (popThreadQuery()) {
+          void desktopAPI()?.windowClose?.();
+          return;
+        }
+        const current = getState();
+        const known = new Set(current.conversations.map((item) => item.id));
+        const threadOpen =
+          current.composing ||
+          Boolean(current.selectedID && known.has(current.selectedID)) ||
+          Boolean(current.threadLayout?.ids.some((id) => known.has(id)));
+        if (threadOpen) {
+          actions().closeReading();
+          return;
+        }
+        void desktopAPI()?.windowClose?.();
+        return;
+      }
       // Read the store at event time so this handler does not need to re-bind when the list cursor moves.
       const state = getState();
 

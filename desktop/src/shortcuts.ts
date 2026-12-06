@@ -33,6 +33,11 @@ export type ShortcutId =
   | "formatBold"
   | "formatItalic"
   | "formatUnderline"
+  | "previewZoomIn"
+  | "previewZoomInAlt"
+  | "previewZoomOut"
+  | "previewZoomOutAlt"
+  | "previewZoomReset"
   | "newMessage"
   | "cancel"
   | "focusReply"
@@ -321,6 +326,41 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Underline",
     description: "Underline the selection in the composer.",
     default: { key: "u", meta: true },
+  },
+  {
+    id: "previewZoomIn",
+    section: "view",
+    label: "Zoom in",
+    description: "Zoom in on an open attachment. Plus and equals both zoom in.",
+    default: { key: "+", shift: true },
+  },
+  {
+    id: "previewZoomInAlt",
+    section: "view",
+    label: "Zoom in (equals)",
+    description: "Zoom in on an open attachment with the equals key.",
+    default: { key: "=" },
+  },
+  {
+    id: "previewZoomOut",
+    section: "view",
+    label: "Zoom out",
+    description: "Zoom out on an open attachment.",
+    default: { key: "-" },
+  },
+  {
+    id: "previewZoomOutAlt",
+    section: "view",
+    label: "Zoom out (underscore)",
+    description: "Zoom out on an open attachment with the underscore key.",
+    default: { key: "_", shift: true },
+  },
+  {
+    id: "previewZoomReset",
+    section: "view",
+    label: "Actual size",
+    description: "Reset an open attachment to its actual size.",
+    default: { key: "0" },
   },
   {
     id: "newMessage",
@@ -1058,6 +1098,11 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   formatBold: ["composer"],
   formatItalic: ["composer"],
   formatUnderline: ["composer"],
+  previewZoomIn: ["menu"],
+  previewZoomInAlt: ["menu"],
+  previewZoomOut: ["menu"],
+  previewZoomOutAlt: ["menu"],
+  previewZoomReset: ["menu"],
   cancel: ["composer", "settings"],
   newMessage: ["global"],
   focusReply: ["list", "thread"],
@@ -1700,6 +1745,17 @@ function normalizeKey(key: string): string {
 
 function isMacPlatform() {
   return typeof navigator !== "undefined" && /Mac|iPhone|iPod|iPad/i.test(navigator.platform);
+}
+
+/**
+ * ⌘W is reserved for the system, so it is not a rebindable shortcut.
+ * The window still uses it to close the open thread, then itself.
+ */
+export function isCloseWindowEvent(e: KeyboardEvent): boolean {
+  if (e.repeat || e.altKey || e.shiftKey) return false;
+  if (e.key.toLowerCase() !== "w") return false;
+  if (isMacPlatform()) return e.metaKey && !e.ctrlKey;
+  return e.ctrlKey && !e.metaKey;
 }
 
 /** Z8L is a Mac app — keycaps always use Mac glyphs, including Linux Vite preview. */

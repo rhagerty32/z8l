@@ -1,4 +1,4 @@
-import { splitHtmlQuote, splitPlainQuote } from "./emailPeel";
+import { splitHtmlQuote, splitPlainQuote } from "./emailPeel.ts";
 
 /** Hints that sharpen invoice / marketing detection without relying on HTML alone. */
 export type RichLayoutHints = {

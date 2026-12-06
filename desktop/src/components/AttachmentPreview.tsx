@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
+import { matchesAnyShortcut } from "../shortcuts";
 import { actions } from "../store";
 import { attachPreview, attachPreviewFocusKey } from "../uiPreview";
 import type { Attachment, Message } from "../types";
@@ -279,22 +280,20 @@ export function AttachmentPreview({
     const chips = attachActionChips(dialogRef.current);
     const activeChip = target ? chips.indexOf(target) : -1;
 
-    if (canZoom && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      if (event.key === "+" || event.key === "=") {
-        event.preventDefault();
-        setZoom((current) => clampZoom(current * 1.25));
-        return;
-      }
-      if (event.key === "-" || event.key === "_") {
-        event.preventDefault();
-        setZoom((current) => clampZoom(current / 1.25));
-        return;
-      }
-      if (event.key === "0") {
-        event.preventDefault();
-        setZoom(1);
-        return;
-      }
+    if (canZoom && matchesAnyShortcut(event, "previewZoomIn", "previewZoomInAlt")) {
+      event.preventDefault();
+      setZoom((current) => clampZoom(current * 1.25));
+      return;
+    }
+    if (canZoom && matchesAnyShortcut(event, "previewZoomOut", "previewZoomOutAlt")) {
+      event.preventDefault();
+      setZoom((current) => clampZoom(current / 1.25));
+      return;
+    }
+    if (canZoom && matchesAnyShortcut(event, "previewZoomReset")) {
+      event.preventDefault();
+      setZoom(1);
+      return;
     }
 
     if (

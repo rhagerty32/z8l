@@ -77,7 +77,6 @@ import {
   toggleFocusedMessage,
 } from "../messageFocus";
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, surfaceOf } from "../surfaceFocus";
-import { ShortcutKeys } from "./ShortcutHint";
 import { listSchedulePresets, resolveSchedulePreset } from "../schedulePresets";
 import { formatSnoozeWhen, isSnoozed } from "../snooze";
 import { selectNodeContents } from "../threadCopy";
@@ -585,7 +584,6 @@ function CommandPaletteView({
             />
             {query.trim() ? (
               <span className="command-palette-search-all">
-                <ShortcutKeys binding={FILTER_BINDING} />
                 <span>All mail</span>
               </span>
             ) : null}

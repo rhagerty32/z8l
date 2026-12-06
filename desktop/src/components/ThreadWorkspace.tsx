@@ -6,7 +6,6 @@ import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { useWorkspaceFind } from "../workspaceFind";
-import { formatShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { ComposeNew } from "./ComposeNew";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { Thread } from "./Thread";
@@ -138,8 +137,6 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
 });
 
 function ReadingEmpty({ needsAccount }: { needsAccount: boolean }) {
-  useShortcutBindings();
-  const composeKey = formatShortcut(getBinding("newMessage"));
   return (
     <section className="thread-pane empty-thread">
       <div className="reading-empty empty-state">
@@ -157,7 +154,6 @@ function ReadingEmpty({ needsAccount }: { needsAccount: boolean }) {
         ) : (
           <button className="primary-chip reading-empty-compose" type="button" onClick={() => actions().beginCompose()}>
             New message
-            <kbd>{composeKey}</kbd>
           </button>
         )}
       </div>

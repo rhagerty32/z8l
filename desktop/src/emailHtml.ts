@@ -1,7 +1,7 @@
 import { BoundedCache } from "./boundedCache.ts";
-import { editorPlainText } from "./editorSettings";
-import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout";
-import { peelEmail, peelHtmlSignature, type PeelHints } from "./emailPeel";
+import { editorPlainText } from "./editorSettings.ts";
+import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
+import { peelEmail, peelHtmlSignature, type PeelHints } from "./emailPeel.ts";
 import type { Message } from "./types";
 
 export { isRichLayoutEmail, type RichLayoutHints };

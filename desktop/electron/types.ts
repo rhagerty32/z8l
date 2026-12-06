@@ -44,6 +44,10 @@ export type Attachment = {
   kind: AttachmentKind;
   gmailAttachmentID?: string;
   gmailMessageID?: string;
+  /** MIME type from the Gmail part. Used with the byte count to find repeated files. */
+  mimeType?: string;
+  /** Gmail's part id inside the message. Stable, unlike the attachment id. */
+  partId?: string;
   dataURL?: string;
   fileURL?: string;
 };
@@ -235,12 +239,19 @@ export type FetchAttachmentPayload = {
   gmailMessageID: string;
   gmailAttachmentID: string;
   filename?: string;
+  /** Gmail part id (or `filename|size` when the part id is unknown). Keys the saved content hash. */
+  partKey?: string;
+  /** Size from the message, so the background hash pass can skip big files without downloading. */
+  byteCount?: number;
+  mimeType?: string;
 };
 
 export type FetchAttachmentResult = {
   dataURL: string;
   byteCount: number;
   mimeType: string;
+  /** SHA-256 of the decoded bytes. Present once a download has been hashed. */
+  sha256?: string;
 };
 
 export type ScheduleMailPayload = SendMailPayload & {

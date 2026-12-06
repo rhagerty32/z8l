@@ -48,6 +48,10 @@ export type Attachment = {
   kind: AttachmentKind;
   gmailAttachmentID?: string;
   gmailMessageID?: string;
+  /** MIME type from the Gmail part. Used with the byte count to find repeated files. */
+  mimeType?: string;
+  /** Gmail's part id inside the message. Stable, unlike the attachment id. */
+  partId?: string;
   /** Local bytes for preview or send. Fixtures, composer files, or a Gmail fetch. */
   dataURL?: string;
   fileURL?: string;

@@ -19739,3 +19739,239 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   outline: none;
   box-shadow: none;
 }
+
+/* ===== Repeated attachments (#24): "(hidden)" button, its popover, and the Files "Sent N times" list. Tokens only. ===== */
+.attach-tile {
+  transition: border-color 0.5s ease, background 0.5s ease;
+}
+.attach-tile.is-revealed {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+  transition-duration: 0.12s;
+}
+
+/* "(hidden)" ghost button after the time sent. Meta-text size, no fill until hover.
+   Light: 75% --text-2 / 25% --text-3 = #6C7069, 5.05:1 on the white thread (the timestamp beside it is --text-3, 3.3:1).
+   Dark: --text-3 #8B8E84, 5.6:1, the same grey as the timestamp. */
+:root {
+  --hidden-ghost: var(--text-3);
+}
+:root[data-theme="light"] {
+  --hidden-ghost: color-mix(in srgb, var(--text-2) 75%, var(--text-3));
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --hidden-ghost: color-mix(in srgb, var(--text-2) 75%, var(--text-3));
+  }
+}
+.bubble-hidden-btn {
+  align-self: baseline;
+  margin: 0 0 0 -4px;
+  padding: 1px 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--hidden-ghost);
+  font: inherit;
+  font-size: var(--type-kicker);
+  font-weight: 450;
+  line-height: inherit;
+  letter-spacing: 0;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.bubble-hidden-btn:hover,
+.bubble-hidden-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.bubble-hidden-btn.is-revealed {
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+  color: var(--text);
+}
+.bubble-hidden-btn:focus-visible {
+  outline: none;
+  background: var(--point);
+  color: var(--text);
+}
+
+/* Popover: the person-popover shell (same border, radius, shadow), rows like its file list. */
+.hidden-popover {
+  width: min(340px, calc(100vw - 24px));
+  padding: 10px 8px 8px;
+  gap: 6px;
+}
+.hidden-popover .person-popover-kicker {
+  padding: 0 6px;
+}
+.hidden-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hidden-popover-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+.hidden-popover-row:hover {
+  background: var(--hover);
+}
+/* One highlight per row, like person-popover rows: keyboard focus anywhere in the row lifts the whole row to --point. */
+.hidden-popover-row:has(:focus-visible) {
+  background: var(--point);
+}
+.hidden-popover-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hidden-popover-main:focus-visible {
+  outline: none;
+}
+.hidden-popover-main .attach-card-thumb {
+  margin-top: 1px;
+}
+.hidden-popover-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.hidden-popover-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  letter-spacing: -0.005em;
+}
+.hidden-popover-copy span {
+  color: var(--text-2);
+  font-size: var(--type-kicker);
+  line-height: 1.35;
+}
+.hidden-popover-why {
+  color: var(--text-2);
+}
+.hidden-popover-actions {
+  display: flex;
+  flex: none;
+  gap: 1px;
+  padding-right: 4px;
+  align-self: center;
+}
+.hidden-popover-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.hidden-popover-act:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.hidden-popover-act:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+
+/* Files view */
+.thread-file-rail {
+  align-items: start;
+}
+.attach-sent-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 3px 0 0 -5px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-kicker);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.attach-sent-toggle:hover,
+.attach-sent-toggle[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.attach-sent-toggle svg {
+  transition: transform var(--motion-med) var(--ease-out);
+}
+.attach-sent-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.attach-sent-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 4px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+.attach-sent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  width: calc(100% + 10px);
+  margin: 0 -5px;
+  padding: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-kicker);
+  text-align: left;
+  cursor: pointer;
+}
+.attach-sent-row:hover,
+.attach-sent-row:focus-visible {
+  outline: none;
+  background: var(--hover);
+  color: var(--text);
+}
+.attach-sent-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 560;
+}
+.attach-sent-when {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.attach-sent-as {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+

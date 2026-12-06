@@ -112,6 +112,7 @@ export type GmailProfile = {
 export type GmailHeader = { name: string; value: string };
 export type GmailBody = { size?: number; data?: string; attachmentId?: string };
 export type GmailPayload = {
+  partId?: string;
   mimeType?: string;
   filename?: string;
   headers?: GmailHeader[];

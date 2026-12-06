@@ -1,22 +1,40 @@
-import { Download, Forward } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ChevronDown, Download, Eye, Forward, ArrowUpToLine } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { stepPersonItem } from "../personPopoverNav";
 import { beginAttachmentDrag, endAttachmentDrag } from "../attachmentDrag";
 import { beginNativeAttachmentDrag, canStartNativeAttachmentDrag, primeAttachmentFileDrag } from "../attachmentFileDrag";
 import { downloadAttachment, forwardAttachment } from "../attachmentFileActions";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
 import { bytes, relativeListTime } from "../format";
 import type { Attachment, Message } from "../types";
-import { ContextMenu, MenuItem } from "./ContextMenu";
+import { ContextMenu, MenuItem, placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
+import { createPortal } from "react-dom";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { lazyView } from "./lazyView";
+import {
+  dedupeKey,
+  hiddenButtonLabel,
+  hiddenPopoverRows,
+  hiddenRepeatsFor,
+  isHiddenInBubble,
+  markDuplicates,
+  partKeyOf,
+  sentTimesLabel,
+  type HiddenRepeat,
+  type HiddenRow,
+  uniqueFilesInMessages,
+  type ThreadFile as DedupedFile,
+} from "../attachmentDedupe";
+import { revealAttachment, useDedupe, useUniqueFiles } from "../attachmentDedupeState";
+import { getAttachmentHashes, mergeAttachmentHashes } from "../attachmentHashStore";
 
 /** The full-screen viewer only loads once a file is opened. */
 const AttachmentPreview = lazyView(() => import("./AttachmentPreview"), "AttachmentPreview");
 
 export const preloadAttachmentPreview = AttachmentPreview.preload;
 
-export type ThreadFile = { file: Attachment; message: Message };
+export type ThreadFile = DedupedFile;
 
 /** An image embedded in message HTML: base64 in older caches, a z8l-blob URL once stored in the blob store. */
 const DATA_IMAGE = /(?:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|z8l-blob:\/\/local\/[a-f0-9]{64}\.[a-z]+)/g;
@@ -46,6 +64,22 @@ export function filesInMessages(messages: Message[]): ThreadFile[] {
       .filter((file) => !isHiddenAttachmentChip(file, message))
       .map((file) => ({ file, message })),
   );
+}
+
+function sentWhen(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
+/** Same list without a hook, for a popover that is built on open. Reads the hashes known right now. */
+export function uniqueFilesNow(messages: Message[]): ThreadFile[] {
+  if (!messages.some((message) => message.attachments.length > 0)) return [];
+  return uniqueFilesInMessages(messages, markDuplicates(messages, getAttachmentHashes(), isHiddenAttachmentChip), isHiddenAttachmentChip);
+}
+
+/** Each distinct file in these messages once, with "Sent N times" when it repeats. Re-renders as hashes arrive. */
+export function useUniqueThreadFiles(messages: Message[]): ThreadFile[] {
+  return useUniqueFiles(messages, isHiddenAttachmentChip);
 }
 
 export function attachmentTypeLabel(file: Attachment): string {
@@ -82,6 +116,9 @@ function dataUrlFromMessage(message: Message, filename: string): string | null {
   return urls.length === 1 ? urls[0] : null;
 }
 
+/** Cache keys of finished downloads by content hash, so a repeat of a file already loaded never goes back to Gmail. */
+const cacheKeyByHash = new Map<string, string>();
+
 export function fetchGmailAttachment(file: Attachment, message?: Message): Promise<FetchAttachmentResult | null> {
   const messageID = file.gmailMessageID ?? message?.gmailMessageID;
   const attachmentID = file.gmailAttachmentID;
@@ -90,12 +127,30 @@ export function fetchGmailAttachment(file: Attachment, message?: Message): Promi
   const key = `${messageID}:${attachmentID}`;
   const cached = fetchCache.get(key);
   if (cached) return cached;
+  const hashId = message ? dedupeKey(file, message) : `${messageID}|${partKeyOf(file)}`;
+  const knownHash = hashId ? getAttachmentHashes()[hashId] : undefined;
+  const twinKey = knownHash ? cacheKeyByHash.get(knownHash) : undefined;
+  const twin = twinKey ? fetchCache.get(twinKey) : undefined;
+  if (twin) {
+    fetchCache.set(key, twin);
+    return twin;
+  }
   const pending = api.fetchAttachment({
     gmailMessageID: messageID,
     gmailAttachmentID: attachmentID,
     filename: file.filename,
+    partKey: partKeyOf(file),
+    byteCount: file.byteCount,
+    mimeType: file.mimeType,
   }).then((result) => {
-    if (!result) fetchCache.delete(key);
+    if (!result) {
+      fetchCache.delete(key);
+      return result;
+    }
+    if (result.sha256) {
+      cacheKeyByHash.set(result.sha256, key);
+      mergeAttachmentHashes({ [`${messageID}|${partKeyOf(file)}`]: result.sha256 });
+    }
     return result;
   });
   fetchCache.set(key, pending);
@@ -312,12 +367,20 @@ function AttachmentTile({
   message,
   senderName,
   compact = false,
+  copies = 1,
+  sends,
+  inMessage = 1,
 }: {
   file: Attachment;
   message: Message;
   senderName?: string;
   compact?: boolean;
+  copies?: number;
+  sends?: { file: Attachment; message: Message }[];
+  inMessage?: number;
 }) {
+  const { label } = useDedupe();
+  const [sendsOpen, setSendsOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLDivElement>(null);
   const { menu, openMenu, closeMenu } = useAttachmentMenu();
@@ -327,8 +390,10 @@ function AttachmentTile({
   const { pages, failed } = usePdfPages(pdf ? src : null);
   const type = attachmentTypeLabel(file);
   const meta = compact
-    ? attachmentMetaLine(file)
-    : attachmentMetaLine(file, [senderName, relativeListTime(message.sentAt)]);
+    ? attachmentMetaLine(file, [inMessage > 1 ? `×${inMessage}` : null])
+    : copies > 1
+      ? attachmentMetaLine(file)
+      : attachmentMetaLine(file, [senderName, relativeListTime(message.sentAt)]);
 
   const openPreview = () => setOpen(true);
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -341,7 +406,8 @@ function AttachmentTile({
     <>
       <div
         ref={openerRef}
-        className={["attach-tile", compact ? "is-compact" : "", loading || (pdf && !pages[0] && !failed) ? "is-loading" : ""].filter(Boolean).join(" ")}
+        data-attach-id={file.id}
+        className={["attach-tile", compact ? "is-compact" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || (pdf && !pages[0] && !failed) ? "is-loading" : ""].filter(Boolean).join(" ")}
         role="button"
         tabIndex={0}
         data-ext={type.toLowerCase()}
@@ -369,6 +435,36 @@ function AttachmentTile({
         <div className="attach-tile-copy">
           <strong>{file.filename}</strong>
           <span>{meta}</span>
+          {copies > 1 && !compact ? (
+            <>
+              <button
+                type="button"
+                className="attach-sent-toggle"
+                aria-expanded={sendsOpen}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSendsOpen((v) => !v);
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <span>{sentTimesLabel(copies)}</span>
+                <ChevronDown size={12} strokeWidth={1.75} aria-hidden />
+              </button>
+              {sendsOpen && sends ? (
+                <ul className="attach-sent-list" onClick={(event) => event.stopPropagation()}>
+                  {sends.map(({ file: sent, message: sentIn }) => (
+                    <li key={sentIn.id}>
+                      <button type="button" className="attach-sent-row" onClick={() => revealAttachment(sentIn.id, sent.id)} title="Show in conversation">
+                        <span className="attach-sent-who">{label(sentIn.from)}</span>
+                        <span className="attach-sent-when">{sentWhen(sentIn.sentAt)}</span>
+                        {sent.filename !== file.filename ? <span className="attach-sent-as">as {sent.filename}</span> : null}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          ) : null}
         </div>
       </div>
       {open ? (
@@ -448,14 +544,155 @@ export function ComposerAttachmentChip({
   );
 }
 
+/** Quiet "(hidden)" ghost button after the time sent. Opens a small popover on the person-popover shell. */
+export function HiddenRepeatsButton({ message }: { message: Message }) {
+  const { index } = useDedupe();
+  const repeats = hiddenRepeatsFor(message, index, isHiddenAttachmentChip);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (repeats.length === 0) setOpen(false);
+  }, [repeats.length]);
+  if (repeats.length === 0) return null;
+  const n = repeats.length;
+  const { title, aria } = hiddenButtonLabel(n);
+  return (
+    <>
+      <button
+        ref={ref}
+        type="button"
+        className="bubble-hidden-btn"
+        data-hidden-repeats=""
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={aria}
+        title={title}
+        onClick={() => setOpen((v) => !v)}
+      >
+        (hidden)
+      </button>
+      {open && ref.current ? (
+        <HiddenRepeatsPopover repeats={repeats} anchor={ref.current} onClose={(restore) => { setOpen(false); if (restore) restoreContextMenuFocus(ref.current); }} />
+      ) : null}
+    </>
+  );
+}
+
+function HiddenRepeatsPopover({ repeats, anchor, onClose }: { repeats: HiddenRepeat[]; anchor: HTMLElement; onClose: (restore: boolean) => void }) {
+  const { firstName } = useDedupe();
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const [placed, setPlaced] = useState(false);
+  const [preview, setPreview] = useState<HiddenRow | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    setPos(placeAnchoredPopover(anchor.getBoundingClientRect(), box.width, box.height, "start"));
+    setPlaced(true);
+  }, [anchor, repeats.length]);
+  useLayoutEffect(() => {
+    if (!placed) return;
+    ref.current?.querySelector<HTMLElement>("[data-hidden-item]")?.focus({ preventScroll: true });
+  }, [placed]);
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      const node = event.target as Node | null;
+      if (node && (ref.current?.contains(node) || anchor.contains(node))) return;
+      if (node instanceof Element && node.closest(".attach-preview-overlay, [data-z8l-menu]")) return;
+      onCloseRef.current(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || preview) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseRef.current(true);
+    };
+    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDown, true), 0);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("mousedown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [anchor, preview]);
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>("[data-hidden-item]") ?? []);
+    event.preventDefault();
+    items[stepPersonItem(items.length, items.indexOf(document.activeElement as HTMLElement), event.key)]?.focus();
+  };
+  const rows = hiddenPopoverRows(repeats, firstName);
+  const n = repeats.length;
+  return createPortal(
+    <div
+      ref={ref}
+      className="person-popover hidden-popover"
+      role="dialog"
+      aria-label={n === 1 ? "Hidden attachment" : "Hidden attachments"}
+      tabIndex={-1}
+      style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
+      onKeyDown={onKeyDown}
+    >
+      <section className="person-popover-section">
+        <div className="person-popover-kicker">Already in this thread</div>
+        <ul className="hidden-popover-list">
+          {rows.map((row) => {
+            const { file: originalFile, message: originalMessage } = row.original;
+            const show = () => {
+              onCloseRef.current(false);
+              revealAttachment(originalMessage.id, originalFile.id);
+            };
+            return (
+              <li key={row.key} className="hidden-popover-row">
+                <button type="button" className="hidden-popover-main" data-hidden-item="" onClick={show} title="Show original in conversation">
+                  <AttachmentThumb file={originalFile} src={attachmentPreviewSrc(originalFile, originalMessage)} />
+                  <span className="hidden-popover-copy">
+                    <strong>{row.name}</strong>
+                    <span>{attachmentMetaLine(originalFile, [row.times])}</span>
+                    <span className="hidden-popover-why">{row.why}</span>
+                    {row.sentAs ? <span className="hidden-popover-why">{row.sentAs}</span> : null}
+                  </span>
+                </button>
+                <span className="hidden-popover-actions">
+                  <button type="button" className="hidden-popover-act" data-hidden-item="" aria-label={`Show original ${row.name}`} title="Show original" onClick={show}>
+                    <ArrowUpToLine size={14} strokeWidth={1.75} />
+                  </button>
+                  <button type="button" className="hidden-popover-act" data-hidden-item="" aria-label={`Preview ${row.name}`} title="Preview" onClick={() => setPreview(row)}>
+                    <Eye size={14} strokeWidth={1.75} />
+                  </button>
+                  <button type="button" className="hidden-popover-act" data-hidden-item="" aria-label={`Download ${row.name}`} title="Download" onClick={() => void downloadAttachment(originalFile, originalMessage)}>
+                    <Download size={14} strokeWidth={1.75} />
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+      {preview ? (
+        <AttachmentPreview attachment={preview.original.file} message={preview.original.message} src={attachmentPreviewSrc(preview.original.file, preview.original.message)} returnFocus={null} onClose={() => setPreview(null)} />
+      ) : null}
+    </div>,
+    document.body,
+  );
+}
+
 export function AttachmentList({ message }: { message: Message }) {
+  const { index } = useDedupe();
   const files = message.attachments.filter((file) => !isHiddenAttachmentChip(file, message));
   if (files.length === 0) return null;
+  // Confirmed repeats leave the bubble entirely; the "(hidden)" button in the header lists them.
+  const shown = files.filter((file) => !isHiddenInBubble(index.get(file.id)));
+  if (shown.length === 0) return null;
   return (
     <div className="attach-list">
-      {files.map((file) => (
-        <AttachmentTile key={file.id} file={file} message={message} compact />
-      ))}
+      {shown.map((file) => {
+        const info = index.get(file.id);
+        return <AttachmentTile key={file.id} file={file} message={message} compact inMessage={info?.inMessage ?? 1} />;
+      })}
     </div>
   );
 }
@@ -468,6 +705,7 @@ export function AttachmentView({
   className,
   itemKey,
   inspectable = false,
+  copies = 1,
   onItemFocus,
   onItemPointerEnter,
 }: {
@@ -478,6 +716,7 @@ export function AttachmentView({
   className?: string;
   itemKey?: string;
   inspectable?: boolean;
+  copies?: number;
   onItemFocus?: () => void;
   onItemPointerEnter?: () => void;
 }) {
@@ -486,7 +725,9 @@ export function AttachmentView({
   const { menu, openMenu, closeMenu } = useAttachmentMenu();
   const src = attachmentPreviewSrc(attachment, message);
   const meta =
-    layout === "rail"
+    layout === "rail" && copies > 1
+      ? attachmentMetaLine(attachment, [sentTimesLabel(copies)])
+      : layout === "rail"
       ? attachmentMetaLine(attachment, [
           senderName,
           message ? relativeListTime(message.sentAt) : null,
@@ -557,12 +798,14 @@ export function ThreadAttachmentRail({
   }
   return (
     <div className="thread-file-rail">
-      {files.map(({ file, message }) => (
+      {files.map(({ file, message, copies, sends }) => (
         <AttachmentTile
           key={file.id}
           file={file}
           message={message}
           senderName={senderName(message.from)}
+          copies={copies}
+          sends={sends}
         />
       ))}
     </div>

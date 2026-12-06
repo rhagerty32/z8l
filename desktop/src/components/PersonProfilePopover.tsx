@@ -258,13 +258,14 @@ export function PersonProfilePopover({
         <section className="person-popover-section">
           <div className="person-popover-kicker">Files</div>
           <div className="person-popover-list person-popover-file-list">
-            {files.map(({ file, message }) => {
+            {files.map(({ file, message, copies }) => {
               const key = `file:${file.id}`;
               return (
                 <AttachmentView
                   key={file.id}
                   attachment={file}
                   message={message}
+                  copies={copies}
                   layout="rail"
                   itemKey={key}
                   className={selectedKey === key ? "is-selected" : undefined}

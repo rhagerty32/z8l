@@ -12,7 +12,8 @@ import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
-import { AttachmentView, filesInMessages } from "./AttachmentViews";
+import { useAttachmentHashes } from "../attachmentHashStore";
+import { AttachmentView, uniqueFilesNow } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
@@ -70,6 +71,8 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const vacant = !conversation || state.composing;
   useAppPrefs();
+  /** Re-render when a repeat is confirmed, so the file list collapses without a reopen. */
+  useAttachmentHashes();
 
   useEffect(() => {
     setSelectedKey(null);
@@ -225,7 +228,7 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
 
   const people = conversation.participantEmails.map((email) => personFor(state, email));
   const threadMessages = state.messages[conversation.id] ?? [];
-  const files = filesInMessages(threadMessages);
+  const files = uniqueFilesNow(threadMessages);
   const labels = state.gmailLabels;
   const applied = new Set(conversation.userLabelIDs ?? []);
   const muted = isThreadMuted(conversation.id);
@@ -318,12 +321,13 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
             <EmptyState title="No files" />
           ) : (
             <div className="inspector-rows inspector-file-list">
-              {files.map(({ file, message }) => {
+              {files.map(({ file, message, copies }) => {
                 const key = `file:${file.id}`;
                 return (
                   <InspectorFileRow
                     key={file.id}
                     file={file}
+                    copies={copies}
                     message={message}
                     senderName={personFor(state, message.from).name}
                     selected={selectedKey === key}
@@ -476,12 +480,14 @@ function InspectorPersonRow({
 }
 
 function InspectorFileRow({
+  copies,
   file,
   message,
   senderName,
   selected,
   onSelect,
 }: {
+  copies?: number;
   file: Attachment;
   message: Message;
   senderName: string;
@@ -493,6 +499,7 @@ function InspectorFileRow({
       attachment={file}
       message={message}
       layout="rail"
+      copies={copies}
       senderName={senderName}
       itemKey={`file:${file.id}`}
       inspectable

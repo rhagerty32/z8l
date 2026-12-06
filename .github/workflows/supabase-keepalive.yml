@@ -1,0 +1,82 @@
+# Free Supabase projects pause after a week of too little database traffic.
+# A few real selects a day is what counts. This does not send mail.
+# Repo secrets: SUPABASE_URL, SUPABASE_ANON_KEY
+# Reads public._keepalive (RLS allows anon select).
+# GitHub turns scheduled workflows off after 60 days with no repo activity.
+
+name: Supabase keepalive
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  ping:
+    name: Ping Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query _keepalive
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::SUPABASE_URL and SUPABASE_ANON_KEY must be set as repository secrets"
+            exit 1
+          fi
+          for i in 1 2 3; do
+            status=$(curl -sS -o /tmp/keepalive.json -w "%{http_code}" \
+              --retry 5 --retry-all-errors --retry-delay 15 \
+              "$SUPABASE_URL/rest/v1/_keepalive?select=id,pinged_at&limit=1" \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+            echo "ping $i: HTTP $status"
+            cat /tmp/keepalive.json
+            echo
+            if [ "$status" != "200" ]; then
+              echo "::error::Keepalive query failed with HTTP $status"
+              exit 1
+            fi
+            sleep 2
+          done
+
+  alert:
+    name: Open an issue if the ping failed
+    needs: ping
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: File or comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = "Supabase keepalive failed";
+            const body = "The daily database ping failed. If the error is DNS, the free project is already paused: resume it in the Supabase dashboard, then re-run this workflow. HTTP 401 or 403 means SUPABASE_ANON_KEY changed.";
+            const issues = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+            });
+            const existing = issues.data.find((issue) => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }

@@ -1,9 +1,35 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseRelayConfig, type RelayConfig } from "./relayConfig.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function firstExisting(candidates: string[]): string {
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return candidates.find(Boolean) ?? "";
+}
+
+/** Dev builds keep helpers next to the source. Release builds copy them into the app Resources. */
+export function helperBinary(name: string): string {
+  const resources = typeof process.resourcesPath === "string" ? process.resourcesPath : "";
+  return firstExisting([
+    path.join(desktopRoot, "helpers", name),
+    resources ? path.join(resources, "helpers", name) : "",
+  ]);
+}
+
+/** Dev builds read the repo icon set. Release builds copy it into the app Resources. */
+export function bundledAppIcon(name: string): string {
+  const resources = typeof process.resourcesPath === "string" ? process.resourcesPath : "";
+  return firstExisting([
+    path.join(desktopRoot, "..", "Resources", "AppIcons", name),
+    resources ? path.join(resources, "AppIcons", name) : "",
+  ]);
+}
 
 const GMAIL_SCOPES = [
   "openid",
@@ -14,14 +40,26 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/contacts.other.readonly",
 ];
 
-function loadDotEnv() {
-  const envPath = path.join(desktopRoot, ".env");
-  let text = "";
-  try {
-    text = fs.readFileSync(envPath, "utf8");
-  } catch {
-    return;
+function envFiles(): string[] {
+  const files = [path.join(desktopRoot, ".env")];
+  // A packaged app has no checkout `.env`. `defaultApp` is set for `electron .` and `npm run dev`.
+  const packaged = Boolean(process.resourcesPath) && !process.defaultApp;
+  if (packaged && process.platform === "darwin") {
+    files.push(path.join(os.homedir(), "Library/Application Support/z8l-desktop/.env"));
   }
+  return files;
+}
+
+function loadDotEnv() {
+  let text = "";
+  for (const envPath of envFiles()) {
+    try {
+      text += `${fs.readFileSync(envPath, "utf8")}\n`;
+    } catch {
+      /* missing file */
+    }
+  }
+  if (!text) return;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;

@@ -12,7 +12,7 @@
 ![macOS](https://img.shields.io/badge/macOS-desktop-1F2124)
 ![Electron 42](https://img.shields.io/badge/Electron-42-3D7A59)
 ![Gmail API](https://img.shields.io/badge/Gmail-API-3D7A59)
-![Status: run from source](https://img.shields.io/badge/status-run%20from%20source-62665F)
+[![Release](https://img.shields.io/github/v/release/rhagerty32/z8l?color=3D7A59&label=release)](https://github.com/rhagerty32/z8l/releases)
 
 [Install](#install) · [Connect Gmail](#connect-gmail) · [Shortcuts](#shortcuts) · [Integrations](#integrations) · [Build](#build-and-checks) · [Contributing](#contributing)
 
@@ -103,10 +103,17 @@ People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs
 | **Grok Bot** | Send a thread to your own bot webhook |
 | **Teammates** | Presence and typing indicators over Tailscale |
 | **Looks** | Light, dark or system, 8 sidebar themes, accent colors, a Dock unread badge |
+| **Updates** | **Settings → General → Updates → Check for updates**, on release builds. |
 
 ## Install
 
-There’s no packaged build yet. You run z8l from source on a Mac.
+### macOS
+
+1. Download the `arm64` (Apple Silicon) or `x64` (Intel) `.dmg` from [Releases](https://github.com/rhagerty32/z8l/releases).
+2. Open it and drag **z8l** to Applications.
+3. Copy your `desktop/.env` to `~/Library/Application Support/z8l-desktop/.env` before you connect Gmail. The `.dmg` does not include those values. A source checkout still reads `desktop/.env` directly.
+
+To run from source instead:
 
 1. Install Node (CI uses Node 24).
 2. Clone the repo and start the desktop app:
@@ -186,4 +193,29 @@ Issues and pull requests are welcome.
 
 ### How changes land
 
-Open a pull request against `main`. CI has to pass (typecheck, tests, build and bundle size), and only [@rhagerty32](https://github.com/rhagerty32) merges to `main`.
+Open a pull request against `main`. CI has to pass (typecheck, tests, build and bundle size), and only [@rhagerty32](https://github.com/rhagerty32) merges to `main`. Releases are cut from tags by the maintainer.
+
+### Cut a release
+
+Nothing is published until a `v*` tag is pushed. The tag has to match `version` in `desktop/package.json`.
+
+```bash
+# after the version bump is on main
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+That workflow builds Apple Silicon and Intel `.dmg` files, plus the `.zip` files the in-app updater downloads, and publishes them to [GitHub Releases](https://github.com/rhagerty32/z8l/releases). The updater reads `latest-mac.yml` from the latest release.
+
+Apple signing uses the same secret names as Tap. With them set, the build is Developer ID signed and notarized. Without them, the release is still published and macOS treats the app as unsigned.
+
+| Secret | What it is |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Base64 `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for that `.p12` |
+| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: …` |
+| `APPLE_ID` | Apple ID used for notarization |
+| `APPLE_PASSWORD` | App-specific password |
+| `APPLE_TEAM_ID` | Apple team id |
+
+The app trusts the `sha512` in `latest-mac.yml`. Only this workflow can publish that file.

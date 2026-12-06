@@ -1,7 +1,6 @@
 import { app, BrowserWindow, nativeImage, systemPreferences, type NativeImage } from "electron";
 import fs from "node:fs";
-import path from "node:path";
-import { googleConfig } from "./config.js";
+import { bundledAppIcon } from "./config.js";
 import { prefsStore, type AppIconStyle } from "./mailStore.js";
 
 export type { AppIconStyle };
@@ -36,7 +35,7 @@ export function resolvedAppIconStyle(style: AppIconStyle = prefsStore.load().app
 }
 
 export function appIconPath(style: PlatedIcon): string {
-  return path.join(googleConfig.desktopRoot, "..", "Resources", "AppIcons", FILES[style]);
+  return bundledAppIcon(FILES[style]);
 }
 
 export function loadAppIcon(style: AppIconStyle): NativeImage | undefined {

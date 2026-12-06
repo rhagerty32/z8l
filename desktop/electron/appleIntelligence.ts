@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
-import { googleConfig } from "./config.js";
+import { helperBinary } from "./config.js";
 
 export type DraftStatus = {
   available: boolean;
@@ -15,7 +14,7 @@ export type DraftReplyResult = {
 };
 
 function helperPath(): string {
-  return path.join(googleConfig.desktopRoot, "helpers", "z8l-reply-draft");
+  return helperBinary("z8l-reply-draft");
 }
 
 function runHelper(args: string[], stdin?: string, timeoutMs = 12_000): Promise<{ stdout: string; stderr: string; code: number }> {

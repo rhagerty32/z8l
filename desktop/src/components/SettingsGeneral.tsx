@@ -21,7 +21,7 @@ import {
 } from "../appPrefs";
 import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
-import { desktopAPI } from "../desktopApi";
+import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
 import { initialsFrom } from "../person";
 import { INBOX_SORT_MODES, defaultInboxNav, resolveNav } from "../inboxSort";
 import { settingsFindId } from "../settingsKeyboard";
@@ -190,7 +190,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Inbox sort, notifications, mutes, mailboxes, and who counts as your team.</p>
+          <p>Inbox sort, notifications, updates, mutes, mailboxes, and who counts as your team.</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
@@ -520,8 +520,80 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           )}
           {teamStatus ? <p className="general-settings-status">{teamStatus}</p> : null}
         </GeneralSection>
+
+        <UpdatesSection />
       </div>
     </div>
+  );
+}
+
+function UpdatesSection() {
+  const [status, setStatus] = useState<AppUpdateStatus | null>(null);
+  const [label, setLabel] = useState("Check for updates");
+  const [note, setNote] = useState("Release builds can update from GitHub");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const api = desktopAPI();
+    let cancel = () => {};
+    void api?.appVersion?.().then((info) => {
+      setStatus(info);
+      setNote(info.packaged ? `Version ${info.current}` : "Release builds can update from GitHub");
+    });
+    cancel =
+      api?.onUpdateStatus?.((next) => {
+        setStatus(next);
+        if (next.phase === "downloading") {
+          setLabel("Downloading…");
+          setNote(`Installing ${next.version}`);
+          setBusy(true);
+        } else if (next.phase === "restarting") {
+          setNote("Restarting…");
+          setBusy(true);
+        }
+      }) ?? (() => {});
+    return () => cancel();
+  }, []);
+
+  async function check() {
+    const api = desktopAPI();
+    if (!api?.checkForUpdates || busy || !status?.packaged) return;
+    setBusy(true);
+    setLabel("Checking…");
+    try {
+      const next = await api.checkForUpdates();
+      setStatus(next);
+      if (next.phase === "current") {
+        setNote(next.current ? `Version ${next.current} is current` : "You're on the latest version");
+        setLabel("Check for updates");
+        setBusy(false);
+      } else if (next.phase === "downloading") {
+        setLabel("Downloading…");
+        setNote(`Installing ${next.version}`);
+      } else if (next.phase === "restarting") {
+        setNote("Restarting…");
+      } else {
+        setLabel("Check for updates");
+        setNote(next.message || "Couldn't check for updates.");
+        setBusy(false);
+      }
+    } catch (err) {
+      setBusy(false);
+      setLabel("Check for updates");
+      setNote(err instanceof Error ? err.message : "Couldn't check for updates.");
+    }
+  }
+
+  return (
+    <GeneralSection
+      kicker="Updates"
+      note={note}
+      extra={
+        <button className="ghost-chip" type="button" disabled={!status?.packaged || busy} onClick={() => void check()}>
+          {label}
+        </button>
+      }
+    />
   );
 }
 

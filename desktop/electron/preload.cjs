@@ -66,6 +66,13 @@ contextBridge.exposeInMainWorld("z8l", {
   windowZoom: () => ipcRenderer.invoke("z8l:window-zoom"),
   setCustomTrafficLights: (ready) => ipcRenderer.invoke("z8l:set-custom-traffic-lights", ready),
   setBadgeCount: (count) => ipcRenderer.invoke("z8l:set-badge-count", count),
+  appVersion: () => ipcRenderer.invoke("z8l:app-version"),
+  checkForUpdates: () => ipcRenderer.invoke("z8l:check-for-updates"),
+  onUpdateStatus: (callback) => {
+    const handler = (_event, status) => callback(status);
+    ipcRenderer.on("z8l:update-status", handler);
+    return () => ipcRenderer.removeListener("z8l:update-status", handler);
+  },
   readClipboardFiles: () => ipcRenderer.invoke("z8l:clipboard-files"),
   notificationAccess: () => ipcRenderer.invoke("z8l:notification-access"),
   showNotification: (payload) => ipcRenderer.invoke("z8l:show-notification", payload),

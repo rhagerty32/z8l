@@ -16,6 +16,8 @@ That compiles the Electron main process, starts Vite, and opens a real **Electro
 
 `npm start` builds the UI and opens Electron against the production files (no Vite).
 
+Release builds are published from a `v*` tag. See **Cut a release** in the repo README. On a release build, **Settings → General → Updates → Check for updates** downloads the latest GitHub Release and relaunches.
+
 ## UI preview (nightly polish)
 
 For login-free UI work — inbox, thread, compose, settings, and empty states — without Google OAuth or Gmail traffic:

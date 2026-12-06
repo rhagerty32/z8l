@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
 import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
+import { appUpdateInfo, bindAppUpdater, checkAndInstallUpdate } from "./appUpdate.js";
 import { googleConfig } from "./config.js";
 
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
@@ -599,6 +600,8 @@ function registerIpc() {
     app.setBadgeCount(n);
   });
   ipcMain.handle("z8l:clipboard-files", () => readClipboardFiles());
+  ipcMain.handle("z8l:app-version", () => appUpdateInfo());
+  ipcMain.handle("z8l:check-for-updates", () => checkAndInstallUpdate());
 }
 
 /** Menus the renderer builds from its keymap. Accelerators are display only, so the renderer still gets the key. */
@@ -702,6 +705,7 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(blob.file).href);
   });
   installAppMenu();
+  bindAppUpdater();
   registerIpc();
   primeNotificationCenter();
   primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));

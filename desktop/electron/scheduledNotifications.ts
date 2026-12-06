@@ -1,7 +1,6 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
-import path from "node:path";
-import { googleConfig } from "./config.js";
+import { helperBinary } from "./config.js";
 import { deliverConversationOpen } from "./notifications.js";
 
 export type SnoozeNotificationPayload = {
@@ -38,7 +37,7 @@ function log(message: string, extra?: Record<string, unknown>) {
 }
 
 function nativePath() {
-  return path.join(googleConfig.desktopRoot, "helpers", "libz8l_snooze_notify.dylib");
+  return helperBinary("libz8l_snooze_notify.dylib");
 }
 
 function loadLibrary() {

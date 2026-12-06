@@ -37,6 +37,15 @@ export type SyncProgress = {
   label: string;
 };
 
+export type AppUpdateStatus = {
+  phase: "idle" | "checking" | "current" | "downloading" | "restarting" | "error";
+  version: string;
+  current: string;
+  packaged: boolean;
+  percent?: number;
+  message?: string;
+};
+
 export type Bootstrap = {
   dataMode: DataMode;
   uiPreview?: boolean;
@@ -436,6 +445,11 @@ export type DesktopAPI = {
   setCustomTrafficLights?: (ready: boolean) => Promise<void> | void;
   /** Dock / taskbar unread count. Main channel: `z8l:set-badge-count`. */
   setBadgeCount?: (count: number) => Promise<void> | void;
+  /** Installed version. `packaged` is false for `npm run dev`. */
+  appVersion?: () => Promise<AppUpdateStatus>;
+  /** Download the latest GitHub Release and relaunch. Release builds only. */
+  checkForUpdates?: () => Promise<AppUpdateStatus>;
+  onUpdateStatus?: (callback: (status: AppUpdateStatus) => void) => () => void;
   /** Files and images the OS clipboard has, when the paste event itself has none. */
   readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;
   notificationAccess?: () => Promise<{ supported: boolean; detail?: string }>;

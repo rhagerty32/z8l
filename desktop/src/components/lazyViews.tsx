@@ -1,4 +1,5 @@
 import { preloadAttachmentPreview } from "./AttachmentViews";
+import { preloadInlineImageViewer } from "./InlineImageZoom";
 import { lazyView } from "./lazyView";
 import { preloadSlackSend } from "./SlackHeaderButton";
 
@@ -19,6 +20,7 @@ export function preloadLazyViews(): void {
     HtmlPreviewModal.preload,
     preloadSlackSend,
     preloadAttachmentPreview,
+    preloadInlineImageViewer,
   ]) {
     void preload().catch(() => {});
   }

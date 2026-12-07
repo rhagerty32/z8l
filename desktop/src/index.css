@@ -35,6 +35,15 @@
   --action-text: #8dbe9f;
   --accent-soft: rgba(141, 190, 159, 0.22);
   --hover: rgba(244, 242, 237, 0.045);
+  /* Inline image zoom: hover ring, scrim and chips on pictures in a message. */
+  --iz-img-ring: #f4f2ed33;
+  --iz-img-scrim: #00000014;
+  --iz-chip-bg: #121213eb;
+  --iz-chip-border: #f4f2ed1f;
+  --iz-chip-hover: #222223;
+  --iz-chip-press: #2a2a2b;
+  --iz-broken-well: #f4f2ed0a;
+  --iz-broken-border: #f4f2ed1f;
   /* Pointer highlight. Solid, so it cannot collapse into --hover. Current values use --selected instead. */
   --point: color-mix(in srgb, var(--text) 10%, var(--bg-elev));
   --selected: rgba(141, 190, 159, 0.16);
@@ -129,6 +138,15 @@
     --accent-soft: rgba(61, 122, 89, 0.16);
     --focus-accent: #3d7a59;
     --hover: rgba(31, 33, 36, 0.045);
+    /* Inline image zoom: hover ring, scrim and chips on pictures in a message. */
+    --iz-img-ring: #1f212429;
+    --iz-img-scrim: #0000000a;
+    --iz-chip-bg: #ffffffeb;
+    --iz-chip-border: #1f21241f;
+    --iz-chip-hover: #f1f1f0;
+    --iz-chip-press: #e7e7e6;
+    --iz-broken-well: #1f21240a;
+    --iz-broken-border: #1f21241f;
     --selected: rgba(61, 122, 89, 0.12);
     --unread-bg: rgba(61, 122, 89, 0.12);
     --unread-accent: #3d7a59;
@@ -193,6 +211,15 @@
   --accent-soft: rgba(61, 122, 89, 0.16);
   --focus-accent: #3d7a59;
   --hover: rgba(31, 33, 36, 0.045);
+  /* Inline image zoom: hover ring, scrim and chips on pictures in a message. */
+  --iz-img-ring: #1f212429;
+  --iz-img-scrim: #0000000a;
+  --iz-chip-bg: #ffffffeb;
+  --iz-chip-border: #1f21241f;
+  --iz-chip-hover: #f1f1f0;
+  --iz-chip-press: #e7e7e6;
+  --iz-broken-well: #1f21240a;
+  --iz-broken-border: #1f21241f;
   --selected: rgba(61, 122, 89, 0.12);
   --unread-bg: rgba(61, 122, 89, 0.12);
   --unread-accent: #3d7a59;
@@ -253,6 +280,15 @@
   --accent-soft: rgba(141, 190, 159, 0.22);
   --focus-accent: #8dbe9f;
   --hover: rgba(244, 242, 237, 0.045);
+  /* Inline image zoom: hover ring, scrim and chips on pictures in a message. */
+  --iz-img-ring: #f4f2ed33;
+  --iz-img-scrim: #00000014;
+  --iz-chip-bg: #121213eb;
+  --iz-chip-border: #f4f2ed1f;
+  --iz-chip-hover: #222223;
+  --iz-chip-press: #2a2a2b;
+  --iz-broken-well: #f4f2ed0a;
+  --iz-broken-border: #f4f2ed1f;
   --selected: rgba(141, 190, 159, 0.16);
   --unread-bg: rgba(141, 190, 159, 0.1);
   --unread-accent: #8dbe9f;
@@ -9003,29 +9039,39 @@ html.is-thread-scrolling .bubble {
   transition: none;
 }
 
-.bubble:hover:not(.is-rich-mail):not(:focus):not(:focus-visible):not(.is-message-target) {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-
 .bubble-row.is-out .bubble:not(.is-rich-mail) {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
 }
 
-.bubble-row.is-out .bubble:hover:not(.is-rich-mail):not(:focus):not(:focus-visible):not(.is-message-target) {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
+/*
+ * Message hover: the whole row gets the inbox-row --hover wash, bleeding 10 px past the text column.
+ * It's a pseudo-element under the content, so padding, border and background on the row never change
+ * and nothing moves. Instant in and out, and off while the thread scrolls.
+ */
+.bubble-row {
+  position: relative;
+  isolation: isolate;
 }
 
-html.is-thread-scrolling .bubble:hover:not(.is-rich-mail),
-html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
+.bubble-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+  z-index: -1;
+  display: none;
+  border-radius: 10px;
+  background: var(--hover);
+  pointer-events: none;
+}
+
+.bubble-row:hover::before {
+  display: block;
+}
+
+html.is-thread-scrolling .bubble-row::before {
+  display: none;
 }
 
 .bubble.is-rich-mail {
@@ -21283,4 +21329,275 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .plugin-fields .settings-text-input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+
+/* ── Inline image zoom ─────────────────────────────────────────────────────────────────────────
+ * Openable pictures in a message body get a wrapper that takes over the picture's margin and radius,
+ * so wrapping moves nothing. Hover adds an inside ring, a faint scrim and the expand chip, all instant.
+ */
+.bubble-body.is-html .inline-img {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 8px 0;
+  border-radius: 6px;
+  line-height: 0;
+  outline: none;
+  cursor: zoom-in;
+}
+
+.bubble-body.is-html .inline-img > img {
+  margin: 0;
+}
+
+.bubble-body.is-html .inline-img.is-linked {
+  cursor: pointer;
+}
+
+.bubble-body.is-html.is-alt-down .inline-img.is-linked {
+  cursor: zoom-in;
+}
+
+.bubble-body.is-html .inline-img::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  display: none;
+  border-radius: 6px;
+  background: var(--iz-img-scrim);
+  box-shadow: inset 0 0 0 1px var(--iz-img-ring);
+  pointer-events: none;
+}
+
+.bubble-body.is-html .inline-img:hover::after,
+.bubble-body.is-html .inline-img:focus-visible::after,
+.bubble-body.is-html a:focus-visible > .inline-img::after {
+  display: block;
+}
+
+/* Focus: a 2 px accent ring 2 px off the picture (radius 10). Drawn by a pseudo-element in the 8 px margin the
+   wrapper already keeps, so no clipping ancestor sits between it and the picture. */
+.bubble-body.is-html .inline-img::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  display: none;
+  border: 2px solid var(--accent);
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.bubble-body.is-html .inline-img:focus-visible::before,
+.bubble-body.is-html a:focus-visible > .inline-img::before {
+  display: block;
+}
+
+.bubble-body.is-html a:has(> .inline-img):focus-visible {
+  outline: none;
+}
+
+.inline-img-chips {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  line-height: normal;
+}
+
+.bubble-body.is-html .inline-img:hover > .inline-img-chips,
+.bubble-body.is-html .inline-img:focus-visible > .inline-img-chips,
+.bubble-body.is-html a:focus-visible > .inline-img > .inline-img-chips {
+  display: flex;
+}
+
+.inline-img-expand {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--iz-chip-border);
+  border-radius: 6px;
+  background: var(--iz-chip-bg);
+  color: var(--text-2);
+  cursor: zoom-in;
+}
+
+.inline-img-expand:hover {
+  background: var(--iz-chip-hover);
+}
+
+.inline-img-expand:active {
+  background: var(--iz-chip-press);
+}
+
+.inline-img-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--iz-chip-border);
+  border-radius: 6px;
+  background: var(--iz-chip-bg);
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.inline-img-link::after {
+  content: attr(data-host);
+}
+
+/* A picture that didn't load: a quiet tile, never openable. Its words come from attributes so find and copy skip them. */
+.bubble-body.is-html .inline-img-broken {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(360px, 100%);
+  height: 64px;
+  margin: 8px 0;
+  padding: 0 12px 0 16px;
+  border: 1px solid var(--iz-broken-border);
+  border-radius: 6px;
+  background: var(--iz-broken-well);
+  color: var(--text-3);
+  line-height: 1.35;
+  user-select: none;
+}
+
+.inline-img-broken > svg {
+  flex: none;
+}
+
+.inline-img-broken-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inline-img-broken-text::before {
+  content: attr(data-title);
+  color: var(--text-2);
+  font-size: var(--type-body);
+}
+
+.inline-img-broken-text::after {
+  content: attr(data-detail);
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inline-img-retry {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.inline-img-retry::after {
+  content: attr(data-label);
+}
+
+.inline-img-retry:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Viewer, inline mode. The scrim is its own layer so it can fade apart from the card. */
+.attach-preview-overlay.is-inline-zoom {
+  background: transparent;
+}
+
+.inline-zoom-scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
+}
+
+.attach-preview-overlay.is-inline-zoom > .attach-preview-card {
+  z-index: 1;
+}
+
+.attach-preview-overlay.is-inline-zoom [data-opening] {
+  opacity: 0;
+}
+
+.inline-zoom-ghost {
+  position: fixed;
+  z-index: 2;
+  margin: 0;
+  border-radius: 6px;
+  transform-origin: 0 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.file-preview-card .attach-preview-footer.is-inline-image {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+
+.attach-preview-footer.is-inline-image > :first-child {
+  grid-column: 1;
+  justify-self: start;
+}
+
+.attach-preview-footer.is-inline-image > .inline-zoom-pager {
+  grid-column: 2;
+}
+
+.attach-preview-footer.is-inline-image > .attach-preview-actions {
+  grid-column: 3;
+  justify-self: end;
+  flex-wrap: nowrap;
+}
+
+.inline-zoom-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.inline-zoom-page {
+  color: var(--text-2);
+}
+
+.inline-zoom-page:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.inline-zoom-page:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.inline-zoom-count {
+  min-width: 3.4rem;
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+  text-align: center;
+}
+
+.inline-zoom-copy-label {
+  white-space: nowrap;
 }

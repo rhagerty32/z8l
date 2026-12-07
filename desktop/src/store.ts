@@ -562,6 +562,74 @@ function parkOpenCompose() {
   };
 }
 
+/**
+ * Delete a parked new-message draft: forget it in storage (so the snapshot overlay can't bring it
+ * back), drop it from the list, and close it if it's open in the composer. Undo puts it back.
+ */
+function deleteLocalComposeDraft(id: string) {
+  const stored = composeDraftById(id);
+  const listed = state.conversations.some((item) => item.id === id);
+  if (!stored && !listed) return;
+  const snap = captureSelection();
+  const wasOpen = openComposeDraftId === id;
+  if (wasOpen) openComposeDraftId = null;
+  forgetComposeDraft(id);
+  const next = dropComposeDraftFromState(state, id);
+  set({
+    ...next,
+    ...(wasOpen && state.composing ? { compose: emptyCompose, composing: false } : {}),
+    selectedID: state.selectedID === id ? null : state.selectedID,
+  });
+  if (!stored) return;
+  const restore = () => {
+    saveComposeDraft(id, stored.compose, stored.savedAt);
+    const record = composeDraftRecord(id, stored.compose, state.account?.email ?? "", stored.savedAt);
+    set({
+      conversations: [record.conversation, ...state.conversations.filter((item) => item.id !== id)],
+      messages: { ...state.messages, [id]: [record.message] },
+    });
+  };
+  recordMailboxUndo(
+    {
+      label: "Deleted",
+      undo: restore,
+      redo: () => deleteLocalComposeDraft(id),
+    },
+    snap,
+  );
+}
+
+/**
+ * Deleting a Drafts thread that holds scheduled sends cancels those through the schedule path
+ * (which deletes their Gmail draft once) instead of deleting the draft out from under the schedule.
+ * Any other Gmail drafts in the thread are deleted one by one. Returns false when nothing was scheduled.
+ */
+function cancelScheduledInDraftThread(id: string): boolean {
+  const list = state.messages[id] ?? [];
+  const scheduled = list.filter((message) => message.scheduledAt || scheduledSendForMessage(message.id));
+  if (scheduled.length === 0) return false;
+  const skip = new Set(scheduled.map((message) => message.id));
+  const others = list.filter((message) => message.isDraft && message.gmailMessageID && !skip.has(message.id));
+  for (const message of scheduled) actions().cancelScheduled(message.id);
+  for (const message of others) void desktopAPI()?.deleteMessage?.(id, message.id);
+  return true;
+}
+
+/** Retry a failed Gmail draft delete. Only drafts are retried, never the real messages in the thread. */
+function retryDeleteDrafts(id: string) {
+  const conversation = state.conversations.find((item) => item.id === id);
+  if (!conversation) return;
+  if (conversation.mailbox === "drafts") {
+    actions().trash(id);
+    return;
+  }
+  for (const message of state.messages[id] ?? []) {
+    if (message.isDraft && message.gmailMessageID && !message.scheduledAt && !scheduledSendForMessage(message.id)) {
+      void desktopAPI()?.deleteMessage?.(id, message.id);
+    }
+  }
+}
+
 function releaseOpenComposeDraft() {
   const id = openComposeDraftId;
   if (!id) return;
@@ -1359,6 +1427,9 @@ function retryWrite(op: WriteFailureOp, id: string) {
       break;
     case "trash":
       act.trash(id);
+      break;
+    case "deleteDraft":
+      retryDeleteDrafts(id);
       break;
     case "setSpam":
       act.setSpam(id, true);
@@ -2555,11 +2626,17 @@ export function actions() {
     },
 
     trash(id: string) {
+      if (isComposeDraftId(id)) {
+        // Parked new messages live only in this renderer. Main has never heard of them.
+        deleteLocalComposeDraft(id);
+        return;
+      }
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
       const prevMailbox = conversation.mailbox;
       clearSnoozeUntil(id);
       if (state.dataMode === "real") {
+        if (prevMailbox === "drafts" && cancelScheduledInDraftThread(id)) return;
         void desktopAPI()?.trash(id);
         return;
       }
@@ -2712,6 +2789,10 @@ export function actions() {
     },
 
     deleteMessage(message: Message) {
+      if (isComposeDraftId(message.conversationID)) {
+        deleteLocalComposeDraft(message.conversationID);
+        return;
+      }
       if (queuedSends.has(message.id)) {
         actions().unsend(message.id);
         return;

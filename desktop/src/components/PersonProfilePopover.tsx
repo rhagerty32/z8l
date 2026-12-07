@@ -1,6 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Globe, MapPin, Phone } from "lucide-react";
+import { Globe, MapPin, Pencil, Phone, Plus, X } from "lucide-react";
+import {
+  getContactOverrides,
+  hasContactOverride,
+  setContactOverride,
+  useContactOverrides,
+  type ContactOverride,
+} from "../contactOverrides";
+import {
+  addDraftEntry,
+  draftFromPerson,
+  overrideFromDraft,
+  removeDraftEntry,
+  type ContactEditDraft,
+} from "../contactEditDraft";
+import { pushActionToast } from "../actionToast";
+import { detectedPerson } from "../store";
 import {
   addMutedSender,
   isSenderMuted,
@@ -15,6 +31,115 @@ import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
 
+
+
+type ListField = "phones" | "websites" | "addresses";
+
+function ContactEditForm({
+  draft,
+  onChange,
+  onSave,
+  onCancel,
+  firstFieldRef,
+}: {
+  draft: ContactEditDraft;
+  onChange: (draft: ContactEditDraft) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  firstFieldRef: RefObject<HTMLInputElement | null>;
+}) {
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      onSave();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    } else if (event.key === "Tab" || event.key.startsWith("Arrow")) {
+      // Let inputs move the caret and Tab move between fields instead of the popover's item navigation.
+      event.stopPropagation();
+    }
+  };
+  const text = (field: "name" | "email" | "title" | "company", label: string, first = false) => (
+    <label className="person-edit-field">
+      <span className="person-edit-label">{label}</span>
+      <input
+        ref={first ? firstFieldRef : undefined}
+        className="person-edit-input"
+        type={field === "email" ? "email" : "text"}
+        value={draft[field]}
+        aria-label={label}
+        spellCheck={false}
+        onChange={(event) => onChange({ ...draft, [field]: event.target.value })}
+      />
+    </label>
+  );
+  const list = (field: ListField, label: string, icon: ReactNode) => (
+    <div className="person-edit-field">
+      <span className="person-edit-label">{label}</span>
+      {draft[field].map((value, index) => (
+        <div className="person-edit-list-row" key={index}>
+          <span className="person-edit-icon" aria-hidden="true">{icon}</span>
+          <input
+            className="person-edit-input"
+            type="text"
+            value={value}
+            aria-label={draft[field].length > 1 ? `${label} ${index + 1}` : label}
+            spellCheck={false}
+            onChange={(event) => {
+              const next = [...draft[field]];
+              next[index] = event.target.value;
+              onChange({ ...draft, [field]: next });
+            }}
+          />
+          {draft[field].length > 1 || value ? (
+            <button
+              type="button"
+              className="person-edit-icon-button"
+              aria-label={`Remove ${label.toLowerCase()}${draft[field].length > 1 ? ` ${index + 1}` : ""}`}
+              title="Remove"
+              onClick={() => onChange({ ...draft, [field]: removeDraftEntry(draft[field], index) })}
+            >
+              <X size={12} strokeWidth={2} />
+            </button>
+          ) : null}
+        </div>
+      ))}
+      <button
+        type="button"
+        className="person-edit-add"
+        onClick={() => onChange({ ...draft, [field]: addDraftEntry(draft[field]) })}
+      >
+        <Plus size={12} strokeWidth={2} />
+        Add {label.toLowerCase()}
+      </button>
+    </div>
+  );
+  return (
+    <div className="person-edit" onKeyDown={onKeyDown}>
+      {text("name", "Name", true)}
+      {text("email", "Email")}
+      <div className="person-edit-pair">
+        {text("title", "Title")}
+        {text("company", "Company")}
+      </div>
+      {list("phones", "Phone", <Phone size={13} strokeWidth={1.75} />)}
+      {list("websites", "Website", <Globe size={13} strokeWidth={1.75} />)}
+      {list("addresses", "Address", <MapPin size={13} strokeWidth={1.75} />)}
+      <div className="person-edit-actions">
+        <button type="button" className="person-edit-cancel" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="person-edit-save" onClick={onSave}>
+          Save
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function actionableControls(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -74,6 +199,13 @@ export function PersonProfilePopover({
   const senderMuted = isSenderMuted(person.email);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const overrides = useContactOverrides();
+  const edited = hasContactOverride(person.email, overrides);
+  const [draft, setDraft] = useState<ContactEditDraft | null>(null);
+  const editing = draft !== null;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const firstFieldRef = useRef<HTMLInputElement>(null);
 
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -87,7 +219,7 @@ export function PersonProfilePopover({
     const box = el.getBoundingClientRect();
     setPos(placeAnchoredPopover(anchor, box.width, box.height, align));
     setPlaced(true);
-  }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length]);
+  }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length, editing, draft?.phones.length, draft?.websites.length, draft?.addresses.length]);
 
   const close = (restore: boolean) => {
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
@@ -117,6 +249,11 @@ export function PersonProfilePopover({
       if (opener && node && (opener === node || opener.contains(node))) return;
       const row = opener?.closest(".bubble-row");
       if (node instanceof Element && row?.contains(node) && node.closest("[data-profile-toggle]")) return;
+      // Clicking away while editing drops the edit and leaves the popover open.
+      if (editingRef.current) {
+        setDraft(null);
+        return;
+      }
       event.preventDefault();
       close(true);
     };
@@ -124,6 +261,11 @@ export function PersonProfilePopover({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      // In edit mode Escape cancels the edit and keeps the popover open.
+      if (editingRef.current) {
+        setDraft(null);
+        return;
+      }
       close(true);
     };
     const timer = window.setTimeout(() => document.addEventListener("mousedown", onDown, true), 0);
@@ -136,18 +278,49 @@ export function PersonProfilePopover({
   }, []);
 
   const rows: { key: string; icon: ReactNode; text: string; href?: string }[] = [];
-  if (person.phone) rows.push({ key: "phone", icon: <Phone size={13} strokeWidth={1.75} />, text: person.phone });
-  if (person.website) {
-    const href = person.website.includes("://") ? person.website : `https://${person.website}`;
-    rows.push({ key: "website", icon: <Globe size={13} strokeWidth={1.75} />, text: person.website, href });
+  for (const [index, phone] of [person.phone, ...(person.extraPhones ?? [])].entries()) {
+    if (phone) rows.push({ key: `phone:${index}`, icon: <Phone size={13} strokeWidth={1.75} />, text: phone });
   }
-  if (person.address) rows.push({ key: "address", icon: <MapPin size={13} strokeWidth={1.75} />, text: person.address });
+  for (const [index, website] of [person.website, ...(person.extraWebsites ?? [])].entries()) {
+    if (!website) continue;
+    const href = website.includes("://") ? website : `https://${website}`;
+    rows.push({ key: `website:${index}`, icon: <Globe size={13} strokeWidth={1.75} />, text: website, href });
+  }
+  for (const [index, address] of [person.address, ...(person.extraAddresses ?? [])].entries()) {
+    if (address) rows.push({ key: `address:${index}`, icon: <MapPin size={13} strokeWidth={1.75} />, text: address });
+  }
   const role = [person.title, person.company].filter(Boolean).join(" · ");
 
   const toggleMute = () => {
     const key = normalizeEmail(person.email);
     if (exactMuted) removeMutedSender(key);
     else addMutedSender(person.email);
+  };
+
+  const startEdit = () => {
+    setDraft(draftFromPerson(person));
+    window.requestAnimationFrame(() => firstFieldRef.current?.focus({ preventScroll: true }));
+  };
+
+  const saveEdit = () => {
+    if (!draft) return;
+    const detected = detectedPerson(person.email) ?? person;
+    const previous = getContactOverrides()[person.email.toLowerCase()];
+    const next = overrideFromDraft(draft, draftFromPerson(detected), previous, person.email);
+    setContactOverride(person.email, next);
+    setDraft(null);
+  };
+
+  const resetEdits = () => {
+    const key = person.email.toLowerCase();
+    const previous: ContactOverride | undefined = getContactOverrides()[key];
+    if (!previous) return;
+    setContactOverride(key, null);
+    pushActionToast({
+      verb: "Contact reset to detected",
+      undoable: false,
+      action: { label: "Undo", run: () => setContactOverride(key, previous) },
+    });
   };
 
   const activate = (item: HTMLElement | null) => {
@@ -157,6 +330,7 @@ export function PersonProfilePopover({
   };
 
   const onPopoverKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (editingRef.current) return;
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     const items = actionableControls(ref.current);
     const active = event.target instanceof HTMLElement ? items.indexOf(event.target) : -1;
@@ -201,7 +375,7 @@ export function PersonProfilePopover({
   return createPortal(
     <div
       ref={ref}
-      className="person-popover"
+      className={["person-popover", editing ? "is-editing" : ""].filter(Boolean).join(" ")}
       role="dialog"
       aria-modal="true"
       aria-label={isSelf ? "You" : person.name}
@@ -215,19 +389,42 @@ export function PersonProfilePopover({
           <strong>{isSelf ? "You" : person.name}</strong>
           <a
             className={["person-popover-email", selectedKey === "email" ? "is-selected" : ""].filter(Boolean).join(" ")}
-            href={`mailto:${person.email}`}
+            href={`mailto:${person.displayEmail ?? person.email}`}
             data-person-item=""
             data-person-key="email"
             onClick={(event) => event.stopPropagation()}
             onFocus={() => setSelectedKey("email")}
             onPointerEnter={() => setSelectedKey("email")}
           >
-            {person.email}
+            {person.displayEmail ?? person.email}
           </a>
           {role ? <span className="person-popover-role">{role}</span> : null}
         </div>
+        {!editing ? (
+          <button
+            type="button"
+            className={["person-popover-edit", selectedKey === "edit" ? "is-selected" : ""].filter(Boolean).join(" ")}
+            aria-label={`Edit ${isSelf ? "your contact details" : person.name}`}
+            title="Edit contact"
+            data-person-item=""
+            data-person-key="edit"
+            onClick={startEdit}
+            onFocus={() => setSelectedKey("edit")}
+            onPointerEnter={() => setSelectedKey("edit")}
+          >
+            <Pencil size={14} strokeWidth={1.9} />
+          </button>
+        ) : null}
       </div>
-      {rows.length > 0 ? (
+      {editing && draft ? (
+        <ContactEditForm
+          draft={draft}
+          onChange={setDraft}
+          onSave={saveEdit}
+          onCancel={() => setDraft(null)}
+          firstFieldRef={firstFieldRef}
+        />
+      ) : rows.length > 0 ? (
         <div className="person-popover-list" role="list">
           {rows.map((row) =>
             row.href ? (
@@ -254,7 +451,7 @@ export function PersonProfilePopover({
           )}
         </div>
       ) : null}
-      {files.length > 0 ? (
+      {files.length > 0 && !editing ? (
         <section className="person-popover-section">
           <div className="person-popover-kicker">Files</div>
           <div className="person-popover-list person-popover-file-list">
@@ -277,7 +474,22 @@ export function PersonProfilePopover({
           </div>
         </section>
       ) : null}
-      {!isSelf ? (
+      {edited && !editing ? (
+        <button
+          type="button"
+          className={["person-popover-reset", selectedKey === "reset" ? "is-selected" : ""].filter(Boolean).join(" ")}
+          data-person-item=""
+          data-person-key="reset"
+          title="Reset to detected"
+          aria-label="Reset to detected"
+          onClick={resetEdits}
+          onFocus={() => setSelectedKey("reset")}
+          onPointerEnter={() => setSelectedKey("reset")}
+        >
+          Reset
+        </button>
+      ) : null}
+      {!isSelf && !editing ? (
         <button
           className={["person-popover-mute", exactMuted ? "is-on" : "", selectedKey === "mute" ? "is-selected" : ""].filter(Boolean).join(" ")}
           type="button"

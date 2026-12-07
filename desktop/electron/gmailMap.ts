@@ -257,9 +257,30 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
   return { visible, quoted };
 }
 
+/**
+ * Join the signature pieces found in the sender's own part of a message. The HTML and plain-text
+ * parts of one email usually carry the same signature, so a piece already contained in another is dropped.
+ */
+export function joinOwnSignatures(pieces: string[]): string {
+  const kept: string[] = [];
+  for (const piece of pieces.map((p) => p.trim()).filter(Boolean)) {
+    const folded = foldText(piece);
+    if (kept.some((other) => foldText(other).includes(folded))) continue;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (folded.includes(foldText(kept[i]!))) kept.splice(i, 1);
+    }
+    kept.push(piece);
+  }
+  return kept.join("\n").trim();
+}
+
+function foldText(value: string): string {
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
 const MAX_INLINE_BYTES = 400_000;
 
-function clipMime(payload?: GmailPayload): {
+export function clipMime(payload?: GmailPayload): {
   body: string;
   quoted?: string;
   htmlBody?: string;
@@ -277,11 +298,10 @@ function clipMime(payload?: GmailPayload): {
       if (cut > 0) visibleHtml = visibleHtml.slice(0, cut);
     }
     const plainPeeled = peelPlainSignature(plainSplit.visible || htmlToText(visibleHtml));
+    // Only the part this sender wrote counts. A signature inside the quoted history belongs to
+    // whoever wrote that earlier message, so it is left out of this message's signature.
     const sigInQuote = peelHtmlSignature(split.quoted);
-    const signature = [htmlToText(peeled.signature), htmlToText(sigInQuote.signature), plainPeeled.signature]
-      .filter(Boolean)
-      .join("\n")
-      .trim();
+    const signature = joinOwnSignatures([htmlToText(peeled.signature), plainPeeled.signature]);
     const quoted = htmlToText(sigInQuote.visible || split.quoted) || plainSplit.quoted || undefined;
     return {
       body: plainPeeled.body || htmlToText(visibleHtml) || htmlToText(parts.html),
@@ -810,7 +830,9 @@ function mapThread(
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);
       if (person) {
-        const profiled = applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody);
+        const profiled = applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody, {
+          isSelf: fromEmail === account,
+        });
         // A name from a signature is a guess. It only fills in a name that came from a weaker source.
         const source = nameSourceOf(person);
         const next: Person =

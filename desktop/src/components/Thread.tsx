@@ -84,6 +84,7 @@ import type { Conversation, Message, Person } from "../types";
 import {
   attachPreview,
   attachPreviewOpener,
+  filesPreview,
   htmlPreview,
   htmlPreviewOpener,
   personPreview,
@@ -101,7 +102,7 @@ import {
   uniqueFilesNow,
   useUniqueThreadFiles,
 } from "./AttachmentViews";
-import { DedupeContext, onRevealAttachment, useThreadDedupe } from "../attachmentDedupeState";
+import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useThreadDedupe } from "../attachmentDedupeState";
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
@@ -208,7 +209,7 @@ export function Thread({
     section: RawSection;
     returnTo: HTMLElement | null;
   } | null>(null);
-  const [threadView, setThreadView] = useState<"messages" | "files">("messages");
+  const [threadView, setThreadView] = useState<"messages" | "files">(() => (filesPreview().rail ? "files" : "messages"));
   const moreBtnRef = useRef<HTMLButtonElement>(null);
   const [popActionsSlot, setPopActionsSlot] = useState<HTMLElement | null>(null);
   const [chromeActionsSlot, setChromeActionsSlot] = useState<HTMLElement | null>(null);
@@ -245,28 +246,49 @@ export function Thread({
     }),
     [dedupeIndex, state.people, accountEmail],
   );
-  useEffect(
-    () =>
-      onRevealAttachment((messageID, attachmentID) => {
-        setThreadView("messages");
-        window.setTimeout(() => {
-          const root = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${messageID}"]`);
-          // A repeat has no card of its own, so a jump to it lands on its "(hidden)" button instead.
-          const target =
-            root?.querySelector<HTMLElement>(`[data-attach-id="${attachmentID}"]`) ??
-            root?.querySelector<HTMLElement>(".bubble-hidden-btn") ??
-            root?.querySelector<HTMLElement>(".bubble");
-          if (!root || !target) return;
-          target.scrollIntoView({ block: "center", behavior: "auto" });
-          target.classList.add("is-revealed");
-          window.setTimeout(() => target.classList.remove("is-revealed"), 2200);
-        }, 60);
-      }),
-    [],
-  );
+  const revealIn = useCallback((messageID: string, attachmentID: string) => {
+    setThreadView("messages");
+    window.setTimeout(() => {
+      const root = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${messageID}"]`);
+      // A repeat has no card of its own, so a jump to it lands on its "(hidden)" button instead.
+      const target =
+        root?.querySelector<HTMLElement>(`[data-attach-id="${attachmentID}"]`) ??
+        root?.querySelector<HTMLElement>(".bubble-hidden-btn") ??
+        root?.querySelector<HTMLElement>(".bubble");
+      if (!root || !target) return;
+      clearPendingReveal(messageID, attachmentID);
+      target.scrollIntoView({ block: "center", behavior: "auto" });
+      target.classList.add("is-revealed");
+      window.setTimeout(() => target.classList.remove("is-revealed"), 2200);
+    }, 60);
+  }, []);
+  useEffect(() => onRevealAttachment(revealIn), [revealIn]);
+  // A jump from search opens the thread and asks for the reveal in the same breath. If this thread
+  // was not mounted yet, or its messages arrived a moment later, the request is still waiting here.
+  useEffect(() => {
+    if (!active) return;
+    const waiting = pendingRevealFor((id) => messages.some((message) => message.id === id));
+    if (waiting) revealIn(waiting.messageID, waiting.attachmentID);
+  }, [active, messages, revealIn]);
   useEffect(() => {
     if (!threadFiles.length) setThreadView("messages");
   }, [threadFiles.length]);
+  // The Files view reads top-down (its filter is pinned to the top), so it opens at the top. The
+  // conversation sits on the composer, so going back puts it where it was.
+  const messagesScrollTop = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (threadView === "files") {
+      messagesScrollTop.current = el.scrollTop;
+      el.scrollTop = 0;
+      return;
+    }
+    if (messagesScrollTop.current !== null) {
+      el.scrollTop = messagesScrollTop.current;
+      messagesScrollTop.current = null;
+    }
+  }, [threadView]);
   useEffect(() => {
     if (!active) return;
     const onCommand = (event: Event) => {
@@ -453,7 +475,7 @@ export function Thread({
     setDraftError(null);
     setExpandedBranchIDs(new Set());
     setExpandedDigestIDs(new Set());
-    setThreadView("messages");
+    setThreadView(filesPreview().rail ? "files" : "messages");
     setThreadRaw(null);
     if (rawSeed.mode === "off" || rawSeed.mode === "return") {
       setRawView(null);

@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("z8l", {
   resync: () => ipcRenderer.invoke("z8l:resync"),
   loadOlder: (request) => ipcRenderer.invoke("z8l:load-older", request),
   searchMail: (request) => ipcRenderer.invoke("z8l:search-mail", request),
+  searchFiles: (request) => ipcRenderer.invoke("z8l:search-files", request),
   messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
   unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),
   gmailPushStatus: () => ipcRenderer.invoke("z8l:gmail-push-status"),

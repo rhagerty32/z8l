@@ -851,6 +851,37 @@ export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTM
 }
 
 
+export type FilesPreview = {
+  /** Load the sample mailbox with files (`?files=1`, or any `?files=` value). */
+  seed: boolean;
+  /** `?files=rail` opens the first thread on its Files view. */
+  rail: boolean;
+  /** `?filesq=` types into the Files view filter. */
+  filter: string;
+  /** `?remote=loading|error` shows the Gmail status line under the files in the command bar. */
+  remote: "off" | "loading" | "error";
+};
+
+const FILES_PREVIEW_OFF: FilesPreview = { seed: false, rail: false, filter: "", remote: "off" };
+
+/**
+ * Attachment search fixtures in UI preview (#34). `?files=1` loads a small mailbox with files;
+ * `?palette=filter&q=invoice` then shows the Files section, `?files=rail` the Files view with its filter.
+ */
+export function filesPreview(): FilesPreview {
+  if (!UI_PREVIEW || typeof window === "undefined") return FILES_PREVIEW_OFF;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("files") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return FILES_PREVIEW_OFF;
+  const remote = (params.get("remote") ?? "").trim().toLowerCase();
+  return {
+    seed: true,
+    rail: raw === "rail",
+    filter: params.get("filesq") ?? "",
+    remote: remote === "loading" || remote === "error" ? remote : "off",
+  };
+}
+
 /**
  * Settings > Updates fixtures in UI preview: `?update=checking|downloading|verifying|ready|restarting|error|current`.
  * `percent` moves the downloading bar (default 36). Null outside preview and without the param.

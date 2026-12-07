@@ -32,7 +32,15 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
-import { gmailSearchText, olderQuery, searchQuery, type OlderQuery } from "./olderMail.js";
+import {
+  FILE_SEARCH_PAGE_SIZE,
+  fileSearchRequest,
+  gmailFileSearchText,
+  gmailSearchText,
+  olderQuery,
+  searchQuery,
+  type OlderQuery,
+} from "./olderMail.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { takePendingConversationOpen } from "./mailWatchMain.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
@@ -161,6 +169,8 @@ class SyncWorker {
   private hydrating = new Set<string>();
   private olderFlight = new Map<string, Promise<{ added: number; exhausted: boolean }>>();
   private searchGen = new Map<string, number>();
+  /** Newest command-bar file search. An older one that finishes later reports `stale` and adds nothing. */
+  private fileSearchGen = 0;
   private photosRefreshing = false;
   private photosQueued = false;
   private sendAsFetchedAt = 0;
@@ -792,6 +802,52 @@ class SyncWorker {
       if (isGmailQuotaError(root)) this.noteQuota(root);
       else console.log("[z8l] gmail search failed:", messageOf(root));
       return { conversationIDs: [], exhausted: false, added: 0, error: messageOf(root) };
+    }
+  }
+
+  /**
+   * Older files for the command bar. Asks Gmail for mail that has a file and matches the query,
+   * caches the threads we do not have yet (the same metadata fetch a mail search uses), and
+   * pushes them, so the renderer finds the files by searching what it already holds. One page,
+   * no cursor: it never moves the thread list's own search or its page cursors.
+   */
+  async searchFiles(request: unknown): Promise<{ added: number; stale?: boolean; error?: string }> {
+    if (this.prefs.dataMode !== "real") return { added: 0 };
+    const parsed = fileSearchRequest(request);
+    const sent = parsed ? gmailFileSearchText(parsed.query) : null;
+    if (!parsed || !sent) return { added: 0 };
+    const email = this.cache.account?.email;
+    if (!email || !tokenStore.load()) return { added: 0, error: "Connect Google to search all mail" };
+    this.fileSearchGen += 1;
+    const gen = this.fileSearchGen;
+    if (this.inQuotaBackoff()) return { added: 0, error: "Gmail is rate limited. Try again in a moment." };
+    try {
+      const token = await validAccessToken();
+      if (gen !== this.fileSearchGen) return { added: 0, stale: true };
+      const client = new GmailAPIClient(token, { priority: Priority.interactive });
+      const page = await client.messageThreadPage({ query: sent, maxResults: FILE_SEARCH_PAGE_SIZE });
+      console.log(`[z8l] gmail file search '${parsed.query}' -> ${page.ids.length} threads`);
+      if (gen !== this.fileSearchGen) return { added: 0, stale: true };
+      const known = new Set(
+        this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
+      );
+      const fresh = page.ids.filter((id) => !known.has(id));
+      if (fresh.length === 0) return { added: 0 };
+      const mail = await GmailSync.hydrate(email, token, fresh, "metadata", Priority.interactive);
+      if (mail.conversations.length > 0) {
+        // Written even when a newer search has started: the threads are real mail, and the newer search wants them too.
+        this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+        this.persist();
+        this.push();
+      }
+      if (gen !== this.fileSearchGen) return { added: mail.conversations.length, stale: true };
+      return { added: mail.conversations.length };
+    } catch (error) {
+      if (gen !== this.fileSearchGen) return { added: 0, stale: true };
+      const root = error instanceof GmailPartialFetchError ? error.failure : error;
+      if (isGmailQuotaError(root)) this.noteQuota(root);
+      else console.log("[z8l] gmail file search failed:", messageOf(root));
+      return { added: 0, error: messageOf(root) };
     }
   }
 

@@ -143,3 +143,38 @@ test("recent searches stay newest-first and capped", () => {
   assert.equal(readRecentSearches().length, 5);
   assert.equal(readRecentSearches()[0], "q7");
 });
+
+test("type: and filename: are operators with their own suggestions", () => {
+  const input = { people: [], labels: [], self: null };
+  assert.deepEqual(tokenizeMailQuery("invoice type:pdf filename:lease"), [
+    { kind: "text", value: "invoice" },
+    { kind: "op", op: "type", value: "pdf" },
+    { kind: "op", op: "filename", value: "lease" },
+  ]);
+  assert.deepEqual(mailOperatorSuggestions("ty", input).map((item) => item.insert), ["type:"]);
+  assert.deepEqual(mailOperatorSuggestions("filen", input).map((item) => item.insert), ["filename:"]);
+  assert.equal(mailOperatorSuggestions("type:", input)[0]?.icon, "paperclip");
+  assert.deepEqual(
+    mailOperatorSuggestions("type:", input).map((item) => [item.title, item.subtitle, item.insert]),
+    [
+      ["pdf", "PDF files", "type:pdf "],
+      ["image", "JPG, PNG, HEIC, GIF", "type:image "],
+      ["doc", "Word, Pages, Google Docs, TXT", "type:doc "],
+      ["sheet", "Excel, Numbers, CSV", "type:sheet "],
+    ],
+  );
+  assert.deepEqual(mailOperatorSuggestions("type:s", input).map((item) => item.title), ["sheet"]);
+  // A finished type needs no suggestion: the Files section already shows the result.
+  assert.deepEqual(mailOperatorSuggestions("invoice type:pdf", input), []);
+  assert.deepEqual(mailOperatorSuggestions("filename:lease", input), []);
+});
+
+test("⌘↵ filters the thread list by the files a thread holds", () => {
+  assert.ok(mailMatches(conversation, messages, scope, "type:image"));
+  assert.ok(mailMatches(conversation, messages, scope, "type:image maya"));
+  assert.equal(mailMatches(conversation, messages, scope, "type:pdf"), null);
+  assert.equal(mailMatches(conversation, messages, scope, "type:zzz"), null);
+  assert.ok(mailMatches(conversation, messages, scope, "filename:lodge"));
+  assert.ok(mailMatches(conversation, messages, scope, "filename:LODGE.jpg"));
+  assert.equal(mailMatches(conversation, messages, scope, "filename:lease"), null);
+});

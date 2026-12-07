@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
-import { filesInMessages } from "./AttachmentViews";
+import { attachmentPreviewSrc, filesInMessages, uniqueFilesNow } from "./AttachmentViews";
+import { FILE_TYPES, FILE_TYPE_LABEL, FILE_TYPE_NOUN, parseFileQuery, searchFiles, withType, withoutTypeToken, type FileHit } from "../fileSearch.ts";
+import { useRemoteFiles } from "../fileSearchRemote.ts";
+import { getAttachmentHashes, useAttachmentHashes } from "../attachmentHashStore.ts";
+import { FileHitThumb, SearchAttachmentPreview, fileHitMeta, highlightName } from "./FileSearchViews";
+import { revealAttachmentWhenOpen } from "../attachmentDedupeState";
 import { allowReplyFieldFocus } from "../replyFocus";
 import { accountChoices } from "../accountSwitcher";
 import {
@@ -111,7 +116,7 @@ import {
 } from "../store";
 import type { Conversation, InboxTab, Z8lBucket } from "../types";
 
-type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "inspector" | "compose" | "view" | "settings" | "thread" | "labels" | "mail";
+type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "inspector" | "compose" | "view" | "settings" | "thread" | "labels" | "mail" | "files";
 
 type PaletteCommand = {
   id: string;
@@ -147,11 +152,17 @@ type PaletteRow =
   | { kind: "command"; item: PaletteCommand; titleIndexes: number[] }
   | { kind: "mail"; item: PaletteMail; titleIndexes: number[] }
   | { kind: "suggestion"; item: MailSuggestion }
-  | { kind: "recentSearch"; item: PaletteRecentSearch };
+  | { kind: "recentSearch"; item: PaletteRecentSearch }
+  | { kind: "file"; item: FileHit }
+  | { kind: "moreFiles"; item: { id: string; count: number } };
+
+/** Files shown before “Show N more files” when the query is not file-only. */
+const FILE_PREVIEW = 4;
+const FILE_LIMIT = 20;
 
 const MAIL_LIMIT = 20;
 
-const GROUP_ORDER: PaletteGroup[] = ["searches", "recent", "filters", "context", "thread", "navigate", "inspector", "compose", "view", "settings", "labels", "mail"];
+const GROUP_ORDER: PaletteGroup[] = ["searches", "recent", "filters", "context", "thread", "navigate", "inspector", "compose", "view", "settings", "labels", "mail", "files"];
 
 const GROUP_LABEL: Record<PaletteGroup, string> = {
   searches: "Recent searches",
@@ -166,6 +177,7 @@ const GROUP_LABEL: Record<PaletteGroup, string> = {
   thread: "Thread",
   labels: "Labels",
   mail: "Mail",
+  files: "Files",
 };
 
 const COMMAND_ALIASES: Record<string, string[]> = {
@@ -391,10 +403,18 @@ function CommandPaletteView({
   const multi = useThreadMultiSelect();
   useShortcutBindings();
   const multiKey = multi.ids.join("\0");
+  const [filesExpanded, setFilesExpanded] = useState(false);
+  const [preview, setPreview] = useState<FileHit | null>(null);
+  const previewReturn = useRef<HTMLElement | null>(null);
+  const hashes = useAttachmentHashes();
   const rows = useMemo(
-    () => buildRows(state, query, onShowKeyboardHelp, onOpenGo, multi.ids),
-    [state, query, onShowKeyboardHelp, onOpenGo, multiKey],
+    () => buildRows(state, query, onShowKeyboardHelp, onOpenGo, multi.ids, filesExpanded),
+    // `hashes` re-dedupes files when a content hash arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state, query, onShowKeyboardHelp, onOpenGo, multiKey, filesExpanded, hashes],
   );
+  const fileQuery = parseFileQuery(query);
+  const remoteFiles = useRemoteFiles(query, state);
   const contextLabel = useMemo(() => paletteTarget(state, multi.ids)?.label ?? "", [state, multiKey]);
   const searching = Boolean(query.trim());
   const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
@@ -418,6 +438,7 @@ function CommandPaletteView({
     if (seededQuery.current !== null && query === seededQuery.current) return;
     seededQuery.current = null;
     setActive(0);
+    setFilesExpanded(false);
   }, [query]);
 
   useLayoutEffect(() => {
@@ -462,6 +483,16 @@ function CommandPaletteView({
       focusQuery(row.item.query);
       return;
     }
+    if (row.kind === "moreFiles") {
+      setFilesExpanded(true);
+      return;
+    }
+    if (row.kind === "file") {
+      if (query.trim()) rememberRecentSearch(query);
+      previewReturn.current = inputRef.current;
+      setPreview(row.item);
+      return;
+    }
     if (row.kind === "command" && row.item.id === "search-mail") {
       focusQuery("");
       return;
@@ -478,6 +509,17 @@ function CommandPaletteView({
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
   const canClear = searching && rows.length === 0;
   const filterQuery = queryToApply(query, activeRow);
+
+  const goToFile = (hit: FileHit) => {
+    if (query.trim()) rememberRecentSearch(query);
+    onClose({ restore: false });
+    actions().openConversation(hit.conversation.id);
+    revealAttachmentWhenOpen(hit.message.id, hit.file.id);
+  };
+  const setType = (type: (typeof FILE_TYPES)[number] | null) => focusQuery(withType(query, type));
+  const typeEmpty = rows.length === 0 && Boolean(fileQuery.type);
+  // Nothing found yet, and Gmail may still have it: wait instead of saying “No matches”.
+  const remoteLoading = remoteFiles.status === "loading" && rows.length === 0;
 
   const clearSearch = () => {
     setQuery("");
@@ -503,6 +545,7 @@ function CommandPaletteView({
         aria-modal="true"
         aria-label="Command bar"
         onKeyDown={(e) => {
+          if (preview) return;
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
@@ -557,10 +600,16 @@ function CommandPaletteView({
             if (filterQuery) applyQuery(filterQuery);
             return;
           }
+          if (e.key === "Enter" && e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && activeRow?.kind === "file") {
+            e.preventDefault();
+            goToFile(activeRow.item);
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
             e.preventDefault();
             if (canClear) {
-              clearSearch();
+              if (typeEmpty) focusQuery(withoutTypeToken(query) + " ");
+              else clearSearch();
               return;
             }
             run(activeIndex);
@@ -593,19 +642,30 @@ function CommandPaletteView({
             <EmptyState
               id="command-palette-list"
               className="command-palette-empty"
-              tone={state.syncLabel && searching ? "loading" : "default"}
-              title={state.syncLabel && searching ? "Looking through mail" : searching ? "No matches" : "Nothing to run"}
+              tone={(state.syncLabel || remoteLoading) && searching ? "loading" : "default"}
+              title={
+                state.syncLabel && searching
+                  ? "Looking through mail"
+                  : remoteLoading && searching
+                    ? FILE_SEARCH_LOADING
+                    : typeEmpty
+                      ? "No matching files"
+                      : searching
+                        ? "No matches"
+                        : "Nothing to run"
+              }
+              detail={typeEmpty && !remoteLoading ? `No ${FILE_TYPE_NOUN[fileQuery.type!]}${fileQuery.terms.length ? ` named \u201c${fileQuery.terms.join(" ")}\u201d` : ""}, here or in Gmail.` : undefined}
               art={
-                state.syncLabel && searching ? undefined : (
+                (state.syncLabel || remoteLoading) && searching ? undefined : (
                   <EmptyIllustration name={searching ? "no-matches" : "no-shortcuts"} />
                 )
               }
               hint={
-                canClear ? (
+                canClear && !remoteLoading ? (
                   <SurfaceHint
-                    label="Clear"
+                    label={typeEmpty ? "Search all file types" : "Clear"}
                     buttonRef={clearRef}
-                    onClick={clearSearch}
+                    onClick={typeEmpty ? () => focusQuery(withoutTypeToken(query) + " ") : clearSearch}
                   />
                 ) : null
               }
@@ -621,11 +681,67 @@ function CommandPaletteView({
                 const copy = rowCopy(row);
                 return (
                   <div key={id} className="command-palette-item">
-                    {section ? (
+                    {section && group === "files" ? (
+                      <div className="command-palette-section is-files">
+                        <span>{section}</span>
+                        <span className="file-type-chips" role="group" aria-label="File type">
+                          {([null, ...FILE_TYPES] as const).map((type) => (
+                            <button
+                              key={type ?? "all"}
+                              type="button"
+                              tabIndex={-1}
+                              className={fileQuery.type === type ? "file-type-chip is-on" : "file-type-chip"}
+                              aria-pressed={fileQuery.type === type}
+                              title={type ? `Only ${FILE_TYPE_NOUN[type]} (type:${type})` : "Any file type"}
+                              onMouseDown={(ev) => ev.preventDefault()}
+                              onClick={() => setType(type)}
+                            >
+                              {type ? FILE_TYPE_LABEL[type] : "All"}
+                            </button>
+                          ))}
+                        </span>
+                      </div>
+                    ) : section ? (
                       <div className={group === "context" ? "command-palette-section is-context" : "command-palette-section"}>
                         {section}
                       </div>
                     ) : null}
+                    {row.kind === "file" ? (
+                      <div
+                        id={id}
+                        ref={selected ? (activeRef as never) : undefined}
+                        role="option"
+                        tabIndex={-1}
+                        aria-selected={selected}
+                        aria-label={`${row.item.file.filename}, ${fileHitMeta(row.item.file, row.item.sender, row.item.subject)}, ${fileWhen(row.item.message.sentAt)}`}
+                        className={["command-palette-row", "is-file", selected ? "is-active" : ""].filter(Boolean).join(" ")}
+                        onMouseEnter={() => setActive(index)}
+                        onClick={() => run(index)}
+                      >
+                        <FileHitThumb file={row.item.file} message={row.item.message} />
+                        <span className="file-hit-copy">
+                          <strong>{highlightName(row.item.file.filename, row.item.indexes)}</strong>
+                          <em>{fileHitMeta(row.item.file, row.item.sender, row.item.subject)}</em>
+                        </span>
+                        {selected ? (
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            className="file-hit-go"
+                            title="Go to message (Shift Return)"
+                            onMouseDown={(ev) => ev.preventDefault()}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              goToFile(row.item);
+                            }}
+                          >
+                            Go to message <span className="shortcut-keycap" aria-hidden>⇧↵</span>
+                          </button>
+                        ) : (
+                          <span className="command-palette-when">{fileWhen(row.item.message.sentAt)}</span>
+                        )}
+                      </div>
+                    ) : (
                     <button
                       id={id}
                       ref={selected ? activeRef : undefined}
@@ -641,6 +757,7 @@ function CommandPaletteView({
                         .filter(Boolean)
                         .join(" ")}
                       onMouseEnter={() => setActive(index)}
+                      onMouseDown={row.kind === "moreFiles" ? (ev) => ev.preventDefault() : undefined}
                       onClick={() => run(index)}
                     >
                       <span className="command-palette-icon">{rowIcon(row)}</span>
@@ -650,19 +767,67 @@ function CommandPaletteView({
                       </span>
                       {row.kind === "mail" ? <span className="command-palette-when">{row.item.when}</span> : null}
                     </button>
+                    )}
+                    {group === "files" && remoteFiles.status !== "idle" && (index === rows.length - 1 || groupOf(rows[index + 1]) !== "files") ? (
+                      <FileSearchStatus remote={remoteFiles} />
+                    ) : null}
                   </div>
                 );
               })}
+              {remoteFiles.status !== "idle" && !rows.some((row) => groupOf(row) === "files") ? <FileSearchStatus remote={remoteFiles} /> : null}
             </div>
           )}
+          <div className="sr-only" role="status" aria-live="polite">
+            {remoteFiles.status === "loading" ? FILE_SEARCH_LOADING : remoteFiles.status === "error" ? FILE_SEARCH_ERROR : ""}
+          </div>
         </div>
       </div>
+      {preview ? (
+        <SearchAttachmentPreview
+          attachment={preview.file}
+          message={preview.message}
+          src={attachmentPreviewSrc(preview.file, preview.message)}
+          returnFocus={previewReturn.current}
+          onGoToMessage={() => {
+            const hit = preview;
+            setPreview(null);
+            goToFile(hit);
+          }}
+          onClose={() => {
+            setPreview(null);
+            window.requestAnimationFrame(() => inputRef.current?.focus());
+          }}
+        />
+      ) : null}
     </div>,
     document.body,
   );
 }
 
+const FILE_SEARCH_LOADING = "Checking Gmail for older files…";
+const FILE_SEARCH_ERROR = "Couldn’t check Gmail for older files";
+
+/** One quiet line under the last file while Gmail is checked, or when it could not be. */
+function FileSearchStatus({ remote }: { remote: { status: "idle" | "loading" | "error"; error: string | null } }) {
+  const failed = remote.status === "error";
+  return (
+    <div className={failed ? "file-hit-status is-error" : "file-hit-status"} aria-hidden title={failed ? (remote.error ?? undefined) : undefined}>
+      {failed ? null : <span className="file-hit-status-dot" />}
+      {failed ? FILE_SEARCH_ERROR : FILE_SEARCH_LOADING}
+    </div>
+  );
+}
+
+/** Files span years, so an older year is spelled out: “Dec 9, 2024”. */
+function fileWhen(iso: string): string {
+  const d = new Date(iso);
+  if (d.getFullYear() === new Date().getFullYear()) return relativeListTime(iso);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
 function rowDomId(row: PaletteRow): string {
+  if (row.kind === "file") return `command-palette-file-${row.item.key.replace(/[^a-z0-9-]/gi, "-")}`;
+  if (row.kind === "moreFiles") return "command-palette-more-files";
   if (row.kind === "suggestion") return `command-palette-suggest-${row.item.id}`;
   if (row.kind === "recentSearch") return `command-palette-recent-search-${row.item.id}`;
   const base = row.kind === "command" ? `command-palette-cmd-${row.item.id}` : `command-palette-mail-${row.item.id}`;
@@ -670,12 +835,16 @@ function rowDomId(row: PaletteRow): string {
 }
 
 function rowCopy(row: PaletteRow): { title: string; subtitle: string; indexes: number[] } {
+  if (row.kind === "file") return { title: row.item.file.filename, subtitle: "", indexes: row.item.indexes };
+  if (row.kind === "moreFiles") return { title: `Show ${row.item.count} more files`, subtitle: "", indexes: [] };
   if (row.kind === "suggestion") return { title: row.item.title, subtitle: row.item.subtitle, indexes: [] };
   if (row.kind === "recentSearch") return { title: row.item.query, subtitle: "Recent search", indexes: [] };
   return { title: row.item.title, subtitle: row.item.subtitle, indexes: row.titleIndexes };
 }
 
 function rowIcon(row: PaletteRow): ReactNode {
+  if (row.kind === "file") return null;
+  if (row.kind === "moreFiles") return <Icon name="chevronDown" size={14} />;
   if (row.kind === "command") return row.item.icon;
   if (row.kind === "suggestion") return <Icon name={row.item.icon} size={14} />;
   if (row.kind === "recentSearch") return <Icon name="search" size={14} />;
@@ -1393,6 +1562,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
 }
 
 function groupOf(row: PaletteRow): PaletteGroup {
+  if (row.kind === "file" || row.kind === "moreFiles") return "files";
   if (row.kind === "mail") return "mail";
   if (row.kind === "suggestion") return "filters";
   if (row.kind === "recentSearch") return "searches";
@@ -1426,8 +1596,12 @@ function buildRows(
   showKeyboardHelp: () => void,
   onOpenGo: () => void,
   multiIds: string[],
+  filesExpanded = false,
 ): PaletteRow[] {
   const query = rawQuery.trim();
+  const fileQuery = parseFileQuery(query);
+  const found = query ? searchFiles(state, query, uniqueFilesNow, getAttachmentHashes()) : { hits: [], total: 0 };
+  const fileHits = found.hits;
   const recentIds = readPaletteRecent();
   const matched = paletteCommands(state, showKeyboardHelp, onOpenGo, multiIds)
     .map((item) => {
@@ -1500,7 +1674,18 @@ function buildRows(
       ? { kind: "command", item: entry.item, titleIndexes: entry.titleIndexes }
       : { kind: "mail", item: entry.item, titleIndexes: entry.titleIndexes },
   );
-  if (query) return [...suggestions, ...rows];
+  if (query) {
+    const cap = fileQuery.fileOnly || filesExpanded ? FILE_LIMIT : FILE_PREVIEW;
+    const fileRows: PaletteRow[] = fileHits.slice(0, cap).map((item) => ({ kind: "file", item }));
+    // “Show N more” counts only what it will show, up to the cap.
+    const extra = Math.min(found.total, FILE_LIMIT) - cap;
+    if (cap === FILE_PREVIEW && extra > 0) fileRows.push({ kind: "moreFiles", item: { id: "more", count: extra } });
+    // A file operator (type:, filename:) makes this a file search: no commands or threads.
+    if (fileQuery.fileOnly) return [...suggestions, ...fileRows];
+    // A file-name hit outranks thread matches, so Files lead; otherwise they follow Mail.
+    const filesLead = fileHits[0]?.byName === true;
+    return filesLead ? [...suggestions, ...fileRows, ...rows] : [...suggestions, ...rows, ...fileRows];
+  }
 
   const byId = new Map(matched.map((entry) => [entry.item.id, entry]));
   const recent: PaletteRow[] = [];

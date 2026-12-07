@@ -20325,3 +20325,188 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   width: 32px;
   color: var(--text-3);
 }
+
+/* ---------- Attachment search (#34): Files in the command bar, filter in the Files view ---------- */
+.command-palette { --file-meta: color-mix(in srgb, var(--text-2) 75%, var(--text-3)); }
+
+
+.command-palette-section.is-files {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  padding-bottom: 3px;
+  padding-right: 4px;
+}
+.file-type-chips { display: inline-flex; align-items: center; gap: 1px; text-transform: none; letter-spacing: -0.005em; }
+.file-type-chip {
+  height: 19px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--file-meta);
+  font: inherit;
+  font-size: var(--type-kicker);
+  font-weight: 520;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  cursor: pointer;
+}
+.file-type-chip:hover:not(.is-on) { background: var(--hover); color: var(--text-2); }
+.file-type-chip.is-on {
+  background: color-mix(in srgb, var(--accent-soft) 80%, transparent);
+  color: color-mix(in srgb, var(--accent) 66%, var(--text));
+  font-weight: 600;
+}
+.file-type-chip:focus-visible { outline: none; background: var(--point); color: var(--text); }
+
+.command-palette-row.is-file {
+  --palette-file-row: 46px;
+  height: var(--palette-file-row);
+  min-height: var(--palette-file-row);
+  gap: 10px;
+  padding: 0 8px 0 6px;
+  cursor: default;
+}
+.file-hit-thumb {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1px var(--border);
+  position: relative;
+}
+.file-hit-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.file-hit-thumb.is-page { background: #fff; }
+.file-hit-thumb.is-page img { object-fit: cover; object-position: 50% 0; transform: scale(1.0); }
+.file-hit-thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent); pointer-events: none; }
+.file-hit-thumb.is-type span {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+.file-hit-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.file-hit-copy strong {
+  font-size: var(--type-body);
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-hit-copy em {
+  font-style: normal;
+  font-size: var(--type-kicker);
+  color: var(--file-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.command-palette-row.is-file.is-active .file-hit-copy em { color: var(--text-2); }
+.command-palette-row.is-file .command-palette-when { color: var(--file-meta); align-self: center; }
+.file-hit-go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--type-kicker);
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.file-hit-go:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+.file-hit-go .shortcut-keycap { min-width: 0; height: 17px; padding: 0 4px; border-radius: 4px; font-size: 10px; color: var(--text-2); }
+.file-hit-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px 0 16px;
+  font-size: var(--type-kicker);
+  color: var(--file-meta);
+}
+.file-hit-status.is-error { color: var(--text-2); }
+.file-hit-status-dot {
+  width: 6px; height: 6px; border-radius: 99px; background: var(--accent);
+  animation: empty-state-pulse 1.2s ease-in-out infinite;
+}
+
+/* Files view filter */
+.thread-files { width: 100%; max-width: 720px; min-width: 0; display: flex; flex-direction: column; }
+.thread-files .thread-file-rail { padding-top: 10px; }
+.thread-files-filter {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 12px 8px 2px;
+  background: linear-gradient(var(--bg-thread) 78%, color-mix(in srgb, var(--bg-thread) 0%, transparent));
+}
+.thread-files-well {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--hover) 100%, transparent);
+  color: var(--file-meta, #6c7069);
+  cursor: text;
+}
+.thread-files-well:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.thread-files-well:focus-within {
+  background: var(--bg-elev);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.thread-files-well input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  font: inherit; font-size: var(--type-body); font-weight: 500; letter-spacing: -0.012em; color: var(--text);
+}
+.thread-files-well input::placeholder { color: var(--file-meta, #6c7069); font-weight: 450; }
+.thread-files-count { flex: none; font-size: var(--type-kicker); font-variant-numeric: tabular-nums; color: var(--file-meta, #6c7069); }
+.thread-files-clear {
+  flex: none; width: 22px; height: 22px; display: grid; place-items: center;
+  border: 0; border-radius: 6px; background: transparent; color: var(--file-meta, #6c7069); cursor: pointer;
+}
+.thread-files-clear:hover { background: var(--hover); color: var(--text); }
+.thread-files-clear:focus-visible { outline: none; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.thread-files { --file-meta: color-mix(in srgb, var(--text-2) 75%, var(--text-3)); }
+.file-name-hit {
+  background: color-mix(in srgb, var(--unread-accent, #8dbe9f) 30%, transparent);
+  border-radius: 2px;
+  box-decoration-break: clone;
+}
+.thread-files-empty.is-filtered { padding: 40px 20px; }
+:root[data-theme="dark"] .command-palette, :root[data-theme="dark"] .thread-files { --file-meta: var(--text-3); }
+/* The Files view reads top-down, so it starts at the top instead of sitting on the composer. */
+.thread-scroll-inner:has(> .thread-files) { margin-top: 0; }
+.thread-files-filter { top: -6px; margin-top: -6px; padding-top: 18px; background: var(--bg-thread); }
+.thread-files-filter::after { content: ""; position: absolute; left: 0; right: 0; bottom: -10px; height: 10px; background: linear-gradient(var(--bg-thread), transparent); pointer-events: none; }
+/* The tile's meta rule (.attach-tile-copy span) must not restyle the highlight inside the name. */
+.attach-tile-copy strong .file-name-hit { color: inherit; font: inherit; letter-spacing: inherit; display: inline; }
+/* Thumb well: one solid step off the surface in both themes. */
+.file-hit-thumb, .file-hit-thumb.is-type { background: color-mix(in srgb, var(--text) 6%, var(--bg-elev)); }
+.file-hit-thumb.is-page { background: #fff; }
+/* New empty-state copy has to pass AA (the shared detail and hint greys are 3.0–3.3:1 on white). */
+.command-palette-empty .empty-state-detail,
+.thread-files-empty.is-filtered .empty-state-detail { color: color-mix(in srgb, var(--text-2) 75%, var(--text-3)); }
+.command-palette-empty .surface-hint,
+.thread-files-empty.is-filtered .surface-hint { color: var(--text-2); }
+:root[data-theme="dark"] .command-palette-empty .empty-state-detail,
+:root[data-theme="dark"] .thread-files-empty.is-filtered .empty-state-detail { color: var(--text-3); }

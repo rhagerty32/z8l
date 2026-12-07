@@ -8700,22 +8700,35 @@ a.person-popover-row:hover span {
   align-items: flex-start;
 }
 
+/* Unsend / Cancel send sit inline in the bubble header, right after the timestamp.
+   Same kicker size and line box as the time, so the row never changes height when it
+   appears or disappears; the ghost padding is pulled back with a negative margin so
+   the text lines up with the 8px header gap. */
 .bubble-unsend {
-  position: absolute;
-  top: 0;
-  right: calc(100% + 8px);
-  z-index: 1;
+  align-self: baseline;
+  margin: 0 0 0 -4px;
+  padding: 0 5px;
   border: 0;
-  background: none;
-  padding: 0;
+  border-radius: 5px;
+  background: transparent;
   white-space: nowrap;
-  font-size: var(--type-caption);
-  line-height: 1.35;
+  font: inherit;
+  font-size: var(--type-kicker);
+  font-weight: 500;
+  line-height: inherit;
+  letter-spacing: 0;
   color: #0a84ff;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
 }
 
 .bubble-unsend:hover {
-  text-decoration: underline;
+  background: var(--hover);
+}
+
+.bubble-unsend:focus-visible {
+  outline: none;
+  background: var(--point);
 }
 
 .bubble-row.is-scheduled .bubble,

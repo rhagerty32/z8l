@@ -1761,6 +1761,20 @@ function Bubble({
                 <time>{messageTime(message.sentAt)}</time>
               )
             ) : null}
+            {queued ? (
+              <button type="button" className="bubble-unsend" onClick={() => actions().unsend(message.id)}>
+                Unsend
+              </button>
+            ) : null}
+            {scheduled && !queued ? (
+              <button
+                type="button"
+                className="bubble-unsend"
+                onClick={() => actions().cancelScheduled(message.id)}
+              >
+                Cancel send
+              </button>
+            ) : null}
             <HiddenRepeatsButton message={message} />
           </div>
         ) : null}
@@ -1847,20 +1861,6 @@ function Bubble({
             </div>
           ) : null}
           <AttachmentList message={message} />
-          {queued ? (
-            <button type="button" className="bubble-unsend" onClick={() => actions().unsend(message.id)}>
-              Unsend
-            </button>
-          ) : null}
-          {scheduled && !queued ? (
-            <button
-              type="button"
-              className="bubble-unsend"
-              onClick={() => actions().cancelScheduled(message.id)}
-            >
-              Cancel send
-            </button>
-          ) : null}
         </div>
         {htmlPreviewOpen && richLayout && fullHtml ? (
           <HtmlPreviewModal

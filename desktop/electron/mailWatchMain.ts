@@ -10,6 +10,7 @@ import {
   MAIL_WATCH_POLL_MS,
   MAIL_WATCH_TICK_MS,
   addedMessageIDs,
+  appBundleFromExecutable,
   headerValue,
   parseFrom,
   parseMailWatchPrefs,
@@ -21,10 +22,11 @@ import {
   type MailWatchPrefs,
   type MailWatchState,
 } from "./mailWatch.js";
-import { stableUuid } from "./gmailMap.js";
 import { GoogleAuthError, validAccessToken } from "./oauth.js";
 import { mailNotificationID } from "./notifications.js";
+import { notificationThreadRef, NOTIFICATION_OPEN_MAX_AGE_MS } from "./notificationOpenRouter.js";
 import { conversationIDFromPending, pendingOpenRecord } from "./pendingConversationOpen.js";
+import { activationWaiting, installClickRecorder, notificationActivationPath } from "./scheduledNotifications.js";
 import { userDataDir } from "./paths.js";
 import { tokenStore } from "./tokenStore.js";
 
@@ -147,21 +149,29 @@ function log(message: string): void {
   console.log(`[z8l-mailwatch] ${message}`);
 }
 
-function postBanner(title: string, subtitle: string, body: string, conversationID: string): void {
+/**
+ * `threadRef` is `thread:<account>:<gmail thread id>`. The app matches it to its own copy of
+ * the thread instead of trusting a hash built here, and it is also the banner id, so the
+ * Swift delegate can recover it from any click.
+ */
+function postBanner(title: string, subtitle: string, body: string, threadRef: string): void {
   const notification = new Notification({
     title,
     ...(subtitle ? { subtitle } : {}),
     body: body || "New message",
     silent: false,
-    ...(conversationID ? { id: mailNotificationID(conversationID) } : {}),
+    ...(threadRef ? { id: mailNotificationID(threadRef) } : {}),
   });
   live.add(notification);
   notification.on("click", () => {
-    writePendingConversationOpen(conversationID);
+    live.delete(notification);
+    writePendingConversationOpen(threadRef);
     void openDesktopApp();
   });
   notification.on("close", () => live.delete(notification));
   notification.show();
+  // Electron sets its delegate on the first banner; put the recorder back in front of it.
+  installClickRecorder(notificationActivationPath());
 }
 
 function portOpen(port: number): Promise<boolean> {
@@ -177,8 +187,19 @@ function portOpen(port: number): Promise<boolean> {
   });
 }
 
+let lastLaunchAt = 0;
+
+/** Start the app when it is not running. The running app picks the click up within a second. */
 async function openDesktopApp(): Promise<void> {
   if (uiAppIsRunning()) return;
+  if (Date.now() - lastLaunchAt < 10_000) return;
+  lastLaunchAt = Date.now();
+  const bundle = app.isPackaged ? appBundleFromExecutable(process.execPath) : null;
+  if (bundle) {
+    // -n: this watcher is the same bundle, so a plain `open` would only activate it.
+    spawn("open", ["-n", bundle], { detached: true, stdio: "ignore" }).unref();
+    return;
+  }
   const desktop = googleConfig.desktopRoot;
   const vite = await portOpen(5173);
   const child = vite
@@ -251,8 +272,8 @@ async function pollOnce(): Promise<void> {
     if (!from.email || from.email.toLowerCase() === email) continue;
     if (senderMuted(from.email, prefs.mutedSenders)) continue;
     const subject = headerValue(headers, "Subject");
-    const conversationID = threadID ? stableUuid("thread", email, threadID) : "";
-    postBanner(from.name || from.email, subject, (message.snippet ?? "").replace(/\s+/g, " ").trim(), conversationID);
+    const threadRef = threadID ? notificationThreadRef(email, threadID) : "";
+    postBanner(from.name || from.email, subject, (message.snippet ?? "").replace(/\s+/g, " ").trim(), threadRef);
     posted += 1;
   }
   if (delta.historyId) {
@@ -264,9 +285,13 @@ async function pollOnce(): Promise<void> {
 
 export function startMailWatch(): void {
   if (process.platform === "darwin") app.dock?.hide();
+  const activationPath = notificationActivationPath();
+  installClickRecorder(activationPath);
   let polling = false;
   let lastPoll = 0;
   const tick = () => {
+    // A click macOS handed to this process while the app is quit: start the app to open it.
+    if (activationWaiting(activationPath, NOTIFICATION_OPEN_MAX_AGE_MS) && !uiAppIsRunning()) void openDesktopApp();
     if (polling) return;
     if (uiAppIsRunning() || remotePushCoversBanners(remotePushStamp())) return;
     if (lastPoll !== 0 && Date.now() - lastPoll < MAIL_WATCH_POLL_MS) return;

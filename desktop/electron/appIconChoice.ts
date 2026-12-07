@@ -64,6 +64,20 @@ export function bundleIconAction(input: { target: AppIconTarget; written: string
   return input.hasCustomIcon && input.written === input.target ? "none" : "write";
 }
 
+/** What to do for the bundle icon as z8l quits. */
+export type QuitIconAction = "skip" | "write" | "refresh";
+
+/**
+ * The Dock keeps drawing a quit app from whatever icon it last cached, so a quit that touches nothing
+ * can leave the default icon on screen even though `Icon\r` is on the bundle. A normal quit therefore
+ * checks the file is still there (write it again if not) and asks macOS to re-read it. System has no
+ * file to keep, and a quit that installs an update must leave the bundle plain for the swap.
+ */
+export function quitBundleIconAction(input: { target: AppIconTarget; hasCustomIcon: boolean; stagedUpdate: boolean }): QuitIconAction {
+  if (input.target === "system" || input.stagedUpdate) return "skip";
+  return input.hasCustomIcon ? "refresh" : "write";
+}
+
 /**
  * Renderer windows get the saved choice as a launch argument so Settings can
  * draw the right selection on first paint, before any IPC round trip.

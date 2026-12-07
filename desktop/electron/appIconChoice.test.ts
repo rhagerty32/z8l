@@ -8,11 +8,13 @@ import {
   APP_ICON_ARG_PREFIX,
   appIconArg,
   appIconFromArgv,
+  bundleIconAction,
+  bundlePathFromExecPath,
   createIconApplier,
   parseAppIconStyle,
   resolveAppIconStyle,
   type AppIconStyle,
-  type PlatedIcon,
+  type AppIconTarget,
 } from "./appIconChoice.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,13 +31,58 @@ test("saved choices survive a reload of prefs.json; junk falls back to System", 
   }
 });
 
-test("pinned icons ignore the Mac's appearance; System follows it", () => {
-  assert.equal(resolveAppIconStyle("system", false), "light");
-  assert.equal(resolveAppIconStyle("system", true), "dark");
-  for (const pinned of ["light", "dark", "clear"] as const) {
+test("Light and Dark ignore the Mac's appearance; Clear and System follow it", () => {
+  for (const pinned of ["light", "dark"] as const) {
     assert.equal(resolveAppIconStyle(pinned, false), pinned);
     assert.equal(resolveAppIconStyle(pinned, true), pinned);
+    assert.equal(resolveAppIconStyle(pinned, true, { layeredIcon: true }), pinned);
   }
+  // Clear ships as Brynn's Clear Light and Clear Dark.
+  assert.equal(resolveAppIconStyle("clear", false), "clear-light");
+  assert.equal(resolveAppIconStyle("clear", true), "clear-dark");
+  assert.equal(resolveAppIconStyle("clear", true, { layeredIcon: true }), "clear-dark");
+});
+
+test("System is the layered icon when the app has one, and a Light or Dark picture when it doesn't", () => {
+  assert.equal(resolveAppIconStyle("system", false, { layeredIcon: true }), "system");
+  assert.equal(resolveAppIconStyle("system", true, { layeredIcon: true }), "system");
+  assert.equal(resolveAppIconStyle("system", false), "light");
+  assert.equal(resolveAppIconStyle("system", true), "dark");
+});
+
+test("the app folder is found three levels above the executable, not two", () => {
+  assert.equal(bundlePathFromExecPath("/Applications/z8l.app/Contents/MacOS/z8l"), "/Applications/z8l.app");
+  assert.equal(
+    bundlePathFromExecPath("/Users/ryan/My Apps/z8l.app/Contents/MacOS/z8l"),
+    "/Users/ryan/My Apps/z8l.app",
+  );
+  // dev Electron and a bare binary are not "z8l.app" installs we should touch from here
+  assert.equal(
+    bundlePathFromExecPath("/x/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
+    "/x/node_modules/electron/dist/Electron.app",
+  );
+  for (const none of ["/usr/local/bin/node", "/Applications/z8l.app/Contents", "/Applications/z8l.app/Contents/MacOS/", "", "z8l"]) {
+    assert.equal(bundlePathFromExecPath(none), null);
+  }
+  // Regression: path.resolve(execPath, "..", "..") is Contents, which never ends in ".app".
+  const wrong = path.resolve("/Applications/z8l.app/Contents/MacOS/z8l", "..", "..");
+  assert.equal(wrong.endsWith(".app"), false);
+  assert.notEqual(bundlePathFromExecPath("/Applications/z8l.app/Contents/MacOS/z8l"), wrong);
+});
+
+test("the app's own icon is written when missing or stale, and removed for System", () => {
+  // First launch after the pick, and after an update swapped in a fresh bundle (no icon file).
+  assert.equal(bundleIconAction({ target: "dark", written: null, hasCustomIcon: false }), "write");
+  assert.equal(bundleIconAction({ target: "dark", written: "dark", hasCustomIcon: false }), "write");
+  // Nothing to do when what we wrote is still there.
+  assert.equal(bundleIconAction({ target: "dark", written: "dark", hasCustomIcon: true }), "none");
+  // A different pick, or Clear flipping with the Mac's mode, rewrites it.
+  assert.equal(bundleIconAction({ target: "light", written: "dark", hasCustomIcon: true }), "write");
+  assert.equal(bundleIconAction({ target: "clear-dark", written: "clear-light", hasCustomIcon: true }), "write");
+  // System lets macOS draw the layered icon, so any picture on the app has to go.
+  assert.equal(bundleIconAction({ target: "system", written: "dark", hasCustomIcon: true }), "clear");
+  assert.equal(bundleIconAction({ target: "system", written: null, hasCustomIcon: true }), "clear");
+  assert.equal(bundleIconAction({ target: "system", written: "system", hasCustomIcon: false }), "none");
 });
 
 test("the window launch argument round-trips every choice", () => {
@@ -50,7 +97,7 @@ test("the window launch argument round-trips every choice", () => {
 });
 
 test("the Dock is only touched when the resolved icon changes", () => {
-  const calls: PlatedIcon[] = [];
+  const calls: AppIconTarget[] = [];
   const dock = createIconApplier((icon) => {
     calls.push(icon);
     return true;
@@ -59,14 +106,16 @@ test("the Dock is only touched when the resolved icon changes", () => {
   assert.equal(dock.apply("dark"), false); // nativeTheme "updated" with no real change
   assert.equal(dock.apply("dark"), false);
   assert.equal(dock.apply("dark", { force: true }), true); // whenReady re-assert
-  assert.equal(dock.apply("clear"), true); // user picks Clear
-  assert.deepEqual(calls, ["dark", "dark", "clear"]);
-  assert.equal(dock.current(), "clear");
+  assert.equal(dock.apply("clear-dark"), true); // user picks Clear
+  assert.equal(dock.apply("clear-light"), true); // the Mac switches to light mode
+  assert.equal(dock.apply("system"), true); // user picks System
+  assert.deepEqual(calls, ["dark", "dark", "clear-dark", "clear-light", "system"]);
+  assert.equal(dock.current(), "system");
 });
 
 test("a failed Dock update is retried on the next call", () => {
   let ready = false;
-  const calls: PlatedIcon[] = [];
+  const calls: AppIconTarget[] = [];
   const dock = createIconApplier((icon) => {
     calls.push(icon);
     return ready;

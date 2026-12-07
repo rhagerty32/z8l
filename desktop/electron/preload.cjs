@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld("z8l", {
   initialAppIcon: initialAppIconFromArgv(process.argv),
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
+  appIconInfo: () => ipcRenderer.invoke("z8l:app-icon-info"),
   shortcutPrefs: () => ipcRenderer.invoke("z8l:shortcut-prefs"),
   setShortcutPrefs: (shortcuts) => ipcRenderer.invoke("z8l:set-shortcut-prefs", shortcuts),
   setMenuShortcuts: (items) => ipcRenderer.send("z8l:menu-shortcuts", items),

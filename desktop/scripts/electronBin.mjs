@@ -56,7 +56,12 @@ function flushDockIconCache() {
 
 function productIconPng(desktopRoot) {
   const dir = path.join(desktopRoot, "..", "Resources", "AppIcons");
-  const files = { light: "AppIconLight.png", dark: "AppIconDark.png", clear: "AppIconClear.png" };
+  const files = {
+    light: "AppIconLight.png",
+    dark: "AppIconDark.png",
+    "clear-light": "AppIconClearLight.png",
+    "clear-dark": "AppIconClearDark.png",
+  };
   let style = "system";
   try {
     const prefsPath = path.join(os.homedir(), "Library/Application Support/z8l-desktop/prefs.json");
@@ -67,9 +72,10 @@ function productIconPng(desktopRoot) {
   } catch {
     /* prefs missing: follow the menu bar appearance */
   }
-  if (style === "system") {
+  if (style === "system" || style === "clear") {
     const appearance = spawnSync("defaults", ["read", "-g", "AppleInterfaceStyle"], { encoding: "utf8" });
-    style = appearance.stdout.trim() === "Dark" ? "dark" : "light";
+    const dark = appearance.stdout.trim() === "Dark";
+    style = style === "clear" ? (dark ? "clear-dark" : "clear-light") : dark ? "dark" : "light";
   }
   return { style, png: path.join(dir, files[style]) };
 }

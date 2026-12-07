@@ -3137,15 +3137,15 @@ button.theme-color-swatch:focus-visible {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  max-width: 480px;
+  max-width: 452px;
 }
 
 .app-icon-option {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 8px 6px 9px;
+  gap: 2px;
+  padding: 6px 6px 9px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -3155,11 +3155,19 @@ button.theme-color-swatch:focus-visible {
   font-weight: 520;
 }
 
+/* The icon art already has the Apple margin and its own edge. No extra plate, radius or shadow. */
 .app-icon-option img {
-  width: 56px;
-  height: 56px;
-  border-radius: 13px;
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.18);
+  width: 64px;
+  height: 64px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.app-icon-closed-note {
+  margin: 10px 0 0;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  line-height: 1.4;
 }
 
 .app-icon-option:hover {

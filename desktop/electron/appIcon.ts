@@ -3,10 +3,13 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  bundleIconAction,
+  bundlePathFromExecPath,
   createIconApplier,
   isAppIconStyle,
   resolveAppIconStyle,
   type AppIconStyle,
+  type AppIconTarget,
   type PlatedIcon,
 } from "./appIconChoice.js";
 import { bundledAppIcon, helperBinary } from "./config.js";
@@ -18,7 +21,8 @@ export { isAppIconStyle };
 const FILES: Record<PlatedIcon, string> = {
   light: "AppIconLight.png",
   dark: "AppIconDark.png",
-  clear: "AppIconClear.png",
+  "clear-light": "AppIconClearLight.png",
+  "clear-dark": "AppIconClearDark.png",
 };
 
 /** Mac appearance, not the in-app light/dark override. */
@@ -33,12 +37,21 @@ export function deviceIsDark(): boolean {
   return false;
 }
 
-export function resolvedAppIconStyle(style: AppIconStyle = prefsStore.load().appIcon): PlatedIcon {
-  return resolveAppIconStyle(style, deviceIsDark());
+/**
+ * Packaged Mac builds carry the layered icon (Assets.car, compiled from z8l.icon). macOS draws it in
+ * the Mac's icon style, even while z8l is quit, so System needs no picture of its own.
+ */
+export function hasLayeredIcon(): boolean {
+  if (process.platform !== "darwin" || !app.isPackaged) return false;
+  return fs.existsSync(path.join(process.resourcesPath, "Assets.car"));
 }
 
-export function appIconPath(style: PlatedIcon): string {
-  return bundledAppIcon(FILES[style]);
+export function resolvedAppIconStyle(style: AppIconStyle = prefsStore.load().appIcon): AppIconTarget {
+  return resolveAppIconStyle(style, deviceIsDark(), { layeredIcon: hasLayeredIcon() });
+}
+
+export function appIconPath(icon: PlatedIcon): string {
+  return bundledAppIcon(FILES[icon]);
 }
 
 function loadPlatedIcon(icon: PlatedIcon): NativeImage | undefined {
@@ -50,23 +63,19 @@ function loadPlatedIcon(icon: PlatedIcon): NativeImage | undefined {
   return image;
 }
 
+/** The picture for windows on Windows and Linux, and for the Dock when there is no layered icon. */
 export function loadAppIcon(style: AppIconStyle): NativeImage | undefined {
-  return loadPlatedIcon(resolvedAppIconStyle(style));
+  const target = resolveAppIconStyle(style, deviceIsDark());
+  return loadPlatedIcon(target === "system" ? "light" : target);
 }
 
 type IconLib = {
-  setFileIcon: {
-    async: (
-      bundle: string,
-      image: string,
-      done: (err: Error | undefined, result: unknown) => void,
-    ) => void;
-  };
+  setFileIcon: (bundle: string, image: string) => number;
+  clearFileIcon: (bundle: string) => number;
+  resetDockTile: () => number;
 };
 
 let iconLib: IconLib | null | undefined;
-let persistTicket = 0;
-let announced = false;
 
 function fileIconLibrary(): IconLib | null {
   if (iconLib !== undefined) return iconLib;
@@ -76,9 +85,12 @@ function fileIconLibrary(): IconLib | null {
   if (!file || !fs.existsSync(file)) return iconLib;
   try {
     const require = createRequire(import.meta.url);
-    const koffi = require("koffi") as { load: (file: string) => { func: (definition: string) => IconLib["setFileIcon"] } };
+    const koffi = require("koffi") as { load: (file: string) => { func: (definition: string) => (...args: unknown[]) => number } };
+    const lib = koffi.load(file);
     iconLib = {
-      setFileIcon: koffi.load(file).func("int z8l_set_dock_file_icon(const char *bundle, const char *image)"),
+      setFileIcon: lib.func("int z8l_set_dock_file_icon(const char *bundle, const char *image)") as IconLib["setFileIcon"],
+      clearFileIcon: lib.func("int z8l_clear_dock_file_icon(const char *bundle)") as IconLib["clearFileIcon"],
+      resetDockTile: lib.func("int z8l_reset_dock_tile()") as IconLib["resetDockTile"],
     };
   } catch (error) {
     console.warn("[z8l] app icon helper not loaded", error);
@@ -86,37 +98,84 @@ function fileIconLibrary(): IconLib | null {
   return iconLib;
 }
 
-/**
- * `dock.setIcon` disappears when the process exits, so the Dock falls back to
- * the icon baked into the app. Writing the same picture onto the bundle keeps
- * it after quit. The signature stays valid: macOS stores this beside Contents.
- */
-function rememberDockIcon(icon: PlatedIcon): void {
-  const api = fileIconLibrary();
-  if (!api) return;
-  const bundle = path.resolve(process.execPath, "..", "..");
-  if (!bundle.endsWith(".app")) return;
-  const image = appIconPath(icon);
-  if (!image || !fs.existsSync(image)) return;
-  const ticket = ++persistTicket;
-  api.setFileIcon.async(bundle, image, (err, result) => {
-    if (ticket !== persistTicket) return;
-    if (err || result !== 0) {
-      console.warn("[z8l] app icon not saved", err ?? { status: result });
-      return;
-    }
-    if (!announced) {
-      announced = true;
-      console.log(`[z8l] dock icon will stay ${icon} after quit`);
-    }
-  });
+/** Whether the pick is on the app bundle, so it shows while z8l is quit. Settings words its note from this. */
+export type BundleIconState = "unknown" | "saved" | "unavailable" | "failed";
+let bundleIconState: BundleIconState = "unknown";
+
+export function appIconPersists(): boolean {
+  return bundleIconState === "saved";
 }
 
-function paintDockIcon(icon: PlatedIcon): boolean {
-  const image = loadPlatedIcon(icon);
-  if (!image) return false;
+/**
+ * `dock.setIcon` disappears when the process exits, so the Dock falls back to the icon baked into
+ * the app. The fix is to put the same picture on the bundle (NSWorkspace setIcon, the same thing as
+ * pasting an icon in Finder's Get Info). macOS stores it in an `Icon\r` file at the top of the .app,
+ * beside Contents, so the signature, notarization and Gatekeeper are untouched, and the updater
+ * only checks the incoming build. An update swaps the whole .app and drops it, so it is written
+ * again at launch whenever it is missing. System removes it so macOS shows the layered icon.
+ */
+function rememberBundleIcon(target: AppIconTarget): void {
+  if (!app.isPackaged || process.platform !== "darwin" || process.env.Z8L_NO_BUNDLE_ICON === "1") {
+    bundleIconState = "unavailable";
+    return;
+  }
+  const bundle = bundlePathFromExecPath(process.execPath);
+  const lib = fileIconLibrary();
+  if (!bundle || !lib) {
+    bundleIconState = "unavailable";
+    return;
+  }
+  const prefix = `${bundle}|${app.getVersion()}|`;
+  const marker = prefsStore.load().appIconWritten;
+  const action = bundleIconAction({
+    target,
+    written: marker?.startsWith(prefix) ? marker.slice(prefix.length) : null,
+    hasCustomIcon: fs.existsSync(path.join(bundle, "Icon\r")),
+  });
   try {
-    if (process.platform === "darwin") app.dock?.setIcon(image);
+    if (action === "none") {
+      bundleIconState = "saved";
+      return;
+    }
+    let status: number;
+    if (action === "clear" || target === "system") {
+      status = lib.clearFileIcon(bundle);
+    } else {
+      const image = appIconPath(target);
+      status = image && fs.existsSync(image) ? lib.setFileIcon(bundle, image) : 2;
+    }
+    if (status === 0) {
+      bundleIconState = "saved";
+      prefsStore.save({ appIconWritten: `${prefix}${target}` });
+    } else {
+      bundleIconState = "failed";
+      console.warn("[z8l] app icon not saved on the app", { status });
+    }
+  } catch (error) {
+    bundleIconState = "failed";
+    console.warn("[z8l] app icon not saved on the app", error);
+  }
+}
+
+let dockHoldsPicture = false;
+
+function paintDockIcon(target: AppIconTarget): boolean {
+  try {
+    if (target === "system") {
+      // Nothing to draw: the Dock shows the bundle's layered icon. Only undo an earlier picture.
+      if (dockHoldsPicture) {
+        const status = fileIconLibrary()?.resetDockTile();
+        if (status !== 0) return false;
+        dockHoldsPicture = false;
+      }
+      return true;
+    }
+    const image = loadPlatedIcon(target);
+    if (!image) return false;
+    if (process.platform === "darwin") {
+      app.dock?.setIcon(image);
+      dockHoldsPicture = true;
+    }
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.setIcon(image);
     }
@@ -128,7 +187,7 @@ function paintDockIcon(icon: PlatedIcon): boolean {
 }
 
 const dockIcon = createIconApplier((icon) => {
-  rememberDockIcon(icon);
+  rememberBundleIcon(icon);
   return paintDockIcon(icon);
 });
 

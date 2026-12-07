@@ -458,6 +458,8 @@ export type DesktopAPI = {
   initialAppIcon?: AppIconStyle | null;
   appIcon?: () => Promise<AppIconStyle>;
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;
+  /** The Mac's real light/dark mode, and whether the pick stays on the app while z8l is quit. */
+  appIconInfo?: () => Promise<{ deviceDark: boolean; persists: boolean }>;
   /** prefs.json `shortcuts`, or null if nothing was ever saved there. */
   shortcutPrefs?: () => Promise<StoredShortcutPrefs | null>;
   setShortcutPrefs?: (shortcuts: StoredShortcutPrefs) => Promise<StoredShortcutPrefs>;

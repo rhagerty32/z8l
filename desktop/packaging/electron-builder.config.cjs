@@ -1,4 +1,14 @@
+function signingName(raw) {
+  return String(raw || "")
+    .trim()
+    .replace(
+      /^(Developer ID Application|Developer ID Installer|3rd Party Mac Developer Application|3rd Party Mac Developer Installer):\s*/,
+      "",
+    );
+}
+
 const signed = Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
+const identityName = signingName(process.env.CSC_NAME);
 const notarize = signed && Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD);
 const provisioningProfile = process.env.APPLE_PROVISIONING_PROFILE || "";
 const push = signed && Boolean(provisioningProfile);
@@ -35,7 +45,7 @@ module.exports = {
     gatekeeperAssess: false,
     // "-" is an ad-hoc signature, same as Tap's signingIdentity. Skipping signing leaves
     // Electron's original signature, which no longer matches the bundle, so macOS says "damaged".
-    identity: signed ? process.env.CSC_NAME || undefined : "-",
+    identity: signed ? identityName || undefined : "-",
     entitlements: push ? "packaging/entitlements.mac.push.plist" : "packaging/entitlements.mac.plist",
     entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
     provisioningProfile: push ? provisioningProfile : undefined,

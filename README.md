@@ -220,7 +220,7 @@ Apple signing uses the same secret names as Tap. The team is Spot Parking, `Y334
 | `SLACK_CLIENT_ID` | Slack app client ID. Required |
 | `APPLE_CERTIFICATE` | Base64 `.p12` of the Developer ID Application certificate |
 | `APPLE_CERTIFICATE_PASSWORD` | Password for that `.p12` |
-| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: Spot Parking Inc. (Y334ZZ5CZ4)` |
+| `APPLE_SIGNING_IDENTITY` | `Spot Parking Inc. (Y334ZZ5CZ4)`. The `Developer ID Application:` prefix is removed if it is included |
 | `APPLE_ID` | Apple ID used for notarization |
 | `APPLE_PASSWORD` | App-specific password |
 | `APPLE_TEAM_ID` | `Y334ZZ5CZ4`. The workflow uses this when the secret is empty |

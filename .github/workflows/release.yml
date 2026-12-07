@@ -52,7 +52,13 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
-            echo "CSC_NAME=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+            # electron-builder rejects the "Developer ID Application:" prefix and picks that certificate itself.
+            CSC_NAME="$APPLE_SIGNING_IDENTITY"
+            CSC_NAME="${CSC_NAME#Developer ID Application: }"
+            CSC_NAME="${CSC_NAME#Developer ID Installer: }"
+            CSC_NAME="${CSC_NAME#3rd Party Mac Developer Application: }"
+            CSC_NAME="${CSC_NAME#3rd Party Mac Developer Installer: }"
+            echo "CSC_NAME=$CSC_NAME" >> "$GITHUB_ENV"
           fi
           if [ -n "$APPLE_ID" ]; then
             echo "APPLE_ID=$APPLE_ID" >> "$GITHUB_ENV"

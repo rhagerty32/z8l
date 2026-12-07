@@ -44,7 +44,9 @@ module.exports = {
   },
   mac: {
     category: "public.app-category.productivity",
-    icon: "../Resources/AppIcons/AppIconLight.png",
+    // Brynn's layered Icon Composer bundle. electron-builder compiles it with actool (Xcode 26+) into
+    // Assets.car, so macOS draws Default, Dark, Clear and Tinted itself, and into an .icns for older macOS.
+    icon: "../z8l.icon",
     target: [
       { target: "dmg", arch: ["arm64"] },
       { target: "zip", arch: ["arm64"] },

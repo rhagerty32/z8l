@@ -15,6 +15,8 @@ export type { AppIconStyle };
 export type Prefs = {
   dataMode: DataMode;
   appIcon: AppIconStyle;
+  /** What was last put on the app bundle's own icon, as "<bundle path>|<app version>|<icon>". See appIcon.ts. */
+  appIconWritten: string | null;
 };
 
 export const emptyMail = (): MailCache => ({
@@ -35,9 +37,10 @@ export const prefsStore = {
       return {
         dataMode: raw.dataMode === "real" ? "real" : "dummy",
         appIcon: parseAppIconStyle(raw.appIcon),
+        appIconWritten: typeof raw.appIconWritten === "string" ? raw.appIconWritten : null,
       };
     } catch {
-      return { dataMode: "dummy", appIcon: "system" };
+      return { dataMode: "dummy", appIcon: "system", appIconWritten: null };
     }
   },
   save(patch: Partial<Prefs>): void {

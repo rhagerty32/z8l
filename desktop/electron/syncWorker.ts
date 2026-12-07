@@ -122,7 +122,7 @@ function sessionPhoto(session: { pictureURL?: string }): string | undefined {
 class SyncWorker {
   /** Attachment parts being hashed right now, so reopening a thread never starts the same download twice. */
   private hashing = new Set<string>();
-  private prefs: Prefs = { dataMode: "dummy", appIcon: "system" };
+  private prefs: Prefs = { dataMode: "dummy", appIcon: "system", appIconWritten: null };
   /** Loaded once, on first use. It used to be parsed at import and again in restore(). */
   private loadedCache: MailCache | null = null;
   private seq = 0;

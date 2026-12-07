@@ -52,16 +52,20 @@ import { desktopAPI, type AppIconStyle } from "../desktopApi";
 import { stepPersonItem } from "../personPopoverNav";
 import { THREAD_DENSITIES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
-import lightIcon from "../assets/app-icons/AppIconLight.png";
-import darkIcon from "../assets/app-icons/AppIconDark.png";
-import clearIcon from "../assets/app-icons/AppIconClear.png";
+import systemIcon from "../assets/app-icons/picker/system.png";
+import lightIcon from "../assets/app-icons/picker/light.png";
+import darkIcon from "../assets/app-icons/picker/dark.png";
+import clearLightIcon from "../assets/app-icons/picker/clear-light.png";
+import clearDarkIcon from "../assets/app-icons/picker/clear-dark.png";
 import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
 
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
-  { id: "system", label: "System", src: lightIcon },
+  // System shows the Light and Dark pair: the real icon follows the Mac's icon style.
+  { id: "system", label: "System", src: systemIcon },
   { id: "light", label: "Light", src: lightIcon },
   { id: "dark", label: "Dark", src: darkIcon },
-  { id: "clear", label: "Clear", src: clearIcon },
+  // Clear has a Light and a Dark version; the tile shows the one this Mac uses (see AppIconPicker).
+  { id: "clear", label: "Clear", src: clearLightIcon },
 ];
 
 const OPTIONS: { id: Theme; label: string; icon: typeof Sun }[] = [
@@ -997,7 +1001,9 @@ function AppIconPicker() {
   // Start from the choice main handed this window, so the saved icon is selected
   // on first paint instead of flashing System until IPC answers.
   const [appIcon, setAppIcon] = useState<AppIconStyle>(() => api?.initialAppIcon ?? "system");
-  const [deviceDark, setDeviceDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  // The Mac's real appearance (not the in-app light/dark override), and whether the pick is kept on
+  // the app while z8l is closed. Packaged builds keep it; dev builds and a failed write do not.
+  const [info, setInfo] = useState({ deviceDark: false, persists: true });
 
   const pickedRef = useRef(false);
 
@@ -1009,21 +1015,32 @@ function AppIconPicker() {
   }, [api]);
 
   useEffect(() => {
+    let live = true;
+    const refresh = () => {
+      void api?.appIconInfo?.().then((next) => {
+        if (live && next) setInfo(next);
+      });
+    };
+    refresh();
+    // Fires when the Mac switches between light and dark.
     const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => setDeviceDark(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
+    media.addEventListener("change", refresh);
+    return () => {
+      live = false;
+      media.removeEventListener("change", refresh);
+    };
+  }, [api]);
+
+  const note = info.persists
+    ? "System follows your Mac’s icon style. Light, Dark, and Clear show in the Dock and Finder, even when z8l is closed."
+    : "System follows your Mac’s icon style, even when z8l is closed. Change it in System Settings › Appearance.";
 
   return (
-    <AppearanceWell
-      kicker="App icon"
-      note="System follows this Mac’s appearance. Light, Dark, and Clear stay put. The Dock keeps that icon after you quit."
-    >
+    <AppearanceWell kicker="App icon" note={note}>
       <div className="app-icon-picker" role="radiogroup" aria-label="App icon" data-theme-group="app-icon">
         {APP_ICONS.map((option) => {
           const active = appIcon === option.id;
-          const src = option.id === "system" ? (deviceDark ? darkIcon : lightIcon) : option.src;
+          const src = option.id === "clear" ? (info.deviceDark ? clearDarkIcon : clearLightIcon) : option.src;
           return (
             <button
               key={option.id}
@@ -1033,8 +1050,8 @@ function AppIconPicker() {
               aria-checked={active}
               title={
                 option.id === "system"
-                  ? "Match this Mac’s light or dark appearance"
-                  : `Use the ${option.label.toLowerCase()} app icon in the Dock`
+                  ? "Match your Mac’s icon style"
+                  : `Use the ${option.label.toLowerCase()} icon in the Dock`
               }
               data-theme-item=""
               onClick={() => {
@@ -1043,12 +1060,17 @@ function AppIconPicker() {
                 void api?.setAppIcon?.(option.id);
               }}
             >
-              <img src={src} alt="" width={72} height={72} />
+              <img src={src} alt="" width={64} height={64} />
               <span>{option.label}</span>
             </button>
           );
         })}
       </div>
+      {!info.persists && appIcon !== "system" ? (
+        <p className="app-icon-closed-note">
+          Light, Dark, and Clear show in the Dock while z8l is open. When it’s closed, macOS shows the System icon.
+        </p>
+      ) : null}
     </AppearanceWell>
   );
 }

@@ -6,7 +6,7 @@ import { readClipboardFiles } from "./clipboardRead.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
-import { applyDockIcon, applyDockIconAtLaunch, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
+import { appIconPersists, applyDockIcon, applyDockIconAtLaunch, deviceIsDark, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
 import { appIconArg } from "./appIconChoice.js";
 import { appUpdateInfo, bindAppUpdater, checkAndInstallUpdate } from "./appUpdate.js";
 import { googleConfig } from "./config.js";
@@ -493,6 +493,9 @@ function registerIpc() {
     windowFrom(event)?.setBackgroundColor(chromeBackground());
   });
   ipcMain.handle("z8l:app-icon", () => prefsStore.load().appIcon);
+  // What Settings needs to draw the picker: the Mac's real appearance (not the in-app light/dark
+  // override) and whether the pick is kept on the app while z8l is quit.
+  ipcMain.handle("z8l:app-icon-info", () => ({ deviceDark: deviceIsDark(), persists: appIconPersists() }));
   ipcMain.handle("z8l:set-app-icon", (_event, style: string) => {
     if (!isAppIconStyle(style)) return prefsStore.load().appIcon;
     return setAppIconStyle(style);
@@ -742,7 +745,9 @@ app.whenReady().then(() => {
   nativeTheme.on("updated", () => {
     const color = chromeBackground();
     for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(color);
-    if (prefsStore.load().appIcon === "system") applyDockIcon("system");
+    // System and Clear depend on the Mac's light or dark mode. Light and Dark never change.
+    const pick = prefsStore.load().appIcon;
+    if (pick === "system" || pick === "clear") applyDockIcon(pick);
   });
   app.on("activate", () => {
     const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());

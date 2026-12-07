@@ -108,8 +108,13 @@ enum AppIconStyle: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .light: "AppIconLight"
         case .dark: "AppIconDark"
-        case .clear: "AppIconClear"
+        case .clear: Self.macIsDark ? "AppIconClearDark" : "AppIconClearLight"
         }
+    }
+
+    /// Clear has a Light and a Dark version, drawn for the Mac's light or dark mode.
+    private static var macIsDark: Bool {
+        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
     }
 
     var previewImage: NSImage {

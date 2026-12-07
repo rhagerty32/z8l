@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { emailHtmlForRawDocument } from "../emailHtml";
+import { threadMotionRuntime } from "../threadMotionLoader";
 import { highlightHtmlTerms } from "../threadFind";
 import { useSearchTerms } from "./HighlightedText";
 import { frameDocumentHasFocus, publishFrameFocus } from "../messageFocus";
@@ -164,17 +165,23 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
         });
       }
       const onQuoteToggle = (event: Event) => {
-        const target = event.target;
-        if (!(target instanceof Element)) return;
+        // Elements inside the iframe belong to its own realm, so `instanceof Element` from the host
+        // is always false there. Check nodeType instead.
+        const target = event.target as Element | null;
+        if (!target || target.nodeType !== 1) return;
         const button = target.closest("[data-z8l-quote-toggle]");
-        if (!(button instanceof HTMLElement)) return;
+        if (!button) return;
         const quote = button.nextElementSibling;
-        if (!(quote instanceof HTMLElement)) return;
+        if (!quote) return;
         event.preventDefault();
+        const scroller = frame.closest<HTMLElement>(".thread-scroll");
+        const before = frame.getBoundingClientRect().height;
+        const buttonTop = button.getBoundingClientRect().top;
         const open = quote.classList.toggle("z8l-quote-collapsed") === false;
         button.setAttribute("aria-expanded", open ? "true" : "false");
         button.setAttribute("aria-label", open ? "Hide trimmed content" : "Show trimmed content");
-        requestAnimationFrame(measure);
+        measure();
+        threadMotionRuntime()?.animateQuoteFrame(frame, before, scroller, buttonTop);
       };
       doc.addEventListener("click", onQuoteToggle);
       cleanups.push(() => doc.removeEventListener("click", onQuoteToggle));

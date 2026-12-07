@@ -117,6 +117,9 @@ import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarge
 import { MessageReactionRow } from "./MessageReactions";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
+import { useThreadMotion } from "../useThreadMotion";
+import { NewMessagePill } from "./NewMessagePill";
+import { loadThreadMotion, threadMotionRuntime } from "../threadMotionLoader";
 
 type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
 
@@ -342,6 +345,15 @@ export function Thread({
     openedThreadID.current = conversation.id;
     stickToBottom.current = true;
   }
+  const motion = useThreadMotion({
+    threadID: conversation.id,
+    presented,
+    scroller,
+    stickToBottom,
+    findOpen,
+    filesView: threadView === "files",
+    isOwn: (message) => isOwnMessage(message, selfEmails),
+  });
 
   const searchTerms = useMemo(() => {
     if (findOpen && findQuery.trim()) return EMPTY_SEARCH_TERMS;
@@ -353,6 +365,12 @@ export function Thread({
     if (!el || findOpenRef.current) return;
     scrollThreadToEnd(el);
   }, [conversation.id]);
+
+  useEffect(() => {
+    void loadThreadMotion()
+      .then((rt) => rt.installExpandMotion())
+      .catch(() => {});
+  }, []);
 
   useLayoutEffect(() => {
     if (searchTerms.length === 0) return;
@@ -669,6 +687,9 @@ export function Thread({
     });
   };
 
+  useLayoutEffect(() => {
+    threadMotionRuntime()?.flushExpandMotion(scroller.current);
+  }, [expandedBranchIDs, expandedDigestIDs]);
   const findQueryActive = findOpen ? findQuery : "";
   const room = uniquedEmails(others.map((person) => person.email));
   const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
@@ -847,10 +868,11 @@ export function Thread({
             />
           ) : (
             <>
-          {presented.map((item) => (
+          {motion.entries.map((entry) => (
             <TimelineRow
-              key={item.id}
-              item={item}
+              key={entry.key}
+              item={entry.item}
+              motionKey={entry.key}
               state={state}
               expandedBranchIDs={expandedBranchIDs}
               expandedDigestIDs={expandedDigestIDs}
@@ -879,6 +901,7 @@ export function Thread({
             </>
           )}
         </div>
+        <NewMessagePill count={motion.pill} label={motion.pillLabel} onJump={motion.jumpToLatest} />
       </div>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
       <ReplyComposer
@@ -1083,6 +1106,7 @@ function TypingBubble({
 
 function TimelineRow({
   item,
+  motionKey,
   state,
   expandedBranchIDs,
   expandedDigestIDs,
@@ -1098,6 +1122,7 @@ function TimelineRow({
   onViewRaw,
 }: {
   item: PresentedItem;
+  motionKey?: string;
   state: StableState;
   expandedBranchIDs: Set<string>;
   expandedDigestIDs: Set<string>;
@@ -1113,15 +1138,20 @@ function TimelineRow({
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   if (item.kind === "date") {
-    return <div className="date-sep">{dateSeparator(item.date)}</div>;
+    return (
+      <div className="date-sep" data-motion-row={motionKey}>
+        {dateSeparator(item.date)}
+      </div>
+    );
   }
   if (item.kind === "event") {
-    return <SystemEvent email={item.event.personEmail} people={state.people} compact={compact} />;
+    return <SystemEvent email={item.event.personEmail} people={state.people} compact={compact} motionKey={motionKey} />;
   }
   if (item.kind === "senderDigest") {
     return (
       <SenderDigest
         item={item}
+        motionKey={motionKey}
         state={state}
         expanded={expandedDigestIDs.has(item.id)}
         findQuery={findQuery}
@@ -1140,6 +1170,7 @@ function TimelineRow({
     return (
       <Bubble
         message={item.message}
+        motionKey={motionKey}
         person={personForEmail(state.people, item.message.from)}
         threadMessages={state.messages[item.message.conversationID] ?? []}
         outgoing={isOwnMessage(item.message, selfEmailSet(state.account))}
@@ -1158,7 +1189,7 @@ function TimelineRow({
     );
   }
   return (
-    <div className="branch-cluster">
+    <div className="branch-cluster" data-motion-row={motionKey}>
       <div className="branch-rail" aria-hidden="true" />
       <div className="branch-runs">
         {item.cluster.runs.map((run) => {
@@ -1243,6 +1274,7 @@ function TimelineRow({
 
 function SenderDigest({
   item,
+  motionKey,
   state,
   expanded,
   findQuery,
@@ -1255,6 +1287,7 @@ function SenderDigest({
   onViewRaw,
 }: {
   item: SenderDigestItem;
+  motionKey?: string;
   state: StableState;
   expanded: boolean;
   findQuery: string;
@@ -1283,7 +1316,7 @@ function SenderDigest({
     .slice(0, 3)
     .join(" · ");
   return (
-    <div className="sender-digest">
+    <div className="sender-digest" data-motion-row={motionKey}>
       <button
         type="button"
         className="sender-digest-head"
@@ -1360,13 +1393,19 @@ function SystemEvent({
   email,
   people,
   compact,
+  motionKey,
 }: {
   email: string;
   people: Record<string, Person>;
   compact?: boolean;
+  motionKey?: string;
 }) {
   const name = people[email.toLowerCase()]?.name ?? people[email]?.name ?? email;
-  return <div className={compact ? "system-event is-compact" : "system-event"}>{name} was added</div>;
+  return (
+    <div className={compact ? "system-event is-compact" : "system-event"} data-motion-row={motionKey}>
+      {name} was added
+    </div>
+  );
 }
 
 async function generateReply(
@@ -1468,6 +1507,7 @@ function useHoldHeightOnFill(ref: { current: HTMLElement | null }, partial: bool
 
 function Bubble({
   message,
+  motionKey,
   person,
   threadMessages,
   outgoing,
@@ -1484,6 +1524,7 @@ function Bubble({
   onViewRaw,
 }: {
   message: Message;
+  motionKey?: string;
   person: Person | undefined;
   threadMessages: Message[];
   outgoing: boolean;
@@ -1522,6 +1563,9 @@ function Bubble({
   const [keyTarget, setKeyTarget] = useState(false);
   const isLatest = threadMessages.at(-1)?.id === message.id;
   const [bodyOpen, setBodyOpen] = useState(isLatest);
+  useLayoutEffect(() => {
+    threadMotionRuntime()?.flushExpandMotion(bubbleRef.current?.closest<HTMLElement>(".thread-scroll") ?? null);
+  }, [bodyOpen]);
   const [bodyOverflows, setBodyOverflows] = useState(false);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
@@ -1735,6 +1779,7 @@ function Bubble({
         .filter(Boolean)
         .join(" ")}
       data-message-id={message.id}
+      data-motion-row={motionKey}
     >
       <div className="bubble-avatar">
         {showAvatar ? (

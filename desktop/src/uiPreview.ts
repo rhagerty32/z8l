@@ -1,3 +1,4 @@
+import type { AppUpdateStatus } from "./desktopApi";
 /** True when Z8L_UI_PREVIEW=1 — login-free shell for nightly UI polish. */
 export type ReviewPreviewMode = "off" | "compose" | "bar" | "banner" | "scheduled" | "settings" | "confirm" | "detail";
 
@@ -849,3 +850,43 @@ export function labelPreviewOpener(root: ParentNode, preview: LabelPreview): HTM
   );
 }
 
+
+/**
+ * Settings > Updates fixtures in UI preview: `?update=checking|downloading|verifying|ready|restarting|error|current`.
+ * `percent` moves the downloading bar (default 36). Null outside preview and without the param.
+ */
+export function updatePreview(): AppUpdateStatus | null {
+  if (!UI_PREVIEW || typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("update") ?? "").trim().toLowerCase();
+  const base = { version: "0.1.9", current: "0.1.8", packaged: true };
+  const percent = Math.max(0, Math.min(100, Number(params.get("percent") ?? 36) || 0));
+  const total = 118_400_000;
+  switch (raw) {
+    case "idle":
+      return { ...base, phase: "idle", version: "0.1.8" };
+    case "checking":
+      return { ...base, phase: "checking", version: "0.1.8" };
+    case "current":
+      return { ...base, phase: "current", version: "0.1.8" };
+    case "downloading":
+      return {
+        ...base,
+        phase: "downloading",
+        percent,
+        transferred: Math.round((total * percent) / 100),
+        total,
+        bytesPerSecond: 3_100_000,
+      };
+    case "verifying":
+      return { ...base, phase: "verifying", percent: 100, transferred: total, total };
+    case "ready":
+      return { ...base, phase: "ready", percent: 100, transferred: total, total };
+    case "restarting":
+      return { ...base, phase: "restarting", percent: 100, transferred: total, total };
+    case "error":
+      return { ...base, phase: "error", version: "0.1.8", message: "The update download was interrupted. Check your connection and try again." };
+    default:
+      return null;
+  }
+}

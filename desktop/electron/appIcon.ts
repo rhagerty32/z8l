@@ -157,6 +157,39 @@ function rememberBundleIcon(target: AppIconTarget): void {
   }
 }
 
+let bundleIconReleased = false;
+
+/**
+ * Called right before an update swaps the .app (Restart to update, or a normal quit with an update
+ * downloaded). The custom icon lives in an `Icon\r` file in the bundle root. Squirrel.Mac replaces the
+ * whole bundle, so that file is lost anyway, and taking it off first means the swap only ever sees the
+ * plain signed bundle. The new version writes it again at launch (`rememberBundleIcon`: a missing file,
+ * or a different app version in the marker, always means write). Never throws.
+ */
+export function releaseBundleIconForUpdate(): void {
+  if (bundleIconReleased) return;
+  if (!app.isPackaged || process.platform !== "darwin" || process.env.Z8L_NO_BUNDLE_ICON === "1") return;
+  try {
+    const bundle = bundlePathFromExecPath(process.execPath);
+    const lib = fileIconLibrary();
+    if (!bundle || !lib || !fs.existsSync(path.join(bundle, "Icon\r"))) return;
+    if (lib.clearFileIcon(bundle) === 0) bundleIconReleased = true;
+  } catch (error) {
+    console.warn("[z8l] bundle icon not released before update", error);
+  }
+}
+
+/** The restart did not happen and z8l keeps running: put the custom icon back on the bundle. */
+export function restoreBundleIconAfterFailedUpdate(): void {
+  if (!bundleIconReleased) return;
+  bundleIconReleased = false;
+  try {
+    applyDockIcon(undefined, { force: true });
+  } catch (error) {
+    console.warn("[z8l] bundle icon not restored", error);
+  }
+}
+
 let dockHoldsPicture = false;
 
 function paintDockIcon(target: AppIconTarget): boolean {

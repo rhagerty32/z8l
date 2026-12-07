@@ -37,12 +37,27 @@ export type SyncProgress = {
   label: string;
 };
 
+export type AppUpdatePhase =
+  | "idle"
+  | "checking"
+  | "current"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "restarting"
+  | "error";
+
+/** Mirrors UpdateStatus in electron/updateController.ts. */
 export type AppUpdateStatus = {
-  phase: "idle" | "checking" | "current" | "downloading" | "restarting" | "error";
+  phase: AppUpdatePhase;
   version: string;
   current: string;
   packaged: boolean;
+  /** 0 to 100. */
   percent?: number;
+  transferred?: number;
+  total?: number;
+  bytesPerSecond?: number;
   message?: string;
 };
 
@@ -474,8 +489,10 @@ export type DesktopAPI = {
   setBadgeCount?: (count: number) => Promise<void> | void;
   /** Installed version. `packaged` is false for `npm run dev`. */
   appVersion?: () => Promise<AppUpdateStatus>;
-  /** Download the latest GitHub Release and relaunch. Release builds only. */
+  /** Check GitHub Releases and download the update. Stops at `ready`. Release builds only. */
   checkForUpdates?: () => Promise<AppUpdateStatus>;
+  /** "Restart to update": quit, install the downloaded update and reopen z8l. */
+  installUpdate?: () => Promise<AppUpdateStatus>;
   onUpdateStatus?: (callback: (status: AppUpdateStatus) => void) => () => void;
   /** Files and images the OS clipboard has, when the paste event itself has none. */
   readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;

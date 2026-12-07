@@ -10,7 +10,6 @@ import {
   absorbPreviewReplies,
   activeReviewedSends,
   beginReviewEdit,
-  buildPreviewText,
   cancelledNote,
   composerReview,
   computeSendAt,
@@ -35,7 +34,13 @@ import {
   updatedNote,
   upsertReviewedSend,
   type ReviewedSend,
+  isPreviewReplySubject,
+  locateReviewedDraft,
+  repointReviewedSends,
+  reviewBusy,
+  setReviewBusy,
 } from "./reviewWindow";
+import { createReviewActions } from "./reviewActions";
 import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { NotificationOpenQueue } from "./notificationOpen";
@@ -3442,14 +3447,17 @@ export function actions() {
 
     installReviewPreview(mode: "compose" | "bar" | "banner" | "scheduled" | "settings" | "detail") {
       if (!isUiPreviewEnv()) return;
-      const accountId = state.account?.email ?? "preview@local";
-      saveReviewGroup({
-        id: "preview-review-group",
-        accountId,
-        name: "Founders",
-        memberEmails: ["maya@northline.co", "jordan@northline.co"],
-        isDefault: true,
-      });
+      const accountId = state.account?.email ?? "local";
+      // Seed once, so a rename in the preview survives a reload like it does for real.
+      if (!groupsFor(accountId).some((group) => group.id === "preview-review-group")) {
+        saveReviewGroup({
+          id: "preview-review-group",
+          accountId,
+          name: "Founders",
+          memberEmails: ["maya@northline.co", "jordan@northline.co"],
+          isDefault: true,
+        });
+      }
       if (mode === "settings") {
         set({ settingsOpen: true, settingsSection: "review", composing: false });
         return;
@@ -3827,9 +3835,13 @@ async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload)
       const patched = await api.patchScheduledMail({ scheduleId, patch: { label: send.subject } });
       actionLinks = patched.actionLinks;
     }
+    // The HTML builder only runs when a notice goes out, so it stays out of the startup bundle.
+    const { buildReviewEmail } = pending.length ? await import("./reviewEmail") : { buildReviewEmail: null };
     for (const email of pending) {
       const links = actionLinks?.find((link) => link.email === email);
-      const text = buildPreviewText({
+      const notice = buildReviewEmail!({
+        sender: send.accountId,
+        senderName: getState().account?.displayName,
         sendAt: sendAt ? new Date(sendAt) : null,
         timeZone: settings.timeZone,
         now: new Date(),
@@ -3846,7 +3858,8 @@ async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload)
       const sent = await api.sendReviewPreview({
         to: [email],
         subject: previewSubject(payload.subject, send.version),
-        text,
+        text: notice.text,
+        html: notice.html,
         replyTo: send.accountId,
         attachments: payload.attachments,
       });
@@ -3879,74 +3892,77 @@ async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload)
   }
 }
 
-async function sendReviewedNow(id: string) {
-  const send = listReviewedSends().find((item) => item.id === id);
-  if (!send) return;
-  patchReviewedSend(id, { state: "sending" });
-  const api = desktopAPI();
-  if (getState().dataMode !== "real" || !send.scheduleId || !api?.patchScheduledMail) {
-    patchReviewedSend(id, { state: "sent" });
-    removeScheduledSend(send.scheduledMessageId);
-    return;
-  }
-  try {
-    await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { releaseNow: true, state: "scheduled" } });
-    patchReviewedSend(id, { state: "sent" });
-    removeScheduledSend(send.scheduledMessageId);
-  } catch (error) {
-    patchReviewedSend(id, { state: "failed", error: error instanceof Error ? error.message : "Send failed." });
-  }
+const reviewActions = createReviewActions({
+  real: () => getState().dataMode === "real",
+  patchScheduledMail: (payload) => {
+    const api = desktopAPI();
+    if (!api?.patchScheduledMail) return Promise.reject(new Error("Scheduled send is not configured."));
+    return api.patchScheduledMail(payload as Parameters<NonNullable<DesktopAPI["patchScheduledMail"]>>[0]);
+  },
+  cancelScheduledMail: (payload) => {
+    const api = desktopAPI();
+    if (!api?.cancelScheduledMail) return Promise.resolve();
+    return api.cancelScheduledMail(payload);
+  },
+  getScheduledMail: async (scheduleId) => {
+    const api = desktopAPI();
+    if (!api?.getScheduledMail) return null;
+    return (await api.getScheduledMail(scheduleId)) as Record<string, unknown> | null;
+  },
+  showNotification: (payload) => {
+    void desktopAPI()?.showNotification?.(payload);
+  },
+  sendReviewerNote,
+  removeScheduledSend,
+});
+
+function sendReviewedNow(id: string) {
+  return reviewActions.sendNow(id);
 }
 
-async function cancelReviewed(id: string) {
-  const send = listReviewedSends().find((item) => item.id === id);
-  if (!send) return;
-  if (send.previewThreadIds.length > 0) {
-    await sendReviewerNote(send, cancelledNote(send.subject, send.version, "cancelled"));
-  }
-  const api = desktopAPI();
-  if (send.scheduleId && api?.cancelScheduledMail && getState().dataMode === "real") {
-    await api.cancelScheduledMail({ scheduleId: send.scheduleId, draftId: send.draftId }).catch(() => undefined);
-  }
-  patchReviewedSend(id, { state: "cancelled" });
-  removeScheduledSend(send.scheduledMessageId);
-  finishReviewEdit();
+function cancelReviewed(id: string) {
+  return reviewActions.cancel(id);
 }
 
-async function toggleReviewedHold(id: string) {
-  const send = listReviewedSends().find((item) => item.id === id);
-  if (!send) return;
-  const next = send.state === "on_hold" ? "pending_review" : "on_hold";
-  const events = [
-    ...send.events,
-    { type: next === "on_hold" ? ("hold" as const) : ("release" as const), by: send.accountId, at: new Date().toISOString() },
-  ];
-  patchReviewedSend(id, { state: next, events });
-  const api = desktopAPI();
-  if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
-    await api.patchScheduledMail({
-      scheduleId: send.scheduleId,
-      patch: { state: next === "on_hold" ? "on_hold" : "scheduled" },
-    }).catch(() => undefined);
+function toggleReviewedHold(id: string) {
+  return reviewActions.toggleHold(id);
+}
+
+/** The reviewed draft, even after Gmail sync replaced the local copy. Repoints the send when it moved. */
+function reviewedDraft(send: ReviewedSend): { conversation: Conversation | undefined; message: Message } | null {
+  const stateNow = getState();
+  const found = locateReviewedDraft(send, stateNow.messages, listScheduledSends());
+  if (!found) return null;
+  if (found.conversationId !== send.conversationId || found.message.id !== send.scheduledMessageId) {
+    repointReviewedSends(send.scheduledMessageId, found.message.id, found.conversationId);
   }
+  return {
+    conversation: stateNow.conversations.find((item) => item.id === found.conversationId),
+    message: found.message,
+  };
 }
 
 function startReviewedEdit(id: string) {
-  const send = listReviewedSends().find((item) => item.id === id);
-  if (!send) return;
-  const stateNow = getState();
-  const message = (stateNow.messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
-  if (!message) return;
+  const original = listReviewedSends().find((item) => item.id === id);
+  if (!original) return;
+  const found = reviewedDraft(original);
+  if (!found) {
+    setReviewNotice("Could not find this draft to edit. Open it from Scheduled.");
+    return;
+  }
+  const send = listReviewedSends().find((item) => item.id === id) ?? original;
   beginReviewEdit(id);
-  if (send.conversationId && stateNow.conversations.some((item) => item.id === send.conversationId)) {
-    actions().setThreadDraft(send.conversationId, message.htmlBody ?? message.body);
+  if (found.conversation) {
+    actions().setThreadDraft(send.conversationId, found.message.htmlBody ?? found.message.body);
     actions().selectConversation(send.conversationId);
   }
 }
 
 async function commitReviewedEdit(id: string, mode: "restart" | "keep") {
-  const send = listReviewedSends().find((item) => item.id === id);
-  if (!send) return;
+  const original = listReviewedSends().find((item) => item.id === id);
+  if (!original) return;
+  reviewedDraft(original);
+  const send = listReviewedSends().find((item) => item.id === id) ?? original;
   const stateNow = getState();
   const html = getReplyDraft(send.conversationId);
   const text = editorPlainText(html);
@@ -4016,9 +4032,12 @@ async function pushDraftAndNote(send: ReviewedSend, html: string, text: string, 
     });
     const settings = settingsFor(send.accountId);
     const threadIds: string[] = [];
+    const { buildReviewEmail } = await import("./reviewEmail");
     for (const email of send.reviewerEmails) {
       const links = patched.actionLinks?.find((link) => link.email === email);
-      const previewText = buildPreviewText({
+      const preview = buildReviewEmail({
+        sender: send.accountId,
+        senderName: getState().account?.displayName,
         sendAt: send.sendAt ? new Date(send.sendAt) : null,
         timeZone: settings.timeZone,
         now: new Date(),
@@ -4035,7 +4054,8 @@ async function pushDraftAndNote(send: ReviewedSend, html: string, text: string, 
       const sent = await api.sendReviewPreview({
         to: [email],
         subject: previewSubject(conversation.subject, send.version),
-        text: previewText,
+        text: preview.text,
+        html: preview.html,
         replyTo: send.accountId,
         attachments: payload.attachments,
       });
@@ -4090,12 +4110,18 @@ async function changeReviewedReviewers(id: string, email: string) {
 }
 
 async function retryReviewed(id: string) {
-  const send = listReviewedSends().find((item) => item.id === id);
-  if (!send) return;
-  const stateNow = getState();
-  const message = (stateNow.messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
-  const conversation = stateNow.conversations.find((item) => item.id === send.conversationId);
-  if (!message || !conversation) return;
+  const original = listReviewedSends().find((item) => item.id === id);
+  if (!original || reviewBusy(id)) return;
+  const found = reviewedDraft(original);
+  const send = listReviewedSends().find((item) => item.id === id) ?? original;
+  const message = found?.message;
+  const conversation = found?.conversation;
+  if (!message || !conversation) {
+    setReviewNotice("Could not find this draft to retry. Open it from Scheduled.");
+    return;
+  }
+  setReviewBusy(id, "retry");
+  try {
   await publishReviewed(send, {
     kind: "new",
     optimisticConversationID: send.conversationId,
@@ -4110,49 +4136,13 @@ async function retryReviewed(id: string) {
     sendAt: send.sendAt,
     threadId: conversation.gmailThreadID,
   });
+  } finally {
+    setReviewBusy(id, null);
+  }
 }
 
-async function syncReviewedFromWorker() {
-  const api = desktopAPI();
-  if (!api?.getScheduledMail || getState().dataMode !== "real") return;
-  for (const send of activeReviewedSends()) {
-    if (!send.scheduleId) continue;
-    try {
-      const record = await api.getScheduledMail(send.scheduleId);
-      if (!record) {
-        patchReviewedSend(send.id, { state: "sent" });
-        removeScheduledSend(send.scheduledMessageId);
-        continue;
-      }
-      const votes = Array.isArray(record.sendEarlyVotes) ? record.sendEarlyVotes.map(String) : [];
-      const events = [...send.events];
-      for (const vote of votes) {
-        if (!events.some((event) => event.type === "send_early_vote" && event.by === vote)) {
-          events.push({ type: "send_early_vote", by: vote, at: new Date().toISOString() });
-        }
-      }
-      const state = record.state === "on_hold" ? "on_hold" : send.state === "on_hold" ? "pending_review" : send.state;
-      const sendAt = typeof record.sendAt === "number" ? new Date(record.sendAt).toISOString() : send.sendAt;
-      const previousVotes = send.seenVoteCount ?? 0;
-      patchReviewedSend(send.id, {
-        events,
-        state,
-        sendAt,
-        quietDeferred: Boolean(record.quietDeferred),
-        seenVoteCount: votes.length,
-      });
-      const settings = settingsFor(send.accountId);
-      const shouldNotify = settings.notifyOnVotes || votes.length >= (record.reviewerEmails?.length ?? send.reviewerEmails.length);
-      if (shouldNotify && votes.length > previousVotes && api.showNotification) {
-        void api.showNotification({
-          title: votes.length >= send.reviewerEmails.length ? "Review approved" : "Send early vote",
-          body: `${votes.length} of ${send.reviewerEmails.length} voted send early.`,
-        });
-      }
-    } catch {
-      /* keep local state */
-    }
-  }
+function syncReviewedFromWorker() {
+  return reviewActions.syncFromWorker();
 }
 
 function absorbReviewedReplies() {
@@ -4162,9 +4152,15 @@ function absorbReviewedReplies() {
   for (const send of activeReviewedSends()) {
     if (!send.previewThreadIds.length) continue;
     const ids = new Set(send.previewThreadIds);
+    const reviewers = new Set(send.reviewerEmails.map((email) => email.toLowerCase()));
     const messages = stateNow.conversations.flatMap((conversation) => {
-      if (!conversation.gmailThreadID || !ids.has(conversation.gmailThreadID)) return [];
-      return (stateNow.messages[conversation.id] ?? []).map((message) => ({
+      const inThread = Boolean(conversation.gmailThreadID && ids.has(conversation.gmailThreadID));
+      // A reply started from an email button may land as its own thread with the same subject.
+      const bySubject = !inThread && conversation.id !== send.conversationId && isPreviewReplySubject(conversation.subject, send.subject);
+      if (!inThread && !bySubject) return [];
+      return (stateNow.messages[conversation.id] ?? [])
+        .filter((message) => inThread || reviewers.has((message.from ?? "").trim().toLowerCase()))
+        .map((message) => ({
         id: message.id,
         from: message.from,
         body: message.body,
@@ -4326,6 +4322,7 @@ function overlayScheduledSends(boot: {
 
     if (match) {
       if (match.message.id !== record.messageID || match.conversationID !== record.conversationID) {
+        repointReviewedSends(record.messageID, match.message.id, match.conversationID);
         removeScheduledSend(record.messageID);
         upsertScheduledSend({
           ...record,

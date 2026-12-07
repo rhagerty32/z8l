@@ -23,6 +23,7 @@ import { MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { popOutThread } from "../popThread";
 import { formatShortcut, getBinding } from "../shortcuts";
+import { selfEmailSet } from "../person";
 import { sortLabels } from "../labelStorage";
 import { LabelTagIcon } from "./LabelTag";
 
@@ -247,9 +248,5 @@ function messageHasHtml(message: Message): boolean {
 }
 
 function selfEmails(state: CountState): Set<string> {
-  return new Set(
-    [state.account?.email, state.google?.email]
-      .filter((email): email is string => Boolean(email?.trim()))
-      .map((email) => email.toLowerCase()),
-  );
+  return selfEmailSet(state.account, state.google?.email);
 }

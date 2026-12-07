@@ -28,13 +28,22 @@ export type Person = {
   signatureText?: string;
   /** User set this name in z8l; Gmail sync must not replace it. */
   nameLocked?: boolean;
+  /** Where `name` came from. Higher-ranked sources replace lower ones; absent on older caches. */
+  nameSource?: NameSource;
+  /** Up to a few distinct names this address has used in From headers. Two or more means a shared sender. */
+  seenNames?: string[];
   pictureURL?: string;
 };
+
+/** Weakest to strongest: address local part, a name someone else typed in To/Cc, a name read from a signature, Google "Other contacts", the sender's own From header, a saved Google contact. */
+export type NameSource = "local" | "mention" | "signature" | "other" | "header" | "contact";
 
 export type Account = {
   email: string;
   displayName: string;
   color: PersonColor;
+  /** Gmail send-as aliases that are also this user. Absent until the first alias fetch. */
+  selfEmails?: string[];
 };
 
 export type Attachment = {
@@ -60,6 +69,14 @@ export type Message = {
   body: string;
   recipientEmails: string[];
   bccEmails?: string[];
+  /** Name from this message's From header, cleaned. Absent on older caches. */
+  fromName?: string;
+  /** From is a shared or no-reply address (list, notification service), so its name belongs to the message, not the address. */
+  fromShared?: boolean;
+  /** Gmail labelled this message SENT, so it is the user's even when sent from an alias. */
+  fromSelf?: boolean;
+  /** Reply-To addresses, lowercase. Reply goes here instead of From when present. */
+  replyTo?: string[];
   attachments: Attachment[];
   gmailMessageID?: string;
   rfcMessageID?: string;

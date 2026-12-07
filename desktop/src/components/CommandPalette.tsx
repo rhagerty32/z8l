@@ -19,6 +19,7 @@ import {
 import { getShowTrafficLights, setShowTrafficLights } from "../chrome";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime } from "../format";
+import { selfEmailSet } from "../person";
 import { HubSpotIcon, Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind, requestThreadCommand } from "../conversationActions";
 import {
@@ -773,7 +774,7 @@ function paletteTarget(state: AppState, multiIds: string[]): {
   const byId = new Map(state.conversations.map((conversation) => [conversation.id, conversation]));
   const selected = state.selectedID ? byId.get(state.selectedID) ?? null : null;
   const multi = multiIds.map((id) => byId.get(id)).filter((conversation): conversation is Conversation => Boolean(conversation));
-  const self = new Set(state.account ? [state.account.email] : []);
+  const self = selfEmailSet(state.account);
   if (multi.length > 1) {
     const anchor = selected && multi.some((conversation) => conversation.id === selected.id) ? selected : multi[0] ?? null;
     return {
@@ -1280,7 +1281,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       shortcut: "copyThreadLink",
       run: () => {
         if (!selected) return;
-        const self = new Set(state.account ? [state.account.email.toLowerCase()] : []);
+        const self = selfEmailSet(state.account);
         void copyForShortcut(getAppPrefs().copyShortcutTarget, selected, state.messages[selected.id] ?? [], self);
       },
     },
@@ -2577,7 +2578,7 @@ function searchMail(
   state: AppState,
   query: string,
 ): { score: number; titleIndexes: number[]; item: PaletteMail }[] {
-  const self = new Set([state.account?.email, state.google?.email].filter((email): email is string => Boolean(email)));
+  const self = selfEmailSet(state.account, state.google?.email);
   const selfEmails = [...self];
   const mode = getAppPrefs().inboxSortMode;
   return state.conversations

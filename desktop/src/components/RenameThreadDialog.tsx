@@ -2,6 +2,7 @@ import { Info } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { conversationTitle } from "../format";
+import { selfEmailSet } from "../person";
 import { closeRenameDialog, getRenameDialog, subscribeRenameDialog } from "../renameDialog";
 import { actions, useAppState } from "../store";
 
@@ -15,9 +16,7 @@ function RenameThreadFrame({ id }: { id: string }) {
   const state = useAppState();
   const conversation = state.conversations.find((item) => item.id === id) ?? null;
   const inputRef = useRef<HTMLInputElement>(null);
-  const self = new Set(
-    [state.account?.email, state.google?.email].filter((email): email is string => Boolean(email)).map((email) => email.toLowerCase()),
-  );
+  const self = selfEmailSet(state.account, state.google?.email);
   const current = conversation ? conversationTitle(conversation, state.people, self) : "";
   const subject = conversation?.subject.trim() ?? "";
   const [draft, setDraft] = useState(current);

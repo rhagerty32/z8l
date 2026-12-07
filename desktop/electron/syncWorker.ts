@@ -75,6 +75,7 @@ import type {
   GoogleSession,
   MailCache,
   Message,
+  Person,
   SendMailPayload,
   SendMailResult,
   ScheduleMailPayload,
@@ -162,6 +163,8 @@ class SyncWorker {
   private searchGen = new Map<string, number>();
   private photosRefreshing = false;
   private photosQueued = false;
+  private sendAsFetchedAt = 0;
+  private sendAsAccount = "";
   private labelsFetchedAt = 0;
   private peekedAt = 0;
   private quotaQuietUntil = 0;
@@ -1153,6 +1156,8 @@ class SyncWorker {
           website: prev?.website,
           address: prev?.address,
           nameLocked: true,
+          nameSource: "contact",
+          seenNames: prev?.seenNames,
           pictureURL: prev?.pictureURL,
         },
       },
@@ -1272,6 +1277,7 @@ class SyncWorker {
     const token = await validAccessToken(forceRefresh);
     const email = session.email;
     await this.refreshUserLabels(token, kind === "full" || this.cache.gmailLabels.length === 0);
+    await this.refreshSendAs(token);
     if (kind === "full") {
       await this.runFullSync(email, token, userVisible);
       return;
@@ -1571,18 +1577,19 @@ class SyncWorker {
   private ensureAccountPerson(session: GoogleSession): void {
     const key = session.email.toLowerCase();
     const prev = this.cache.people[key];
-    const name = prev?.name || session.name || key.split("@")[0] || key;
-    const next = {
+    // The account's own name is the Google profile name. A name someone else typed in a To line
+    // must not stick, so only a manual rename (nameLocked) outranks the profile.
+    const profileName = session.name?.trim();
+    const name = prev?.nameLocked
+      ? prev.name
+      : profileName || prev?.name || key.split("@")[0] || key;
+    const next: Person = {
+      ...prev,
       name,
       email: key,
-      initials: prev?.initials || initialsFrom(name),
+      initials: prev?.nameLocked ? prev.initials : initialsFrom(name),
       color: prev?.color ?? hashedColor(key),
-      title: prev?.title,
-      company: prev?.company,
-      phone: prev?.phone,
-      website: prev?.website,
-      address: prev?.address,
-      nameLocked: prev?.nameLocked,
+      nameSource: prev?.nameLocked ? prev.nameSource : profileName ? "contact" : (prev?.nameSource ?? "local"),
       pictureURL: prev?.pictureURL || sessionPhoto(session),
     };
     // Keep the same object when nothing changed, so it is not pushed again.
@@ -1609,6 +1616,33 @@ class SyncWorker {
     } catch (error) {
       if (isGmailQuotaError(error)) throw error;
       console.log("[z8l] labels refresh failed:", messageOf(error));
+    }
+  }
+
+  /** Send-as aliases are also the user. Fetched once a day, and again if the first try failed. */
+  private async refreshSendAs(token: string): Promise<void> {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const account = this.cache.account;
+    if (!account) return;
+    if (this.sendAsAccount === account.email && Date.now() - this.sendAsFetchedAt < dayMs) return;
+    try {
+      const all = await new GmailAPIClient(token).listSendAs();
+      this.sendAsFetchedAt = Date.now();
+      this.sendAsAccount = account.email;
+      const own = account.email.toLowerCase();
+      const aliases = all.filter((email) => email !== own);
+      const before = account.selfEmails ?? [];
+      if (aliases.length === before.length && aliases.every((email, i) => email === before[i])) return;
+      this.cache = {
+        ...this.cache,
+        account: { ...account, selfEmails: aliases.length ? aliases : undefined },
+      };
+      this.persist();
+      this.push();
+    } catch (error) {
+      if (isGmailQuotaError(error)) throw error;
+      // Not fatal: sent mail is still recognised through its SENT label.
+      console.log("[z8l] send-as refresh failed:", messageOf(error));
     }
   }
 
@@ -1645,7 +1679,7 @@ class SyncWorker {
       });
       let next: MailCache = this.cache;
       if (Object.keys(hits.names).length > 0) {
-        next = applyDirectoryNames(next, hits.names);
+        next = applyDirectoryNames(next, hits.names, hits.saved);
       }
       if (hits.photos.length > 0) {
         next = applyPersonPhotos(next, hits.photos);

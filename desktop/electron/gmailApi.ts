@@ -194,6 +194,9 @@ const METADATA_HEADERS = [
   "From",
   "To",
   "Cc",
+  "Bcc",
+  "Reply-To",
+  "List-Id",
   "Subject",
   "Date",
   "Message-ID",
@@ -460,6 +463,19 @@ export class GmailAPIClient {
       undefined,
       gmailUnits("messages.attachments.get"),
     );
+  }
+
+  /** The user's send-as addresses (aliases), lowercase. Needs only the gmail.modify scope sign-in already asks for. */
+  async listSendAs(): Promise<string[]> {
+    const page = await this.get<{ sendAs?: { sendAsEmail?: string }[] }>(
+      "users/me/settings/sendAs",
+      undefined,
+      gmailUnits("settings.sendAs.list"),
+    );
+    const emails = (page.sendAs ?? [])
+      .map((entry) => entry.sendAsEmail?.trim().toLowerCase() ?? "")
+      .filter((email) => email.includes("@"));
+    return [...new Set(emails)].sort();
   }
 
   async listUserLabels(): Promise<GmailLabel[]> {

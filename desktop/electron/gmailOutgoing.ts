@@ -209,10 +209,21 @@ function message(headers: [string, string][], body: string): Buffer {
   return Buffer.from(`${headerBlock}\r\n\r\n${body}`, "utf8");
 }
 
-function mailbox(name: string, email: string): string {
-  const trimmed = name.trim();
+export function mailbox(name: string, email: string): string {
+  const trimmed = name.replace(/[\r\n]+/g, " ").trim();
   if (!trimmed) return email;
-  return `${encodedWord(trimmed)} <${email}>`;
+  return `${displayPhrase(trimmed)} <${email}>`;
+}
+
+/** Characters that cannot sit unquoted in a display name (RFC 5322 specials). */
+const NAME_SPECIALS = /[()<>@,;:\\".[\]]/;
+
+/** A display name that other mail clients read back as one name: quoted when it has specials, encoded when it is not ASCII. */
+function displayPhrase(name: string): string {
+  const encoded = encodedWord(name);
+  if (encoded !== name) return encoded;
+  if (!NAME_SPECIALS.test(name)) return name;
+  return `"${name.replace(/[\\"]/g, "\\$&")}"`;
 }
 
 function encodedWord(value: string): string {

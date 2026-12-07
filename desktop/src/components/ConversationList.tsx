@@ -11,6 +11,7 @@ import {
   relativeListTime,
   snippet,
 } from "../format";
+import { selfEmailSet } from "../person";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
@@ -928,7 +929,7 @@ const PinCell = memo(function PinCell({
   terms,
   onMenu: openMenu,
 }: RowProps) {
-  const self = new Set(state.account ? [state.account.email] : []);
+  const self = selfEmailSet(state.account);
   const title = conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id);
@@ -1212,7 +1213,7 @@ function beginRowSplitDrag(
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, .name-rename")) return;
   const rect = event.currentTarget.getBoundingClientRect();
-  const self = new Set(state.account ? [state.account.email] : []);
+  const self = selfEmailSet(state.account);
   beginSplitDrag(
     {
       conversationID: conversation.id,
@@ -1242,11 +1243,7 @@ function listTitle(state: Pick<AppState, "nav" | "gmailLabels">, mode: InboxSort
 }
 
 function pinPeopleFor(state: RowPeople, conversation: Conversation): Person[] {
-  const self = new Set(
-    [state.account?.email, state.google?.email]
-      .filter((email): email is string => Boolean(email))
-      .map((email) => email.toLowerCase()),
-  );
+  const self = selfEmailSet(state.account, state.google?.email);
   const others = conversation.participantEmails
     .filter((email) => !self.has(email.toLowerCase()))
     .map((email) => personForEmail(state.people, email))

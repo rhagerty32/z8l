@@ -103,19 +103,19 @@ function storeDirectory(map: Record<string, string>): void {
 
 async function listedDirectory(
   client: PeopleAPIClient,
-): Promise<{ photos: Record<string, string>; names: Record<string, string> }> {
+): Promise<{ photos: Record<string, string>; names: Record<string, string>; saved: string[] }> {
   const cached = cachedDirectoryIfFresh(OTHER_MAX_AGE_MS);
-  if (cached) return { photos: cached, names: {} };
+  if (cached) return { photos: cached, names: {}, saved: [] };
   try {
     const fresh = await client.directory();
     if (Object.keys(fresh.photos).length > 0) {
       storeDirectory(fresh.photos);
       return fresh;
     }
-    return { photos: cachedDirectoryIfFresh(Infinity) ?? {}, names: fresh.names };
+    return { photos: cachedDirectoryIfFresh(Infinity) ?? {}, names: fresh.names, saved: fresh.saved };
   } catch (error) {
     console.log("[z8l] people directory failed:", error instanceof Error ? error.message : error);
-    return { photos: cachedDirectoryIfFresh(Infinity) ?? {}, names: {} };
+    return { photos: cachedDirectoryIfFresh(Infinity) ?? {}, names: {}, saved: [] };
   }
 }
 
@@ -171,10 +171,11 @@ export const ProfilePhotoSync = {
     accessToken: string;
     pictureURL?: string;
     emails: string[];
-  }): Promise<{ photos: CachedPhoto[]; names: Record<string, string> }> {
+  }): Promise<{ photos: CachedPhoto[]; names: Record<string, string>; saved: string[] }> {
     const client = new PeopleAPIClient(args.accessToken);
     const remote: Record<string, string> = {};
     let names: Record<string, string> = {};
+    let saved: string[] = [];
     const own = args.accountEmail.toLowerCase();
     const wanted = new Set([...args.emails.map((email) => email.toLowerCase()), own]);
 
@@ -200,6 +201,7 @@ export const ProfilePhotoSync = {
     if (othersNeedFetch) {
       const directory = await listedDirectory(client);
       names = directory.names;
+      saved = directory.saved;
       for (const [email, url] of Object.entries(directory.photos)) {
         if (remote[email] || isPlaceholderPhoto(url)) continue;
         remote[email] = url;
@@ -216,7 +218,7 @@ export const ProfilePhotoSync = {
       .filter((job): job is { email: string; remoteURL: string } => Boolean(job));
 
     const downloaded = await mapPool(jobs, 6, (job) => download(job.email, job.remoteURL));
-    return { photos: downloaded.filter((hit): hit is CachedPhoto => Boolean(hit)), names };
+    return { photos: downloaded.filter((hit): hit is CachedPhoto => Boolean(hit)), names, saved };
   },
 };
 

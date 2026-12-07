@@ -3,6 +3,16 @@ import { decodeHtmlEntities } from "./htmlEntities.js";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
 import type { GmailPayload, GmailThread } from "./gmailApi.js";
+import { parseList, parseSender, withoutVia } from "./mailAddress.js";
+import type { MailboxAddr } from "./mailAddress.js";
+import {
+  addSeenName,
+  initialsFrom,
+  looksSharedSender,
+  NAME_RANK,
+  nameSourceOf,
+  rankedName,
+} from "./personNames.js";
 import { parseListUnsubscribe } from "./unsubscribe.js";
 import type {
   Attachment,
@@ -30,52 +40,10 @@ export function hashedColor(value: string): PersonColor {
   return COLORS[sum % COLORS.length]!;
 }
 
-export function initialsFrom(name: string): string {
-  const parts = name.split(/\s+/).filter(Boolean);
-  const letters = parts.slice(0, 2).map((part) => part[0] ?? "");
-  return letters.join("").toUpperCase() || "?";
-}
+export { initialsFrom };
 
-export type MailboxAddr = { name: string | null; email: string };
-
-export function parseList(raw: string): MailboxAddr[] {
-  const results: MailboxAddr[] = [];
-  let current = "";
-  let inQuotes = false;
-  for (const character of raw) {
-    if (character === '"') {
-      inQuotes = !inQuotes;
-      current += character;
-      continue;
-    }
-    if (character === "," && !inQuotes) {
-      const mailbox = parseMailbox(current);
-      if (mailbox) results.push(mailbox);
-      current = "";
-      continue;
-    }
-    current += character;
-  }
-  const mailbox = parseMailbox(current);
-  if (mailbox) results.push(mailbox);
-  return results;
-}
-
-export function parseMailbox(raw: string): MailboxAddr | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const start = trimmed.lastIndexOf("<");
-  const end = trimmed.lastIndexOf(">");
-  if (start >= 0 && end > start) {
-    const email = trimmed.slice(start + 1, end).trim().toLowerCase();
-    if (!email.includes("@")) return null;
-    const name = trimmed.slice(0, start).trim().replace(/^"|"$/g, "");
-    return { name: name || null, email };
-  }
-  const email = trimmed.toLowerCase();
-  if (!email.includes("@")) return null;
-  return { name: null, email };
-}
+export { parseList, parseMailbox, parseSender } from "./mailAddress.js";
+export type { MailboxAddr } from "./mailAddress.js";
 
 export function mailboxFromLabels(labels: Set<string>): Mailbox | null {
   if (labels.has("TRASH")) return "trash";
@@ -104,33 +72,41 @@ function userLabelIDs(labels: Set<string>): string[] {
   return [...labels].filter((id) => id.startsWith("Label_") || id.startsWith("local-")).sort();
 }
 
-function remember(mailbox: MailboxAddr | null, people: Map<string, Person>): void {
+/**
+ * Add an address to the people of this batch. `source` says who wrote the name:
+ * "header" for the sender's own From header, "mention" for a name someone else typed in To/Cc.
+ */
+function remember(
+  mailbox: MailboxAddr | null,
+  people: Map<string, Person>,
+  source: "header" | "mention",
+): void {
   if (!mailbox) return;
+  const name = mailbox.name?.trim() ?? "";
   const existing = people.get(mailbox.email);
   if (existing) {
-    const name = mailbox.name?.trim();
-    if (name) {
-      existing.name = richerName(existing.name, name, mailbox.email);
-      existing.initials = initialsFrom(existing.name);
-    }
+    if (source === "header") existing.seenNames = addSeenName(existing.seenNames, withoutVia(name));
+    if (!name) return;
+    const kept = rankedName(
+      { name: existing.name, source: nameSourceOf(existing) },
+      { name: withoutVia(name) || name, source },
+      mailbox.email,
+    );
+    existing.name = kept.name;
+    existing.nameSource = kept.source;
+    existing.initials = initialsFrom(existing.name);
     return;
   }
-  const name = mailbox.name?.trim();
-  const display = name || mailbox.email.split("@")[0] || mailbox.email;
+  const shown = withoutVia(name) || name;
+  const display = shown || mailbox.email.split("@")[0] || mailbox.email;
   people.set(mailbox.email, {
     name: display,
     email: mailbox.email,
     initials: initialsFrom(display),
     color: hashedColor(mailbox.email),
+    nameSource: shown ? source : "local",
+    seenNames: source === "header" && shown ? [shown] : undefined,
   });
-}
-
-function richerName(current: string, incoming: string, email: string): string {
-  const local = email.split("@")[0] ?? email;
-  if (!incoming.trim()) return current;
-  if (!current.trim() || current === email || current === local) return incoming;
-  if (incoming.includes(" ") && !current.includes(" ")) return incoming;
-  return current;
 }
 
 function headerMap(payload?: GmailPayload): Record<string, string> {
@@ -746,16 +722,32 @@ function mapThread(
   for (const gmail of gmailMessages) {
     const headers = headerMap(gmail.payload);
     if (!subject) subject = headers.subject ?? "";
-    const from = parseMailbox(headers.from ?? "");
+    const labels = new Set(gmail.labelIds ?? []);
+    const sender = parseSender(headers.from ?? "");
     const to = parseList(headers.to ?? "");
     const cc = parseList(headers.cc ?? "");
-    const fromEmail = from?.email ?? accountEmail.toLowerCase();
-    remember(from, people);
-    for (const addr of [...to, ...cc]) remember(addr, people);
+    const bcc = parseList(headers.bcc ?? "");
+    const replyTo = [...new Set(parseList(headers["reply-to"] ?? "").map((addr) => addr.email))];
+    const account = accountEmail.toLowerCase();
+    const isOutgoing = labels.has("SENT") || labels.has("DRAFT");
+    // A From with no usable address keeps its name. Only the user's own sent mail falls back to the account.
+    const fromEmail = sender?.email || (isOutgoing ? account : `unknown:${gmail.id}`);
+    const fromName = sender?.name ? withoutVia(sender.name) : undefined;
+    const hasListHeaders = Boolean(headers["list-id"] || headers["list-unsubscribe"]);
+    const fromShared = sender?.email ? looksSharedSender(sender.email, sender.name, hasListHeaders) : false;
+    if (sender?.email) remember({ name: sender.name || null, email: sender.email }, people, "header");
+    for (const addr of [...to, ...cc, ...bcc]) remember(addr, people, "mention");
     const recipients = [...to, ...cc].map((addr) => addr.email);
-    participants.add(fromEmail);
-    for (const email of recipients) participants.add(email);
-    const labels = new Set(gmail.labelIds ?? []);
+    const bccEmails = bcc.map((addr) => addr.email);
+    if (fromEmail.includes("@")) participants.add(fromEmail);
+    for (const email of [...recipients, ...bccEmails]) participants.add(email);
+    const nameFields: Partial<Message> = {
+      ...(fromName ? { fromName } : {}),
+      ...(fromShared ? { fromShared: true } : {}),
+      ...(isOutgoing && fromEmail !== account ? { fromSelf: true } : {}),
+      ...(replyTo.length ? { replyTo } : {}),
+      ...(bccEmails.length ? { bccEmails } : {}),
+    };
     for (const label of labels) allLabels.add(label);
     if (labels.has("UNREAD")) unread = true;
     const sentAt = gmail.internalDate
@@ -769,6 +761,7 @@ function mapThread(
         id: stableUuid("msg", accountEmail, gmail.id),
         conversationID,
         from: fromEmail,
+        ...nameFields,
         sentAt,
         body: snippet,
         recipientEmails: recipients,
@@ -796,6 +789,7 @@ function mapThread(
       id: stableUuid("msg", accountEmail, gmail.id),
       conversationID,
       from: fromEmail,
+      ...nameFields,
       sentAt,
       body: clipped.body,
       recipientEmails: recipients,
@@ -814,10 +808,16 @@ function mapThread(
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);
       if (person) {
-        people.set(
-          fromEmail,
-          applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody),
-        );
+        const profiled = applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody);
+        // A name from a signature is a guess. It only fills in a name that came from a weaker source.
+        const source = nameSourceOf(person);
+        const next: Person =
+          profiled.name !== person.name && NAME_RANK[source] > NAME_RANK.signature
+            ? { ...profiled, name: person.name, initials: person.initials }
+            : profiled.name !== person.name
+              ? { ...profiled, nameSource: "signature" }
+              : profiled;
+        people.set(fromEmail, next);
       }
     }
   }
@@ -843,14 +843,20 @@ function mapThread(
   return { conversation, messages: mapped };
 }
 
-export function accountFromProfile(email: string, name: string): {
+export function accountFromProfile(
+  email: string,
+  name: string,
+  selfEmails?: string[],
+): {
   email: string;
   displayName: string;
   color: PersonColor;
+  selfEmails?: string[];
 } {
   return {
     email,
     displayName: name || email.split("@")[0] || email,
     color: hashedColor(email),
+    ...(selfEmails?.length ? { selfEmails } : {}),
   };
 }

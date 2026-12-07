@@ -1,5 +1,6 @@
 import { editorPlainText } from "./editorSettings.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
+import { initialsFrom } from "./person.ts";
 import type { Account, Conversation, Message, Person } from "./types";
 
 const COLORS: Record<Person["color"], { fill: string; on: string }> = {
@@ -62,11 +63,7 @@ export function personForEmail(
   return people[email.toLowerCase()] ?? people[email] ?? fallback;
 }
 
-export function initialsFrom(name: string): string {
-  const parts = name.split(/\s+/).filter(Boolean);
-  const letters = parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "");
-  return letters.join("") || "?";
-}
+export { initialsFrom };
 
 export function conversationTitle(
   conversation: Conversation,

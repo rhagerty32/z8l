@@ -112,6 +112,7 @@ export type GmailProfile = {
 export type GmailHeader = { name: string; value: string };
 export type GmailBody = { size?: number; data?: string; attachmentId?: string };
 export type GmailPayload = {
+  partId?: string;
   mimeType?: string;
   filename?: string;
   headers?: GmailHeader[];
@@ -183,6 +184,7 @@ const BASE = "https://gmail.googleapis.com/gmail/v1/";
 const FIELDS = {
   profile: "emailAddress,historyId",
   threadPage: "threads/id,nextPageToken",
+  draftPage: "drafts(id,message(id,threadId)),nextPageToken",
   threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
   history:
     "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
@@ -217,6 +219,11 @@ export type GmailClientOptions = {
   fetchImpl?: typeof fetch;
   random?: () => number;
 };
+
+/** One row of `drafts.list`: the draft ID and the message it currently holds. */
+export type GmailDraftRef = { id: string; messageId?: string; threadId?: string };
+
+export type GmailDraftPage = { drafts: GmailDraftRef[]; nextPageToken?: string };
 
 export type GmailWatchResponse = { historyId?: string; expiration?: string };
 
@@ -512,6 +519,48 @@ export class GmailAPIClient {
     const id = draftId.trim();
     if (!id) return Promise.resolve();
     return this.del(`users/me/drafts/${encodeURIComponent(id)}`, gmailUnits("drafts.delete"));
+  }
+
+  /** `drafts.list`, one page of up to 500. Gmail drafts are deleted by draft ID, which sync does not store. */
+  async listDrafts(pageToken?: string): Promise<GmailDraftPage> {
+    const items = new URLSearchParams();
+    items.set("maxResults", "500");
+    if (pageToken) items.set("pageToken", pageToken);
+    items.set("fields", FIELDS.draftPage);
+    const page = await this.get<{
+      drafts?: { id?: string; message?: { id?: string; threadId?: string } }[];
+      nextPageToken?: string;
+    }>("users/me/drafts", items, gmailUnits("drafts.list"));
+    const drafts = (page.drafts ?? []).flatMap((draft) =>
+      draft.id ? [{ id: draft.id, messageId: draft.message?.id, threadId: draft.message?.threadId }] : [],
+    );
+    return { drafts, nextPageToken: page.nextPageToken || undefined };
+  }
+
+  /**
+   * Draft IDs for the given Gmail message IDs. Pages through `drafts.list` until every ID is found
+   * or the list ends. Message IDs with no draft (already deleted elsewhere) are left out.
+   */
+  async draftIdsForMessages(messageIds: string[], maxPages = 20): Promise<Map<string, string>> {
+    const wanted = new Set(messageIds.map((id) => id.trim()).filter(Boolean));
+    const found = new Map<string, string>();
+    if (wanted.size === 0) return found;
+    let pageToken: string | undefined;
+    for (let page = 0; page < maxPages; page += 1) {
+      const result = await this.listDrafts(pageToken);
+      for (const draft of result.drafts) {
+        if (draft.messageId && wanted.has(draft.messageId)) found.set(draft.messageId, draft.id);
+      }
+      if (found.size === wanted.size) break;
+      pageToken = result.nextPageToken;
+      if (!pageToken) break;
+    }
+    return found;
+  }
+
+  async draftIdForMessage(messageId: string): Promise<string | null> {
+    const found = await this.draftIdsForMessages([messageId]);
+    return found.get(messageId.trim()) ?? null;
   }
 
   private async get<T>(path: string, items: URLSearchParams | undefined, cost: number): Promise<T> {

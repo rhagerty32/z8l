@@ -89,6 +89,7 @@ supabase secrets set \
 
 supabase functions deploy gmail-push --no-verify-jwt
 supabase functions deploy gmail-register --no-verify-jwt
+supabase functions deploy apns-register --no-verify-jwt
 ```
 
 Then:
@@ -115,6 +116,20 @@ supabase secrets list                     # names only; values are never shown
 ```
 
 In z8l, the Gmail push status in Settings → Accounts shows **On** once the channel has joined.
+
+### Apple push banners
+
+Remote banners use the same Gmail ping. A focused z8l window checks in and is skipped. Any other Mac gets one banner: the sender, then the subject. The relay reads only those two headers.
+
+After `supabase db push`, set the key from Apple Developer → Keys → Apple Push Notifications service. `APNS_PRIVATE_KEY` is the `.p8` file contents. Team `Y334ZZ5CZ4`, bundle `app.z8l.desktop`.
+
+```bash
+supabase secrets set \
+  APNS_KEY_ID="the key id" \
+  APNS_TEAM_ID="Y334ZZ5CZ4" \
+  APNS_BUNDLE_ID="app.z8l.desktop" \
+  APNS_PRIVATE_KEY="$(cat AuthKey_XXXXXXXXXX.p8)"
+```
 
 ## Every value you provide, and where it goes
 

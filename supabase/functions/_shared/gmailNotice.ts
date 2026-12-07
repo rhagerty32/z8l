@@ -1,0 +1,92 @@
+import type { FetchLike } from "./google.ts";
+
+export type MailNotice = { sender: string; subject: string };
+
+export type GoogleOauth = { clientId: string; clientSecret: string };
+
+/** Display name from a From header, then the address. */
+export function senderName(fromHeader: string): string {
+  const trimmed = fromHeader.trim();
+  const start = trimmed.indexOf("<");
+  const end = trimmed.indexOf(">");
+  if (start > 0) {
+    let name = trimmed.slice(0, start).trim();
+    if (name.startsWith('"') && name.endsWith('"') && name.length >= 2) name = name.slice(1, -1).trim();
+    if (name) return name;
+  }
+  if (start >= 0 && end > start) return trimmed.slice(start + 1, end).trim();
+  return trimmed;
+}
+
+export function mailAlert(sender: string, subject: string): Record<string, unknown> {
+  return {
+    aps: {
+      alert: { title: sender, body: subject || "New message" },
+      sound: "default",
+    },
+  };
+}
+
+const SKIP_LABELS = new Set(["SENT", "DRAFT", "SPAM", "TRASH"]);
+
+export async function refreshGoogleAccess(fetch: FetchLike, oauth: GoogleOauth, refreshToken: string): Promise<string> {
+  const body = new URLSearchParams({
+    client_id: oauth.clientId,
+    client_secret: oauth.clientSecret,
+    refresh_token: refreshToken,
+    grant_type: "refresh_token",
+  });
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+  if (!response.ok) throw new Error(`google refresh failed (${response.status})`);
+  const json = (await response.json()) as { access_token?: unknown };
+  if (typeof json.access_token !== "string" || !json.access_token) throw new Error("google refresh missing token");
+  return json.access_token;
+}
+
+function headerValue(headers: Array<{ name?: string; value?: string }>, name: string): string {
+  const found = headers.find((header) => header.name?.toLowerCase() === name.toLowerCase());
+  return typeof found?.value === "string" ? found.value : "";
+}
+
+/**
+ * The newest message added since `startHistoryId`. Label-only changes return null so a
+ * read or archive does not become a banner.
+ */
+export async function newestMailNotice(fetch: FetchLike, accessToken: string, startHistoryId: string): Promise<MailNotice | null> {
+  const auth = { authorization: `Bearer ${accessToken}` };
+  const historyURL =
+    "https://gmail.googleapis.com/gmail/v1/users/me/history?startHistoryId=" +
+    encodeURIComponent(startHistoryId) +
+    "&historyTypes=messageAdded&maxResults=20";
+  const history = await fetch(historyURL, { headers: auth });
+  if (history.status === 404) return null;
+  if (!history.ok) throw new Error(`gmail history failed (${history.status})`);
+  const listed = (await history.json()) as {
+    history?: Array<{ messagesAdded?: Array<{ message?: { id?: string; labelIds?: string[] } }> }>;
+  };
+  let messageId = "";
+  for (const record of listed.history ?? []) {
+    for (const added of record.messagesAdded ?? []) {
+      const id = added.message?.id;
+      const labels = added.message?.labelIds ?? [];
+      if (typeof id !== "string" || labels.some((label) => SKIP_LABELS.has(label))) continue;
+      messageId = id;
+    }
+  }
+  if (!messageId) return null;
+  const message = await fetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`,
+    { headers: auth },
+  );
+  if (!message.ok) throw new Error(`gmail message failed (${message.status})`);
+  const body = (await message.json()) as { payload?: { headers?: Array<{ name?: string; value?: string }> }; labelIds?: string[] };
+  if ((body.labelIds ?? []).some((label) => SKIP_LABELS.has(label))) return null;
+  const headers = body.payload?.headers ?? [];
+  const from = headerValue(headers, "From");
+  if (!from) return null;
+  return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message" };
+}

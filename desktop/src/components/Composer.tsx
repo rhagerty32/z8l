@@ -36,6 +36,10 @@ import {
 } from "../slashCommands";
 import type { Attachment, Person } from "../types";
 import { LabelTagIcon } from "./LabelTag";
+import { moveComposerLines } from "../composerLines";
+import { adjustComposerLists, continueComposerList } from "../composerLists";
+import { applySelectionWrap, selectionWrapFromBeforeInput, selectionWrapFromKey } from "../composerSurround";
+import { createComposerHistory } from "../composerHistory";
 import {
   clipboardHasRichText,
   markdownCharFromBeforeInput,
@@ -311,91 +315,6 @@ function normalizeHtml(html: string) {
   return html;
 }
 
-function isBlockElement(node: Node): node is HTMLElement {
-  if (!(node instanceof HTMLElement)) return false;
-  const tag = node.tagName.toLowerCase();
-  return tag === "p" || tag === "div" || tag === "blockquote" || tag === "pre" || tag === "li" || /^h[1-6]$/.test(tag);
-}
-
-function lineContainer(root: HTMLElement): HTMLElement {
-  const elements = [...root.children].filter((el) => el.tagName !== "BR");
-  if (elements.length === 1 && root.firstElementChild && !hasDirectLineBreak(root)) {
-    return root.firstElementChild as HTMLElement;
-  }
-  return root;
-}
-
-function hasDirectLineBreak(root: HTMLElement) {
-  return [...root.childNodes].some((node) => node instanceof HTMLBRElement);
-}
-
-function linesOf(container: HTMLElement): Node[][] {
-  const lines: Node[][] = [];
-  let current: Node[] = [];
-  const flush = () => {
-    lines.push(current);
-    current = [];
-  };
-  for (const node of [...container.childNodes]) {
-    if (node instanceof HTMLBRElement) {
-      current.push(node);
-      flush();
-    } else if (isBlockElement(node) && current.length === 0) {
-      current.push(node);
-      flush();
-    } else {
-      current.push(node);
-    }
-  }
-  if (current.length) flush();
-  return lines.filter((line) => line.length > 0);
-}
-
-function lineIndexFor(lines: Node[][], node: Node, container: HTMLElement): number {
-  let current: Node | null = node;
-  while (current && current !== container) {
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].includes(current) || lines[i].some((item) => item.contains?.(current as Node))) {
-        return i;
-      }
-    }
-    current = current.parentNode;
-  }
-  return 0;
-}
-
-function moveComposerLines(root: HTMLElement, offset: -1 | 1): boolean {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount) return false;
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) return false;
-  const container = lineContainer(root);
-  const lines = linesOf(container);
-  if (lines.length < 2) return true;
-  const start = lineIndexFor(lines, range.startContainer, container);
-  const end = range.collapsed ? start : lineIndexFor(lines, range.endContainer, container);
-  const lo = Math.min(start, end);
-  const hi = Math.max(start, end);
-  const group = lines.slice(lo, hi + 1).flat();
-  const saved = range.cloneRange();
-  if (offset < 0) {
-    if (lo === 0) return true;
-    const neighbor = lines[lo - 1][0];
-    if (!neighbor) return true;
-    for (const node of group) container.insertBefore(node, neighbor);
-  } else {
-    if (hi === lines.length - 1) return true;
-    const neighborLine = lines[hi + 1];
-    const last = neighborLine[neighborLine.length - 1];
-    if (!last) return true;
-    const after = last.nextSibling;
-    for (const node of group) container.insertBefore(node, after);
-  }
-  selection.removeAllRanges();
-  selection.addRange(saved);
-  return true;
-}
-
 function placeCaretAtStart(root: HTMLElement) {
   const selection = window.getSelection();
   if (!selection) return;
@@ -512,6 +431,7 @@ export function Composer({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
+  const listKeyHandled = useRef(false);
   const tabFocus = useRef(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -555,6 +475,7 @@ export function Composer({
     ...(replyToEmails ?? []),
   ]);
   const lastValue = useRef<string | null>(null);
+  const history = useRef(createComposerHistory());
   const acceptedSuggestion = useRef(false);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
@@ -782,9 +703,17 @@ export function Composer({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    history.current.attach(el);
+    return () => history.current.detach();
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
     if (value !== lastValue.current && el.innerHTML !== value) {
       el.innerHTML = value || "";
       lastValue.current = value;
+      history.current.reset(el);
     }
     if (acceptedSuggestion.current) {
       acceptedSuggestion.current = false;
@@ -1762,14 +1691,81 @@ export function Composer({
             onPointerDown={() => {
               pointerFocus.current = true;
             }}
+            onKeyDownCapture={(e) => {
+              const editor = ref.current;
+              if (editor && (eventMatchesShortcut(e, "undo") || eventMatchesShortcut(e, "redo"))) {
+                e.preventDefault();
+                e.stopPropagation();
+                const restored = eventMatchesShortcut(e, "undo")
+                  ? history.current.undo(editor)
+                  : history.current.redo(editor);
+                if (restored) {
+                  emitChange();
+                  history.current.reselect(editor);
+                  syncTypingFromCaret();
+                  window.requestAnimationFrame(() => {
+                    history.current.reselect(editor);
+                    syncTypingFromCaret();
+                  });
+                }
+                return;
+              }
+              if (markdownPasteOpen || attachWarn || slashOpen) return;
+              if (!editor) return;
+              const tab = e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey;
+              const indenting = eventMatchesShortcut(e, "indent");
+              const outdenting = eventMatchesShortcut(e, "outdent");
+              if (!tab && !indenting && !outdenting) return;
+              const restore = adjustComposerLists(editor, tab ? (e.shiftKey ? -1 : 1) : indenting ? 1 : -1);
+              if (!restore) return;
+              e.preventDefault();
+              e.stopPropagation();
+              listKeyHandled.current = true;
+              emitChange();
+              restore();
+              window.requestAnimationFrame(() => {
+                restore();
+                listKeyHandled.current = false;
+              });
+            }}
             onBeforeInput={(e) => {
               const root = ref.current;
+              const native = e.nativeEvent;
+              if (native.inputType === "historyUndo" || native.inputType === "historyRedo") {
+                e.preventDefault();
+                return;
+              }
+              history.current.expect(
+                native.inputType.startsWith("insert") || native.inputType.startsWith("delete") ? "type" : "edit",
+              );
+              if (native.inputType === "formatIndent" || native.inputType === "formatOutdent") {
+                e.preventDefault();
+                if (root && !listKeyHandled.current) {
+                  const restore = adjustComposerLists(root, native.inputType === "formatIndent" ? 1 : -1);
+                  if (restore) {
+                    emitChange();
+                    restore();
+                  }
+                }
+                listKeyHandled.current = false;
+                return;
+              }
               const selection = window.getSelection();
               if (!root || !selection?.rangeCount) return;
               if (!root.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
 
-              const native = e.nativeEvent;
               const inserted = native.data ?? e.data;
+              if (native.inputType === "insertText" && inserted != null && insertedOnKey.current) {
+                insertedOnKey.current = false;
+                e.preventDefault();
+                return;
+              }
+              const wrap = selectionWrapFromBeforeInput(native);
+              if (wrap && applySelectionWrap(root, wrap)) {
+                e.preventDefault();
+                emitChange();
+                return;
+              }
               const markdownChar = markdownCharFromBeforeInput(native);
               if (markdownChar && applyMarkdownTrigger(root, markdownChar)) {
                 e.preventDefault();
@@ -1777,11 +1773,6 @@ export function Composer({
               }
 
               if (native.inputType !== "insertText" || inserted == null) return;
-              if (insertedOnKey.current) {
-                insertedOnKey.current = false;
-                e.preventDefault();
-                return;
-              }
               if (!insertPendingText(inserted)) return;
               e.preventDefault();
             }}
@@ -1940,12 +1931,25 @@ export function Composer({
                 !e.metaKey &&
                 !e.ctrlKey &&
                 !e.altKey &&
-                !e.nativeEvent.isComposing &&
-                insertPendingText(e.key)
+                !e.nativeEvent.isComposing
               ) {
-                e.preventDefault();
-                insertedOnKey.current = true;
-                return;
+                const wrap = selectionWrapFromKey(e.key, {
+                  meta: e.metaKey,
+                  ctrl: e.ctrlKey,
+                  alt: e.altKey,
+                });
+                const editor = ref.current;
+                if (wrap && editor && applySelectionWrap(editor, wrap)) {
+                  e.preventDefault();
+                  insertedOnKey.current = true;
+                  emitChange();
+                  return;
+                }
+                if (insertPendingText(e.key)) {
+                  e.preventDefault();
+                  insertedOnKey.current = true;
+                  return;
+                }
               }
               if (
                 !e.metaKey &&
@@ -1962,8 +1966,16 @@ export function Composer({
               }
               if (eventMatchesShortcut(e, "moveLineUp") || eventMatchesShortcut(e, "moveLineDown")) {
                 e.preventDefault();
+                e.stopPropagation();
                 const root = ref.current;
-                if (root && moveComposerLines(root, eventMatchesShortcut(e, "moveLineUp") ? -1 : 1)) emitChange();
+                const restore = root
+                  ? moveComposerLines(root, eventMatchesShortcut(e, "moveLineUp") ? -1 : 1)
+                  : null;
+                if (restore) {
+                  emitChange();
+                  restore();
+                  window.requestAnimationFrame(restore);
+                }
                 return;
               }
               const markdownKey = markdownCharFromKey(e.key, {
@@ -1975,6 +1987,22 @@ export function Composer({
                 const editor = ref.current;
                 if (editor && applyMarkdownTrigger(editor, markdownKey)) {
                   e.preventDefault();
+                  return;
+                }
+              }
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !e.nativeEvent.isComposing &&
+                !slashOpen
+              ) {
+                const editor = ref.current;
+                if (editor && continueComposerList(editor)) {
+                  e.preventDefault();
+                  emitChange();
                   return;
                 }
               }
@@ -1996,6 +2024,7 @@ export function Composer({
                 !e.altKey &&
                 !e.metaKey &&
                 !e.ctrlKey &&
+                !e.defaultPrevented &&
                 !slashOpen &&
                 !markdownPasteOpen &&
                 !attachWarn

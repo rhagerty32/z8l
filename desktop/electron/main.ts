@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, session, shell, type IpcMainInvokeEvent, type NativeImage } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
@@ -6,13 +6,15 @@ import { readClipboardFiles } from "./clipboardRead.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
-import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
+import { applyDockIcon, applyDockIconAtLaunch, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
+import { appIconArg } from "./appIconChoice.js";
 import { appUpdateInfo, bindAppUpdater, checkAndInstallUpdate } from "./appUpdate.js";
 import { googleConfig } from "./config.js";
 
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
 preferHybridTlsKeyExchange();
 
+import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns } from "./apns.js";
 import {
   notificationAccess,
   primeNotificationCenter,
@@ -50,7 +52,7 @@ import { prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
-import { createTailscalePresence, type TailscaleIdentity } from "./tailscale.js";
+import { createTailscalePresence, openTailscaleApp, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
@@ -70,6 +72,9 @@ process.title = APP_NAME;
 if (process.argv.includes("--mailwatch") && process.platform === "darwin") {
   app.setActivationPolicy("accessory");
 }
+// Swap the Dock tile to the saved icon before `ready`, so the bundle icon
+// doesn't sit there while startup work runs. The background helper has no tile.
+if (!process.argv.includes("--mailwatch")) applyDockIconAtLaunch();
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -119,6 +124,8 @@ function rendererWebPreferences() {
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
+    // Settings draws the saved app icon choice on first paint from this.
+    additionalArguments: [appIconArg(prefsStore.load().appIcon)],
     scrollBounce: true,
     spellcheck: true,
   };
@@ -415,6 +422,12 @@ function registerIpc() {
   ipcMain.handle("z8l:fetch-attachment", (_event, payload: FetchAttachmentPayload) =>
     syncWorker.fetchAttachment(payload),
   );
+  ipcMain.handle("z8l:attachment-hashes", (_event, ids: unknown) =>
+    syncWorker.attachmentHashes(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+  );
+  ipcMain.handle("z8l:hash-attachments", (_event, items: unknown) =>
+    syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
+  );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
   ipcMain.handle("z8l:schedule-mail", (_event, payload: ScheduleMailPayload) =>
     syncWorker.scheduleMail(payload),
@@ -506,6 +519,10 @@ function registerIpc() {
     windowFrom(event)?.setWindowButtonVisibility(false);
   });
   ipcMain.handle("z8l:notification-access", () => notificationAccess());
+  ipcMain.handle("z8l:notification-policy", () => ({
+    focused: BrowserWindow.getFocusedWindow() != null,
+    remote: apnsRegistered(),
+  }));
   ipcMain.handle("z8l:show-notification", (_event, payload: DesktopNotificationPayload) => {
     if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
       return { ok: false, reason: "invalid" as const, detail: "Notification is missing a title or body." };
@@ -548,6 +565,10 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
   ipcMain.handle("z8l:tailscale", () => tailscale.snapshot());
+  ipcMain.handle("z8l:tailscale-open", () => openTailscaleApp({ openExternal: (url) => shell.openExternal(url) }));
+  ipcMain.handle("z8l:tailscale-retry", () => {
+    tailscale.restart();
+  });
   ipcMain.handle("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
     if (!next || typeof next !== "object") return;
     tailscale.setIdentity({
@@ -666,7 +687,9 @@ app.whenReady().then(() => {
     startMailWatch();
     return;
   }
-  applyDockIcon();
+  // Same image as the pre-ready call, so no visible change; covers the case
+  // where macOS ignored the Dock update before launch finished.
+  applyDockIcon(undefined, { force: true });
   writeAppPresence();
   syncMailWatchAgent(readMailWatchPrefs().enabled);
   preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
@@ -685,9 +708,22 @@ app.whenReady().then(() => {
   bindAppUpdater();
   registerIpc();
   primeNotificationCenter();
+  startApns(
+    () => {
+      void syncWorker.poll();
+    },
+    () => syncWorker.syncedHistoryID(),
+  );
+  const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
+  app.on("browser-window-focus", syncApnsPresence);
+  app.on("browser-window-blur", () => {
+    setTimeout(syncApnsPresence, 0);
+  });
   primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
   syncWorker.restore();
   tailscale.start();
+  // Sleep or a network change can knock the Teammates listener off its socket. Rebind and recheck on wake.
+  powerMonitor.on("resume", () => tailscale.restart());
   createWindow();
   // If macOS still ate the first window during crash recovery, put one on screen.
   setTimeout(() => {
@@ -720,7 +756,9 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+let apnsQuietSent = false;
+
+app.on("before-quit", (event) => {
   appQuitting = true;
   if (mailWatchProcess) return;
   for (const timer of dragReleaseTimers.values()) clearTimeout(timer);
@@ -729,6 +767,10 @@ app.on("before-quit", () => {
   clearAppPresence();
   syncWorker.flushCache();
   tailscale.stop();
+  if (apnsQuietSent) return;
+  apnsQuietSent = true;
+  event.preventDefault();
+  void markApnsQuiet().finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

@@ -133,6 +133,7 @@ export function ComposeNew() {
               expanded={expanded}
               onExpandedChange={setExpanded}
               onChange={patchAddressing}
+              demandExtraLanes
             />
             <label className="compose-subject">
               <span>Subject</span>

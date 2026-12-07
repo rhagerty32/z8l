@@ -19,6 +19,24 @@ export function pushEnv(env: EnvReader) {
   };
 }
 
+/** Desktop OAuth client used to read From and Subject for a quit-time banner. */
+export function googleOauthEnv(env: EnvReader) {
+  const clientId = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "").split(",")[0]?.trim() ?? "";
+  const clientSecret = value(env, "GOOGLE_OAUTH_CLIENT_SECRET");
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret };
+}
+
+/** Absent when the APNs key is not configured. The Gmail relay still runs. */
+export function apnsEnv(env: EnvReader) {
+  const keyId = value(env, "APNS_KEY_ID");
+  const teamId = value(env, "APNS_TEAM_ID");
+  const privateKey = value(env, "APNS_PRIVATE_KEY");
+  const bundleId = value(env, "APNS_BUNDLE_ID") ?? "app.z8l.desktop";
+  if (!keyId || !teamId || !privateKey) return null;
+  return { keyId, teamId, privateKey, bundleId };
+}
+
 export function registerEnv(env: EnvReader) {
   const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")
     .split(",")

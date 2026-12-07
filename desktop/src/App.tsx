@@ -292,6 +292,12 @@ export function App() {
         void desktopAPI()?.windowClose?.();
         return;
       }
+      if (eventMatchesShortcut(e, "refresh")) {
+        if (e.repeat) return;
+        e.preventDefault();
+        void actions().resync();
+        return;
+      }
       // Read the store at event time so this handler does not need to re-bind when the list cursor moves.
       const state = getState();
 
@@ -564,11 +570,6 @@ export function App() {
         if (!id) return;
         e.preventDefault();
         popOutThread(id);
-        return;
-      }
-      if (eventMatchesShortcut(e, "refresh")) {
-        e.preventDefault();
-        void actions().resync();
         return;
       }
       if (eventMatchesShortcut(e, "goSent") && prefs.legacySentMailbox) {

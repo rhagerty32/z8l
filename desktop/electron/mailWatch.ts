@@ -99,6 +99,11 @@ export function headerValue(
  * True when `pidText` is a live z8l window, not this watcher. `command` is `ps` output for that pid.
  * A dead or recycled pid must not suppress banners.
  */
+/** Apple push is already covering this Mac, so the quit-time poll must not post a second banner. */
+export function remotePushCoversBanners(stamp: string | null): boolean {
+  return stamp?.trim() === "1";
+}
+
 export function uiProcessIsRunning(pidText: string | null, command: string | null, selfPid: number): boolean {
   const pid = Number(pidText?.trim());
   if (!Number.isInteger(pid) || pid <= 0 || pid === selfPid) return false;

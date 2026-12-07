@@ -685,6 +685,8 @@ function collectAttachments(
       kind,
       gmailAttachmentID: attachmentId,
       gmailMessageID: messageID,
+      mimeType: mime || undefined,
+      partId: part.partId,
     });
   };
   walk(payload);

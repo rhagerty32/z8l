@@ -1,5 +1,22 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Main passes the saved app icon choice as `--z8l-app-icon=<style>` (see
+// electron/appIconChoice.ts APP_ICON_ARG_PREFIX) so Settings paints it on the
+// first frame instead of flashing "System" until IPC answers.
+const APP_ICON_ARG_PREFIX = "--z8l-app-icon=";
+const APP_ICON_STYLES = ["system", "light", "dark", "clear"];
+
+function initialAppIconFromArgv(argv) {
+  if (!Array.isArray(argv)) return null;
+  for (let i = argv.length - 1; i >= 0; i -= 1) {
+    const arg = argv[i];
+    if (typeof arg !== "string" || !arg.startsWith(APP_ICON_ARG_PREFIX)) continue;
+    const value = arg.slice(APP_ICON_ARG_PREFIX.length);
+    return APP_ICON_STYLES.includes(value) ? value : null;
+  }
+  return null;
+}
+
 contextBridge.exposeInMainWorld("z8l", {
   platform: process.platform,
   bootstrap: () => ipcRenderer.invoke("z8l:bootstrap"),
@@ -17,6 +34,8 @@ contextBridge.exposeInMainWorld("z8l", {
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   prefetchThreads: (ids) => ipcRenderer.invoke("z8l:prefetch-threads", ids),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
+  attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
+  hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
   scheduleMail: (payload) => ipcRenderer.invoke("z8l:schedule-mail", payload),
   cancelScheduledMail: (payload) => ipcRenderer.invoke("z8l:cancel-scheduled-mail", payload),
@@ -51,6 +70,7 @@ contextBridge.exposeInMainWorld("z8l", {
   slackListConversations: (query) => ipcRenderer.invoke("z8l:slack-list-conversations", query),
   slackSend: (payload) => ipcRenderer.invoke("z8l:slack-send", payload),
   setTheme: (theme) => ipcRenderer.invoke("z8l:set-theme", theme),
+  initialAppIcon: initialAppIconFromArgv(process.argv),
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
   shortcutPrefs: () => ipcRenderer.invoke("z8l:shortcut-prefs"),
@@ -75,6 +95,7 @@ contextBridge.exposeInMainWorld("z8l", {
   },
   readClipboardFiles: () => ipcRenderer.invoke("z8l:clipboard-files"),
   notificationAccess: () => ipcRenderer.invoke("z8l:notification-access"),
+  notificationPolicy: () => ipcRenderer.invoke("z8l:notification-policy"),
   showNotification: (payload) => ipcRenderer.invoke("z8l:show-notification", payload),
   setMailWatchPrefs: (payload) => ipcRenderer.invoke("z8l:mail-watch-prefs", payload),
   scheduleSnoozeNotification: (payload) => ipcRenderer.invoke("z8l:schedule-snooze-notification", payload),
@@ -82,6 +103,8 @@ contextBridge.exposeInMainWorld("z8l", {
   cancelAllSnoozeNotifications: () => ipcRenderer.invoke("z8l:cancel-all-snooze-notifications"),
   postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
   tailscale: () => ipcRenderer.invoke("z8l:tailscale"),
+  openTailscale: () => ipcRenderer.invoke("z8l:tailscale-open"),
+  retryTailscale: () => ipcRenderer.invoke("z8l:tailscale-retry"),
   setTailscaleIdentity: (identity) => ipcRenderer.send("z8l:tailscale-identity", identity),
   setTailscaleTyping: (payload) => ipcRenderer.send("z8l:tailscale-typing", payload),
   stageAttachmentFile: (payload) => ipcRenderer.invoke("z8l:stage-attachment-file", payload),

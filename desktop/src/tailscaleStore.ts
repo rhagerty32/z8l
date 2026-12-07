@@ -24,7 +24,20 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
+let everConnected = false;
+let received = false;
+/** True once this session has seen Tailscale connected, so a later Starting reads as "Reconnecting". */
+export function tailscaleWasConnected() {
+  return everConnected;
+}
+/** False until the first status arrives from main. */
+export function tailscaleReceived() {
+  return received;
+}
+
 function apply(next: TailscaleSnapshot) {
+  received = true;
+  if (next.connected) everConnected = true;
   if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
   snapshot = next;
   emit();

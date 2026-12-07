@@ -297,10 +297,10 @@ function applyKindDefaults(block: SignatureBlock) {
 }
 
 export function classicBlocks(person?: Partial<Person>, accent = "#2563EB"): SignatureBlock[] {
-  const name = person?.name || "Your name";
+  const name = person?.name || PLACEHOLDER_NAME;
   const title = person?.title || "";
   const company = person?.company || "";
-  const email = person?.email || "you@company.com";
+  const email = person?.email || PLACEHOLDER_EMAIL;
   const phone = person?.phone || "";
   const website = person?.website || "";
 
@@ -334,8 +334,14 @@ export function classicBlocks(person?: Partial<Person>, accent = "#2563EB"): Sig
   return [nameBlock, titleBlock, contact, divider];
 }
 
+export const PLACEHOLDER_NAME = "Your name";
+export const PLACEHOLDER_EMAIL = "you@company.com";
+
+// Off until the user turns it on: a fresh install must never send the
+// untouched template. Include-on chips stay on so flipping the switch
+// behaves as expected.
 export const defaultSignature = (): MailSignature => ({
-  enabled: true,
+  enabled: false,
   onNewMessages: true,
   onReplies: true,
   mode: "visual",
@@ -353,10 +359,10 @@ export function applyTemplate(
   person?: Person | null,
 ): MailSignature {
   const accent = signature.accentHex;
-  const name = person?.name || "Your name";
+  const name = person?.name || PLACEHOLDER_NAME;
   const title = person?.title || "";
   const company = person?.company || "";
-  const email = person?.email || "you@company.com";
+  const email = person?.email || PLACEHOLDER_EMAIL;
   const phone = person?.phone || "";
   const website = person?.website || "";
   let blocks: SignatureBlock[];
@@ -608,8 +614,28 @@ export function isBlank(signature: MailSignature) {
   return compiledHTML(signature).trim().length === 0;
 }
 
+/**
+ * True when the visual signature still carries the template's placeholder
+ * text ("Your name" / "you@company.com"). Such a signature is never sent.
+ * HTML mode compiles from `htmlSource` only, so its blocks don't matter.
+ */
+export function isPlaceholder(signature: MailSignature): boolean {
+  if (signature.mode === "html") return false;
+  return signature.blocks.some((block) => {
+    if (block.kind === "text") {
+      return block.role === "name" && block.text.trim() === PLACEHOLDER_NAME;
+    }
+    if (block.kind === "contact") {
+      return block.contactFields.some(
+        (item) => item.enabled && item.kind === "email" && item.value.trim() === PLACEHOLDER_EMAIL,
+      );
+    }
+    return false;
+  });
+}
+
 export function shouldInclude(signature: MailSignature, isReply: boolean) {
-  if (!signature.enabled || isBlank(signature)) return false;
+  if (!signature.enabled || isBlank(signature) || isPlaceholder(signature)) return false;
   return isReply ? signature.onReplies : signature.onNewMessages;
 }
 

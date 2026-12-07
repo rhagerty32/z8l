@@ -1,24 +1,46 @@
 import { useSyncExternalStore } from "react";
 import {
   defaultSignature,
+  isPlaceholder,
   type MailSignature,
-} from "./mailSignature";
+} from "./mailSignature.ts";
 
 const STORAGE_KEY = "z8l-signature";
 const listeners = new Set<() => void>();
 
-function load(): MailSignature {
+/**
+ * Loads the saved signature. Rules (idempotent, no version flag):
+ * - no saved key: the default, which is off;
+ * - saved key: keep the stored `enabled` (an explicit choice);
+ * - saved key whose content is still the placeholder template: force off and
+ *   write that back once so Settings shows the real state.
+ */
+export function loadSignature(): MailSignature {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultSignature();
     const parsed = JSON.parse(raw) as Partial<MailSignature>;
-    return { ...defaultSignature(), ...parsed, blocks: parsed.blocks ?? defaultSignature().blocks };
+    const loaded: MailSignature = {
+      ...defaultSignature(),
+      ...parsed,
+      blocks: parsed.blocks ?? defaultSignature().blocks,
+    };
+    if (loaded.enabled && isPlaceholder(loaded)) {
+      const off = { ...loaded, enabled: false };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(off));
+      } catch {
+        // Storage full or unavailable: still load it switched off.
+      }
+      return off;
+    }
+    return loaded;
   } catch {
     return defaultSignature();
   }
 }
 
-let signature: MailSignature = load();
+let signature: MailSignature = loadSignature();
 
 function emit() {
   for (const listener of listeners) listener();

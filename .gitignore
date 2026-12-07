@@ -18,6 +18,7 @@ desktop/release/
 desktop/.cache/
 desktop/.env
 desktop/certificate.p12
+desktop/packaging/embedded.provisionprofile
 desktop/helpers/z8l-reply-draft
 desktop/helpers/libz8l_snooze_notify.dylib
 

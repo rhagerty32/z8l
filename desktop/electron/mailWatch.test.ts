@@ -6,8 +6,16 @@ import {
   parseMailWatchPrefs,
   senderMuted,
   shouldSkipLabels,
+  remotePushCoversBanners,
   uiProcessIsRunning,
 } from "./mailWatch.js";
+
+test("a registered Apple push token covers quit-time banners", () => {
+  assert.equal(remotePushCoversBanners("1"), true);
+  assert.equal(remotePushCoversBanners("1\n"), true);
+  assert.equal(remotePushCoversBanners(null), false);
+  assert.equal(remotePushCoversBanners(""), false);
+});
 
 test("a fresh prefs file leaves the watcher on", () => {
   assert.equal(parseMailWatchPrefs(null).enabled, true);

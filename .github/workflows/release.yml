@@ -62,10 +62,23 @@ jobs:
           fi
           if [ -n "$APPLE_TEAM_ID" ]; then
             echo "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
+          else
+            echo "APPLE_TEAM_ID=Y334ZZ5CZ4" >> "$GITHUB_ENV"
           fi
           if [ -z "${CSC_LINK:-}" ]; then
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
           fi
+
+      - name: Import push provisioning profile
+        working-directory: desktop
+        env:
+          APPLE_PROVISIONING_PROFILE_B64: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+        run: |
+          if [ -z "$APPLE_PROVISIONING_PROFILE_B64" ]; then
+            exit 0
+          fi
+          echo "$APPLE_PROVISIONING_PROFILE_B64" | base64 --decode > packaging/embedded.provisionprofile
+          echo "APPLE_PROVISIONING_PROFILE=$PWD/packaging/embedded.provisionprofile" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: desktop
@@ -104,4 +117,4 @@ jobs:
       - name: Remove Apple certificate
         if: always()
         working-directory: desktop
-        run: rm -f certificate.p12
+        run: rm -f certificate.p12 packaging/embedded.provisionprofile

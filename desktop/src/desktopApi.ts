@@ -86,7 +86,15 @@ export type MailDelta = BootstrapFlags & {
   focusConversationID?: string;
 };
 
-export type WriteFailureOp = "archive" | "unarchive" | "trash" | "markRead" | "markUnread" | "setSpam" | "unspam";
+export type WriteFailureOp =
+  | "archive"
+  | "unarchive"
+  | "trash"
+  | "deleteDraft"
+  | "markRead"
+  | "markUnread"
+  | "setSpam"
+  | "unspam";
 
 /** A Gmail write failed after its optimistic change was shown; main already rolled it back. */
 export type WriteFailure = {
@@ -130,12 +138,19 @@ export type FetchAttachmentPayload = {
   gmailMessageID: string;
   gmailAttachmentID: string;
   filename?: string;
+  /** Gmail part id (or `filename|size` when the part id is unknown). Keys the saved content hash. */
+  partKey?: string;
+  /** Size from the message, so the background hash pass can skip big files without downloading. */
+  byteCount?: number;
+  mimeType?: string;
 };
 
 export type FetchAttachmentResult = {
   dataURL: string;
   byteCount: number;
   mimeType: string;
+  /** SHA-256 of the decoded bytes. Present once a download has been hashed. */
+  sha256?: string;
 };
 
 export type ScheduleQuietHours = {
@@ -283,6 +298,10 @@ export type TailscaleSnapshot = {
   connected: boolean;
   listening: boolean;
   help: string;
+  checked?: boolean;
+  statusError?: "timeout" | "exec" | "parse" | null;
+  listenError?: string | null;
+  lastConnectedAt?: number | null;
   tailnet: string | null;
   self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
   peers: TailscalePeer[];
@@ -389,6 +408,10 @@ export type DesktopAPI = {
   /** Open this thread in a window with no sidebar or inbox list. */
   popThread?: (conversationID: string) => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
+  /** Saved content hashes for these Gmail messages, keyed `gmailMessageID|partKey`. A local read, no Gmail call. */
+  attachmentHashes?: (gmailMessageIDs: string[]) => Promise<Record<string, string>>;
+  /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
+  hashAttachments?: (items: FetchAttachmentPayload[]) => Promise<Record<string, string>>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
   cancelScheduledMail?: (payload: CancelScheduledMailPayload) => Promise<void>;
@@ -431,6 +454,8 @@ export type DesktopAPI = {
   slackListConversations?: (query: string) => Promise<SlackConversation[]>;
   slackSend?: (payload: SlackSendPayload) => Promise<void>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
+  /** Saved app icon at window creation, so Settings paints it without waiting on IPC. */
+  initialAppIcon?: AppIconStyle | null;
   appIcon?: () => Promise<AppIconStyle>;
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;
   /** prefs.json `shortcuts`, or null if nothing was ever saved there. */
@@ -453,6 +478,8 @@ export type DesktopAPI = {
   /** Files and images the OS clipboard has, when the paste event itself has none. */
   readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;
   notificationAccess?: () => Promise<{ supported: boolean; detail?: string }>;
+  /** `focused` means a z8l window is frontmost. `remote` means Apple push will banner on its own. */
+  notificationPolicy?: () => Promise<{ focused: boolean; remote: boolean }>;
   setMailWatchPrefs?: (payload: {
     enabled: boolean;
     mutedSenders: string[];
@@ -482,6 +509,10 @@ export type DesktopAPI = {
     prompt: string;
   }) => Promise<WebhookPostResult>;
   tailscale?: () => Promise<TailscaleSnapshot>;
+  /** Open the Tailscale app (or its download page if it cannot be opened). */
+  openTailscale?: () => Promise<"opened" | "download">;
+  /** Rebind the teammate channel and recheck Tailscale right now. */
+  retryTailscale?: () => Promise<void>;
   setTailscaleIdentity?: (identity: { email: string; name: string }) => Promise<void> | void;
   setTailscaleTyping?: (payload: { ids: string[]; typing: boolean }) => Promise<void> | void;
   /** Write attachment bytes to a temp file so a later drag can leave the app. */

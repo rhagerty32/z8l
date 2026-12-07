@@ -5,6 +5,7 @@ const COPY: Record<WriteFailureOp, string> = {
   archive: "Couldn’t archive",
   unarchive: "Couldn’t move to Inbox",
   trash: "Couldn’t move to Trash",
+  deleteDraft: "Couldn’t delete draft",
   markRead: "Couldn’t mark as read",
   markUnread: "Couldn’t mark as unread",
   setSpam: "Couldn’t mark as spam",

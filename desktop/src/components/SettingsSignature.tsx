@@ -24,6 +24,7 @@ import {
   canvasTitle,
   compiledHTML,
   emptyBlock,
+  isPlaceholder,
   setColumnCount,
   signaturePreviewDoc,
   signaturePreviewMarkup,
@@ -334,7 +335,13 @@ export function SettingsSignature({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Signature</h2>
-          <p>Added at the end of messages you send.</p>
+          <p>
+            {!signature.enabled
+              ? "Off — messages go out without a signature."
+              : isPlaceholder(signature)
+                ? "Add your name and email first — the template text is never sent."
+                : "Added at the end of messages you send."}
+          </p>
         </div>
       </header>
       <div className="settings-body settings-signature-body" data-settings-find={settingsFindId("Signature")}>

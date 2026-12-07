@@ -14,6 +14,7 @@ import {
   parseFrom,
   parseMailWatchPrefs,
   parseMailWatchState,
+  remotePushCoversBanners,
   senderMuted,
   shouldSkipLabels,
   uiProcessIsRunning,
@@ -38,6 +39,14 @@ function stateFile(): string {
 
 function pidFile(): string {
   return path.join(userDataDir(), "app.pid");
+}
+
+function remotePushStamp(): string | null {
+  try {
+    return fs.readFileSync(path.join(userDataDir(), "apns.on"), "utf8");
+  } catch {
+    return null;
+  }
 }
 
 function pendingOpenFile(): string {
@@ -257,7 +266,7 @@ export function startMailWatch(): void {
   let lastPoll = 0;
   const tick = () => {
     if (polling) return;
-    if (uiAppIsRunning()) return;
+    if (uiAppIsRunning() || remotePushCoversBanners(remotePushStamp())) return;
     if (lastPoll !== 0 && Date.now() - lastPoll < MAIL_WATCH_POLL_MS) return;
     polling = true;
     lastPoll = Date.now();

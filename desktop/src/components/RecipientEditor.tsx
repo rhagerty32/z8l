@@ -199,6 +199,7 @@ export function RecipientHeader({
   expanded,
   onExpandedChange,
   onChange,
+  demandExtraLanes = false,
 }: {
   to: string[];
   cc: string[];
@@ -207,6 +208,8 @@ export function RecipientHeader({
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
   onChange: (next: AddressBook) => void;
+  /** New message: Cc and Bcc stay hidden until their button on the To line is clicked. */
+  demandExtraLanes?: boolean;
 }) {
   const [draggingEmail, setDraggingEmail] = useState<string | null>(null);
   const [hoverLane, setHoverLane] = useState<RecipientLane | null>(null);
@@ -219,6 +222,7 @@ export function RecipientHeader({
   const book = { to: uniquedEmails(to), cc: uniquedEmails(cc), bcc: uniquedEmails(bcc) };
   const bookRef = useRef(book);
   const pendingFocus = useRef<RecipientLane | null>(null);
+  const [revealedLanes, setRevealedLanes] = useState({ cc: false, bcc: false });
   bookRef.current = book;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -236,12 +240,15 @@ export function RecipientHeader({
 
   const revealLane = (lane: "cc" | "bcc") => {
     pendingFocus.current = lane;
+    setRevealedLanes((prev) => (prev[lane] ? prev : { ...prev, [lane]: true }));
     if (!expanded) {
       onExpandedChange(true);
       return;
     }
-    headerRef.current?.querySelector<HTMLElement>(`[data-recipient-key='${lane}']`)?.focus({ preventScroll: true });
+    const input = headerRef.current?.querySelector<HTMLElement>(`[data-recipient-key='${lane}']`);
+    if (!input) return;
     pendingFocus.current = null;
+    input.focus({ preventScroll: true });
   };
 
   useLayoutEffect(() => {
@@ -251,7 +258,7 @@ export function RecipientHeader({
     if (!input) return;
     pendingFocus.current = null;
     input.focus({ preventScroll: true });
-  }, [expanded]);
+  }, [expanded, revealedLanes]);
 
   useEffect(() => {
     const onCommand = (event: Event) => {
@@ -359,6 +366,9 @@ export function RecipientHeader({
     sessionRef.current = null;
   };
 
+  const showCc = !demandExtraLanes || revealedLanes.cc || book.cc.length > 0 || Boolean(draggingEmail);
+  const showBcc = !demandExtraLanes || revealedLanes.bcc || book.bcc.length > 0 || Boolean(draggingEmail);
+
   const summaryLabel = (() => {
     const parts: string[] = [];
     if (book.to.length) parts.push(`To ${displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc])}`);
@@ -387,7 +397,9 @@ export function RecipientHeader({
       >
         <span className="recipient-segment">
           <em>To</em>
-          <span>{book.to.length ? displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc]) : "Recipients"}</span>
+          {book.to.length ? (
+            <span>{displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc])}</span>
+          ) : null}
         </span>
         {book.cc.length ? (
           <span className="recipient-segment">
@@ -440,32 +452,60 @@ export function RecipientHeader({
           onReceive={(email) => dropOnLane(email, "to")}
           onChange={(emails) => onChange({ ...book, to: emails })}
         />
+        {demandExtraLanes && (!showCc || !showBcc) ? (
+          <div className="recipient-reveals">
+            {showCc ? null : (
+              <button
+                type="button"
+                className="recipient-reveal"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => revealLane("cc")}
+              >
+                Cc
+              </button>
+            )}
+            {showBcc ? null : (
+              <button
+                type="button"
+                className="recipient-reveal"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => revealLane("bcc")}
+              >
+                Bcc
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
-      <RecipientEditor
-        lane="cc"
-        label="Cc"
-        emails={book.cc}
-        people={people}
-        excluding={[...book.to, ...book.bcc]}
-        draggingEmail={draggingEmail}
-        dropTargeted={hoverLane === "cc"}
-        onChipPointerDown={beginChipPointer}
-        onReceive={(email) => dropOnLane(email, "cc")}
-        onChange={(emails) => onChange({ ...book, cc: emails })}
-      />
-      <RecipientEditor
-        lane="bcc"
-        label="Bcc"
-        emails={book.bcc}
-        placeholder="Hidden from other recipients"
-        people={people}
-        excluding={[...book.to, ...book.cc]}
-        draggingEmail={draggingEmail}
-        dropTargeted={hoverLane === "bcc"}
-        onChipPointerDown={beginChipPointer}
-        onReceive={(email) => dropOnLane(email, "bcc")}
-        onChange={(emails) => onChange({ ...book, bcc: emails })}
-      />
+      {showCc ? (
+        <RecipientEditor
+          lane="cc"
+          label="Cc"
+          emails={book.cc}
+          people={people}
+          excluding={[...book.to, ...book.bcc]}
+          draggingEmail={draggingEmail}
+          dropTargeted={hoverLane === "cc"}
+          onChipPointerDown={beginChipPointer}
+          onReceive={(email) => dropOnLane(email, "cc")}
+          onChange={(emails) => onChange({ ...book, cc: emails })}
+        />
+      ) : null}
+      {showBcc ? (
+        <RecipientEditor
+          lane="bcc"
+          label="Bcc"
+          emails={book.bcc}
+          placeholder="Hidden from other recipients"
+          people={people}
+          excluding={[...book.to, ...book.cc]}
+          draggingEmail={draggingEmail}
+          dropTargeted={hoverLane === "bcc"}
+          onChipPointerDown={beginChipPointer}
+          onReceive={(email) => dropOnLane(email, "bcc")}
+          onChange={(emails) => onChange({ ...book, bcc: emails })}
+        />
+      ) : null}
       {ghost && draggingEmail ? (
         <div className="recipient-drag-ghost" style={{ left: ghost.x + 8, top: ghost.y + 8 }}>
           {ghostName}

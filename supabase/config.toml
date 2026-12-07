@@ -18,6 +18,11 @@ verify_jwt = false
 enabled = true
 verify_jwt = false
 
+# The Mac app sends its APNs device token with the user's Google token.
+[functions.apns-register]
+enabled = true
+verify_jwt = false
+
 # Scheduled send checks the caller's Google token. Cron posts {"cron":true} with SCHEDULE_INGEST_KEY.
 [functions.scheduled-mail]
 enabled = true

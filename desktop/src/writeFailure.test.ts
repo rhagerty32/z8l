@@ -57,3 +57,11 @@ test("two failed batches do not replace each other's toast, one thread's single 
   pushActionToast(writeFailureToast({ op: "archive", conversationID: "b1", conversationIDs: ["b1", "b2"], message: "x" }, retry), 0);
   assert.equal(getActionToasts().length, 2);
 });
+
+test("a failed Gmail draft delete gets its own copy and retries as deleteDraft", () => {
+  const calls: string[] = [];
+  const toast = writeFailureToast({ op: "deleteDraft", conversationID: "d1", message: "Gmail API error (500)" }, (op, id) => calls.push(`${op}:${id}`));
+  assert.equal(toast.verb, "Couldn’t delete draft");
+  toast.action.run();
+  assert.deepEqual(calls, ["deleteDraft:d1"]);
+});

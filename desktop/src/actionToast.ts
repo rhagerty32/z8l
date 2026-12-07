@@ -17,8 +17,8 @@ export type ActionToast = {
   verb: string;
   count: number;
   undoable: boolean;
-  /** A failure: shown with a Retry-style button instead of Undo, and stays longer. */
-  tone?: "error";
+  /** A failure stays longer and offers Retry. A busy toast stays until it is dismissed. */
+  tone?: "error" | "busy";
   action?: ToastAction;
 };
 
@@ -70,8 +70,12 @@ function holdsForInteraction(toast: Toast): boolean {
   return toast.undoable || Boolean(toast.action);
 }
 
+function isSticky(toast: Toast): boolean {
+  return toast.tone === "busy";
+}
+
 function tickingToasts(): Toast[] {
-  return toasts.filter((toast) => !(paused && holdsForInteraction(toast)));
+  return toasts.filter((toast) => !isSticky(toast) && !(paused && holdsForInteraction(toast)));
 }
 
 function arm(now = Date.now()) {
@@ -110,22 +114,23 @@ export function pushActionToast(
     verb: string;
     count?: number;
     undoable?: boolean;
-    tone?: "error";
+    tone?: "error" | "busy";
     action?: ToastAction;
   },
   now = Date.now(),
 ): ActionToast {
   const count = Math.max(1, Math.floor(input.count ?? 1) || 1);
+  const sticky = input.tone === "busy";
   const ms = input.tone === "error" ? ERROR_TOAST_MS : TOAST_MS;
   const toast: Toast = {
     id: input.id ?? `toast-${++seq}`,
     verb: input.verb,
     count,
-    undoable: input.undoable !== false,
+    undoable: sticky ? false : input.undoable !== false,
     tone: input.tone,
-    action: input.action,
+    action: sticky ? undefined : input.action,
     remainingMs: ms,
-    expiresAt: now + ms,
+    expiresAt: sticky ? Number.POSITIVE_INFINITY : now + ms,
   };
   toasts = [...toasts.filter((item) => item.id !== toast.id), toast].slice(-TOAST_CAP);
   speak(
@@ -175,7 +180,7 @@ export function resumeActionToasts(now = Date.now()) {
 
 /** Drop toasts whose deadline has passed. Undo and Retry wait while the stack is paused. */
 export function sweepActionToasts(now = Date.now()): boolean {
-  const next = toasts.filter((toast) => (paused && holdsForInteraction(toast)) || toast.expiresAt > now);
+  const next = toasts.filter((toast) => isSticky(toast) || (paused && holdsForInteraction(toast)) || toast.expiresAt > now);
   if (next.length === toasts.length) return false;
   toasts = next;
   emit();

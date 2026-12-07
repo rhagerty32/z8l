@@ -33,6 +33,8 @@ export type ShortcutId =
   | "formatBold"
   | "formatItalic"
   | "formatUnderline"
+  | "indent"
+  | "outdent"
   | "previewZoomIn"
   | "previewZoomInAlt"
   | "previewZoomOut"
@@ -326,6 +328,22 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Underline",
     description: "Underline the selection in the composer.",
     default: { key: "u", meta: true },
+  },
+  {
+    id: "indent",
+    section: "composer",
+    label: "Indent list",
+    description:
+      "Indent the list item under the caret. A bullet becomes an open circle, and a number becomes a letter. ⇥ does the same inside a list. ⌘] still focuses the inspector when you are not writing.",
+    default: { key: "]", meta: true },
+  },
+  {
+    id: "outdent",
+    section: "composer",
+    label: "Outdent list",
+    description:
+      "Outdent the list item under the caret. ⇧⇥ does the same inside a list. ⌘[ still moves to the previous surface when you are not writing.",
+    default: { key: "[", meta: true },
   },
   {
     id: "previewZoomIn",
@@ -964,8 +982,8 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "refresh",
     section: "view",
     label: "Refresh",
-    description: "Resync the current account.",
-    default: { key: "r", meta: true, alt: true },
+    description: "Check for new mail. Works anywhere, including while you are writing.",
+    default: { key: "r", meta: true },
   },
 ];
 
@@ -1098,6 +1116,8 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   formatBold: ["composer"],
   formatItalic: ["composer"],
   formatUnderline: ["composer"],
+  indent: ["composer"],
+  outdent: ["composer"],
   previewZoomIn: ["menu"],
   previewZoomInAlt: ["menu"],
   previewZoomOut: ["menu"],
@@ -1344,6 +1364,15 @@ function migrateShortcutDefaults(next: Record<ShortcutId, ShortcutBinding>): Rec
   next.focusPreviousSurface = migratedChord(next.focusPreviousSurface, defaults.focusPreviousSurface, { key: "[" });
   next.focusNextSurface = migratedChord(next.focusNextSurface, defaults.focusNextSurface, { key: "]" });
   next.focusReply = migratedChord(next.focusReply, defaults.focusReply, { key: "r", meta: true });
+  next.refresh = migratedChord(next.refresh, defaults.refresh, { key: "r", meta: true, alt: true });
+  // ⌘R is only refresh. Reply already moved to R; anything else still sitting on ⌘R is cleared.
+  const refreshChord = defaults.refresh;
+  if (bindingsEqual(next.refresh, refreshChord)) {
+    for (const def of SHORTCUTS) {
+      if (def.id === "refresh") continue;
+      if (bindingsEqual(next[def.id], refreshChord)) next[def.id] = { key: "" };
+    }
+  }
   return next;
 }
 
@@ -1554,6 +1583,19 @@ export function setBinding(id: ShortcutId, binding: ShortcutBinding) {
   assignBinding(id, binding);
 }
 
+/**
+ * Same chord, two actions, because one only runs while writing and the other does not.
+ * Rebinding either one must not clear the other.
+ */
+const CHORD_PEERS: ReadonlyArray<readonly [ShortcutId, ShortcutId]> = [
+  ["indent", "focusInspector"],
+  ["outdent", "focusPreviousSurface"],
+];
+
+function areChordPeers(a: ShortcutId, b: ShortcutId): boolean {
+  return CHORD_PEERS.some(([left, right]) => (left === a && right === b) || (left === b && right === a));
+}
+
 export function scopesOverlap(a: readonly ShortcutScope[], b: readonly ShortcutScope[]): boolean {
   const aGlobal = a.includes("global");
   const bGlobal = b.includes("global");
@@ -1576,6 +1618,7 @@ export function findBindingConflict(
   if (!binding.key) return null;
   for (const def of SHORTCUTS) {
     if (def.id === ignore) continue;
+    if (ignore && areChordPeers(def.id, ignore)) continue;
     if (!bindingsEqual(current[def.id], binding)) continue;
     if (scopesOverlap(scopes, def.scopes)) return def;
   }
@@ -1674,6 +1717,7 @@ export function assignBinding(id: ShortcutId, binding: ShortcutBinding): Shortcu
   if (binding.key) {
     for (const other of SHORTCUTS) {
       if (other.id === id) continue;
+      if (areChordPeers(id, other.id)) continue;
       if (!bindingsEqual(next[other.id], binding)) continue;
       if (!scopesOverlap(def.scopes, other.scopes)) continue;
       next[other.id] = { key: "" };
@@ -1722,6 +1766,7 @@ export function resetBinding(id: ShortcutId) {
   // Restoring a default must not leave two actions on one chord. The one that held it is unbound.
   for (const other of SHORTCUTS) {
     if (other.id === id || !def.default.key) continue;
+    if (areChordPeers(id, other.id)) continue;
     if (bindingsEqual(next[other.id], def.default) && scopesOverlap(def.scopes, other.scopes)) {
       next[other.id] = { key: "" };
     }

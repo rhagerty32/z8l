@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
 import { isEmptyDiff, MailMirror } from "./snapshotDiff.js";
 import { restoreConversationFields, restoreRemovedConversation } from "./writeRollback.js";
+import { deleteGmailDrafts, isLocalComposeDraftID, removeDraftMessages } from "./draftDelete.js";
 import {
   formatGmailQuotaWait,
   GmailAPIClient,
@@ -95,6 +97,10 @@ const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
 /** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
 const PEEK_EVERY_MS = 10 * 60_000;
 const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
+/** Background hashing of repeat-attachment candidates (#24). Small files only, two downloads at a time. */
+const HASH_MAX_BYTES = 10_000_000;
+const HASH_CONCURRENCY = 2;
+const HASH_BATCH_LIMIT = 24;
 const QUOTA_BACKOFF_MIN_MS = 60_000;
 const QUOTA_BACKOFF_DEFAULT_MS = 120_000;
 const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
@@ -113,6 +119,8 @@ function sessionPhoto(session: { pictureURL?: string }): string | undefined {
 }
 
 class SyncWorker {
+  /** Attachment parts being hashed right now, so reopening a thread never starts the same download twice. */
+  private hashing = new Set<string>();
   private prefs: Prefs = { dataMode: "dummy", appIcon: "system" };
   /** Loaded once, on first use. It used to be parsed at import and again in restore(). */
   private loadedCache: MailCache | null = null;
@@ -383,6 +391,16 @@ class SyncWorker {
   }
 
   async deleteMessage(conversationID: string, messageID: string): Promise<void> {
+    if (isLocalComposeDraftID(conversationID)) {
+      console.warn("[z8l] deleteMessage got a local compose draft; the renderer owns those:", conversationID);
+      return;
+    }
+    const target = (this.cache.messages[conversationID] ?? []).find((message) => message.id === messageID);
+    if (target?.isDraft && target.gmailMessageID) {
+      // Gmail drafts only go away through drafts.delete. Dropping it locally (or trashing the thread) brings it back.
+      await this.deleteDrafts(conversationID, [messageID]);
+      return;
+    }
     const remaining = (this.cache.messages[conversationID] ?? []).filter((message) => message.id !== messageID);
     if (remaining.length === 0) {
       await this.trash(conversationID);
@@ -879,16 +897,102 @@ class SyncWorker {
         const bytes = decodeBase64Url(att.data);
         if (bytes.length === 0 || bytes.length > maxBytes) return null;
         const mimeType = sniffAttachmentMime(bytes, payload.filename ?? "");
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        const partKey = payload.partKey?.trim();
+        if (partKey) {
+          mailStore.putAttachmentHash({
+            gmailMessageID: messageID,
+            partKey,
+            sha256,
+            byteCount: bytes.length,
+            mimeType,
+            hashedAt: Date.now(),
+          });
+        }
         return {
           dataURL: `data:${mimeType};base64,${bytes.toString("base64")}`,
           byteCount: bytes.length,
           mimeType,
+          sha256,
         };
       });
     } catch (error) {
       console.log("[z8l] attachment fetch failed:", messageOf(error));
       return null;
     }
+  }
+
+  /** Content hashes already saved for these messages, keyed `gmailMessageID|partKey`. No Gmail call. */
+  attachmentHashes(gmailMessageIDs: string[]): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const row of mailStore.attachmentHashes(gmailMessageIDs.slice(0, 500))) out[`${row.gmailMessageID}|${row.partKey}`] = row.sha256;
+    return out;
+  }
+
+  /**
+   * Hash repeat candidates without showing them: at most two downloads at once, background priority,
+   * files up to 10 MB, and nothing at all while Gmail quota is backing off. The bytes are dropped after hashing.
+   */
+  async hashAttachments(items: FetchAttachmentPayload[]): Promise<Record<string, string>> {
+    if (this.prefs.dataMode !== "real" || !tokenStore.load()) return {};
+    const wanted = new Map<string, FetchAttachmentPayload>();
+    for (const item of items.slice(0, HASH_BATCH_LIMIT)) {
+      const messageID = item?.gmailMessageID?.trim();
+      const attachmentID = item?.gmailAttachmentID?.trim();
+      const partKey = item?.partKey?.trim();
+      if (!messageID || !attachmentID || !partKey) continue;
+      if (typeof item.byteCount === "number" && item.byteCount > HASH_MAX_BYTES) continue;
+      wanted.set(`${messageID}|${partKey}`, { ...item, gmailMessageID: messageID, gmailAttachmentID: attachmentID, partKey });
+    }
+    const out = this.attachmentHashes([...new Set([...wanted.values()].map((item) => item.gmailMessageID))]);
+    const queue = [...wanted.entries()].filter(([key]) => !out[key] && !this.hashing.has(key));
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        if (this.inQuotaBackoff()) return;
+        const [key, item] = next;
+        this.hashing.add(key);
+        try {
+          const sha256 = await this.hashOne(item);
+          if (sha256) out[key] = sha256;
+        } catch (error) {
+          console.log("[z8l] attachment hash failed:", messageOf(error));
+          if (isGmailQuotaError(error)) this.noteQuota(error);
+        } finally {
+          this.hashing.delete(key);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: HASH_CONCURRENCY }, worker));
+    return out;
+  }
+
+  private async hashOne(item: FetchAttachmentPayload): Promise<string | null> {
+    const run = async (force: boolean) => {
+      const token = await validAccessToken(force);
+      const att = await new GmailAPIClient(token, { priority: Priority.background }).attachment(
+        item.gmailMessageID,
+        item.gmailAttachmentID,
+      );
+      return att?.data ? decodeBase64Url(att.data) : null;
+    };
+    let bytes: Buffer | null;
+    try {
+      bytes = await run(false);
+    } catch (error) {
+      if (!(error instanceof GmailAPIError && error.isUnauthorized)) throw error;
+      bytes = await run(true);
+    }
+    if (!bytes || bytes.length === 0 || bytes.length > HASH_MAX_BYTES) return null;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    mailStore.putAttachmentHash({
+      gmailMessageID: item.gmailMessageID,
+      partKey: item.partKey as string,
+      sha256,
+      byteCount: bytes.length,
+      mimeType: item.mimeType ?? null,
+      hashedAt: Date.now(),
+    });
+    return sha256;
   }
 
   async archive(conversationID: string): Promise<void> {
@@ -916,8 +1020,17 @@ class SyncWorker {
   }
 
   async trash(conversationID: string): Promise<void> {
+    if (isLocalComposeDraftID(conversationID)) {
+      console.warn("[z8l] trash got a local compose draft; the renderer owns those:", conversationID);
+      return;
+    }
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
+    if (conversation.mailbox === "drafts") {
+      // Gmail drafts can't be trashed, and threads.trash would also trash any real messages in the thread.
+      await this.deleteDrafts(conversationID);
+      return;
+    }
     if (conversation.mailbox === "trash") {
       const undo = this.undoRemoval(conversationID);
       this.cache = removeConversations(this.cache, [conversationID]);
@@ -936,6 +1049,47 @@ class SyncWorker {
     if (conversation.forkParentID || !conversation.gmailThreadID) return;
     const threadID = conversation.gmailThreadID;
     await this.trashRemote(conversationID, threadID, undo);
+  }
+
+  /**
+   * Delete Gmail drafts in a conversation (all of them, or only `messageIDs`) with `drafts.delete`.
+   * Non-draft messages are left alone. The cache change shows first; a failed delete puts back only
+   * the drafts that failed. A draft already deleted elsewhere counts as deleted. Permanent, like
+   * Gmail's own Discard drafts, so there is no Undo.
+   */
+  async deleteDrafts(conversationID: string, messageIDs?: string[]): Promise<void> {
+    if (isLocalComposeDraftID(conversationID)) return;
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    if (!messageIDs && (this.cache.messages[conversationID] ?? []).length === 0) {
+      // Sync can list a Drafts thread before its messages are cached. Load them so there is something to delete.
+      await this.hydrateThread(conversationID).catch(() => undefined);
+    }
+    const removal = removeDraftMessages(this.cache, conversationID, messageIDs);
+    if (removal.removed.length === 0) {
+      console.warn("[z8l] no Gmail drafts to delete in", conversationID);
+      return;
+    }
+    this.cache = removal.cache;
+    this.persist();
+    this.push();
+    if (this.prefs.dataMode !== "real") return;
+    await this.labelBatcher.drain();
+    const threadID = conversation.gmailThreadID;
+    if (threadID) this.echoes.note([threadID], [], ["DRAFT"]);
+    let failed = removal.removed;
+    await this.writeToGmail(
+      "deleteDraft",
+      conversationID,
+      () => {
+        this.cache = removal.restore(failed)(this.cache);
+      },
+      async (client) => {
+        const result = await deleteGmailDrafts(client, removal.removed);
+        failed = result.failed;
+        if (result.failed.length > 0) throw result.error ?? new Error("Couldn’t delete the draft in Gmail.");
+      },
+    );
   }
 
   /** Trash stays a per-thread call. Queued label writes go first so they cannot land after it. */
@@ -1024,6 +1178,10 @@ class SyncWorker {
     this.sweepQuotaBackoff(true);
     if (this.inQuotaBackoff()) return;
     await this.queueSync("automatic", false);
+  }
+
+  syncedHistoryID(): string {
+    return this.cache.historyID;
   }
 
   pushStatus(): PushStatus {

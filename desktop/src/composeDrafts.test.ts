@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   composeDraftById,
   forgetComposeDraft,
+  isComposeDraftId,
   overlayComposeDrafts,
   saveComposeDraft,
 } from "./composeDrafts.ts";
@@ -36,4 +37,19 @@ test("a saved new message comes back as a draft and stays out while it is open",
 
   forgetComposeDraft(id);
   assert.equal(composeDraftById(id), undefined);
+});
+
+test("a deleted parked draft stays gone: the snapshot overlay can't bring it back", () => {
+  const id = "local-draft:deleted";
+  saveComposeDraft(id, { to: "a@example.com", toEmails: ["a@example.com"], cc: [], bcc: [], subject: "Bye", body: "x", attachments: [] });
+  assert.equal(overlayComposeDrafts([], {}, "me@example.com", null).conversations.length, 1);
+  forgetComposeDraft(id);
+  const after = overlayComposeDrafts([], {}, "me@example.com", null);
+  assert.equal(after.conversations.length, 0);
+  assert.equal(after.messages[id], undefined);
+});
+
+test("only local-draft ids are treated as parked drafts", () => {
+  assert.equal(isComposeDraftId("local-draft:abc"), true);
+  assert.equal(isComposeDraftId("18c2f0a1b2c3d4e5"), false);
 });

@@ -10,6 +10,11 @@ export type PushDeps = {
   /** Null when the function secrets are not set up. */
   config: { hmacSecret: string; supabaseUrl: string; serviceKey: string } | null;
   log?: (message: string) => void;
+  /**
+   * After the Realtime ping. A failure here is logged and still acked: Pub/Sub must not redeliver
+   * mail just because a banner could not be sent.
+   */
+  afterBroadcast?(note: GmailNotification): Promise<void>;
 };
 
 export type GmailNotification = { emailAddress: string; historyId: string };
@@ -77,6 +82,14 @@ export async function handlePush(request: Request, deps: PushDeps): Promise<Resp
       channel,
       note.historyId,
     );
+    if (deps.afterBroadcast) {
+      try {
+        await deps.afterBroadcast(note);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "apple push failed";
+        deps.log?.(`push: apple notification skipped: ${message}`);
+      }
+    }
     return new Response(null, { status: 204 });
   } catch (error) {
     if (error instanceof RelayError) {

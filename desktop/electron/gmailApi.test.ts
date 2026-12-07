@@ -98,3 +98,74 @@ test("GmailAPIError.isQuotaExceeded matches classification helpers", () => {
   });
   assert.equal(denied.isQuotaExceeded, false);
 });
+
+type Seen = { method: string; url: URL };
+
+function draftsFake(pages: Record<string, unknown>, seen: Seen[]): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    seen.push({ method: init?.method ?? "GET", url });
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    const key = url.searchParams.get("pageToken") ?? "first";
+    return new Response(JSON.stringify(pages[key] ?? {}), { status: 200 });
+  }) as typeof fetch;
+}
+
+test("listDrafts asks drafts.list for ids and message ids, 500 at a time", async () => {
+  const seen: Seen[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: draftsFake(
+      { first: { drafts: [{ id: "r1", message: { id: "m1", threadId: "t1" } }, { message: { id: "skip" } }], nextPageToken: "p2" } },
+      seen,
+    ),
+  });
+  const page = await client.listDrafts();
+  assert.deepEqual(page.drafts, [{ id: "r1", messageId: "m1", threadId: "t1" }]);
+  assert.equal(page.nextPageToken, "p2");
+  assert.equal(seen[0]!.method, "GET");
+  assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/drafts");
+  assert.equal(seen[0]!.url.searchParams.get("maxResults"), "500");
+  assert.equal(seen[0]!.url.searchParams.get("fields"), "drafts(id,message(id,threadId)),nextPageToken");
+});
+
+test("draftIdForMessage pages until it finds the message, and stops there", async () => {
+  const seen: Seen[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: draftsFake(
+      {
+        first: { drafts: [{ id: "r1", message: { id: "m1" } }], nextPageToken: "p2" },
+        p2: { drafts: [{ id: "r2", message: { id: "m2" } }], nextPageToken: "p3" },
+        p3: { drafts: [{ id: "r3", message: { id: "m3" } }] },
+      },
+      seen,
+    ),
+  });
+  assert.equal(await client.draftIdForMessage("m2"), "r2");
+  assert.deepEqual(
+    seen.map((call) => call.url.searchParams.get("pageToken")),
+    [null, "p2"],
+  );
+});
+
+test("draftIdForMessage returns null when the draft is gone (already deleted elsewhere)", async () => {
+  const seen: Seen[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: draftsFake({ first: { drafts: [{ id: "r1", message: { id: "m1" } }] } }, seen),
+  });
+  assert.equal(await client.draftIdForMessage("missing"), null);
+  assert.equal(seen.length, 1);
+});
+
+test("an empty Drafts list (200 with no body) is no drafts", async () => {
+  const client = new GmailAPIClient("token", { fetchImpl: async () => new Response("", { status: 200 }) });
+  assert.deepEqual((await client.draftIdsForMessages(["m1"])).size, 0);
+});
+
+test("deleteDraft issues DELETE users/me/drafts/{id}", async () => {
+  const seen: Seen[] = [];
+  const client = new GmailAPIClient("token", { fetchImpl: draftsFake({}, seen) });
+  await client.deleteDraft("r-9");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.method, "DELETE");
+  assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/drafts/r-9");
+});

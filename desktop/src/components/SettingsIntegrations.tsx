@@ -20,7 +20,8 @@ import {
 } from "../hubspotStore";
 import { grokBotConfigured, patchGrokBot, useIntegrations, type GrokBotConfig } from "../integrations";
 import { stepPersonItem } from "../personPopoverNav";
-import { formatLastSeen, useTailscale } from "../tailscaleStore";
+import { formatLastSeen, tailscaleReceived, tailscaleWasConnected, useTailscale } from "../tailscaleStore";
+import { tailscaleCard, type StatusRow } from "../tailscaleStatus";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { SlackCard } from "./SlackSend";
@@ -44,7 +45,7 @@ export function SettingsIntegrations() {
   const ready = grokBotConfigured(grokBot);
   const users = tailscale.activeUsers ?? [];
   const userIds = users.map((user) => userKey(user.email));
-  const status = tailscale.connected && tailscale.listening ? "connected" : tailscale.cliFound ? "partial" : "off";
+  const card = tailscaleCard(tailscale, tailscaleWasConnected(), !tailscaleReceived() && Boolean(desktopAPI()?.tailscale));
   const editing = grokDirty || hubspotEditing;
 
   useEffect(() => {
@@ -134,47 +135,23 @@ export function SettingsIntegrations() {
         <PluginSection
           icon={tailscaleIcon}
           kicker="Tailscale"
-          note={tailscale.help}
+          note="See which teammates have z8l open."
           trailing={
-            <StatusChip
-              tone={status}
-              label={status === "connected" ? "Connected" : status === "partial" ? "Not connected" : "Off"}
-            />
+            <div className="ts-status" role="status" aria-live="polite">
+              <TsChip row={card.network} />
+              <TsChip row={card.teammates} />
+            </div>
           }
         >
-          <dl className="plugin-facts">
-            <div>
-              <dt>Tailscale</dt>
-              <dd>{tailscale.cliFound ? tailscale.backendState : "Not found"}</dd>
-            </div>
-            <div>
-              <dt>z8l presence</dt>
-              <dd>{tailscale.listening ? "Listening on tailnet" : "Not listening"}</dd>
-            </div>
-            {tailscale.tailnet ? (
-              <div>
-                <dt>Tailnet</dt>
-                <dd>{tailscale.tailnet}</dd>
-              </div>
-            ) : null}
-            {tailscale.self ? (
-              <div>
-                <dt>This device</dt>
-                <dd>
-                  {tailscale.self.hostname}
-                  {tailscale.self.ip ? ` · ${tailscale.self.ip}` : ""}
-                </dd>
-              </div>
-            ) : null}
+          <dl className="ts-rows">
+            <TsRow label="Tailscale" row={card.network} />
+            <TsRow label="Teammates" row={card.teammates} />
           </dl>
+          {tailscale.connected && tailscale.listening ? (
           <div className="plugin-people" data-plugin-people="">
             <h4 className="plugin-settings-kicker is-sub">Active users</h4>
             {users.length === 0 ? (
-              <EmptyState
-                title="No teammates online"
-                detail="Nobody else with z8l open yet. They need Tailscale and z8l running."
-                art={<EmptyIllustration name="teammates" />}
-              />
+              <EmptyState title={card.empty.title} detail={card.empty.detail} art={<EmptyIllustration name="teammates" />} />
             ) : (
               <ul className="plugin-people-list" aria-label="Active users">
                 {users.map((user) => {
@@ -215,6 +192,7 @@ export function SettingsIntegrations() {
               </ul>
             )}
           </div>
+          ) : null}
         </PluginSection>
 
         <PluginSection
@@ -295,6 +273,47 @@ export function SettingsIntegrations() {
         <HubSpotCard onEditingChange={setHubspotEditing} revertRef={revertHubSpot} />
         <SlackCard />
       </div>
+    </div>
+  );
+}
+
+function TsChip({ row }: { row: StatusRow }) {
+  return (
+    <span className={`ts-chip is-${row.tone}`}>
+      <i aria-hidden />
+      {row.chip}
+    </span>
+  );
+}
+
+function TsRow({ label, row }: { label: string; row: StatusRow }) {
+  const action = row.action;
+  return (
+    <div className={`ts-row is-${row.tone}`}>
+      <dt>{label}</dt>
+      <dd>
+        <strong>{row.value}</strong>
+        {row.detail ? <span>{row.detail}</span> : null}
+      </dd>
+      {action ? (
+        action.href ? (
+          <a className={action.primary ? "primary-chip ts-action" : "settings-save ts-action"} href={action.href} target="_blank" rel="noreferrer">
+            {action.label}
+          </a>
+        ) : (
+          <button
+            className={action.primary ? "primary-chip ts-action" : "settings-save ts-action"}
+            type="button"
+            onClick={() => {
+              const api = desktopAPI();
+              if (action.ipc === "openTailscale") void api?.openTailscale?.();
+              if (action.ipc === "retryPresence") void api?.retryTailscale?.();
+            }}
+          >
+            {action.label}
+          </button>
+        )
+      ) : null}
     </div>
   );
 }

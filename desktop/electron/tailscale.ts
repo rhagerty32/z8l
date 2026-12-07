@@ -10,6 +10,14 @@ const execFileAsync = promisify(execFile);
 export const PRESENCE_PORT = 18781;
 const HELLO_EVERY_MS = 2000;
 const STATUS_EVERY_MS = 5000;
+/** Poll pace once the status check has failed twice in a row, so a missing or wedged CLI is not spawned every 5 s. */
+const STATUS_FAILING_EVERY_MS = 30_000;
+const STATUS_TIMEOUT_MS = 4000;
+/** One failed or timed-out status call keeps the last good status. Two in a row reset it. */
+const STATUS_FAILS_BEFORE_RESET = 2;
+const NETWORK_WATCH_EVERY_MS = 5000;
+const REBIND_MIN_MS = 2000;
+const REBIND_MAX_MS = 30_000;
 const TYPING_PULSE_MS = 400;
 const Z8L_STALE_MS = 16000;
 const TYPING_STALE_MS = 1400;
@@ -48,12 +56,23 @@ export type TailscaleTyper = {
   ids: string[];
 };
 
+export type StatusErrorKind = "timeout" | "exec" | "parse";
+
 export type TailscaleSnapshot = {
   cliFound: boolean;
   backendState: string;
   connected: boolean;
+  /** z8l's teammate channel is open AND Tailscale is connected. Never true while Tailscale is off. */
   listening: boolean;
   help: string;
+  /** False until the first Tailscale status check has finished. */
+  checked: boolean;
+  /** Why the last status check failed. Null when it did not fail. */
+  statusError: StatusErrorKind | null;
+  /** Error code from the last failed attempt to open the teammate channel (for example EADDRINUSE). Null when it is open or has not failed. */
+  listenError: string | null;
+  /** When Tailscale was last seen connected, in ms since the epoch. Null if never in this run. */
+  lastConnectedAt: number | null;
   tailnet: string | null;
   self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
   peers: TailscalePeer[];
@@ -75,6 +94,10 @@ const emptySnapshot = (): TailscaleSnapshot => ({
   connected: false,
   listening: false,
   help: "Checking Tailscale…",
+  checked: false,
+  statusError: null,
+  listenError: null,
+  lastConnectedAt: null,
   tailnet: null,
   self: null,
   peers: [],
@@ -82,7 +105,7 @@ const emptySnapshot = (): TailscaleSnapshot => ({
   typers: [],
 });
 
-function isTailscaleIPv4(ip: string): boolean {
+export function isTailscaleIPv4(ip: string): boolean {
   const parts = ip.split(".").map((part) => Number(part));
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
   return parts[0] === 100 && (parts[1] ?? 0) >= 64 && (parts[1] ?? 0) <= 127;
@@ -119,10 +142,11 @@ function cliCandidates(): string[] {
   ];
 }
 
-let resolvedCli: string | null | undefined;
+/** Only a found CLI path is cached. A miss is looked up again on the next poll, so installing or launching Tailscale later is picked up. */
+let resolvedCli: string | null = null;
 
 async function findCli(): Promise<string | null> {
-  if (resolvedCli !== undefined) return resolvedCli;
+  if (resolvedCli) return resolvedCli;
   for (const candidate of cliCandidates()) {
     if (candidate === "tailscale" || candidate === "tailscale.exe") {
       try {
@@ -138,8 +162,53 @@ async function findCli(): Promise<string | null> {
       return candidate;
     }
   }
-  resolvedCli = null;
   return null;
+}
+
+function forgetCli() {
+  resolvedCli = null;
+}
+
+async function runTailscaleStatus(cli: string): Promise<string> {
+  const { stdout } = await execFileAsync(cli, ["status", "--json"], { timeout: STATUS_TIMEOUT_MS, maxBuffer: 8_000_000 });
+  return stdout;
+}
+
+export const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
+
+/** Open the Tailscale app. macOS launches it; anywhere else (or if it will not launch) the download page opens instead. */
+export async function openTailscaleApp(
+  deps: {
+    platform?: NodeJS.Platform;
+    run?: (file: string, args: string[]) => Promise<unknown>;
+    openExternal: (url: string) => unknown;
+  },
+): Promise<"opened" | "download"> {
+  const platform = deps.platform ?? process.platform;
+  const run = deps.run ?? ((file: string, args: string[]) => execFileAsync(file, args, { timeout: 5000 }));
+  if (platform === "darwin") {
+    try {
+      await run("open", ["-a", "Tailscale"]);
+      return "opened";
+    } catch {
+      /* not installed or would not launch: fall through to the download page */
+    }
+  }
+  await deps.openExternal(TAILSCALE_DOWNLOAD_URL);
+  return "download";
+}
+
+/** Cheap fingerprint of the Mac's network interfaces and addresses. A change means Wi-Fi, VPN or Tailscale moved. */
+export function networkFingerprint(): string {
+  const parts: string[] = [];
+  const all = os.networkInterfaces();
+  for (const name of Object.keys(all).sort()) {
+    for (const addr of all[name] ?? []) {
+      if (addr.internal || addr.family !== "IPv4") continue;
+      parts.push(`${name}=${addr.address}`);
+    }
+  }
+  return parts.join("|");
 }
 
 type ParsedStatus = {
@@ -197,7 +266,54 @@ function parseStatus(raw: unknown): ParsedStatus {
   };
 }
 
-function helpFor(cliFound: boolean, backendState: string, listening: boolean): string {
+function errorCode(err: unknown): string {
+  const rec = asRecord(err);
+  const code = rec?.code;
+  return typeof code === "string" && code ? code : "";
+}
+
+/** Short, plain reason a bind failed, for the existing Tailscale note. */
+export function describeBindError(code: string): string {
+  if (code === "EADDRINUSE") {
+    return `Another app, most likely a second copy of z8l, is already using the Teammates port (${PRESENCE_PORT}). Quit the other copy. z8l keeps retrying and will connect on its own.`;
+  }
+  if (code === "EACCES" || code === "EPERM") {
+    return `The system would not let z8l listen on the Teammates port (${PRESENCE_PORT}). Check that z8l is allowed to accept incoming connections in the macOS firewall. z8l keeps retrying.`;
+  }
+  if (code === "ENETDOWN" || code === "ENETUNREACH" || code === "EADDRNOTAVAIL") {
+    return `The network was not ready for z8l to listen on the Teammates port (${PRESENCE_PORT}). z8l keeps retrying and will connect on its own.`;
+  }
+  return `z8l could not listen for other apps on the tailnet${code ? ` (${code})` : ""}. z8l keeps retrying.`;
+}
+
+/** Why `tailscale status --json` failed: it timed out, the CLI would not run or exited with an error, or its output was not JSON. */
+export function statusFailureKind(err: unknown): StatusErrorKind {
+  const rec = asRecord(err);
+  if (rec?.killed === true || errorCode(err) === "ETIMEDOUT") return "timeout";
+  if (err instanceof SyntaxError) return "parse";
+  return "exec";
+}
+
+/** Short, plain reason `tailscale status` failed, for the help note. */
+export function describeStatusError(err: unknown): string {
+  const rec = asRecord(err);
+  const code = errorCode(err);
+  const kind = statusFailureKind(err);
+  if (kind === "timeout") return `Tailscale did not answer within ${STATUS_TIMEOUT_MS / 1000} seconds.`;
+  if (code === "ENOENT" || code === "EACCES") return "z8l could not run the Tailscale app or CLI that it found.";
+  if (kind === "parse") return "Tailscale gave z8l a status z8l could not read.";
+  const stderr = asString(rec?.stderr).trim().split("\n")[0]?.trim().slice(0, 140) ?? "";
+  if (stderr) return `Tailscale said: ${stderr}`;
+  return "Tailscale's status check failed.";
+}
+
+function helpFor(
+  cliFound: boolean,
+  backendState: string,
+  listening: boolean,
+  bindError: string | null = null,
+  statusError: string | null = null,
+): string {
   if (!cliFound) {
     return "Install Tailscale and sign in. z8l looks for the Tailscale app or CLI on this machine.";
   }
@@ -205,9 +321,13 @@ function helpFor(cliFound: boolean, backendState: string, listening: boolean): s
     return "Tailscale is installed but this device is not signed in (or needs approval).";
   }
   if (backendState !== "Running") {
+    if (backendState === "unknown" && statusError) {
+      return `z8l could not read Tailscale's status. ${statusError} z8l keeps checking.`;
+    }
     return `Tailscale is ${backendState === "unknown" ? "not running" : backendState}. Start Tailscale, then keep z8l open.`;
   }
   if (!listening) {
+    if (bindError !== null) return `Tailscale is up, but z8l could not listen for other apps on the tailnet. ${describeBindError(bindError)}`;
     return "Tailscale is up, but z8l could not listen for other apps on the tailnet.";
   }
   return "Connected. Other z8l apps on this tailnet show up below while they are open.";
@@ -242,16 +362,55 @@ function clipIds(ids: string[]): string[] {
   return out;
 }
 
-export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSnapshot) => void }) {
+/** Test seams. Production uses the defaults. */
+export type TailscaleDeps = {
+  port?: number;
+  createSocket?: () => dgram.Socket;
+  findCli?: () => Promise<string | null>;
+  runStatus?: (cli: string) => Promise<string>;
+  networkFingerprint?: () => string;
+  statusEveryMs?: number;
+  statusFailingEveryMs?: number;
+  networkWatchEveryMs?: number;
+  rebindMinMs?: number;
+  rebindMaxMs?: number;
+};
+
+export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSnapshot) => void }, deps: TailscaleDeps = {}) {
+  const port = deps.port ?? PRESENCE_PORT;
+  const makeSocket = deps.createSocket ?? (() => dgram.createSocket("udp4"));
+  const lookupCli = deps.findCli ?? findCli;
+  const runStatus = deps.runStatus ?? runTailscaleStatus;
+  const readNetwork = deps.networkFingerprint ?? networkFingerprint;
+  const statusEveryMs = deps.statusEveryMs ?? STATUS_EVERY_MS;
+  const statusFailingEveryMs = deps.statusFailingEveryMs ?? STATUS_FAILING_EVERY_MS;
+  const networkWatchEveryMs = deps.networkWatchEveryMs ?? NETWORK_WATCH_EVERY_MS;
+  const rebindMinMs = deps.rebindMinMs ?? REBIND_MIN_MS;
+  const rebindMaxMs = deps.rebindMaxMs ?? REBIND_MAX_MS;
+
   let socket: dgram.Socket | null = null;
-  let statusTimer: ReturnType<typeof setInterval> | null = null;
+  let running = false;
+  let bindError: string | null = null;
+  let rebindTimer: ReturnType<typeof setTimeout> | null = null;
+  let rebindAttempt = 0;
+  let statusFailures = 0;
+  let readStatusBefore = false;
+  let statusError: string | null = null;
+  let statusInFlight = false;
+  let statusRerun = false;
+  let networkPrint = "";
+  let networkTimer: ReturnType<typeof setInterval> | null = null;
+  let statusTimer: ReturnType<typeof setTimeout> | null = null;
   let helloTimer: ReturnType<typeof setInterval> | null = null;
   let pulseTimer: ReturnType<typeof setInterval> | null = null;
   let burstTimers: ReturnType<typeof setTimeout>[] = [];
   let identity: TailscaleIdentity = { email: "", name: "" };
   let typingIds: string[] = [];
   let typingOn = false;
-  let listening = false;
+  let bound = false;
+  let checked = false;
+  let lastConnectedAt: number | null = null;
+  let statusKind: StatusErrorKind | null = null;
   let cliFound = false;
   let parsed: ParsedStatus = { backendState: "unknown", tailnet: null, self: null, peers: [] };
   const z8l = new Map<string, Z8lHit>();
@@ -307,12 +466,19 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       const ids = clipIds([...(prev?.ids ?? []), ...hit.ids]);
       typerByEmail.set(email, { email: hit.email.trim(), name: hit.name.trim() || hit.email.trim(), ids });
     }
+    const connected = cliFound && parsed.backendState === "Running" && Boolean(parsed.self?.ip);
+    if (connected) lastConnectedAt = now;
     snapshot = {
       cliFound,
       backendState: parsed.backendState,
-      connected: cliFound && parsed.backendState === "Running" && Boolean(parsed.self?.ip),
-      listening,
-      help: helpFor(cliFound, parsed.backendState, listening),
+      connected,
+      // The socket can be bound while Tailscale is off. That is not "listening on the tailnet".
+      listening: bound && connected,
+      help: helpFor(cliFound, parsed.backendState, bound, bindError, statusError),
+      checked,
+      statusError: statusKind,
+      listenError: bound ? null : bindError,
+      lastConnectedAt,
       tailnet: parsed.tailnet,
       self: parsed.self,
       peers,
@@ -326,7 +492,7 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
   }
 
   function send(ip: string, packet: PresencePacket) {
-    if (!socket || !listening) return;
+    if (!socket || !bound) return;
     if (!isTailscaleIPv4(ip) || ip === parsed.self?.ip) return;
     let payload: PresencePacket = packet;
     let body = Buffer.from(JSON.stringify(payload), "utf8");
@@ -433,64 +599,212 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
     emit();
   }
 
+  const UNKNOWN_STATUS: ParsedStatus = { backendState: "unknown", tailnet: null, self: null, peers: [] };
+
+  function scheduleStatus() {
+    if (!running) return;
+    if (statusTimer) clearTimeout(statusTimer);
+    const failing = statusFailures >= STATUS_FAILS_BEFORE_RESET || !cliFound;
+    statusTimer = setTimeout(() => void refreshStatus(), failing ? statusFailingEveryMs : statusEveryMs);
+  }
+
+  /** Check Tailscale now. A check already running is followed by one more, so a wake or network change is never lost. */
   async function refreshStatus() {
-    const cli = await findCli();
+    if (!running) return;
+    if (statusInFlight) {
+      statusRerun = true;
+      return;
+    }
+    statusInFlight = true;
+    try {
+      do {
+        statusRerun = false;
+        await checkStatusOnce();
+      } while (statusRerun && running);
+    } finally {
+      statusInFlight = false;
+    }
+    scheduleStatus();
+  }
+
+  async function checkStatusOnce() {
+    const before = parsed;
+    let cli: string | null = null;
+    try {
+      cli = await lookupCli();
+    } catch {
+      cli = null;
+    }
     cliFound = Boolean(cli);
+    checked = true;
     if (!cli) {
-      parsed = { backendState: "unknown", tailnet: null, self: null, peers: [] };
+      statusFailures = 0;
+      statusError = null;
+      statusKind = null;
+      parsed = UNKNOWN_STATUS;
       emit();
       return;
     }
     try {
-      const { stdout } = await execFileAsync(cli, ["status", "--json"], { timeout: 4000, maxBuffer: 8_000_000 });
-      parsed = parseStatus(JSON.parse(stdout));
-    } catch {
-      parsed = { backendState: "unknown", tailnet: null, self: null, peers: [] };
+      parsed = parseStatus(JSON.parse(await runStatus(cli)));
+      statusFailures = 0;
+      statusError = null;
+      statusKind = null;
+    } catch (err) {
+      statusFailures += 1;
+      statusError = describeStatusError(err);
+      statusKind = statusFailureKind(err);
+      const code = errorCode(err);
+      if (code === "ENOENT") forgetCli();
+      // One bad call (busy app, sleep, 4 s timeout) keeps the last good status. Two in a row reset it.
+      if (statusFailures >= STATUS_FAILS_BEFORE_RESET) parsed = UNKNOWN_STATUS;
+    }
+    if (statusFailures === 0) {
+      if (readStatusBefore && sawTailscaleMove(before, parsed)) restartSocket();
+      readStatusBefore = true;
     }
     emit();
   }
 
+  /** Tailscale came up, or this device's tailnet address changed. The old socket may be bound to a dead interface. */
+  function sawTailscaleMove(before: ParsedStatus, after: ParsedStatus): boolean {
+    if (after.backendState === "Running" && before.backendState !== "Running") return true;
+    const beforeIp = before.self?.ip ?? "";
+    const afterIp = after.self?.ip ?? "";
+    return Boolean(beforeIp) && Boolean(afterIp) && beforeIp !== afterIp;
+  }
+
+  function clearRebindTimer() {
+    if (rebindTimer) clearTimeout(rebindTimer);
+    rebindTimer = null;
+  }
+
+  function closeSocket() {
+    const old = socket;
+    socket = null;
+    bound = false;
+    if (!old) return;
+    old.removeAllListeners("message");
+    // A late error from a socket we already dropped must not crash the main process.
+    old.on("error", () => {});
+    try {
+      old.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function scheduleRebind() {
+    if (!running || rebindTimer) return;
+    const delay = Math.min(rebindMaxMs, rebindMinMs * 2 ** rebindAttempt);
+    rebindAttempt += 1;
+    rebindTimer = setTimeout(() => {
+      rebindTimer = null;
+      bindSocket();
+    }, delay);
+  }
+
   function bindSocket() {
-    if (socket) return;
-    const next = dgram.createSocket("udp4");
-    next.on("message", onMessage);
-    next.on("error", () => {
-      listening = false;
+    if (!running || socket) return;
+    let next: dgram.Socket;
+    try {
+      next = makeSocket();
+    } catch (err) {
+      bindError = errorCode(err);
       emit();
-    });
-    next.bind(PRESENCE_PORT, () => {
-      listening = true;
-      emit();
-      announce();
-    });
+      scheduleRebind();
+      return;
+    }
     socket = next;
+    const dropped = (err: unknown) => {
+      if (socket !== next) return;
+      bindError = errorCode(err);
+      closeSocket();
+      emit();
+      scheduleRebind();
+    };
+    next.on("message", onMessage);
+    next.on("error", dropped);
+    next.on("close", () => dropped(null));
+    try {
+      next.bind(port, () => {
+        if (socket !== next) return;
+        bound = true;
+        bindError = null;
+        rebindAttempt = 0;
+        emit();
+        announce();
+      });
+    } catch (err) {
+      dropped(err);
+    }
+  }
+
+  /** Drop the socket and bind a fresh one right away: used on wake, network change and Tailscale address change. */
+  function restartSocket() {
+    if (!running) return;
+    clearRebindTimer();
+    rebindAttempt = 0;
+    closeSocket();
+    bindSocket();
+  }
+
+  function watchNetwork() {
+    let next = "";
+    try {
+      next = readNetwork();
+    } catch {
+      return;
+    }
+    if (next === networkPrint) return;
+    const first = networkPrint === "";
+    networkPrint = next;
+    if (first) return;
+    kick();
+  }
+
+  /** Something about the network changed (or the Mac woke): recheck Tailscale and rebind the listener now. */
+  function kick() {
+    if (!running) return;
+    statusFailures = 0;
+    restartSocket();
+    void refreshStatus();
   }
 
   return {
     start() {
+      if (running) return;
+      running = true;
+      try {
+        networkPrint = readNetwork();
+      } catch {
+        networkPrint = "";
+      }
       bindSocket();
       void refreshStatus();
-      statusTimer = setInterval(() => void refreshStatus(), STATUS_EVERY_MS);
+      networkTimer = setInterval(() => watchNetwork(), networkWatchEveryMs);
       helloTimer = setInterval(() => announce(), HELLO_EVERY_MS);
       pulseTimer = setInterval(() => {
         pulseTyping();
         emit();
       }, TYPING_PULSE_MS);
     },
+    /** Call after the Mac wakes from sleep or the network changes. */
+    restart() {
+      kick();
+    },
     stop() {
-      if (statusTimer) clearInterval(statusTimer);
+      running = false;
+      if (statusTimer) clearTimeout(statusTimer);
+      if (networkTimer) clearInterval(networkTimer);
       if (helloTimer) clearInterval(helloTimer);
       if (pulseTimer) clearInterval(pulseTimer);
+      clearRebindTimer();
       for (const timer of burstTimers) clearTimeout(timer);
       burstTimers = [];
-      statusTimer = helloTimer = pulseTimer = null;
-      try {
-        socket?.close();
-      } catch {
-        /* ignore */
-      }
-      socket = null;
-      listening = false;
+      statusTimer = networkTimer = helloTimer = pulseTimer = null;
+      closeSocket();
+      rebindAttempt = 0;
     },
     snapshot() {
       return snapshot;

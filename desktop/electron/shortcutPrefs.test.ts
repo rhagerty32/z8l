@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   groupMenuItems,
+  menuAccelerator,
   hasShortcutPrefs,
   readShortcutPrefs,
   sanitizeMenuItems,
@@ -96,4 +97,29 @@ test("menu items are validated, then grouped in the order they arrived", () => {
   assert.deepEqual(groups[0].items.map((i) => i.accelerator), ["I", null]);
   assert.equal(groups[1].items[0].accelerator, "Cmd+N");
   assert.deepEqual(sanitizeMenuItems("nope"), []);
+});
+
+test("on macOS only chords with Cmd or Ctrl (or a function key) become real accelerators", () => {
+  const items = sanitizeMenuItems([
+    { group: "Mail", id: "reply", label: "Reply", binding: { key: "r" } },
+    { group: "Mail", id: "mark", label: "Mark spam", binding: { key: "1", shift: true } },
+    { group: "Mail", id: "alt", label: "Next", binding: { key: "ArrowDown", alt: true } },
+    { group: "Mail", id: "compose", label: "New message", binding: { key: "n", meta: true } },
+    { group: "Mail", id: "ctl", label: "Compose", binding: { key: "n", ctrl: true } },
+    { group: "Mail", id: "fn", label: "Refresh", binding: { key: "f5" } },
+    { group: "Mail", id: "none", label: "Unbound", binding: { key: "" } },
+  ]);
+  const mac = groupMenuItems(items, "darwin")[0].items;
+  assert.deepEqual(mac.map((i) => i.accelerator), [null, null, null, "Cmd+N", "Ctrl+N", "F5", null]);
+  assert.deepEqual(mac.map((i) => i.hint), ["R", "⇧1", "⌥↓", null, null, null, null]);
+  const other = groupMenuItems(items, "linux")[0].items;
+  assert.deepEqual(other.map((i) => i.accelerator), ["R", "Shift+1", "Alt+Down", "Cmd+N", "Ctrl+N", "F5", null]);
+  assert.ok(other.every((i) => i.hint === null));
+});
+
+test("a bare letter is never a macOS accelerator, so typing cannot highlight the menu", () => {
+  for (const key of "abcdefghijklmnopqrstuvwxyz0123456789#!".split("")) {
+    assert.equal(menuAccelerator({ key }, "darwin").accelerator, null, key);
+    assert.equal(menuAccelerator({ key, shift: true }, "darwin").accelerator, null, key);
+  }
 });

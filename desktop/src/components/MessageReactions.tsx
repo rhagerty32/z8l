@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import {
   emojiLabel,
+  emojiName,
   getPinnedReactions,
   placeEmojiPicker,
   quickReactions,
@@ -11,6 +12,7 @@ import {
   togglePinnedReaction,
   type EmojiEntry,
 } from "../reactionEmoji";
+import { toggleMessageReaction, useMessageReactions } from "../messageReactions";
 
 function AddEmojiIcon() {
   return (
@@ -145,7 +147,14 @@ function EmojiPicker({
   );
 }
 
-export function MessageReactionRow({ onPick }: { onPick: (emoji: string) => void }) {
+export function MessageReactionRow({
+  onPick,
+  selected = [],
+}: {
+  onPick: (emoji: string) => void;
+  /** Emoji you already reacted with. Picking one again takes it off. */
+  selected?: readonly string[];
+}) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pins = useSyncExternalStore(subscribePinnedReactions, getPinnedReactions, () => []);
@@ -157,8 +166,9 @@ export function MessageReactionRow({ onPick }: { onPick: (emoji: string) => void
         <button
           key={emoji}
           type="button"
-          className="react-slot"
-          aria-label={`React with ${emoji}`}
+          className={selected.includes(emoji) ? "react-slot is-on" : "react-slot"}
+          aria-label={selected.includes(emoji) ? `Remove ${emoji} reaction` : `React with ${emoji}`}
+          aria-pressed={selected.includes(emoji)}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(emoji)}
         >
@@ -177,6 +187,39 @@ export function MessageReactionRow({ onPick }: { onPick: (emoji: string) => void
         <AddEmojiIcon />
       </button>
       {pickerOpen && moreRef.current ? <EmojiPicker anchor={moreRef.current} onPick={onPick} /> : null}
+    </div>
+  );
+}
+
+function reactionLabel(emoji: string): string {
+  const name = emojiName(emoji);
+  return name ? emojiLabel(name) : emoji;
+}
+
+/** Your reactions under a message. Clicking a chip takes that reaction off. */
+export function MessageReactionChips({ messageID }: { messageID: string }) {
+  const reactions = useMessageReactions(messageID);
+  if (!reactions.length) return null;
+  return (
+    <div className="bubble-reactions" role="group" aria-label="Reactions">
+      {reactions.map((emoji) => (
+        <button
+          key={emoji}
+          type="button"
+          className="bubble-reaction"
+          aria-pressed
+          aria-label={`Remove ${reactionLabel(emoji)} reaction`}
+          title={`You reacted ${reactionLabel(emoji)} · Click to remove`}
+          onClick={(event) => {
+            event.stopPropagation();
+            void toggleMessageReaction(messageID, emoji);
+          }}
+        >
+          <span className="bubble-reaction-emoji" aria-hidden>
+            {emoji}
+          </span>
+        </button>
+      ))}
     </div>
   );
 }

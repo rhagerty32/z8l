@@ -13901,6 +13901,17 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   outline: none;
 }
 
+.menu button.react-slot.is-on {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.menu button.react-slot.is-on:hover,
+.menu button.react-slot.is-on:focus-visible {
+  background: color-mix(in srgb, var(--accent-soft) 100%, var(--hover));
+  box-shadow: inset 0 0 0 1.5px var(--focus-accent);
+}
+
 .menu button.react-slot.react-more {
   color: var(--text-3);
 }
@@ -21283,4 +21294,64 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .plugin-fields .settings-text-input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+
+/* Your reactions under a message. Inset rings only, so a clipping ancestor never cuts the focus ring. */
+.bubble-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.bubble-reaction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent);
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  animation: bubble-reaction-in 160ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  transition: background var(--motion-fast, 140ms) ease, box-shadow var(--motion-fast, 140ms) ease,
+    transform var(--motion-fast, 140ms) ease;
+}
+
+.bubble-reaction:hover {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.bubble-reaction:active {
+  transform: scale(0.94);
+}
+
+.bubble-reaction:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
+}
+
+@keyframes bubble-reaction-in {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bubble-reaction {
+    animation: none;
+    transition: none;
+  }
 }

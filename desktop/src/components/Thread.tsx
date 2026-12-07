@@ -114,7 +114,8 @@ import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackHeaderButton";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
-import { MessageReactionRow } from "./MessageReactions";
+import { MessageReactionChips, MessageReactionRow } from "./MessageReactions";
+import { toggleMessageReaction, useMessageReactions } from "../messageReactions";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 
@@ -1541,6 +1542,7 @@ function Bubble({
   const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
   const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const reactions = useMessageReactions(message.id);
   useHoldHeightOnFill(bubbleRef, Boolean(message.isPartial), message.id);
 
   const personFiles = uniqueFilesNow(
@@ -1932,6 +1934,7 @@ function Bubble({
           ) : null}
           <AttachmentList message={message} />
         </div>
+        <MessageReactionChips messageID={message.id} />
         {htmlPreviewOpen && richLayout && fullHtml ? (
           <HtmlPreviewModal
             html={fullHtml}
@@ -1944,7 +1947,9 @@ function Bubble({
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
           <MessageReactionRow
-            onPick={() => {
+            selected={reactions}
+            onPick={(emoji) => {
+              void toggleMessageReaction(message.id, emoji);
               const target = bubbleRef.current;
               close();
               if (target) restoreContextMenuFocus(target);

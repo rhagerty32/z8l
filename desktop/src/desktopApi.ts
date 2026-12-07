@@ -325,7 +325,7 @@ export type TailscaleSnapshot = {
   listening: boolean;
   help: string;
   checked?: boolean;
-  statusError?: "timeout" | "exec" | "parse" | null;
+  statusError?: "timeout" | "exec" | "parse" | "gui" | "daemon" | null;
   listenError?: string | null;
   lastConnectedAt?: number | null;
   tailnet: string | null;

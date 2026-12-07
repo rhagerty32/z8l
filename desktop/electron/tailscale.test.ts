@@ -6,6 +6,12 @@ import {
   describeBindError,
   describeStatusError,
   openTailscaleApp,
+  parseStatusOutput,
+  readTailscaleStatus,
+  statusFailureKind,
+  statusSpawnEnv,
+  StatusReadError,
+  type ExecFn,
   TAILSCALE_DOWNLOAD_URL,
   isTailscaleIPv4,
   type TailscaleDeps,
@@ -624,4 +630,126 @@ test("openTailscaleApp launches the app on macOS and falls back to the download 
   opened.length = 0;
   assert.equal(await openTailscaleApp({ platform: "linux", run: async () => assert.fail("must not run on linux"), openExternal }), "download");
   assert.deepEqual(opened, [TAILSCALE_DOWNLOAD_URL]);
+});
+
+const GUI_MESSAGE = "The Tailscale GUI failed to start: Cannot run Tailscale GUI. Another instance is already running.\n\n";
+
+/** Behaves like the real macOS app binary: with no TERM it acts as the menu bar app, prints the GUI error and exits 0. */
+function fakeMacBinary(json = statusJson()): { exec: ExecFn; calls: Array<{ args: string[]; term: string | undefined; timeout: number }> } {
+  const calls: Array<{ args: string[]; term: string | undefined; timeout: number }> = [];
+  const exec: ExecFn = async (_file, args, options) => {
+    calls.push({ args, term: options.env.TERM, timeout: options.timeout });
+    return { stdout: options.env.TERM ? json : GUI_MESSAGE };
+  };
+  return { exec, calls };
+}
+
+test("statusSpawnEnv adds TERM when missing and keeps a real one", () => {
+  assert.equal(statusSpawnEnv({ PATH: "/usr/bin" }).TERM, "xterm-256color");
+  assert.equal(statusSpawnEnv({ PATH: "/usr/bin", TERM: "" }).TERM, "xterm-256color");
+  assert.equal(statusSpawnEnv({ TERM: "screen" }).TERM, "screen");
+  assert.equal(statusSpawnEnv({ PATH: "/usr/bin" }).PATH, "/usr/bin");
+});
+
+test("Finder-launched app (no TERM) now reads status from the Mac app binary", async () => {
+  const bin = fakeMacBinary();
+  const out = await readTailscaleStatus("/Applications/Tailscale.app/Contents/MacOS/Tailscale", bin.exec, statusSpawnEnv({ PATH: "/usr/bin:/bin", HOME: "/Users/x" }));
+  assert.equal((parseStatusOutput(out) as { BackendState: string }).BackendState, "Running");
+  assert.deepEqual(bin.calls.map((c) => [c.args.join(" "), c.term]), [["status --json", "xterm-256color"]]);
+});
+
+test("without TERM the Mac app binary's GUI answer is a precise 'gui' error, retried once", async () => {
+  const bin = fakeMacBinary();
+  await assert.rejects(
+    () => readTailscaleStatus("/x/Tailscale", bin.exec, { PATH: "/usr/bin" }),
+    (err: unknown) => err instanceof StatusReadError && err.kind === "gui" && statusFailureKind(err) === "gui",
+  );
+  assert.equal(bin.calls.length, 2);
+  assert.match(describeStatusError(new StatusReadError("gui", "x")), /menu bar app/);
+});
+
+test("parseStatusOutput: plain JSON, warnings around JSON, BOM, GUI message, daemon down, junk", () => {
+  const good = statusJson();
+  assert.equal((parseStatusOutput(good) as { BackendState: string }).BackendState, "Running");
+  assert.equal((parseStatusOutput(`\uFEFF${good}\n`) as { BackendState: string }).BackendState, "Running");
+  assert.equal((parseStatusOutput(`# Health check:\n#  - warning\n${good}\nwarning: update available\n`) as { BackendState: string }).BackendState, "Running");
+  assert.throws(() => parseStatusOutput(GUI_MESSAGE), (e: unknown) => e instanceof StatusReadError && e.kind === "gui");
+  assert.throws(
+    () => parseStatusOutput("failed to connect to local tailscaled; it doesn't appear to be running"),
+    (e: unknown) => e instanceof StatusReadError && e.kind === "daemon",
+  );
+  assert.throws(() => parseStatusOutput("hello"), SyntaxError);
+  assert.throws(() => parseStatusOutput(""), SyntaxError);
+});
+
+test("readTailscaleStatus: timeout is retried once with a longer timeout; success on retry wins", async () => {
+  const timeouts: number[] = [];
+  const exec: ExecFn = async (_f, _a, o) => {
+    timeouts.push(o.timeout);
+    if (timeouts.length === 1) throw Object.assign(new Error("timed out"), { killed: true });
+    return { stdout: statusJson() };
+  };
+  const out = await readTailscaleStatus("/x/tailscale", exec, { TERM: "xterm" });
+  assert.equal((parseStatusOutput(out) as { BackendState: string }).BackendState, "Running");
+  assert.equal(timeouts.length, 2);
+  assert.ok(timeouts[1]! > timeouts[0]!);
+});
+
+test("readTailscaleStatus: two timeouts is a timeout; a missing binary is not retried; daemon stderr is a daemon error", async () => {
+  let n = 0;
+  await assert.rejects(
+    () =>
+      readTailscaleStatus("/x/tailscale", async () => {
+        n += 1;
+        throw Object.assign(new Error("t"), { killed: true });
+      }),
+    (e: unknown) => statusFailureKind(e) === "timeout",
+  );
+  assert.equal(n, 2);
+
+  n = 0;
+  await assert.rejects(
+    () =>
+      readTailscaleStatus("/gone/tailscale", async () => {
+        n += 1;
+        throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+      }),
+    (e: unknown) => statusFailureKind(e) === "exec",
+  );
+  assert.equal(n, 1);
+
+  await assert.rejects(
+    () =>
+      readTailscaleStatus("/x/tailscale", async () => {
+        throw Object.assign(new Error("exit 1"), { code: 1, stderr: "failed to connect to local tailscaled; it doesn't appear to be running\n" });
+      }),
+    (e: unknown) => statusFailureKind(e) === "daemon",
+  );
+});
+
+test("Homebrew and standalone CLIs (lowercase tailscale, plain JSON) read fine with or without TERM", async () => {
+  const exec: ExecFn = async () => ({ stdout: statusJson("Stopped") });
+  for (const cli of ["/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "tailscale"]) {
+    const out = await readTailscaleStatus(cli, exec, { PATH: "/usr/bin" });
+    assert.equal((parseStatusOutput(out) as { BackendState: string }).BackendState, "Stopped");
+  }
+});
+
+test("a gui or daemon failure shows its kind, then teammates resume on their own once status works", async () => {
+  const port = await freePort();
+  const h = harness(port, { statusEveryMs: 10, statusFailingEveryMs: 15 });
+  try {
+    h.presence.start();
+    await waitFor(() => h.latest().connected && h.latest().listening, "listening");
+    for (const kind of ["gui", "daemon"] as const) {
+      h.setStatus(async () => {
+        throw new StatusReadError(kind, "x");
+      });
+      await waitFor(() => h.latest().statusError === kind && !h.latest().listening, `${kind} reported, teammates paused`);
+      h.setStatus(async () => statusJson());
+      await waitFor(() => h.latest().statusError === null && h.latest().connected && h.latest().listening, `resumed after ${kind}`);
+    }
+  } finally {
+    h.presence.stop();
+  }
 });

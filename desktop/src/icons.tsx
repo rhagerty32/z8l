@@ -39,6 +39,7 @@ export function Icon({
     | "folder"
     | "schedule"
     | "noReply"
+    | "waiting"
     | "more";
   size?: number;
 }) {
@@ -313,6 +314,13 @@ export function Icon({
           <path d="M17 4v3" />
           <path d="M5 8h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
           <path d="M4 12h16" />
+        </svg>
+      );
+    case "waiting":
+      return (
+        <svg {...props}>
+          <path d="M9 17 4 12l5-5" />
+          <path d="M4 12h10a4 4 0 0 1 4 4v2" />
         </svg>
       );
     case "noReply":

@@ -1,6 +1,12 @@
+import type { Nav } from "./types";
+
 /** Sidebar mailbox rows, in the order they ship before anyone drags them. */
 export const DEFAULT_SIDEBAR_MAILBOXES = [
   "view:imbox",
+  "view:feed",
+  "view:paperTrail",
+  "view:unread",
+  "view:waiting",
   "box:sent",
   "box:drafts",
   "box:archive",
@@ -132,4 +138,106 @@ export function sidebarDropEdge(index: number, count: number, toIndex: number): 
   if (toIndex <= index && toIndex < count) return index === toIndex ? "before" : null;
   if (toIndex >= count && index === count - 1) return "after";
   return null;
+}
+
+/** Every page the sidebar can show. `defaultOn` is what ships today. Locked rows can never be hidden. */
+export type SidebarPageGroup = "inbox" | "tabs" | "mailboxes" | "other";
+export type SidebarPage = {
+  id: string;
+  label: string;
+  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag";
+  detail: string;
+  group: SidebarPageGroup;
+  defaultOn: boolean;
+  /** Why the row can't be turned off. Present means locked. */
+  lock?: string;
+};
+
+export const SIDEBAR_PAGES: SidebarPage[] = [
+  { id: "view:imbox", label: "Inbox", icon: "imbox", detail: "Always on. New mail lands here.", group: "inbox", defaultOn: true, lock: "Inbox can't be hidden." },
+  { id: "view:feed", label: "Feed", icon: "feed", detail: "Newsletters and social, as a scroll.", group: "inbox", defaultOn: false },
+  { id: "view:paperTrail", label: "Paper Trail", icon: "paperTrail", detail: "Receipts, codes, tickets, shipping.", group: "inbox", defaultOn: false },
+  { id: "view:unread", label: "Unread", icon: "unread", detail: "", group: "inbox", defaultOn: false },
+  { id: "view:waiting", label: "Waiting", icon: "waiting", detail: "You sent last and a reply would help.", group: "inbox", defaultOn: false },
+  { id: "view:primary", label: "Primary", icon: "primary", detail: "Always on. New mail lands here.", group: "tabs", defaultOn: true, lock: "Primary can't be hidden." },
+  { id: "view:social", label: "Social", icon: "social", detail: "", group: "tabs", defaultOn: true },
+  { id: "view:promotions", label: "Promotions", icon: "promotions", detail: "", group: "tabs", defaultOn: true },
+  { id: "view:updates", label: "Updates", icon: "updates", detail: "", group: "tabs", defaultOn: true },
+  { id: "view:forums", label: "Forums", icon: "forums", detail: "", group: "tabs", defaultOn: true },
+  { id: "box:sent", label: "Sent", icon: "sent", detail: "Off keeps sent mail in your Inbox.", group: "mailboxes", defaultOn: false },
+  { id: "box:drafts", label: "Drafts", icon: "drafts", detail: "", group: "mailboxes", defaultOn: true },
+  { id: "box:archive", label: "Archive", icon: "archive", detail: "", group: "mailboxes", defaultOn: true },
+  { id: "box:spam", label: "Spam", icon: "spam", detail: "", group: "mailboxes", defaultOn: true },
+  { id: "box:trash", label: "Trash", icon: "trash", detail: "", group: "mailboxes", defaultOn: true },
+  { id: "box:snoozed", label: "Snoozed", icon: "snooze", detail: "", group: "mailboxes", defaultOn: true },
+  { id: "box:scheduled", label: "Scheduled", icon: "schedule", detail: "", group: "mailboxes", defaultOn: true },
+  { id: "group:labels", label: "Labels", icon: "tag", detail: "", group: "other", defaultOn: true },
+];
+
+const PAGE_BY_ID = new Map(SIDEBAR_PAGES.map((page) => [page.id, page]));
+
+export function sidebarPage(id: string): SidebarPage | undefined {
+  return PAGE_BY_ID.get(id);
+}
+
+/** Saved overrides only. Anything not saved follows `defaultOn`. */
+export function sanitizeSidebarItems(value: unknown): Record<string, boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [id, on] of Object.entries(value as Record<string, unknown>)) {
+    const page = PAGE_BY_ID.get(id);
+    if (!page || page.lock || typeof on !== "boolean" || on === page.defaultOn) continue;
+    out[id] = on;
+  }
+  return out;
+}
+
+export function sidebarItemOn(items: Readonly<Record<string, boolean>>, id: string): boolean {
+  const page = PAGE_BY_ID.get(id);
+  if (!page) return true;
+  if (page.lock) return true;
+  return items[id] ?? page.defaultOn;
+}
+
+/** Set one row. Matching the default drops the override, so Reset has nothing left to undo. */
+export function setSidebarItem(items: Readonly<Record<string, boolean>>, id: string, on: boolean): Record<string, boolean> {
+  return sanitizeSidebarItems({ ...items, [id]: on });
+}
+
+/** The sidebar stop that opens `nav`, or null when no sidebar row does. */
+export function sidebarStopForNav(nav: Nav): string | null {
+  switch (nav.kind) {
+    case "unread":
+      return "view:unread";
+    case "waiting":
+      return "view:waiting";
+    case "snoozed":
+      return "box:snoozed";
+    case "scheduled":
+      return "box:scheduled";
+    case "tab":
+      return `view:${nav.tab}`;
+    case "z8l":
+      return `view:${nav.bucket}`;
+    case "mailbox":
+      return `box:${nav.mailbox}`;
+    case "label":
+      return "group:labels";
+    default:
+      return null;
+  }
+}
+
+/** Hiding the page you are looking at sends you home. Hiding any other page leaves the view alone. */
+export function navAfterHiding(nav: Nav, hiddenId: string, home: Nav): Nav | null {
+  return sidebarStopForNav(nav) === hiddenId ? home : null;
+}
+
+/** The pref patch that turns one sidebar page on or off. Sent is the General switch under another name. */
+export function sidebarItemPatch(
+  items: Readonly<Record<string, boolean>>,
+  id: string,
+  on: boolean,
+): { legacySentMailbox: boolean } | { sidebarItems: Record<string, boolean> } {
+  return id === "box:sent" ? { legacySentMailbox: on } : { sidebarItems: setSidebarItem(items, id, on) };
 }

@@ -20192,3 +20192,53 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   color: var(--text-2);
 }
 
+
+/* Settings › Sidebar. Rows are General list rows with an icon, an inline hint and a switch or lock. */
+.settings-sidebar-pages .settings-header-actions {
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  flex: none;
+}
+
+.settings-sidebar-pages .settings-header-actions .text-btn {
+  white-space: nowrap;
+  padding: 4px 6px;
+  color: var(--text-2);
+}
+
+.settings-sidebar-pages .settings-header-actions .text-btn:hover {
+  color: var(--text);
+}
+
+.settings-sidebar-pages .settings-header-actions .text-btn:focus-visible {
+  box-shadow: var(--focus-ring);
+  border-radius: 6px;
+}
+
+.sidebar-page-row {
+  cursor: default;
+}
+
+.sidebar-page-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-2);
+}
+
+.sidebar-page-detail {
+  margin-left: 8px;
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+
+.sidebar-page-lock {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  color: var(--text-3);
+}

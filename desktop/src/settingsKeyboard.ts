@@ -93,7 +93,8 @@ export type SettingsFindSection =
   | "signature"
   | "slash"
   | "integrations"
-  | "review";
+  | "review"
+  | "sidebar";
 
 export type SettingsFind = {
   section: SettingsFindSection;

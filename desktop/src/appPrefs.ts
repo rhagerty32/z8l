@@ -13,7 +13,7 @@ import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
-import { sanitizeSidebarIdOrder, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
+import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
@@ -75,6 +75,8 @@ export type AppPrefs = {
   sidebarMailboxOrder: string[];
   /** Label ids in sidebar order. Empty means alphabetical. */
   sidebarLabelOrder: string[];
+  /** Sidebar rows turned on or off by hand. Only differences from the built-in set are saved. */
+  sidebarItems: Record<string, boolean>;
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -111,6 +113,7 @@ export const PREF_KEYS = {
   threadDoubleClick: "z8l.threadDoubleClick",
   sidebarMailboxOrder: "z8l.sidebarMailboxOrder",
   sidebarLabelOrder: "z8l.sidebarLabelOrder",
+  sidebarItems: "z8l.sidebarItems",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -192,6 +195,7 @@ const DEFAULTS: AppPrefs = {
   threadDoubleClick: "none",
   sidebarMailboxOrder: [],
   sidebarLabelOrder: [],
+  sidebarItems: {},
 };
 
 const listeners = new Set<() => void>();
@@ -335,6 +339,7 @@ function loadPrefs(): AppPrefs {
     ),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(readJSON(PREF_KEYS.sidebarMailboxOrder, [])),
     sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
+    sidebarItems: sanitizeSidebarItems(readJSON(PREF_KEYS.sidebarItems, {})),
   };
 }
 
@@ -434,6 +439,7 @@ function commit(next: AppPrefs) {
     threadSplitRow: readSplitRatio(next.threadSplitRow),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(next.sidebarMailboxOrder),
     sidebarLabelOrder: sanitizeSidebarIdOrder(next.sidebarLabelOrder),
+    sidebarItems: sanitizeSidebarItems(next.sidebarItems),
   };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
@@ -468,6 +474,7 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.threadDoubleClick, next.threadDoubleClick);
   persistJSON(PREF_KEYS.sidebarMailboxOrder, next.sidebarMailboxOrder);
   persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
+  persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

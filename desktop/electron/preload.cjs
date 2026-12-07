@@ -90,6 +90,7 @@ contextBridge.exposeInMainWorld("z8l", {
   setBadgeCount: (count) => ipcRenderer.invoke("z8l:set-badge-count", count),
   appVersion: () => ipcRenderer.invoke("z8l:app-version"),
   checkForUpdates: () => ipcRenderer.invoke("z8l:check-for-updates"),
+  installUpdate: () => ipcRenderer.invoke("z8l:install-update"),
   onUpdateStatus: (callback) => {
     const handler = (_event, status) => callback(status);
     ipcRenderer.on("z8l:update-status", handler);

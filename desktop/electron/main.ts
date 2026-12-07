@@ -8,7 +8,14 @@ import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
 import { appIconPersists, applyDockIcon, applyDockIconAtLaunch, deviceIsDark, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
 import { appIconArg } from "./appIconChoice.js";
-import { appUpdateInfo, bindAppUpdater, checkAndInstallUpdate } from "./appUpdate.js";
+import {
+  appUpdateInfo,
+  bindAppUpdater,
+  checkAndDownloadUpdate,
+  installDownloadedUpdate,
+  prepareQuitWithStagedUpdate,
+} from "./appUpdate.js";
+import { closeShouldHide, markQuitting } from "./quitState.js";
 import { googleConfig } from "./config.js";
 
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
@@ -132,9 +139,6 @@ function rendererWebPreferences() {
   };
 }
 
-/** Set once ⌘Q has started. Until then, closing the main window only hides it. */
-let appQuitting = false;
-
 /**
  * The red button and ⌘W with nothing open close the main window.
  * On macOS that hides the app and leaves the process running. Hiding only the
@@ -143,7 +147,8 @@ let appQuitting = false;
  */
 function closeKeepsAppRunning(win: BrowserWindow) {
   win.on("close", (event) => {
-    if (appQuitting || process.platform !== "darwin") return;
+    // quitState also says yes while "Restart to update" closes the windows. See quitState.ts.
+    if (!closeShouldHide()) return;
     event.preventDefault();
     app.hide();
   });
@@ -604,7 +609,8 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:clipboard-files", () => readClipboardFiles());
   ipcMain.handle("z8l:app-version", () => appUpdateInfo());
-  ipcMain.handle("z8l:check-for-updates", () => checkAndInstallUpdate());
+  ipcMain.handle("z8l:check-for-updates", () => checkAndDownloadUpdate());
+  ipcMain.handle("z8l:install-update", () => installDownloadedUpdate());
 }
 
 /** Menus the renderer builds from its keymap. Accelerators are display only, so the renderer still gets the key. */
@@ -767,8 +773,9 @@ app.whenReady().then(() => {
 let apnsQuietSent = false;
 
 app.on("before-quit", (event) => {
-  appQuitting = true;
+  markQuitting();
   if (mailWatchProcess) return;
+  prepareQuitWithStagedUpdate();
   for (const timer of dragReleaseTimers.values()) clearTimeout(timer);
   dragReleaseTimers.clear();
   attachmentFiles?.clear();
@@ -778,7 +785,8 @@ app.on("before-quit", (event) => {
   if (apnsQuietSent) return;
   apnsQuietSent = true;
   event.preventDefault();
-  void markApnsQuiet().finally(() => app.quit());
+  // Cap the wait. An offline Mac must not hold up quitting, and Squirrel can't swap the app until z8l exits.
+  void Promise.race([markApnsQuiet(), new Promise<void>((resolve) => setTimeout(resolve, 2000))]).finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

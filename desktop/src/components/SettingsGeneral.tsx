@@ -22,6 +22,8 @@ import {
 import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
 import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
+import { isUiPreviewEnv, updatePreview } from "../uiPreview";
+import { updateRowView } from "../updateRow";
 import { initialsFrom } from "../person";
 import { INBOX_SORT_MODES, defaultInboxNav, resolveNav } from "../inboxSort";
 import { settingsFindId } from "../settingsKeyboard";
@@ -528,83 +530,108 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 }
 
 function UpdatesSection() {
-  const [status, setStatus] = useState<AppUpdateStatus | null>(null);
-  const [label, setLabel] = useState("Check for updates");
-  const [note, setNote] = useState("Release builds can update from GitHub");
-  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<AppUpdateStatus | null>(() => updatePreview());
+  const [pending, setPending] = useState(false);
 
   useEffect(() => {
     const api = desktopAPI();
-    let cancel = () => {};
+    let live = true;
     void api?.appVersion?.().then((info) => {
-      setStatus(info);
-      setNote(info.packaged ? `Version ${info.current}` : "Release builds can update from GitHub");
+      // A status event can beat this first read when Settings opens mid-download. Keep the newer one.
+      if (live) setStatus((current) => current ?? info);
     });
-    cancel =
+    const cancel =
       api?.onUpdateStatus?.((next) => {
         setStatus(next);
-        if (next.phase === "downloading") {
-          setLabel("Downloading…");
-          setNote(`Installing ${next.version}`);
-          setBusy(true);
-        } else if (next.phase === "restarting") {
-          setNote("Restarting…");
-          setBusy(true);
-        }
+        setPending(false);
       }) ?? (() => {});
-    return () => cancel();
+    // UI preview only: the screenshot harness replays updater events as window events.
+    const preview = (event: Event) => {
+      setStatus((event as CustomEvent<AppUpdateStatus>).detail);
+      setPending(false);
+    };
+    if (isUiPreviewEnv()) window.addEventListener("z8l-preview-update", preview);
+    return () => {
+      live = false;
+      cancel();
+      if (isUiPreviewEnv()) window.removeEventListener("z8l-preview-update", preview);
+    };
   }, []);
 
-  async function check() {
+  const view = updateRowView(status, pending);
+
+  async function act() {
     const api = desktopAPI();
-    if (!api?.checkForUpdates || busy || !status?.packaged) return;
-    setBusy(true);
-    setLabel("Checking…");
+    if (view.button.disabled || !view.button.action) return;
     try {
-      const next = await api.checkForUpdates();
-      setStatus(next);
-      if (next.phase === "current") {
-        setNote(next.current ? `Version ${next.current} is current` : "You're on the latest version");
-        setLabel("Check for updates");
-        setBusy(false);
-      } else if (next.phase === "downloading") {
-        setLabel("Downloading…");
-        setNote(`Installing ${next.version}`);
-      } else if (next.phase === "restarting") {
-        setNote("Restarting…");
-      } else {
-        setLabel("Check for updates");
-        setNote(next.message || "Couldn't check for updates.");
-        setBusy(false);
+      if (view.button.action === "install") {
+        if (!api?.installUpdate) return;
+        setStatus(await api.installUpdate());
+        return;
       }
+      if (!api?.checkForUpdates || !status?.packaged) return;
+      setPending(true);
+      setStatus(await api.checkForUpdates());
     } catch (err) {
-      setBusy(false);
-      setLabel("Check for updates");
-      setNote(err instanceof Error ? err.message : "Couldn't check for updates.");
+      const message = err instanceof Error ? err.message : "Couldn't check for updates.";
+      setStatus((current) => ({
+        phase: "error",
+        version: current?.version ?? "",
+        current: current?.current ?? "",
+        packaged: current?.packaged ?? true,
+        message,
+      }));
+    } finally {
+      setPending(false);
     }
   }
 
   return (
     <GeneralSection
       kicker="Updates"
-      note={note}
+      note={view.note}
+      noteWarn={view.warn}
       extra={
-        <button className="ghost-chip" type="button" disabled={!status?.packaged || busy} onClick={() => void check()}>
-          {label}
+        <button
+          className={view.button.primary ? "ghost-chip is-primary" : "ghost-chip"}
+          type="button"
+          disabled={view.button.disabled}
+          onClick={() => void act()}
+        >
+          {view.button.label}
         </button>
       }
-    />
+    >
+      {view.bar ? (
+        <div
+          className={view.bar.fraction === null ? "update-progress is-indeterminate" : "update-progress"}
+          role="progressbar"
+          aria-label={view.bar.label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          {...(view.bar.fraction === null ? {} : { "aria-valuenow": Math.round(view.bar.fraction * 100) })}
+        >
+          <span
+            className="update-progress-fill"
+            style={view.bar.fraction === null ? undefined : { transform: `scaleX(${view.bar.fraction})` }}
+          />
+        </div>
+      ) : null}
+    </GeneralSection>
   );
 }
 
 export function GeneralSection({
   kicker,
   note,
+  noteWarn,
   extra,
   children,
 }: {
   kicker: string;
   note?: string;
+  /** Draws the note in the warning color. */
+  noteWarn?: boolean;
   extra?: ReactNode;
   children?: ReactNode;
 }) {
@@ -613,7 +640,7 @@ export function GeneralSection({
       <div className={extra ? "general-settings-section-head is-split" : "general-settings-section-head"}>
         <div>
           <h3 className="general-settings-kicker">{kicker}</h3>
-          {note ? <p className="general-settings-note">{note}</p> : null}
+          {note ? <p className={noteWarn ? "general-settings-note is-warn" : "general-settings-note"}>{note}</p> : null}
         </div>
         {extra}
       </div>

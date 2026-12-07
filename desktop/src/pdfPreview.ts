@@ -44,7 +44,10 @@ export type PdfPageImage = {
 
 async function renderPages(src: string): Promise<PdfPageImage[]> {
   const data = await bytesFromSrc(src);
-  const doc = await getDocument({ data, isEvalSupported: false, useSystemFonts: true }).promise;
+  // PDF.js 6 no longer has `isEvalSupported` (it never evals font code now), and a document
+  // is closed through its loading task.
+  const task = getDocument({ data, useSystemFonts: true });
+  const doc = await task.promise;
   const count = Math.min(doc.numPages, MAX_PAGES);
   const images: PdfPageImage[] = [];
   const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
@@ -69,7 +72,7 @@ async function renderPages(src: string): Promise<PdfPageImage[]> {
       page.cleanup();
     }
   } finally {
-    await doc.destroy();
+    await task.destroy();
   }
   if (!images.length) throw new Error("Could not draw the page.");
   return images;

@@ -21,14 +21,22 @@ module.exports = {
   directories: {
     output: "release",
   },
-  files: ["electron-dist/**/*", "dist/**/*", "electron/preload.cjs", "package.json"],
-  extraResources: [
-    { from: "helpers/z8l-reply-draft", to: "helpers/z8l-reply-draft" },
-    { from: "helpers/libz8l_snooze_notify.dylib", to: "helpers/libz8l_snooze_notify.dylib" },
-    { from: "helpers/libz8l_app_icon.dylib", to: "helpers/libz8l_app_icon.dylib" },
-    { from: "../Resources/AppIcons", to: "AppIcons" },
-  ],
-  asarUnpack: ["**/node_modules/koffi/**/*", "**/node_modules/@koromix/**/*"],
+  // electron-builder 27 groups the copy lists under fileOptions and the ASAR options under asar.
+  fileOptions: {
+    files: ["electron-dist/**/*", "dist/**/*", "electron/preload.cjs", "package.json"],
+    extraResources: [
+      { from: "helpers/z8l-reply-draft", to: "helpers/z8l-reply-draft" },
+      { from: "helpers/libz8l_snooze_notify.dylib", to: "helpers/libz8l_snooze_notify.dylib" },
+      { from: "helpers/libz8l_app_icon.dylib", to: "helpers/libz8l_app_icon.dylib" },
+      { from: "../Resources/AppIcons", to: "AppIcons" },
+    ],
+  },
+  asar: {
+    unpack: ["**/node_modules/koffi/**/*", "**/node_modules/@koromix/**/*"],
+  },
+  // Installed copies run electron-updater 6, which reads only the JSON block map. Keep writing that
+  // format so 0.1.x installs can still update themselves (electron-builder 27 defaults to ">=7").
+  electronUpdaterCompatibility: ">=6",
   publish: {
     provider: "github",
     owner: "rhagerty32",
@@ -42,14 +50,17 @@ module.exports = {
       { target: "zip", arch: ["arm64"] },
     ],
     minimumSystemVersion: "12.0",
-    hardenedRuntime: signed,
-    gatekeeperAssess: false,
-    // "-" is an ad-hoc signature, same as Tap's signingIdentity. Skipping signing leaves
-    // Electron's original signature, which no longer matches the bundle, so macOS says "damaged".
-    identity: signed ? identityName || undefined : "-",
-    entitlements: push ? "packaging/entitlements.mac.push.plist" : "packaging/entitlements.mac.plist",
-    entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
-    provisioningProfile: push ? provisioningProfile : undefined,
+    // electron-builder 27 moved the signing options under mac.sign. gatekeeperAssess is gone:
+    // @electron/osx-sign 2 no longer runs `spctl --assess`, which is what `false` turned off.
+    sign: {
+      hardenedRuntime: signed,
+      // "-" is an ad-hoc signature, same as Tap's signingIdentity. Skipping signing leaves
+      // Electron's original signature, which no longer matches the bundle, so macOS says "damaged".
+      identity: signed ? identityName || undefined : "-",
+      entitlements: push ? "packaging/entitlements.mac.push.plist" : "packaging/entitlements.mac.plist",
+      entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
+      ...(push ? { provisioningProfile } : {}),
+    },
     notarize,
   },
   dmg: {

@@ -7,6 +7,7 @@ import { frameDocumentHasFocus, publishFrameFocus } from "../messageFocus";
 import { focusSelectedListRow } from "../surfaceFocus";
 import { stepPersonItem } from "../personPopoverNav";
 import { restoreContextMenuFocus } from "./ContextMenu";
+import { frameHidesOwnScroll, htmlFrameStyle, INLINE_MIN, inlineFrameHeight, type HtmlFrameVariant } from "../htmlFrameSize";
 
 
 function htmlPreviewActionChips(root: HTMLElement | null): HTMLElement[] {
@@ -17,9 +18,6 @@ function htmlPreviewActionChips(root: HTMLElement | null): HTMLElement[] {
   });
 }
 
-const INLINE_MIN = 180;
-/** Safety cap so a broken document cannot stretch the thread without limit. */
-const INLINE_MAX = 8000;
 const SHEET_MIN_W = 640;
 const SHEET_MIN_H = 320;
 
@@ -31,8 +29,8 @@ function sheetLimit() {
 
 type Props = {
   html: string;
-  /** sheet fills View Raw; inline sizes to the thread column. */
-  variant?: "sheet" | "inline";
+  /** inline sizes to the thread column; fill takes the whole fullscreen preview; sheet is View Raw. */
+  variant?: HtmlFrameVariant;
   /** True while the document or its images are still coming in. */
   onPendingChange?: (pending: boolean) => void;
 };
@@ -56,7 +54,7 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
   searchTermsRef.current = searchTerms;
   const srcDoc = useMemo(() => {
     const doc = emailHtmlForRawDocument(html, { gmailQuotes: variant !== "inline" });
-    if (variant !== "inline") return doc;
+    if (!frameHidesOwnScroll(variant)) return doc;
     return doc.replace(
       "</head>",
       "<style>html,body{overflow:hidden;scrollbar-width:none;}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;}</style></head>",
@@ -68,6 +66,7 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
   const [height, setHeight] = useState(INLINE_MIN);
   const [sheetBox, setSheetBox] = useState({ width: SHEET_MIN_W, height: SHEET_MIN_H });
   const inline = variant === "inline";
+  const fill = variant === "fill";
 
   useLayoutEffect(() => {
     const frame = ref.current;
@@ -92,11 +91,12 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
           const previous = frame.style.height;
           frame.style.height = "1px";
           const contentHeight = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
-          const next = Math.min(Math.max(contentHeight, INLINE_MIN) + 2, INLINE_MAX);
+          const next = inlineFrameHeight(contentHeight);
           frame.style.height = `${next}px`;
           if (previous !== `${next}px`) setHeight((prev) => (prev === next ? prev : next));
           return;
         }
+        if (fill) return;
         const contentHeight = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
         const contentWidth = Math.max(doc.documentElement.scrollWidth, doc.body?.scrollWidth ?? 0);
         const { maxW, maxH } = sheetLimit();
@@ -122,6 +122,27 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
       paintSearchMarks(doc, searchTermsRef.current);
       measure();
       if (inline) {
+        // Web fonts, late CSS and lazy layout change the document's height after load. Follow it.
+        let frameRaf = 0;
+        let lastContent = -1;
+        const onContent = () => {
+          const contentHeight = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
+          if (Math.abs(contentHeight - lastContent) < 2) return;
+          lastContent = contentHeight;
+          cancelAnimationFrame(frameRaf);
+          frameRaf = requestAnimationFrame(measure);
+        };
+        const View = doc.defaultView as (Window & { ResizeObserver?: typeof ResizeObserver }) | null;
+        const Observer = View?.ResizeObserver ?? ResizeObserver;
+        const inner = new Observer(onContent);
+        if (doc.body) inner.observe(doc.body);
+        cleanups.push(() => {
+          inner.disconnect();
+          cancelAnimationFrame(frameRaf);
+        });
+        void doc.fonts?.ready.then(() => {
+          if (!cancelled) measure();
+        });
         const onFrameKey = (event: KeyboardEvent) => {
           if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
           event.preventDefault();
@@ -204,7 +225,7 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
       frame.removeEventListener("load", onLoad);
       for (const stop of cleanups) stop();
     };
-  }, [srcDoc, inline]);
+  }, [srcDoc, inline, fill]);
 
   useLayoutEffect(() => {
     const doc = ref.current?.contentDocument;
@@ -215,16 +236,12 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
   return (
     <iframe
       ref={ref}
-      className={inline ? "raw-html-frame is-inline" : "raw-html-frame"}
+      className={inline ? "raw-html-frame is-inline" : fill ? "raw-html-frame is-fill" : "raw-html-frame"}
       title={inline ? "Email" : "Rendered HTML"}
       sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
       srcDoc={srcDoc}
       referrerPolicy="no-referrer"
-      style={
-        inline
-          ? { height, colorScheme: "light" }
-          : { width: sheetBox.width, height: sheetBox.height, colorScheme: "light" }
-      }
+      style={htmlFrameStyle(variant, height, sheetBox)}
     />
   );
 }
@@ -368,7 +385,7 @@ export function HtmlPreviewModal({
           </button>
         </header>
         <div className="attach-preview-body html-preview-body">
-          <RawHtmlViewer html={html} />
+          <RawHtmlViewer html={html} variant="fill" />
         </div>
         <footer className="attach-preview-footer">
         </footer>

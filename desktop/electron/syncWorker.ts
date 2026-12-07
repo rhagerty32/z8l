@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
+import { userDataDir } from "./paths.js";
 import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
@@ -40,14 +42,17 @@ import {
   olderQuery,
   searchQuery,
   type OlderQuery,
+  threadsNeedingFiles,
 } from "./olderMail.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
-import { takePendingConversationOpen } from "./mailWatchMain.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
-import { Priority, type PriorityValue } from "./gmailQuota.js";
+import { Priority, realClock, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
+import { HydrateFlights, newestPartialInboxThreads } from "./hydrateFlights.js";
 import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
+import { LabelOutbox, OutboxRunner, type ArchiveIntent } from "./labelOutbox.js";
+import { fileOutboxStorage } from "./labelOutboxStore.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
@@ -89,6 +94,7 @@ import type {
   ScheduleMailPayload,
   ScheduleMailResult,
   SyncProgress,
+  SyncedMail,
   WriteFailure,
   WriteFailureOp,
 } from "./types.js";
@@ -105,6 +111,8 @@ const FALLBACK_POLL_MS = 60_000;
 const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
 /** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
 const PEEK_EVERY_MS = 10 * 60_000;
+/** How many of the newest snippet-only inbox threads get their full body fetched after a sync. */
+const WARM_NEWEST_BODIES = 5;
 const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
 /** Background hashing of repeat-attachment candidates (#24). Small files only, two downloads at a time. */
 const HASH_MAX_BYTES = 10_000_000;
@@ -138,12 +146,17 @@ class SyncWorker {
   private lastFlagsKey = "";
 
   private get cache(): MailCache {
-    if (!this.loadedCache) this.loadedCache = mailStore.load();
+    if (!this.loadedCache) this.loadedCache = this.outbox.reconcile(mailStore.load());
     return this.loadedCache;
   }
 
+  /**
+   * Every cache write goes through here, so a read from Gmail that started before an archive landed
+   * (incremental sync, peek, paging, search, hydrate, full sync) cannot put INBOX back on a thread
+   * whose archive is pending or just confirmed. See labelOutbox.ts.
+   */
   private set cache(value: MailCache) {
-    this.loadedCache = value;
+    this.loadedCache = this.outbox.reconcile(value);
   }
   private signingIn = false;
   private authError: string | null = null;
@@ -165,12 +178,23 @@ class SyncWorker {
       onFailed: (entries, message) => this.rollBackLabelWrites(entries, message),
     },
   );
+  /** Archive and Unarchive intents: on disk the moment they are made, retried until Gmail has them. */
+  private readonly outboxStorage = fileOutboxStorage(() => path.join(userDataDir(), "label-outbox.json"));
+  private readonly outbox = new LabelOutbox(this.outboxStorage, realClock);
+  private readonly outboxRunner = new OutboxRunner(this.outbox, {
+    clock: realClock,
+    send: (intent, attempt) => this.sendIntent(intent, attempt.forceRefresh),
+    onGaveUp: (intent, message) => this.rollBackIntent(intent, message),
+  });
+  private outboxTimer: ReturnType<typeof setTimeout> | null = null;
   private resyncGate = new ResyncGate();
-  private hydrating = new Set<string>();
+  private hydrating = new HydrateFlights();
   private olderFlight = new Map<string, Promise<{ added: number; exhausted: boolean }>>();
   private searchGen = new Map<string, number>();
   /** Newest command-bar file search. An older one that finishes later reports `stale` and adds nothing. */
   private fileSearchGen = 0;
+  /** Threads this session already fetched with part names, so a repeat search does not fetch them again. */
+  private readonly fileDetailThreads = new Set<string>();
   private photosRefreshing = false;
   private photosQueued = false;
   private sendAsFetchedAt = 0;
@@ -182,10 +206,8 @@ class SyncWorker {
   private quotaLogged = false;
   private quotaResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private syncChain: Promise<void> = Promise.resolve();
-  /** Thread a quit-time notification click asked to open once its mail is loaded. */
-  private pendingNotificationID: string | null = null;
-  /** Focus is held until the window has asked for its first snapshot, so an early sync cannot drop it. */
-  private bootstrapped = false;
+  /** Called after every push that changed the mailbox, so a waiting banner click can open. */
+  private mailboxListeners = new Set<() => void>();
 
   private get uiPreview(): boolean {
     return uiPreviewConfig.isEnabled();
@@ -206,7 +228,6 @@ class SyncWorker {
     }
     this.migrateInlineImages();
     this.restoreQuotaBackoff();
-    this.pendingNotificationID = takePendingConversationOpen();
     const session = tokenStore.load();
     if (session) {
       if (!this.cache.account) {
@@ -217,6 +238,8 @@ class SyncWorker {
       this.persist();
     }
     if (this.prefs.dataMode === "real" && session) {
+      // Archives that were still waiting for Gmail when the app last quit go out now.
+      this.kickOutbox();
       if (this.inQuotaBackoff()) {
         this.sweepQuotaBackoff(false);
       } else {
@@ -238,8 +261,6 @@ class SyncWorker {
     const real = flags.dataMode === "real";
     this.mirror.reset(real ? this.cache : EMPTY_CACHE);
     this.lastFlagsKey = JSON.stringify(flags);
-    this.bootstrapped = true;
-    const focusConversationID = this.takeReadyNotificationOpen();
     return {
       ...flags,
       seq: ++this.seq,
@@ -248,7 +269,6 @@ class SyncWorker {
       conversations: real ? this.cache.conversations : [],
       messages: real ? this.cache.messages : {},
       gmailLabels: real ? this.cache.gmailLabels : [],
-      ...(focusConversationID ? { focusConversationID } : {}),
     };
   }
 
@@ -345,6 +365,7 @@ class SyncWorker {
     const session = tokenStore.load();
     if (session) tokenStore.delete(session.email);
     this.stopLive();
+    this.outbox.clear();
     mailStore.clear();
     this.cache = emptyMail();
     this.authError = null;
@@ -390,6 +411,7 @@ class SyncWorker {
   }
 
   async setSpam(conversationID: string, spam: boolean): Promise<void> {
+    this.cancelIntentFor(conversationID);
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
     this.cache = patchConversation(this.cache, conversationID, {
@@ -669,31 +691,61 @@ class SyncWorker {
       return;
     }
     if (this.inQuotaBackoff()) return;
-    if (this.hydrating.has(conversationID)) return;
-    this.hydrating.add(conversationID);
+    // The text is already here and only images are still coming: wait on that fetch, do not start another.
+    const textReady = existing.length > 0 && existing.every((m) => !m.isPartial);
+    const running = textReady ? this.hydrating.any(conversationID) : undefined;
+    if (running) return running;
+    return this.hydrating.run(conversationID, priority, () => this.fetchFullThread(conversationID, email, threadID, priority));
+  }
+
+  private async fetchFullThread(
+    conversationID: string,
+    email: string,
+    threadID: string,
+    priority: PriorityValue,
+  ): Promise<void> {
     try {
       const token = await validAccessToken();
-      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority);
-      if (mail.conversations.length === 0) return;
-      const current = this.cache.conversations.find((item) => item.id === conversationID);
-      const stillRead = current?.unread === false;
-      let hydrated = stillRead ? keepHydratedRead(mail, conversationID) : mail;
-      const incoming = hydrated.conversations.find((item) => item.id === conversationID);
-      if (current && incoming && current.mailbox !== incoming.mailbox) {
-        hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
-      }
-      this.cache = upsertCache(this.cache, { ...hydrated, replaceMessages: true });
-      this.persist();
-      this.push();
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority, {
+        // Text first, inline images second: the bubble does not wait on image round trips.
+        onBody: (body) => this.applyHydrated(conversationID, body),
+      });
+      this.applyHydrated(conversationID, mail);
     } catch (error) {
       if (isGmailQuotaError(error)) {
         this.noteQuota(error);
         return;
       }
       console.log("[z8l] full thread fetch failed:", messageOf(error));
-    } finally {
-      this.hydrating.delete(conversationID);
     }
+  }
+
+  private applyHydrated(conversationID: string, mail: SyncedMail): void {
+    if (mail.conversations.length === 0) return;
+    const current = this.cache.conversations.find((item) => item.id === conversationID);
+    const stillRead = current?.unread === false;
+    let hydrated = stillRead ? keepHydratedRead(mail, conversationID) : mail;
+    const incoming = hydrated.conversations.find((item) => item.id === conversationID);
+    if (current && incoming && current.mailbox !== incoming.mailbox) {
+      hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
+    }
+    this.cache = upsertCache(this.cache, { ...hydrated, replaceMessages: true });
+    this.persist();
+    this.push();
+  }
+
+  /**
+   * After sync brings in new mail, fetch the full bodies of the newest inbox threads that only
+   * have Gmail's snippet, in the background. Opening one then shows the whole message at once.
+   */
+  private warmNewestBodies(onlyIDs?: Iterable<string>): void {
+    if (this.prefs.dataMode !== "real") return;
+    const only = onlyIDs ? new Set(onlyIDs) : undefined;
+    const ids = newestPartialInboxThreads(this.cache.conversations, this.cache.messages, WARM_NEWEST_BODIES, only);
+    if (ids.length === 0) return;
+    void (async () => {
+      for (const id of ids) await this.hydrateThread(id, Priority.background).catch(() => undefined);
+    })();
   }
 
   /** Next page of the list the sidebar is showing. One flight per cursor key. */
@@ -828,12 +880,10 @@ class SyncWorker {
       const page = await client.messageThreadPage({ query: sent, maxResults: FILE_SEARCH_PAGE_SIZE });
       console.log(`[z8l] gmail file search '${parsed.query}' -> ${page.ids.length} threads`);
       if (gen !== this.fileSearchGen) return { added: 0, stale: true };
-      const known = new Set(
-        this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
-      );
-      const fresh = page.ids.filter((id) => !known.has(id));
-      if (fresh.length === 0) return { added: 0 };
-      const mail = await GmailSync.hydrate(email, token, fresh, "metadata", Priority.interactive);
+      const wanted = threadsNeedingFiles(this.cache, page.ids, this.fileDetailThreads);
+      if (wanted.length === 0) return { added: 0 };
+      const mail = await GmailSync.hydrate(email, token, wanted, "files", Priority.interactive);
+      for (const id of wanted) this.fileDetailThreads.add(id);
       if (mail.conversations.length > 0) {
         // Written even when a newer search has started: the threads are real mail, and the newer search wants them too.
         this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
@@ -1055,27 +1105,118 @@ class SyncWorker {
   }
 
   async archive(conversationID: string): Promise<void> {
-    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
-    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
-    this.cache = patchConversation(this.cache, conversationID, { mailbox: "archive", inboxTab: null });
-    this.persist();
-    this.push();
-    if (conversation?.forkParentID) return;
-    await this.modify("archive", conversationID, [], ["INBOX"], undo);
+    this.moveToInboxOrArchive(conversationID, "archive");
   }
 
   async unarchive(conversationID: string): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation || conversation.mailbox !== "archive") return;
-    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
-    this.cache = patchConversation(this.cache, conversationID, {
-      mailbox: "inbox",
-      inboxTab: conversation.inboxTab ?? "primary",
-    });
+    this.moveToInboxOrArchive(conversationID, "unarchive");
+  }
+
+  /**
+   * Show the change now, then record it as a durable intent. The Gmail write, its retries, and keeping
+   * sync from undoing it all belong to the outbox. Returns as soon as the intent is on disk.
+   */
+  private moveToInboxOrArchive(conversationID: string, kind: "archive" | "unarchive"): void {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    const threadID = conversation.gmailThreadID;
+    const live = Boolean(threadID) && !conversation.forkParentID && this.prefs.dataMode === "real";
+    const prev = { mailbox: conversation.mailbox, inboxTab: conversation.inboxTab };
+    // The intent must exist before the cache changes, or the cache setter would not guard the new state.
+    if (live && threadID) {
+      this.outbox.enqueue({
+        threadID,
+        conversationID,
+        kind,
+        account: this.cache.account?.email ?? tokenStore.load()?.email ?? "",
+        prev,
+        knownMessageIDs: (this.cache.messages[conversationID] ?? [])
+          .map((m) => m.gmailMessageID)
+          .filter((id): id is string => Boolean(id)),
+      });
+    }
+    this.cache = patchConversation(
+      this.cache,
+      conversationID,
+      kind === "archive"
+        ? { mailbox: "archive", inboxTab: null }
+        : { mailbox: "inbox", inboxTab: conversation.inboxTab ?? "primary" },
+    );
     this.persist();
     this.push();
-    if (conversation.forkParentID) return;
-    await this.modify("unarchive", conversationID, ["INBOX"], [], undo);
+    if (live) this.kickOutbox();
+  }
+
+  /** A write from another path (spam, trash) takes over the thread's labels. Drop any archive intent so it cannot fight it. */
+  private cancelIntentFor(conversationID: string): void {
+    const threadID = this.cache.conversations.find((c) => c.id === conversationID)?.gmailThreadID;
+    if (threadID) this.outbox.cancel(threadID);
+  }
+
+  private async sendIntent(intent: ArchiveIntent, forceRefresh: boolean): Promise<void> {
+    if (!tokenStore.load()) throw new Error("Not signed in to Gmail.");
+    const add = intent.kind === "unarchive" ? ["INBOX"] : [];
+    const remove = intent.kind === "archive" ? ["INBOX"] : [];
+    try {
+      const token = await validAccessToken(forceRefresh);
+      this.echoes.note([intent.threadID], add, remove);
+      // Thread level on purpose: it covers a message that arrived after the cache was read, which a
+      // batchModify of cached message ids would leave in the inbox.
+      await new GmailAPIClient(token, { priority: Priority.interactive }).modifyThread(intent.threadID, add, remove);
+    } catch (error) {
+      console.log(`[z8l] ${intent.kind} failed (will retry if it can):`, messageOf(error));
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      throw error;
+    }
+  }
+
+  /** Gmail refused for good, or the retries ran out. Put the thread back where it was, say so, and offer Retry. */
+  private rollBackIntent(intent: ArchiveIntent, message: string): void {
+    const current = this.cache.conversations.find((c) => c.id === intent.conversationID);
+    if (current) {
+      const target = intent.kind === "archive" ? "archive" : "inbox";
+      if (current.mailbox === target) {
+        this.cache = patchConversation(
+          this.cache,
+          intent.conversationID,
+          intent.kind === "archive"
+            ? { mailbox: intent.prev.mailbox, inboxTab: intent.prev.inboxTab }
+            : { mailbox: "archive", inboxTab: null },
+        );
+        this.persist();
+        this.push();
+      }
+    }
+    const payload: WriteFailure = { op: intent.kind, conversationID: intent.conversationID, message };
+    broadcastToWindows("z8l:write-failed", payload);
+  }
+
+  /** A sync just reached Gmail, so the network is up: do not make waiting archives sit out their backoff. */
+  private outboxOnline(): void {
+    if (this.outbox.size === 0) return;
+    this.outbox.retryNow();
+    this.kickOutbox();
+  }
+
+  private kickOutbox(): void {
+    void this.outboxRunner
+      .tick()
+      .catch((error) => console.log("[z8l] label outbox:", messageOf(error)))
+      .finally(() => this.scheduleOutbox());
+  }
+
+  private scheduleOutbox(): void {
+    if (this.outboxTimer) clearTimeout(this.outboxTimer);
+    this.outboxTimer = null;
+    const at = this.outbox.nextWakeAt();
+    if (at === null) return;
+    this.outboxTimer = setTimeout(() => {
+      this.outboxTimer = null;
+      this.kickOutbox();
+    }, Math.max(50, at - Date.now()));
+    this.outboxTimer.unref?.();
   }
 
   async trash(conversationID: string): Promise<void> {
@@ -1083,6 +1224,7 @@ class SyncWorker {
       console.warn("[z8l] trash got a local compose draft; the renderer owns those:", conversationID);
       return;
     }
+    this.cancelIntentFor(conversationID);
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
     if (conversation.mailbox === "drafts") {
@@ -1299,6 +1441,7 @@ class SyncWorker {
         await this.runSync(kind, userVisible, false);
         this.authError = null;
         this.clearQuotaBackoff();
+        this.outboxOnline();
         return true;
       } catch (error) {
         if (error instanceof GmailAPIError && error.isUnauthorized) {
@@ -1306,6 +1449,7 @@ class SyncWorker {
           await this.runSync(kind, userVisible, true);
           this.authError = null;
           this.clearQuotaBackoff();
+          this.outboxOnline();
           return true;
         }
         throw error;
@@ -1394,6 +1538,7 @@ class SyncWorker {
     this.persist();
     this.push();
     console.log(`[z8l] synced ${mail.conversations.length} threads for ${email}`);
+    this.warmNewestBodies();
     await this.refreshPhotos();
   }
 
@@ -1424,6 +1569,7 @@ class SyncWorker {
       console.log(
         `[z8l] live ${email}: ${delta.conversations.length} updated, ${delta.removedConversationIDs.length} removed`,
       );
+      this.warmNewestBodies(delta.conversations.map((c) => c.id));
       await this.refreshPhotos();
     }
   }
@@ -1441,6 +1587,7 @@ class SyncWorker {
     this.persist();
     this.push();
     console.log(`[z8l] peek ${email}: ${mail.conversations.length} new threads`);
+    this.warmNewestBodies(mail.conversations.map((c) => c.id));
     await this.refreshPhotos();
   }
 
@@ -1602,6 +1749,7 @@ class SyncWorker {
 
   /** Write any pending cache change now (quit). */
   flushCache(): void {
+    this.outboxStorage.flush();
     mailStore.flushSync();
   }
 
@@ -1844,26 +1992,54 @@ class SyncWorker {
     console.log("[z8l] sync failed:", messageOf(root));
   }
 
-  /** A banner click. Held until the thread is in the cache, then the next snapshot opens it. */
-  noteNotificationOpen(conversationID: string): void {
-    const id = conversationID.trim();
-    if (!id) return;
-    this.pendingNotificationID = id;
-    if (this.bootstrapped) this.push();
-    void this.queueSync("automatic", false);
+  /** Conversations in the local mailbox, for matching a banner click to a thread. */
+  conversationRefs(): { id: string; gmailThreadID?: string; accountID?: string }[] {
+    if (this.prefs.dataMode !== "real") return [];
+    return this.cache.conversations.map((c) => ({ id: c.id, gmailThreadID: c.gmailThreadID, accountID: c.accountID }));
   }
 
-  /** The pending notification thread, once it is in the cache. Clears it so it opens once. */
-  private takeReadyNotificationOpen(): string | undefined {
-    const id = this.pendingNotificationID;
-    if (!id || !this.cache.conversations.some((conversation) => conversation.id === id)) return undefined;
-    this.pendingNotificationID = null;
-    return id;
+  signedInAccount(): string | null {
+    if (this.uiPreview || this.prefs.dataMode !== "real") return null;
+    return this.cache.account?.email ?? tokenStore.load()?.email ?? null;
+  }
+
+  onMailboxChange(listener: () => void): () => void {
+    this.mailboxListeners.add(listener);
+    return () => this.mailboxListeners.delete(listener);
+  }
+
+  /**
+   * A banner named a thread that is not in the local mailbox (an older thread, another label,
+   * or mail that arrived after the last sync). Fetch that one Gmail thread when its id is
+   * known; otherwise run a sync. Either way the next push lets the click open it.
+   */
+  async loadThreadForOpen(gmailThreadID: string | undefined): Promise<void> {
+    if (this.prefs.dataMode !== "real") return;
+    const email = this.cache.account?.email ?? tokenStore.load()?.email;
+    const threadID = gmailThreadID?.trim();
+    if (!threadID || !email || this.inQuotaBackoff()) {
+      void this.queueSync("automatic", false);
+      return;
+    }
+    try {
+      const token = await validAccessToken();
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", Priority.interactive);
+      if (mail.conversations.length === 0) {
+        void this.queueSync("automatic", false);
+        return;
+      }
+      this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+      this.persist();
+      this.push();
+    } catch (error) {
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      else console.log("[z8l] notification thread fetch failed:", messageOf(error));
+      void this.queueSync("automatic", false);
+    }
   }
 
   /** Send what changed since the last push. Sends nothing when nothing did. */
-  private push(focusConversationID?: string): void {
-    const focus = focusConversationID ?? (this.bootstrapped ? this.takeReadyNotificationOpen() : undefined);
+  private push(focus?: string): void {
     const flags = this.flags();
     const real = flags.dataMode === "real";
     const diff = this.mirror.advance(real ? this.cache : EMPTY_CACHE);
@@ -1879,6 +2055,13 @@ class SyncWorker {
       baseSeq,
       ...(focus ? { focusConversationID: focus } : {}),
     });
+    for (const listener of this.mailboxListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.log("[z8l] mailbox listener failed:", messageOf(error));
+      }
+    }
   }
 
   private pushProgress(): void {

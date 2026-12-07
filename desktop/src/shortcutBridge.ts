@@ -90,9 +90,22 @@ export function startShortcutBridge() {
     );
   }
   if (setMenuShortcuts) {
-    const push = () => setMenuShortcuts(menuItems());
-    push();
-    onShortcutsChanged(push);
+    // Send the rows once, then again only when they differ, and never more than once per burst.
+    let sent = "";
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const flush = () => {
+      timer = null;
+      const items = menuItems();
+      const stamp = JSON.stringify(items);
+      if (stamp === sent) return;
+      sent = stamp;
+      setMenuShortcuts(items);
+    };
+    flush();
+    onShortcutsChanged(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(flush, 150);
+    });
   }
   onMenuAction?.((id) => {
     if (SHORTCUTS.some((item) => item.id === id)) dispatchShortcutAction(id as ShortcutId);

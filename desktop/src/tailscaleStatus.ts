@@ -16,6 +16,8 @@ const STATUS_CHECK_FAILED = "z8l asked Tailscale for its status and got no answe
 function statusFailedDetail(kind: TailscaleSnapshot["statusError"]): string {
   if (kind === "timeout") return "z8l asked Tailscale for its status and it didn’t answer within 4 seconds. Tailscale may be busy or still starting.";
   if (kind === "parse") return "z8l asked Tailscale for its status and couldn’t read the answer.";
+  if (kind === "gui") return "Tailscale answered z8l’s status check by opening itself instead of reporting status. z8l retries every 30 seconds. If it keeps happening, quit and reopen Tailscale.";
+  if (kind === "daemon") return "Tailscale’s background service isn’t running. Open Tailscale and turn it on, or restart it from the menu bar. z8l checks again on its own.";
   return STATUS_CHECK_FAILED;
 }
 

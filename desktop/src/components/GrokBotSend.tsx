@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Check, LoaderCircle } from "lucide-react";
+import { Check } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import { desktopAPI } from "../desktopApi";
 import {
@@ -13,7 +13,7 @@ import {
   rememberGrokAuthRejection,
   useIntegrations,
 } from "../integrations";
-import { eventMatchesShortcut } from "../shortcuts";
+import { eventMatchesShortcut, formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions } from "../store";
 import type { Conversation } from "../types";
 import { grokPreview, grokPreviewFocusKey, grokPreviewOpener, isUiPreviewEnv, type GrokPreviewMode } from "../uiPreview";
@@ -23,7 +23,7 @@ const PAD = 12;
 const PREVIEW_THREAD_ID = "preview-thread";
 
 function previewThreadReady(mode: GrokPreviewMode): boolean {
-  return mode === "on" || mode === "error" || mode === "home" || mode === "focus" || mode === "sending" || mode === "sent";
+  return mode === "on" || mode === "error" || mode === "home" || mode === "focus" || mode === "sending" || mode === "sending-custom" || mode === "sent";
 }
 
 function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
@@ -57,7 +57,7 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
   const grokBot = previewGrokBot(stored);
   const previewSeed = useRef(isUiPreviewEnv() ? grokPreview() : null).current;
   const [open, setOpen] = useState(
-    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "sending" || previewSeed?.mode === "sent",
+    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "sending" || previewSeed?.mode === "sending-custom" || previewSeed?.mode === "sent",
   );
   const triggerRef = useRef<HTMLButtonElement>(null);
   const preview = previewSeed != null;
@@ -125,10 +125,12 @@ function GrokBotSendModal({
   const previewSeed = useRef(isUiPreviewEnv() ? grokPreview() : null).current;
   const preview = previewSeed != null;
   const previewMode = previewSeed?.mode ?? "on";
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(() => (previewMode === "sending-custom" ? "What did they decide on pricing?" : ""));
   const [state, setState] = useState<SendState>(() =>
     previewMode === "sending"
       ? { phase: "sending", key: "summarize" }
+      : previewMode === "sending-custom"
+        ? { phase: "sending", key: "custom" }
       : previewMode === "sent"
         ? { phase: "sent", key: "summarize" }
         : previewMode === "error"
@@ -227,6 +229,8 @@ function GrokBotSendModal({
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
+      // Esc does nothing while a send is in flight, so the result is never lost.
+      if (sending.current) return;
       onClose(true);
     };
     window.addEventListener("keydown", onKey, true);
@@ -351,7 +355,10 @@ function GrokBotSendModal({
     }
   };
 
-  const sendLabel = state.phase === "sending" && state.key === "custom" ? "Sending…" : "Send";
+  const sendingCustom = state.phase === "sending" && state.key === "custom";
+  const sendLabel = sendingCustom ? "Sending…" : "Send";
+  const sendState = sendingCustom ? " is-sending" : typed && !busy ? " is-ready" : " is-empty";
+  const sendChord = formatShortcutLabel(getBinding("send"));
 
   return createPortal(
     <div className="grok-bot-root">
@@ -411,7 +418,7 @@ function GrokBotSendModal({
                     {mine ? (
                       <span className="grok-bot-preset-state" aria-hidden>
                         {state.phase === "sending" ? (
-                          <LoaderCircle size={14} strokeWidth={2} className="grok-spin" />
+                          <span className="grok-bot-spinner" />
                         ) : (
                           <Check size={14} strokeWidth={2.4} />
                         )}
@@ -426,7 +433,7 @@ function GrokBotSendModal({
               <textarea
                 ref={field}
                 value={prompt}
-                disabled={busy}
+                readOnly={busy}
                 rows={2}
                 placeholder="Tell Grok Bot what to do with this thread"
                 aria-keyshortcuts="Meta+Enter"
@@ -456,6 +463,11 @@ function GrokBotSendModal({
           </div>
         ) : null}
         <footer className="grok-bot-actions">
+          {canCompose ? (
+            <span id="grok-bot-send-hint" className="grok-bot-sr-only">
+              Write a prompt or pick an example to send.
+            </span>
+          ) : null}
           <button
             className={selectedKey === "cancel" ? "ghost-chip is-selected" : "ghost-chip"}
             type="button"
@@ -469,12 +481,14 @@ function GrokBotSendModal({
           </button>
           {canCompose ? (
             <button
-              className={"grok-send-btn" + (typed && !busy ? " is-ready" : "") + (selectedKey === "send" ? " is-selected" : "")}
+              className={"primary-chip grok-bot-send" + sendState + (selectedKey === "send" ? " is-selected" : "")}
               type="button"
               data-grok-key="send"
               aria-disabled={!typed || busy}
+              aria-busy={sendingCustom || undefined}
+              aria-describedby={typed ? undefined : "grok-bot-send-hint"}
               aria-keyshortcuts="Meta+Enter"
-              title={typed ? "Send (⌘↵)" : "Write a prompt to send, or pick an option above"}
+              title={typed ? (sendChord && sendChord !== "None" ? `Send (${sendChord})` : "Send") : "Write a prompt or pick an example to send."}
               onClick={() => {
                 if (typed && !busy) void send(prompt, "custom");
                 else if (!typed) field.current?.focus();
@@ -482,14 +496,12 @@ function GrokBotSendModal({
               onFocus={() => markKey("send")}
               onPointerEnter={() => markKey("send")}
             >
-              {state.phase === "sending" && state.key === "custom" ? (
-                <LoaderCircle size={14} strokeWidth={2} className="grok-spin" aria-hidden />
-              ) : null}
+              {sendingCustom ? <span className="grok-bot-spinner" aria-hidden /> : null}
               {sendLabel}
             </button>
           ) : !ready || rejection ? (
             <button
-              className={"grok-send-btn is-ready" + (selectedKey === "settings" ? " is-selected" : "")}
+              className={"primary-chip" + (selectedKey === "settings" ? " is-selected" : "")}
               type="button"
               data-grok-key="settings"
               onClick={openSettings}

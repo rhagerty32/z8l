@@ -95,6 +95,7 @@ const SCREENS = [
   S("grok-unconfigured", "?grok=unconfigured"),
   S("grok-off", "?grok=off"),
   S("grok-sending", "?grok=sending"),
+  S("grok-sending-custom", "?grok=sending-custom"),
   S("grok-sent", "?grok=sent"),
   S("grok-error", "?grok=error"),
   S("grok-custom-prompt", "?grok=home", [["type", "Which day did they say?"], ["wait", 100]]),

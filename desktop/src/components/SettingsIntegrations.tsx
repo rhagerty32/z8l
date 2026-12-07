@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { Check, CircleHelp, Copy, LoaderCircle } from "lucide-react";
+import { Check, CircleHelp, Copy } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
 import tailscaleIcon from "../assets/tailscale.png";
@@ -417,7 +417,7 @@ function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }:
             aria-busy={sending}
             onClick={() => void sendTest()}
           >
-            {sending ? <LoaderCircle size={14} strokeWidth={2} className="grok-spin" aria-hidden /> : null}
+            {sending ? <span className="grok-bot-spinner" aria-hidden /> : null}
             {sending ? "Sending…" : "Send test"}
           </button>
           <p

@@ -300,6 +300,105 @@ export function hslToHex(h: number, s: number, l: number): string {
   return `#${f(0)}${f(8)}${f(4)}`.toUpperCase();
 }
 
+/** Surfaces a primary button can sit on: popover/list, app background, card. */
+export const ACTION_SURFACES: Record<ColorScheme, string[]> = {
+  light: ["#FFFFFF", "#F4F2ED", "#FBFAF7"],
+  dark: ["#121213", "#09090A"],
+};
+
+/** Minimums the primary button must clear on every theme. */
+export const ACTION_MIN_LABEL = 4.5;
+export const ACTION_MIN_SURFACE = 3;
+
+export type ActionPalette = {
+  /** Fill, hover and pressed fills. */
+  bg: string;
+  hover: string;
+  press: string;
+  /** Label on any of the three fills. */
+  ink: string;
+  /** Accent-tinted text on the surfaces (for "Delivered" and similar). */
+  text: string;
+  /** True when the accent has no usable hue (Monochrome), so the fill is solid ink. */
+  mono: boolean;
+};
+
+const ACTION_INK_LIGHT = "#FFFFFF";
+const ACTION_INK_DARK = "#111214";
+const MONO_FILL: Record<ColorScheme, string> = { light: "#1C1D21", dark: "#F4F5F7" };
+
+function chroma(hex: string): number {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return 0;
+  return (Math.max(rgb.r, rgb.g, rgb.b) - Math.min(rgb.r, rgb.g, rgb.b)) / 255;
+}
+
+function minSurfaceContrast(fill: string, scheme: ColorScheme): number {
+  return Math.min(...ACTION_SURFACES[scheme].map((surface) => contrastRatio(fill, surface)));
+}
+
+function shiftLightness(hex: string, delta: number): string {
+  const hsl = hexToHsl(hex);
+  if (!hsl) return hex;
+  return hslToHex(hsl.h, hsl.s, Math.max(0, Math.min(100, hsl.l + delta)));
+}
+
+function fillWorks(fill: string, ink: string, scheme: ColorScheme): boolean {
+  return contrastRatio(fill, ink) >= ACTION_MIN_LABEL && minSurfaceContrast(fill, scheme) >= ACTION_MIN_SURFACE;
+}
+
+/**
+ * Primary-button colors from the theme's accent (`selected`). Keeps the hue, picks a white or near-black
+ * label, and moves lightness only as far as needed (darker in light mode, lighter in dark mode) until the
+ * label is at least 4.5:1 and the fill at least 3:1 against every surface. A hueless accent such as
+ * Monochrome gets a solid ink fill (near-black in light, near-white in dark) with the inverse label.
+ */
+export function actionPalette(accent: string, scheme: ColorScheme): ActionPalette {
+  const base = parseHex(accent) ?? DEFAULT_COLORS[scheme].selected;
+  const mono = chroma(base) < 0.06;
+  const step = scheme === "light" ? -1 : 1;
+  let bg = MONO_FILL[scheme];
+  let ink = scheme === "light" ? ACTION_INK_LIGHT : ACTION_INK_DARK;
+  if (!mono) {
+    // Try both labels, best raw contrast first; keep the one that needs the smallest lightness change.
+    const inks = [ACTION_INK_LIGHT, ACTION_INK_DARK].sort((a, b) => contrastRatio(base, b) - contrastRatio(base, a));
+    let best: { bg: string; ink: string; moved: number } | null = null;
+    for (const candidate of inks) {
+      for (let moved = 0; moved <= 100; moved += 1) {
+        const fill = shiftLightness(base, step * moved);
+        if (fillWorks(fill, candidate, scheme)) {
+          if (!best || moved < best.moved) best = { bg: fill, ink: candidate, moved };
+          break;
+        }
+      }
+    }
+    if (best) {
+      bg = best.bg;
+      ink = best.ink;
+    }
+  }
+  // Hover and pressed step away from the label first (more label contrast); if that would break the
+  // surface rule, they step the other way. Both always clear the same minimums as the fill.
+  const away = ink === ACTION_INK_LIGHT ? -1 : 1;
+  const pick = (delta: number, avoid: string[], dirs: number[]) => {
+    for (const dir of dirs) {
+      for (let d = delta; d >= 2; d -= 1) {
+        const next = shiftLightness(bg, dir * d);
+        if (!avoid.includes(next) && fillWorks(next, ink, scheme)) return next;
+      }
+    }
+    return bg;
+  };
+  const hover = pick(mono ? 8 : 5, [bg], [away, -away]);
+  // Pressed reads as "pushed in": the opposite way from hover when that still passes.
+  const press = pick(mono ? 10 : 6, [bg, hover], [-away, away]);
+  let text = bg;
+  for (let moved = 0; moved <= 100 && minSurfaceContrast(text, scheme) < ACTION_MIN_LABEL; moved += 1) {
+    text = shiftLightness(bg, step * moved);
+  }
+  return { bg, hover, press, ink, text, mono };
+}
+
 export function paletteFromHue(hue: number): Record<ColorScheme, ThemeColors> {
   const h = ((hue % 360) + 360) % 360;
   const presenceH = (h + 148) % 360;
@@ -528,6 +627,12 @@ export function applyColorTheme(next: ColorThemeState = state) {
     root.style.setProperty("--unread-bg", tint);
     root.style.setProperty("--ring", colors.selected);
   }
+  const action = actionPalette(colors.selected, scheme);
+  root.style.setProperty("--action", action.bg);
+  root.style.setProperty("--action-hover", action.hover);
+  root.style.setProperty("--action-press", action.press);
+  root.style.setProperty("--action-ink", action.ink);
+  root.style.setProperty("--action-text", action.text);
   root.style.setProperty("--unread-accent", colors.presence);
   if (presenceRgb) {
     const wash = `rgba(${presenceRgb.r}, ${presenceRgb.g}, ${presenceRgb.b}, 0.22)`;

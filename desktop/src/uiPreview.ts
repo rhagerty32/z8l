@@ -36,7 +36,7 @@ export function listStatePreview(): ListStatePreview {
   return "off";
 }
 
-export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error" | "home" | "focus" | "return" | "sending" | "sent";
+export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error" | "home" | "focus" | "return" | "sending" | "sending-custom" | "sent";
 
 export type GrokPreview = {
   mode: GrokPreviewMode;
@@ -640,14 +640,14 @@ export function grokPreview(): GrokPreview {
   if (raw === "0" || raw === "off") return { mode: "off", item };
   if (raw === "unconfigured" || raw === "warn" || raw === "key") return { mode: "unconfigured", item };
   if (raw === "error") return { mode: "error", item };
-  if (raw === "home" || raw === "focus" || raw === "return" || raw === "sending" || raw === "sent") return { mode: raw, item };
+  if (raw === "home" || raw === "focus" || raw === "return" || raw === "sending" || raw === "sending-custom" || raw === "sent") return { mode: raw, item };
   return { mode: "on", item };
 }
 
 /** Chip or action key to focus inside a seeded Grok modal. Null keeps the prompt. */
 export function grokPreviewFocusKey(preview: GrokPreview): string | null {
   if (preview.mode === "focus") return preview.item || "summarize";
-  if (preview.mode === "home" || preview.mode === "sending" || preview.mode === "sent" || preview.mode === "error" || preview.mode === "unconfigured" || preview.mode === "off") {
+  if (preview.mode === "home" || preview.mode === "sending" || preview.mode === "sending-custom" || preview.mode === "sent" || preview.mode === "error" || preview.mode === "unconfigured" || preview.mode === "off") {
     return preview.item || null;
   }
   return null;

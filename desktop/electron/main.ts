@@ -357,6 +357,7 @@ function registerIpc() {
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
   ipcMain.handle("z8l:search-mail", (_event, request: unknown) => syncWorker.searchMail(request));
+  ipcMain.handle("z8l:search-files", (_event, request: unknown) => syncWorker.searchFiles(request));
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
       ? syncWorker.resolveMessageID(conversationID, messageID)

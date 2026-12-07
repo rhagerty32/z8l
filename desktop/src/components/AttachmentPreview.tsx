@@ -77,6 +77,7 @@ export function AttachmentPreview({
   src,
   returnFocus,
   onClose,
+  onGoToMessage,
 }: {
   attachment: Attachment;
   message?: Message;
@@ -84,6 +85,8 @@ export function AttachmentPreview({
   /** Opener that receives focus and the presence ring after Escape or keyboard Close. */
   returnFocus?: HTMLElement | null;
   onClose: () => void;
+  /** Opened from search. The third action jumps to the message instead of attaching to whatever thread is open. */
+  onGoToMessage?: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -572,6 +575,20 @@ export function AttachmentPreview({
             >
               Forward
             </button>
+            {onGoToMessage ? (
+            <button
+              className={actionClass("attach")}
+              type="button"
+              data-attach-item=""
+              data-attach-key="attach"
+              title="Open the conversation at this message"
+              onClick={onGoToMessage}
+              onFocus={() => setSelectedKey("attach")}
+              onPointerEnter={() => setSelectedKey("attach")}
+            >
+              Go to message
+            </button>
+            ) : (
             <button
               className={actionClass("attach")}
               type="button"
@@ -585,6 +602,7 @@ export function AttachmentPreview({
             >
               Attach to this thread
             </button>
+            )}
           </div>
         </footer>
       </div>

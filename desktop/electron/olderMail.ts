@@ -120,10 +120,71 @@ export function searchCursorKey(query: string): string {
 }
 
 /**
+ * Gmail has no `type:` operator, so a file type becomes the file extensions (and Gmail's own
+ * document and spreadsheet classes) it stands for. An unknown value is dropped instead of sent,
+ * because `type:zzz` would match nothing at all.
+ */
+const GMAIL_FILE_TYPE: Record<string, string> = {
+  pdf: "filename:pdf",
+  image: "filename:(jpg OR jpeg OR png OR heic OR gif)",
+  doc: "(filename:(doc OR docx OR pages) OR has:document)",
+  sheet: "(filename:(xls OR xlsx OR csv OR numbers) OR has:spreadsheet)",
+};
+const GMAIL_FILE_TYPE_ALIAS: Record<string, string> = {
+  pdfs: "pdf",
+  images: "image",
+  img: "image",
+  photo: "image",
+  photos: "image",
+  docs: "doc",
+  document: "doc",
+  sheets: "sheet",
+  spreadsheet: "sheet",
+};
+
+function gmailFileType(value: string): string | null {
+  const key = value.toLowerCase();
+  const id = GMAIL_FILE_TYPE_ALIAS[key] ?? key;
+  return GMAIL_FILE_TYPE[id] ?? null;
+}
+
+/**
  * What we send as Gmail `q`. The API parses operators, quotes, and `OR`
  * itself. Rewriting a sentence does not reach the website's "Most relevant"
  * set — that ranking is not on `messages.list` or `threads.list`.
+ * The one rewrite is z8l's own `type:` operator, which Gmail does not know.
  */
 export function gmailSearchText(query: string): string {
-  return query.trim().replace(/\s+/g, " ");
+  return query
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/(^| )type:(\S*)/gi, (_all, lead: string, value: string) => {
+      const mapped = gmailFileType(value);
+      return mapped ? `${lead}${mapped}` : "";
+    })
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+/** One page of older mail for the Files section of the command bar. */
+export const FILE_SEARCH_PAGE_SIZE = 20;
+
+/**
+ * Gmail `q` for a file search: only mail with a file on it, whatever the words and operators say.
+ * Returns null when the query has nothing to look for.
+ */
+export function gmailFileSearchText(query: string): string | null {
+  const text = gmailSearchText(query);
+  if (!text) return null;
+  return `has:attachment ${text}`;
+}
+
+/** Request body of a command-bar file search. Anything else is not a search. */
+export function fileSearchRequest(request: unknown): { query: string } | null {
+  if (!request || typeof request !== "object") return null;
+  const query = (request as { query?: unknown }).query;
+  if (typeof query !== "string") return null;
+  const trimmed = query.trim();
+  if (!trimmed || trimmed.length > MAX_SEARCH_QUERY) return null;
+  return gmailFileSearchText(trimmed) ? { query: trimmed } : null;
 }

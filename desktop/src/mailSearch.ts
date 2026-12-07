@@ -1,12 +1,13 @@
 import { scoreFields } from "./commandPaletteMatch.ts";
 import { conversationTitle } from "./format.ts";
 import type { Conversation, GmailLabel, Message, Person } from "./types";
+import { FILE_TYPES, FILE_TYPE_HINT, fileTypeFromValue, fileTypeOf } from "./fileSearch.ts";
 
 const RECENT_KEY = "z8l.mailSearchRecent";
 
 export const MAIL_SEARCH_RECENT_LIMIT = 5;
 
-const OPERATORS = ["from", "to", "subject", "label", "has", "is", "in"] as const;
+const OPERATORS = ["from", "to", "subject", "label", "has", "is", "in", "type", "filename"] as const;
 
 export type MailOperator = (typeof OPERATORS)[number];
 
@@ -19,7 +20,7 @@ export type MailSuggestion = {
   title: string;
   subtitle: string;
   insert: string;
-  icon: "search" | "tag" | "folder";
+  icon: "search" | "tag" | "folder" | "paperclip";
 };
 
 export type MailSearchScope = {
@@ -42,6 +43,8 @@ const OPERATOR_HINT: Record<MailOperator, string> = {
   has: "attachment",
   is: "unread, read, or pinned",
   in: "Mailbox",
+  type: "pdf, image, doc, or sheet",
+  filename: "Words in a file name",
 };
 
 const IS_VALUES = ["unread", "read", "pinned"] as const;
@@ -75,7 +78,7 @@ export function tokenizeMailQuery(query: string): MailQueryToken[] {
   const raw = query.trim();
   if (!raw) return [];
   return raw.split(/\s+/).map((part) => {
-    const match = /^(from|to|subject|label|has|is|in):(.*)$/i.exec(part);
+    const match = /^(from|to|subject|label|has|is|in|type|filename):(.*)$/i.exec(part);
     if (!match) return { kind: "text", value: part };
     return { kind: "op", op: match[1].toLowerCase() as MailOperator, value: match[2] };
   });
@@ -107,7 +110,7 @@ export function mailOperatorSuggestions(
 ): MailSuggestion[] {
   const token = activeMailToken(query);
   if (!token) return [];
-  const split = /^(from|to|subject|label|has|is|in):(.*)$/i.exec(token);
+  const split = /^(from|to|subject|label|has|is|in|type|filename):(.*)$/i.exec(token);
   if (!split) {
     const prefix = token.toLowerCase();
     return OPERATORS.filter((op) => op.startsWith(prefix)).map((op) => ({
@@ -115,7 +118,7 @@ export function mailOperatorSuggestions(
       title: `${op}:`,
       subtitle: OPERATOR_HINT[op],
       insert: `${op}:`,
-      icon: op === "label" ? "tag" : op === "in" ? "folder" : "search",
+      icon: op === "label" ? "tag" : op === "in" ? "folder" : op === "type" || op === "filename" ? "paperclip" : "search",
     }));
   }
 
@@ -124,6 +127,14 @@ export function mailOperatorSuggestions(
   const value = split[2].toLowerCase();
   if (op === "from" || op === "to") return personSuggestions(op, value, input);
   if (op === "label") return labelSuggestions(value, input.labels);
+  if (op === "type") {
+    // A finished type (type:pdf) needs no suggestion: the Files section already shows the result.
+    if ((FILE_TYPES as readonly string[]).includes(value)) return [];
+    return FILE_TYPES.filter((id) => !value || id.startsWith(value)).map((id) => ({
+      id: `op-type-${id}`, title: id, subtitle: FILE_TYPE_HINT[id], insert: `type:${id} `, icon: "paperclip" as const,
+    }));
+  }
+  if (op === "filename") return [];
   if (op === "has") return enumSuggestions(op, value, [{ id: "attachment", title: "attachment", subtitle: "Threads with a file" }]);
   if (op === "is") {
     return enumSuggestions(
@@ -326,6 +337,11 @@ function operatorMatches(
     if (!attachment) return false;
     return messages.some((message) => message.attachments.length > 0);
   }
+  if (op === "type") {
+    const type = fileTypeFromValue(needle);
+    return Boolean(type) && messages.some((message) => message.attachments.some((file) => fileTypeOf(file) === type));
+  }
+  if (op === "filename") return messages.some((message) => message.attachments.some((file) => file.filename.toLowerCase().includes(needle)));
   if (op === "is") return isMatch(conversation, needle);
   return inMatch(conversation, scope.snoozed, needle);
 }

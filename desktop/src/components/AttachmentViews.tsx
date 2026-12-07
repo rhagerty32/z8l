@@ -1,6 +1,11 @@
-import { ChevronDown, Download, Eye, Forward, ArrowUpToLine } from "lucide-react";
+import { ChevronDown, Download, Eye, Forward, ArrowUpToLine, X } from "lucide-react";
+import { Icon } from "../icons";
+import { railMatches } from "../fileSearch.ts";
+import { highlightName } from "./FileSearchViews";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { stepPersonItem } from "../personPopoverNav";
+import { eventMatchesShortcut } from "../shortcuts";
+import { filesPreview } from "../uiPreview";
 import { beginAttachmentDrag, endAttachmentDrag } from "../attachmentDrag";
 import { beginNativeAttachmentDrag, canStartNativeAttachmentDrag, primeAttachmentFileDrag } from "../attachmentFileDrag";
 import { downloadAttachment, forwardAttachment } from "../attachmentFileActions";
@@ -10,7 +15,7 @@ import type { Attachment, Message } from "../types";
 import { ContextMenu, MenuItem, placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
 import { createPortal } from "react-dom";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
-import { EmptyState } from "./EmptyState";
+import { EmptyState, SurfaceHint } from "./EmptyState";
 import { lazyView } from "./lazyView";
 import {
   dedupeKey,
@@ -202,17 +207,17 @@ export function attachmentMetaLine(
   return parts.join(" · ");
 }
 
-function isPdfFile(file: Attachment, src: string | null): boolean {
+export function isPdfFile(file: Attachment, src: string | null): boolean {
   if (file.filename.toLowerCase().endsWith(".pdf")) return true;
   return mimeFromSrc(src) === "application/pdf";
 }
 
-function isImageFile(file: Attachment, src: string | null): boolean {
+export function isImageFile(file: Attachment, src: string | null): boolean {
   if (file.kind === "image") return true;
   return Boolean(mimeFromSrc(src)?.startsWith("image/"));
 }
 
-function usePdfPages(src: string | null): { pages: string[]; failed: boolean } {
+export function usePdfPages(src: string | null): { pages: string[]; failed: boolean } {
   const [pages, setPages] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -240,7 +245,7 @@ function usePdfPages(src: string | null): { pages: string[]; failed: boolean } {
 }
 
 /** Local bytes, or a Gmail fetch for images and PDFs so the tile can show a page. */
-function useTilePreview(file: Attachment, message?: Message) {
+export function useTilePreview(file: Attachment, message?: Message) {
   const local = attachmentPreviewSrc(file, message);
   const [src, setSrc] = useState<string | null>(local);
   const [loading, setLoading] = useState(false);
@@ -370,10 +375,12 @@ function AttachmentTile({
   copies = 1,
   sends,
   inMessage = 1,
+  nameIndexes = [],
 }: {
   file: Attachment;
   message: Message;
   senderName?: string;
+  nameIndexes?: number[];
   compact?: boolean;
   copies?: number;
   sends?: { file: Attachment; message: Message }[];
@@ -433,7 +440,7 @@ function AttachmentTile({
           )}
         </div>
         <div className="attach-tile-copy">
-          <strong>{file.filename}</strong>
+          <strong>{highlightName(file.filename, nameIndexes, "file-name-hit")}</strong>
           <span>{meta}</span>
           {copies > 1 && !compact ? (
             <>
@@ -776,6 +783,9 @@ export function AttachmentView({
   );
 }
 
+/** The Files view filter shows once a thread has this many files. Fewer fit on one screen. */
+export const RAIL_FILTER_MIN = 6;
+
 export function ThreadAttachmentRail({
   files,
   senderName,
@@ -783,31 +793,105 @@ export function ThreadAttachmentRail({
   files: ThreadFile[];
   senderName: (email: string) => string;
 }) {
+  const [query, setQuery] = useState(() => filesPreview().filter);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const showFilter = files.length >= RAIL_FILTER_MIN;
+  // Find in threads searches message text, which is not on screen here, so ⌘F goes to the filter.
+  useEffect(() => {
+    if (!showFilter) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!eventMatchesShortcut(event, "findInThread")) return;
+      const input = inputRef.current;
+      if (!input || input.closest(".is-inactive")) return;
+      if (document.querySelector("[aria-modal='true']")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      input.focus();
+      input.select();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [showFilter]);
   if (files.length === 0) {
     return (
       <div className="thread-files-empty">
         <EmptyState
-          well
-          kicker="Files"
           title="No attachments"
-          detail="Files shared in this conversation appear here."
+          detail="Files in this conversation will show up here."
           art={<EmptyIllustration name="no-attachments" />}
         />
       </div>
     );
   }
+  const filtering = showFilter && Boolean(query.trim());
+  const shown = files
+    .map((entry) => ({ entry, hit: filtering ? railMatches(entry.file, senderName(entry.message.from), query) : [] }))
+    .filter((row): row is { entry: ThreadFile; hit: number[] } => row.hit !== null);
+  const clear = () => {
+    setQuery("");
+    inputRef.current?.focus();
+  };
   return (
-    <div className="thread-file-rail">
-      {files.map(({ file, message, copies, sends }) => (
-        <AttachmentTile
-          key={file.id}
-          file={file}
-          message={message}
-          senderName={senderName(message.from)}
-          copies={copies}
-          sends={sends}
-        />
-      ))}
+    <div className="thread-files">
+      {showFilter ? (
+        <div className="thread-files-filter" role="search">
+          <label className={filtering ? "thread-files-well is-filtering" : "thread-files-well"}>
+            <Icon name="search" size={13} />
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                // First Esc clears the filter; the next one leaves the field.
+                event.preventDefault();
+                event.stopPropagation();
+                if (query) setQuery("");
+                else inputRef.current?.blur();
+              }}
+              placeholder={`Filter ${files.length} files`}
+              aria-label={`Filter ${files.length} files by name, type, or sender`}
+              spellCheck={false}
+              autoComplete="off"
+            />
+            {filtering ? (
+              <>
+                {shown.length > 0 ? (
+                  <span className="thread-files-count" aria-live="polite">
+                    {shown.length} of {files.length}
+                  </span>
+                ) : null}
+                <button type="button" className="thread-files-clear" aria-label="Clear filter" title="Clear filter" onClick={clear}>
+                  <X size={13} strokeWidth={1.9} aria-hidden />
+                </button>
+              </>
+            ) : null}
+          </label>
+        </div>
+      ) : null}
+      {shown.length === 0 ? (
+        <div className="thread-files-empty is-filtered">
+          <EmptyState
+            title={`No files match \u201c${query.trim()}\u201d`}
+            detail="Try part of a file name, a type like pdf or sheet, or who sent it."
+            hint={<SurfaceHint label="Clear filter" onClick={clear} />}
+          />
+        </div>
+      ) : (
+        <div className="thread-file-rail">
+          {shown.map(({ entry: { file, message, copies, sends }, hit }) => (
+            <AttachmentTile
+              key={file.id}
+              file={file}
+              message={message}
+              senderName={senderName(message.from)}
+              copies={copies}
+              sends={sends}
+              nameIndexes={filtering ? hit : []}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

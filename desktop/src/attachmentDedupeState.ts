@@ -73,3 +73,28 @@ export function onRevealAttachment(handler: (messageID: string, attachmentID: st
   window.addEventListener(REVEAL_EVENT, listener);
   return () => window.removeEventListener(REVEAL_EVENT, listener);
 }
+
+/** A reveal asked for before its thread was on screen (a jump from search). Kept briefly, then dropped. */
+const PENDING_REVEAL_MS = 6000;
+let pendingReveal: { messageID: string; attachmentID: string; until: number } | null = null;
+
+/** Like `revealAttachment`, but remembered, so a thread that is still opening can pick it up when it mounts. */
+export function revealAttachmentWhenOpen(messageID: string, attachmentID: string): void {
+  pendingReveal = { messageID, attachmentID, until: Date.now() + PENDING_REVEAL_MS };
+  revealAttachment(messageID, attachmentID);
+}
+
+/** The remembered reveal, if it is still fresh and belongs to a message in this thread. Does not clear it. */
+export function pendingRevealFor(hasMessage: (messageID: string) => boolean): { messageID: string; attachmentID: string } | null {
+  if (!pendingReveal) return null;
+  if (Date.now() > pendingReveal.until) {
+    pendingReveal = null;
+    return null;
+  }
+  return hasMessage(pendingReveal.messageID) ? pendingReveal : null;
+}
+
+/** Call once the card was found and scrolled to. */
+export function clearPendingReveal(messageID: string, attachmentID: string): void {
+  if (pendingReveal?.messageID === messageID && pendingReveal.attachmentID === attachmentID) pendingReveal = null;
+}

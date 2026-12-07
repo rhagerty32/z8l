@@ -5,6 +5,17 @@ import type { LoadOlderRequest, LoadOlderResult } from "./olderMail.ts";
 /** Gmail `q` search. `more` asks for the next page of the same query. */
 export type SearchMailRequest = { query: string; more?: boolean };
 
+/** Older files for the command bar: Gmail mail with a file that matches `query`, cached so local search finds them. */
+export type SearchFilesRequest = { query: string };
+
+export type SearchFilesResult = {
+  /** Threads that were not cached before and are now. */
+  added: number;
+  /** A newer search replaced this one. */
+  stale?: boolean;
+  error?: string;
+};
+
 export type SearchMailResult = {
   conversationIDs: string[];
   exhausted: boolean;
@@ -398,6 +409,8 @@ export type DesktopAPI = {
   loadOlder?: (request: LoadOlderRequest) => Promise<LoadOlderResult>;
   /** One page of Gmail search across the whole mailbox. */
   searchMail?: (request: SearchMailRequest) => Promise<SearchMailResult>;
+  /** Command-bar Files: one page of Gmail mail with files, cached into the mailbox. */
+  searchFiles?: (request: SearchFilesRequest) => Promise<SearchFilesResult>;
   hydrateThread: (id: string) => Promise<void>;
   /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (ids: string[]) => Promise<void>;

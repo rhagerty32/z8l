@@ -63,6 +63,19 @@ const SCREENS = [
   S("recipients-typeahead", "?recipients=typeahead"),
   S("search", "", [["key", "/"], ["type", "lodge"], ["wait", 300]]),
   S("find-bar", "?find=hits"),
+  // Attachment search (#34): Files in the command bar, and the filter in a thread's Files view.
+  S("palette-files", "?files=1&palette=filter&q=invoice"),
+  S("palette-files-active", "?files=1&palette=filter&q=invoice", [["key", "ArrowDown"], ["key", "ArrowDown"], ["wait", 200]]),
+  S("palette-files-type", "?files=1&palette=filter&q=invoice%20type:pdf%20"),
+  S("palette-files-suggest", "?files=1&palette=filter&q=invoice%20type:"),
+  S("palette-files-empty", "?files=1&palette=filter&q=w-9%20type:sheet%20"),
+  S("palette-files-loading", "?files=1&remote=loading&palette=filter&q=lease"),
+  S("palette-files-error", "?files=1&remote=error&palette=filter&q=lease"),
+  S("palette-files-preview", "?files=1&palette=filter&q=invoice", [["key", "ArrowDown"], ["key", "Enter"], ["wait", 700]]),
+  S("files-view", "?files=rail"),
+  S("files-view-filtered", "?files=rail&filesq=logo"),
+  S("files-view-type-word", "?files=rail&filesq=pdf"),
+  S("files-view-no-match", "?files=rail&filesq=contract"),
   S("snooze-picker", "?picker=snooze"),
   S("label-picker", "?picker=label"),
   S("move-picker", "?picker=move"),
@@ -242,7 +255,7 @@ class Cdp {
   send(method, params = {}) { const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => this.pending.set(id, { res, rej })); }
   async eval(expression) { const r = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }
 }
-const KEYS = { Escape: [27, "Escape"], Enter: [13, "Enter"], Tab: [9, "Tab"], ",": [188, "Comma"], "/": [191, "Slash"], "?": [191, "Slash"], Shift: [16, "ShiftLeft"], Control: [17, "ControlLeft"] };
+const KEYS = { Escape: [27, "Escape"], Enter: [13, "Enter"], ArrowDown: [40, "ArrowDown"], Tab: [9, "Tab"], ",": [188, "Comma"], "/": [191, "Slash"], "?": [191, "Slash"], Shift: [16, "ShiftLeft"], Control: [17, "ControlLeft"] };
 async function press(cdp, combo) {
   const parts = combo.split("+"); const key = parts.pop();
   const mods = { Alt: 1, Control: 2, Meta: 4, Shift: 8 }; let modifiers = 0; for (const p of parts) modifiers |= mods[p] ?? 0;

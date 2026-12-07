@@ -39,7 +39,7 @@ import {
 import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { mailMatches } from "./mailSearch";
-import { isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
+import { filesPreview, isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -1573,6 +1573,12 @@ export async function boot() {
   try {
     const snapshot = await api.bootstrap();
     applySnapshot(snapshot, true);
+    // UI preview only: a mailbox with files, for the command bar and Files view screens.
+    if (filesPreview().seed) {
+      const { filesPreviewSnapshot } = await import("./uiPreviewFiles");
+      applySnapshot(filesPreviewSnapshot(), true);
+      if (filesPreview().rail) actions().openConversation("pv-c1");
+    }
     const status = await api.draftStatus?.();
     if (status) {
       set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });

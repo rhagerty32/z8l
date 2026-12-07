@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gmailSearchText, listUntilNew, olderQuery, searchCursorKey, searchQuery, type ThreadIdPage } from "./olderMail.js";
+import { fileSearchRequest, gmailFileSearchText, gmailSearchText, listUntilNew, olderQuery, searchCursorKey, searchQuery, type ThreadIdPage } from "./olderMail.js";
 
 function pages(list: ThreadIdPage[]) {
   const seen: (string | undefined)[] = [];
@@ -89,4 +89,33 @@ test("local views and forged label ids are not a Gmail list", () => {
   assert.equal(olderQuery({ kind: "label", id: "INBOX" }), null);
   assert.equal(olderQuery({ kind: "label", id: "Label_" }), null);
   assert.equal(olderQuery(null), null);
+});
+
+test("z8l's type: operator is sent to Gmail as the files it stands for", () => {
+  assert.equal(gmailSearchText("type:pdf"), "filename:pdf");
+  assert.equal(gmailSearchText("invoice type:pdf"), "invoice filename:pdf");
+  assert.equal(gmailSearchText("TYPE:Image logo"), "filename:(jpg OR jpeg OR png OR heic OR gif) logo");
+  assert.equal(gmailSearchText("budget type:sheet"), "budget (filename:(xls OR xlsx OR csv OR numbers) OR has:spreadsheet)");
+  assert.equal(gmailSearchText("type:docs"), "(filename:(doc OR docx OR pages) OR has:document)");
+  assert.equal(gmailSearchText("w-9 type:zzz"), "w-9");
+  assert.equal(gmailSearchText("type:"), "");
+  // Only a whole operator is rewritten.
+  assert.equal(gmailSearchText("subtype:pdf"), "subtype:pdf");
+  assert.equal(gmailSearchText("filename:lease from:maya"), "filename:lease from:maya");
+});
+
+test("a file search asks Gmail for mail with files on it", () => {
+  assert.equal(gmailFileSearchText("lease.pdf"), "has:attachment lease.pdf");
+  assert.equal(gmailFileSearchText("  invoice   type:pdf "), "has:attachment invoice filename:pdf");
+  assert.equal(gmailFileSearchText("type:nonsense"), null);
+  assert.equal(gmailFileSearchText("   "), null);
+});
+
+test("a file search request needs a query string of sane length", () => {
+  assert.deepEqual(fileSearchRequest({ query: "  invoice " }), { query: "invoice" });
+  assert.equal(fileSearchRequest({ query: "" }), null);
+  assert.equal(fileSearchRequest({ query: 7 }), null);
+  assert.equal(fileSearchRequest({ query: "x".repeat(501) }), null);
+  assert.equal(fileSearchRequest(null), null);
+  assert.equal(fileSearchRequest("invoice"), null);
 });

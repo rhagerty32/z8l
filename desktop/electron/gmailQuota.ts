@@ -101,7 +101,16 @@ export const DEFAULT_LIMITS = {
   maxConcurrent: 4,
 };
 
-export type LimiterOptions = Partial<typeof DEFAULT_LIMITS> & { clock?: Clock };
+/**
+ * Headroom background calls leave for the user. Sync, polling and prefetch only start when the
+ * bucket would still hold this much afterwards (capped at the burst), and never take the last
+ * concurrency slot. Sustained background throughput is unchanged (the bucket refills at the same
+ * rate); what changes is that opening a thread finds budget and a free slot waiting instead of
+ * queuing behind a sync burst. 0 turns the reserve (budget and slot) off.
+ */
+export const INTERACTIVE_RESERVE_UNITS = 120;
+
+export type LimiterOptions = Partial<typeof DEFAULT_LIMITS> & { clock?: Clock; interactiveReserve?: number };
 
 type Waiter = {
   cost: number;
@@ -126,8 +135,11 @@ export class GmailLimiter {
   private pumping = false;
   private slotWake: (() => void) | null = null;
   private usage: UsageEvent[] = [];
+  private arrivalWake: (() => void) | null = null;
+  readonly interactiveReserve: number;
 
   constructor(options: LimiterOptions = {}) {
+    this.interactiveReserve = options.interactiveReserve ?? INTERACTIVE_RESERVE_UNITS;
     this.ratePerSec = options.ratePerSec ?? DEFAULT_LIMITS.ratePerSec;
     this.burst = options.burst ?? DEFAULT_LIMITS.burst;
     this.maxConcurrent = options.maxConcurrent ?? DEFAULT_LIMITS.maxConcurrent;
@@ -156,7 +168,24 @@ export class GmailLimiter {
           });
         },
       });
+      // A pump asleep on a background call's budget wakes up for a more urgent one.
+      this.arrivalWake?.();
       void this.pump();
+    });
+  }
+
+  /** Sleep, but wake early when a new call arrives. */
+  private napUntilArrival(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (this.arrivalWake === finish) this.arrivalWake = null;
+        resolve();
+      };
+      this.arrivalWake = finish;
+      void this.clock.sleep(ms).then(finish);
     });
   }
 
@@ -236,21 +265,31 @@ export class GmailLimiter {
           await this.clock.sleep(this.pausedUntil - now);
           continue;
         }
-        if (this.inFlight >= this.maxConcurrent) {
+        this.waiters.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
+        const head = this.waiters[0]!;
+        const background = head.priority >= Priority.background;
+        const reserving = background && this.interactiveReserve > 0;
+        const slots = reserving && this.maxConcurrent > 1 ? this.maxConcurrent - 1 : this.maxConcurrent;
+        if (this.inFlight >= slots) {
           await new Promise<void>((resolve) => {
-            this.slotWake = () => {
-              this.slotWake = null;
+            const wake = () => {
+              if (this.slotWake === wake) this.slotWake = null;
+              if (this.arrivalWake === wake) this.arrivalWake = null;
               resolve();
             };
+            this.slotWake = wake;
+            // A background call waiting on the reserved slot gives way to a new urgent call.
+            if (background) this.arrivalWake = wake;
           });
           continue;
         }
-        this.waiters.sort((a, b) => a.priority - b.priority || a.seq - b.seq);
-        const head = this.waiters[0]!;
         // A call bigger than the burst is allowed once the bucket is full; it borrows against future tokens.
-        const need = Math.min(head.cost, this.burst);
+        const reserve = background ? this.interactiveReserve : 0;
+        const need = Math.min(head.cost + reserve, this.burst);
         if (this.tokens < need) {
-          await this.clock.sleep(Math.max(1, Math.ceil(((need - this.tokens) / this.ratePerSec) * 1000)));
+          const ms = Math.max(1, Math.ceil(((need - this.tokens) / this.ratePerSec) * 1000));
+          if (background) await this.napUntilArrival(ms);
+          else await this.clock.sleep(ms);
           continue;
         }
         this.waiters.shift();

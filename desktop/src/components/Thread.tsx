@@ -1,3 +1,4 @@
+import { partialSnippetText } from "../partialSnippet";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { createPortal } from "react-dom";
@@ -15,6 +16,7 @@ import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, replyToTarget, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
+import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
@@ -1433,6 +1435,35 @@ function useShowAfter(active: boolean, delay = MESSAGE_LOADING_DELAY_MS): boolea
   return show;
 }
 
+/**
+ * When the snippet turns into the full body, the bubble must not shrink under the reader (the
+ * "Loading the rest" line goes away, and a short body can be shorter than snippet + loader).
+ * Hold the height it had while loading as a floor; the full body only ever grows it.
+ */
+function useHoldHeightOnFill(ref: { current: HTMLElement | null }, partial: boolean, messageID: string) {
+  const loadingHeight = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (partial) {
+      el.style.minHeight = "";
+      const measure = () => {
+        loadingHeight.current = el.getBoundingClientRect().height;
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    const held = loadingHeight.current;
+    loadingHeight.current = null;
+    if (held && held > el.getBoundingClientRect().height) {
+      el.style.minHeight = `${Math.ceil(held)}px`;
+    }
+    return undefined;
+  }, [ref, partial, messageID]);
+}
+
 function Bubble({
   message,
   person,
@@ -1505,8 +1536,10 @@ function Bubble({
   const showRail = runStyle === "spine" && (grouped || runRole === "first");
   const showAvatar = !grouped;
   const prefs = useAppPrefs();
-  const previewCap = previewBodyCap(prefs.messagePreviewLength);
+  const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
+  const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
   const bubbleRef = useRef<HTMLDivElement>(null);
+  useHoldHeightOnFill(bubbleRef, Boolean(message.isPartial), message.id);
 
   const personFiles = uniqueFilesNow(
     threadMessages.filter((item) => item.from.toLowerCase() === who.email.toLowerCase()),
@@ -1862,7 +1895,7 @@ function Bubble({
             </div>
           ) : null}
           <MessageBody
-            message={{ ...message, body: visibleBody }}
+            message={{ ...message, body: message.isPartial ? partialSnippetText(visibleBody) : visibleBody }}
             findQuery={findQuery}
             findHit={findHit}
             hideSignature={!isSigHit}
@@ -1881,6 +1914,19 @@ function Bubble({
               </span>
               Loading the rest
             </div>
+          ) : null}
+          {expandable && (clamped || !isLatest) ? (
+            <button
+              type="button"
+              className="bubble-more"
+              aria-expanded={bodyOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                setBodyOpen((open) => !open);
+              }}
+            >
+              {bodyOpen ? "Show less" : richLayout ? "Show full email" : "Show more"}
+            </button>
           ) : null}
           <AttachmentList message={message} />
         </div>

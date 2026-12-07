@@ -108,6 +108,27 @@ test("limiter caps requests in flight", async () => {
   let inFlight = 0;
   let maxSeen = 0;
   const jobs = Array.from({ length: 8 }, () =>
+    limiter.run(
+      1,
+      async () => {
+        inFlight += 1;
+        maxSeen = Math.max(maxSeen, inFlight);
+        await clock.sleep(50);
+        inFlight -= 1;
+      },
+      Priority.interactive,
+    ),
+  );
+  await clock.settle(Promise.all(jobs));
+  assert.equal(maxSeen, 2);
+});
+
+test("background calls leave one slot free for the user", async () => {
+  const clock = new FakeClock();
+  const limiter = new GmailLimiter({ clock, maxConcurrent: 4, ratePerSec: 1000, burst: 1000 });
+  let inFlight = 0;
+  let maxSeen = 0;
+  const jobs = Array.from({ length: 8 }, () =>
     limiter.run(1, async () => {
       inFlight += 1;
       maxSeen = Math.max(maxSeen, inFlight);
@@ -116,7 +137,21 @@ test("limiter caps requests in flight", async () => {
     }),
   );
   await clock.settle(Promise.all(jobs));
-  assert.equal(maxSeen, 2);
+  assert.equal(maxSeen, 3);
+});
+
+test("opening a thread during a sync burst starts at once: background keeps budget in reserve", async () => {
+  const clock = new FakeClock();
+  const limiter = new GmailLimiter({ clock });
+  const t0 = clock.now();
+  // A sync burst of metadata reads (40 units each) queued first.
+  const sync = Array.from({ length: 12 }, () => limiter.run(40, async () => undefined, Priority.background));
+  await tick();
+  let openedAt = -1;
+  const open = limiter.run(120, async () => void (openedAt = clock.now()), Priority.interactive);
+  await clock.settle(Promise.all([open, ...sync]));
+  // Without the reserve the burst drained the bucket and the open waited ~1.7s for 120 units.
+  assert.ok(openedAt - t0 <= 400, `open waited ${openedAt - t0}ms`);
 });
 
 test("pauseFor holds every queued call and restarts the bucket empty", async () => {

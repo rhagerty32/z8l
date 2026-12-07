@@ -17,7 +17,7 @@ import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortc
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { desktopAPI } from "../desktopApi";
 import { loadOlderRequest } from "../olderMail";
-import { actions, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, type AppState } from "../store";
+import { actions, leaveThreadHover, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
@@ -960,6 +960,8 @@ const PinCell = memo(function PinCell({
       tabIndex={0}
       aria-selected={checked}
       onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, "")}
+      onPointerEnter={() => warmThreadOnHover(conversation.id)}
+      onPointerLeave={() => leaveThreadHover(conversation.id)}
       onClick={(event) => clickConversation(event, conversation.id)}
       onDoubleClick={(event) => runThreadDoubleClick(conversation.id, event.currentTarget)}
       onContextMenu={(e) => {
@@ -1075,6 +1077,8 @@ const ConversationRow = memo(function ConversationRow({
       tabIndex={0}
       aria-selected={checked}
       onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, preview)}
+      onPointerEnter={() => warmThreadOnHover(conversation.id)}
+      onPointerLeave={() => leaveThreadHover(conversation.id)}
       onClick={(event) => clickConversation(event, conversation.id)}
       onDoubleClick={(event) => runThreadDoubleClick(conversation.id, event.currentTarget)}
       onContextMenu={(e) => {

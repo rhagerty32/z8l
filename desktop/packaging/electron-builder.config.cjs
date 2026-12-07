@@ -1,6 +1,4 @@
-const TEAM_ID = "Y334ZZ5CZ4";
 const signed = Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
-const teamId = process.env.APPLE_TEAM_ID || TEAM_ID;
 const notarize = signed && Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD);
 const provisioningProfile = process.env.APPLE_PROVISIONING_PROFILE || "";
 const push = signed && Boolean(provisioningProfile);
@@ -41,7 +39,7 @@ module.exports = {
     entitlements: push ? "packaging/entitlements.mac.push.plist" : "packaging/entitlements.mac.plist",
     entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
     provisioningProfile: push ? provisioningProfile : undefined,
-    notarize: notarize ? { teamId } : false,
+    notarize,
   },
   dmg: {
     title: "z8l",

@@ -6,18 +6,12 @@ import {
 } from "./format";
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
 import { z8lBucketFor } from "./inboxSort";
+import { shouldShowLocalMailBanner } from "./mailNotificationPolicy";
 import type { Conversation, Message, Person } from "./types";
 
 const MAX_BANNERS = 8;
 
-/** A focused window is already showing the mail. Apple push covers every other case. */
-export function shouldShowLocalMailBanner(
-  policy: { focused: boolean; remote: boolean } | null,
-  windowFocused = false,
-): boolean {
-  if (policy) return !policy.focused && !policy.remote;
-  return !windowFocused;
-}
+export { shouldShowLocalMailBanner };
 
 let primed = false;
 const knownIDs = new Set<string>();

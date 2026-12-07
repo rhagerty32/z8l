@@ -1,21 +1,23 @@
 import { app, BrowserWindow, nativeImage, systemPreferences, type NativeImage } from "electron";
 import fs from "node:fs";
+import {
+  createIconApplier,
+  isAppIconStyle,
+  resolveAppIconStyle,
+  type AppIconStyle,
+  type PlatedIcon,
+} from "./appIconChoice.js";
 import { bundledAppIcon } from "./config.js";
-import { prefsStore, type AppIconStyle } from "./mailStore.js";
+import { prefsStore } from "./mailStore.js";
 
 export type { AppIconStyle };
-
-type PlatedIcon = Exclude<AppIconStyle, "system">;
+export { isAppIconStyle };
 
 const FILES: Record<PlatedIcon, string> = {
   light: "AppIconLight.png",
   dark: "AppIconDark.png",
   clear: "AppIconClear.png",
 };
-
-export function isAppIconStyle(value: unknown): value is AppIconStyle {
-  return value === "system" || value === "light" || value === "dark" || value === "clear";
-}
 
 /** Mac appearance, not the in-app light/dark override. */
 export function deviceIsDark(): boolean {
@@ -30,28 +32,65 @@ export function deviceIsDark(): boolean {
 }
 
 export function resolvedAppIconStyle(style: AppIconStyle = prefsStore.load().appIcon): PlatedIcon {
-  if (style === "system") return deviceIsDark() ? "dark" : "light";
-  return style;
+  return resolveAppIconStyle(style, deviceIsDark());
 }
 
 export function appIconPath(style: PlatedIcon): string {
   return bundledAppIcon(FILES[style]);
 }
 
-export function loadAppIcon(style: AppIconStyle): NativeImage | undefined {
-  const file = appIconPath(resolvedAppIconStyle(style));
-  if (!fs.existsSync(file)) return undefined;
+function loadPlatedIcon(icon: PlatedIcon): NativeImage | undefined {
+  const file = appIconPath(icon);
+  if (!file || !fs.existsSync(file)) return undefined;
   const image = nativeImage.createFromPath(file);
   if (image.isEmpty()) return undefined;
   // Brand icons are already composed on the 1024 Apple icon grid.
   return image;
 }
 
-export function applyDockIcon(style: AppIconStyle = prefsStore.load().appIcon): void {
-  const image = loadAppIcon(style);
-  if (!image) return;
-  if (process.platform === "darwin") app.dock?.setIcon(image);
-  for (const win of BrowserWindow.getAllWindows()) win.setIcon(image);
+export function loadAppIcon(style: AppIconStyle): NativeImage | undefined {
+  return loadPlatedIcon(resolvedAppIconStyle(style));
+}
+
+const dockIcon = createIconApplier((icon) => {
+  const image = loadPlatedIcon(icon);
+  if (!image) return false;
+  try {
+    if (process.platform === "darwin") app.dock?.setIcon(image);
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.setIcon(image);
+    }
+    return true;
+  } catch (error) {
+    console.warn("[z8l] app icon not applied", error);
+    return false;
+  }
+});
+
+/**
+ * Puts the saved icon on the Dock tile. Safe to call often: it only touches
+ * the Dock when the resolved icon actually changes, so launch, ready and
+ * every nativeTheme "updated" don't make the tile blink.
+ */
+export function applyDockIcon(
+  style: AppIconStyle = prefsStore.load().appIcon,
+  options: { force?: boolean } = {},
+): boolean {
+  return dockIcon.apply(resolvedAppIconStyle(style), options);
+}
+
+/**
+ * Called at module load in main.ts, before `ready`, so the Dock swaps from
+ * the bundle icon to the saved one as early as macOS lets an app run code.
+ * Never throws. `whenReady` re-applies with `force` in case macOS ignored a
+ * pre-ready call, which is invisible when the image is already the same.
+ */
+export function applyDockIconAtLaunch(): void {
+  try {
+    applyDockIcon();
+  } catch (error) {
+    console.warn("[z8l] early app icon skipped", error);
+  }
 }
 
 export function setAppIconStyle(style: AppIconStyle): AppIconStyle {

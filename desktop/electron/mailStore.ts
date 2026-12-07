@@ -7,17 +7,14 @@ import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
 import type { Conversation, DataMode, MailCache, Message, Person } from "./types.js";
 
-export type AppIconStyle = "system" | "light" | "dark" | "clear";
+import { parseAppIconStyle, type AppIconStyle } from "./appIconChoice.js";
+
+export type { AppIconStyle };
 
 export type Prefs = {
   dataMode: DataMode;
   appIcon: AppIconStyle;
 };
-
-function parseAppIcon(value: unknown): AppIconStyle {
-  if (value === "system" || value === "light" || value === "dark" || value === "clear") return value;
-  return "system";
-}
 
 export const emptyMail = (): MailCache => ({
   account: null,
@@ -36,7 +33,7 @@ export const prefsStore = {
       const raw = JSON.parse(fs.readFileSync(prefsPath(), "utf8")) as Partial<Prefs>;
       return {
         dataMode: raw.dataMode === "real" ? "real" : "dummy",
-        appIcon: parseAppIcon(raw.appIcon),
+        appIcon: parseAppIconStyle(raw.appIcon),
       };
     } catch {
       return { dataMode: "dummy", appIcon: "system" };

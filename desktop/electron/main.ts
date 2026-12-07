@@ -6,7 +6,8 @@ import { readClipboardFiles } from "./clipboardRead.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
-import { applyDockIcon, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
+import { applyDockIcon, applyDockIconAtLaunch, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
+import { appIconArg } from "./appIconChoice.js";
 import { appUpdateInfo, bindAppUpdater, checkAndInstallUpdate } from "./appUpdate.js";
 import { googleConfig } from "./config.js";
 
@@ -70,6 +71,9 @@ process.title = APP_NAME;
 if (process.argv.includes("--mailwatch") && process.platform === "darwin") {
   app.setActivationPolicy("accessory");
 }
+// Swap the Dock tile to the saved icon before `ready`, so the bundle icon
+// doesn't sit there while startup work runs. The background helper has no tile.
+if (!process.argv.includes("--mailwatch")) applyDockIconAtLaunch();
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -119,6 +123,8 @@ function rendererWebPreferences() {
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
+    // Settings draws the saved app icon choice on first paint from this.
+    additionalArguments: [appIconArg(prefsStore.load().appIcon)],
     scrollBounce: true,
     spellcheck: true,
   };
@@ -670,7 +676,9 @@ app.whenReady().then(() => {
     startMailWatch();
     return;
   }
-  applyDockIcon();
+  // Same image as the pre-ready call, so no visible change; covers the case
+  // where macOS ignored the Dock update before launch finished.
+  applyDockIcon(undefined, { force: true });
   writeAppPresence();
   syncMailWatchAgent(readMailWatchPrefs().enabled);
   preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));

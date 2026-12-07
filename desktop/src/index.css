@@ -16243,6 +16243,41 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
 }
 
+/* Plain-text attachments (txt, md, csv, code). Selectable like any other text. */
+.attach-preview-body.has-text {
+  display: block;
+  width: min(860px, calc(100vw - 96px));
+}
+
+.attach-preview-text-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attach-preview-text {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
+  color: var(--text);
+  font: 12.5px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+  outline: none;
+}
+
+.attach-preview-text-more {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
 .attach-preview-pdf {
   width: 100%;
   height: min(58vh, 420px);

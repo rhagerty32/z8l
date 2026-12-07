@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
-import { matchesAnyShortcut } from "../shortcuts";
+import { eventMatchesShortcut, matchesAnyShortcut } from "../shortcuts";
 import { actions } from "../store";
 import { attachPreview, attachPreviewFocusKey } from "../uiPreview";
 import type { Attachment, Message } from "../types";
@@ -13,6 +13,15 @@ import {
   mimeFromSrc,
 } from "./AttachmentViews";
 import { pdfPageImages, type PdfPageImage } from "../pdfPreview";
+import {
+  backdropClickCloses,
+  cleanCopiedPdfText,
+  decodeTextPreview,
+  isTextPreviewable,
+  selectDocumentText,
+  textLayerScale,
+  type TextPreview,
+} from "../previewText";
 import {
   ZOOM_MAX,
   ZOOM_MIN,
@@ -71,6 +80,130 @@ function typeLabel(file: Attachment, src: string | null): string {
 }
 
 
+type TextLayerModule = typeof import("../pdfTextLayer");
+let textLayerModule: Promise<TextLayerModule> | null = null;
+let textLayerLoaded: TextLayerModule | null = null;
+/** The text-layer code loads the first time a PDF page comes into view, not with the viewer. */
+function loadTextLayer(): Promise<TextLayerModule> {
+  textLayerModule ??= import("../pdfTextLayer").then(
+    (mod) => (textLayerLoaded = mod),
+    (error: unknown) => {
+      textLayerModule = null;
+      throw error;
+    },
+  );
+  return textLayerModule;
+}
+
+function copyText(selected: string): string {
+  return textLayerLoaded ? textLayerLoaded.pdfClipboardText(selected) : cleanCopiedPdfText(selected);
+}
+
+/** Pages this far outside the scroll view already get their text, so it is there by the time they scroll in. */
+const TEXT_LAYER_MARGIN = "600px 0px";
+
+/**
+ * One PDF page: the drawn image with pdf.js's selectable text layer on top. The text layer is built
+ * the first time the page comes near the view. Both live inside the viewer's CSS zoom, so they
+ * scale together and stay aligned at every zoom level.
+ */
+function PdfPageView({
+  page,
+  number,
+  src,
+  scrollRoot,
+  register,
+  onImageLoad,
+}: {
+  page: PdfPageImage;
+  number: number;
+  src: string;
+  scrollRoot: HTMLElement | null;
+  register: (number: number, ensure: (() => Promise<void>) | null) => void;
+  onImageLoad: () => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const startedRef = useRef<Promise<void> | null>(null);
+  const cancelRef = useRef<(() => void) | null>(null);
+
+  // CSS px per PDF point, from the page's laid-out width. Measured in layout pixels, which CSS zoom
+  // doesn't change, so zooming never re-runs this. Only a resize of the viewer does.
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const apply = () => {
+      wrap.style.setProperty("--total-scale-factor", String(textLayerScale(wrap.offsetWidth, page.pointWidth)));
+    };
+    apply();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(apply);
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [page.pointWidth]);
+
+  useEffect(() => {
+    const ensure = () => {
+      if (startedRef.current) return startedRef.current;
+      const layer = layerRef.current;
+      if (!layer) return Promise.resolve();
+      const started = loadTextLayer().then((mod) => {
+        const handle = mod.renderPdfTextLayer(src, number, layer);
+        cancelRef.current = handle.cancel;
+        return handle.done;
+      });
+      startedRef.current = started.catch(() => {
+        // A page whose text can't be read (or a scanned page) just stays an image.
+        startedRef.current = null;
+      });
+      return startedRef.current;
+    };
+    register(number, ensure);
+    const wrap = wrapRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (wrap && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          observer?.disconnect();
+          void ensure();
+        },
+        { root: scrollRoot, rootMargin: TEXT_LAYER_MARGIN },
+      );
+      observer.observe(wrap);
+    } else {
+      void ensure();
+    }
+    return () => {
+      observer?.disconnect();
+      register(number, null);
+      cancelRef.current?.();
+      cancelRef.current = null;
+      startedRef.current = null;
+    };
+  }, [src, number, scrollRoot, register]);
+
+  return (
+    <div
+      ref={wrapRef}
+      className="attach-pdf-page"
+      data-page-number={number}
+      style={{ width: page.width, aspectRatio: `${page.width} / ${page.height}` }}
+    >
+      <img
+        className="attach-preview-img"
+        src={page.src}
+        width={page.width}
+        height={page.height}
+        alt=""
+        draggable={false}
+        onLoad={onImageLoad}
+      />
+      <div ref={layerRef} className="textLayer" />
+    </div>
+  );
+}
+
 export function AttachmentPreview({
   attachment,
   message,
@@ -113,6 +246,17 @@ export function AttachmentPreview({
   const [pdfPages, setPdfPages] = useState<PdfPageImage[]>([]);
   const [pdfFailed, setPdfFailed] = useState(false);
   const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
+  const textFile = Boolean(previewSrc) && !pdf && !image && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
+  const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
+  const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
+  const textEnsurers = useRef(new Map<number, () => Promise<void>>());
+  const registerTextLayer = useRef((number: number, ensure: (() => Promise<void>) | null) => {
+    if (ensure) textEnsurers.current.set(number, ensure);
+    else textEnsurers.current.delete(number);
+  }).current;
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLPreElement>(null);
+  const downOnBackdropRef = useRef(false);
   const canZoom = image || (pdf && pdfPages.length > 0);
   const canDownload = Boolean(previewSrc);
 
@@ -256,6 +400,31 @@ export function AttachmentPreview({
   }, [pdf, previewSrc]);
 
   useEffect(() => {
+    setTextPreview(textFile && previewSrc ? decodeTextPreview(previewSrc) : null);
+  }, [textFile, previewSrc]);
+
+  // The text layer keeps the PDF open while the viewer shows it. Let it go when the viewer closes.
+  useEffect(() => {
+    if (!pdf || !previewSrc) return;
+    return () => textLayerLoaded?.closePdfTextDocument(previewSrc);
+  }, [pdf, previewSrc]);
+
+  // pdf.js marks a text layer while a drag-select is in progress (it keeps the selection from
+  // jumping to the page top). Clear the mark when the button comes up.
+  useEffect(() => {
+    if (!pdf) return;
+    const clear = () => {
+      pagesRef.current?.querySelectorAll(".textLayer.selecting").forEach((el) => el.classList.remove("selecting"));
+    };
+    document.addEventListener("pointerup", clear);
+    window.addEventListener("blur", clear);
+    return () => {
+      document.removeEventListener("pointerup", clear);
+      window.removeEventListener("blur", clear);
+    };
+  }, [pdf]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (event.key === "Escape") {
@@ -339,6 +508,23 @@ export function AttachmentPreview({
     const chips = attachActionChips(dialogRef.current);
     const activeChip = target ? chips.indexOf(target) : -1;
 
+    // ⌘A (the "Select thread" key) selects the open document's text, never the whole app behind the modal.
+    if (eventMatchesShortcut(event.nativeEvent, "selectThread") && !(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"))) {
+      event.preventDefault();
+      event.stopPropagation();
+      const pages = pagesRef.current;
+      if (pages) {
+        selectDocumentText(pages);
+        // Pages further down build their text on demand. Build the rest, then select again.
+        void Promise.all(Array.from(textEnsurers.current.values(), (ensure) => ensure())).then(() => {
+          if (pagesRef.current === pages) selectDocumentText(pages);
+        });
+      } else if (textRef.current) {
+        selectDocumentText(textRef.current);
+      }
+      return;
+    }
+
     if (canZoom && matchesAnyShortcut(event, "previewZoomIn", "previewZoomInAlt")) {
       event.preventDefault();
       zoomBy(ZOOM_STEP);
@@ -400,21 +586,46 @@ export function AttachmentPreview({
         onLoad={() => setFitTick((tick) => tick + 1)}
       />
     );
-  } else if (pdf && pdfPages.length) {
+  } else if (pdf && pdfPages.length && previewSrc) {
     body = (
-      <div className="attach-preview-pages">
+      <div
+        className="attach-preview-pages"
+        ref={pagesRef}
+        onMouseDown={(event) => {
+          if (event.button !== 0) return;
+          (event.target as Element).closest?.(".textLayer")?.classList.add("selecting");
+        }}
+        onCopy={(event) => {
+          const selection = document.getSelection();
+          const pages = pagesRef.current;
+          if (!selection || selection.isCollapsed || !pages || !pages.contains(selection.anchorNode)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.clipboardData.setData("text/plain", copyText(selection.toString()));
+        }}
+      >
         {pdfPages.map((page, index) => (
-          <img
-            key={index}
-            className="attach-preview-img"
-            src={page.src}
-            width={page.width}
-            height={page.height}
-            style={{ width: page.width, maxWidth: "100%", height: "auto" }}
-            alt=""
-            onLoad={() => setFitTick((tick) => tick + 1)}
+          <PdfPageView
+            key={`${previewSrc.length}:${index}`}
+            page={page}
+            number={index + 1}
+            src={previewSrc}
+            scrollRoot={scrollRoot}
+            register={registerTextLayer}
+            onImageLoad={() => setFitTick((tick) => tick + 1)}
           />
         ))}
+      </div>
+    );
+  } else if (textFile && textPreview) {
+    body = (
+      <div className="attach-preview-text-wrap">
+        <pre className="attach-preview-text" ref={textRef} tabIndex={-1}>
+          {textPreview.text}
+        </pre>
+        {textPreview.truncated ? (
+          <p className="attach-preview-text-more">Showing the start of this file. Download it to see the rest.</p>
+        ) : null}
       </div>
     );
   } else if (pdf && previewSrc && !pdfFailed) {
@@ -464,7 +675,18 @@ export function AttachmentPreview({
   }
 
   return createPortal(
-    <div className="attach-preview-overlay" role="presentation" onClick={() => close(true)}>
+    <div
+      className="attach-preview-overlay"
+      role="presentation"
+      onMouseDown={(event) => {
+        downOnBackdropRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        const closes = backdropClickCloses(downOnBackdropRef.current, event.target === event.currentTarget);
+        downOnBackdropRef.current = false;
+        if (closes) close(true);
+      }}
+    >
       <div
         ref={dialogRef}
         className="attach-preview-card file-preview-card"
@@ -497,8 +719,11 @@ export function AttachmentPreview({
           </button>
         </header>
         <div
-          className={["attach-preview-body", frame ? "is-locked" : ""].filter(Boolean).join(" ")}
-          ref={bodyRef}
+          className={["attach-preview-body", frame ? "is-locked" : "", textFile && textPreview ? "has-text" : ""].filter(Boolean).join(" ")}
+          ref={(el) => {
+            bodyRef.current = el;
+            setScrollRoot(el);
+          }}
           style={
             frame
               ? { width: frame.viewW, height: frame.viewH, boxSizing: "border-box" }

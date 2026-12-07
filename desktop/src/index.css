@@ -42,8 +42,8 @@
   --iz-chip-border: #f4f2ed1f;
   --iz-chip-hover: #222223;
   --iz-chip-press: #2a2a2b;
-  --iz-broken-well: #f4f2ed0a;
-  --iz-broken-border: #f4f2ed1f;
+  --iz-broken-well: #f4f2ed07;
+  --iz-broken-border: #f4f2ed17;
   /* Pointer highlight. Solid, so it cannot collapse into --hover. Current values use --selected instead. */
   --point: color-mix(in srgb, var(--text) 10%, var(--bg-elev));
   --selected: rgba(141, 190, 159, 0.16);
@@ -145,8 +145,8 @@
     --iz-chip-border: #1f21241f;
     --iz-chip-hover: #f1f1f0;
     --iz-chip-press: #e7e7e6;
-    --iz-broken-well: #1f21240a;
-    --iz-broken-border: #1f21241f;
+    --iz-broken-well: #1f212407;
+    --iz-broken-border: #1f21241a;
     --selected: rgba(61, 122, 89, 0.12);
     --unread-bg: rgba(61, 122, 89, 0.12);
     --unread-accent: #3d7a59;
@@ -218,8 +218,8 @@
   --iz-chip-border: #1f21241f;
   --iz-chip-hover: #f1f1f0;
   --iz-chip-press: #e7e7e6;
-  --iz-broken-well: #1f21240a;
-  --iz-broken-border: #1f21241f;
+  --iz-broken-well: #1f212407;
+  --iz-broken-border: #1f21241a;
   --selected: rgba(61, 122, 89, 0.12);
   --unread-bg: rgba(61, 122, 89, 0.12);
   --unread-accent: #3d7a59;
@@ -287,8 +287,8 @@
   --iz-chip-border: #f4f2ed1f;
   --iz-chip-hover: #222223;
   --iz-chip-press: #2a2a2b;
-  --iz-broken-well: #f4f2ed0a;
-  --iz-broken-border: #f4f2ed1f;
+  --iz-broken-well: #f4f2ed07;
+  --iz-broken-border: #f4f2ed17;
   --selected: rgba(141, 190, 159, 0.16);
   --unread-bg: rgba(141, 190, 159, 0.1);
   --unread-accent: #8dbe9f;
@@ -21429,10 +21429,12 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .inline-img-expand:hover {
   background: var(--iz-chip-hover);
+  color: var(--text);
 }
 
 .inline-img-expand:active {
   background: var(--iz-chip-press);
+  color: var(--text);
 }
 
 .inline-img-link {
@@ -21440,12 +21442,12 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 8px 0 6px;
+  padding: 0 8px 0 7px;
   border: 1px solid var(--iz-chip-border);
   border-radius: 6px;
   background: var(--iz-chip-bg);
   color: var(--text-2);
-  font-size: var(--type-caption);
+  font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
@@ -21459,11 +21461,11 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .bubble-body.is-html .inline-img-broken {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: min(360px, 100%);
   height: 64px;
   margin: 8px 0;
-  padding: 0 12px 0 16px;
+  padding: 0 8px 0 14px;
   border: 1px solid var(--iz-broken-border);
   border-radius: 6px;
   background: var(--iz-broken-well);
@@ -21479,35 +21481,47 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .inline-img-broken-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
 .inline-img-broken-text::before {
   content: attr(data-title);
   color: var(--text-2);
-  font-size: var(--type-body);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16.2px;
+  letter-spacing: -0.12px;
 }
 
 .inline-img-broken-text::after {
   content: attr(data-detail);
   overflow: hidden;
   color: var(--text-3);
-  font-size: var(--type-caption);
+  font-size: 11px;
+  line-height: 14.3px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .inline-img-retry {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 8px 0 7px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
-  font-size: var(--type-caption);
-  font-weight: 560;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.inline-img-retry > svg {
+  flex: none;
 }
 
 .inline-img-retry::after {
@@ -21524,14 +21538,21 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   background: transparent;
 }
 
+/* Never takes clicks: a click on the backdrop has to reach the overlay, which closes the viewer. */
 .inline-zoom-scrim {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
 }
 
 .attach-preview-overlay.is-inline-zoom > .attach-preview-card {
   z-index: 1;
+}
+
+/* Paging between different sizes: the body animates to the new fit; nothing scrolls while it does. */
+.file-preview-card > .attach-preview-body.is-resizing {
+  overflow: hidden;
 }
 
 .attach-preview-overlay.is-inline-zoom [data-opening] {

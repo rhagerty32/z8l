@@ -154,6 +154,11 @@ test("a remote picture that fails offers retry, and retry puts it back", () => {
   assert.equal(tile.querySelector(".inline-img-broken-text")?.getAttribute("data-detail"), "cdn.harborandpine.com");
   const retry = tile.querySelector("[data-inline-img-retry]");
   assert.ok(retry);
+  const icon = retry.querySelector("svg")!;
+  assert.ok(icon, "retry carries lucide rotate-ccw");
+  assert.equal(icon.getAttribute("width"), "12");
+  assert.equal(icon.getAttribute("stroke-width"), "1.75");
+  assert.equal(icon.querySelector("path")?.getAttribute("d"), "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8");
   assert.deepEqual(clickIntent(retry, false), { kind: "retry", tile });
   const back = retryBroken(tile)!;
   assert.equal(back.getAttribute("src"), src);

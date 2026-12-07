@@ -69,3 +69,45 @@ test("expand chip is 24 px, radius 6, on the chip tokens", () => {
   assert.match(bodiesFor(".inline-img-expand:hover").join(";"), /var\(--iz-chip-hover\)/);
   assert.match(bodiesFor(".inline-img-expand:active").join(";"), /var\(--iz-chip-press\)/);
 });
+
+test("the viewer scrim never takes clicks, so a backdrop click reaches the overlay and closes", () => {
+  const scrim = bodiesFor(".inline-zoom-scrim").join(";");
+  assert.match(scrim, /pointer-events:\s*none/);
+  assert.match(bodiesFor(".inline-zoom-ghost").join(";"), /pointer-events:\s*none/);
+});
+
+test("broken tile uses the handoff's exact well, border, padding and type", () => {
+  assert.match(css, /:root\[data-theme="light"\][^}]*--iz-broken-well:\s*#1f212407/);
+  assert.match(css, /:root\[data-theme="light"\][^}]*--iz-broken-border:\s*#1f21241a/);
+  assert.match(css, /:root\[data-theme="dark"\][^}]*--iz-broken-well:\s*#f4f2ed07/);
+  assert.match(css, /:root\[data-theme="dark"\][^}]*--iz-broken-border:\s*#f4f2ed17/);
+  const tile = bodiesFor(".bubble-body.is-html .inline-img-broken").join(";");
+  assert.match(tile, /padding:\s*0 8px 0 14px/);
+  assert.match(tile, /gap:\s*10px/);
+  const title = bodiesFor(".inline-img-broken-text::before").join(";");
+  assert.match(title, /font-size:\s*12px/);
+  assert.match(title, /line-height:\s*16\.2px/);
+  assert.match(title, /font-weight:\s*500/);
+  assert.match(title, /letter-spacing:\s*-0\.12px/);
+  assert.match(title, /color:\s*var\(--text-2\)/);
+  const detail = bodiesFor(".inline-img-broken-text::after").join(";");
+  assert.match(detail, /font-size:\s*11px/);
+  assert.match(detail, /line-height:\s*14\.3px/);
+  assert.match(detail, /color:\s*var\(--text-3\)/);
+  assert.match(bodiesFor(".inline-img-broken-text").join(";"), /gap:\s*1px/);
+  const retry = bodiesFor(".inline-img-retry").join(";");
+  assert.match(retry, /gap:\s*5px/);
+  assert.match(retry, /padding:\s*0 8px 0 7px/);
+  assert.match(retry, /font-size:\s*11px/);
+  assert.match(retry, /font-weight:\s*500/);
+});
+
+test("link chip is 11 px / 500 with 0 8 0 7 padding, and the expand icon goes to --text on hover and press", () => {
+  const link = bodiesFor(".inline-img-link").join(";");
+  assert.match(link, /font-size:\s*11px/);
+  assert.match(link, /font-weight:\s*500/);
+  assert.match(link, /padding:\s*0 8px 0 7px/);
+  assert.match(bodiesFor(".inline-img-expand").join(";"), /color:\s*var\(--text-2\)/);
+  assert.match(bodiesFor(".inline-img-expand:hover").join(";"), /color:\s*var\(--text\)/);
+  assert.match(bodiesFor(".inline-img-expand:active").join(";"), /color:\s*var\(--text\)/);
+});

@@ -18,8 +18,8 @@ export const INLINE_IMG_CLASS = "inline-img";
 const BROKEN_CLASS = "inline-img-broken";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** lucide maximize-2, image-off and arrow-up-right, drawn the way lucide-react draws them. */
-const ICONS: Record<"maximize" | "imageOff" | "arrowUpRight", [string, Record<string, string>][]> = {
+/** lucide maximize-2, image-off, arrow-up-right and rotate-ccw, drawn the way lucide-react draws them. */
+const ICONS: Record<"maximize" | "imageOff" | "arrowUpRight" | "rotateCcw", [string, Record<string, string>][]> = {
   maximize: [
     ["path", { d: "M15 3h6v6" }],
     ["path", { d: "m21 3-7 7" }],
@@ -37,6 +37,10 @@ const ICONS: Record<"maximize" | "imageOff" | "arrowUpRight", [string, Record<st
   arrowUpRight: [
     ["path", { d: "M7 7h10v10" }],
     ["path", { d: "M7 17 17 7" }],
+  ],
+  rotateCcw: [
+    ["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }],
+    ["path", { d: "M3 3v5h5" }],
   ],
 };
 
@@ -151,6 +155,7 @@ export function markBroken(img: HTMLImageElement): HTMLElement {
     retry.setAttribute("data-inline-img-retry", "");
     retry.setAttribute("aria-label", "Retry");
     retry.setAttribute("data-label", "Retry");
+    retry.appendChild(icon(doc, "rotateCcw", 12));
     tile.appendChild(retry);
   }
   target.parentNode?.insertBefore(tile, target);

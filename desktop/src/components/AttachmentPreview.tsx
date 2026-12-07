@@ -3,13 +3,15 @@ import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   MOTION,
-  flipTransformCss,
+  ghostKeyframes,
+  resizeKeyframes,
   isRectVisible,
   pagerState,
   stepPager,
   viewerArrowAction,
   type Rect,
 } from "../inlineImages";
+import { animateOnce } from "../inlineMotion";
 import { stepPersonItem } from "../personPopoverNav";
 import { eventMatchesShortcut, matchesAnyShortcut } from "../shortcuts";
 import { actions } from "../store";
@@ -105,14 +107,8 @@ function visibleArea(el: Element): Rect {
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
-function animate(el: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions): Promise<void> {
-  if (typeof (el as HTMLElement).animate !== "function") return Promise.resolve();
-  const run = (el as HTMLElement).animate(keyframes, { fill: "both", ...options });
-  return run.finished.then(
-    () => undefined,
-    () => undefined,
-  );
-}
+/** fill "both" while it runs, cancelled once it finishes, so no finished fill keeps holding styles. */
+const animate = animateOnce;
 
 /** A picture laid over the viewer at `rect`, outside the card so the morph isn't clipped by it. */
 function makeGhost(host: HTMLElement, src: string, rect: Rect): HTMLImageElement {
@@ -368,7 +364,7 @@ export function AttachmentPreview({
   inlineRef.current = inline ?? null;
   const motionRef = useRef<"opening" | "open" | "closing">(inline ? "opening" : "open");
   const hiddenSourceRef = useRef<HTMLElement | null>(null);
-  const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null } | null>(null);
+  const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null; size: { width: number; height: number } | null } | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -378,7 +374,10 @@ export function AttachmentPreview({
   const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
   const pinchGestureRef = useRef<{ anchor: ZoomAnchor; at: number } | null>(null);
   const [fitTick, setFitTick] = useState(0);
+  const [heldFrame, setHeldFrame] = useState<{ viewW: number; viewH: number; itemW: number } | null>(null);
   const [frame, setFrame] = useState<{ viewW: number; viewH: number; itemW: number } | null>(null);
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
   const restoreRef = useRef<HTMLElement | null>(null);
   const returnFocusRef = useRef(returnFocus ?? null);
   returnFocusRef.current = returnFocus ?? null;
@@ -421,6 +420,8 @@ export function AttachmentPreview({
     const body = bodyRef.current;
     const stage = stageRef.current;
     if (!body || !stage) return;
+    // While the body animates to a new fit, it reads the animated size. The fit it is heading to is already set.
+    if (body.classList.contains("is-resizing")) return;
     const prevZoom = stage.style.zoom;
     const prevStageW = stage.style.width;
     const prevW = body.style.width;
@@ -486,7 +487,7 @@ export function AttachmentPreview({
     hideSource(source);
     reveal();
     void Promise.all([
-      animate(ghost, [{ transform: flipTransformCss(from, to) }, { transform: "none" }], { duration: MOTION.openMs, easing: MOTION.ease }),
+      animate(ghost, ghostKeyframes(from, to), { duration: MOTION.openMs, easing: MOTION.ease }),
       animate(card, [{ opacity: 0 }, { opacity: 1 }], {
         delay: MOTION.openChromeDelayMs,
         duration: MOTION.openChromeMs,
@@ -504,7 +505,23 @@ export function AttachmentPreview({
     const pending = pageFromRef.current;
     const mode = inlineRef.current;
     if (!pending || !mode) return;
+    // Wait for the new picture: its fit isn't final until it has loaded.
+    const loading = imgRef.current;
+    if (loading && !loading.complete) return;
     pageFromRef.current = null;
+    // The body was held at the old size while the new picture loaded. Hand it the new fit, animated.
+    const body = bodyRef.current;
+    const fit = frameRef.current;
+    if (body && fit) {
+      body.style.width = `${fit.viewW}px`;
+      body.style.height = `${fit.viewH}px`;
+      const frames = pending.size && !prefersReducedMotion() ? resizeKeyframes(pending.size, { width: fit.viewW, height: fit.viewH }) : null;
+      if (frames) {
+        body.classList.add("is-resizing");
+        void animate(body, frames, { duration: MOTION.pagerResizeMs, easing: MOTION.ease }).then(() => body.classList.remove("is-resizing"));
+      }
+    }
+    setHeldFrame(null);
     hideSource(mode.source(mode.index));
     const picture = imgRef.current;
     const { dir, ghost } = pending;
@@ -597,6 +614,8 @@ export function AttachmentPreview({
   };
 
   const finishClose = (restore: boolean) => {
+    // Inline close animations are cancelled when they finish; keep the overlay hidden until React unmounts it.
+    if (inlineRef.current && overlayRef.current) overlayRef.current.style.visibility = "hidden";
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
     hideSource(null);
     onCloseRef.current();
@@ -631,7 +650,7 @@ export function AttachmentPreview({
       const ghost = makeGhost(overlay, picture.currentSrc || picture.src, from);
       picture.style.visibility = "hidden";
       await Promise.all([
-        animate(ghost, [{ transform: "none" }, { transform: flipTransformCss(sourceRect, from) }], { duration: MOTION.closeMs, easing: ease }),
+        animate(ghost, ghostKeyframes(from, sourceRect), { duration: MOTION.closeMs, easing: ease }),
         animate(card, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.closeChromeMs, easing: "ease-out" }),
         scrim ? animate(scrim, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.closeScrimMs, easing: "ease-out" }) : null,
       ]);
@@ -823,7 +842,11 @@ export function AttachmentPreview({
       ghost = makeGhost(overlay, picture.currentSrc || picture.src, rectOf(picture));
       ghost.classList.add("is-paging");
     }
-    pageFromRef.current = { dir: Math.sign(next - mode.index), ghost };
+    const fit = frameRef.current;
+    const size = fit ? { width: fit.viewW, height: fit.viewH } : null;
+    pageFromRef.current = { dir: Math.sign(next - mode.index), ghost, size };
+    // Hold the body at this size until the next picture's fit is known, so the card never snaps.
+    if (fit) setHeldFrame(fit);
     mode.onPage(next);
   };
   const pageRef = useRef(page);
@@ -1091,14 +1114,14 @@ export function AttachmentPreview({
           </button>
         </header>
         <div
-          className={["attach-preview-body", frame ? "is-locked" : "", textFile && textPreview ? "has-text" : ""].filter(Boolean).join(" ")}
+          className={["attach-preview-body", heldFrame || frame ? "is-locked" : "", textFile && textPreview ? "has-text" : ""].filter(Boolean).join(" ")}
           ref={(el) => {
             bodyRef.current = el;
             setScrollRoot(el);
           }}
           style={
-            frame
-              ? { width: frame.viewW, height: frame.viewH, boxSizing: "border-box" }
+            heldFrame || frame
+              ? { width: (heldFrame ?? frame)!.viewW, height: (heldFrame ?? frame)!.viewH, boxSizing: "border-box" }
               : undefined
           }
         >

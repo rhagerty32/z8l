@@ -283,9 +283,38 @@ export const MOTION = {
   offscreenScale: 0.96,
   pagerFadeMs: 160,
   pagerSlidePx: 12,
+  pagerResizeMs: 200,
+  ghostRadiusPx: 6,
   reducedOpenMs: 120,
   reducedCloseMs: 100,
 } as const;
+
+/**
+ * Keyframes that move the flying picture from one rect to another by its real box, not a scale,
+ * so its 6 px corners stay 6 px on every frame instead of shrinking with the scale.
+ */
+export function ghostKeyframes(from: Rect, to: Rect): Keyframe[] {
+  const radius = `${MOTION.ghostRadiusPx}px`;
+  const box = (r: Rect): Keyframe => ({
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+    borderRadius: radius,
+  });
+  return [box(from), box(to)];
+}
+
+export type Size = { width: number; height: number };
+
+/** The viewer body's size between two pictures, or null when paging doesn't change it. */
+export function resizeKeyframes(from: Size, to: Size): Keyframe[] | null {
+  if (Math.abs(from.width - to.width) < 0.5 && Math.abs(from.height - to.height) < 0.5) return null;
+  return [
+    { width: `${from.width}px`, height: `${from.height}px` },
+    { width: `${to.width}px`, height: `${to.height}px` },
+  ];
+}
 
 /** Progress of cubic-bezier(.2, 0, 0, 1) at time fraction t, for tests and the reference curve. */
 export function openCurve(t: number): number {

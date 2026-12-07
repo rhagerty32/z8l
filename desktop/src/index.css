@@ -20407,7 +20407,8 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   font-size: var(--type-kicker);
   color: var(--file-meta);
 }
-.file-hit-status.is-error { color: var(--text-2); }
+.file-hit-status.is-error { color: var(--text-2); gap: 4px; }
+.file-hit-status-reason { color: var(--file-meta); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-hit-status-dot {
   width: 6px; height: 6px; border-radius: 99px; background: var(--accent);
   animation: empty-state-pulse 1.2s ease-in-out infinite;

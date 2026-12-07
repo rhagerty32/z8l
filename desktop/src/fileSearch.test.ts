@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   canAskGmailForFiles,
   fileQueryKey,
+  fileSearchErrorText,
   fileTypeFromValue,
   fileTypeOf,
   hasFileCriteria,
@@ -290,4 +291,30 @@ test("Gmail is asked only for a real mailbox and a query with something to find"
   assert.equal(canAskGmailForFiles("invoice", { dataMode: "dummy", uiPreview: false }), false);
   assert.equal(canAskGmailForFiles("invoice", { dataMode: "real", uiPreview: true }), false);
   assert.equal(fileQueryKey("  Invoice   TYPE:PDF "), "invoice type:pdf");
+});
+
+test("metadata-only threads: no files until the Gmail leg fills them in, then they are found", () => {
+  const box = mailbox([{ subject: "Your 2025 lease, signed", from: "kara@canyonrow.com", at: "2024-12-09T15:02:00-07:00", files: [] }]);
+  const [message] = box.messages.c0!;
+  // As list sync stores it: a snippet, isPartial, attachments [].
+  box.messages.c0 = [{ ...message!, isPartial: true, body: "Signed copy attached." }];
+  assert.deepEqual(names(box, "lease"), []);
+  assert.deepEqual(names(box, "type:pdf"), []);
+  // As the "files" fetch stores it: still partial, now with the part names and Gmail ids.
+  const pdf = att("Lease-2025-Unit-4B-signed.pdf", { mimeType: "application/pdf", gmailAttachmentID: "ANGjdPdf", gmailMessageID: "m1", byteCount: 411648 });
+  box.messages.c0 = [{ ...message!, isPartial: true, body: "Signed copy attached.", attachments: [pdf] }];
+  assert.deepEqual(names(box, "lease"), ["Lease-2025-Unit-4B-signed.pdf"]);
+  assert.deepEqual(names(box, "type:pdf"), ["Lease-2025-Unit-4B-signed.pdf"]);
+  assert.deepEqual(names(box, "whitfield type:pdf"), ["Lease-2025-Unit-4B-signed.pdf"]);
+});
+
+test("a failed Gmail check says why, in plain words", () => {
+  assert.equal(fileSearchErrorText("Gmail is rate limited. Try again in a moment."), "Gmail is rate limited. Try again in a moment.");
+  assert.equal(fileSearchErrorText("Quota exceeded for quota metric 'Queries'"), "Gmail is rate limited. Try again in a moment.");
+  assert.equal(fileSearchErrorText("Gmail API 429: Too Many Requests"), "Gmail is rate limited. Try again in a moment.");
+  assert.equal(fileSearchErrorText("Connect Google to search all mail"), "Connect Google to search all mail.");
+  assert.equal(fileSearchErrorText("fetch failed"), "Check your connection and try again.");
+  assert.equal(fileSearchErrorText("getaddrinfo ENOTFOUND gmail.googleapis.com"), "Check your connection and try again.");
+  assert.equal(fileSearchErrorText("Gmail API 500: backendError"), "Try again in a moment.");
+  assert.equal(fileSearchErrorText(null), "Try again in a moment.");
 });

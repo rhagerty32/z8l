@@ -42,6 +42,7 @@ import {
   olderQuery,
   searchQuery,
   type OlderQuery,
+  threadsNeedingFiles,
 } from "./olderMail.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
@@ -188,6 +189,8 @@ class SyncWorker {
   private searchGen = new Map<string, number>();
   /** Newest command-bar file search. An older one that finishes later reports `stale` and adds nothing. */
   private fileSearchGen = 0;
+  /** Threads this session already fetched with part names, so a repeat search does not fetch them again. */
+  private readonly fileDetailThreads = new Set<string>();
   private photosRefreshing = false;
   private photosQueued = false;
   private sendAsFetchedAt = 0;
@@ -843,12 +846,10 @@ class SyncWorker {
       const page = await client.messageThreadPage({ query: sent, maxResults: FILE_SEARCH_PAGE_SIZE });
       console.log(`[z8l] gmail file search '${parsed.query}' -> ${page.ids.length} threads`);
       if (gen !== this.fileSearchGen) return { added: 0, stale: true };
-      const known = new Set(
-        this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
-      );
-      const fresh = page.ids.filter((id) => !known.has(id));
-      if (fresh.length === 0) return { added: 0 };
-      const mail = await GmailSync.hydrate(email, token, fresh, "metadata", Priority.interactive);
+      const wanted = threadsNeedingFiles(this.cache, page.ids, this.fileDetailThreads);
+      if (wanted.length === 0) return { added: 0 };
+      const mail = await GmailSync.hydrate(email, token, wanted, "files", Priority.interactive);
+      for (const id of wanted) this.fileDetailThreads.add(id);
       if (mail.conversations.length > 0) {
         // Written even when a newer search has started: the threads are real mail, and the newer search wants them too.
         this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });

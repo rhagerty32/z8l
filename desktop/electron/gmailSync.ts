@@ -69,7 +69,7 @@ export const GmailSync = {
       threads = threadsOf(error);
       if (threads.length === 0) throw failureOf(error);
     }
-    const mapped = mapThreads(threads, email, detail === "metadata");
+    const mapped = mapThreads(threads, email, detail !== "full");
     if (detail === "full") await inlineCidAttachments(client, threads, mapped);
     return {
       conversations: mapped.conversations,

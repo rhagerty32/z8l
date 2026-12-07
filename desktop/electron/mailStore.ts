@@ -4,6 +4,7 @@ import { writeFileAtomic } from "./atomicFile.js";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
+import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
@@ -282,35 +283,7 @@ export const mailStore = {
   },
 };
 
-/** A metadata sync is a snippet. Keep the body, quote, and signature already fetched. */
-function keepFullBody(prev: Message | undefined, next: Message): Message {
-  if (!prev || !next.isPartial || prev.isPartial) return next;
-  return {
-    ...prev,
-    unread: next.unread,
-    isDraft: next.isDraft,
-    recipientEmails: next.recipientEmails.length ? next.recipientEmails : prev.recipientEmails,
-  };
-}
-
-export function mergeMessages(
-  existing: Message[] | undefined,
-  incoming: Message[],
-  replace = false,
-): Message[] {
-  if (!incoming.length) return replace ? [] : (existing ?? []);
-  if (!existing?.length) return incoming;
-  if (replace) {
-    const prevById = new Map(existing.map((message) => [message.id, message]));
-    return incoming.map((next) => keepFullBody(prevById.get(next.id), next));
-  }
-  const incomingPartial = incoming.every((m) => m.isPartial);
-  const existingFull = existing.some((m) => !m.isPartial);
-  if (incomingPartial && existingFull) return existing;
-  return incoming;
-}
-
-export { applyDirectoryNames };
+export { applyDirectoryNames, mergeMessages };
 
 export function upsertCache(
   cache: MailCache,

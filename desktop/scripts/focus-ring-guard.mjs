@@ -74,6 +74,8 @@ const SCREENS = [
   S("palette-files-empty", "?files=1&palette=filter&q=w-9%20type:sheet%20"),
   S("palette-files-loading", "?files=1&remote=loading&palette=filter&q=lease"),
   S("palette-files-error", "?files=1&remote=error&palette=filter&q=lease"),
+  S("palette-files-ratelimit", "?files=1&remote=ratelimit&palette=filter&q=lease"),
+  S("palette-files-error-empty", "?files=1&remote=ratelimit&palette=filter&q=w-9%20type:sheet%20"),
   S("palette-files-preview", "?files=1&palette=filter&q=invoice", [["key", "ArrowDown"], ["key", "Enter"], ["wait", 700]]),
   S("files-view", "?files=rail"),
   S("files-view-filtered", "?files=rail&filesq=logo"),

@@ -116,6 +116,8 @@ test("status check failed: generic reason, or the specific one main reports", ()
   assert.equal(tailscaleCard(snap({ ...down, statusError: "exec" }), false, false).network.detail, generic.network.detail);
   assert.match(tailscaleCard(snap({ ...down, statusError: "timeout" }), false, false).network.detail, /didn’t answer within 4 seconds/);
   assert.match(tailscaleCard(snap({ ...down, statusError: "parse" }), false, false).network.detail, /couldn’t read the answer/);
+  assert.match(tailscaleCard(snap({ ...down, statusError: "gui" }), false, false).network.detail, /opening itself/);
+  assert.match(tailscaleCard(snap({ ...down, statusError: "daemon" }), false, false).network.detail, /background service/);
 });
 
 test("connected but not listening: problem with a Try again action, and the real reason when known", () => {

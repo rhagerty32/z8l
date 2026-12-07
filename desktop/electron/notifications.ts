@@ -1,5 +1,4 @@
-import { app, BrowserWindow, Notification, nativeImage, type NativeImage } from "electron";
-import { broadcastToWindows } from "./ipcSend.js";
+import { app, Notification, nativeImage, type NativeImage } from "electron";
 
 export type DesktopNotificationPayload = {
   title: string;
@@ -35,37 +34,25 @@ export function mailNotificationID(conversationID: string): string {
   return `z8l.mail.${conversationID.trim()}`;
 }
 
-let rememberOpen: ((conversationID: string) => void) | null = null;
+type OpenHandler = (raw: string, source: string) => void;
+let openHandler: OpenHandler | null = null;
+/** Clicks that came in before main.ts wired the router (a cold launch from a banner). */
+const early: { raw: string; source: string }[] = [];
 
-/** The mailbox keeps the id until the thread is loaded, including a launch from a quit app. */
-export function setNotificationOpenHandler(handler: (conversationID: string) => void) {
-  rememberOpen = handler;
+/** main.ts routes every banner click through one NotificationOpenRouter. See notificationOpenRouter.ts. */
+export function setNotificationOpenHandler(handler: OpenHandler) {
+  openHandler = handler;
+  for (const item of early.splice(0)) handler(item.raw, item.source);
 }
 
-function focusMainWindow() {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-}
-
-export function deliverConversationOpen(conversationID: string) {
-  const id = conversationID.trim();
-  if (id) rememberOpen?.(id);
-  const wins = BrowserWindow.getAllWindows();
-  const win = wins[0];
-  if (!win) return false;
-  focusMainWindow();
-  const send = () => {
-    broadcastToWindows("z8l:open-conversation", id);
-  };
-  if (win.webContents.isLoadingMainFrame()) {
-    win.webContents.once("did-finish-load", send);
-  } else {
-    send();
+/** A banner was clicked. `raw` is a conversation id, a banner id, or `thread:[account:]<gmail id>`. */
+export function deliverConversationOpen(raw: string, source = "click"): void {
+  const text = raw.trim();
+  if (!openHandler) {
+    early.push({ raw: text, source });
+    return;
   }
-  return true;
+  openHandler(text, source);
 }
 
 function log(message: string, extra?: Record<string, unknown>) {
@@ -139,8 +126,7 @@ function postNotification(
   notification.on("click", () => {
     log("click", { title });
     drop();
-    if (conversationID) deliverConversationOpen(conversationID);
-    else focusMainWindow();
+    deliverConversationOpen(conversationID, "electron-click");
   });
   notification.on("close", () => {
     log("close", { title });

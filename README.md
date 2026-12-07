@@ -170,7 +170,7 @@ All of these are optional and off until you set them up.
 | **Slack** | A Slack app with user-token scopes and the redirect `http://127.0.0.1:53821/slack/oauth`. Put `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` in `desktop/.env`, then **Settings → Plugins → Slack → Connect** |
 | **HubSpot** | Your HubSpot BCC address, plus a private app token (contacts, companies and deals read, emails write) in **Settings → Plugins** |
 | **Review Window and Send later** | Deploy `workers/scheduled-mail` with Wrangler (see its README), then set `SCHEDULE_WORKER_URL` and `SCHEDULE_INGEST_KEY` in `desktop/.env` |
-| **Grok Bot** | A webhook URL in **Settings → Plugins** |
+| **Grok Bot** | A routine webhook URL and its key in **Settings → Plugins** (z8l sends the key as `Authorization: Bearer`). The page has the setup message to copy and a **Send test** button |
 | **Teammates** | The Tailscale CLI, signed in to the same tailnet as your teammates |
 | **Jev tone chips** | A TypeSafe key in **Settings → Plugins** (or `TYPESAFE_API_KEY`). Without one, threads stay in plain time order |
 

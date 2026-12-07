@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./atomicFile.js";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
@@ -45,8 +46,8 @@ export const prefsStore = {
     }
   },
   save(patch: Partial<Prefs>): void {
-    const next: Prefs = { ...this.load(), ...patch };
-    // Merge over the file so keys this type does not list, like `shortcuts`, survive.
+    // Only the patch changes. Everything else comes from the file as it is now (not from an earlier read
+    // that may have failed), and keys this type does not list, like `shortcuts`, survive.
     let existing: Record<string, unknown> = {};
     try {
       const parsed: unknown = JSON.parse(fs.readFileSync(prefsPath(), "utf8"));
@@ -54,7 +55,14 @@ export const prefsStore = {
     } catch {
       /* first write */
     }
-    fs.writeFileSync(prefsPath(), JSON.stringify({ ...existing, ...next }, null, 2), { mode: 0o600 });
+    const next = {
+      ...existing,
+      dataMode: existing.dataMode === "real" ? "real" : "dummy",
+      appIcon: parseAppIconStyle(existing.appIcon),
+      appIconWritten: typeof existing.appIconWritten === "string" ? existing.appIconWritten : null,
+      ...patch,
+    };
+    writeFileAtomic(prefsPath(), JSON.stringify(next, null, 2));
   },
   /** null when the user has never saved a shortcut change here (the renderer may then migrate its own copy up). */
   loadShortcuts(): ShortcutPrefs | null {

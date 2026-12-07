@@ -44,7 +44,6 @@ import {
   type OlderQuery,
 } from "./olderMail.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
-import { takePendingConversationOpen } from "./mailWatchMain.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
 import { Priority, realClock, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
@@ -200,10 +199,8 @@ class SyncWorker {
   private quotaLogged = false;
   private quotaResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private syncChain: Promise<void> = Promise.resolve();
-  /** Thread a quit-time notification click asked to open once its mail is loaded. */
-  private pendingNotificationID: string | null = null;
-  /** Focus is held until the window has asked for its first snapshot, so an early sync cannot drop it. */
-  private bootstrapped = false;
+  /** Called after every push that changed the mailbox, so a waiting banner click can open. */
+  private mailboxListeners = new Set<() => void>();
 
   private get uiPreview(): boolean {
     return uiPreviewConfig.isEnabled();
@@ -224,7 +221,6 @@ class SyncWorker {
     }
     this.migrateInlineImages();
     this.restoreQuotaBackoff();
-    this.pendingNotificationID = takePendingConversationOpen();
     const session = tokenStore.load();
     if (session) {
       if (!this.cache.account) {
@@ -258,8 +254,6 @@ class SyncWorker {
     const real = flags.dataMode === "real";
     this.mirror.reset(real ? this.cache : EMPTY_CACHE);
     this.lastFlagsKey = JSON.stringify(flags);
-    this.bootstrapped = true;
-    const focusConversationID = this.takeReadyNotificationOpen();
     return {
       ...flags,
       seq: ++this.seq,
@@ -268,7 +262,6 @@ class SyncWorker {
       conversations: real ? this.cache.conversations : [],
       messages: real ? this.cache.messages : {},
       gmailLabels: real ? this.cache.gmailLabels : [],
-      ...(focusConversationID ? { focusConversationID } : {}),
     };
   }
 
@@ -1961,26 +1954,54 @@ class SyncWorker {
     console.log("[z8l] sync failed:", messageOf(root));
   }
 
-  /** A banner click. Held until the thread is in the cache, then the next snapshot opens it. */
-  noteNotificationOpen(conversationID: string): void {
-    const id = conversationID.trim();
-    if (!id) return;
-    this.pendingNotificationID = id;
-    if (this.bootstrapped) this.push();
-    void this.queueSync("automatic", false);
+  /** Conversations in the local mailbox, for matching a banner click to a thread. */
+  conversationRefs(): { id: string; gmailThreadID?: string; accountID?: string }[] {
+    if (this.prefs.dataMode !== "real") return [];
+    return this.cache.conversations.map((c) => ({ id: c.id, gmailThreadID: c.gmailThreadID, accountID: c.accountID }));
   }
 
-  /** The pending notification thread, once it is in the cache. Clears it so it opens once. */
-  private takeReadyNotificationOpen(): string | undefined {
-    const id = this.pendingNotificationID;
-    if (!id || !this.cache.conversations.some((conversation) => conversation.id === id)) return undefined;
-    this.pendingNotificationID = null;
-    return id;
+  signedInAccount(): string | null {
+    if (this.uiPreview || this.prefs.dataMode !== "real") return null;
+    return this.cache.account?.email ?? tokenStore.load()?.email ?? null;
+  }
+
+  onMailboxChange(listener: () => void): () => void {
+    this.mailboxListeners.add(listener);
+    return () => this.mailboxListeners.delete(listener);
+  }
+
+  /**
+   * A banner named a thread that is not in the local mailbox (an older thread, another label,
+   * or mail that arrived after the last sync). Fetch that one Gmail thread when its id is
+   * known; otherwise run a sync. Either way the next push lets the click open it.
+   */
+  async loadThreadForOpen(gmailThreadID: string | undefined): Promise<void> {
+    if (this.prefs.dataMode !== "real") return;
+    const email = this.cache.account?.email ?? tokenStore.load()?.email;
+    const threadID = gmailThreadID?.trim();
+    if (!threadID || !email || this.inQuotaBackoff()) {
+      void this.queueSync("automatic", false);
+      return;
+    }
+    try {
+      const token = await validAccessToken();
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", Priority.interactive);
+      if (mail.conversations.length === 0) {
+        void this.queueSync("automatic", false);
+        return;
+      }
+      this.cache = upsertCache(this.cache, { ...mail, replaceMessages: true });
+      this.persist();
+      this.push();
+    } catch (error) {
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      else console.log("[z8l] notification thread fetch failed:", messageOf(error));
+      void this.queueSync("automatic", false);
+    }
   }
 
   /** Send what changed since the last push. Sends nothing when nothing did. */
-  private push(focusConversationID?: string): void {
-    const focus = focusConversationID ?? (this.bootstrapped ? this.takeReadyNotificationOpen() : undefined);
+  private push(focus?: string): void {
     const flags = this.flags();
     const real = flags.dataMode === "real";
     const diff = this.mirror.advance(real ? this.cache : EMPTY_CACHE);
@@ -1996,6 +2017,13 @@ class SyncWorker {
       baseSeq,
       ...(focus ? { focusConversationID: focus } : {}),
     });
+    for (const listener of this.mailboxListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.log("[z8l] mailbox listener failed:", messageOf(error));
+      }
+    }
   }
 
   private pushProgress(): void {

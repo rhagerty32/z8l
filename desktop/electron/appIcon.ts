@@ -6,6 +6,7 @@ import {
   bundleIconAction,
   bundlePathFromExecPath,
   createIconApplier,
+  quitBundleIconAction,
   isAppIconStyle,
   resolveAppIconStyle,
   type AppIconStyle,
@@ -73,9 +74,21 @@ type IconLib = {
   setFileIcon: (bundle: string, image: string) => number;
   clearFileIcon: (bundle: string) => number;
   resetDockTile: () => number;
+  refreshBundleIcon: (bundle: string) => number;
 };
 
 let iconLib: IconLib | null | undefined;
+
+function optionalFunc(
+  lib: { func: (definition: string) => (...args: unknown[]) => number },
+  definition: string,
+): IconLib["refreshBundleIcon"] | null {
+  try {
+    return lib.func(definition) as IconLib["refreshBundleIcon"];
+  } catch {
+    return null;
+  }
+}
 
 function fileIconLibrary(): IconLib | null {
   if (iconLib !== undefined) return iconLib;
@@ -91,6 +104,8 @@ function fileIconLibrary(): IconLib | null {
       setFileIcon: lib.func("int z8l_set_dock_file_icon(const char *bundle, const char *image)") as IconLib["setFileIcon"],
       clearFileIcon: lib.func("int z8l_clear_dock_file_icon(const char *bundle)") as IconLib["clearFileIcon"],
       resetDockTile: lib.func("int z8l_reset_dock_tile()") as IconLib["resetDockTile"],
+      // A helper built before this call existed still loads. It just can't ask macOS to re-read the icon.
+      refreshBundleIcon: optionalFunc(lib, "int z8l_refresh_bundle_icon(const char *bundle)") ?? (() => 1),
     };
   } catch (error) {
     console.warn("[z8l] app icon helper not loaded", error);
@@ -135,6 +150,8 @@ function rememberBundleIcon(target: AppIconTarget): void {
   try {
     if (action === "none") {
       bundleIconState = "saved";
+      // Nothing to write, but the Dock may still hold the cached default icon from before this launch.
+      if (target !== "system") refreshBundleIconOnce(bundle, lib);
       return;
     }
     let status: number;
@@ -157,6 +174,19 @@ function rememberBundleIcon(target: AppIconTarget): void {
   }
 }
 
+let bundleIconRefreshed = false;
+
+/** Once per launch: ask macOS to re-read the bundle's icon, so the Dock stops showing a stale cached one. */
+function refreshBundleIconOnce(bundle: string, lib: IconLib): void {
+  if (bundleIconRefreshed) return;
+  bundleIconRefreshed = true;
+  try {
+    lib.refreshBundleIcon(bundle);
+  } catch (error) {
+    console.warn("[z8l] bundle icon refresh skipped", error);
+  }
+}
+
 let bundleIconReleased = false;
 
 /**
@@ -176,6 +206,37 @@ export function releaseBundleIconForUpdate(): void {
     if (lib.clearFileIcon(bundle) === 0) bundleIconReleased = true;
   } catch (error) {
     console.warn("[z8l] bundle icon not released before update", error);
+  }
+}
+
+/**
+ * A normal quit: make sure the pick is still on the app bundle, and ask macOS to re-read it, so the Dock
+ * tile that stays behind is drawn from it and not from a cached default icon. Does nothing for System
+ * or when an update is about to swap the bundle. Never throws.
+ */
+export function keepBundleIconOnQuit(options: { stagedUpdate: boolean }): void {
+  if (!app.isPackaged || process.platform !== "darwin" || process.env.Z8L_NO_BUNDLE_ICON === "1") return;
+  try {
+    const bundle = bundlePathFromExecPath(process.execPath);
+    const lib = fileIconLibrary();
+    if (!bundle || !lib || bundleIconReleased) return;
+    const target = resolvedAppIconStyle();
+    const action = quitBundleIconAction({
+      target,
+      hasCustomIcon: fs.existsSync(path.join(bundle, "Icon\r")),
+      stagedUpdate: options.stagedUpdate,
+    });
+    if (action === "skip") return;
+    if (action === "write") {
+      const image = target === "system" ? "" : appIconPath(target);
+      if (!image || !fs.existsSync(image) || lib.setFileIcon(bundle, image) !== 0) return;
+      bundleIconRefreshed = true; // setFileIcon already refreshed
+      return;
+    }
+    bundleIconRefreshed = false;
+    refreshBundleIconOnce(bundle, lib);
+  } catch (error) {
+    console.warn("[z8l] bundle icon not kept on quit", error);
   }
 }
 

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomicFile.js";
 
 /** One chord. Mirrors ShortcutBinding in the renderer. An empty key means unbound. */
 export type StoredBinding = {
@@ -73,7 +74,7 @@ export function readShortcutPrefs(file: string): ShortcutPrefs {
 export function writeShortcutPrefs(file: string, shortcuts: unknown): ShortcutPrefs {
   const clean = sanitizeShortcutPrefs(shortcuts);
   const next = { ...readRawPrefs(file), shortcuts: clean };
-  fs.writeFileSync(file, JSON.stringify(next, null, 2), { mode: 0o600 });
+  writeFileAtomic(file, JSON.stringify(next, null, 2));
   return clean;
 }
 

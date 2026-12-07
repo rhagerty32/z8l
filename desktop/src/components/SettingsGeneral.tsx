@@ -36,6 +36,7 @@ import type { Person } from "../types";
 import { Avatar } from "./Avatar";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
+import { SettingsRowQuick } from "./SettingsRowQuick";
 
 type GeneralList = "muted-threads" | "muted-senders" | "team-people";
 
@@ -410,6 +411,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             />
           }
         />
+
+        <SettingsRowQuick />
 
         <GeneralSection
           kicker="Sent mailbox"

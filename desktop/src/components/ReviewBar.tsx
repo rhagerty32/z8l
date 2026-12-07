@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Users } from "lucide-react";
@@ -344,7 +345,7 @@ export function ReviewFieldMenu({
 }: {
   label: string;
   value: string;
-  options: { id: string; label: string; detail?: string }[];
+  options: { id: string; label: string; detail?: string; icon?: ReactNode }[];
   onChange: (id: string) => void;
   showLabel?: boolean;
   className?: string;
@@ -430,6 +431,7 @@ export function ReviewFieldMenu({
           setOpen(true);
         }}
       >
+        {current?.icon ? <span className="review-field-icon">{current.icon}</span> : null}
         <span>{current?.label ?? "—"}</span>
         <ChevronDown size={13} strokeWidth={1.75} aria-hidden />
       </button>
@@ -452,6 +454,7 @@ export function ReviewFieldMenu({
                   setOpen(false);
                 }}
               >
+                {option.icon ? <span className="review-field-icon">{option.icon}</span> : null}
                 {option.detail ? (
                   <span className="review-field-option-copy">
                     <span>{option.label}</span>

@@ -20510,3 +20510,313 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .thread-files-empty.is-filtered .surface-hint { color: var(--text-2); }
 :root[data-theme="dark"] .command-palette-empty .empty-state-detail,
 :root[data-theme="dark"] .thread-files-empty.is-filtered .empty-state-detail { color: var(--text-3); }
+
+/* ── Row quick actions ───────────────────────────────────────────────
+   Two 22px icon buttons stacked in the row's 30px left gutter (padding 12 + dot column 10 + gap 8).
+   Absolutely placed: nothing in the row moves when they appear. Centers sit 24px apart, so the
+   pair meets WCAG 2.5.8 (24px target spacing). Column center x=15 matches the unread dot. */
+.conv-quick {
+  /* Moss/Lichen wash, not a neutral gray: reads as z8l and stays clear of the selected-row gray. */
+  --quick-hover: color-mix(in srgb, var(--focus-accent) 12%, transparent);
+  --quick-press: color-mix(in srgb, var(--focus-accent) 22%, transparent);
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* Hidden by opacity, not visibility, so a screen reader's cursor can still reach the buttons. Focus inside the group reveals it. */
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.conv-quick:focus-within {
+  opacity: 1;
+}
+
+.conv-quick-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  -webkit-app-region: no-drag;
+  transition: background-color 80ms ease-out, color 80ms ease-out, transform 80ms ease-out;
+}
+
+.conv-quick-btn.is-empty {
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .conv-row:hover > .conv-quick {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* The buttons take the dot's place. Unread still reads from the bold sender and the Mark as read icon. */
+  .conv-row:hover > .unread-dot {
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+
+  /* Not on the row you are moving through with the keyboard (j/k): arrowing down the list must not flash buttons.
+     rowQuickInput.ts sets data-list-input, so a row that kept focus after a mouse click still shows them. */
+  :root[data-list-input="key"] .conv-row:hover:focus-visible > .conv-quick {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  :root[data-list-input="key"] .conv-row:hover:focus-visible > .unread-dot {
+    opacity: var(--unread-dot-opacity, 1);
+  }
+
+  :root[data-list-input="key"] .conv-row:hover:focus-visible > .unread-dot.is-off {
+    opacity: 0;
+  }
+}
+
+.conv-row > .unread-dot {
+  transition: opacity 120ms ease-out;
+}
+
+:root[data-theme="dark"] .conv-quick {
+  --quick-hover: color-mix(in srgb, var(--focus-accent) 16%, transparent);
+  --quick-press: color-mix(in srgb, var(--focus-accent) 26%, transparent);
+}
+
+.conv-quick-btn:hover {
+  background: var(--quick-hover);
+  color: var(--text);
+}
+
+/* On the selected wash, icons go full strength so they keep 3:1. */
+.conv-row.is-selected .conv-quick-btn {
+  color: var(--text);
+}
+
+/* Light selection is already a Moss wash, so the button lifts toward paper instead. */
+:root[data-theme="light"] .conv-row.is-selected .conv-quick-btn:hover {
+  background: color-mix(in srgb, var(--bg-list) 40%, transparent);
+}
+
+:root[data-theme="light"] .conv-row.is-selected .conv-quick-btn:active {
+  background: color-mix(in srgb, var(--bg-list) 58%, transparent);
+}
+
+.conv-quick-btn:active {
+  background: var(--quick-press);
+  color: var(--text);
+  transform: scale(0.92);
+}
+
+.conv-quick-btn:focus {
+  outline: none;
+}
+
+.conv-quick-btn:focus-visible {
+  outline: none;
+  color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--focus-accent);
+}
+
+.conv-quick-btn.is-on {
+  color: var(--accent);
+}
+
+.conv-quick-btn.is-on:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.conv-quick-btn.is-danger:hover,
+.conv-quick-btn.is-danger:focus-visible {
+  color: var(--select-delete, var(--danger));
+  background: color-mix(in srgb, var(--select-delete, var(--danger)) 12%, transparent);
+}
+
+.conv-quick-btn.is-danger:active {
+  background: color-mix(in srgb, var(--select-delete, var(--danger)) 20%, transparent);
+}
+
+.conv-quick-btn[aria-disabled="true"],
+.conv-quick-btn[aria-disabled="true"]:hover,
+.conv-quick-btn[aria-disabled="true"]:active,
+.conv-row.is-selected .conv-quick-btn[aria-disabled="true"] {
+  color: color-mix(in srgb, var(--text-2) 50%, transparent);
+  background: transparent;
+  transform: none;
+}
+
+/* Never during rename, split drag, or just after a quick action removed the row under the pointer. */
+.conv-row:has(.name-rename) > .conv-quick,
+.conv-row.is-split-source > .conv-quick,
+.list-rows.is-quick-cooldown .conv-quick {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.list-rows.is-quick-cooldown .conv-row > .unread-dot {
+  opacity: var(--unread-dot-opacity, 1);
+}
+
+.list-rows.is-quick-cooldown .conv-row > .unread-dot.is-off {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conv-quick,
+  .conv-quick-btn,
+  .conv-row > .unread-dot {
+    transition: none;
+  }
+  .conv-quick-btn:active {
+    transform: none;
+  }
+}
+
+/* Settings > General > Hover actions */
+.quick-settings {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: center;
+  gap: 28px;
+  margin-top: 4px;
+}
+
+.quick-preview {
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 10px;
+  background: var(--bg-list);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.quick-preview .conv-row {
+  height: 52px;
+}
+
+.quick-preview .conv-row.is-quick-preview {
+  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+
+.quick-preview .conv-row.is-unread.is-quick-preview {
+  background: var(--row-unread, color-mix(in srgb, var(--unread-row-bg, transparent) 35%, color-mix(in srgb, var(--text) 4.5%, transparent)));
+}
+
+.quick-preview .conv-row.is-quick-preview-ghost {
+  background: transparent;
+  border-bottom: 0;
+  opacity: 0.55;
+}
+
+.quick-preview .conv-row.is-quick-preview .conv-quick {
+  opacity: 1;
+}
+
+.quick-preview .conv-row.is-quick-preview > .unread-dot {
+  opacity: 0;
+}
+
+.quick-pickers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quick-picker-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.quick-slot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  color: var(--text-2);
+}
+
+/* A two-cell stack; the filled cell is the slot this picker sets. */
+.quick-slot-glyph {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-slot-glyph i {
+  width: 8px;
+  height: 6px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-3) 80%, transparent);
+}
+
+.quick-slot-glyph.is-top i:first-child,
+.quick-slot-glyph.is-bottom i:last-child {
+  background: var(--text-2);
+  box-shadow: none;
+}
+
+.settings-general .review-field.is-settings.is-quick {
+  width: 100%;
+}
+
+.review-field.is-quick .review-field-trigger {
+  justify-content: flex-start;
+}
+
+.review-field.is-quick .review-field-trigger > span:not(.review-field-icon) {
+  flex: 1;
+}
+
+.review-field-icon {
+  display: inline-flex;
+  flex: none !important;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.review-field-trigger .review-field-icon svg {
+  color: var(--text);
+}
+
+.review-field-menu .review-field-icon {
+  margin-top: 0;
+}
+
+.review-field-menu button:has(.review-field-option-copy) .review-field-icon {
+  margin-top: 1px;
+}
+
+.review-field-icon > .quick-none-glyph,
+.quick-none-glyph {
+  flex: none !important;
+  width: 10px;
+  height: 0;
+  border-top: 1.5px solid var(--text-3);
+  border-radius: 1px;
+}
+
+.settings-general .review-field.is-settings.is-quick .review-field-menu {
+  left: auto;
+  right: 0;
+  width: 220px;
+  min-width: 220px;
+}

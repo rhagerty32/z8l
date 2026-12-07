@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  deleteDevice,
+  deviceIsQuiet,
+  isDeviceToken,
+  notifyInboxChange,
+  signApnsJwt,
+  STALE_AFTER_MS,
+  upsertDevice,
+  type ApnsCredentials,
+} from "./apns.ts";
+import { mailAlert, newestMailNotice, senderName } from "./gmailNotice.ts";
+import { handleApnsRegister } from "./apnsRegister.ts";
+import { b64urlDecode, fromUtf8 } from "./b64.ts";
+import { handlePush } from "./push.ts";
+import { pubsubBody } from "./testKit.ts";
+
+const TOKEN = "ab".repeat(32);
+const NOW = Date.parse("2026-12-07T00:00:00.000Z");
+
+function pemFrom(pkcs8: ArrayBuffer): string {
+  const bytes = new Uint8Array(pkcs8);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const body = btoa(binary).replace(/.{64}/g, "$&\n");
+  return `-----BEGIN PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\n`;
+}
+
+async function credentials(): Promise<ApnsCredentials & { publicKey: CryptoKey }> {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pkcs8 = await crypto.subtle.exportKey("pkcs8", pair.privateKey);
+  return {
+    keyId: "KEYID12345",
+    teamId: "Y334ZZ5CZ4",
+    privateKey: pemFrom(pkcs8),
+    bundleId: "app.z8l.desktop",
+    publicKey: pair.publicKey,
+  };
+}
+
+test("a device token is hex, and a recent check-in is not quiet", () => {
+  assert.equal(isDeviceToken(TOKEN), true);
+  assert.equal(isDeviceToken("xyz"), false);
+  assert.equal(deviceIsQuiet(new Date(NOW - STALE_AFTER_MS).toISOString(), NOW), true);
+  assert.equal(deviceIsQuiet(new Date(NOW - 1000).toISOString(), NOW), false);
+  assert.equal(senderName('"Ada Lovelace" <ada@example.com>'), "Ada Lovelace");
+  const alert = mailAlert("Ada Lovelace", "Notes from the lab") as { aps: { alert: { title: string; body: string } } };
+  assert.equal(alert.aps.alert.title, "Ada Lovelace");
+  assert.equal(alert.aps.alert.body, "Notes from the lab");
+});
+
+test("the APNs JWT is ES256 and names the team and key", async () => {
+  const creds = await credentials();
+  const jwt = await signApnsJwt(creds, 1_700_000_000);
+  const [header, payload, signature] = jwt.split(".");
+  assert.equal(JSON.parse(fromUtf8(b64urlDecode(header))).kid, creds.keyId);
+  assert.equal(JSON.parse(fromUtf8(b64urlDecode(payload))).iss, creds.teamId);
+  const ok = await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" },
+    creds.publicKey,
+    b64urlDecode(signature),
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
+  assert.equal(ok, true);
+  const escaped = await signApnsJwt({ ...creds, privateKey: creds.privateKey.replaceAll("\n", "\\n") }, 1_700_000_000);
+  assert.equal(escaped.split(".").length, 3);
+});
+
+test("register stores the token on the mailbox channel and rejects junk", async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const response = await handleApnsRegister(
+    new Request("https://x/", {
+      method: "POST",
+      headers: { authorization: "Bearer google-token" },
+      body: JSON.stringify({ token: TOKEN }),
+    }),
+    {
+      verifyUser: async () => ({ email: "Ryan@Example.com" }),
+      nowMs: () => NOW,
+      fetch: async (url, init) => {
+        calls.push({ url, init });
+        return new Response(null, { status: 201 });
+      },
+      config: { hmacSecret: "hmac-secret-for-tests", store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" } },
+    },
+  );
+  assert.equal(response.status, 200);
+  assert.equal(calls.length, 1);
+  const stored = JSON.parse(String(calls[0].init?.body)) as { token: string; channel: string };
+  assert.equal(stored.token, TOKEN);
+  assert.equal(stored.channel.includes("@"), false);
+  const quietCalls: Array<{ url: string; init?: RequestInit }> = [];
+  const quiet = await handleApnsRegister(
+    new Request("https://x/", {
+      method: "POST",
+      headers: { authorization: "Bearer google-token" },
+      body: JSON.stringify({ token: TOKEN, quiet: true }),
+    }),
+    {
+      verifyUser: async () => ({ email: "a@b.co" }),
+      nowMs: () => NOW,
+      fetch: async (url, init) => {
+        quietCalls.push({ url, init });
+        return new Response(null, { status: 201 });
+      },
+      config: { hmacSecret: "hmac-secret-for-tests", store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" } },
+    },
+  );
+  assert.equal(quiet.status, 200);
+  const quietBody = JSON.parse(String(quietCalls[0].init?.body)) as { last_seen_at: string };
+  assert.equal(quietBody.last_seen_at, new Date(0).toISOString());
+  assert.equal(String(calls[0].init?.body).includes("example.com"), false);
+  const missing = await handleApnsRegister(
+    new Request("https://x/", { method: "POST", headers: { authorization: "Bearer google-token" }, body: "{}" }),
+    {
+      verifyUser: async () => ({ email: "a@b.co" }),
+      nowMs: () => NOW,
+      fetch: async () => new Response(null, { status: 201 }),
+      config: { hmacSecret: "hmac-secret-for-tests", store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" } },
+    },
+  );
+  assert.equal(missing.status, 400);
+});
+
+test("a quiet Mac is told the sender and subject, and a dead token is removed", async () => {
+  const creds = await credentials();
+  const calls: Array<{ method: string; url: string; body: string }> = [];
+  const fetch: (url: string, init?: RequestInit) => Promise<Response> = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = String(init?.body ?? "");
+    calls.push({ method, url, body });
+    if (url.includes("/rest/v1/apns_devices?")) {
+      if (method === "GET") {
+        return new Response(JSON.stringify([{ token: TOKEN, refresh_token: "refresh", history_id: "10" }]), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "access" }), { status: 200 });
+    if (url.includes("/history?")) {
+      return new Response(JSON.stringify({ history: [{ messagesAdded: [{ message: { id: "m1", labelIds: ["INBOX"] } }] }] }), { status: 200 });
+    }
+    if (url.includes("/messages/m1")) {
+      return new Response(JSON.stringify({
+        labelIds: ["INBOX"],
+        payload: { headers: [{ name: "From", value: "Ada Lovelace <ada@example.com>" }, { name: "Subject", value: "Notes from the lab" }] },
+      }), { status: 200 });
+    }
+    if (url.includes("api.push.apple.com")) return new Response(null, { status: 410 });
+    return new Response(null, { status: 500 });
+  };
+  await notifyInboxChange({
+    fetch,
+    email: "a@b.co",
+    historyId: "99",
+    nowMs: NOW,
+    hmacSecret: "hmac-secret-for-tests",
+    store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" },
+    apns: creds,
+    google: { clientId: "client", clientSecret: "secret" },
+  });
+  const pushed = calls.find((call) => call.url.startsWith("https://api.push.apple.com/3/device/"));
+  assert.ok(pushed);
+  const alert = JSON.parse(pushed.body) as { aps: { alert: { title: string; body: string } } };
+  assert.equal(alert.aps.alert.title, "Ada Lovelace");
+  assert.equal(alert.aps.alert.body, "Notes from the lab");
+  assert.ok(calls.some((call) => call.method === "DELETE"));
+  assert.equal(calls.some((call) => call.url.includes("a@b.co") || call.body.includes("a@b.co")), false);
+  const notice = await newestMailNotice(fetch, "access", "10");
+  assert.deepEqual(notice, { sender: "Ada Lovelace", subject: "Notes from the lab" });
+
+  let extra = false;
+  const acked = await handlePush(
+    new Request("https://x/", { method: "POST", body: pubsubBody("a@b.co", "5") }),
+    {
+      authenticate: async () => {},
+      fetch: async () => new Response(null, { status: 202 }),
+      config: { hmacSecret: "h", supabaseUrl: "https://abc.supabase.co", serviceKey: "k" },
+      afterBroadcast: async () => {
+        extra = true;
+        throw new Error("apple down");
+      },
+    },
+  );
+  assert.equal(acked.status, 204);
+  assert.equal(extra, true);
+  await upsertDevice(fetch, { supabaseUrl: "https://abc.supabase.co", serviceKey: "s" }, { token: TOKEN, channel: "abc", seenAt: new Date(NOW).toISOString() });
+  await deleteDevice(fetch, { supabaseUrl: "https://abc.supabase.co", serviceKey: "s" }, TOKEN);
+});

@@ -39,6 +39,26 @@ export function focusLatestActionToast(): boolean {
 
 const LEAVE_MS = 320;
 
+function ToastSpinner() {
+  return (
+    <span className="action-toast-spinner" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="14" height="14">
+        <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.2" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6.25"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeDasharray="11 29"
+        />
+      </svg>
+    </span>
+  );
+}
+
 type ShownToast = { toast: ActionToast; leaving: boolean };
 
 function prefersReducedMotion(): boolean {
@@ -129,7 +149,8 @@ export function ActionToasts() {
               data-toast-id={toast.id}
               data-depth={shown.length - 1 - index}
               data-tone={toast.tone}
-              role={toast.tone === "error" ? "alert" : undefined}
+              role={toast.tone === "error" ? "alert" : toast.tone === "busy" ? "status" : undefined}
+              aria-busy={toast.tone === "busy" ? true : undefined}
               tabIndex={-1}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
@@ -153,7 +174,10 @@ export function ActionToasts() {
                 }
               }}
             >
-              <p className="action-toast-copy">{toastCopy(toast.verb, toast.count)}</p>
+              <p className="action-toast-copy">
+                {toast.tone === "busy" ? <ToastSpinner /> : null}
+                {toastCopy(toast.verb, toast.count)}
+              </p>
               {toast.action ? (
                 <button
                   type="button"

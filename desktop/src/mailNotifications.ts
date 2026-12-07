@@ -10,6 +10,15 @@ import type { Conversation, Message, Person } from "./types";
 
 const MAX_BANNERS = 8;
 
+/** A focused window is already showing the mail. Apple push covers every other case. */
+export function shouldShowLocalMailBanner(
+  policy: { focused: boolean; remote: boolean } | null,
+  windowFocused = false,
+): boolean {
+  if (policy) return !policy.focused && !policy.remote;
+  return !windowFocused;
+}
+
 let primed = false;
 const knownIDs = new Set<string>();
 
@@ -132,6 +141,9 @@ async function notifyNewMail(
   },
   nextKnown: Set<string>,
 ) {
+  const policy = (await desktopAPI()?.notificationPolicy?.()) ?? null;
+  const windowFocused = typeof document !== "undefined" && document.hasFocus();
+  if (!shouldShowLocalMailBanner(policy, windowFocused)) return;
   const permission = await requestDesktopNotifications();
   if (permission !== "granted") return;
   const self = input.accountEmail?.toLowerCase() ?? "";

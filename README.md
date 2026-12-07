@@ -209,7 +209,7 @@ That workflow builds Apple Silicon and Intel `.dmg` files, plus the `.zip` files
 
 A downloaded build has no `desktop/.env`. The workflow bakes the Google client ID and secret, the Supabase URL, the anon key, and the Slack client ID into the app. The Slack secret and the schedule ingest key stay in Supabase. The build stops if any of those values is missing.
 
-Apple signing uses the same secret names as Tap. With them set, the build is Developer ID signed and notarized. Without them, the release is still published and macOS treats the app as unsigned.
+Apple signing uses the same secret names as Tap. The team is Spot Parking, `Y334ZZ5CZ4`. With a Developer ID Application certificate set, the build is signed and notarized, so a downloaded copy opens without the Gatekeeper verification pause. Without that certificate, the release is still published and macOS treats the app as unsigned. The Apple Distribution certificate on this team is for the Mac App Store and will not notarize a GitHub download.
 
 | Secret | What it is |
 | --- | --- |
@@ -218,11 +218,12 @@ Apple signing uses the same secret names as Tap. With them set, the build is Dev
 | `SUPABASE_URL` | Public Supabase project URL. Required |
 | `SUPABASE_ANON_KEY` | Public anon key. Required |
 | `SLACK_CLIENT_ID` | Slack app client ID. Required |
-| `APPLE_CERTIFICATE` | Base64 `.p12` |
+| `APPLE_CERTIFICATE` | Base64 `.p12` of the Developer ID Application certificate |
 | `APPLE_CERTIFICATE_PASSWORD` | Password for that `.p12` |
-| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: …` |
+| `APPLE_SIGNING_IDENTITY` | `Developer ID Application: Spot Parking Inc. (Y334ZZ5CZ4)` |
 | `APPLE_ID` | Apple ID used for notarization |
 | `APPLE_PASSWORD` | App-specific password |
-| `APPLE_TEAM_ID` | Apple team id |
+| `APPLE_TEAM_ID` | `Y334ZZ5CZ4`. The workflow uses this when the secret is empty |
+| `APPLE_PROVISIONING_PROFILE` | Optional. Base64 Developer ID `.provisionprofile` for `app.z8l.desktop` with Push Notifications. When it is set, the build embeds it and the push entitlement |
 
 The app trusts the `sha512` in `latest-mac.yml`. Only this workflow can publish that file.

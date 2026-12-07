@@ -5,7 +5,8 @@ import path from "node:path";
 
 const APP_NAME = "z8l";
 const BUNDLE_ID = "app.z8l.desktop";
-const COPY_VERSION = "10";
+const TEAM_ID = "Y334ZZ5CZ4";
+const COPY_VERSION = "12";
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 const ICON_SIZES = [
@@ -95,6 +96,57 @@ function installAppIcns(destApp, desktopRoot) {
   }
 }
 
+function certificateTeam(name) {
+  const pem = spawnSync("security", ["find-certificate", "-c", name, "-p"], { encoding: "utf8" });
+  if (pem.status !== 0 || !pem.stdout) return "";
+  const subject = spawnSync("openssl", ["x509", "-noout", "-subject", "-nameopt", "RFC2253"], {
+    input: pem.stdout,
+    encoding: "utf8",
+  });
+  const match = (subject.stdout || "").match(/OU=([A-Z0-9]+)/);
+  return match ? match[1] : "";
+}
+
+/** Developer ID when it is installed, otherwise the team's Apple Development cert. Ad-hoc if neither is. */
+function signingIdentity() {
+  const listed = spawnSync("security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" });
+  const names = [...(listed.stdout || "").matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  const onTeam = names.filter((name) => certificateTeam(name) === TEAM_ID);
+  return (
+    onTeam.find((name) => name.startsWith("Developer ID Application:")) ||
+    onTeam.find((name) => name.startsWith("Apple Development:")) ||
+    "-"
+  );
+}
+
+function signDevBundle(dest, desktopRoot) {
+  const profile = path.join(desktopRoot, "packaging/embedded.provisionprofile");
+  const identity = fs.existsSync(profile) ? signingIdentity() : "-";
+  const signAdHoc = () =>
+    spawnSync("codesign", ["--deep", "--force", "--sign", "-", "--timestamp=none", dest], { encoding: "utf8" });
+  if (identity.startsWith("Developer ID Application:")) {
+    console.log("[z8l] signing for push. The first time takes a few minutes.");
+    const pushed = spawnSync(process.execPath, [path.join(desktopRoot, "scripts/sign-dev-app.mjs"), dest, identity, profile], {
+      cwd: desktopRoot,
+      encoding: "utf8",
+    });
+    if (pushed.status === 0) {
+      console.log(`[z8l] signed ${dest} for push as ${identity}`);
+      return "push";
+    }
+    console.warn(
+      `[z8l] push signing failed, using an ad-hoc signature: ${(pushed.stderr || pushed.stdout || "").trim()}`,
+    );
+  }
+  const signed = signAdHoc();
+  if (signed.status !== 0) {
+    console.warn(`[z8l] codesign failed: ${(signed.stderr || signed.stdout || "").trim()}`);
+    return "adhoc-failed";
+  }
+  console.log(`[z8l] signed ${dest} ad-hoc`);
+  return "adhoc";
+}
+
 export function resolveElectronBinary(desktopRoot, stockBinary) {
   if (process.platform !== "darwin") return stockBinary;
 
@@ -106,7 +158,10 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
   const plistSrc = path.join(electronApp, "Contents/Info.plist");
   const icon = productIconPng(desktopRoot);
   const iconStamp = `${icon.style}\n${fs.existsSync(icon.png) ? fs.statSync(icon.png).mtimeMs : 0}`;
-  const stamp = `${COPY_VERSION}\n${electronApp}\n${fs.statSync(plistSrc).mtimeMs}\n${iconStamp}`;
+  const profilePath = path.join(desktopRoot, "packaging/embedded.provisionprofile");
+  const wantPush = fs.existsSync(profilePath);
+  const profileStamp = wantPush ? String(fs.statSync(profilePath).mtimeMs) : "none";
+  const stamp = `${COPY_VERSION}\n${wantPush ? "push" : "adhoc"}\n${profileStamp}\n${electronApp}\n${fs.statSync(plistSrc).mtimeMs}\n${iconStamp}`;
   const binary = path.join(dest, "Contents/MacOS/Electron");
 
   if (fs.existsSync(binary) && fs.existsSync(stampPath) && fs.readFileSync(stampPath, "utf8") === stamp) {
@@ -137,21 +192,11 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
     const detail = error instanceof Error ? error.message : String(error);
     console.warn(`[z8l] could not install app icon into the Electron bundle: ${detail}`);
   }
-  // UNUserNotificationCenter refuses linker-signed / unsigned binaries. Ad-hoc
-  // (`-`) is enough for local .cache/z8l.app; a Developer ID is not required.
-  const signed = spawnSync("codesign", ["--force", "--sign", "-", "--timestamp=none", dest], {
-    encoding: "utf8",
-  });
-  if (signed.status !== 0) {
-    console.warn(`[z8l] codesign failed: ${(signed.stderr || signed.stdout || "").trim()}`);
-  } else {
-    const verify = spawnSync("codesign", ["-dv", dest], { encoding: "utf8" });
-    const info = (verify.stderr || verify.stdout || "").trim().split("\n")[0];
-    console.log(`[z8l] signed ${dest}${info ? ` (${info})` : ""}`);
-  }
+  // The provisioning profile signs this copy for Apple push. Later launches reuse it.
+  const signedAs = signDevBundle(dest, desktopRoot);
 
   registerBundle(dest);
   flushDockIconCache();
-  fs.writeFileSync(stampPath, stamp);
+  fs.writeFileSync(stampPath, !wantPush || signedAs === "push" ? stamp : `${stamp}\nretry`);
   return binary;
 }

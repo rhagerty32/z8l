@@ -1,5 +1,9 @@
+const TEAM_ID = "Y334ZZ5CZ4";
 const signed = Boolean(process.env.CSC_LINK || process.env.CSC_NAME);
-const notarize = signed && Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID);
+const teamId = process.env.APPLE_TEAM_ID || TEAM_ID;
+const notarize = signed && Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD);
+const provisioningProfile = process.env.APPLE_PROVISIONING_PROFILE || "";
+const push = signed && Boolean(provisioningProfile);
 
 /** GitHub Releases feed. electron-builder writes app-update.yml into the .app from `publish`. */
 module.exports = {
@@ -34,9 +38,10 @@ module.exports = {
     // "-" is an ad-hoc signature, same as Tap's signingIdentity. Skipping signing leaves
     // Electron's original signature, which no longer matches the bundle, so macOS says "damaged".
     identity: signed ? process.env.CSC_NAME || undefined : "-",
-    entitlements: "packaging/entitlements.mac.plist",
+    entitlements: push ? "packaging/entitlements.mac.push.plist" : "packaging/entitlements.mac.plist",
     entitlementsInherit: "packaging/entitlements.mac.inherit.plist",
-    notarize,
+    provisioningProfile: push ? provisioningProfile : undefined,
+    notarize: notarize ? { teamId } : false,
   },
   dmg: {
     title: "z8l",

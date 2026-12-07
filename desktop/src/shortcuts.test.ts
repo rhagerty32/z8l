@@ -368,6 +368,40 @@ test("saved reply chord ⌘R becomes R", () => {
     bindings: { focusReply: { key: "r", meta: true } },
   });
   assert.deepEqual(applied.focusReply, { key: "r" });
+  assert.deepEqual(applied.refresh, { key: "r", meta: true });
+});
+
+test("refresh is ⌘R from anywhere and owns that chord", () => {
+  const refresh = SHORTCUTS.find((item) => item.id === "refresh");
+  assert.ok(refresh);
+  assert.equal(refresh.section, "view");
+  assert.equal(refresh.label, "Refresh");
+  assert.match(refresh.description, /anywhere/);
+  assert.match(refresh.description, /writing/);
+  assert.deepEqual(refresh.default, { key: "r", meta: true });
+  assert.deepEqual(refresh.scopes, ["global"]);
+  assert.equal(formatShortcut(refresh.default), "⌘R");
+  assert.equal(findShortcutConflict("refresh", refresh.default), null);
+  const same = SHORTCUTS.filter(
+    (item) =>
+      item.id !== "refresh" &&
+      item.default.key === "r" &&
+      Boolean(item.default.meta) &&
+      !item.default.shift &&
+      !item.default.alt &&
+      !item.default.ctrl,
+  );
+  assert.deepEqual(same.map((item) => item.id), []);
+
+  const applied = applyStoredShortcuts({
+    bindings: {
+      refresh: { key: "r", meta: true, alt: true },
+      archive: { key: "r", meta: true },
+    },
+  });
+  assert.deepEqual(applied.refresh, { key: "r", meta: true });
+  assert.deepEqual(applied.archive, { key: "" });
+  assert.deepEqual(applied.focusReply, { key: "r" });
 });
 
 test("saved sidebar and inspector chords move to [ and ]", () => {
@@ -404,19 +438,7 @@ test("surface focus is ⌘[ and ⇧⌘] and does not collide", () => {
   assert.equal(formatShortcut(next.default), "⇧⌘]");
   assert.deepEqual(shortcutKeyParts(prev.default), ["⌘", "["]);
   assert.deepEqual(shortcutKeyParts(next.default), ["⇧", "⌘", "]"]);
-  const collisions = SHORTCUTS.filter((item) => {
-    if (!item.default.key) return false;
-    return SHORTCUTS.some((other) => {
-      if (other.id === item.id || !other.default.key || !scopesOverlap(item.scopes, other.scopes)) return false;
-      return (
-        other.default.key === item.default.key &&
-        Boolean(other.default.meta) === Boolean(item.default.meta) &&
-        Boolean(other.default.ctrl) === Boolean(item.default.ctrl) &&
-        Boolean(other.default.shift) === Boolean(item.default.shift) &&
-        Boolean(other.default.alt) === Boolean(item.default.alt)
-      );
-    });
-  });
+  const collisions = SHORTCUTS.filter((item) => findShortcutConflict(item.id, item.default));
   assert.deepEqual(
     collisions.map((item) => item.id),
     [],
@@ -692,6 +714,10 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   };
 
   expectInspector("focusInspector", { key: "]", meta: true });
+  assert.equal(findShortcutConflict("indent", getBinding("indent")), null);
+  assert.equal(findShortcutConflict("outdent", getBinding("outdent")), null);
+  assert.equal(formatShortcut(getBinding("indent")), "⌘]");
+  assert.equal(formatShortcut(getBinding("outdent")), "⌘[");
   expectInspector("inspectorNext", { key: "arrowdown" });
   expectInspector("inspectorPrevious", { key: "arrowup" });
   expectInspector("inspectorOpen", { key: "enter" });

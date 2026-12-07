@@ -975,6 +975,13 @@ export function unreadCount(s: CountState, nav: Nav): number {
   return memoCount(s, `unread|${JSON.stringify(nav)}`, () => s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length);
 }
 
+/** Every draft, including ones already opened. The other mailboxes count unread only. */
+export function draftCount(s: CountState): number {
+  return memoCount(s, "drafts", () =>
+    s.conversations.filter((c) => inNav(c, { kind: "mailbox", mailbox: "drafts" }, s)).length,
+  );
+}
+
 /** Unread threads currently shown in a sidebar list. */
 export function unreadConversationIds(nav: Nav, s: CountState = state): string[] {
   return s.conversations.filter((c) => c.unread && inNav(c, nav, s)).map((c) => c.id);
@@ -1277,6 +1284,10 @@ function hydrateOpenPartials() {
 }
 
 let resyncing = false;
+const REFRESH_TOAST_ID = "mail-refresh";
+/** Long enough to read the spinner when Gmail answers immediately. */
+const REFRESH_TOAST_MIN_MS = 700;
+let refreshGeneration = 0;
 
 /** A push was missed or does not fit: fetch a full snapshot and carry on from there. */
 function resyncFromMain() {
@@ -1699,16 +1710,26 @@ export function actions() {
         set({ syncLabel: "", syncFraction: 0, authError: null });
         return;
       }
+      const generation = ++refreshGeneration;
+      const started = Date.now();
+      pushActionToast({ id: REFRESH_TOAST_ID, verb: "Checking for mail", undoable: false, tone: "busy" });
       set({ syncLabel: state.syncLabel || "Starting resync…", syncFraction: Math.max(state.syncFraction, 0.02), authError: null });
       try {
         await api.resync();
+        const hold = REFRESH_TOAST_MIN_MS - (Date.now() - started);
+        if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
       } catch (error) {
+        if (generation !== refreshGeneration) return;
         set({
           syncLabel: "",
           syncFraction: 0,
           authError: error instanceof Error ? error.message : String(error),
         });
+        pushActionToast({ id: REFRESH_TOAST_ID, verb: "Couldn’t check for mail", undoable: false, tone: "error" });
+        return;
       }
+      if (generation !== refreshGeneration) return;
+      dismissActionToast(REFRESH_TOAST_ID);
     },
 
     selectNav(nav: Nav, options?: { landOnFirst?: boolean }) {

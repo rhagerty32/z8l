@@ -1,3 +1,5 @@
+import { listMarker, promoteCaretToList } from "./composerLists.ts";
+
 type LinePoint = { node: Node; offset: number };
 
 const BLOCK_TAGS = new Set(["P", "DIV", "BLOCKQUOTE", "PRE", "LI", "H1", "H2", "H3", "H4", "H5", "H6"]);
@@ -279,34 +281,30 @@ function visiblePrefix(raw: string): string {
   return raw.replace(/[\u200B\uFEFF]/g, "");
 }
 
-function listInsert(prefix: string): string | null {
-  if (prefix === "-" || prefix === "*" || prefix === "+") return "• ";
-  return null;
-}
-
-function insertTextAtCaret(text: string) {
-  const selection = window.getSelection();
-  if (!selection?.rangeCount) return;
-  const range = selection.getRangeAt(0);
-  range.deleteContents();
-  const node = document.createTextNode(text);
-  range.insertNode(node);
-  placeCaretAfter(node);
-}
-
 function convertLinePrefix(root: HTMLElement, inserting: " " | "\n"): boolean {
   const caret = collapsedCaret(root);
   if (!caret || inPreOrCode(caret.startContainer, root)) return false;
   const lineRange = lineRangeToCaret(root);
   if (!lineRange) return false;
+  // A list before this line is not part of the line. Clamping keeps the marker delete inside the block.
+  const block = closestBlock(caret.startContainer, root);
+  const startsHere = lineRange.startContainer === block || block.contains(lineRange.startContainer);
+  if (!startsHere) lineRange.setStart(block, 0);
   const prefix = visiblePrefix(lineRange.toString());
 
   if (inserting === " ") {
-    const list = listInsert(prefix);
+    const list = listMarker(prefix);
     if (list) {
       lineRange.deleteContents();
-      insertTextAtCaret(list);
-      return true;
+      try {
+        lineRange.collapse(true);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(lineRange);
+      } catch {
+        /* deleted node may invalidate the range; promote uses the current caret */
+      }
+      return promoteCaretToList(root, list.kind, list.start);
     }
   }
 

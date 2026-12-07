@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld("z8l", {
   },
   readClipboardFiles: () => ipcRenderer.invoke("z8l:clipboard-files"),
   notificationAccess: () => ipcRenderer.invoke("z8l:notification-access"),
+  notificationPolicy: () => ipcRenderer.invoke("z8l:notification-policy"),
   showNotification: (payload) => ipcRenderer.invoke("z8l:show-notification", payload),
   setMailWatchPrefs: (payload) => ipcRenderer.invoke("z8l:mail-watch-prefs", payload),
   scheduleSnoozeNotification: (payload) => ipcRenderer.invoke("z8l:schedule-snooze-notification", payload),

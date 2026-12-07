@@ -13,6 +13,7 @@ import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
+import { sanitizeSidebarIdOrder, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
@@ -70,6 +71,10 @@ export type AppPrefs = {
   /** What ⇧⌘C writes. The key itself is still a normal shortcut binding. */
   copyShortcutTarget: CopyShortcutTarget;
   threadDoubleClick: ThreadDoubleClick;
+  /** Mailbox row ids. Empty means the built-in order. */
+  sidebarMailboxOrder: string[];
+  /** Label ids in sidebar order. Empty means alphabetical. */
+  sidebarLabelOrder: string[];
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -104,6 +109,8 @@ export const PREF_KEYS = {
   threadSplitRow: "z8l.threadSplitRow",
   copyShortcutTarget: "z8l.copyShortcutTarget",
   threadDoubleClick: "z8l.threadDoubleClick",
+  sidebarMailboxOrder: "z8l.sidebarMailboxOrder",
+  sidebarLabelOrder: "z8l.sidebarLabelOrder",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -183,6 +190,8 @@ const DEFAULTS: AppPrefs = {
   threadSplitRow: 0.5,
   copyShortcutTarget: "thread",
   threadDoubleClick: "none",
+  sidebarMailboxOrder: [],
+  sidebarLabelOrder: [],
 };
 
 const listeners = new Set<() => void>();
@@ -324,6 +333,8 @@ function loadPrefs(): AppPrefs {
       THREAD_DOUBLE_CLICKS.map((item) => item.id),
       DEFAULTS.threadDoubleClick,
     ),
+    sidebarMailboxOrder: sanitizeSidebarMailboxOrder(readJSON(PREF_KEYS.sidebarMailboxOrder, [])),
+    sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
   };
 }
 
@@ -421,6 +432,8 @@ function commit(next: AppPrefs) {
     threadSplitRatio: readSplitRatio(next.threadSplitRatio),
     threadSplitCol1: readSplitRatio(next.threadSplitCol1),
     threadSplitRow: readSplitRatio(next.threadSplitRow),
+    sidebarMailboxOrder: sanitizeSidebarMailboxOrder(next.sidebarMailboxOrder),
+    sidebarLabelOrder: sanitizeSidebarIdOrder(next.sidebarLabelOrder),
   };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
@@ -453,6 +466,8 @@ function commit(next: AppPrefs) {
   persistFloat(PREF_KEYS.threadSplitRow, next.threadSplitRow);
   persistString(PREF_KEYS.copyShortcutTarget, next.copyShortcutTarget);
   persistString(PREF_KEYS.threadDoubleClick, next.threadDoubleClick);
+  persistJSON(PREF_KEYS.sidebarMailboxOrder, next.sidebarMailboxOrder);
+  persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

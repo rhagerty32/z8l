@@ -59,6 +59,18 @@ test("a notice with no undo still leaves while the pointer is holding Undo", () 
   assert.equal(sweepActionToasts(1_000 + TOAST_MS + 10_000), false);
 });
 
+test("a busy toast stays until it is dismissed", () => {
+  resetActionToasts();
+  pushActionToast({ id: "refresh", verb: "Checking for mail", undoable: false, tone: "busy" }, 0);
+  assert.equal(sweepActionToasts(TOAST_MS * 20), false);
+  assert.deepEqual(
+    getActionToasts().map((toast) => ({ id: toast.id, verb: toast.verb, tone: toast.tone, undoable: toast.undoable })),
+    [{ id: "refresh", verb: "Checking for mail", tone: "busy", undoable: false }],
+  );
+  dismissActionToast("refresh");
+  assert.deepEqual(getActionToasts(), []);
+});
+
 test("dismiss removes one toast and a fresh push replaces the same id", () => {
   resetActionToasts();
   pushActionToast({ id: "a", verb: "Archived" }, 0);

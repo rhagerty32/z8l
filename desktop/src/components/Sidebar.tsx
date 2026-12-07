@@ -1,18 +1,26 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { accountChoices, type AccountChoice } from "../accountSwitcher";
 import { accountAvatarPerson } from "../format";
-import { useAppPrefs } from "../appPrefs";
+import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { FOLDERS, TABS, actions, draftCount, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
 import { bulkMarkRead } from "../threadBulk";
 import type { InboxTab, Mailbox, Nav, Z8lBucket } from "../types";
 import { snoozedCount } from "../snooze";
 import { resolveNav } from "../inboxSort";
+import {
+  DEFAULT_SIDEBAR_MAILBOXES,
+  mergeSidebarOrder,
+  moveSidebarItem,
+  orderSidebarItems,
+  sidebarDropEdge,
+  sidebarDropIndex,
+} from "../sidebarOrder";
 import { accountsPreview, sidebarPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
@@ -30,6 +38,23 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "./ui/sidebar";
+
+type ReorderGroup = "root" | "labels";
+
+type ReorderSession = {
+  id: string;
+  group: ReorderGroup;
+  pointerId: number;
+  startY: number;
+  active: boolean;
+  toIndex: number;
+};
+
+type ReorderVisual = {
+  id: string;
+  group: ReorderGroup;
+  toIndex: number;
+};
 
 function isZ8lBucket(id: string): id is Z8lBucket {
   return id === "imbox" || id === "feed" || id === "paperTrail";
@@ -140,7 +165,6 @@ export const Sidebar = memo(function Sidebar() {
   const account = state.account;
   const { open, isMobile } = useSidebar();
   const prefs = useAppPrefs();
-  const folders = prefs.legacySentMailbox ? [{ id: "sent" as const, label: "Sent" }, ...FOLDERS] : FOLDERS;
   const resolved = resolveNav(state.nav, prefs.inboxSortMode);
   const z8lMode = prefs.inboxSortMode === "z8l";
   const self = accountAvatarPerson(account, state.google, state.people);
@@ -172,6 +196,9 @@ export const Sidebar = memo(function Sidebar() {
   const [typed, setTyped] = useState("");
   const peekLeave = useRef(0);
   const peekExit = useRef(0);
+  const reorderRef = useRef<ReorderSession | null>(null);
+  const suppressNavClick = useRef(false);
+  const [reorder, setReorder] = useState<ReorderVisual | null>(null);
   const menuOpenRef = useRef(false);
   menuOpenRef.current = Boolean(switcher || sideMenu);
   const sidebarWidth = prefs.sidebarWidth;
@@ -560,6 +587,186 @@ export const Sidebar = memo(function Sidebar() {
     if (!open) endPeek();
   };
 
+  const finishReorderListeners = useRef<(() => void) | null>(null);
+
+  const measureDrop = (group: ReorderGroup, clientY: number) => {
+    const nav = navRef.current;
+    if (!nav) return 0;
+    const rows = [...nav.querySelectorAll<HTMLElement>(`[data-reorder-group="${group}"]`)];
+    return sidebarDropIndex(
+      rows.map((row) => {
+        const rect = row.getBoundingClientRect();
+        return { top: rect.top, height: rect.height };
+      }),
+      clientY,
+    );
+  };
+
+  const commitReorder = (session: ReorderSession) => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const ids = [...nav.querySelectorAll<HTMLElement>(`[data-reorder-group="${session.group}"]`)]
+      .map((row) => row.dataset.reorderId)
+      .filter((id): id is string => Boolean(id));
+    const moved = moveSidebarItem(ids, session.id, session.toIndex);
+    if (moved.join("\0") === ids.join("\0")) return;
+    if (session.group === "root") {
+      patchAppPrefs({
+        sidebarMailboxOrder: mergeSidebarOrder(getAppPrefs().sidebarMailboxOrder, DEFAULT_SIDEBAR_MAILBOXES, moved),
+      });
+      return;
+    }
+    patchAppPrefs({ sidebarLabelOrder: moved });
+  };
+
+  const holdSuppressedClick = () => {
+    suppressNavClick.current = true;
+    window.setTimeout(() => {
+      suppressNavClick.current = false;
+    }, 0);
+  };
+
+  const onReorderPointerDown = (event: ReactPointerEvent<HTMLButtonElement>, id: string, group: ReorderGroup) => {
+    if (event.button !== 0 || !interactive) return;
+    finishReorderListeners.current?.();
+    const session: ReorderSession = {
+      id,
+      group,
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      active: false,
+      toIndex: 0,
+    };
+    reorderRef.current = session;
+    let sawPointer = false;
+
+    const handleMove = (clientY: number, pointerId: number) => {
+      if (reorderRef.current !== session || pointerId !== session.pointerId) return;
+      if (!session.active) {
+        if (Math.abs(clientY - session.startY) < 5) return;
+        session.active = true;
+        window.getSelection()?.removeAllRanges();
+      }
+      const toIndex = measureDrop(session.group, clientY);
+      session.toIndex = toIndex;
+      setReorder((prev) =>
+        prev && prev.id === session.id && prev.group === session.group && prev.toIndex === toIndex
+          ? prev
+          : { id: session.id, group: session.group, toIndex },
+      );
+    };
+
+    const finish = (pointerId: number, commit: boolean) => {
+      if (reorderRef.current !== session || pointerId !== session.pointerId) return;
+      teardown();
+      reorderRef.current = null;
+      setReorder(null);
+      if (!session.active) return;
+      if (!commit) {
+        holdSuppressedClick();
+        return;
+      }
+      holdSuppressedClick();
+      commitReorder(session);
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== session.pointerId) return;
+      sawPointer = true;
+      ev.preventDefault();
+      handleMove(ev.clientY, ev.pointerId);
+    };
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== session.pointerId) return;
+      sawPointer = true;
+      finish(ev.pointerId, true);
+    };
+    const onPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== session.pointerId) return;
+      sawPointer = true;
+      finish(ev.pointerId, false);
+    };
+    const onMouseMove = (ev: MouseEvent) => {
+      if (sawPointer) return;
+      handleMove(ev.clientY, session.pointerId);
+    };
+    const onMouseUp = () => {
+      if (sawPointer) return;
+      finish(session.pointerId, true);
+    };
+
+    const teardown = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      if (finishReorderListeners.current === teardown) finishReorderListeners.current = null;
+    };
+    finishReorderListeners.current = teardown;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  };
+
+  const mailboxItems = orderSidebarItems(
+    [
+      ...(z8lMode
+        ? [
+            {
+              id: "view:imbox",
+              icon: "imbox" as const,
+              label: "Inbox",
+              count: unreadCount(state, { kind: "z8l", bucket: "imbox" }),
+              active: resolved.kind === "z8l" && resolved.bucket === "imbox",
+              onSelect: () => actions().selectNav({ kind: "z8l", bucket: "imbox" }),
+            },
+          ]
+        : []),
+      ...(prefs.legacySentMailbox
+        ? [
+            {
+              id: "box:sent",
+              icon: "sent" as const,
+              label: "Sent",
+              count: unreadCount(state, { kind: "mailbox", mailbox: "sent" }),
+              active: state.nav.kind === "mailbox" && state.nav.mailbox === "sent",
+              onSelect: () => actions().selectNav({ kind: "mailbox", mailbox: "sent" }),
+            },
+          ]
+        : []),
+      ...FOLDERS.map((folder) => ({
+        id: `box:${folder.id}`,
+        icon: folder.id,
+        label: folder.label,
+        count: folder.id === "drafts" ? draftCount(state) : unreadCount(state, { kind: "mailbox", mailbox: folder.id }),
+        active: state.nav.kind === "mailbox" && state.nav.mailbox === folder.id,
+        onSelect: () => actions().selectNav({ kind: "mailbox", mailbox: folder.id }),
+      })),
+      {
+        id: "box:snoozed",
+        icon: "snooze" as const,
+        label: "Snoozed",
+        count: snoozedCount(),
+        active: state.nav.kind === "snoozed",
+        onSelect: () => actions().selectNav({ kind: "snoozed" }),
+      },
+      {
+        id: "box:scheduled",
+        icon: "schedule" as const,
+        label: "Scheduled",
+        count: scheduledCount(state),
+        active: state.nav.kind === "scheduled",
+        onSelect: () => actions().selectNav({ kind: "scheduled" }),
+      },
+    ],
+    prefs.sidebarMailboxOrder,
+    (item) => item.id,
+  );
+  const labelItems = orderSidebarItems(state.gmailLabels, prefs.sidebarLabelOrder, (label) => label.id);
+
   const choices = accountChoices({
     uiPreview: state.uiPreview,
     dataMode: state.dataMode,
@@ -587,7 +794,7 @@ export const Sidebar = memo(function Sidebar() {
     <SidebarRoot collapsible="offcanvas">
       <div
         ref={navRef}
-        className="sidebar-nav-shell"
+        className={reorder ? "sidebar-nav-shell is-reordering" : "sidebar-nav-shell"}
         onKeyDown={onNavKeyDown}
         onFocus={onNavFocus}
         onBlur={onNavBlur}
@@ -625,58 +832,38 @@ export const Sidebar = memo(function Sidebar() {
               )}
               <section className="sidebar-nav-well" data-sidebar-nav-group="root">
                 <SidebarMenu>
-                  {z8lMode ? (
+                  {mailboxItems.map((item, index) => (
                     <NavRow
-                      stopId="view:imbox"
+                      key={item.id}
+                      stopId={item.id}
                       group=""
-                      active={resolved.kind === "z8l" && resolved.bucket === "imbox"}
-                      icon="imbox"
-                      label="Inbox"
-                      count={unreadCount(state, { kind: "z8l", bucket: "imbox" })}
+                      active={item.active}
+                      icon={item.icon}
+                      label={item.label}
+                      count={item.count}
                       interactive={interactive}
-                      onClick={() => actions().selectNav({ kind: "z8l", bucket: "imbox" })}
-                    />
-                  ) : null}
-                  {folders.map((folder) => (
-                    <NavRow
-                      key={folder.id}
-                      stopId={`box:${folder.id}`}
-                      group=""
-                      active={state.nav.kind === "mailbox" && state.nav.mailbox === folder.id}
-                      icon={folder.id}
-                      label={folder.label}
-                      count={unreadCount(state, { kind: "mailbox", mailbox: folder.id })}
-                      interactive={interactive}
-                      onClick={() => actions().selectNav({ kind: "mailbox", mailbox: folder.id })}
+                      onClick={item.onSelect}
+                      reorder={{
+                        id: item.id,
+                        group: "root",
+                        dragging: reorder?.group === "root" && reorder.id === item.id,
+                        dropEdge: reorder?.group === "root" ? sidebarDropEdge(index, mailboxItems.length, reorder.toIndex) : null,
+                        onPointerDown: onReorderPointerDown,
+                        consumeClick: () => {
+                          if (!suppressNavClick.current) return false;
+                          suppressNavClick.current = false;
+                          return true;
+                        },
+                      }}
                     />
                   ))}
-                  <NavRow
-                    stopId="box:snoozed"
-                    group=""
-                    active={state.nav.kind === "snoozed"}
-                    icon="snooze"
-                    label="Snoozed"
-                    count={snoozedCount()}
-                    interactive={interactive}
-                    onClick={() => actions().selectNav({ kind: "snoozed" })}
-                  />
-                  <NavRow
-                    stopId="box:scheduled"
-                    group=""
-                    active={state.nav.kind === "scheduled"}
-                    icon="schedule"
-                    label="Scheduled"
-                    count={scheduledCount(state)}
-                    interactive={interactive}
-                    onClick={() => actions().selectNav({ kind: "scheduled" })}
-                  />
                 </SidebarMenu>
               </section>
               <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
                 <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
-                {collapsed.labels ? null : state.gmailLabels.length > 0 ? (
+                {collapsed.labels ? null : labelItems.length > 0 ? (
                   <SidebarMenu>
-                    {state.gmailLabels.map((label) => (
+                    {labelItems.map((label, index) => (
                       <NavRow
                         key={label.id}
                         stopId={`label:${label.id}`}
@@ -688,6 +875,19 @@ export const Sidebar = memo(function Sidebar() {
                         interactive={interactive}
                         onClick={() => actions().selectNav({ kind: "label", id: label.id })}
                         mark={<LabelTagIcon label={label} size={14} />}
+                        reorder={{
+                          id: label.id,
+                          group: "labels",
+                          dragging: reorder?.group === "labels" && reorder.id === label.id,
+                          dropEdge:
+                            reorder?.group === "labels" ? sidebarDropEdge(index, labelItems.length, reorder.toIndex) : null,
+                          onPointerDown: onReorderPointerDown,
+                          consumeClick: () => {
+                            if (!suppressNavClick.current) return false;
+                            suppressNavClick.current = false;
+                            return true;
+                          },
+                        }}
                       />
                     ))}
                   </SidebarMenu>
@@ -877,6 +1077,7 @@ function NavRow({
   interactive,
   onClick,
   mark,
+  reorder,
 }: {
   stopId: string;
   group: string;
@@ -888,13 +1089,38 @@ function NavRow({
   interactive: boolean;
   onClick: () => void;
   mark?: ReactNode;
+  reorder?: {
+    id: string;
+    group: ReorderGroup;
+    dragging: boolean;
+    dropEdge: "before" | "after" | null;
+    onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, id: string, group: ReorderGroup) => void;
+    consumeClick: () => boolean;
+  };
 }) {
+  const itemClass = [
+    "sidebar-nav-item",
+    reorder?.dragging ? "is-reorder-source" : "",
+    reorder?.dropEdge === "before" ? "is-drop-before" : "",
+    reorder?.dropEdge === "after" ? "is-drop-after" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <SidebarMenuItem className="sidebar-nav-item">
+    <SidebarMenuItem
+      className={itemClass}
+      data-reorder-group={reorder?.group}
+      data-reorder-id={reorder?.id}
+    >
       <SidebarMenuButton
         className="sidebar-nav-btn grid grid-cols-[1rem_minmax(0,1fr)_minmax(3ch,auto)] gap-x-2 overflow-visible px-2 py-0"
         isActive={active}
-        onClick={onClick}
+        draggable={false}
+        onClick={() => {
+          if (reorder?.consumeClick()) return;
+          onClick();
+        }}
+        onPointerDown={reorder ? (event) => reorder.onPointerDown(event, reorder.id, reorder.group) : undefined}
         type="button"
         data-sidebar-nav-item=""
         data-sidebar-stop={stopId}

@@ -1180,6 +1180,10 @@ class SyncWorker {
     await this.queueSync("automatic", false);
   }
 
+  syncedHistoryID(): string {
+    return this.cache.historyID;
+  }
+
   pushStatus(): PushStatus {
     return this.gmailPush?.status ?? { state: "off" };
   }

@@ -14,6 +14,7 @@ import { googleConfig } from "./config.js";
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
 preferHybridTlsKeyExchange();
 
+import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns } from "./apns.js";
 import {
   notificationAccess,
   primeNotificationCenter,
@@ -518,6 +519,10 @@ function registerIpc() {
     windowFrom(event)?.setWindowButtonVisibility(false);
   });
   ipcMain.handle("z8l:notification-access", () => notificationAccess());
+  ipcMain.handle("z8l:notification-policy", () => ({
+    focused: BrowserWindow.getFocusedWindow() != null,
+    remote: apnsRegistered(),
+  }));
   ipcMain.handle("z8l:show-notification", (_event, payload: DesktopNotificationPayload) => {
     if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
       return { ok: false, reason: "invalid" as const, detail: "Notification is missing a title or body." };
@@ -703,6 +708,17 @@ app.whenReady().then(() => {
   bindAppUpdater();
   registerIpc();
   primeNotificationCenter();
+  startApns(
+    () => {
+      void syncWorker.poll();
+    },
+    () => syncWorker.syncedHistoryID(),
+  );
+  const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
+  app.on("browser-window-focus", syncApnsPresence);
+  app.on("browser-window-blur", () => {
+    setTimeout(syncApnsPresence, 0);
+  });
   primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
   syncWorker.restore();
   tailscale.start();
@@ -740,7 +756,9 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
+let apnsQuietSent = false;
+
+app.on("before-quit", (event) => {
   appQuitting = true;
   if (mailWatchProcess) return;
   for (const timer of dragReleaseTimers.values()) clearTimeout(timer);
@@ -749,6 +767,10 @@ app.on("before-quit", () => {
   clearAppPresence();
   syncWorker.flushCache();
   tailscale.stop();
+  if (apnsQuietSent) return;
+  apnsQuietSent = true;
+  event.preventDefault();
+  void markApnsQuiet().finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

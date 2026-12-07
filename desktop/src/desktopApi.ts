@@ -478,6 +478,8 @@ export type DesktopAPI = {
   /** Files and images the OS clipboard has, when the paste event itself has none. */
   readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;
   notificationAccess?: () => Promise<{ supported: boolean; detail?: string }>;
+  /** `focused` means a z8l window is frontmost. `remote` means Apple push will banner on its own. */
+  notificationPolicy?: () => Promise<{ focused: boolean; remote: boolean }>;
   setMailWatchPrefs?: (payload: {
     enabled: boolean;
     mutedSenders: string[];

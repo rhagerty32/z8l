@@ -118,12 +118,27 @@ jobs:
             printf '%s\n' "${intel[@]}"
             exit 1
           fi
+          # Stable-name copies (z8l-arm64.dmg, one per architecture) so
+          # https://github.com/<repo>/releases/latest/download/z8l-<arch>.dmg always serves the newest build.
+          stable=()
+          for dmg in desktop/release/z8l-"${VERSION}"-*.dmg; do
+            arch="$(basename "$dmg" .dmg)"
+            arch="${arch#z8l-${VERSION}-}"
+            mkdir -p desktop/release/stable
+            cp "$dmg" "desktop/release/stable/z8l-${arch}.dmg"
+            stable+=("desktop/release/stable/z8l-${arch}.dmg")
+          done
+          if [ ${#stable[@]} -eq 0 ]; then
+            echo "No versioned DMG found to copy to a stable name"
+            exit 1
+          fi
           gh release create "v${VERSION}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "z8l v${VERSION}" \
             --notes-file release-notes.md \
             desktop/release/latest-mac.yml \
             desktop/release/*.dmg \
+            "${stable[@]}" \
             desktop/release/*.zip \
             desktop/release/*.blockmap
 

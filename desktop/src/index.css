@@ -17192,49 +17192,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
     inset 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-.grok-bot-examples {
-  gap: 6px;
-}
 
-.grok-bot-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
 
-/* Example prompts sit on the Grok popover. No second clay well. */
-.grok-bot-chip {
-  height: 22px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--text-2);
-  font-size: var(--type-kicker);
-  font-weight: 560;
-  letter-spacing: 0.01em;
-}
-
-.grok-bot-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.grok-bot-chip:focus,
-.grok-bot-chip:focus-visible,
-.grok-bot-chip.is-selected {
-  outline: none;
-  background: var(--point);
-  background-color: var(--point);
-  box-shadow: var(--focus-ring);
-  color: var(--text);
-  border: 0;
-}
-
-.grok-bot-chip:disabled {
-  opacity: 0.45;
-}
 
 /* Status copy sits on the Grok Bot popover — hairline and a quiet tint, no inner well. */
 .grok-bot-callout {
@@ -17349,21 +17308,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   color: var(--text);
 }
 
-.grok-bot-actions .primary-chip {
-  min-width: 88px;
-  height: 28px;
-  padding: 0 11px;
-  gap: 6px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 82%, #111);
-  color: #fff;
-  border: 1px solid color-mix(in srgb, var(--accent) 48%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
-}
 
-.grok-bot-actions .primary-chip:hover:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) {
-  background: color-mix(in srgb, var(--accent) 88%, #111);
-}
 
 .grok-bot-actions .ghost-chip:focus,
 .grok-bot-actions .ghost-chip:focus-visible,
@@ -17376,22 +17321,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   box-shadow: var(--focus-ring);
 }
 
-.grok-bot-actions .primary-chip:focus,
-.grok-bot-actions .primary-chip:focus-visible,
-.grok-bot-actions .primary-chip.is-selected {
-  outline: none;
-  background: var(--point);
-  background-color: var(--point);
-  color: var(--text);
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
-  box-shadow: var(--focus-ring);
-}
 
-.grok-bot-actions .primary-chip:not(:disabled):not(:focus):not(:focus-visible):not(.is-selected) .shortcut-keycap {
-  border-color: rgb(255 255 255 / 0.22);
-  background: rgb(255 255 255 / 0.12);
-  color: #fff;
-}
 
 .slack-header-btn img {
   width: 18px;
@@ -20510,3 +20440,370 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .thread-files-empty.is-filtered .surface-hint { color: var(--text-2); }
 :root[data-theme="dark"] .command-palette-empty .empty-state-detail,
 :root[data-theme="dark"] .thread-files-empty.is-filtered .empty-state-detail { color: var(--text-3); }
+
+/* ---- Grok Bot plugin: thread popover and settings setup ---------------------------------- */
+:root {
+  --clay: #d57878;
+  --clay-hover: #de8a8a;
+  --clay-press: #c96c6c;
+  --clay-ink: #111;
+}
+
+.grok-spin {
+  animation: grok-spin 0.9s linear infinite;
+}
+
+@keyframes grok-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grok-spin {
+    animation-duration: 2.4s;
+  }
+}
+
+.grok-bot-modal {
+  width: min(372px, calc(100vw - 24px));
+  gap: 4px;
+  padding: 8px;
+}
+
+.grok-bot-head {
+  padding: 2px 4px 6px;
+}
+
+.grok-bot-head-copy p {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grok-bot-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.grok-bot-preset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  -webkit-app-region: no-drag;
+}
+
+.grok-bot-preset-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.grok-bot-preset-copy strong {
+  font-size: var(--type-body);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.grok-bot-preset-copy span {
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.grok-bot-preset-state {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--clay);
+}
+
+.grok-bot-preset:hover:not(:disabled):not(.is-selected) {
+  background: var(--hover);
+}
+
+.grok-bot-preset:focus,
+.grok-bot-preset:focus-visible,
+.grok-bot-preset.is-selected {
+  outline: none;
+  background: var(--point);
+  box-shadow: inset 2px 0 0 var(--clay);
+}
+
+.grok-bot-preset:disabled:not(.is-active) {
+  opacity: 0.45;
+}
+
+.grok-bot-preset.is-active {
+  background: color-mix(in srgb, var(--clay) 14%, var(--bg-elev));
+  box-shadow: inset 2px 0 0 var(--clay);
+}
+
+.grok-bot-field {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.grok-bot-field textarea:focus,
+.grok-bot-field textarea:focus-visible {
+  border-color: color-mix(in srgb, var(--clay) 62%, var(--border));
+}
+
+.grok-bot-callout.is-busy {
+  border-top-color: color-mix(in srgb, var(--clay) 30%, var(--border));
+  background: color-mix(in srgb, var(--clay) 7%, transparent);
+}
+
+.grok-bot-callout.is-ok {
+  border-top-color: color-mix(in srgb, var(--clay) 40%, var(--border));
+  background: color-mix(in srgb, var(--clay) 10%, transparent);
+}
+
+.grok-bot-callout.is-ok strong,
+.grok-bot-callout.is-busy strong {
+  color: color-mix(in srgb, var(--clay) 80%, var(--text));
+}
+
+/* Send. Quiet and dashed until there is something to send, then solid clay. */
+.grok-send-btn,
+.grok-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  border-radius: 8px;
+  font-size: var(--type-body);
+  letter-spacing: -0.005em;
+  -webkit-app-region: no-drag;
+}
+
+.grok-send-btn {
+  min-width: 88px;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px dashed color-mix(in srgb, var(--text) 24%, transparent);
+  background: transparent;
+  color: var(--text-3);
+  font-weight: 560;
+  cursor: default;
+}
+
+.grok-send-btn.is-ready,
+.grok-copy-btn {
+  border: 1px solid color-mix(in srgb, var(--clay) 70%, #000);
+  background: var(--clay);
+  color: var(--clay-ink);
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    0 1px 2px rgb(0 0 0 / 0.28);
+}
+
+.grok-send-btn.is-ready:hover,
+.grok-copy-btn:hover:not(.is-copied) {
+  background: var(--clay-hover);
+}
+
+.grok-send-btn.is-ready:active,
+.grok-copy-btn:active {
+  background: var(--clay-press);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+.grok-send-btn:focus-visible,
+.grok-send-btn.is-selected:not(.is-ready) {
+  outline: none;
+  background: var(--point);
+  border-style: solid;
+  color: var(--text);
+}
+
+.grok-send-btn.is-ready:focus-visible,
+.grok-send-btn.is-ready.is-selected,
+.grok-copy-btn:focus-visible {
+  outline: none;
+  background: var(--clay-hover);
+  color: var(--clay-ink);
+  box-shadow:
+    inset 0 0 0 2px rgb(17 17 17 / 0.62),
+    inset 0 0 0 3px rgb(255 255 255 / 0.4);
+}
+
+.grok-bot-actions {
+  align-items: center;
+}
+
+/* Settings → Grok Bot setup */
+.grok-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.grok-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.grok-step {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.grok-step-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--clay) 20%, transparent);
+  color: color-mix(in srgb, var(--clay) 82%, var(--text));
+  font-size: var(--type-kicker);
+  font-weight: 700;
+}
+
+.grok-step-body strong {
+  display: block;
+  font-size: var(--type-body);
+  font-weight: 620;
+  color: var(--text);
+  line-height: 22px;
+}
+
+.grok-step-body > p {
+  margin: 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.grok-message {
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 6%);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 60%, var(--bg-elev));
+}
+
+.grok-message-text {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: var(--type-caption);
+  line-height: 1.55;
+  resize: none;
+  outline: none;
+  user-select: text;
+}
+
+.grok-message-text:focus,
+.grok-message-text:focus-visible {
+  background: color-mix(in srgb, var(--clay) 6%, transparent);
+}
+
+.grok-message-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.grok-message-note {
+  min-width: 0;
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.grok-copy-btn {
+  min-width: 132px;
+  height: 32px;
+  padding: 0 16px;
+}
+
+.grok-copy-btn.is-copied {
+  background: color-mix(in srgb, var(--clay) 20%, var(--bg-elev));
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--clay) 55%, var(--border));
+  box-shadow: none;
+}
+
+.grok-test-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.grok-test-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 104px;
+}
+
+.grok-test-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding-top: 7px;
+  min-width: 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.grok-test-status svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.grok-test-status.is-sending {
+  color: var(--text-2);
+}
+
+.grok-test-status.is-ok {
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+}
+
+.grok-test-status.is-ok strong {
+  font-weight: 640;
+}
+
+.grok-test-status.is-error {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+}
+
+.plugin-fields .settings-text-input[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}

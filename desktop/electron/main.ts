@@ -509,7 +509,12 @@ function registerIpc() {
   ipcMain.handle("z8l:shortcut-prefs", () => prefsStore.loadShortcuts());
   ipcMain.handle("z8l:set-shortcut-prefs", (_event, shortcuts: unknown) => prefsStore.saveShortcuts(shortcuts));
   ipcMain.on("z8l:menu-shortcuts", (_event, items: unknown) => {
-    menuGroups = groupMenuItems(sanitizeMenuItems(items));
+    const next = groupMenuItems(sanitizeMenuItems(items));
+    const stamp = JSON.stringify(next);
+    // Rebuilding the native menu is what makes the menu bar flash. Only do it when the rows changed.
+    if (stamp === menuGroupsStamp) return;
+    menuGroupsStamp = stamp;
+    menuGroups = next;
     installAppMenu();
   });
   ipcMain.handle("z8l:window-close", (event) => {
@@ -615,12 +620,14 @@ function registerIpc() {
 
 /** Menus the renderer builds from its keymap. Accelerators are display only, so the renderer still gets the key. */
 let menuGroups: MenuGroup[] = [];
+let menuGroupsStamp = "";
 
 function keymapMenus(): Electron.MenuItemConstructorOptions[] {
   return menuGroups.map((group) => ({
     label: group.label,
     submenu: group.items.map((item) => ({
-      label: item.label,
+      // macOS has no display-only accelerator, so bare keys go in the label (see menuAccelerator).
+      label: item.hint ? `${item.label}    ${item.hint}` : item.label,
       ...(item.accelerator ? { accelerator: item.accelerator } : {}),
       registerAccelerator: false,
       click: (_menuItem: Electron.MenuItem, win: Electron.BaseWindow | undefined) => {

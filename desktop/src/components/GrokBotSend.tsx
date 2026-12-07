@@ -1,17 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Check, LoaderCircle } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import { desktopAPI } from "../desktopApi";
 import {
-  GROK_BOT_DEFAULT_PROMPT,
-  GROK_BOT_PROMPT_EXAMPLES,
+  GROK_BOT_PRESETS,
   clearGrokAuthRejection,
   grokAuthRejection,
   grokBotConfigured,
   grokBotReady,
   previewGrokBot,
   rememberGrokAuthRejection,
-  resolveGrokBotAuth,
   useIntegrations,
 } from "../integrations";
 import { eventMatchesShortcut } from "../shortcuts";
@@ -23,23 +22,8 @@ import { restoreContextMenuFocus } from "./ContextMenu";
 const PAD = 12;
 const PREVIEW_THREAD_ID = "preview-thread";
 
-const EXAMPLE_KEYS: Record<string, string> = {
-  "Summarize + draft": "summarize",
-  "Action items": "actions",
-  "Catch me up": "catch-up",
-  "Latest decision": "decision",
-  "Draft a follow-up": "follow-up",
-  "Unanswered questions": "questions",
-  "Risks and blockers": "risks",
-  "Clearer last reply": "rewrite",
-};
-
-function exampleKey(label: string): string {
-  return EXAMPLE_KEYS[label] ?? label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-}
-
 function previewThreadReady(mode: GrokPreviewMode): boolean {
-  return mode === "on" || mode === "error" || mode === "home" || mode === "focus";
+  return mode === "on" || mode === "error" || mode === "home" || mode === "focus" || mode === "sending" || mode === "sent";
 }
 
 function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
@@ -55,13 +39,6 @@ function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
   return { left, top };
 }
 
-function exampleChips(root: HTMLElement | null): HTMLButtonElement[] {
-  if (!root) return [];
-  return Array.from(root.querySelectorAll<HTMLButtonElement>("[data-grok-example]")).filter(
-    (el) => !el.disabled && el.offsetParent !== null,
-  );
-}
-
 function dialogFocusables(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
   return Array.from(
@@ -75,35 +52,12 @@ function dialogFocusables(root: HTMLElement | null): HTMLElement[] {
   });
 }
 
-function cycleChipFocus(event: ReactKeyboardEvent, chips: HTMLButtonElement[]) {
-  if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return false;
-  if (!chips.length) return false;
-  const active = event.target instanceof HTMLButtonElement ? chips.indexOf(event.target) : -1;
-  if (active < 0 && event.target !== event.currentTarget) return false;
-  event.preventDefault();
-  const last = chips.length - 1;
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? last
-        : event.key === "ArrowRight" || event.key === "ArrowDown"
-          ? active < 0
-            ? 0
-            : (active + 1) % chips.length
-          : active < 0
-            ? last
-            : (active - 1 + chips.length) % chips.length;
-  chips[next]?.focus();
-  return true;
-}
-
 export function GrokBotHeaderButton({ conversation }: { conversation: Conversation }) {
   const { grokBot: stored } = useIntegrations();
   const grokBot = previewGrokBot(stored);
   const previewSeed = useRef(isUiPreviewEnv() ? grokPreview() : null).current;
   const [open, setOpen] = useState(
-    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus",
+    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "sending" || previewSeed?.mode === "sent",
   );
   const triggerRef = useRef<HTMLButtonElement>(null);
   const preview = previewSeed != null;
@@ -145,6 +99,17 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
   );
 }
 
+function presetButtons(root: HTMLElement | null): HTMLButtonElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLButtonElement>("[data-grok-preset]")).filter((el) => !el.disabled);
+}
+
+type SendState =
+  | { phase: "idle" }
+  | { phase: "sending"; key: string }
+  | { phase: "sent"; key: string }
+  | { phase: "error"; message: string };
+
 function GrokBotSendModal({
   conversation,
   triggerRef,
@@ -161,21 +126,37 @@ function GrokBotSendModal({
   const preview = previewSeed != null;
   const previewMode = previewSeed?.mode ?? "on";
   const [prompt, setPrompt] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<SendState>(() =>
+    previewMode === "sending"
+      ? { phase: "sending", key: "summarize" }
+      : previewMode === "sent"
+        ? { phase: "sent", key: "summarize" }
+        : previewMode === "error"
+          ? { phase: "error", message: "401: the key was rejected. Copy the key again from the routine in Grok Bot." }
+          : { phase: "idle" },
+  );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const field = useRef<HTMLTextAreaElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
-  const examplesRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const sending = useRef(false);
+  const closeTimer = useRef<number | null>(null);
   const ready = grokBotReady(grokBot);
   const configured = grokBotConfigured(grokBot);
   const realThreadId = conversation.gmailThreadID?.trim() ?? "";
-  // Preview seeds a thread id so home, focus, and error stay clear of the missing-id callout.
-  const threadId =
-    realThreadId || (preview && previewThreadReady(previewMode) ? PREVIEW_THREAD_ID : "");
+  // Preview seeds a thread id so the states stay clear of the missing-id callout.
+  const threadId = realThreadId || (preview && previewThreadReady(previewMode) ? PREVIEW_THREAD_ID : "");
+  const busy = state.phase === "sending" || state.phase === "sent";
+  const typed = prompt.trim().length > 0;
+  const title = conversation.localTitle?.trim() || conversation.subject?.trim() || "this thread";
+
+  useEffect(
+    () => () => {
+      if (closeTimer.current) window.clearTimeout(closeTimer.current);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const update = () => {
@@ -196,20 +177,19 @@ function GrokBotSendModal({
       ro.disconnect();
       window.removeEventListener("resize", update);
     };
-  }, [triggerRef, note, failed]);
+  }, [triggerRef, state.phase]);
 
   const rejection = preview ? null : grokAuthRejection(grokBot);
   const warnCopy = !ready
     ? configured
-      ? "Grok Bot is turned off. Turn it on in Plugins before sending."
-      : "Grok Bot is not connected. Add the POST URL and key in Plugins, then turn it on."
+      ? "Grok Bot is turned off. Turn it on in plugin settings before sending."
+      : "Add the webhook URL and key in plugin settings, then try again. It takes a minute."
     : rejection
       ? rejection
       : !threadId
         ? "This thread has no Gmail id yet. Sync Gmail, then try again."
         : null;
-
-  const warnTitle = !ready || rejection ? "Not connected" : !threadId ? "No Gmail id" : null;
+  const warnTitle = !ready || rejection ? "Set up Grok Bot" : !threadId ? "No Gmail id" : null;
   const canCompose = !warnCopy;
 
   useLayoutEffect(() => {
@@ -227,16 +207,14 @@ function GrokBotSendModal({
       return () => cancelAnimationFrame(id);
     }
     const focusKey = previewSeed ? grokPreviewFocusKey(previewSeed) : null;
-    const seeded =
-      focusKey && focusKey !== "prompt"
-        ? modalRef.current?.querySelector<HTMLElement>(`[data-grok-key="${CSS.escape(focusKey)}"]`)
-        : null;
-    const seededOk =
-      seeded && !(seeded instanceof HTMLButtonElement && seeded.disabled) ? seeded : null;
-    const el = seededOk ?? field.current;
+    const seeded = focusKey
+      ? modalRef.current?.querySelector<HTMLElement>(`[data-grok-key="${CSS.escape(focusKey)}"]`)
+      : null;
+    const seededOk = seeded && !(seeded instanceof HTMLButtonElement && seeded.disabled) ? seeded : null;
+    const el = seededOk ?? presetButtons(listRef.current)[0];
     if (!el) return;
     el.focus({ preventScroll: true });
-    setSelectedKey(seededOk?.dataset.grokKey ?? null);
+    setSelectedKey(el.dataset.grokKey ?? null);
     // Opening click can restore focus to the header button after this frame.
     const id = requestAnimationFrame(() => {
       if (document.activeElement !== el) el.focus({ preventScroll: true });
@@ -255,84 +233,53 @@ function GrokBotSendModal({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  useEffect(() => {
-    if (!preview || previewMode !== "error") return;
-    setFailed(true);
-    setNote("Webhook returned 401 — check the Key in Plugins matches this webhook.");
-  }, [preview, previewMode]);
-
-  const send = async (raw: string) => {
+  /** `key` is the preset id, or "custom" for the typed prompt. */
+  const send = async (raw: string, key: string) => {
     if (sending.current) return;
-    const next = raw.trim() || GROK_BOT_DEFAULT_PROMPT;
+    const next = raw.trim();
+    if (!next) return;
     if (!configured) {
-      setFailed(true);
-      setNote("Paste POST to and key in Settings → Plugins.");
+      setState({ phase: "error", message: "Add the webhook URL and key in plugin settings." });
       return;
     }
     if (!threadId) {
-      setFailed(true);
-      setNote("This thread has no Gmail id yet. Use a synced Gmail conversation.");
-      return;
-    }
-    if (preview) {
-      sending.current = true;
-      setBusy(true);
-      setNote(null);
-      setFailed(false);
-      try {
-        await new Promise((resolve) => window.setTimeout(resolve, 450));
-        if (previewMode === "error") {
-          setFailed(true);
-          setNote("Webhook returned 401 — check the Key in Plugins matches this webhook.");
-          return;
-        }
-        setFailed(false);
-        setNote("Sent to Grok Bot.");
-        window.setTimeout(() => onClose(false), 700);
-      } finally {
-        sending.current = false;
-        setBusy(false);
-      }
-      return;
-    }
-    const api = desktopAPI();
-    if (!api?.postWebhook) {
-      setFailed(true);
-      setNote("Grok Bot send only works in the z8l desktop app.");
+      setState({ phase: "error", message: "This thread has no Gmail id yet. Use a synced Gmail conversation." });
       return;
     }
     sending.current = true;
-    setBusy(true);
-    setNote(null);
-    setFailed(false);
+    setState({ phase: "sending", key });
+    const finish = () => {
+      setState({ phase: "sent", key });
+      closeTimer.current = window.setTimeout(() => onClose(false), 1100);
+    };
     try {
-      const auth = resolveGrokBotAuth(grokBot.header, grokBot.key, grokBot.postUrl);
-      const result = await api.postWebhook({
-        url: grokBot.postUrl,
-        header: auth.header,
-        key: auth.value,
-        threadId,
-        prompt: next,
-      });
+      if (preview) {
+        await new Promise((resolve) => window.setTimeout(resolve, 450));
+        finish();
+        return;
+      }
+      const api = desktopAPI();
+      if (!api?.postWebhook) {
+        setState({ phase: "error", message: "Grok Bot send only works in the z8l desktop app." });
+        return;
+      }
+      const result = await api.postWebhook({ url: grokBot.postUrl, key: grokBot.key, threadId, prompt: next });
       if (!result.ok) {
-        if (result.status === 401 || /\b401\b/.test(result.error ?? "")) {
+        if (result.status === 401 || result.failure === "auth") {
           rememberGrokAuthRejection(
             grokBot,
-            "Grok Bot rejected this key (401). Generate a new auth header on the automation and paste it in Plugins.",
+            "Grok Bot rejected this key (401). Copy the key again from the routine and paste it in plugin settings.",
           );
+          setState({ phase: "idle" });
           return;
         }
-        setFailed(true);
-        setNote(result.error ?? "Send failed.");
+        setState({ phase: "error", message: result.error ?? "Send failed." });
         return;
       }
       clearGrokAuthRejection();
-      setFailed(false);
-      setNote("Sent to Grok Bot.");
-      window.setTimeout(() => onClose(false), 700);
+      finish();
     } finally {
       sending.current = false;
-      setBusy(false);
     }
   };
 
@@ -359,44 +306,52 @@ function GrokBotSendModal({
           ? 0
           : current + 1;
       items[next]?.focus();
-      const key = items[next]?.dataset.grokKey;
-      markKey(key ?? null);
+      markKey(items[next]?.dataset.grokKey ?? null);
       return;
     }
+    // ⌘↵ comes from the keymap ("send"), so rebinding it in Settings changes this popover too.
     if (eventMatchesShortcut(event, "send")) {
-      if (!canCompose) return;
       event.preventDefault();
-      void send(prompt);
+      if (canCompose && typed && !busy) void send(prompt, "custom");
     }
   };
 
   const onPromptKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
-    if (event.key === "Enter" && event.shiftKey) return;
-    if (event.key === "Enter") {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const el = event.currentTarget;
+    if (event.key === "ArrowUp" && el.selectionStart === 0 && el.selectionEnd === 0) {
       event.preventDefault();
-      void send(prompt);
-      return;
-    }
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      const chips = exampleChips(examplesRef.current);
-      chips[0]?.focus();
+      const rows = presetButtons(listRef.current);
+      rows[rows.length - 1]?.focus();
     }
   };
 
-  const onExamplesKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowUp") {
-      const chips = exampleChips(examplesRef.current);
-      const active = event.target instanceof HTMLButtonElement ? chips.indexOf(event.target) : -1;
-      if (active <= 0) {
-        event.preventDefault();
-        field.current?.focus();
-        return;
-      }
+  const onListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.key === "Process") return;
+    const rows = presetButtons(listRef.current);
+    const active = event.target instanceof HTMLButtonElement ? rows.indexOf(event.target) : -1;
+    if (active < 0) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (active === rows.length - 1) field.current?.focus();
+      else rows[active + 1]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      rows[(active - 1 + rows.length) % rows.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      rows[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      rows[rows.length - 1]?.focus();
+    } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // Start typing anywhere and the keystroke lands in the custom prompt.
+      field.current?.focus();
     }
-    cycleChipFocus(event, exampleChips(examplesRef.current));
   };
+
+  const sendLabel = state.phase === "sending" && state.key === "custom" ? "Sending…" : "Send";
 
   return createPortal(
     <div className="grok-bot-root">
@@ -411,11 +366,10 @@ function GrokBotSendModal({
         onKeyDown={onModalKeyDown}
       >
         <header className="grok-bot-head">
-          <img src={grokBotIcon} alt="" width={22} height={22} />
+          <img src={grokBotIcon} alt="" width={24} height={24} />
           <div className="grok-bot-head-copy">
-            <span className="grok-bot-kicker">Plugin</span>
-            <h2 id="grok-bot-title">Send to Grok Bot</h2>
-            <p>Fetches this thread and follows your prompt.</p>
+            <h2 id="grok-bot-title">Grok Bot</h2>
+            <p title={title}>{canCompose ? title : "Send threads to your own bot"}</p>
           </div>
         </header>
         {warnCopy ? (
@@ -425,58 +379,80 @@ function GrokBotSendModal({
           </div>
         ) : null}
         {canCompose ? (
-        <>
-        <div className="grok-bot-well">
-          <label className="grok-bot-field">
-            <span>Prompt</span>
-            <textarea
-              ref={field}
-              value={prompt}
-              disabled={busy}
-              placeholder={GROK_BOT_DEFAULT_PROMPT}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={onPromptKeyDown}
-              onFocus={() => markKey(null)}
-            />
-          </label>
-        </div>
-        <div className="grok-bot-well grok-bot-examples">
-          <div className="grok-bot-kicker">Examples</div>
-          <div
-            ref={examplesRef}
-            className="grok-bot-chip-row"
-            role="list"
-            aria-label="Prompt examples"
-            onKeyDown={onExamplesKeyDown}
-          >
-            {GROK_BOT_PROMPT_EXAMPLES.map((example) => {
-              const key = exampleKey(example.label);
-              return (
-                <button
-                  key={example.label}
-                  className={selectedKey === key ? "grok-bot-chip is-selected" : "grok-bot-chip"}
-                  type="button"
-                  role="listitem"
-                  data-grok-example=""
-                  data-grok-key={key}
-                  disabled={busy}
-                  title={example.prompt}
-                  onClick={() => void send(example.prompt)}
-                  onFocus={() => markKey(key)}
-                  onPointerEnter={() => markKey(key)}
-                >
-                  {example.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        </>
+          <>
+            <div
+              ref={listRef}
+              className="grok-bot-presets"
+              role="group"
+              aria-label="Ask Grok Bot"
+              onKeyDown={onListKeyDown}
+            >
+              {GROK_BOT_PRESETS.map((preset) => {
+                const mine = (state.phase === "sending" || state.phase === "sent") && state.key === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    className={
+                      "grok-bot-preset" + (selectedKey === preset.id ? " is-selected" : "") + (mine ? " is-active" : "")
+                    }
+                    type="button"
+                    data-grok-preset=""
+                    data-grok-key={preset.id}
+                    disabled={busy}
+                    title={preset.prompt}
+                    onClick={() => void send(preset.prompt, preset.id)}
+                    onFocus={() => markKey(preset.id)}
+                    onPointerEnter={() => markKey(preset.id)}
+                  >
+                    <span className="grok-bot-preset-copy">
+                      <strong>{preset.label}</strong>
+                      <span>{preset.detail}</span>
+                    </span>
+                    {mine ? (
+                      <span className="grok-bot-preset-state" aria-hidden>
+                        {state.phase === "sending" ? (
+                          <LoaderCircle size={14} strokeWidth={2} className="grok-spin" />
+                        ) : (
+                          <Check size={14} strokeWidth={2.4} />
+                        )}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+            <label className="grok-bot-field">
+              <span>Or write your own</span>
+              <textarea
+                ref={field}
+                value={prompt}
+                disabled={busy}
+                rows={2}
+                placeholder="Tell Grok Bot what to do with this thread"
+                aria-keyshortcuts="Meta+Enter"
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={onPromptKeyDown}
+                onFocus={() => markKey(null)}
+              />
+            </label>
+          </>
         ) : null}
-        {note ? (
-          <div className={failed ? "grok-bot-callout is-error" : "grok-bot-callout is-ok"} role={failed ? "alert" : "status"}>
-            <strong>{failed ? "Could not send" : "Sent"}</strong>
-            <span>{note}</span>
+        {state.phase === "sending" ? (
+          <div className="grok-bot-callout is-busy" role="status">
+            <strong>Sending</strong>
+            <span>Handing this thread to Grok Bot…</span>
+          </div>
+        ) : null}
+        {state.phase === "sent" ? (
+          <div className="grok-bot-callout is-ok" role="status">
+            <strong>Sent</strong>
+            <span>Grok Bot has it. The reply will show up in your Grok Bot chat.</span>
+          </div>
+        ) : null}
+        {state.phase === "error" ? (
+          <div className="grok-bot-callout is-error" role="alert">
+            <strong>Could not send</strong>
+            <span>{state.message}</span>
           </div>
         ) : null}
         <footer className="grok-bot-actions">
@@ -484,7 +460,7 @@ function GrokBotSendModal({
             className={selectedKey === "cancel" ? "ghost-chip is-selected" : "ghost-chip"}
             type="button"
             data-grok-key="cancel"
-            disabled={busy}
+            disabled={state.phase === "sending"}
             onClick={() => onClose(true)}
             onFocus={() => markKey("cancel")}
             onPointerEnter={() => markKey("cancel")}
@@ -493,26 +469,34 @@ function GrokBotSendModal({
           </button>
           {canCompose ? (
             <button
-              className={selectedKey === "send" ? "primary-chip is-selected" : "primary-chip"}
+              className={"grok-send-btn" + (typed && !busy ? " is-ready" : "") + (selectedKey === "send" ? " is-selected" : "")}
               type="button"
               data-grok-key="send"
-              disabled={busy}
-              onClick={() => void send(prompt)}
+              aria-disabled={!typed || busy}
+              aria-keyshortcuts="Meta+Enter"
+              title={typed ? "Send (⌘↵)" : "Write a prompt to send, or pick an option above"}
+              onClick={() => {
+                if (typed && !busy) void send(prompt, "custom");
+                else if (!typed) field.current?.focus();
+              }}
               onFocus={() => markKey("send")}
               onPointerEnter={() => markKey("send")}
             >
-              {busy ? "Sending…" : "Send"}
+              {state.phase === "sending" && state.key === "custom" ? (
+                <LoaderCircle size={14} strokeWidth={2} className="grok-spin" aria-hidden />
+              ) : null}
+              {sendLabel}
             </button>
           ) : !ready || rejection ? (
             <button
-              className={selectedKey === "settings" ? "primary-chip is-selected" : "primary-chip"}
+              className={"grok-send-btn is-ready" + (selectedKey === "settings" ? " is-selected" : "")}
               type="button"
               data-grok-key="settings"
               onClick={openSettings}
               onFocus={() => markKey("settings")}
               onPointerEnter={() => markKey("settings")}
             >
-              Open settings
+              Open plugin settings
             </button>
           ) : null}
         </footer>

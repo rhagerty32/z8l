@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { CircleHelp } from "lucide-react";
+import { Check, CircleHelp, Copy, LoaderCircle } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
 import tailscaleIcon from "../assets/tailscale.png";
@@ -18,7 +18,17 @@ import {
   setHubSpotBccAddress,
   useHubSpot,
 } from "../hubspotStore";
-import { grokBotConfigured, patchGrokBot, useIntegrations, type GrokBotConfig } from "../integrations";
+import { copyText } from "../grokBotCopy";
+import { grokBotTestBlocker, runGrokBotTest, type GrokBotTestState } from "../grokBotTest";
+import {
+  GROK_BOT_SETUP_MESSAGE,
+  grokBotConfigured,
+  patchGrokBot,
+  previewGrokBot,
+  useIntegrations,
+  type GrokBotConfig,
+} from "../integrations";
+import { grokTestPreview, isUiPreviewEnv } from "../uiPreview";
 import { stepPersonItem } from "../personPopoverNav";
 import { formatLastSeen, tailscaleReceived, tailscaleWasConnected, useTailscale } from "../tailscaleStore";
 import { tailscaleCard, type StatusRow } from "../tailscaleStatus";
@@ -31,7 +41,8 @@ function userKey(email: string) {
 }
 
 export function SettingsIntegrations() {
-  const { grokBot } = useIntegrations();
+  const { grokBot: storedGrok } = useIntegrations();
+  const grokBot = previewGrokBot(storedGrok);
   const tailscale = useTailscale();
   const paneRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
@@ -71,7 +82,7 @@ export function SettingsIntegrations() {
     const next = { ...grokBot, ...patch };
     patchGrokBot(patch);
     const base = grokBase.current;
-    setGrokDirty(next.postUrl !== base.postUrl || next.header !== base.header || next.key !== base.key);
+    setGrokDirty(next.postUrl !== base.postUrl || next.key !== base.key);
   };
 
   useEffect(() => {
@@ -200,8 +211,8 @@ export function SettingsIntegrations() {
           kicker="Grok Bot"
           note={
             grokBot.enabled && ready
-              ? "On — the Grok Bot icon appears in the thread header."
-              : "POST a Gmail thread id and prompt. Grok Bot fetches the mail and replies in chat."
+              ? "On. The Grok Bot icon is in the thread header."
+              : "Send a thread and a prompt to your own Grok Bot routine."
           }
           trailing={
             <button
@@ -214,65 +225,226 @@ export function SettingsIntegrations() {
             />
           }
         >
-          <div className="plugin-fields">
-            <label className="plugin-field" data-plugin-field="grok-url">
-              <span>POST to</span>
-              <input
-                className="settings-text-input"
-                value={grokBot.postUrl}
-                onFocus={rememberGrok}
-                onChange={(e) => updateGrok({ postUrl: e.target.value })}
-                placeholder="https://…"
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </label>
-            <label className="plugin-field" data-plugin-field="grok-header">
-              <span>Header</span>
-              <input
-                className="settings-text-input"
-                value={grokBot.header}
-                onFocus={rememberGrok}
-                onChange={(e) => updateGrok({ header: e.target.value })}
-                placeholder="Authorization"
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </label>
-            <label className="plugin-field" data-plugin-field="grok-key">
-              <span>Key</span>
-              <div className="plugin-key-row">
-                <input
-                  className="settings-text-input"
-                  type={showKey ? "text" : "password"}
-                  value={grokBot.key}
-                  onFocus={rememberGrok}
-                  onChange={(e) => updateGrok({ key: e.target.value })}
-                  placeholder="Webhook secret (crsr_…)"
-                  spellCheck={false}
-                  autoComplete="off"
-                  aria-label="Grok Bot key"
-                />
-                <button
-                  className="ghost-chip"
-                  type="button"
-                  aria-pressed={showKey}
-                  onClick={() => setShowKey((on) => !on)}
-                >
-                  {showKey ? "Hide" : "Show"}
-                </button>
-              </div>
-            </label>
-          </div>
-          <p className="plugin-note">
-            POSTs JSON <code>{`{ "threadId", "prompt" }`}</code>. Cursor / Agent Hub: paste the <code>crsr_…</code>{" "}
-            secret in Key; Header can stay blank. Empty prompts fall back to summarize and draft a reply.
-          </p>
+          <GrokBotSetup
+            grokBot={grokBot}
+            showKey={showKey}
+            onToggleKey={() => setShowKey((on) => !on)}
+            onFocusField={rememberGrok}
+            onChange={updateGrok}
+          />
         </PluginSection>
 
         <HubSpotCard onEditingChange={setHubspotEditing} revertRef={revertHubSpot} />
         <SlackCard />
       </div>
+    </div>
+  );
+}
+
+type GrokSetupProps = {
+  grokBot: GrokBotConfig;
+  showKey: boolean;
+  onToggleKey: () => void;
+  onFocusField: () => void;
+  onChange: (patch: Partial<GrokBotConfig>) => void;
+};
+
+function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }: GrokSetupProps) {
+  const previewSeed = useRef(isUiPreviewEnv() ? grokTestPreview() : "off").current;
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const [test, setTest] = useState<GrokBotTestState>(() =>
+    previewSeed === "sending"
+      ? { phase: "sending" }
+      : previewSeed === "ok"
+        ? { phase: "ok", status: 200, message: "Delivered (200)", detail: "Look for the reply in your Grok Bot chat." }
+        : previewSeed === "error"
+          ? {
+              phase: "error",
+              message: "401: the key was rejected. Copy the key again from the routine in Grok Bot.",
+              status: 401,
+              failure: "auth",
+              field: "key",
+            }
+          : { phase: "idle" },
+  );
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const urlRef = useRef<HTMLInputElement>(null);
+  const keyRef = useRef<HTMLInputElement>(null);
+  const testing = useRef(false);
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+
+  const copy = async () => {
+    const ok = await copyText(GROK_BOT_SETUP_MESSAGE);
+    setCopied(ok ? "copied" : "failed");
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopied("idle"), ok ? 2200 : 4000);
+  };
+
+  const change = (patch: Partial<GrokBotConfig>) => {
+    // A result describes the URL and key it was run with. Editing either one clears it.
+    setTest((prev) => (prev.phase === "sending" ? prev : { phase: "idle" }));
+    onChange(patch);
+  };
+
+  const sendTest = async () => {
+    if (testing.current) return;
+    const blocker = grokBotTestBlocker(grokBot);
+    if (blocker) {
+      setTest({
+        phase: "error",
+        message: blocker === "url" ? "Paste the webhook URL first." : "Paste the key first.",
+        field: blocker,
+      });
+      (blocker === "url" ? urlRef : keyRef).current?.focus();
+      return;
+    }
+    testing.current = true;
+    setTest({ phase: "sending" });
+    try {
+      if (isUiPreviewEnv()) {
+        await new Promise((resolve) => window.setTimeout(resolve, 600));
+        setTest(
+          previewSeed === "error"
+            ? { phase: "error", message: "401: the key was rejected. Copy the key again from the routine in Grok Bot.", status: 401, failure: "auth", field: "key" }
+            : { phase: "ok", status: 200, message: "Delivered (200)", detail: "Look for the reply in your Grok Bot chat." },
+        );
+        return;
+      }
+      const result = await runGrokBotTest(desktopAPI(), grokBot);
+      setTest(result);
+      if (result.phase === "error" && result.field) (result.field === "url" ? urlRef : keyRef).current?.focus();
+    } finally {
+      testing.current = false;
+    }
+  };
+
+  const sending = test.phase === "sending";
+
+  return (
+    <div className="grok-setup">
+      <ol className="grok-steps">
+        <li className="grok-step">
+          <span className="grok-step-num" aria-hidden>
+            1
+          </span>
+          <div className="grok-step-body">
+            <strong>Pick a Grok Bot</strong>
+            <p>Open the Grok Bot you want handling your mail.</p>
+          </div>
+        </li>
+        <li className="grok-step">
+          <span className="grok-step-num" aria-hidden>
+            2
+          </span>
+          <div className="grok-step-body">
+            <strong>Send it this message</strong>
+            <div className="grok-message" data-grok-setup="">
+              <textarea
+                className="grok-message-text"
+                readOnly
+                rows={5}
+                value={GROK_BOT_SETUP_MESSAGE}
+                aria-label="Message to send to your Grok Bot"
+                spellCheck={false}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <div className="grok-message-bar">
+                <span className="grok-message-note" role="status" aria-live="polite">
+                  {copied === "copied" ? "Copied. Paste it into your Grok Bot chat." : copied === "failed" ? "Could not copy. Select the text and press ⌘C." : ""}
+                </span>
+                <button
+                  className={copied === "copied" ? "grok-copy-btn is-copied" : "grok-copy-btn"}
+                  type="button"
+                  data-grok-copy=""
+                  onClick={() => void copy()}
+                >
+                  {copied === "copied" ? <Check size={15} strokeWidth={2.4} aria-hidden /> : <Copy size={15} strokeWidth={2} aria-hidden />}
+                  {copied === "copied" ? "Copied" : "Copy message"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </li>
+      </ol>
+
+      <div className="plugin-fields">
+        <label className="plugin-field" data-plugin-field="grok-url">
+          <span>Webhook URL</span>
+          <input
+            ref={urlRef}
+            className="settings-text-input"
+            value={grokBot.postUrl}
+            onFocus={onFocusField}
+            onChange={(e) => change({ postUrl: e.target.value })}
+            placeholder="https://api2.cursor.sh/automations/webhook/…"
+            spellCheck={false}
+            autoComplete="off"
+            aria-invalid={test.phase === "error" && test.field === "url"}
+          />
+        </label>
+        <label className="plugin-field" data-plugin-field="grok-key">
+          <span>Key</span>
+          <div className="plugin-key-row">
+            <input
+              ref={keyRef}
+              className="settings-text-input"
+              type={showKey ? "text" : "password"}
+              value={grokBot.key}
+              onFocus={onFocusField}
+              onChange={(e) => change({ key: e.target.value })}
+              placeholder="crsr_…"
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Grok Bot key"
+              aria-invalid={test.phase === "error" && test.field === "key"}
+            />
+            <button className="ghost-chip" type="button" aria-pressed={showKey} onClick={onToggleKey}>
+              {showKey ? "Hide" : "Show"}
+            </button>
+          </div>
+        </label>
+        <div className="grok-test-row" data-plugin-field="grok-test">
+          <button
+            className="settings-save grok-test-btn"
+            type="button"
+            data-grok-test=""
+            aria-busy={sending}
+            onClick={() => void sendTest()}
+          >
+            {sending ? <LoaderCircle size={14} strokeWidth={2} className="grok-spin" aria-hidden /> : null}
+            {sending ? "Sending…" : "Send test"}
+          </button>
+          <p
+            className={`grok-test-status is-${test.phase}`}
+            role={test.phase === "error" ? "alert" : "status"}
+            aria-live="polite"
+          >
+            {test.phase === "sending" ? (
+              "Sending a test message…"
+            ) : test.phase === "ok" ? (
+              <>
+                <Check size={14} strokeWidth={2.4} aria-hidden />
+                <span>
+                  <strong>{test.message}.</strong> {test.detail}
+                </span>
+              </>
+            ) : test.phase === "error" ? (
+              test.message
+            ) : (
+              "Sends a short test message and asks your Grok Bot to reply that it worked."
+            )}
+          </p>
+        </div>
+      </div>
+      <p className="plugin-note">
+        z8l sends your key as <code>Authorization: Bearer</code> for you. Paste only the key.
+      </p>
     </div>
   );
 }

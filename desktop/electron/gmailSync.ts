@@ -57,6 +57,7 @@ export const GmailSync = {
     threadIDs: string[],
     detail: GmailThreadDetail = "metadata",
     priority?: PriorityValue,
+    options: HydrateOptions = {},
   ): Promise<SyncedMail> {
     if (threadIDs.length === 0) {
       return { conversations: [], messages: {}, people: [] };
@@ -70,7 +71,18 @@ export const GmailSync = {
       if (threads.length === 0) throw failureOf(error);
     }
     const mapped = mapThreads(threads, email, detail === "metadata");
-    if (detail === "full") await inlineCidAttachments(client, threads, mapped);
+    if (detail === "full") {
+      // Inline images are extra round trips (one per image). Hand the text over first so the
+      // bubble is never held on a logo; the images land in a second pass.
+      if (options.onBody && threadsNeedCid(threads)) {
+        await options.onBody({
+          conversations: mapped.conversations,
+          messages: copyMessageLists(mapped.messages),
+          people: mapped.people,
+        });
+      }
+      await inlineCidAttachments(client, threads, mapped);
+    }
     return {
       conversations: mapped.conversations,
       messages: mapped.messages,
@@ -332,6 +344,22 @@ export const GmailSync = {
     return this.hydrate(email, accessToken, fresh);
   },
 };
+
+export type HydrateOptions = {
+  /** Full fetches only: called with the text bodies before inline images are fetched. Skipped when there are none. */
+  onBody?: (mail: SyncedMail) => Promise<void> | void;
+};
+
+function threadsNeedCid(threads: GmailThread[]): boolean {
+  return threads.some((thread) =>
+    (thread.messages ?? []).some((gmail) => collectCidFetches(gmail.payload, gmail.id).length > 0),
+  );
+}
+
+/** The cid pass swaps messages in these lists. A caller that keeps the first copy must not see that. */
+function copyMessageLists<T>(messages: Record<string, T[]>): Record<string, T[]> {
+  return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, [...list]]));
+}
 
 async function inlineCidAttachments(
   client: GmailAPIClient,

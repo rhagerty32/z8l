@@ -46,6 +46,7 @@ import { takePendingConversationOpen } from "./mailWatchMain.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
 import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
+import { HydrateFlights, newestPartialInboxThreads } from "./hydrateFlights.js";
 import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
@@ -89,6 +90,7 @@ import type {
   ScheduleMailPayload,
   ScheduleMailResult,
   SyncProgress,
+  SyncedMail,
   WriteFailure,
   WriteFailureOp,
 } from "./types.js";
@@ -105,6 +107,8 @@ const FALLBACK_POLL_MS = 60_000;
 const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
 /** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
 const PEEK_EVERY_MS = 10 * 60_000;
+/** How many of the newest snippet-only inbox threads get their full body fetched after a sync. */
+const WARM_NEWEST_BODIES = 5;
 const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
 /** Background hashing of repeat-attachment candidates (#24). Small files only, two downloads at a time. */
 const HASH_MAX_BYTES = 10_000_000;
@@ -166,7 +170,7 @@ class SyncWorker {
     },
   );
   private resyncGate = new ResyncGate();
-  private hydrating = new Set<string>();
+  private hydrating = new HydrateFlights();
   private olderFlight = new Map<string, Promise<{ added: number; exhausted: boolean }>>();
   private searchGen = new Map<string, number>();
   /** Newest command-bar file search. An older one that finishes later reports `stale` and adds nothing. */
@@ -669,31 +673,61 @@ class SyncWorker {
       return;
     }
     if (this.inQuotaBackoff()) return;
-    if (this.hydrating.has(conversationID)) return;
-    this.hydrating.add(conversationID);
+    // The text is already here and only images are still coming: wait on that fetch, do not start another.
+    const textReady = existing.length > 0 && existing.every((m) => !m.isPartial);
+    const running = textReady ? this.hydrating.any(conversationID) : undefined;
+    if (running) return running;
+    return this.hydrating.run(conversationID, priority, () => this.fetchFullThread(conversationID, email, threadID, priority));
+  }
+
+  private async fetchFullThread(
+    conversationID: string,
+    email: string,
+    threadID: string,
+    priority: PriorityValue,
+  ): Promise<void> {
     try {
       const token = await validAccessToken();
-      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority);
-      if (mail.conversations.length === 0) return;
-      const current = this.cache.conversations.find((item) => item.id === conversationID);
-      const stillRead = current?.unread === false;
-      let hydrated = stillRead ? keepHydratedRead(mail, conversationID) : mail;
-      const incoming = hydrated.conversations.find((item) => item.id === conversationID);
-      if (current && incoming && current.mailbox !== incoming.mailbox) {
-        hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
-      }
-      this.cache = upsertCache(this.cache, { ...hydrated, replaceMessages: true });
-      this.persist();
-      this.push();
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority, {
+        // Text first, inline images second: the bubble does not wait on image round trips.
+        onBody: (body) => this.applyHydrated(conversationID, body),
+      });
+      this.applyHydrated(conversationID, mail);
     } catch (error) {
       if (isGmailQuotaError(error)) {
         this.noteQuota(error);
         return;
       }
       console.log("[z8l] full thread fetch failed:", messageOf(error));
-    } finally {
-      this.hydrating.delete(conversationID);
     }
+  }
+
+  private applyHydrated(conversationID: string, mail: SyncedMail): void {
+    if (mail.conversations.length === 0) return;
+    const current = this.cache.conversations.find((item) => item.id === conversationID);
+    const stillRead = current?.unread === false;
+    let hydrated = stillRead ? keepHydratedRead(mail, conversationID) : mail;
+    const incoming = hydrated.conversations.find((item) => item.id === conversationID);
+    if (current && incoming && current.mailbox !== incoming.mailbox) {
+      hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
+    }
+    this.cache = upsertCache(this.cache, { ...hydrated, replaceMessages: true });
+    this.persist();
+    this.push();
+  }
+
+  /**
+   * After sync brings in new mail, fetch the full bodies of the newest inbox threads that only
+   * have Gmail's snippet, in the background. Opening one then shows the whole message at once.
+   */
+  private warmNewestBodies(onlyIDs?: Iterable<string>): void {
+    if (this.prefs.dataMode !== "real") return;
+    const only = onlyIDs ? new Set(onlyIDs) : undefined;
+    const ids = newestPartialInboxThreads(this.cache.conversations, this.cache.messages, WARM_NEWEST_BODIES, only);
+    if (ids.length === 0) return;
+    void (async () => {
+      for (const id of ids) await this.hydrateThread(id, Priority.background).catch(() => undefined);
+    })();
   }
 
   /** Next page of the list the sidebar is showing. One flight per cursor key. */
@@ -1394,6 +1428,7 @@ class SyncWorker {
     this.persist();
     this.push();
     console.log(`[z8l] synced ${mail.conversations.length} threads for ${email}`);
+    this.warmNewestBodies();
     await this.refreshPhotos();
   }
 
@@ -1424,6 +1459,7 @@ class SyncWorker {
       console.log(
         `[z8l] live ${email}: ${delta.conversations.length} updated, ${delta.removedConversationIDs.length} removed`,
       );
+      this.warmNewestBodies(delta.conversations.map((c) => c.id));
       await this.refreshPhotos();
     }
   }
@@ -1441,6 +1477,7 @@ class SyncWorker {
     this.persist();
     this.push();
     console.log(`[z8l] peek ${email}: ${mail.conversations.length} new threads`);
+    this.warmNewestBodies(mail.conversations.map((c) => c.id));
     await this.refreshPhotos();
   }
 

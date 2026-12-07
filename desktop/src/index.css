@@ -8252,6 +8252,54 @@ mark.thread-find.is-current {
   overflow: hidden;
 }
 
+/* HTML cards get a taller collapsed cap (richPreviewBodyCap) so a newsletter is not cut at its headline. */
+[data-msg-preview="small"] .bubble.is-clamped.is-rich-mail .bubble-rich-mail {
+  max-height: 360px;
+}
+
+[data-msg-preview="medium"] .bubble.is-clamped.is-rich-mail .bubble-rich-mail {
+  max-height: 520px;
+}
+
+[data-msg-preview="large"] .bubble.is-clamped.is-rich-mail .bubble-rich-mail {
+  max-height: 720px;
+}
+
+/* A clipped body always says so. */
+.bubble-more {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.bubble-more:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bubble.is-rich-mail .bubble-more {
+  display: flex;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px 8px;
+  border-top: 1px solid rgba(31, 33, 36, 0.1);
+  color: #5c6058;
+}
+
+.bubble.is-rich-mail .bubble-more:hover {
+  color: #1f2124;
+}
+
 .message-clamp {
   position: relative;
   min-width: 0;
@@ -8280,6 +8328,18 @@ mark.thread-find.is-current {
 
 .bubble-row.is-out .bubble-clamp-fade {
   background: color-mix(in srgb, var(--accent) 13%, var(--bg-thread));
+}
+
+/* HTML cards are white paper in both schemes: fade the email into the card, not into the thread. */
+.bubble.is-rich-mail .bubble-clamp-fade,
+.bubble-row.is-out .bubble.is-rich-mail .bubble-clamp-fade {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  border-radius: 0;
+  opacity: 1;
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0), #fff 85%);
 }
 
 .settings-thread-studio {
@@ -8966,25 +9026,29 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   right: 0;
   height: 2px;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--muted), transparent);
+  background: linear-gradient(90deg, transparent, var(--text-3), transparent);
   background-size: 42% 100%;
   background-repeat: no-repeat;
   animation: bubble-loading-slide 1.15s ease-in-out infinite;
 }
 
+/* Secondary text, not a disabled tint: 4.5:1 or better on the thread in every theme (bubbleLoadingContrast.test.ts). */
 .bubble-loading {
+  --bubble-loading-fg: var(--text-2);
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-  color: var(--muted);
+  color: var(--bubble-loading-fg);
   font-size: 12px;
   line-height: 1;
   pointer-events: none;
   user-select: none;
 }
 
+/* Rich mail sits on white paper in both schemes, so its secondary text is fixed too. */
 .bubble.is-rich-mail .bubble-loading {
+  --bubble-loading-fg: #5c6058;
   margin: 0;
   padding: 7px 10px 8px;
   border-top: 1px solid var(--border);
@@ -8998,6 +9062,7 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .bubble-loading .imessage-dots i {
   width: 5px;
   height: 5px;
+  background: currentColor;
 }
 
 @keyframes bubble-loading-slide {

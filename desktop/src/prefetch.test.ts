@@ -33,3 +33,44 @@ test("holding j fetches once, for the row you stop on", () => {
   for (const fire of timers) fire();
   assert.deepEqual(fetched, [["e"]]);
 });
+
+test("hovering a row warms its body once after the pointer rests", async () => {
+  const { createHoverPrefetcher } = await import("./prefetch.ts");
+  const timers = new Map<number, () => void>();
+  let next = 0;
+  const fetched: string[][] = [];
+  const loaded = new Set<string>(["done"]);
+  const p = createHoverPrefetcher({
+    needsBody: (id) => !loaded.has(id),
+    fetch: (ids) => fetched.push(ids),
+    setTimer: (fn) => {
+      timers.set(next, fn);
+      return next++;
+    },
+    clearTimer: (h) => timers.delete(h as number),
+  });
+  const fireAll = () => {
+    const fns = [...timers.values()];
+    timers.clear();
+    for (const fn of fns) fn();
+  };
+  // Sweep across a, b: only the row the pointer rests on is fetched.
+  p.enter("a");
+  p.enter("b");
+  fireAll();
+  assert.deepEqual(fetched, [["b"]]);
+  // Leaving before the dwell cancels.
+  p.enter("c");
+  p.leave("c");
+  fireAll();
+  assert.deepEqual(fetched, [["b"]]);
+  // Already loaded: nothing.
+  p.enter("done");
+  fireAll();
+  assert.deepEqual(fetched, [["b"]]);
+  // Body arrived while the pointer rested: the timer does not fetch.
+  p.enter("e");
+  loaded.add("e");
+  fireAll();
+  assert.deepEqual(fetched, [["b"]]);
+});

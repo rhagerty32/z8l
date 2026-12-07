@@ -109,7 +109,7 @@ People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs
 
 ### macOS
 
-1. Download the `arm64` (Apple Silicon) or `x64` (Intel) `.dmg` from [Releases](https://github.com/rhagerty32/z8l/releases).
+1. Download the Apple Silicon `.dmg` from [Releases](https://github.com/rhagerty32/z8l/releases).
 2. Open it and drag **z8l** to Applications.
 3. Copy your `desktop/.env` to `~/Library/Application Support/z8l-desktop/.env` before you connect Gmail. The `.dmg` does not include those values. A source checkout still reads `desktop/.env` directly.
 
@@ -205,7 +205,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-That workflow builds Apple Silicon and Intel `.dmg` files, plus the `.zip` files the in-app updater downloads, and publishes them to [GitHub Releases](https://github.com/rhagerty32/z8l/releases). The updater reads `latest-mac.yml` from the latest release.
+That workflow builds an Apple Silicon `.dmg`, plus the `.zip` the in-app updater downloads, and publishes them to [GitHub Releases](https://github.com/rhagerty32/z8l/releases). The updater reads `latest-mac.yml` from the latest release.
 
 A downloaded build has no `desktop/.env`. The workflow bakes the Google client ID and secret, the Supabase URL, the anon key, and the Slack client ID into the app. The Slack secret and the schedule ingest key stay in Supabase. The build stops if any of those values is missing.
 

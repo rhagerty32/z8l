@@ -37,8 +37,8 @@ module.exports = {
     category: "public.app-category.productivity",
     icon: "../Resources/AppIcons/AppIconLight.png",
     target: [
-      { target: "dmg", arch: ["arm64", "x64"] },
-      { target: "zip", arch: ["arm64", "x64"] },
+      { target: "dmg", arch: ["arm64"] },
+      { target: "zip", arch: ["arm64"] },
     ],
     minimumSystemVersion: "12.0",
     hardenedRuntime: signed,

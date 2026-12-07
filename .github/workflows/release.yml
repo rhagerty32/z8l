@@ -102,8 +102,8 @@ jobs:
         run: |
           VERSION=$(node -p "require('./desktop/package.json').version")
           {
-            echo "Apple Silicon and Intel macOS builds."
-            echo "Download the \`.dmg\` for your Mac (\`arm64\` or \`x64\`). The \`.zip\` is used by the in-app updater."
+            echo "Apple Silicon macOS build."
+            echo "Download the \`arm64\` \`.dmg\`. The \`.zip\` is used by the in-app updater."
             echo
             gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="v${VERSION}" --jq .body || true
           } > release-notes.md

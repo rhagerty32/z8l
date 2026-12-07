@@ -25,8 +25,6 @@ export type SearchMailResult = {
 };
 import type { Account, Conversation, GmailLabel, Message, Person } from "./types.ts";
 
-export type DataMode = "dummy" | "real";
-
 export type StoredShortcutBinding = { key: string; meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean };
 export type StoredShortcutPrefs = {
   version: 1;
@@ -73,7 +71,6 @@ export type AppUpdateStatus = {
 };
 
 export type Bootstrap = {
-  dataMode: DataMode;
   uiPreview?: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
@@ -415,7 +412,6 @@ export type GmailPushStatus = {
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
-  setDataMode: (mode: DataMode) => Promise<Bootstrap>;
   googleSignIn: () => Promise<Bootstrap>;
   googleSignOut: () => Promise<Bootstrap>;
   googleCancel: () => Promise<void>;

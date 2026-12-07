@@ -113,7 +113,6 @@ export type ShortcutId =
   | "sidebarOpen"
   | "sidebarCollapse"
   | "sidebarExpand"
-  | "openAccountSwitcher"
   | "toggleSidebar"
   | "toggleConversationList"
   | "toggleInspector"
@@ -859,13 +858,7 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     description: "Expand the focused section and move to its first mailbox.",
     default: { key: "arrowright" },
   },
-  {
-    id: "openAccountSwitcher",
-    section: "sidebar",
-    label: "Account switcher",
-    description: "Open the account switcher. ↑↓ pick an account, ↵ switches, ⎋ closes.",
-    default: { key: "9", meta: true },
-  },
+
   {
     id: "openSidebarMenu",
     section: "sidebar",
@@ -1196,7 +1189,6 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   sidebarOpen: ["sidebar"],
   sidebarCollapse: ["sidebar"],
   sidebarExpand: ["sidebar"],
-  openAccountSwitcher: ["global"],
   toggleSidebar: ["global"],
   toggleConversationList: ["global"],
   toggleInspector: ["global"],

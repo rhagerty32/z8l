@@ -133,7 +133,6 @@ export function filesPreviewSnapshot(): Bootstrap {
     file("invite.ics", 1_200, { mimeType: "text/calendar" }),
   ]);
   return {
-    dataMode: "real",
     uiPreview: true,
     oauthConfigured: true,
     scheduleConfigured: false,

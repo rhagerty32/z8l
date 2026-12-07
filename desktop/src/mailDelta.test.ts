@@ -40,7 +40,6 @@ function mailbox(n: number): RawMailbox {
 
 function delta(partial: Partial<MailDelta> & { conversationCount: number }): MailDelta {
   return {
-    dataMode: "real",
     oauthConfigured: true,
     scheduleConfigured: false,
     electron: true,

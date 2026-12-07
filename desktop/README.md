@@ -188,13 +188,14 @@ Then **Settings → Plugins → Slack → Connect**. Sign-in opens the browser a
 
 Sending uses Slack Web API `chat.postMessage` for the email summary and `files.getUploadURLExternal` / `files.completeUploadExternal` when attachments are included.
 
-## Dummy vs real mail
+## Signed in and signed out
 
 | | |
 |---|---|
-| **Not signed in** (default) | Empty mailbox. No Google required. |
-| **Gmail**, signed in | Sync worker: full pull, then Gmail history: pushed by Gmail when the user enabled push in Settings, plus a slow check every 60 s (120 s with push). Opening a thread hydrates full MIME. |
-| **Gmail**, not signed in | Empty mailbox. Connect Google from Settings → Accounts — no splash screen. |
+| **Not signed in** | Empty mailbox and the signed-out screen (a minimal placeholder until the designed screen lands). Connect Google from there or from Settings → Accounts. |
+| **Signed in with Gmail** | Always that account's real mail. Sync worker: full pull (with a "Syncing…" state), then Gmail history: pushed by Gmail when the relay is configured, plus a slow check every 60 s (120 s with push). Opening a thread hydrates full MIME. |
+
+There is no demo or dummy mode. The old `dataMode` pref is ignored and removed from `prefs.json` the next time prefs are saved.
 
 ## What’s in this build
 

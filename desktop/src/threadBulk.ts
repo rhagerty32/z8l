@@ -159,7 +159,7 @@ export function bulkMarkUnread(ids: string[]) {
 /** One new message containing the newest message from each selected thread. */
 export async function bulkForward(ids: string[]) {
   const api = desktopAPI();
-  if (api && getState().dataMode === "real") {
+  if (api && getState().google) {
     await Promise.all(
       ids.map((id) => {
         const loaded = getState().messages[id]?.some((message) => !message.isPartial && (message.body || message.htmlBody));

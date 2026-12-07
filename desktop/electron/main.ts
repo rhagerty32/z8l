@@ -80,7 +80,7 @@ import { NotificationOpenRouter } from "./notificationOpenRouter.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
-import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
+import type { FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
@@ -422,7 +422,6 @@ function isSharedAttachmentDrag(value: unknown): boolean {
 
 function registerIpc() {
   ipcMain.handle("z8l:bootstrap", () => syncWorker.bootstrap());
-  ipcMain.handle("z8l:set-data-mode", (_event, mode: DataMode) => syncWorker.setDataMode(mode));
   ipcMain.handle("z8l:google-sign-in", () => syncWorker.signIn());
   ipcMain.handle("z8l:google-sign-out", () => syncWorker.signOut());
   ipcMain.handle("z8l:google-cancel", () => {

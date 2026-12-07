@@ -21,7 +21,6 @@ const WORKSPACE_KEYS = [
   "uiPreview",
   "messages",
   "google",
-  "dataMode",
 ] as const;
 
 function richHtmlConversationID(state: Pick<AppState, "conversations" | "messages">): string | null {
@@ -93,7 +92,7 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
     }
   }, [layout, state.conversations]);
 
-  const needsAccount = state.dataMode === "real" && !state.google && !state.uiPreview;
+  const needsAccount = !state.google && !state.uiPreview;
   const empty = <ReadingEmpty needsAccount={needsAccount} />;
 
   return (

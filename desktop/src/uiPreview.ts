@@ -290,13 +290,6 @@ export function sidebarPreview(): "off" | "focus" {
   return "off";
 }
 
-/** `?accounts=open` opens the account switcher on load. */
-export function accountsPreview(): boolean {
-  if (!UI_PREVIEW || typeof window === "undefined") return false;
-  const raw = (new URLSearchParams(window.location.search).get("accounts") ?? "").trim().toLowerCase();
-  return raw === "1" || raw === "open" || raw === "home" || raw === "focus";
-}
-
 export function contextMenuSeed(preview: ContextPreview): {
   submenu: string | null;
   item: string | null;

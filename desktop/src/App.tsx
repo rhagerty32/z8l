@@ -23,6 +23,8 @@ import { composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestComposerCommand } from "./composerCommands";
 import { allowReplyFieldFocus } from "./replyFocus";
 import { GoHint } from "./components/GoHint";
+import { SignedOutScreen } from "./components/SignedOutScreen";
+import { isSignedOut } from "./signedOut";
 import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "./conversationActions";
 import {
   alignLabel,
@@ -105,7 +107,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing", "selectedID"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing", "selectedID", "electron", "google"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -527,12 +529,6 @@ export function App() {
         else requestInspectorFocus();
         return;
       }
-      if (eventMatchesShortcut(e, "openAccountSwitcher")) {
-        if (e.repeat || document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent("z8l-open-account-switcher"));
-        return;
-      }
 
       if (
         eventMatchesShortcut(e, "openGo") &&
@@ -892,6 +888,18 @@ export function App() {
 
   if (state.uiPreview && reviewSeed === "confirm") {
     return <ReviewConfirmScreen />;
+  }
+
+  // Signed out (desktop app, nobody signed in with Google): the signed-out screen instead of the mail shell.
+  // SignedOutScreen is a placeholder until Brynn's designed screen is approved; swap its body then.
+  if (isSignedOut(state)) {
+    return (
+      <>
+        <SignedOutScreen />
+        {state.settingsOpen ? <SettingsModal /> : null}
+        <ActionToasts />
+      </>
+    );
   }
 
   if (popped) {

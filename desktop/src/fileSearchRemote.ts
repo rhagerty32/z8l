@@ -28,7 +28,7 @@ export function forgetAnsweredFileSearches(): void {
  * that has a matching file. The main process caches the threads it finds and pushes them, so the new
  * files appear through the normal search over `state` and this hook only reports whether it is waiting.
  */
-export function useRemoteFiles(query: string, state: Pick<AppState, "dataMode" | "uiPreview">): RemoteFiles {
+export function useRemoteFiles(query: string, state: Pick<AppState, "google" | "uiPreview">): RemoteFiles {
   const [remote, setRemote] = useState<RemoteFiles>(IDLE);
   const key = fileQueryKey(query);
   const ask = canAskGmailForFiles(query, state);

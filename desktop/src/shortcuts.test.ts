@@ -686,14 +686,12 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   expectKey("sidebarOpen", "sidebar", { key: "enter" });
   expectKey("sidebarCollapse", "sidebar", { key: "arrowleft" });
   expectKey("sidebarExpand", "sidebar", { key: "arrowright" });
-  expectKey("openAccountSwitcher", "sidebar", { key: "9", meta: true });
   expectKey("openSidebarMenu", "sidebar", { key: "." });
   expectKey("openContextMenu", "thread", { key: "f10", shift: true });
 
   assert.match(SHORTCUTS.find((item) => item.id === "sidebarOpen")?.description ?? "", /thread list/);
   assert.match(SHORTCUTS.find((item) => item.id === "sidebarNext")?.description ?? "", /Type a name/);
   assert.equal(formatShortcut(getBinding("focusSidebar")), "⌘\\");
-  assert.equal(formatShortcut(getBinding("openAccountSwitcher")), "⌘9");
   assert.equal(formatShortcut(getBinding("openContextMenu")), "⇧F10");
   assert.deepEqual(shortcutKeyParts(getBinding("openContextMenu")), ["⇧", "F10"]);
   assert.deepEqual(shortcutKeyParts(getBinding("focusSidebar")), ["⌘", "\\"]);
@@ -728,7 +726,6 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
   assert.match(SHORTCUTS.find((item) => item.id === "inspectorPrevious")?.description ?? "", /K does the same/);
   assert.equal(eventMatchesBinding(press({ key: "]", metaKey: true }), getBinding("focusInspector")), true);
   assert.equal(eventMatchesBinding(press({ key: "]" }), getBinding("focusInspector")), false);
-  assert.equal(eventMatchesBinding(press({ key: "9", metaKey: true }), getBinding("openAccountSwitcher")), true);
   assert.equal(eventMatchesBinding(press({ key: "F10", shiftKey: true }), getBinding("openContextMenu")), true);
   assert.equal(eventMatchesBinding(press({ key: "f10", shiftKey: true }), getBinding("openContextMenu")), true);
 });

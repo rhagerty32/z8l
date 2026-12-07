@@ -17,6 +17,7 @@ import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortc
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { desktopAPI } from "../desktopApi";
 import { loadOlderRequest } from "../olderMail";
+import { showsMail } from "../signedOut";
 import { actions, leaveThreadHover, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
@@ -186,7 +187,6 @@ const LIST_KEYS = [
   "remoteSearch",
   "selectedID",
   "threadLayout",
-  "dataMode",
   "uiPreview",
   "syncLabel",
   "authError",
@@ -308,8 +308,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const olderKey = olderRequest ? JSON.stringify(olderRequest) : "";
   const olderRequestRef = useRef(olderRequest);
   olderRequestRef.current = olderRequest;
-  const dataModeRef = useRef(state.dataMode);
-  dataModeRef.current = state.dataMode;
+  const showsMailRef = useRef(showsMail(state));
+  showsMailRef.current = showsMail(state);
   const listedCount = useRef(listed.length);
   listedCount.current = listed.length;
   const older = useRef({ key: olderKey, busy: false, exhausted: false, misses: 0, away: true });
@@ -322,7 +322,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     const request = olderRequestRef.current;
     if (!request || page.key !== JSON.stringify(request) || page.busy || page.exhausted) return;
     const key = page.key;
-    if (dataModeRef.current !== "real") return;
+    if (!showsMailRef.current) return;
     if (request.kind === "search" && searchLoadingRef.current) return;
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -746,7 +746,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             </div>
           </>
         )}
-        {olderRequest && state.dataMode === "real" && !olderExhausted && (loadingOlder || olderStalled) ? (
+        {olderRequest && showsMail(state) && !olderExhausted && (loadingOlder || olderStalled) ? (
           <div className="list-older">
             {loadingOlder ? (
               <span>{olderRequest.kind === "search" ? "Searching Gmail…" : "Loading older mail…"}</span>
@@ -1323,7 +1323,6 @@ function emptyView(
     | "gmailLabels"
     | "search"
     | "remoteSearch"
-    | "dataMode"
     | "uiPreview"
     | "syncLabel"
     | "authError"
@@ -1339,23 +1338,20 @@ function emptyView(
   art?: EmptyArtName;
   action?: EmptyActionKind;
 } {
-  const syncing = preview === "loading" || (state.dataMode === "real" && !state.uiPreview && state.syncLabel && !state.authError);
+  const syncing = preview === "loading" || (state.google && !state.uiPreview && state.syncLabel && !state.authError);
   if (syncing) {
     const title = state.syncLabel || "Syncing mail";
     // The skeleton stays for a refresh that already has mail. The drawing is the first sync, when the list is blank.
     if (state.conversations.length === 0) return { title, tone: "default", art: "syncing" };
     return { title, tone: "loading" };
   }
-  if (preview === "error" || (state.dataMode === "real" && !state.uiPreview && state.authError)) {
+  if (preview === "error" || (state.google && !state.uiPreview && state.authError)) {
     return {
       title: refreshErrorTitle(state.authError),
       tone: "error",
       art: isAuthExpired(state.authError) ? "auth-expired" : "refresh-error",
       action: "retry",
     };
-  }
-  if (state.dataMode === "real" && !state.uiPreview && !state.google) {
-    return { title: "Connect Google", tone: "default", art: "connect-google", action: "accounts" };
   }
 
   if (state.search.trim()) {

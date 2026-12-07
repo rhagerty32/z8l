@@ -39,6 +39,7 @@ const FLAT_UNITS: Record<string, number> = {
   "messages.send": 100,
   "messages.trash": 20,
   "messages.untrash": 5,
+  "settings.sendAs.list": 1,
   "stop": 50,
   "threads.delete": 20,
   "threads.list": 10,

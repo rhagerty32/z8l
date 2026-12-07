@@ -13,7 +13,7 @@ import { conversationTitle, dateSeparator, messageTime, personForEmail, schedule
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
-import { initialsFrom } from "../person";
+import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, replyToTarget, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
 import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
 import { typingKeysForThread } from "../threadFingerprint";
@@ -164,7 +164,7 @@ export function Thread({
   const splitDrag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id);
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
-  const selfEmails = new Set(state.account ? [state.account.email.toLowerCase()] : []);
+  const selfEmails = selfEmailSet(state.account);
   const title = conversationTitle(conversation, state.people, selfEmails);
   const others = conversation.participantEmails
     .filter((e) => !selfEmails.has(e.toLowerCase()))
@@ -239,7 +239,7 @@ export function Thread({
   const dedupeValue = useMemo(
     () => ({
       index: dedupeIndex,
-      firstName: (email: string) => (personForEmail(state.people, email)?.name ?? email).split(" ")[0] ?? email,
+      firstName: (email: string) => givenNameFrom(personForEmail(state.people, email)?.name ?? email),
       label: (email: string) =>
         accountEmail === email.toLowerCase() ? "You" : (personForEmail(state.people, email)?.name ?? email),
     }),
@@ -560,7 +560,7 @@ export function Thread({
     if (!active || !state.draftReplyAvailable || dismissed) return;
     if (draftHasText) return;
     const last = messages.at(-1);
-    if (!last || selfEmails.has(last.from.toLowerCase())) {
+    if (!last || isOwnMessage(last, selfEmails)) {
       setSuggestedHTML(null);
       setSuggesting(false);
       return;
@@ -597,7 +597,7 @@ export function Thread({
     state.draftReplyAvailable &&
     !dismissed &&
     !draftHasText &&
-    Boolean(messages.at(-1) && !selfEmails.has(messages.at(-1)!.from.toLowerCase())) &&
+    Boolean(messages.at(-1) && !isOwnMessage(messages.at(-1)!, selfEmails)) &&
     (suggesting || Boolean(suggestedHTML));
 
   const runDraft = async () => {
@@ -645,7 +645,7 @@ export function Thread({
 
   const findQueryActive = findOpen ? findQuery : "";
   const room = uniquedEmails(others.map((person) => person.email));
-  const lastOther = [...messages].reverse().find((message) => !selfEmails.has(message.from.toLowerCase()));
+  const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
   const storedTo = state.replyToEmailsByThread[conversation.id];
   const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
   const addressing = addressingCustomized
@@ -1116,7 +1116,7 @@ function TimelineRow({
         message={item.message}
         person={personForEmail(state.people, item.message.from)}
         threadMessages={state.messages[item.message.conversationID] ?? []}
-        outgoing={item.message.from.toLowerCase() === state.account?.email.toLowerCase()}
+        outgoing={isOwnMessage(item.message, selfEmailSet(state.account))}
         queued={state.queuedSendIDs.includes(item.message.id)}
         grouped={item.grouped}
         runRole={runRole}
@@ -1189,7 +1189,7 @@ function TimelineRow({
                     message={message}
                     person={personForEmail(state.people, message.from)}
                     threadMessages={state.messages[message.conversationID] ?? []}
-                    outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
+                    outgoing={isOwnMessage(message, selfEmailSet(state.account))}
                     queued={state.queuedSendIDs.includes(message.id)}
                     grouped={content.entry.grouped}
                     runRole={runRoleInSequence(
@@ -1285,7 +1285,7 @@ function SenderDigest({
               message={message}
               person={person}
               threadMessages={item.messages}
-              outgoing={message.from.toLowerCase() === state.account?.email.toLowerCase()}
+              outgoing={isOwnMessage(message, selfEmailSet(state.account))}
               queued={state.queuedSendIDs.includes(message.id)}
               grouped
               runRole={item.runRoles[index] ?? (index === 0 ? "first" : index === item.messages.length - 1 ? "last" : "middle")}
@@ -1353,7 +1353,7 @@ async function generateReply(
     subject: conversation.subject,
     messages,
     people: state.people,
-    selfEmails: new Set(state.account ? [state.account.email.toLowerCase()] : []),
+    selfEmails: selfEmailSet(state.account),
     notes,
   });
   if (!built) throw new Error("Open a thread with messages before drafting a reply.");
@@ -1444,12 +1444,18 @@ function Bubble({
   onForward: (message: Message) => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
-  const who: Person = person ?? {
-    name: message.from,
-    email: message.from,
-    initials: "?",
-    color: "gray",
-  };
+  // On a shared sender (a list, a notification service) the name comes from this message's own From header.
+  const shownName = bubbleName(message, person);
+  const who: Person = person
+    ? shownName === person.name
+      ? person
+      : { ...person, name: shownName, initials: initialsFrom(shownName) }
+    : {
+        name: shownName,
+        email: message.from,
+        initials: initialsFrom(shownName),
+        color: "gray",
+      };
   const searchTerms = useSearchTerms();
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(who.name);
@@ -2150,23 +2156,33 @@ function replyAround(
   mode: "reply" | "replyAll",
   items: TimelineItem[],
 ) {
-  const self = state.account?.email.toLowerCase();
-  const isSelf = (email: string) => email.toLowerCase() === self;
-  const messagePeople = uniquedEmails([message.from, ...message.recipientEmails]);
+  const selfEmails = selfEmailSet(state.account);
+  const isSelf = (email: string) => selfEmails.has(email.toLowerCase());
+  const mine = isOwnMessage(message, selfEmails);
+  // Gmail answers a message's Reply-To, not its From, when it has one (a no-reply address with a support Reply-To).
+  const replyTarget = replyToTarget(message, selfEmails);
+  const messagePeople = uniquedEmails(
+    [message.from, ...message.recipientEmails].filter((email) => email.includes("@")),
+  );
   const run = runContaining(message.id, items);
   const branchRoom = run ? [...run.key.emails] : [];
   const roomSource = branchRoom.length === 0 ? [...conversation.participantEmails, ...messagePeople] : branchRoom;
   const room = uniquedEmails(roomSource).filter((email) => !isSelf(email));
   const messageOthers = messagePeople.filter((email) => !isSelf(email));
-  const primary = !isSelf(message.from) ? message.from.toLowerCase() : (messageOthers[0] ?? room[0]);
+  const primary = replyTarget
+    ? replyTarget
+    : !mine && message.from.includes("@") && !isSelf(message.from)
+      ? message.from.toLowerCase()
+      : (messageOthers[0] ?? room[0]);
   let to: string[];
   let cc: string[] = [];
   if (mode === "reply") {
     const targets = messageOthers.length ? messageOthers : room;
-    to = primary && targets.includes(primary) ? [primary] : targets;
+    to = replyTarget ? [replyTarget] : primary && targets.includes(primary) ? [primary] : targets;
   } else if (primary) {
     to = [primary];
-    cc = room.filter((email) => email !== primary);
+    const sender = message.from.toLowerCase();
+    cc = room.filter((email) => email !== primary && !(replyTarget && email === sender));
   } else {
     to = room;
   }
@@ -2176,14 +2192,14 @@ function replyAround(
 }
 
 function forwardMessage(state: StableState, conversation: Conversation, message: Message) {
-  const name = state.people[message.from.toLowerCase()]?.name ?? message.from;
+  const name = bubbleName(message, state.people[message.from.toLowerCase()]);
   const date = new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
   const to = message.recipientEmails.join(", ");
   const bodyText = plainBody(message);
   const html = [
     "<p></p>",
     "<p>---------- Forwarded message ---------</p>",
-    `<p>From: ${escapeHtml(`${name} <${message.from}>`)}</p>`,
+    `<p>From: ${escapeHtml(message.from.includes("@") ? `${name} <${message.from}>` : name)}</p>`,
     `<p>Date: ${escapeHtml(date)}</p>`,
     `<p>Subject: ${escapeHtml(conversation.subject)}</p>`,
     `<p>To: ${escapeHtml(to)}</p>`,
@@ -2211,11 +2227,10 @@ function forwardSubject(subject: string) {
 
 function copySenderName(state: StableState, message: Message): string {
   const person = state.people[message.from.toLowerCase()] ?? state.people[message.from];
-  if (person?.name.trim()) return person.name.trim();
-  if (state.account && message.from.toLowerCase() === state.account.email.toLowerCase()) {
+  if (state.account && isOwnMessage(message, selfEmailSet(state.account)) && !person?.name.trim()) {
     return state.account.displayName;
   }
-  return message.from;
+  return bubbleName(message, person).trim() || message.from;
 }
 
 function copyVisibleBody(message: Message): string {

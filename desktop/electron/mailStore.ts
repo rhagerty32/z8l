@@ -2,10 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
+import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
-import type { Conversation, DataMode, MailCache, Message, Person } from "./types.js";
+import type { Conversation, DataMode, MailCache, Message } from "./types.js";
 
 import { parseAppIconStyle, type AppIconStyle } from "./appIconChoice.js";
 
@@ -298,6 +299,8 @@ export function mergeMessages(
   return incoming;
 }
 
+export { applyDirectoryNames };
+
 export function upsertCache(
   cache: MailCache,
   incoming: {
@@ -330,29 +333,7 @@ export function upsertCache(
     messages[id] = mergeMessages(messages[id], list, incoming.replaceMessages);
   }
 
-  const people = { ...cache.people };
-  for (const person of incoming.people) {
-    const prev = people[person.email];
-    if (!prev) {
-      people[person.email] = person;
-      continue;
-    }
-    const locked = Boolean(prev.nameLocked);
-    people[person.email] = {
-      ...prev,
-      ...person,
-      name: locked ? prev.name : richerName(prev.name, person.name, person.email),
-      initials: locked ? prev.initials : person.initials || prev.initials,
-      nameLocked: locked || Boolean(person.nameLocked),
-      title: person.title || prev.title,
-      company: person.company || prev.company,
-      phone: person.phone || prev.phone,
-      website: person.website || prev.website,
-      address: person.address || prev.address,
-      signatureText: person.signatureText || prev.signatureText,
-      pictureURL: person.pictureURL || prev.pictureURL,
-    };
-  }
+  const people = mergeIncomingPeople(cache.people, incoming.people);
 
   let pageCursors = cache.pageCursors;
   if (incoming.pageCursors) {
@@ -389,59 +370,15 @@ export function applyPersonPhotos(
     const key = photo.email.toLowerCase();
     const prev = people[key];
     people[key] = {
+      ...prev,
       name: prev?.name || key.split("@")[0] || key,
       email: key,
       initials: prev?.initials || initialsFrom(prev?.name || key),
       color: prev?.color ?? hashedColor(key),
-      title: prev?.title,
-      company: prev?.company,
-      phone: prev?.phone,
-      website: prev?.website,
-      address: prev?.address,
-      nameLocked: prev?.nameLocked,
       pictureURL: photo.pictureURL,
     };
   }
   return { ...cache, people };
-}
-
-export function applyDirectoryNames(cache: MailCache, names: Record<string, string>): MailCache {
-  const entries = Object.entries(names);
-  if (entries.length === 0) return cache;
-  const people = { ...cache.people };
-  let changed = false;
-  for (const [email, name] of entries) {
-    const trimmed = name.trim();
-    if (!trimmed) continue;
-    const key = email.toLowerCase();
-    const prev = people[key];
-    if (prev?.nameLocked) continue;
-    const nextName = prev ? richerName(prev.name, trimmed, key) : trimmed;
-    const person: Person = {
-      name: nextName,
-      email: key,
-      initials: initialsFrom(nextName),
-      color: prev?.color ?? hashedColor(key),
-      title: prev?.title,
-      company: prev?.company,
-      phone: prev?.phone,
-      website: prev?.website,
-      address: prev?.address,
-      nameLocked: prev?.nameLocked,
-      pictureURL: prev?.pictureURL,
-    };
-    people[key] = person;
-    changed = true;
-  }
-  return changed ? { ...cache, people } : cache;
-}
-
-function richerName(current: string, incoming: string, email: string): string {
-  const local = email.split("@")[0] ?? email;
-  if (!incoming.trim()) return current;
-  if (!current.trim() || current === email || current === local) return incoming;
-  if (incoming.includes(" ") && !current.includes(" ")) return incoming;
-  return current;
 }
 
 export function setConversationMessagesUnread(

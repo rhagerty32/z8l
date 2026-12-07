@@ -6,7 +6,7 @@ type PeoplePhoto = { url?: string; default?: boolean };
 type PeopleEmail = { value?: string };
 type PeopleName = { displayName?: string };
 
-type GooglePersonRecord = {
+export type GooglePersonRecord = {
   names?: PeopleName[];
   emailAddresses?: PeopleEmail[];
   photos?: PeoplePhoto[];
@@ -26,7 +26,37 @@ export type PeopleUserInfo = {
 export type PeopleDirectory = {
   photos: Record<string, string>;
   names: Record<string, string>;
+  /** Emails whose name comes from a saved Google contact, not from "Other contacts". */
+  saved: string[];
 };
+
+/**
+ * Names by email. A saved contact's name always wins over an "Other contacts" name,
+ * whichever order the two lists are read in.
+ */
+export function directoryNames(
+  connections: GooglePersonRecord[],
+  otherContacts: GooglePersonRecord[],
+): { names: Record<string, string>; saved: string[] } {
+  const names: Record<string, string> = {};
+  const saved = new Set<string>();
+  for (const person of connections) {
+    const name = displayNameOf(person);
+    if (!name) continue;
+    for (const email of emailsOf(person)) {
+      names[email] = name;
+      saved.add(email);
+    }
+  }
+  for (const person of otherContacts) {
+    const name = displayNameOf(person);
+    if (!name) continue;
+    for (const email of emailsOf(person)) {
+      if (!saved.has(email)) names[email] = name;
+    }
+  }
+  return { names, saved: [...saved] };
+}
 
 function emailsOf(person: GooglePersonRecord): string[] {
   return (person.emailAddresses ?? [])
@@ -51,16 +81,14 @@ export class PeopleAPIClient {
 
   async directory(): Promise<PeopleDirectory> {
     const photos: Record<string, string> = {};
-    const names: Record<string, string> = {};
-    for (const person of [...(await this.connections()), ...(await this.otherContacts())]) {
-      const name = displayNameOf(person);
+    const connections = await this.connections();
+    const otherContacts = await this.otherContacts();
+    for (const person of [...connections, ...otherContacts]) {
       const photo = photoURLOf(person);
-      for (const email of emailsOf(person)) {
-        if (photo) photos[email] = photo;
-        if (name) names[email] = name;
-      }
+      if (!photo) continue;
+      for (const email of emailsOf(person)) photos[email] = photo;
     }
-    return { photos, names };
+    return { photos, ...directoryNames(connections, otherContacts) };
   }
 
   private connections(): Promise<GooglePersonRecord[]> {

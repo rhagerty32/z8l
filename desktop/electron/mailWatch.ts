@@ -1,4 +1,5 @@
 import type { GmailHistoryRecord } from "./gmailApi.js";
+import { parseSender } from "./mailAddress.js";
 
 /** How often the quit-time watcher asks Gmail what changed. The open app uses the live relay instead. */
 export const MAIL_WATCH_POLL_MS = 45_000;
@@ -66,16 +67,10 @@ export function addedMessageIDs(records: readonly GmailHistoryRecord[]): string[
 }
 
 export function parseFrom(raw: string): { name: string; email: string } {
-  const trimmed = raw.trim();
-  const start = trimmed.indexOf("<");
-  const end = trimmed.indexOf(">");
-  if (start >= 0 && end > start) {
-    const email = trimmed.slice(start + 1, end).trim();
-    let name = trimmed.slice(0, start).trim();
-    if (name.startsWith('"') && name.endsWith('"') && name.length >= 2) name = name.slice(1, -1);
-    return { name, email };
-  }
-  return { name: "", email: trimmed };
+  const parsed = parseSender(raw);
+  // A banner for a bounce (`MAILER-DAEMON`) still shows; the name stands in for the address.
+  if (parsed) return parsed.email ? parsed : { name: parsed.name, email: parsed.name };
+  return { name: "", email: raw.trim() };
 }
 
 export function senderMuted(email: string, rules: readonly string[]): boolean {

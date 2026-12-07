@@ -45,6 +45,7 @@ import {
   type RowWindow,
 } from "../listLayout";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { RowQuickActions } from "./RowQuickActions";
 import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -1093,6 +1094,7 @@ const ConversationRow = memo(function ConversationRow({
       onDrop={attachDrop.onDrop}
     >
       {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
+      <RowQuickActions conversation={conversation} />
       <div className="conv-copy">
             <div className="conv-top">
               {conversation.forkParentID ? (

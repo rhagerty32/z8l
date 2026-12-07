@@ -1,6 +1,6 @@
 import type { FetchLike } from "./google.ts";
 
-export type MailNotice = { sender: string; subject: string };
+export type MailNotice = { sender: string; subject: string; threadId: string };
 
 export type GoogleOauth = { clientId: string; clientSecret: string };
 
@@ -18,12 +18,13 @@ export function senderName(fromHeader: string): string {
   return trimmed;
 }
 
-export function mailAlert(sender: string, subject: string): Record<string, unknown> {
+export function mailAlert(sender: string, subject: string, threadId: string): Record<string, unknown> {
   return {
     aps: {
       alert: { title: sender, body: subject || "New message" },
       sound: "default",
     },
+    threadId,
   };
 }
 
@@ -83,10 +84,16 @@ export async function newestMailNotice(fetch: FetchLike, accessToken: string, st
     { headers: auth },
   );
   if (!message.ok) throw new Error(`gmail message failed (${message.status})`);
-  const body = (await message.json()) as { payload?: { headers?: Array<{ name?: string; value?: string }> }; labelIds?: string[] };
+  const body = (await message.json()) as {
+    threadId?: string;
+    payload?: { headers?: Array<{ name?: string; value?: string }> };
+    labelIds?: string[];
+  };
   if ((body.labelIds ?? []).some((label) => SKIP_LABELS.has(label))) return null;
+  const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
+  if (!threadId) return null;
   const headers = body.payload?.headers ?? [];
   const from = headerValue(headers, "From");
   if (!from) return null;
-  return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message" };
+  return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message", threadId };
 }

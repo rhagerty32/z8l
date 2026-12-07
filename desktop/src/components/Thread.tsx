@@ -1841,21 +1841,21 @@ function Bubble({
             </div>
           ) : null}
           <AttachmentList message={message} />
+          {queued ? (
+            <button type="button" className="bubble-unsend" onClick={() => actions().unsend(message.id)}>
+              Unsend
+            </button>
+          ) : null}
+          {scheduled && !queued ? (
+            <button
+              type="button"
+              className="bubble-unsend"
+              onClick={() => actions().cancelScheduled(message.id)}
+            >
+              Cancel send
+            </button>
+          ) : null}
         </div>
-        {queued ? (
-          <button type="button" className="bubble-unsend" onClick={() => actions().unsend(message.id)}>
-            Unsend
-          </button>
-        ) : null}
-        {scheduled && !queued ? (
-          <button
-            type="button"
-            className="bubble-unsend"
-            onClick={() => actions().cancelScheduled(message.id)}
-          >
-            Cancel send
-          </button>
-        ) : null}
         {htmlPreviewOpen && richLayout && fullHtml ? (
           <HtmlPreviewModal
             html={fullHtml}

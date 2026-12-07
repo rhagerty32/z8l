@@ -8693,11 +8693,16 @@ a.person-popover-row:hover span {
 }
 
 .bubble-unsend {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  z-index: 1;
   border: 0;
   background: none;
-  padding: 3px 0 0;
+  padding: 0;
+  white-space: nowrap;
   font-size: var(--type-caption);
-  line-height: 1.2;
+  line-height: 1.35;
   color: #0a84ff;
 }
 
@@ -8777,6 +8782,7 @@ a.person-popover-row:hover span {
 }
 
 .bubble {
+  position: relative;
   background: transparent;
   border: 0;
   border-radius: 0;

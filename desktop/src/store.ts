@@ -1162,6 +1162,22 @@ const threadPrefetcher = createPrefetcher({
 /** What main last sent (before this window's overlays) and where it sits in the push stream. */
 let rawMail: RawMailbox | null = null;
 let mailSeq = 0;
+/** Banner click that arrived before the thread was in this window. */
+let notifiedConversationID: string | null = null;
+
+function requestOpenNotifiedConversation(id: string) {
+  const clean = id.trim();
+  if (!clean) return;
+  notifiedConversationID = clean;
+  revealNotifiedConversation();
+}
+
+function revealNotifiedConversation() {
+  const id = notifiedConversationID;
+  if (!id || !state.conversations.some((item) => item.id === id)) return;
+  notifiedConversationID = null;
+  actions().openConversation(id);
+}
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
   if (resetSelection) mailboxUndo.clear();
@@ -1255,6 +1271,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     void desktopAPI()?.hydrateThread(selectedID);
   }
   hydrateOpenPartials();
+  revealNotifiedConversation();
   ingestMailSnapshot({
     dataMode: boot.dataMode,
     accountEmail: boot.account?.email ?? null,
@@ -1423,6 +1440,7 @@ function applyDelta(delta: MailDelta) {
     conversations: changed,
     messages: delta.messages,
   });
+  revealNotifiedConversation();
   applyDueSnoozes();
 }
 
@@ -1550,7 +1568,7 @@ export async function boot() {
   api.onSyncProgress((progress) => {
     set({ syncFraction: progress.fraction, syncLabel: progress.label });
   });
-  api.onOpenConversation?.((id) => actions().openConversation(id));
+  api.onOpenConversation?.((id) => requestOpenNotifiedConversation(id));
   try {
     const snapshot = await api.bootstrap();
     applySnapshot(snapshot, true);

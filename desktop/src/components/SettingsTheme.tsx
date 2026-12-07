@@ -1018,7 +1018,7 @@ function AppIconPicker() {
   return (
     <AppearanceWell
       kicker="App icon"
-      note="System follows this Mac’s appearance. Light, Dark, and Clear stay put. The Dock icon updates while z8l is running."
+      note="System follows this Mac’s appearance. Light, Dark, and Clear stay put. The Dock keeps that icon after you quit."
     >
       <div className="app-icon-picker" role="radiogroup" aria-label="App icon" data-theme-group="app-icon">
         {APP_ICONS.map((option) => {

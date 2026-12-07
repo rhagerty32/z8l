@@ -1,5 +1,7 @@
 import { app, BrowserWindow, nativeImage, systemPreferences, type NativeImage } from "electron";
+import { createRequire } from "node:module";
 import fs from "node:fs";
+import path from "node:path";
 import {
   createIconApplier,
   isAppIconStyle,
@@ -7,7 +9,7 @@ import {
   type AppIconStyle,
   type PlatedIcon,
 } from "./appIconChoice.js";
-import { bundledAppIcon } from "./config.js";
+import { bundledAppIcon, helperBinary } from "./config.js";
 import { prefsStore } from "./mailStore.js";
 
 export type { AppIconStyle };
@@ -52,7 +54,65 @@ export function loadAppIcon(style: AppIconStyle): NativeImage | undefined {
   return loadPlatedIcon(resolvedAppIconStyle(style));
 }
 
-const dockIcon = createIconApplier((icon) => {
+type IconLib = {
+  setFileIcon: {
+    async: (
+      bundle: string,
+      image: string,
+      done: (err: Error | undefined, result: unknown) => void,
+    ) => void;
+  };
+};
+
+let iconLib: IconLib | null | undefined;
+let persistTicket = 0;
+let announced = false;
+
+function fileIconLibrary(): IconLib | null {
+  if (iconLib !== undefined) return iconLib;
+  iconLib = null;
+  if (process.platform !== "darwin") return iconLib;
+  const file = helperBinary("libz8l_app_icon.dylib");
+  if (!file || !fs.existsSync(file)) return iconLib;
+  try {
+    const require = createRequire(import.meta.url);
+    const koffi = require("koffi") as { load: (file: string) => { func: (definition: string) => IconLib["setFileIcon"] } };
+    iconLib = {
+      setFileIcon: koffi.load(file).func("int z8l_set_dock_file_icon(const char *bundle, const char *image)"),
+    };
+  } catch (error) {
+    console.warn("[z8l] app icon helper not loaded", error);
+  }
+  return iconLib;
+}
+
+/**
+ * `dock.setIcon` disappears when the process exits, so the Dock falls back to
+ * the icon baked into the app. Writing the same picture onto the bundle keeps
+ * it after quit. The signature stays valid: macOS stores this beside Contents.
+ */
+function rememberDockIcon(icon: PlatedIcon): void {
+  const api = fileIconLibrary();
+  if (!api) return;
+  const bundle = path.resolve(process.execPath, "..", "..");
+  if (!bundle.endsWith(".app")) return;
+  const image = appIconPath(icon);
+  if (!image || !fs.existsSync(image)) return;
+  const ticket = ++persistTicket;
+  api.setFileIcon.async(bundle, image, (err, result) => {
+    if (ticket !== persistTicket) return;
+    if (err || result !== 0) {
+      console.warn("[z8l] app icon not saved", err ?? { status: result });
+      return;
+    }
+    if (!announced) {
+      announced = true;
+      console.log(`[z8l] dock icon will stay ${icon} after quit`);
+    }
+  });
+}
+
+function paintDockIcon(icon: PlatedIcon): boolean {
   const image = loadPlatedIcon(icon);
   if (!image) return false;
   try {
@@ -65,12 +125,18 @@ const dockIcon = createIconApplier((icon) => {
     console.warn("[z8l] app icon not applied", error);
     return false;
   }
+}
+
+const dockIcon = createIconApplier((icon) => {
+  rememberDockIcon(icon);
+  return paintDockIcon(icon);
 });
 
 /**
- * Puts the saved icon on the Dock tile. Safe to call often: it only touches
- * the Dock when the resolved icon actually changes, so launch, ready and
- * every nativeTheme "updated" don't make the tile blink.
+ * Puts the saved icon on the Dock tile and asks macOS to keep it after quit.
+ * Safe to call often: it only touches the Dock when the resolved icon
+ * actually changes, so launch, ready and every nativeTheme "updated" don't
+ * make the tile blink.
  */
 export function applyDockIcon(
   style: AppIconStyle = prefsStore.load().appIcon,

@@ -1,7 +1,9 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import { helperBinary } from "./config.js";
+import { conversationIDFromNotification } from "./notificationOpen.js";
 import { deliverConversationOpen } from "./notifications.js";
+import { tokenStore } from "./tokenStore.js";
 
 export type SnoozeNotificationPayload = {
   conversationID: string;
@@ -27,7 +29,7 @@ type KoffiFn = ((...args: unknown[]) => unknown) & {
 
 const ID_BUF = 512;
 const recentAgeSeconds = 90;
-let pendingOpenID: string | null = null;
+let pendingOpenRaw: string | null = null;
 let lib: ReturnType<typeof loadLibrary> | null | undefined;
 let activationWatch: ReturnType<typeof setInterval> | null = null;
 
@@ -111,6 +113,11 @@ export function primeScheduledNotifications(activationPath: string) {
     api.install();
     if (!activationWatch) {
       activationWatch = setInterval(() => {
+        try {
+          api.install();
+        } catch {
+          /* Electron may replace the notification delegate; the next tick tries again. */
+        }
         void followSnoozeNotificationClick();
       }, 1000);
     }
@@ -192,17 +199,18 @@ async function recentDelivered(): Promise<string | null> {
   }
 }
 
-function openOrQueue(id: string) {
-  if (deliverConversationOpen(id)) {
-    pendingOpenID = null;
-    return;
-  }
-  pendingOpenID = id;
+function openOrQueue(raw: string) {
+  const text = raw.trim();
+  if (!text) return;
+  pendingOpenRaw = text;
+  const id = conversationIDFromNotification(text, tokenStore.load()?.email);
+  if (!id) return;
+  if (deliverConversationOpen(id)) pendingOpenRaw = null;
 }
 
 export function flushPendingSnoozeOpen() {
-  if (!pendingOpenID) return;
-  if (deliverConversationOpen(pendingOpenID)) pendingOpenID = null;
+  if (!pendingOpenRaw) return;
+  openOrQueue(pendingOpenRaw);
 }
 
 export async function followSnoozeNotificationClick(opts?: { includeDelivered?: boolean }) {

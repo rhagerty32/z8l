@@ -2,11 +2,11 @@ import Foundation
 import UserNotifications
 
 private let prefix = "z8l.snooze."
+private let mailPrefix = "z8l.mail."
 private let lock = NSLock()
 private var previousDelegate: UNUserNotificationCenterDelegate?
 private var activationPath = ""
 private let proxy = SnoozeNotifyProxy()
-private var delegateInstalled = false
 
 private func cString(_ ptr: UnsafePointer<CChar>?) -> String {
   guard let ptr else { return "" }
@@ -27,9 +27,16 @@ private func requestID(for conversationID: String) -> String {
 
 private func conversationID(from requestID: String, userInfo: [AnyHashable: Any]) -> String? {
   if let id = userInfo["conversationID"] as? String, !id.isEmpty { return id }
-  guard requestID.hasPrefix(prefix) else { return nil }
-  let id = String(requestID.dropFirst(prefix.count))
-  return id.isEmpty ? nil : id
+  if let thread = userInfo["threadId"] as? String, !thread.isEmpty { return "thread:\(thread)" }
+  if requestID.hasPrefix(prefix) {
+    let id = String(requestID.dropFirst(prefix.count))
+    return id.isEmpty ? nil : id
+  }
+  if requestID.hasPrefix(mailPrefix) {
+    let id = String(requestID.dropFirst(mailPrefix.count))
+    return id.isEmpty ? nil : id
+  }
+  return nil
 }
 
 private func writeActivation(_ conversationID: String) {
@@ -108,18 +115,14 @@ public func z8l_install_delegate() -> Int32 {
   var result: Int32 = 0
   onMain {
     lock.lock()
-    if delegateInstalled {
-      lock.unlock()
-      result = 0
-      return
-    }
     let center = UNUserNotificationCenter.current()
     let current = center.delegate
     if current !== proxy {
-      previousDelegate = current
+      if previousDelegate == nil, let current, !(current is SnoozeNotifyProxy) {
+        previousDelegate = current
+      }
       center.delegate = proxy
     }
-    delegateInstalled = true
     lock.unlock()
     result = 0
   }

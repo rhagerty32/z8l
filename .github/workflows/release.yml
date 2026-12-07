@@ -111,6 +111,13 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" --jq ".[] | select(.tag_name == \"v${VERSION}\" and .draft == true) | .id" | while read -r id; do
             [ -n "$id" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"
           done
+          shopt -s nullglob
+          intel=(desktop/release/*x64*)
+          if [ ${#intel[@]} -gt 0 ]; then
+            echo "Refusing to publish an Intel build:"
+            printf '%s\n' "${intel[@]}"
+            exit 1
+          fi
           gh release create "v${VERSION}" \
             --repo "$GITHUB_REPOSITORY" \
             --title "z8l v${VERSION}" \

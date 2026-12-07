@@ -25,6 +25,7 @@ module.exports = {
   extraResources: [
     { from: "helpers/z8l-reply-draft", to: "helpers/z8l-reply-draft" },
     { from: "helpers/libz8l_snooze_notify.dylib", to: "helpers/libz8l_snooze_notify.dylib" },
+    { from: "helpers/libz8l_app_icon.dylib", to: "helpers/libz8l_app_icon.dylib" },
     { from: "../Resources/AppIcons", to: "AppIcons" },
   ],
   asarUnpack: ["**/node_modules/koffi/**/*", "**/node_modules/@koromix/**/*"],

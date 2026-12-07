@@ -30,6 +30,18 @@ function extraIcon(dataURL: string | undefined): NativeImage | undefined {
   return image.isEmpty() ? undefined : image;
 }
 
+/** `z8l.mail.<conversationID>` is the banner id, so a click can open that thread after a relaunch. */
+export function mailNotificationID(conversationID: string): string {
+  return `z8l.mail.${conversationID.trim()}`;
+}
+
+let rememberOpen: ((conversationID: string) => void) | null = null;
+
+/** The mailbox keeps the id until the thread is loaded, including a launch from a quit app. */
+export function setNotificationOpenHandler(handler: (conversationID: string) => void) {
+  rememberOpen = handler;
+}
+
 function focusMainWindow() {
   const win = BrowserWindow.getAllWindows()[0];
   if (!win) return;
@@ -39,12 +51,14 @@ function focusMainWindow() {
 }
 
 export function deliverConversationOpen(conversationID: string) {
+  const id = conversationID.trim();
+  if (id) rememberOpen?.(id);
   const wins = BrowserWindow.getAllWindows();
   const win = wins[0];
   if (!win) return false;
   focusMainWindow();
   const send = () => {
-    broadcastToWindows("z8l:open-conversation", conversationID);
+    broadcastToWindows("z8l:open-conversation", id);
   };
   if (win.webContents.isLoadingMainFrame()) {
     win.webContents.once("did-finish-load", send);
@@ -110,11 +124,13 @@ function postNotification(
   const title = payload.title.trim() || "z8l";
   const body = payload.body.trim() || "New message";
   const senderIcon = useIcon ? extraIcon(payload.iconDataURL) : undefined;
+  const conversationID = payload.conversationID?.trim() ?? "";
   const notification = new Notification({
     title,
     ...(payload.subtitle?.trim() ? { subtitle: payload.subtitle.trim() } : {}),
     body,
     silent: false,
+    ...(conversationID ? { id: mailNotificationID(conversationID) } : {}),
     ...(senderIcon ? { icon: senderIcon } : {}),
   });
   live.add(notification);
@@ -123,8 +139,7 @@ function postNotification(
   notification.on("click", () => {
     log("click", { title });
     drop();
-    const id = payload.conversationID;
-    if (id) deliverConversationOpen(id);
+    if (conversationID) deliverConversationOpen(conversationID);
     else focusMainWindow();
   });
   notification.on("close", () => {

@@ -23,6 +23,7 @@ import {
 } from "./mailWatch.js";
 import { stableUuid } from "./gmailMap.js";
 import { GoogleAuthError, validAccessToken } from "./oauth.js";
+import { mailNotificationID } from "./notifications.js";
 import { conversationIDFromPending, pendingOpenRecord } from "./pendingConversationOpen.js";
 import { userDataDir } from "./paths.js";
 import { tokenStore } from "./tokenStore.js";
@@ -152,6 +153,7 @@ function postBanner(title: string, subtitle: string, body: string, conversationI
     ...(subtitle ? { subtitle } : {}),
     body: body || "New message",
     silent: false,
+    ...(conversationID ? { id: mailNotificationID(conversationID) } : {}),
   });
   live.add(notification);
   notification.on("click", () => {

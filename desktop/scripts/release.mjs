@@ -23,11 +23,11 @@ if (!bundled.ok) {
   process.exit(1);
 }
 
-// Upload happens once in the release workflow. electron-builder's own publish
-// races when both Mac architectures finish and creates two draft releases.
+// Upload happens once in the release workflow. --arm64 keeps an Intel runner
+// from also producing an x64 build.
 const packaged = spawnSync(
   path.join(desktopRoot, "node_modules", ".bin", "electron-builder"),
-  ["--mac", "--publish", "never", "--config", "packaging/electron-builder.config.cjs"],
+  ["--mac", "--arm64", "--publish", "never", "--config", "packaging/electron-builder.config.cjs"],
   { cwd: desktopRoot, stdio: "inherit" },
 );
 process.exit(packaged.status ?? 1);

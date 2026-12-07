@@ -155,7 +155,7 @@ export async function notifyInboxChange(options: {
     try {
       const access = await refreshGoogleAccess(options.fetch, options.google, device.refreshToken);
       const notice = await newestMailNotice(options.fetch, access, device.historyId);
-      if (notice) payload = mailAlert(notice.sender, notice.subject);
+      if (notice) payload = mailAlert(notice.sender, notice.subject, notice.threadId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "could not read the new message";
       options.log?.(`apple push skipped: ${message}`);

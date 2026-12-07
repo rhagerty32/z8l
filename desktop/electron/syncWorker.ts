@@ -1754,6 +1754,15 @@ class SyncWorker {
     console.log("[z8l] sync failed:", messageOf(root));
   }
 
+  /** A banner click. Held until the thread is in the cache, then the next snapshot opens it. */
+  noteNotificationOpen(conversationID: string): void {
+    const id = conversationID.trim();
+    if (!id) return;
+    this.pendingNotificationID = id;
+    if (this.bootstrapped) this.push();
+    void this.queueSync("automatic", false);
+  }
+
   /** The pending notification thread, once it is in the cache. Clears it so it opens once. */
   private takeReadyNotificationOpen(): string | undefined {
     const id = this.pendingNotificationID;

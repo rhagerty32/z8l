@@ -45,9 +45,13 @@ test("a device token is hex, and a recent check-in is not quiet", () => {
   assert.equal(deviceIsQuiet(new Date(NOW - STALE_AFTER_MS).toISOString(), NOW), true);
   assert.equal(deviceIsQuiet(new Date(NOW - 1000).toISOString(), NOW), false);
   assert.equal(senderName('"Ada Lovelace" <ada@example.com>'), "Ada Lovelace");
-  const alert = mailAlert("Ada Lovelace", "Notes from the lab") as { aps: { alert: { title: string; body: string } } };
+  const alert = mailAlert("Ada Lovelace", "Notes from the lab", "t-thread") as {
+    aps: { alert: { title: string; body: string } };
+    threadId: string;
+  };
   assert.equal(alert.aps.alert.title, "Ada Lovelace");
   assert.equal(alert.aps.alert.body, "Notes from the lab");
+  assert.equal(alert.threadId, "t-thread");
 });
 
 test("the APNs JWT is ES256 and names the team and key", async () => {
@@ -142,6 +146,7 @@ test("a quiet Mac is told the sender and subject, and a dead token is removed", 
     }
     if (url.includes("/messages/m1")) {
       return new Response(JSON.stringify({
+        threadId: "t-thread",
         labelIds: ["INBOX"],
         payload: { headers: [{ name: "From", value: "Ada Lovelace <ada@example.com>" }, { name: "Subject", value: "Notes from the lab" }] },
       }), { status: 200 });
@@ -161,13 +166,14 @@ test("a quiet Mac is told the sender and subject, and a dead token is removed", 
   });
   const pushed = calls.find((call) => call.url.startsWith("https://api.push.apple.com/3/device/"));
   assert.ok(pushed);
-  const alert = JSON.parse(pushed.body) as { aps: { alert: { title: string; body: string } } };
+  const alert = JSON.parse(pushed.body) as { aps: { alert: { title: string; body: string } }; threadId: string };
   assert.equal(alert.aps.alert.title, "Ada Lovelace");
   assert.equal(alert.aps.alert.body, "Notes from the lab");
+  assert.equal(alert.threadId, "t-thread");
   assert.ok(calls.some((call) => call.method === "DELETE"));
   assert.equal(calls.some((call) => call.url.includes("a@b.co") || call.body.includes("a@b.co")), false);
   const notice = await newestMailNotice(fetch, "access", "10");
-  assert.deepEqual(notice, { sender: "Ada Lovelace", subject: "Notes from the lab" });
+  assert.deepEqual(notice, { sender: "Ada Lovelace", subject: "Notes from the lab", threadId: "t-thread" });
 
   let extra = false;
   const acked = await handlePush(

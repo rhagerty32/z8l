@@ -18,6 +18,7 @@ import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns } from "./apn
 import {
   notificationAccess,
   primeNotificationCenter,
+  setNotificationOpenHandler,
   showDesktopNotification,
   type DesktopNotificationPayload,
 } from "./notifications.js";
@@ -707,7 +708,9 @@ app.whenReady().then(() => {
   installAppMenu();
   bindAppUpdater();
   registerIpc();
+  setNotificationOpenHandler((id) => syncWorker.noteNotificationOpen(id));
   primeNotificationCenter();
+  primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
   startApns(
     () => {
       void syncWorker.poll();
@@ -719,7 +722,6 @@ app.whenReady().then(() => {
   app.on("browser-window-blur", () => {
     setTimeout(syncApnsPresence, 0);
   });
-  primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
   syncWorker.restore();
   tailscale.start();
   // Sleep or a network change can knock the Teammates listener off its socket. Rebind and recheck on wake.

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomicFile.js";
 
 /** One chord. Mirrors ShortcutBinding in the renderer. An empty key means unbound. */
 export type StoredBinding = {
@@ -73,7 +74,7 @@ export function readShortcutPrefs(file: string): ShortcutPrefs {
 export function writeShortcutPrefs(file: string, shortcuts: unknown): ShortcutPrefs {
   const clean = sanitizeShortcutPrefs(shortcuts);
   const next = { ...readRawPrefs(file), shortcuts: clean };
-  fs.writeFileSync(file, JSON.stringify(next, null, 2), { mode: 0o600 });
+  writeFileAtomic(file, JSON.stringify(next, null, 2));
   return clean;
 }
 
@@ -139,10 +140,54 @@ export function sanitizeMenuItems(value: unknown): MenuShortcutItem[] {
   return out;
 }
 
-export type MenuGroup = { label: string; items: { id: string; label: string; accelerator: string | null }[] };
+export type MenuGroup = {
+  label: string;
+  items: { id: string; label: string; accelerator: string | null; hint: string | null }[];
+};
+
+const GLYPH_KEYS: Record<string, string> = {
+  enter: "↵",
+  escape: "⎋",
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
+  backspace: "⌫",
+  delete: "⌦",
+  tab: "⇥",
+  space: "Space",
+  " ": "Space",
+};
+
+/** Mac-style chord text such as `⇧3` or `⌘N`, for rows that cannot carry a real accelerator. */
+export function chordHint(binding: StoredBinding | null | undefined): string | null {
+  if (!binding || !binding.key) return null;
+  const lower = binding.key.toLowerCase();
+  const key = GLYPH_KEYS[lower] ?? (binding.key.length === 1 ? binding.key.toUpperCase() : /^f\d{1,2}$/.test(lower) ? lower.toUpperCase() : null);
+  if (!key) return null;
+  return `${binding.ctrl ? "⌃" : ""}${binding.alt ? "⌥" : ""}${binding.shift ? "⇧" : ""}${binding.meta ? "⌘" : ""}${key}`;
+}
+
+/**
+ * macOS cannot show an accelerator without also registering it: `registerAccelerator: false` only
+ * works on Windows and Linux. A bare letter registered as a menu key equivalent is matched by
+ * AppKit on every keystroke, even with a text field focused, so the menu title flashes while you
+ * type and the key can be taken from the field. So on macOS only chords that include ⌘ or ⌃, or a
+ * function key, become real accelerators. Every other binding is shown as text in the label.
+ */
+export function menuAccelerator(
+  binding: StoredBinding | null | undefined,
+  platform: NodeJS.Platform = process.platform,
+): { accelerator: string | null; hint: string | null } {
+  const accelerator = toAccelerator(binding);
+  if (!accelerator || !binding) return { accelerator: null, hint: null };
+  if (platform !== "darwin") return { accelerator, hint: null };
+  const safe = binding.meta === true || binding.ctrl === true || /^f([1-9]|1\d|2[0-4])$/i.test(binding.key);
+  return safe ? { accelerator, hint: null } : { accelerator: null, hint: chordHint(binding) };
+}
 
 /** Group items by menu name, keeping the order they arrived in. */
-export function groupMenuItems(items: MenuShortcutItem[]): MenuGroup[] {
+export function groupMenuItems(items: MenuShortcutItem[], platform: NodeJS.Platform = process.platform): MenuGroup[] {
   const groups: MenuGroup[] = [];
   for (const item of items) {
     let group = groups.find((entry) => entry.label === item.group);
@@ -150,7 +195,8 @@ export function groupMenuItems(items: MenuShortcutItem[]): MenuGroup[] {
       group = { label: item.group, items: [] };
       groups.push(group);
     }
-    group.items.push({ id: item.id, label: item.label, accelerator: toAccelerator(item.binding) });
+    const { accelerator, hint } = menuAccelerator(item.binding, platform);
+    group.items.push({ id: item.id, label: item.label, accelerator, hint });
   }
   return groups;
 }

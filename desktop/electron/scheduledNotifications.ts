@@ -1,9 +1,9 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import path from "node:path";
+import { app } from "electron";
 import { helperBinary } from "./config.js";
-import { conversationIDFromNotification } from "./notificationOpen.js";
 import { deliverConversationOpen } from "./notifications.js";
-import { tokenStore } from "./tokenStore.js";
 
 export type SnoozeNotificationPayload = {
   conversationID: string;
@@ -29,9 +29,12 @@ type KoffiFn = ((...args: unknown[]) => unknown) & {
 
 const ID_BUF = 512;
 const recentAgeSeconds = 90;
-let pendingOpenRaw: string | null = null;
 let lib: ReturnType<typeof loadLibrary> | null | undefined;
 let activationWatch: ReturnType<typeof setInterval> | null = null;
+let activationFile = "";
+let recorderWatch: ReturnType<typeof setInterval> | null = null;
+/** A click older than this (say, from before a crash) is dropped instead of opening a thread out of nowhere. */
+const ACTIVATION_MAX_AGE_MS = 2 * 60 * 1000;
 
 function log(message: string, extra?: Record<string, unknown>) {
   if (extra) console.log(`[z8l:snooze-notify] ${message}`, extra);
@@ -105,9 +108,15 @@ function readCString(fn: KoffiFn | undefined, ...args: unknown[]): Promise<strin
   });
 }
 
-export function primeScheduledNotifications(activationPath: string) {
+/**
+ * Install the Swift delegate that records every banner click (Electron's, Apple push, and
+ * snooze) to `activationPath`, and check for clicks once a second. `onTick` runs on the same
+ * timer, so main can pick up the quit-time watcher's clicks too.
+ */
+export function primeScheduledNotifications(activationPath: string, onTick?: () => void) {
   const api = native();
   if (!api) return;
+  activationFile = activationPath;
   try {
     api.setPath(activationPath);
     api.install();
@@ -119,11 +128,55 @@ export function primeScheduledNotifications(activationPath: string) {
           /* Electron may replace the notification delegate; the next tick tries again. */
         }
         void followSnoozeNotificationClick();
+        onTick?.();
       }, 1000);
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     log("prime failed", { detail });
+  }
+}
+
+/** Shared by the app and the quit-time watcher, so a click either process receives lands in one file. */
+export function notificationActivationPath(): string {
+  return path.join(app.getPath("userData"), "snooze-activation");
+}
+
+/**
+ * Write every banner click down without acting on it. Two callers:
+ * - the app, at will-finish-launching, so a click that launched z8l is not lost before
+ *   `ready` (macOS hands that response to whatever delegate exists by then);
+ * - the quit-time watcher, which shares z8l's bundle id, so macOS may hand it a click meant
+ *   for the app. The app reads the file.
+ */
+export function installClickRecorder(activationPath: string) {
+  const api = native();
+  if (!api) return;
+  try {
+    api.setPath(activationPath);
+    api.install();
+    if (!recorderWatch) {
+      recorderWatch = setInterval(() => {
+        try {
+          api.install();
+        } catch {
+          /* retried next tick */
+        }
+      }, 1000);
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    log("recorder failed", { detail });
+  }
+}
+
+/** A click is written down and not yet taken by the app. */
+export function activationWaiting(activationPath: string, maxAgeMs: number, now = Date.now()): boolean {
+  try {
+    const stat = fs.statSync(activationPath);
+    return now - stat.mtimeMs <= maxAgeMs;
+  } catch {
+    return false;
   }
 }
 
@@ -199,23 +252,16 @@ async function recentDelivered(): Promise<string | null> {
   }
 }
 
-function openOrQueue(raw: string) {
-  const text = raw.trim();
-  if (!text) return;
-  pendingOpenRaw = text;
-  const id = conversationIDFromNotification(text, tokenStore.load()?.email);
-  if (!id) return;
-  if (deliverConversationOpen(id)) pendingOpenRaw = null;
-}
-
-export function flushPendingSnoozeOpen() {
-  if (!pendingOpenRaw) return;
-  openOrQueue(pendingOpenRaw);
-}
-
 export async function followSnoozeNotificationClick(opts?: { includeDelivered?: boolean }) {
+  if (activationFile && fs.existsSync(activationFile) && !activationWaiting(activationFile, ACTIVATION_MAX_AGE_MS)) {
+    try {
+      fs.unlinkSync(activationFile);
+    } catch {
+      /* already taken */
+    }
+  }
   const id = (await takeActivation()) ?? (opts?.includeDelivered ? await recentDelivered() : null);
   if (!id) return;
   log("open", { conversationID: id });
-  openOrQueue(id);
+  deliverConversationOpen(id, "activation-file");
 }

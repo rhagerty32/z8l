@@ -107,3 +107,10 @@ export function uiProcessIsRunning(pidText: string | null, command: string | nul
   if (line.includes("--mailwatch")) return false;
   return /Electron|z8l/.test(line);
 }
+
+/** /Applications/z8l.app from …/z8l.app/Contents/MacOS/z8l, or null outside a bundle. */
+export function appBundleFromExecutable(execPath: string): string | null {
+  const marker = ".app/Contents/MacOS/";
+  const at = execPath.indexOf(marker);
+  return at > 0 ? execPath.slice(0, at + ".app".length) : null;
+}

@@ -38,6 +38,7 @@ import {
 } from "./reviewWindow";
 import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
+import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches } from "./mailSearch";
 import { filesPreview, isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
 import type {
@@ -1181,20 +1182,34 @@ export function leaveThreadHover(id: string) {
 let rawMail: RawMailbox | null = null;
 let mailSeq = 0;
 /** Banner click that arrived before the thread was in this window. */
-let notifiedConversationID: string | null = null;
+const notifiedOpen = new NotificationOpenQueue();
 
 function requestOpenNotifiedConversation(id: string) {
-  const clean = id.trim();
-  if (!clean) return;
-  notifiedConversationID = clean;
+  notifiedOpen.request(id);
   revealNotifiedConversation();
 }
 
+/**
+ * Open the banner's thread wherever it lives: switch to its mailbox, label, tab or bucket,
+ * and leave a search or split that would keep it off screen. Then tell main it opened.
+ */
 function revealNotifiedConversation() {
-  const id = notifiedConversationID;
-  if (!id || !state.conversations.some((item) => item.id === id)) return;
-  notifiedConversationID = null;
-  actions().openConversation(id);
+  if (!notifiedOpen.pending()) return;
+  const plan = notifiedOpen.take({
+    conversationIDs: state.conversations.map((item) => item.id),
+    search: state.search,
+    remoteSearch: state.remoteSearch,
+    threadLayout: state.threadLayout,
+  });
+  if (!plan) return;
+  readingClosed = false;
+  if (plan.clearSearch) {
+    cancelRemoteSearch();
+    set({ search: "", remoteSearch: null });
+  }
+  if (plan.dropLayout) set({ threadLayout: null });
+  actions().openConversation(plan.conversationID);
+  desktopAPI()?.openedConversation?.(plan.conversationID);
 }
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
@@ -1634,6 +1649,8 @@ export async function boot() {
     });
     applyDueSnoozes();
   }
+  // Subscribed and holding the first snapshot: banner opens can come now (see notificationOpenRouter.ts).
+  api.rendererReady?.();
   startSnoozeClock();
   syncAllSnoozeNotifications();
   let notifyPref = getAppPrefs().desktopNotificationsEnabled;

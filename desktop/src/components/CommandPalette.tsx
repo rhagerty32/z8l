@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from "react-dom";
 import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { attachmentPreviewSrc, filesInMessages, uniqueFilesNow } from "./AttachmentViews";
-import { FILE_TYPES, FILE_TYPE_LABEL, FILE_TYPE_NOUN, parseFileQuery, searchFiles, withType, withoutTypeToken, type FileHit } from "../fileSearch.ts";
+import { FILE_TYPES, FILE_TYPE_LABEL, FILE_TYPE_NOUN, fileSearchErrorText, parseFileQuery, searchFiles, withType, withoutTypeToken, type FileHit } from "../fileSearch.ts";
 import { useRemoteFiles } from "../fileSearchRemote.ts";
 import { getAttachmentHashes, useAttachmentHashes } from "../attachmentHashStore.ts";
 import { FileHitThumb, SearchAttachmentPreview, fileHitMeta, highlightName } from "./FileSearchViews";
@@ -520,6 +520,16 @@ function CommandPaletteView({
   const typeEmpty = rows.length === 0 && Boolean(fileQuery.type);
   // Nothing found yet, and Gmail may still have it: wait instead of saying “No matches”.
   const remoteLoading = remoteFiles.status === "loading" && rows.length === 0;
+  const remoteFailed = remoteFiles.status === "error" && rows.length === 0;
+  const typeNamed = fileQuery.type
+    ? `No ${FILE_TYPE_NOUN[fileQuery.type]}${fileQuery.terms.length ? ` named \u201c${fileQuery.terms.join(" ")}\u201d` : ""}`
+    : "";
+  // "In Gmail" only when Gmail answered this query. After an error, say why and what was searched.
+  const emptyDetail = remoteFailed
+    ? `${fileSearchErrorText(remoteFiles.error)} ${typeNamed ? `${typeNamed} in mail on this Mac.` : "Nothing in mail on this Mac matches."}`
+    : typeNamed && rows.length === 0
+      ? `${typeNamed}${remoteFiles.answered ? ", here or in Gmail." : " in mail on this Mac."}`
+      : undefined;
 
   const clearSearch = () => {
     setQuery("");
@@ -648,13 +658,15 @@ function CommandPaletteView({
                   ? "Looking through mail"
                   : remoteLoading && searching
                     ? FILE_SEARCH_LOADING
-                    : typeEmpty
-                      ? "No matching files"
-                      : searching
-                        ? "No matches"
-                        : "Nothing to run"
+                    : remoteFailed && searching
+                      ? FILE_SEARCH_ERROR
+                      : typeEmpty
+                        ? "No matching files"
+                        : searching
+                          ? "No matches"
+                          : "Nothing to run"
               }
-              detail={typeEmpty && !remoteLoading ? `No ${FILE_TYPE_NOUN[fileQuery.type!]}${fileQuery.terms.length ? ` named \u201c${fileQuery.terms.join(" ")}\u201d` : ""}, here or in Gmail.` : undefined}
+              detail={remoteLoading ? undefined : emptyDetail}
               art={
                 (state.syncLabel || remoteLoading) && searching ? undefined : (
                   <EmptyIllustration name={searching ? "no-matches" : "no-shortcuts"} />
@@ -778,7 +790,11 @@ function CommandPaletteView({
             </div>
           )}
           <div className="sr-only" role="status" aria-live="polite">
-            {remoteFiles.status === "loading" ? FILE_SEARCH_LOADING : remoteFiles.status === "error" ? FILE_SEARCH_ERROR : ""}
+            {remoteFiles.status === "loading"
+              ? FILE_SEARCH_LOADING
+              : remoteFiles.status === "error"
+                ? `${FILE_SEARCH_ERROR}. ${fileSearchErrorText(remoteFiles.error)}`
+                : ""}
           </div>
         </div>
       </div>
@@ -807,13 +823,23 @@ function CommandPaletteView({
 const FILE_SEARCH_LOADING = "Checking Gmail for older files…";
 const FILE_SEARCH_ERROR = "Couldn’t check Gmail for older files";
 
-/** One quiet line under the last file while Gmail is checked, or when it could not be. */
+/**
+ * One quiet line under the last file while Gmail is checked, or when it could not be (with the reason).
+ * Screen readers get the same words from the live region, so this line is hidden from them.
+ */
 function FileSearchStatus({ remote }: { remote: { status: "idle" | "loading" | "error"; error: string | null } }) {
   const failed = remote.status === "error";
   return (
-    <div className={failed ? "file-hit-status is-error" : "file-hit-status"} aria-hidden title={failed ? (remote.error ?? undefined) : undefined}>
+    <div className={failed ? "file-hit-status is-error" : "file-hit-status"} aria-hidden>
       {failed ? null : <span className="file-hit-status-dot" />}
-      {failed ? FILE_SEARCH_ERROR : FILE_SEARCH_LOADING}
+      {failed ? (
+        <>
+          <span>{FILE_SEARCH_ERROR}.</span>
+          <span className="file-hit-status-reason">{fileSearchErrorText(remote.error)}</span>
+        </>
+      ) : (
+        FILE_SEARCH_LOADING
+      )}
     </div>
   );
 }

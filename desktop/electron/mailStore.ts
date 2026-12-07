@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./atomicFile.js";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
+import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
@@ -44,8 +46,8 @@ export const prefsStore = {
     }
   },
   save(patch: Partial<Prefs>): void {
-    const next: Prefs = { ...this.load(), ...patch };
-    // Merge over the file so keys this type does not list, like `shortcuts`, survive.
+    // Only the patch changes. Everything else comes from the file as it is now (not from an earlier read
+    // that may have failed), and keys this type does not list, like `shortcuts`, survive.
     let existing: Record<string, unknown> = {};
     try {
       const parsed: unknown = JSON.parse(fs.readFileSync(prefsPath(), "utf8"));
@@ -53,7 +55,14 @@ export const prefsStore = {
     } catch {
       /* first write */
     }
-    fs.writeFileSync(prefsPath(), JSON.stringify({ ...existing, ...next }, null, 2), { mode: 0o600 });
+    const next = {
+      ...existing,
+      dataMode: existing.dataMode === "real" ? "real" : "dummy",
+      appIcon: parseAppIconStyle(existing.appIcon),
+      appIconWritten: typeof existing.appIconWritten === "string" ? existing.appIconWritten : null,
+      ...patch,
+    };
+    writeFileAtomic(prefsPath(), JSON.stringify(next, null, 2));
   },
   /** null when the user has never saved a shortcut change here (the renderer may then migrate its own copy up). */
   loadShortcuts(): ShortcutPrefs | null {
@@ -274,35 +283,7 @@ export const mailStore = {
   },
 };
 
-/** A metadata sync is a snippet. Keep the body, quote, and signature already fetched. */
-function keepFullBody(prev: Message | undefined, next: Message): Message {
-  if (!prev || !next.isPartial || prev.isPartial) return next;
-  return {
-    ...prev,
-    unread: next.unread,
-    isDraft: next.isDraft,
-    recipientEmails: next.recipientEmails.length ? next.recipientEmails : prev.recipientEmails,
-  };
-}
-
-export function mergeMessages(
-  existing: Message[] | undefined,
-  incoming: Message[],
-  replace = false,
-): Message[] {
-  if (!incoming.length) return replace ? [] : (existing ?? []);
-  if (!existing?.length) return incoming;
-  if (replace) {
-    const prevById = new Map(existing.map((message) => [message.id, message]));
-    return incoming.map((next) => keepFullBody(prevById.get(next.id), next));
-  }
-  const incomingPartial = incoming.every((m) => m.isPartial);
-  const existingFull = existing.some((m) => !m.isPartial);
-  if (incomingPartial && existingFull) return existing;
-  return incoming;
-}
-
-export { applyDirectoryNames };
+export { applyDirectoryNames, mergeMessages };
 
 export function upsertCache(
   cache: MailCache,

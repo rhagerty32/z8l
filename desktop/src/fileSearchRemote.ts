@@ -11,9 +11,10 @@ export const REMOTE_FILES_TTL_MS = 2 * 60_000;
 
 export type RemoteFilesStatus = "idle" | "loading" | "error";
 
-export type RemoteFiles = { status: RemoteFilesStatus; error: string | null };
+/** `answered`: Gmail was asked about this exact query and replied, so "not in Gmail either" is true. */
+export type RemoteFiles = { status: RemoteFilesStatus; error: string | null; answered: boolean };
 
-const IDLE: RemoteFiles = { status: "idle", error: null };
+const IDLE: RemoteFiles = { status: "idle", error: null, answered: false };
 
 /** Answered queries, newest wins. Module scope so closing and reopening the bar does not re-ask. */
 const answered = new Map<string, number>();
@@ -38,25 +39,25 @@ export function useRemoteFiles(query: string, state: Pick<AppState, "dataMode" |
     const gen = ++generation.current;
     const api = desktopAPI();
     if (!ask || fresh || !api?.searchFiles) {
-      setRemote(IDLE);
+      setRemote(fresh ? { ...IDLE, answered: true } : IDLE);
       return;
     }
-    setRemote({ status: "loading", error: null });
+    setRemote({ status: "loading", error: null, answered: false });
     const timer = window.setTimeout(() => {
       api
         .searchFiles!({ query: query.trim() })
         .then((result) => {
           if (gen !== generation.current || result.stale) return;
           if (result.error) {
-            setRemote({ status: "error", error: result.error });
+            setRemote({ status: "error", error: result.error, answered: false });
             return;
           }
           answered.set(key, Date.now());
-          setRemote(IDLE);
+          setRemote({ ...IDLE, answered: true });
         })
         .catch((error: unknown) => {
           if (gen !== generation.current) return;
-          setRemote({ status: "error", error: error instanceof Error ? error.message : "Couldn’t reach Gmail" });
+          setRemote({ status: "error", error: error instanceof Error ? error.message : "Couldn’t reach Gmail", answered: false });
         });
     }, REMOTE_FILES_DEBOUNCE_MS);
     return () => {
@@ -70,6 +71,9 @@ export function useRemoteFiles(query: string, state: Pick<AppState, "dataMode" |
 
   // UI preview: hold the status line open so it can be looked at.
   const forced = filesPreview().remote;
-  if (forced !== "off" && key) return { status: forced, error: forced === "error" ? "Preview" : null };
+  if (forced !== "off" && key) {
+    if (forced === "loading") return { status: "loading", error: null, answered: false };
+    return { status: "error", error: forced === "ratelimit" ? "Gmail is rate limited. Try again in a moment." : "fetch failed", answered: false };
+  }
   return remote;
 }

@@ -70,7 +70,7 @@ export const GmailSync = {
       threads = threadsOf(error);
       if (threads.length === 0) throw failureOf(error);
     }
-    const mapped = mapThreads(threads, email, detail === "metadata");
+    const mapped = mapThreads(threads, email, detail !== "full");
     if (detail === "full") {
       // Inline images are extra round trips (one per image). Hand the text over first so the
       // bubble is never held on a logo; the images land in a second pass.

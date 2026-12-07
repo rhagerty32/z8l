@@ -149,6 +149,8 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:open-conversation", handler);
     return () => ipcRenderer.removeListener("z8l:open-conversation", handler);
   },
+  rendererReady: () => ipcRenderer.send("z8l:renderer-ready"),
+  openedConversation: (id) => ipcRenderer.send("z8l:opened-conversation", String(id ?? "")),
   onCloseThread: (callback) => {
     const handler = () => callback();
     ipcRenderer.on("z8l:close-thread", handler);

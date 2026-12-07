@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { InboxTab, Mailbox } from "./types.js";
+import type { Conversation, InboxTab, Mailbox, Message } from "./types.js";
 
 /** How many already-cached list pages to skip before returning, per scroll. */
 export const OLDER_LIST_CAP = 4;
@@ -187,4 +187,32 @@ export function fileSearchRequest(request: unknown): { query: string } | null {
   const trimmed = query.trim();
   if (!trimmed || trimmed.length > MAX_SEARCH_QUERY) return null;
   return gmailFileSearchText(trimmed) ? { query: trimmed } : null;
+}
+
+/**
+ * Gmail thread ids from a file search that still need their part names fetched. List sync stores
+ * threads as metadata (snippet, no parts), so a cached thread can hold an old PDF the local index has
+ * never seen. Skips threads whose messages are all fully loaded, and ones this session already fetched.
+ */
+export function threadsNeedingFiles(
+  cache: { conversations: Pick<Conversation, "id" | "gmailThreadID">[]; messages: Record<string, Pick<Message, "isPartial">[]> },
+  ids: string[],
+  alreadyFetched: ReadonlySet<string> = new Set(),
+): string[] {
+  const byThread = new Map<string, string>();
+  for (const conversation of cache.conversations) {
+    if (conversation.gmailThreadID) byThread.set(conversation.gmailThreadID, conversation.id);
+  }
+  const wanted: string[] = [];
+  for (const id of new Set(ids)) {
+    const conversationID = byThread.get(id);
+    if (!conversationID) {
+      wanted.push(id);
+      continue;
+    }
+    if (alreadyFetched.has(id)) continue;
+    const messages = cache.messages[conversationID] ?? [];
+    if (messages.length === 0 || messages.some((message) => message.isPartial)) wanted.push(id);
+  }
+  return wanted;
 }

@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { app } from "electron";
 import type { AppUpdater } from "electron-updater";
-import { releaseBundleIconForUpdate, restoreBundleIconAfterFailedUpdate } from "./appIcon.js";
+import { keepBundleIconOnQuit, releaseBundleIconForUpdate, restoreBundleIconAfterFailedUpdate } from "./appIcon.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { armUpdateQuit, disarmUpdateQuit } from "./quitState.js";
 import { UpdateController, type UpdateStatus, type UpdaterLike } from "./updateController.js";
@@ -53,7 +53,13 @@ export function installDownloadedUpdate(): UpdateStatus {
   return controller.install();
 }
 
-/** A normal quit installs a downloaded update. Take the custom bundle icon off first so the swap sees a plain bundle. */
+/**
+ * A normal quit installs a downloaded update. Take the custom bundle icon off first so the swap sees a
+ * plain bundle. With no update waiting, make sure the pick is still on the bundle and macOS has re-read it,
+ * so the Dock shows it once z8l is gone.
+ */
 export function prepareQuitWithStagedUpdate(): void {
-  if (controller.hasStagedUpdate()) releaseBundleIconForUpdate();
+  const staged = controller.hasStagedUpdate();
+  if (staged) releaseBundleIconForUpdate();
+  keepBundleIconOnQuit({ stagedUpdate: staged });
 }

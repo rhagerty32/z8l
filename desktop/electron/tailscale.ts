@@ -56,7 +56,9 @@ export type TailscaleTyper = {
   ids: string[];
 };
 
-export type StatusErrorKind = "timeout" | "exec" | "parse";
+/** timeout: no answer in time. exec: the CLI would not run or exited with an error. parse: output was not Tailscale status JSON.
+ *  gui: the macOS app binary started as the menu bar app instead of as a CLI (it needs a TERM variable). daemon: Tailscale's background service is not running. */
+export type StatusErrorKind = "timeout" | "exec" | "parse" | "gui" | "daemon";
 
 export type TailscaleSnapshot = {
   cliFound: boolean;
@@ -130,8 +132,8 @@ function firstIPv4(ips: unknown): string {
 function cliCandidates(): string[] {
   const home = os.homedir();
   const extra = process.env.PATH?.split(path.delimiter) ?? [];
-  const named = extra.map((dir) => path.join(dir, process.platform === "win32" ? "tailscale.exe" : "tailscale"));
-  return [
+  const named = extra.filter(Boolean).map((dir) => path.join(dir, process.platform === "win32" ? "tailscale.exe" : "tailscale"));
+  const all = [
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
     "/usr/local/bin/tailscale",
     "/opt/homebrew/bin/tailscale",
@@ -140,6 +142,7 @@ function cliCandidates(): string[] {
     ...named,
     process.platform === "win32" ? "tailscale.exe" : "tailscale",
   ];
+  return [...new Set(all)];
 }
 
 /** Only a found CLI path is cached. A miss is looked up again on the next poll, so installing or launching Tailscale later is picked up. */
@@ -169,9 +172,85 @@ function forgetCli() {
   resolvedCli = null;
 }
 
+/** Thrown when Tailscale answered, but not with status JSON, and we know why. */
+export class StatusReadError extends Error {
+  readonly kind: StatusErrorKind;
+  constructor(kind: StatusErrorKind, message: string) {
+    super(message);
+    this.name = "StatusReadError";
+    this.kind = kind;
+  }
+}
+
+/**
+ * Environment for the status call. The macOS Tailscale app binary is both the menu bar app and the CLI, and it decides
+ * which one to be from the TERM variable: no TERM means "launched as the app". A Finder-launched app like z8l has no TERM,
+ * so the binary tried to start a second menu bar app, printed "The Tailscale GUI failed to start" and exited 0 with no JSON.
+ */
+export function statusSpawnEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return { ...base, TERM: base.TERM || "xterm-256color" };
+}
+
+/** Pull the status JSON out of CLI output. Tolerates warning lines before or after it. Throws StatusReadError or SyntaxError. */
+export function parseStatusOutput(stdout: string): unknown {
+  const text = (stdout ?? "").replace(/^\uFEFF/, "").trim();
+  if (/Tailscale GUI failed to start|Cannot run Tailscale GUI/i.test(text) && !text.includes("{")) {
+    throw new StatusReadError("gui", text.split("\n")[0] ?? "Tailscale started as an app instead of answering as a CLI.");
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const first = text.indexOf("{");
+    const last = text.lastIndexOf("}");
+    if (first >= 0 && last > first) {
+      try {
+        return JSON.parse(text.slice(first, last + 1));
+      } catch {
+        /* fall through to the original error */
+      }
+    }
+    if (/failed to connect to local tailscaled|tailscaled.*(not|n't).*running|is Tailscale running/i.test(text)) {
+      throw new StatusReadError("daemon", text.split("\n")[0] ?? "Tailscale is not running.");
+    }
+    throw err instanceof SyntaxError ? err : new SyntaxError(String(err));
+  }
+}
+
+export type ExecFn = (
+  file: string,
+  args: string[],
+  options: { timeout: number; maxBuffer: number; env: NodeJS.ProcessEnv },
+) => Promise<{ stdout: string; stderr?: string }>;
+
+const STATUS_RETRY_TIMEOUT_MS = 8000;
+
+/** Run `status --json` and return parsed-ready text. One retry on timeout or a spawn failure that is not "file not found", with a longer timeout. */
+export async function readTailscaleStatus(
+  cli: string,
+  exec: ExecFn = execFileAsync as unknown as ExecFn,
+  env: NodeJS.ProcessEnv = statusSpawnEnv(),
+): Promise<string> {
+  let lastErr: unknown;
+  for (const timeout of [STATUS_TIMEOUT_MS, STATUS_RETRY_TIMEOUT_MS]) {
+    try {
+      const { stdout } = await exec(cli, ["status", "--json"], { timeout, maxBuffer: 8_000_000, env });
+      parseStatusOutput(stdout); // validate here so a bad answer is retried once and carries its kind
+      return stdout;
+    } catch (err) {
+      lastErr = err;
+      const code = errorCode(err);
+      if (code === "ENOENT" || code === "EACCES") break;
+      const stderr = asString(asRecord(err)?.stderr);
+      if (stderr && /failed to connect to local tailscaled|is Tailscale running/i.test(stderr)) {
+        throw new StatusReadError("daemon", stderr.trim().split("\n")[0] ?? "Tailscale is not running.");
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function runTailscaleStatus(cli: string): Promise<string> {
-  const { stdout } = await execFileAsync(cli, ["status", "--json"], { timeout: STATUS_TIMEOUT_MS, maxBuffer: 8_000_000 });
-  return stdout;
+  return readTailscaleStatus(cli);
 }
 
 export const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
@@ -289,6 +368,7 @@ export function describeBindError(code: string): string {
 /** Why `tailscale status --json` failed: it timed out, the CLI would not run or exited with an error, or its output was not JSON. */
 export function statusFailureKind(err: unknown): StatusErrorKind {
   const rec = asRecord(err);
+  if (err instanceof StatusReadError) return err.kind;
   if (rec?.killed === true || errorCode(err) === "ETIMEDOUT") return "timeout";
   if (err instanceof SyntaxError) return "parse";
   return "exec";
@@ -300,6 +380,8 @@ export function describeStatusError(err: unknown): string {
   const code = errorCode(err);
   const kind = statusFailureKind(err);
   if (kind === "timeout") return `Tailscale did not answer within ${STATUS_TIMEOUT_MS / 1000} seconds.`;
+  if (kind === "gui") return "Tailscale opened as its menu bar app instead of answering z8l's status check.";
+  if (kind === "daemon") return "Tailscale's background service is not running.";
   if (code === "ENOENT" || code === "EACCES") return "z8l could not run the Tailscale app or CLI that it found.";
   if (kind === "parse") return "Tailscale gave z8l a status z8l could not read.";
   const stderr = asString(rec?.stderr).trim().split("\n")[0]?.trim().slice(0, 140) ?? "";
@@ -646,7 +728,7 @@ export function createTailscalePresence(opts: { onChange: (snapshot: TailscaleSn
       return;
     }
     try {
-      parsed = parseStatus(JSON.parse(await runStatus(cli)));
+      parsed = parseStatus(parseStatusOutput(await runStatus(cli)));
       statusFailures = 0;
       statusError = null;
       statusKind = null;

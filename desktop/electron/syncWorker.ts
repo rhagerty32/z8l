@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
@@ -96,6 +97,10 @@ const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
 /** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
 const PEEK_EVERY_MS = 10 * 60_000;
 const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
+/** Background hashing of repeat-attachment candidates (#24). Small files only, two downloads at a time. */
+const HASH_MAX_BYTES = 10_000_000;
+const HASH_CONCURRENCY = 2;
+const HASH_BATCH_LIMIT = 24;
 const QUOTA_BACKOFF_MIN_MS = 60_000;
 const QUOTA_BACKOFF_DEFAULT_MS = 120_000;
 const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
@@ -114,6 +119,8 @@ function sessionPhoto(session: { pictureURL?: string }): string | undefined {
 }
 
 class SyncWorker {
+  /** Attachment parts being hashed right now, so reopening a thread never starts the same download twice. */
+  private hashing = new Set<string>();
   private prefs: Prefs = { dataMode: "dummy", appIcon: "system" };
   /** Loaded once, on first use. It used to be parsed at import and again in restore(). */
   private loadedCache: MailCache | null = null;
@@ -890,16 +897,102 @@ class SyncWorker {
         const bytes = decodeBase64Url(att.data);
         if (bytes.length === 0 || bytes.length > maxBytes) return null;
         const mimeType = sniffAttachmentMime(bytes, payload.filename ?? "");
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        const partKey = payload.partKey?.trim();
+        if (partKey) {
+          mailStore.putAttachmentHash({
+            gmailMessageID: messageID,
+            partKey,
+            sha256,
+            byteCount: bytes.length,
+            mimeType,
+            hashedAt: Date.now(),
+          });
+        }
         return {
           dataURL: `data:${mimeType};base64,${bytes.toString("base64")}`,
           byteCount: bytes.length,
           mimeType,
+          sha256,
         };
       });
     } catch (error) {
       console.log("[z8l] attachment fetch failed:", messageOf(error));
       return null;
     }
+  }
+
+  /** Content hashes already saved for these messages, keyed `gmailMessageID|partKey`. No Gmail call. */
+  attachmentHashes(gmailMessageIDs: string[]): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const row of mailStore.attachmentHashes(gmailMessageIDs.slice(0, 500))) out[`${row.gmailMessageID}|${row.partKey}`] = row.sha256;
+    return out;
+  }
+
+  /**
+   * Hash repeat candidates without showing them: at most two downloads at once, background priority,
+   * files up to 10 MB, and nothing at all while Gmail quota is backing off. The bytes are dropped after hashing.
+   */
+  async hashAttachments(items: FetchAttachmentPayload[]): Promise<Record<string, string>> {
+    if (this.prefs.dataMode !== "real" || !tokenStore.load()) return {};
+    const wanted = new Map<string, FetchAttachmentPayload>();
+    for (const item of items.slice(0, HASH_BATCH_LIMIT)) {
+      const messageID = item?.gmailMessageID?.trim();
+      const attachmentID = item?.gmailAttachmentID?.trim();
+      const partKey = item?.partKey?.trim();
+      if (!messageID || !attachmentID || !partKey) continue;
+      if (typeof item.byteCount === "number" && item.byteCount > HASH_MAX_BYTES) continue;
+      wanted.set(`${messageID}|${partKey}`, { ...item, gmailMessageID: messageID, gmailAttachmentID: attachmentID, partKey });
+    }
+    const out = this.attachmentHashes([...new Set([...wanted.values()].map((item) => item.gmailMessageID))]);
+    const queue = [...wanted.entries()].filter(([key]) => !out[key] && !this.hashing.has(key));
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        if (this.inQuotaBackoff()) return;
+        const [key, item] = next;
+        this.hashing.add(key);
+        try {
+          const sha256 = await this.hashOne(item);
+          if (sha256) out[key] = sha256;
+        } catch (error) {
+          console.log("[z8l] attachment hash failed:", messageOf(error));
+          if (isGmailQuotaError(error)) this.noteQuota(error);
+        } finally {
+          this.hashing.delete(key);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: HASH_CONCURRENCY }, worker));
+    return out;
+  }
+
+  private async hashOne(item: FetchAttachmentPayload): Promise<string | null> {
+    const run = async (force: boolean) => {
+      const token = await validAccessToken(force);
+      const att = await new GmailAPIClient(token, { priority: Priority.background }).attachment(
+        item.gmailMessageID,
+        item.gmailAttachmentID,
+      );
+      return att?.data ? decodeBase64Url(att.data) : null;
+    };
+    let bytes: Buffer | null;
+    try {
+      bytes = await run(false);
+    } catch (error) {
+      if (!(error instanceof GmailAPIError && error.isUnauthorized)) throw error;
+      bytes = await run(true);
+    }
+    if (!bytes || bytes.length === 0 || bytes.length > HASH_MAX_BYTES) return null;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    mailStore.putAttachmentHash({
+      gmailMessageID: item.gmailMessageID,
+      partKey: item.partKey as string,
+      sha256,
+      byteCount: bytes.length,
+      mimeType: item.mimeType ?? null,
+      hashedAt: Date.now(),
+    });
+    return sha256;
   }
 
   async archive(conversationID: string): Promise<void> {

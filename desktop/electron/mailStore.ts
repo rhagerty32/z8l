@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
-import { MailDatabase, normalizeMailCache } from "./mailDb.js";
+import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
 import type { Conversation, DataMode, MailCache, Message, Person } from "./types.js";
@@ -217,6 +217,24 @@ export const mailStore = {
   },
 
   isDirty: () => dirty,
+
+  /** Content hashes of attachments already downloaded. Kept in their own table so a re-sync of message JSON never wipes them. */
+  putAttachmentHash(row: AttachmentHashRow): void {
+    try {
+      databaseOrOpen().putAttachmentHash(row);
+    } catch (error) {
+      console.log("[z8l] attachment hash not saved:", error instanceof Error ? error.message : error);
+    }
+  },
+
+  attachmentHashes(gmailMessageIDs: string[]): AttachmentHashRow[] {
+    try {
+      return databaseOrOpen().attachmentHashes(gmailMessageIDs);
+    } catch (error) {
+      console.log("[z8l] attachment hashes not read:", error instanceof Error ? error.message : error);
+      return [];
+    }
+  },
 
   /** Immediate write of this cache. Cancels a pending debounced write. */
   save(cache: MailCache): void {

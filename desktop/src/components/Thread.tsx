@@ -93,7 +93,15 @@ import {
   rawPreviewOpener,
   rawPreviewSection,
 } from "../uiPreview";
-import { AttachmentList, ThreadAttachmentRail, filesInMessages } from "./AttachmentViews";
+import {
+  AttachmentList,
+  HiddenRepeatsButton,
+  ThreadAttachmentRail,
+  isHiddenAttachmentChip,
+  uniqueFilesNow,
+  useUniqueThreadFiles,
+} from "./AttachmentViews";
+import { DedupeContext, onRevealAttachment, useThreadDedupe } from "../attachmentDedupeState";
 import { Avatar, AvatarStack } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
@@ -225,7 +233,37 @@ export function Thread({
       registerHeaderConversationMenu(conversation.id, null);
     };
   }, [conversation.id]);
-  const threadFiles = useMemo(() => filesInMessages(messages), [messages]);
+  const threadFiles = useUniqueThreadFiles(messages);
+  const dedupeIndex = useThreadDedupe(messages, isHiddenAttachmentChip);
+  const accountEmail = state.account?.email.toLowerCase();
+  const dedupeValue = useMemo(
+    () => ({
+      index: dedupeIndex,
+      firstName: (email: string) => (personForEmail(state.people, email)?.name ?? email).split(" ")[0] ?? email,
+      label: (email: string) =>
+        accountEmail === email.toLowerCase() ? "You" : (personForEmail(state.people, email)?.name ?? email),
+    }),
+    [dedupeIndex, state.people, accountEmail],
+  );
+  useEffect(
+    () =>
+      onRevealAttachment((messageID, attachmentID) => {
+        setThreadView("messages");
+        window.setTimeout(() => {
+          const root = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${messageID}"]`);
+          // A repeat has no card of its own, so a jump to it lands on its "(hidden)" button instead.
+          const target =
+            root?.querySelector<HTMLElement>(`[data-attach-id="${attachmentID}"]`) ??
+            root?.querySelector<HTMLElement>(".bubble-hidden-btn") ??
+            root?.querySelector<HTMLElement>(".bubble");
+          if (!root || !target) return;
+          target.scrollIntoView({ block: "center", behavior: "auto" });
+          target.classList.add("is-revealed");
+          window.setTimeout(() => target.classList.remove("is-revealed"), 2200);
+        }, 60);
+      }),
+    [],
+  );
   useEffect(() => {
     if (!threadFiles.length) setThreadView("messages");
   }, [threadFiles.length]);
@@ -656,6 +694,7 @@ export function Thread({
   );
 
   return (
+    <DedupeContext.Provider value={dedupeValue}>
     <SearchTermsProvider terms={searchTerms}>
     <section
       className={[
@@ -882,7 +921,7 @@ export function Thread({
           isSelf={false}
           align="end"
           anchor={headerProfile.anchor}
-          files={filesInMessages(
+          files={uniqueFilesNow(
             messages.filter((message) => message.from.toLowerCase() === headerProfile.person.email.toLowerCase()),
           )}
           returnFocus={headerProfile.returnFocus}
@@ -943,6 +982,7 @@ export function Thread({
       ) : null}
     </section>
     </SearchTermsProvider>
+    </DedupeContext.Provider>
   );
 }
 
@@ -1440,7 +1480,7 @@ function Bubble({
   const previewCap = previewBodyCap(prefs.messagePreviewLength);
   const bubbleRef = useRef<HTMLDivElement>(null);
 
-  const personFiles = filesInMessages(
+  const personFiles = uniqueFilesNow(
     threadMessages.filter((item) => item.from.toLowerCase() === who.email.toLowerCase()),
   );
 
@@ -1715,6 +1755,7 @@ function Bubble({
                 <time>{messageTime(message.sentAt)}</time>
               )
             ) : null}
+            <HiddenRepeatsButton message={message} />
           </div>
         ) : null}
         <div

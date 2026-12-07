@@ -138,12 +138,19 @@ export type FetchAttachmentPayload = {
   gmailMessageID: string;
   gmailAttachmentID: string;
   filename?: string;
+  /** Gmail part id (or `filename|size` when the part id is unknown). Keys the saved content hash. */
+  partKey?: string;
+  /** Size from the message, so the background hash pass can skip big files without downloading. */
+  byteCount?: number;
+  mimeType?: string;
 };
 
 export type FetchAttachmentResult = {
   dataURL: string;
   byteCount: number;
   mimeType: string;
+  /** SHA-256 of the decoded bytes. Present once a download has been hashed. */
+  sha256?: string;
 };
 
 export type ScheduleQuietHours = {
@@ -401,6 +408,10 @@ export type DesktopAPI = {
   /** Open this thread in a window with no sidebar or inbox list. */
   popThread?: (conversationID: string) => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
+  /** Saved content hashes for these Gmail messages, keyed `gmailMessageID|partKey`. A local read, no Gmail call. */
+  attachmentHashes?: (gmailMessageIDs: string[]) => Promise<Record<string, string>>;
+  /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
+  hashAttachments?: (items: FetchAttachmentPayload[]) => Promise<Record<string, string>>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
   cancelScheduledMail?: (payload: CancelScheduledMailPayload) => Promise<void>;

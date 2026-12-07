@@ -421,6 +421,12 @@ function registerIpc() {
   ipcMain.handle("z8l:fetch-attachment", (_event, payload: FetchAttachmentPayload) =>
     syncWorker.fetchAttachment(payload),
   );
+  ipcMain.handle("z8l:attachment-hashes", (_event, ids: unknown) =>
+    syncWorker.attachmentHashes(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+  );
+  ipcMain.handle("z8l:hash-attachments", (_event, items: unknown) =>
+    syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
+  );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
   ipcMain.handle("z8l:schedule-mail", (_event, payload: ScheduleMailPayload) =>
     syncWorker.scheduleMail(payload),

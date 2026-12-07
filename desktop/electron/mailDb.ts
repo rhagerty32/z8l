@@ -32,7 +32,27 @@ CREATE TABLE IF NOT EXISTS messages (
   json TEXT NOT NULL,
   PRIMARY KEY (conversation_id, id)
 );
+CREATE TABLE IF NOT EXISTS attachment_hashes (
+  gmail_message_id TEXT NOT NULL,
+  part_key TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  byte_count INTEGER NOT NULL,
+  mime_type TEXT,
+  hashed_at INTEGER NOT NULL,
+  PRIMARY KEY (gmail_message_id, part_key)
+);
+CREATE INDEX IF NOT EXISTS attachment_hashes_sha ON attachment_hashes(sha256);
 `;
+
+/** SHA-256 of one attachment's decoded bytes, keyed by Gmail message and the part inside it. */
+export type AttachmentHashRow = {
+  gmailMessageID: string;
+  partKey: string;
+  sha256: string;
+  byteCount: number;
+  mimeType?: string | null;
+  hashedAt: number;
+};
 
 export type MailWriteStats = {
   written: number;
@@ -294,10 +314,57 @@ export class MailDatabase {
     return stats;
   }
 
+  /** Remember the content hash of one attachment part. Written when its bytes are fetched, never during sync. */
+  putAttachmentHash(row: AttachmentHashRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO attachment_hashes (gmail_message_id, part_key, sha256, byte_count, mime_type, hashed_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(gmail_message_id, part_key) DO UPDATE SET
+           sha256 = excluded.sha256, byte_count = excluded.byte_count,
+           mime_type = excluded.mime_type, hashed_at = excluded.hashed_at`,
+      )
+      .run(row.gmailMessageID, row.partKey, row.sha256, row.byteCount, row.mimeType ?? null, row.hashedAt);
+  }
+
+  attachmentHashes(gmailMessageIDs: string[]): AttachmentHashRow[] {
+    const out: AttachmentHashRow[] = [];
+    const ids = [...new Set(gmailMessageIDs)];
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const rows = this.db
+        .prepare(
+          `SELECT gmail_message_id, part_key, sha256, byte_count, mime_type, hashed_at
+           FROM attachment_hashes WHERE gmail_message_id IN (${chunk.map(() => "?").join(",")})`,
+        )
+        .all(...chunk) as {
+        gmail_message_id: string;
+        part_key: string;
+        sha256: string;
+        byte_count: number;
+        mime_type: string | null;
+        hashed_at: number;
+      }[];
+      for (const r of rows) {
+        out.push({
+          gmailMessageID: r.gmail_message_id,
+          partKey: r.part_key,
+          sha256: r.sha256,
+          byteCount: r.byte_count,
+          mimeType: r.mime_type,
+          hashedAt: r.hashed_at,
+        });
+      }
+    }
+    return out;
+  }
+
   clear(): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.exec("DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM meta;");
+      this.db.exec(
+        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta;",
+      );
       this.setMeta(SOURCE, "sqlite");
       this.setMeta(CONFIRM_LEGACY, "0");
       this.db.exec("COMMIT");

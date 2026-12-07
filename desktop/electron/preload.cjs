@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld("z8l", {
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   prefetchThreads: (ids) => ipcRenderer.invoke("z8l:prefetch-threads", ids),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
+  attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
+  hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
   scheduleMail: (payload) => ipcRenderer.invoke("z8l:schedule-mail", payload),
   cancelScheduledMail: (payload) => ipcRenderer.invoke("z8l:cancel-scheduled-mail", payload),

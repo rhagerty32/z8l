@@ -858,8 +858,8 @@ export type FilesPreview = {
   rail: boolean;
   /** `?filesq=` types into the Files view filter. */
   filter: string;
-  /** `?remote=loading|error` shows the Gmail status line under the files in the command bar. */
-  remote: "off" | "loading" | "error";
+  /** `?remote=loading|error|ratelimit` shows the Gmail status line under the files in the command bar. */
+  remote: "off" | "loading" | "error" | "ratelimit";
 };
 
 const FILES_PREVIEW_OFF: FilesPreview = { seed: false, rail: false, filter: "", remote: "off" };
@@ -878,7 +878,7 @@ export function filesPreview(): FilesPreview {
     seed: true,
     rail: raw === "rail",
     filter: params.get("filesq") ?? "",
-    remote: remote === "loading" || remote === "error" ? remote : "off",
+    remote: remote === "loading" || remote === "error" || remote === "ratelimit" ? remote : "off",
   };
 }
 

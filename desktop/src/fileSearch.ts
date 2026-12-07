@@ -339,6 +339,22 @@ export function fileQueryKey(query: string): string {
   return query.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+export const FILE_SEARCH_RATE_LIMITED = "Gmail is rate limited. Try again in a moment.";
+
+/**
+ * What to tell someone when Gmail could not be checked for older files. The main process sends its own
+ * plain sentences for the known cases; anything else (a network or HTTP error) gets a short, honest reason.
+ */
+export function fileSearchErrorText(error: string | null | undefined): string {
+  const raw = (error ?? "").trim();
+  if (/rate.?limit|quota|too many requests|\b429\b/i.test(raw)) return FILE_SEARCH_RATE_LIMITED;
+  if (/connect google/i.test(raw)) return "Connect Google to search all mail.";
+  if (/network|fetch failed|offline|timed? ?out|ENOTFOUND|ECONN|EAI_AGAIN|couldn.t reach/i.test(raw)) {
+    return "Check your connection and try again.";
+  }
+  return "Try again in a moment.";
+}
+
 /** Whether to ask Gmail for older files too. Needs a real mailbox and enough to look for. */
 export function canAskGmailForFiles(query: string, state: { dataMode: string; uiPreview: boolean }): boolean {
   if (state.dataMode !== "real" || state.uiPreview) return false;

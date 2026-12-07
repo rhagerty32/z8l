@@ -561,6 +561,10 @@ export type DesktopAPI = {
   onWriteFailed?: (callback: (failure: WriteFailure) => void) => () => void;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
   onOpenConversation?: (callback: (id: string) => void) => () => void;
+  /** This window is subscribed and has its first snapshot; main may send banner opens now. */
+  rendererReady?: () => void;
+  /** The banner's thread is on screen; main stops holding the click. */
+  openedConversation?: (id: string) => void;
   /** ⌘W in the main window. Pop-out windows close themselves instead. */
   onCloseThread?: (callback: () => void) => () => void;
   onTailscale?: (callback: (snapshot: TailscaleSnapshot) => void) => () => void;

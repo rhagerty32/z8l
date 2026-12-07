@@ -23,6 +23,7 @@ preferHybridTlsKeyExchange();
 
 import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns } from "./apns.js";
 import {
+  deliverConversationOpen,
   notificationAccess,
   primeNotificationCenter,
   setNotificationOpenHandler,
@@ -32,8 +33,9 @@ import {
 import {
   cancelAllSnoozeNotifications,
   cancelSnoozeNotification,
-  flushPendingSnoozeOpen,
   followSnoozeNotificationClick,
+  installClickRecorder,
+  notificationActivationPath,
   primeScheduledNotifications,
   scheduleSnoozeNotification,
   type SnoozeNotificationPayload,
@@ -66,7 +68,15 @@ import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
 import { syncMailWatchAgent } from "./mailWatchInstall.js";
-import { clearAppPresence, readMailWatchPrefs, startMailWatch, writeAppPresence, writeMailWatchPrefs } from "./mailWatchMain.js";
+import {
+  clearAppPresence,
+  readMailWatchPrefs,
+  startMailWatch,
+  takePendingConversationOpen,
+  writeAppPresence,
+  writeMailWatchPrefs,
+} from "./mailWatchMain.js";
+import { NotificationOpenRouter } from "./notificationOpenRouter.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
@@ -79,6 +89,11 @@ if (process.platform === "win32") app.setAppUserModelId("app.z8l.desktop");
 process.title = APP_NAME;
 if (process.argv.includes("--mailwatch") && process.platform === "darwin") {
   app.setActivationPolicy("accessory");
+}
+// A banner click that launches z8l is answered to the notification delegate during launch.
+// Install the recorder before launch finishes so that click is written down, then opened.
+if (process.platform === "darwin" && !process.argv.includes("--mailwatch")) {
+  app.once("will-finish-launching", () => installClickRecorder(notificationActivationPath()));
 }
 // Swap the Dock tile to the saved icon before `ready`, so the bundle icon
 // doesn't sit there while startup work runs. The background helper has no tile.
@@ -166,6 +181,52 @@ function loadRenderer(win: BrowserWindow, search?: Record<string, string>) {
   void win.loadFile(path.join(desktopRoot, "dist/index.html"), search ? { query: search } : undefined);
 }
 
+/** The mailbox window. Thread pop-outs are separate and never take banner opens. */
+let mainWindow: BrowserWindow | null = null;
+
+function liveMainWindow(): BrowserWindow | null {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+}
+
+/** Bring z8l forward, including after the red button hid the app (closeKeepsAppRunning). */
+function showMainWindow() {
+  const win = liveMainWindow();
+  if (!win) {
+    if (app.isReady()) createWindow();
+    return;
+  }
+  if (process.platform === "darwin") app.show();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (process.platform === "darwin") app.focus({ steal: true });
+}
+
+const notificationOpens = new NotificationOpenRouter({
+  now: () => Date.now(),
+  conversations: () => syncWorker.conversationRefs(),
+  signedInAccount: () => syncWorker.signedInAccount(),
+  ensureLoaded: (target) => {
+    void syncWorker.loadThreadForOpen(target.gmailThreadID);
+  },
+  showMainWindow,
+  sendOpen: (conversationID) => {
+    const win = liveMainWindow();
+    if (win) sendToWebContents(win.webContents, "z8l:open-conversation", conversationID);
+  },
+  log: (message, extra) => {
+    if (extra) console.log(`[z8l:notify-open] ${message}`, extra);
+    else console.log(`[z8l:notify-open] ${message}`);
+  },
+});
+
+/** Banner clicks recorded by the Swift delegate or the quit-time watcher. Cheap; runs every second. */
+function checkNotificationClicks() {
+  void followSnoozeNotificationClick();
+  const watched = takePendingConversationOpen();
+  if (watched) deliverConversationOpen(watched, "mailwatch");
+}
+
 function createWindow() {
   const icon = loadAppIcon(prefsStore.load().appIcon);
   const win = new BrowserWindow({
@@ -188,13 +249,21 @@ function createWindow() {
     win.setWindowButtonVisibility(false);
   }
 
+  mainWindow = win;
   win.once("ready-to-show", () => win.show());
-  win.webContents.once("did-finish-load", () => {
-    flushPendingSnoozeOpen();
+  // A load or reload drops the renderer's listeners. It says when it is listening again.
+  // Only a main-frame document load counts; email iframes and in-page navigations do not.
+  win.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) notificationOpens.markRendererGone();
+  });
+  win.webContents.on("render-process-gone", () => notificationOpens.markRendererGone());
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+    notificationOpens.markRendererGone();
   });
   win.on("focus", () => {
     void syncWorker.poll();
-    void followSnoozeNotificationClick();
+    checkNotificationClicks();
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
@@ -533,6 +602,12 @@ function registerIpc() {
     focused: BrowserWindow.getFocusedWindow() != null,
     remote: apnsRegistered(),
   }));
+  ipcMain.on("z8l:renderer-ready", (event) => {
+    if (event.sender === liveMainWindow()?.webContents) notificationOpens.markRendererReady();
+  });
+  ipcMain.on("z8l:opened-conversation", (event, id: unknown) => {
+    if (event.sender === liveMainWindow()?.webContents && typeof id === "string") notificationOpens.acknowledge(id);
+  });
   ipcMain.handle("z8l:show-notification", (_event, payload: DesktopNotificationPayload) => {
     if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {
       return { ok: false, reason: "invalid" as const, detail: "Notification is missing a title or body." };
@@ -718,9 +793,11 @@ app.whenReady().then(() => {
   installAppMenu();
   bindAppUpdater();
   registerIpc();
-  setNotificationOpenHandler((id) => syncWorker.noteNotificationOpen(id));
   primeNotificationCenter();
-  primeScheduledNotifications(path.join(app.getPath("userData"), "snooze-activation"));
+  primeScheduledNotifications(notificationActivationPath(), () => {
+    const watched = takePendingConversationOpen();
+    if (watched) deliverConversationOpen(watched, "mailwatch");
+  });
   startApns(
     () => {
       void syncWorker.poll();
@@ -733,10 +810,14 @@ app.whenReady().then(() => {
     setTimeout(syncApnsPresence, 0);
   });
   syncWorker.restore();
+  syncWorker.onMailboxChange(() => notificationOpens.mailboxChanged());
   tailscale.start();
   // Sleep or a network change can knock the Teammates listener off its socket. Rebind and recheck on wake.
   powerMonitor.on("resume", () => tailscale.restart());
   createWindow();
+  // Wired after the first window exists, so a click that launched z8l never opens a second one.
+  // Clicks that arrived earlier were held in notifications.ts and run now.
+  setNotificationOpenHandler((raw, source) => notificationOpens.request(raw, source));
   // If macOS still ate the first window during crash recovery, put one on screen.
   setTimeout(() => {
     const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
@@ -749,6 +830,8 @@ app.whenReady().then(() => {
     }
   }, 600);
   void followSnoozeNotificationClick({ includeDelivered: true });
+  const watchedAtLaunch = takePendingConversationOpen();
+  if (watchedAtLaunch) deliverConversationOpen(watchedAtLaunch, "mailwatch");
   nativeTheme.on("updated", () => {
     const color = chromeBackground();
     for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(color);
@@ -766,7 +849,7 @@ app.whenReady().then(() => {
       }
       (open.find((win) => win.isFocused()) ?? open[0])?.focus();
     }
-    void followSnoozeNotificationClick();
+    checkNotificationClicks();
   });
 });
 

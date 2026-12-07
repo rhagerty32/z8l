@@ -562,7 +562,8 @@ export type SettingsPreviewSection =
   | "signature"
   | "slash"
   | "integrations"
-  | "review";
+  | "review"
+  | "sidebar";
 
 export type SettingsPreview = {
   mode: SettingsPreviewMode;
@@ -586,6 +587,7 @@ const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
   "slash",
   "integrations",
   "review",
+  "sidebar",
 ];
 
 /**

@@ -1,4 +1,4 @@
-import { CircleUser, Keyboard, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
+import { CircleUser, Keyboard, PanelLeft, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
 import { settingsFindsMatching, settingsQueryMatches } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 
@@ -6,6 +6,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "accounts", label: "Accounts", keywords: "google sign-in sign out mailbox sync", icon: CircleUser },
   { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent team badges double-click rename pop out", icon: SlidersHorizontal },
   { id: "theme", label: "Appearance", keywords: "theme color density window gradient icon", icon: SunMoon },
+  { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder", icon: PanelLeft },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard rebind chords keys", icon: Keyboard },
   { id: "labels", label: "Labels", keywords: "tags color hotkey", icon: Tag },
   { id: "slash", label: "Slash commands", keywords: "snippets commands quote", icon: Slash },

@@ -4,6 +4,7 @@ import { SettingsGeneral } from "./SettingsGeneral";
 import { SettingsIntegrations } from "./SettingsIntegrations";
 import { SettingsLabels } from "./SettingsLabels";
 import { SettingsShortcuts } from "./SettingsShortcuts";
+import { SettingsSidebarPages } from "./SettingsSidebarPages";
 import { SettingsSlash } from "./SettingsSlash";
 import { SettingsSignature } from "./SettingsSignature";
 import { SettingsReview } from "./SettingsReview";
@@ -15,6 +16,7 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "general" ? <SettingsGeneral state={state} /> : null}
       {state.settingsSection === "accounts" ? <SettingsAccounts state={state} /> : null}
       {state.settingsSection === "theme" ? <SettingsTheme /> : null}
+      {state.settingsSection === "sidebar" ? <SettingsSidebarPages state={state} /> : null}
       {state.settingsSection === "shortcuts" ? <SettingsShortcuts /> : null}
       {state.settingsSection === "labels" ? <SettingsLabels state={state} /> : null}
       {state.settingsSection === "slash" ? <SettingsSlash /> : null}

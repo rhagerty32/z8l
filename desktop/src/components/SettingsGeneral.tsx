@@ -597,7 +597,7 @@ function UpdatesSection() {
   );
 }
 
-function GeneralSection({
+export function GeneralSection({
   kicker,
   note,
   extra,
@@ -673,14 +673,16 @@ function applyInboxSort(mode: InboxSortMode, nav: Nav) {
   }
 }
 
-function PrefSwitch({
+export function PrefSwitch({
   label,
   on,
   onChange,
+  disabled,
 }: {
   label: string;
   on: boolean;
   onChange: (on: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -689,6 +691,7 @@ function PrefSwitch({
       role="switch"
       aria-checked={on}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!on)}
     />
   );

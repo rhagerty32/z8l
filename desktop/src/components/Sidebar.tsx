@@ -1,4 +1,5 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { EyeOff } from "lucide-react";
 import { createPortal } from "react-dom";
 import { accountChoices, type AccountChoice } from "../accountSwitcher";
 import { accountAvatarPerson } from "../format";
@@ -8,18 +9,23 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, draftCount, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { FOLDERS, TABS, actions, draftCount, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion, waitingCount } from "../store";
+import { pushActionToast } from "../actionToast";
 import { bulkMarkRead } from "../threadBulk";
 import type { InboxTab, Mailbox, Nav, Z8lBucket } from "../types";
 import { snoozedCount } from "../snooze";
-import { resolveNav } from "../inboxSort";
+import { defaultInboxNav, resolveNav } from "../inboxSort";
 import {
   DEFAULT_SIDEBAR_MAILBOXES,
   mergeSidebarOrder,
   moveSidebarItem,
   orderSidebarItems,
+  navAfterHiding,
+  sidebarItemPatch,
   sidebarDropEdge,
   sidebarDropIndex,
+  sidebarItemOn,
+  sidebarPage,
 } from "../sidebarOrder";
 import { accountsPreview, sidebarPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
@@ -70,6 +76,8 @@ function isMailbox(id: string): id is Mailbox {
 
 /** The list behind a sidebar row, so Mark all as read stays inside that row. */
 function navForSidebarStop(stopId: string, z8lMode: boolean): Nav | null {
+  if (stopId === "view:unread") return { kind: "unread" };
+  if (stopId === "view:waiting") return { kind: "waiting" };
   if (stopId.startsWith("view:")) {
     const id = stopId.slice("view:".length);
     if (z8lMode && isZ8lBucket(id)) return { kind: "z8l", bucket: id };
@@ -85,6 +93,13 @@ function navForSidebarStop(stopId: string, z8lMode: boolean): Nav | null {
   }
   if (stopId.startsWith("label:") && stopId !== "label:empty") return { kind: "label", id: stopId.slice("label:".length) };
   return null;
+}
+
+/** Rows with a page entry that isn't locked get "Hide from sidebar". */
+function hideableStop(el: HTMLElement): boolean {
+  const id = el.dataset.sidebarStop ?? "";
+  const page = sidebarPage(id);
+  return Boolean(page && !page.lock);
 }
 
 function readStops(root: HTMLElement | null): SidebarStop[] {
@@ -711,6 +726,7 @@ export const Sidebar = memo(function Sidebar() {
     window.addEventListener("mouseup", onMouseUp);
   };
 
+  const shown = (id: string) => sidebarItemOn(prefs.sidebarItems, id);
   const mailboxItems = orderSidebarItems(
     [
       ...(z8lMode
@@ -723,6 +739,42 @@ export const Sidebar = memo(function Sidebar() {
               active: resolved.kind === "z8l" && resolved.bucket === "imbox",
               onSelect: () => actions().selectNav({ kind: "z8l", bucket: "imbox" }),
             },
+            {
+              id: "view:feed",
+              icon: "feed" as const,
+              label: "Feed",
+              count: unreadCount(state, { kind: "z8l", bucket: "feed" }),
+              active: resolved.kind === "z8l" && resolved.bucket === "feed",
+              onSelect: () => actions().selectNav({ kind: "z8l", bucket: "feed" }),
+            },
+            {
+              id: "view:paperTrail",
+              icon: "paperTrail" as const,
+              label: "Paper Trail",
+              count: unreadCount(state, { kind: "z8l", bucket: "paperTrail" }),
+              active: resolved.kind === "z8l" && resolved.bucket === "paperTrail",
+              onSelect: () => actions().selectNav({ kind: "z8l", bucket: "paperTrail" }),
+            },
+            {
+              id: "view:unread",
+              icon: "unread" as const,
+              label: "Unread",
+              count: unreadCount(state, { kind: "unread" }),
+              active: state.nav.kind === "unread",
+              onSelect: () => actions().selectNav({ kind: "unread" }),
+            },
+            ...(prefs.waitingEnabled
+              ? [
+                  {
+                    id: "view:waiting",
+                    icon: "waiting" as const,
+                    label: "Waiting",
+                    count: waitingCount(state),
+                    active: state.nav.kind === "waiting",
+                    onSelect: () => actions().selectNav({ kind: "waiting" }),
+                  },
+                ]
+              : []),
           ]
         : []),
       ...(prefs.legacySentMailbox
@@ -764,7 +816,21 @@ export const Sidebar = memo(function Sidebar() {
     ],
     prefs.sidebarMailboxOrder,
     (item) => item.id,
-  );
+  ).filter((item) => item.id === "box:sent" || shown(item.id));
+  /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
+  const hideRow = (stopId: string) => {
+    const page = sidebarPage(stopId);
+    if (!page || page.lock) return;
+    const set = (on: boolean) => patchAppPrefs(sidebarItemPatch(getAppPrefs().sidebarItems, stopId, on));
+    set(false);
+    const home = navAfterHiding(resolved, stopId, defaultInboxNav(prefs.inboxSortMode));
+    if (home) actions().selectNav(home);
+    pushActionToast({
+      verb: `${page.label} hidden from sidebar`,
+      undoable: false,
+      action: { label: "Undo", run: () => set(true) },
+    });
+  };
   const labelItems = orderSidebarItems(state.gmailLabels, prefs.sidebarLabelOrder, (label) => label.id);
 
   const choices = accountChoices({
@@ -813,7 +879,7 @@ export const Sidebar = memo(function Sidebar() {
                 <GroupHeading id="views" label="Go to" collapsed={Boolean(collapsed.views)} interactive={interactive} onToggle={() => toggleGroup("views")} />
                 {collapsed.views ? null : (
                 <SidebarMenu>
-                  {TABS.map((tab) => (
+                  {TABS.filter((tab) => shown(`view:${tab.id}`)).map((tab) => (
                     <NavRow
                       key={tab.id}
                       stopId={`view:${tab.id}`}
@@ -859,6 +925,7 @@ export const Sidebar = memo(function Sidebar() {
                   ))}
                 </SidebarMenu>
               </section>
+              {shown("group:labels") ? (
               <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
                 <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
                 {collapsed.labels ? null : labelItems.length > 0 ? (
@@ -911,6 +978,7 @@ export const Sidebar = memo(function Sidebar() {
                   />
                 )}
               </section>
+              ) : null}
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
@@ -1006,26 +1074,59 @@ export const Sidebar = memo(function Sidebar() {
             Switch account
           </MenuItem>
         ) : sideMenu.nav ? (
-          <MenuItem
-            icon={<Icon name="mailOpen" size={14} />}
-            onClick={() => {
-              const nav = sideMenu.nav;
-              setSideMenu(null);
-              if (nav) bulkMarkRead(unreadConversationIds(nav));
-            }}
-          >
-            Mark all as read
-          </MenuItem>
+          <>
+            <MenuItem
+              icon={<Icon name="mailOpen" size={14} />}
+              onClick={() => {
+                const nav = sideMenu.nav;
+                setSideMenu(null);
+                if (nav) bulkMarkRead(unreadConversationIds(nav));
+              }}
+            >
+              Mark all as read
+            </MenuItem>
+            {hideableStop(sideMenu.returnTo) ? (
+              <>
+                <MenuDivider />
+                <MenuItem
+                  icon={<EyeOff size={14} strokeWidth={1.75} aria-hidden />}
+                  onClick={() => {
+                    const stop = sideMenu.returnTo.dataset.sidebarStop ?? "";
+                    setSideMenu(null);
+                    hideRow(stop);
+                  }}
+                >
+                  Hide from sidebar
+                </MenuItem>
+              </>
+            ) : null}
+          </>
         ) : sideMenu.groupId ? (
-          <MenuItem
-            onClick={() => {
-              const group = sideMenu.groupId;
-              setSideMenu(null);
-              if (group) toggleGroup(group);
-            }}
-          >
-            {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
-          </MenuItem>
+          <>
+            <MenuItem
+              onClick={() => {
+                const group = sideMenu.groupId;
+                setSideMenu(null);
+                if (group) toggleGroup(group);
+              }}
+            >
+              {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
+            </MenuItem>
+            {sideMenu.groupId === "labels" ? (
+              <>
+                <MenuDivider />
+                <MenuItem
+                  icon={<EyeOff size={14} strokeWidth={1.75} aria-hidden />}
+                  onClick={() => {
+                    setSideMenu(null);
+                    hideRow("group:labels");
+                  }}
+                >
+                  Hide from sidebar
+                </MenuItem>
+              </>
+            ) : null}
+          </>
         ) : null}
       </ContextMenu>
     ) : null}

@@ -160,7 +160,8 @@ export type SettingsSection =
   | "signature"
   | "slash"
   | "integrations"
-  | "review";
+  | "review"
+  | "sidebar";
 
 export type AppState = {
   account: Account | null;

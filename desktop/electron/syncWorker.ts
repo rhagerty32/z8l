@@ -33,6 +33,7 @@ import {
   replySubject,
   uniquedEmails,
 } from "./gmailOutgoing.js";
+import { buildReactionRfc822 } from "./emailReaction.js";
 import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
 import {
   FILE_SEARCH_PAGE_SIZE,
@@ -90,6 +91,8 @@ import type {
   Message,
   Person,
   SendMailPayload,
+  SendReactionPayload,
+  SendReactionResult,
   SendMailResult,
   ScheduleMailPayload,
   ScheduleMailResult,
@@ -517,6 +520,45 @@ class SyncWorker {
       console.log("[z8l] send failed:", messageOf(error));
       throw error;
     }
+  }
+
+  /**
+   * Sends a Gmail-style emoji reaction: a reply in the same thread carrying the
+   * text/vnd.google.email-reaction+json part. No optimistic bubble is staged; the renderer shows the chip.
+   */
+  async sendReaction(payload: SendReactionPayload): Promise<SendReactionResult> {
+    if (this.prefs.dataMode !== "real") {
+      return { gmailMessageID: "", demo: true };
+    }
+    const account = this.cache.account;
+    if (!tokenStore.load() || !account) {
+      throw new Error("Not signed in to Gmail.");
+    }
+    const to = uniquedEmails(payload.to);
+    const cc = uniquedEmails(payload.cc).filter((email) => !to.includes(email));
+    if (to.length === 0) throw new Error("No one to send the reaction to.");
+    const rfc822 = buildReactionRfc822({
+      fromName: account.displayName,
+      fromEmail: account.email,
+      to,
+      cc,
+      subject: payload.subject,
+      emoji: payload.emoji,
+      inReplyTo: payload.inReplyTo,
+      references: payload.references,
+    });
+    const sent = await this.withSendClient((client) => client.sendMessage(rfc822, payload.threadId));
+    const threadId = sent.threadId || payload.threadId;
+    if (threadId) {
+      try {
+        await this.ingestSentThread(account.email, threadId);
+        this.persist();
+        this.push();
+      } catch (error) {
+        console.log("[z8l] reaction sent, but refresh failed:", messageOf(error));
+      }
+    }
+    return { gmailMessageID: sent.id, threadId };
   }
 
   async scheduleMail(payload: ScheduleMailPayload): Promise<ScheduleMailResult> {

@@ -1,125 +1,211 @@
 import { useSyncExternalStore } from "react";
 import { pushActionToast } from "./actionToast.ts";
+import { desktopAPI, type SendReactionPayload } from "./desktopApi.ts";
 
 /**
- * Your reactions on messages. Gmail has no reaction API, so these stay on this Mac: they are saved per
- * message id in localStorage and never sent as mail. A click shows the chip at once, then saves. If the
- * save fails the chip goes back to how it was and a toast offers Retry.
+ * Your outgoing emoji reactions. Each one is a real Gmail reaction email (a reply in the thread with
+ * the text/vnd.google.email-reaction+json part). The chip shows at once; after the undo-send window the
+ * reaction goes out through the Gmail send path. If the send fails the chip is removed and a toast
+ * offers Retry. Until Gmail's copy of the reaction email syncs back, a small local cache remembers it so
+ * the chip does not blink away; once the reaction email is in the thread, it is the source of truth.
+ *
+ * Gmail cannot take a reaction back once it is sent (only Undo during its undo-send window), so z8l only
+ * lets you undo while the reaction is still waiting to go out.
  */
 export const REACTIONS_KEY = "z8l-message-reactions";
-/** Messages kept. The oldest reacted message drops off first. */
-export const REACTIONS_CAP = 2000;
+/** Matches the undo-send window for normal mail. */
+export const REACTION_UNDO_MS = 5000;
+const SENT_CACHE_CAP = 500;
 
-export type ReactionMap = Readonly<Record<string, readonly string[]>>;
-export type ReactionPersist = (map: ReactionMap) => void | Promise<void>;
-
-const EMPTY: readonly string[] = Object.freeze([]);
-
-/** Adds the emoji at the end, or takes it off when it is already there. */
-export function toggleReactionList(list: readonly string[], emoji: string): string[] {
-  return list.includes(emoji) ? list.filter((item) => item !== emoji) : [...list, emoji];
-}
-
-/** The map with one emoji toggled on one message. Empty messages are dropped, the newest stays last. */
-export function toggleReactionIn(map: ReactionMap, messageID: string, emoji: string, cap = REACTIONS_CAP): ReactionMap {
-  const next: Record<string, readonly string[]> = { ...map };
-  const list = toggleReactionList(map[messageID] ?? EMPTY, emoji);
-  delete next[messageID];
-  if (list.length) next[messageID] = list;
-  const ids = Object.keys(next);
-  for (const id of ids.slice(0, Math.max(0, ids.length - cap))) delete next[id];
-  return next;
-}
-
-export function parseReactions(raw: string | null): ReactionMap {
-  if (!raw) return {};
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    const out: Record<string, readonly string[]> = {};
-    for (const [id, list] of Object.entries(value as Record<string, unknown>)) {
-      if (!Array.isArray(list)) continue;
-      const clean = [...new Set(list.filter((item): item is string => typeof item === "string" && item.length > 0))];
-      if (clean.length) out[id] = clean;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function readStored(): ReactionMap {
-  try {
-    return parseReactions(globalThis.localStorage?.getItem(REACTIONS_KEY) ?? null);
-  } catch {
-    return {};
-  }
-}
-
-const writeStored: ReactionPersist = (map) => {
-  // Throws on a full or blocked store, which rolls the click back.
-  globalThis.localStorage.setItem(REACTIONS_KEY, JSON.stringify(map));
+export type PendingReaction = {
+  key: string;
+  /** Local message id of the target. */
+  messageID: string;
+  emoji: string;
+  state: "pending" | "sending";
 };
 
-let state: ReactionMap | null = null;
-let persist: ReactionPersist = writeStored;
-const listeners = new Set<() => void>();
+type SentReaction = {
+  messageID: string;
+  emoji: string;
+  gmailMessageID: string;
+  sentAt: number;
+};
 
-function current(): ReactionMap {
-  if (!state) state = readStored();
-  return state;
+export type ReactionSender = (payload: SendReactionPayload) => Promise<{ gmailMessageID: string; demo?: boolean }>;
+
+let pending: PendingReaction[] = [];
+let sent: SentReaction[] | null = null;
+let snapshotPending: readonly PendingReaction[] = Object.freeze([]);
+let snapshotSent: readonly SentReaction[] = Object.freeze([]);
+const listeners = new Set<() => void>();
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+let seq = 0;
+let senderOverride: ReactionSender | null = null;
+let undoMs = REACTION_UNDO_MS;
+
+function readSent(): SentReaction[] {
+  if (sent) return sent;
+  sent = [];
+  try {
+    const raw = globalThis.localStorage?.getItem(REACTIONS_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Partial<SentReaction>;
+        if (typeof row.messageID === "string" && typeof row.emoji === "string") {
+          sent.push({
+            messageID: row.messageID,
+            emoji: row.emoji,
+            gmailMessageID: typeof row.gmailMessageID === "string" ? row.gmailMessageID : "",
+            sentAt: typeof row.sentAt === "number" ? row.sentAt : 0,
+          });
+        }
+      }
+    }
+  } catch {
+    /* a broken cache just means waiting for Gmail's copy */
+  }
+  return sent;
 }
 
-function commit(next: ReactionMap) {
-  state = next;
+function writeSent() {
+  try {
+    globalThis.localStorage?.setItem(REACTIONS_KEY, JSON.stringify(readSent().slice(-SENT_CACHE_CAP)));
+  } catch {
+    /* cache only */
+  }
+}
+
+function emit() {
+  snapshotPending = Object.freeze([...pending]);
+  snapshotSent = Object.freeze([...readSent()]);
   for (const listener of listeners) listener();
 }
 
-export function getMessageReactions(messageID: string): readonly string[] {
-  return current()[messageID] ?? EMPTY;
-}
-
-export function subscribeMessageReactions(listener: () => void): () => void {
+export function subscribeReactions(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-export function useMessageReactions(messageID: string): readonly string[] {
-  return useSyncExternalStore(
-    subscribeMessageReactions,
-    () => getMessageReactions(messageID),
-    () => EMPTY,
-  );
+export function getPendingReactions(): readonly PendingReaction[] {
+  return snapshotPending;
 }
 
-/**
- * Toggle one reaction. The chip updates before the save; a failed save undoes only this toggle (so a
- * second click made meanwhile is kept) and shows a toast with Retry. Resolves true when it saved.
- */
-export async function toggleMessageReaction(messageID: string, emoji: string): Promise<boolean> {
-  if (!messageID || !emoji) return false;
-  const adding = !getMessageReactions(messageID).includes(emoji);
-  const next = toggleReactionIn(current(), messageID, emoji);
-  commit(next);
+export function getSentReactionCache(): readonly SentReaction[] {
+  if (!sent) {
+    readSent();
+    snapshotSent = Object.freeze([...sent!]);
+  }
+  return snapshotSent;
+}
+
+export function usePendingReactions(): readonly PendingReaction[] {
+  return useSyncExternalStore(subscribeReactions, getPendingReactions, () => snapshotPending);
+}
+
+export function useSentReactionCache(): readonly SentReaction[] {
+  return useSyncExternalStore(subscribeReactions, getSentReactionCache, () => snapshotSent);
+}
+
+async function isDemoMode(api: NonNullable<ReturnType<typeof desktopAPI>>): Promise<boolean> {
   try {
-    await persist(next);
-    return true;
+    const boot = await api.bootstrap?.();
+    return Boolean(boot && boot.dataMode !== "real");
   } catch {
-    const has = getMessageReactions(messageID).includes(emoji);
-    if (has === adding) commit(toggleReactionIn(current(), messageID, emoji));
-    pushActionToast({
-      verb: adding ? `Couldn't add ${emoji}` : `Couldn't remove ${emoji}`,
-      undoable: false,
-      tone: "error",
-      action: { label: "Retry", run: () => void toggleMessageReaction(messageID, emoji) },
-    });
     return false;
   }
 }
 
-/** Tests: swap the save step and start from a clean map. */
-export function resetMessageReactionsForTest(options: { persist?: ReactionPersist; initial?: ReactionMap } = {}) {
-  persist = options.persist ?? writeStored;
-  state = options.initial ?? {};
-  listeners.clear();
+async function defaultSender(payload: SendReactionPayload) {
+  const api = desktopAPI();
+  if (!api?.sendReaction) {
+    // Browser preview and demo mode have no Gmail to send through; the chip just stays.
+    if (!api || (await isDemoMode(api))) return { gmailMessageID: "", demo: true };
+    throw new Error("Update z8l to send reactions through Gmail.");
+  }
+  const result = await api.sendReaction(payload);
+  return result ?? { gmailMessageID: "", demo: true };
+}
+
+export type ReactArgs = {
+  messageID: string;
+  emoji: string;
+  payload: SendReactionPayload;
+  /** Called when the undo window ends and the send starts, for UI that tracks it. */
+  onSent?: () => void;
+};
+
+/**
+ * Queue a reaction. Shows the chip now and sends after the undo window. Returns the key, or null if the
+ * same emoji is already queued on this message.
+ */
+export function reactToMessage(args: ReactArgs): string | null {
+  if (!args.messageID || !args.emoji) return null;
+  if (pending.some((item) => item.messageID === args.messageID && item.emoji === args.emoji)) return null;
+  seq += 1;
+  const key = `reaction-${seq}`;
+  pending = [...pending, { key, messageID: args.messageID, emoji: args.emoji, state: "pending" }];
+  emit();
+  const timer = setTimeout(() => void flushReaction(key, args), undoMs);
+  timers.set(key, timer);
+  pushActionToast({
+    id: `reaction-undo-${key}`,
+    verb: `Reacted ${args.emoji}`,
+    undoable: false,
+    action: { label: "Undo", run: () => undoReaction(key) },
+  });
+  return key;
+}
+
+/** Take back a reaction that has not gone out yet. Returns false once it is sending or sent. */
+export function undoReaction(key: string): boolean {
+  const item = pending.find((row) => row.key === key);
+  if (!item || item.state !== "pending") return false;
+  const timer = timers.get(key);
+  if (timer) clearTimeout(timer);
+  timers.delete(key);
+  pending = pending.filter((row) => row.key !== key);
+  emit();
+  return true;
+}
+
+async function flushReaction(key: string, args: ReactArgs) {
+  timers.delete(key);
+  const item = pending.find((row) => row.key === key);
+  if (!item) return;
+  pending = pending.map((row) => (row.key === key ? { ...row, state: "sending" } : row));
+  emit();
+  try {
+    const result = await (senderOverride ?? defaultSender)(args.payload);
+    pending = pending.filter((row) => row.key !== key);
+    const list = readSent().filter((row) => !(row.messageID === args.messageID && row.emoji === args.emoji));
+    list.push({ messageID: args.messageID, emoji: args.emoji, gmailMessageID: result.gmailMessageID, sentAt: Date.now() });
+    sent = list.slice(-SENT_CACHE_CAP);
+    writeSent();
+    emit();
+    args.onSent?.();
+  } catch (error) {
+    pending = pending.filter((row) => row.key !== key);
+    emit();
+    const reason = error instanceof Error && error.message ? ` ${error.message}` : "";
+    pushActionToast({
+      verb: `Couldn't send ${args.emoji} reaction.${reason}`,
+      undoable: false,
+      tone: "error",
+      action: { label: "Retry", run: () => void reactToMessage({ ...args }) },
+    });
+  }
+}
+
+/** Tests: swap the sender, shorten the undo window, and clear state. */
+export function resetReactionsForTest(options: { sender?: ReactionSender; undoMs?: number } = {}) {
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
+  pending = [];
+  sent = [];
+  senderOverride = options.sender ?? (async () => ({ gmailMessageID: "mock", demo: true }));
+  undoMs = options.undoMs ?? REACTION_UNDO_MS;
+  emit();
 }

@@ -14,6 +14,7 @@ import {
   rankedName,
 } from "./personNames.js";
 import { parseListUnsubscribe } from "./unsubscribe.js";
+import { findReactionEmoji, hasReactionPartType, singleInReplyTo, snippetLooksLikeReaction } from "./emailReaction.js";
 import type {
   Attachment,
   Conversation,
@@ -754,6 +755,7 @@ function mapThread(
       ? new Date(Number(gmail.internalDate)).toISOString()
       : new Date().toISOString();
     const isDraft = labels.has("DRAFT");
+    const reaction = reactionInfo(gmail.payload, headers, gmail.snippet, isPartial);
 
     if (isPartial) {
       const snippet = decodeHtmlEntities((gmail.snippet ?? "").replaceAll("\n", " ")).trim();
@@ -774,6 +776,7 @@ function mapThread(
         isDraft: isDraft || undefined,
         unread: labels.has("UNREAD"),
         unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
+        ...reaction,
       });
       continue;
     }
@@ -806,6 +809,7 @@ function mapThread(
       isDraft: isDraft || undefined,
       unread: labels.has("UNREAD"),
       unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
+      ...reaction,
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);
@@ -828,6 +832,8 @@ function mapThread(
   const mailbox = mailboxFromLabels(allLabels);
   if (!last || !mailbox) return null;
   const latestLabels = new Set(gmailMessages.at(-1)?.labelIds ?? []);
+  unread = threadUnreadWithoutReactions(mapped, unread);
+  const lastVisible = [...mapped].reverse().find((message) => !isHiddenReaction(message, mapped)) ?? last;
   const conversation: Conversation = {
     id: conversationID,
     accountID: accountEmail,
@@ -835,7 +841,7 @@ function mapThread(
     inboxTab: inboxTabFromLatest(latestLabels, mailbox),
     subject,
     participantEmails: [...participants],
-    lastMessageAt: last.sentAt,
+    lastMessageAt: lastVisible.sentAt,
     unread,
     localTitle: null,
     pinnedAt: null,
@@ -843,6 +849,53 @@ function mapThread(
     userLabelIDs: userLabelIDs(allLabels),
   };
   return { conversation, messages: mapped };
+}
+
+
+/**
+ * Reaction info for one Gmail message. Full and "files" fetches show the reaction part; a metadata
+ * sync has no parts, so Gmail's fallback text in the snippet stands in, with an In-Reply-To.
+ */
+function reactionInfo(
+  payload: GmailPayload | undefined,
+  headers: Record<string, string>,
+  snippet: string | undefined,
+  isPartial: boolean,
+): Pick<Message, "reaction"> {
+  const info: NonNullable<Message["reaction"]> = {};
+  const target = singleInReplyTo(headers["in-reply-to"]);
+  const partsKnown = !isPartial || Boolean(payload?.parts?.length);
+  let emoji: string | null = null;
+  if (partsKnown && hasReactionPartType(payload)) {
+    emoji = findReactionEmoji(payload) ?? (payload?.parts?.length && !payload.body?.data ? snippetLooksLikeReaction(decodeHtmlEntities((snippet ?? "").replaceAll("\n", " "))) : null);
+  } else if (!partsKnown && target) {
+    emoji = snippetLooksLikeReaction(decodeHtmlEntities((snippet ?? "").replaceAll("\n", " ")));
+  }
+  if (emoji) {
+    info.emoji = emoji;
+    if (target) info.to = target;
+  }
+  if (headers["list-id"]) info.list = true;
+  const sentTo = new Set(
+    [...parseList(headers.to ?? ""), ...parseList(headers.cc ?? "")].map((addr) => addr.email.toLowerCase()),
+  );
+  if (sentTo.size) info.sentTo = sentTo.size;
+  return Object.keys(info).length ? { reaction: info } : {};
+}
+
+/** A reaction email never makes the thread unread. If only reactions are unread, the thread is read. */
+export function threadUnreadWithoutReactions(messages: Message[], unread: boolean): boolean {
+  if (!unread) return false;
+  const unreadMessages = messages.filter((message) => message.unread);
+  if (!unreadMessages.length) return unread;
+  return unreadMessages.some((message) => !isHiddenReaction(message, messages));
+}
+
+/** A reaction email that points at a message in the same thread is shown as a chip, not a bubble. */
+export function isHiddenReaction(message: Message, thread: readonly Message[]): boolean {
+  const to = message.reaction?.emoji ? message.reaction.to : undefined;
+  if (!to) return false;
+  return thread.some((other) => other !== message && other.rfcMessageID && other.rfcMessageID === to && !other.reaction?.emoji);
 }
 
 export function accountFromProfile(

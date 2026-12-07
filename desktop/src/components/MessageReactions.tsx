@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
+import { pushActionToast } from "../actionToast";
 import {
   emojiLabel,
   emojiName,
@@ -12,7 +13,8 @@ import {
   togglePinnedReaction,
   type EmojiEntry,
 } from "../reactionEmoji";
-import { toggleMessageReaction, useMessageReactions } from "../messageReactions";
+import { undoReaction } from "../messageReactions";
+import type { ReactionChip } from "../reactionChips";
 
 function AddEmojiIcon() {
   return (
@@ -149,16 +151,27 @@ function EmojiPicker({
 
 export function MessageReactionRow({
   onPick,
+  blockedReason,
   selected = [],
 }: {
   onPick: (emoji: string) => void;
-  /** Emoji you already reacted with. Picking one again takes it off. */
+  /** Emoji on this message's chips. Your sent ones can't be taken back once Gmail has them. */
   selected?: readonly string[];
+  /** Set when Gmail wouldn't allow a reaction here. The row is replaced by this note. */
+  blockedReason?: string | null;
 }) {
   const moreRef = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pins = useSyncExternalStore(subscribePinnedReactions, getPinnedReactions, () => []);
   const row = quickReactions(pins);
+
+  if (blockedReason) {
+    return (
+      <p className="react-blocked" role="note">
+        {blockedReason}
+      </p>
+    );
+  }
 
   return (
     <div className="react-row" role="group" aria-label="React">
@@ -167,7 +180,7 @@ export function MessageReactionRow({
           key={emoji}
           type="button"
           className={selected.includes(emoji) ? "react-slot is-on" : "react-slot"}
-          aria-label={selected.includes(emoji) ? `Remove ${emoji} reaction` : `React with ${emoji}`}
+          aria-label={selected.includes(emoji) ? `You reacted with ${emoji}` : `React with ${emoji}`}
           aria-pressed={selected.includes(emoji)}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onPick(emoji)}
@@ -196,30 +209,79 @@ function reactionLabel(emoji: string): string {
   return name ? emojiLabel(name) : emoji;
 }
 
-/** Your reactions under a message. Clicking a chip takes that reaction off. */
-export function MessageReactionChips({ messageID }: { messageID: string }) {
-  const reactions = useMessageReactions(messageID);
-  if (!reactions.length) return null;
+function namesCopy(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Reaction chips under a message: reactions from Gmail and from z8l, with who reacted. Your own chip
+ * can be undone only while it is still waiting to go out, because Gmail can't remove a sent reaction.
+ */
+export function MessageReactionChips({
+  chips,
+  pendingKeyFor,
+  onReact,
+}: {
+  chips: ReactionChip[];
+  pendingKeyFor: (emoji: string) => string | null;
+  /** Adds your reaction with this emoji, the way clicking a chip in Gmail reuses it. */
+  onReact?: (emoji: string) => void;
+}) {
+  if (!chips.length) return null;
   return (
     <div className="bubble-reactions" role="group" aria-label="Reactions">
-      {reactions.map((emoji) => (
-        <button
-          key={emoji}
-          type="button"
-          className="bubble-reaction"
-          aria-pressed
-          aria-label={`Remove ${reactionLabel(emoji)} reaction`}
-          title={`You reacted ${reactionLabel(emoji)} · Click to remove`}
-          onClick={(event) => {
-            event.stopPropagation();
-            void toggleMessageReaction(messageID, emoji);
-          }}
-        >
-          <span className="bubble-reaction-emoji" aria-hidden>
-            {emoji}
-          </span>
-        </button>
-      ))}
+      {chips.map((chip) => {
+        const label = reactionLabel(chip.emoji);
+        const who = namesCopy(chip.names);
+        const undoKey = chip.pending && !chip.sending ? pendingKeyFor(chip.emoji) : null;
+        const title = chip.pending
+          ? undoKey
+            ? `You reacted ${label} · Sending soon · Click to undo`
+            : `You reacted ${label} · Sending…`
+          : `${who} reacted ${label}${chip.mine ? " · Gmail can't remove a sent reaction" : ""}`;
+        const className = [
+          "bubble-reaction",
+          chip.mine ? "is-mine" : "",
+          chip.pending ? "is-pending" : "",
+          undoKey ? "is-undoable" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return (
+          <button
+            key={chip.emoji}
+            type="button"
+            className={className}
+            aria-label={`${who} reacted ${label}${undoKey ? ". Undo" : ""}`}
+            title={title}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (undoKey) {
+                undoReaction(undoKey);
+                return;
+              }
+              if (!chip.mine && onReact) {
+                onReact(chip.emoji);
+                return;
+              }
+              if (chip.mine && !chip.pending) {
+                pushActionToast({ verb: "Gmail can't remove a reaction after it's sent", undoable: false });
+              }
+            }}
+          >
+            <span className="bubble-reaction-emoji" aria-hidden>
+              {chip.emoji}
+            </span>
+            {chip.count > 1 ? (
+              <span className="bubble-reaction-count" aria-hidden>
+                {chip.count}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
     </div>
   );
 }

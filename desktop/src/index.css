@@ -13982,6 +13982,42 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   }
 }
 
+
+/* Others' reactions are neutral; yours keep the accent tint. A reaction still in its undo window is dashed. */
+.bubble-reaction:not(.is-mine) {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-3) 35%, transparent);
+}
+
+.bubble-reaction:not(.is-mine):hover {
+  background: color-mix(in srgb, var(--hover) 60%, var(--point, var(--hover)));
+}
+
+.bubble-reaction.is-pending {
+  opacity: 0.72;
+  box-shadow: none;
+  outline: 1px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: -1px;
+}
+
+.bubble-reaction-count {
+  margin-left: 4px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.react-blocked {
+  margin: 0;
+  padding: 8px 10px;
+  max-width: 240px;
+  font-size: var(--type-caption, 12px);
+  line-height: 1.35;
+  color: var(--text-3);
+  white-space: normal;
+}
+
 .react-picker {
   position: fixed;
   z-index: 60;

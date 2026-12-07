@@ -13,6 +13,18 @@ import {
   mimeFromSrc,
 } from "./AttachmentViews";
 import { pdfPageImages, type PdfPageImage } from "../pdfPreview";
+import {
+  ZOOM_MAX,
+  ZOOM_MIN,
+  ZOOM_STEP,
+  anchorAt,
+  PINCH_GESTURE_GAP_MS,
+  anchorScrollDelta,
+  clampZoom,
+  isSameAnchorPoint,
+  pinchZoom,
+  type ZoomAnchor,
+} from "../previewZoom";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 
@@ -26,12 +38,6 @@ function attachActionChips(root: HTMLElement | null): HTMLElement[] {
   });
 }
 
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 4;
-
-function clampZoom(value: number) {
-  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value * 100) / 100));
-}
 
 function attachFocusables(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
@@ -83,6 +89,10 @@ export function AttachmentPreview({
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
+  const zoomTargetRef = useRef(1);
+  const renderedZoomRef = useRef(1);
+  const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
+  const pinchGestureRef = useRef<{ anchor: ZoomAnchor; at: number } | null>(null);
   const [fitTick, setFitTick] = useState(0);
   const [frame, setFrame] = useState<{ viewW: number; viewH: number; itemW: number } | null>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -104,6 +114,9 @@ export function AttachmentPreview({
   const canDownload = Boolean(previewSrc);
 
   useEffect(() => {
+    zoomAnchorRef.current = null;
+    pinchGestureRef.current = null;
+    zoomTargetRef.current = 1;
     setZoom(1);
     setFrame(null);
   }, [attachment.id]);
@@ -136,14 +149,57 @@ export function AttachmentPreview({
     );
   }, [canZoom, pdfPages, previewSrc, attachment.id, fitTick]);
 
+  // Zoom stays anchored to a point on screen: the cursor for pinch, the view's center for the
+  // buttons and shortcuts. The anchor and the target zoom live in refs so a burst of pinch
+  // events between renders all measure against what is actually on screen.
+
+  const zoomTo = (next: number, clientX?: number, clientY?: number, gesture?: number) => {
+    const body = bodyRef.current;
+    const stage = stageRef.current;
+    const target = clampZoom(next);
+    if (body && stage && target !== zoomTargetRef.current) {
+      const view = body.getBoundingClientRect();
+      const x = clientX ?? view.left + view.width / 2;
+      const y = clientY ?? view.top + view.height / 2;
+      // During one continuous pinch keep the same content point, so sub-pixel scroll
+      // rounding can't make it creep across many frames.
+      const held = gesture === undefined ? null : pinchGestureRef.current;
+      zoomAnchorRef.current =
+        held && gesture !== undefined && gesture - held.at < PINCH_GESTURE_GAP_MS && isSameAnchorPoint(held.anchor, x, y)
+          ? held.anchor
+          : anchorAt(x, y, stage.getBoundingClientRect(), renderedZoomRef.current);
+      pinchGestureRef.current = gesture === undefined ? null : { anchor: zoomAnchorRef.current, at: gesture };
+    }
+    zoomTargetRef.current = target;
+    setZoom(target);
+  };
+  const zoomBy = (factor: number) => zoomTo(zoomTargetRef.current * factor);
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    zoomAnchorRef.current = null;
+    renderedZoomRef.current = zoom;
+    zoomTargetRef.current = zoom;
+    const body = bodyRef.current;
+    const stage = stageRef.current;
+    if (!anchor || !body || !stage) return;
+    const { dx, dy } = anchorScrollDelta(anchor, stage.getBoundingClientRect(), zoom);
+    if (dx) body.scrollLeft += dx;
+    if (dy) body.scrollTop += dy;
+  }, [zoom]);
+
   useEffect(() => {
     const el = bodyRef.current;
     if (!el || !canZoom) return;
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
-      const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08;
-      setZoom((current) => clampZoom(current * factor));
+      zoomTo(
+        pinchZoom(zoomTargetRef.current, event.deltaY, event.deltaMode),
+        event.clientX,
+        event.clientY,
+        event.timeStamp,
+      );
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -282,17 +338,17 @@ export function AttachmentPreview({
 
     if (canZoom && matchesAnyShortcut(event, "previewZoomIn", "previewZoomInAlt")) {
       event.preventDefault();
-      setZoom((current) => clampZoom(current * 1.25));
+      zoomBy(ZOOM_STEP);
       return;
     }
     if (canZoom && matchesAnyShortcut(event, "previewZoomOut", "previewZoomOutAlt")) {
       event.preventDefault();
-      setZoom((current) => clampZoom(current / 1.25));
+      zoomBy(1 / ZOOM_STEP);
       return;
     }
     if (canZoom && matchesAnyShortcut(event, "previewZoomReset")) {
       event.preventDefault();
-      setZoom(1);
+      zoomTo(1);
       return;
     }
 
@@ -466,7 +522,7 @@ export function AttachmentPreview({
                 type="button"
                 aria-label="Zoom out"
                 disabled={zoom <= ZOOM_MIN}
-                onClick={() => setZoom((current) => clampZoom(current / 1.25))}
+                onClick={() => zoomBy(1 / ZOOM_STEP)}
               >
                 −
               </button>
@@ -474,7 +530,7 @@ export function AttachmentPreview({
                 className="attach-zoom-readout"
                 type="button"
                 aria-label="Reset zoom"
-                onClick={() => setZoom(1)}
+                onClick={() => zoomTo(1)}
               >
                 {Math.round(zoom * 100)}%
               </button>
@@ -483,7 +539,7 @@ export function AttachmentPreview({
                 type="button"
                 aria-label="Zoom in"
                 disabled={zoom >= ZOOM_MAX}
-                onClick={() => setZoom((current) => clampZoom(current * 1.25))}
+                onClick={() => zoomBy(ZOOM_STEP)}
               >
                 +
               </button>

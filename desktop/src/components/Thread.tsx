@@ -566,6 +566,8 @@ export function Thread({
       if (
         eventMatchesShortcut(e, "selectThread") &&
         !inList &&
+        // The attachment viewer has its own ⌘A for the open document.
+        !(e.target instanceof Element && e.target.closest(".attach-preview-overlay")) &&
         !isTypingTarget(e.target) &&
         !document.querySelector(".command-palette") &&
         scroller.current

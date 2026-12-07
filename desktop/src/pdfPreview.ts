@@ -25,7 +25,7 @@ function bytesFromDataUrl(src: string): Uint8Array | null {
   }
 }
 
-async function bytesFromSrc(src: string): Promise<Uint8Array> {
+export async function bytesFromSrc(src: string): Promise<Uint8Array> {
   const inline = bytesFromDataUrl(src);
   if (inline) return inline;
   const response = await fetch(src);
@@ -41,6 +41,9 @@ export type PdfPageImage = {
   /** Layout size in CSS pixels. The bitmap is denser so it stays sharp on screen. */
   width: number;
   height: number;
+  /** Page size in PDF points (rotation applied). The text layer scales from these. */
+  pointWidth: number;
+  pointHeight: number;
 };
 
 async function renderPages(src: string): Promise<PdfPageImage[]> {
@@ -69,6 +72,8 @@ async function renderPages(src: string): Promise<PdfPageImage[]> {
         src: canvas.toDataURL("image/jpeg", 0.92),
         width: Math.max(1, Math.ceil(base.width * CSS_PX_PER_PT)),
         height: Math.max(1, Math.ceil(base.height * CSS_PX_PER_PT)),
+        pointWidth: base.width,
+        pointHeight: base.height,
       });
       page.cleanup();
     }

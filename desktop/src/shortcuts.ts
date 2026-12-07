@@ -581,7 +581,7 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "selectThread",
     section: "thread",
     label: "Select thread",
-    description: "Select the text in the open reading pane. In the list, ⌘A selects every visible row.",
+    description: "Select the text in the open reading pane, or in the open attachment. In the list, ⌘A selects every visible row.",
     default: { key: "a", meta: true },
   },
   {

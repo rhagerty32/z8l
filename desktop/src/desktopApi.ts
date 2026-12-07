@@ -288,8 +288,8 @@ export type WebhookPostResult = {
   ok: boolean;
   status?: number;
   error?: string;
-  /** Header name that was sent — never the secret. */
-  header?: string;
+  /** Why it failed. Never carries the key. */
+  failure?: "invalid" | "auth" | "not-found" | "paused" | "rate-limit" | "server" | "timeout" | "network";
 };
 
 export type TailscalePeer = {
@@ -325,7 +325,7 @@ export type TailscaleSnapshot = {
   listening: boolean;
   help: string;
   checked?: boolean;
-  statusError?: "timeout" | "exec" | "parse" | null;
+  statusError?: "timeout" | "exec" | "parse" | "gui" | "daemon" | null;
   listenError?: string | null;
   lastConnectedAt?: number | null;
   tailnet: string | null;
@@ -535,10 +535,11 @@ export type DesktopAPI = {
   cancelAllSnoozeNotifications?: () => Promise<NotificationShowResult | void> | NotificationShowResult | void;
   postWebhook?: (payload: {
     url: string;
-    header: string;
     key: string;
-    threadId: string;
-    prompt: string;
+    /** `test` posts the fixed test message and needs no thread. */
+    kind?: "send" | "test";
+    threadId?: string;
+    prompt?: string;
   }) => Promise<WebhookPostResult>;
   tailscale?: () => Promise<TailscaleSnapshot>;
   /** Open the Tailscale app (or its download page if it cannot be opened). */
@@ -561,6 +562,10 @@ export type DesktopAPI = {
   onWriteFailed?: (callback: (failure: WriteFailure) => void) => () => void;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
   onOpenConversation?: (callback: (id: string) => void) => () => void;
+  /** This window is subscribed and has its first snapshot; main may send banner opens now. */
+  rendererReady?: () => void;
+  /** The banner's thread is on screen; main stops holding the click. */
+  openedConversation?: (id: string) => void;
   /** ⌘W in the main window. Pop-out windows close themselves instead. */
   onCloseThread?: (callback: () => void) => () => void;
   onTailscale?: (callback: (snapshot: TailscaleSnapshot) => void) => () => void;

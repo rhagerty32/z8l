@@ -50,3 +50,44 @@ export function createPrefetcher(options: {
     },
   };
 }
+
+/**
+ * Hover warm. Resting the pointer on a row for `delayMs` fetches that thread's full body, so a
+ * click usually opens straight into the whole message. Sweeping across rows fetches nothing,
+ * and a row whose body is already here is skipped. Main joins a fetch already in flight.
+ */
+export function createHoverPrefetcher(options: {
+  delayMs?: number;
+  needsBody: (id: string) => boolean;
+  fetch: (ids: string[]) => void;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}) {
+  const delay = options.delayMs ?? 150;
+  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let timer: unknown = null;
+  let pending: string | null = null;
+  const cancel = () => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+    pending = null;
+  };
+  return {
+    enter(id: string) {
+      if (pending === id) return;
+      cancel();
+      if (!options.needsBody(id)) return;
+      pending = id;
+      timer = setTimer(() => {
+        timer = null;
+        pending = null;
+        if (!options.needsBody(id)) return;
+        options.fetch([id]);
+      }, delay);
+    },
+    leave(id: string) {
+      if (pending === id) cancel();
+    },
+  };
+}

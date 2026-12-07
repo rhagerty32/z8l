@@ -97,7 +97,11 @@ export function isGmailQuotaWaitMessage(message: string | null | undefined): boo
   return typeof message === "string" && /rate limit is exhausted/i.test(message);
 }
 
-export type GmailThreadDetail = "metadata" | "full";
+/**
+ * `metadata`: headers and snippet only (list sync). `files`: metadata plus each part's name, type and
+ * attachment id, never the bytes (attachment search, so files in older threads can be found). `full`: everything.
+ */
+export type GmailThreadDetail = "metadata" | "files" | "full";
 
 export type GmailThreadPage = {
   ids: string[];
@@ -186,6 +190,8 @@ const FIELDS = {
   threadPage: "threads/id,nextPageToken",
   draftPage: "drafts(id,message(id,threadId)),nextPageToken",
   threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
+  /** Four levels of parts covers mixed > alternative > related and a forwarded message. No body data. */
+  threadFiles: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size)))))))",
   history:
     "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
 } as const;
@@ -320,6 +326,12 @@ export class GmailAPIClient {
     const path = `users/me/threads/${encodeURIComponent(id)}`;
     if (detail === "full") {
       items.set("format", "full");
+      return this.get(path, items, gmailUnits("threads.get", "full"));
+    }
+    if (detail === "files") {
+      // format=metadata never returns parts, so this is format=full trimmed by the field mask to part names and ids.
+      items.set("format", "full");
+      items.set("fields", FIELDS.threadFiles);
       return this.get(path, items, gmailUnits("threads.get", "full"));
     }
     items.set("format", "metadata");

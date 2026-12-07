@@ -765,7 +765,9 @@ function mapThread(
         sentAt,
         body: snippet,
         recipientEmails: recipients,
-        attachments: [],
+        // A list-sync (metadata) payload has no parts, so this is []. A "files" fetch carries part names
+        // and attachment ids, so attachment search can find the files without loading the whole message.
+        attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, new Set()),
         gmailMessageID: gmail.id,
         rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
         isPartial: true,

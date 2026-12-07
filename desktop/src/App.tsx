@@ -69,7 +69,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, isCloseWindowEvent, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget } from "./shortcuts";
+import { eventMatchesBinding, eventMatchesShortcut, isCloseWindowEvent, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
 import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
@@ -501,7 +501,9 @@ export function App() {
         }
       }
 
-      if (typing) return;
+      // A choice made from the Mail menu is explicit: it must work even when a field (search) still has focus.
+      const fromMenu = (e as unknown as Record<string, unknown>)[MENU_ACTION_FLAG] !== undefined;
+      if (typing && !fromMenu) return;
 
       if (eventMatchesShortcut(e, "newMessage")) {
         e.preventDefault();

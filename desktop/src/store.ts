@@ -2,7 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 import { createKeyedMemo, createLastValueMemo, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
-import { desktopAPI, type Bootstrap, type BootstrapFlags, type DataMode, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type DataMode, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { noteThreadOpened } from "./replyFocus";
 import { conversationTitle, snippet } from "./format";
@@ -38,6 +38,7 @@ import {
 } from "./reviewWindow";
 import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
+import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches } from "./mailSearch";
 import { filesPreview, isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
 import type {
@@ -138,7 +139,7 @@ import {
 } from "./scheduledSends";
 import { dismissActionToast, pushActionToast } from "./actionToast";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
-import { createPrefetcher } from "./prefetch";
+import { createHoverPrefetcher, createPrefetcher } from "./prefetch";
 import { writeFailureToast } from "./writeFailure";
 import {
   focusListRow,
@@ -1160,24 +1161,55 @@ const threadPrefetcher = createPrefetcher({
   fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
 });
 
+const hoverPrefetcher = createHoverPrefetcher({
+  needsBody: (id) =>
+    state.dataMode === "real" &&
+    id !== state.selectedID &&
+    (state.messages[id] ?? []).some((message) => message.isPartial),
+  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
+});
+
+/** Pointer rested on a list row: warm that thread's full body before the click. */
+export function warmThreadOnHover(id: string) {
+  hoverPrefetcher.enter(id);
+}
+
+export function leaveThreadHover(id: string) {
+  hoverPrefetcher.leave(id);
+}
+
 /** What main last sent (before this window's overlays) and where it sits in the push stream. */
 let rawMail: RawMailbox | null = null;
 let mailSeq = 0;
 /** Banner click that arrived before the thread was in this window. */
-let notifiedConversationID: string | null = null;
+const notifiedOpen = new NotificationOpenQueue();
 
 function requestOpenNotifiedConversation(id: string) {
-  const clean = id.trim();
-  if (!clean) return;
-  notifiedConversationID = clean;
+  notifiedOpen.request(id);
   revealNotifiedConversation();
 }
 
+/**
+ * Open the banner's thread wherever it lives: switch to its mailbox, label, tab or bucket,
+ * and leave a search or split that would keep it off screen. Then tell main it opened.
+ */
 function revealNotifiedConversation() {
-  const id = notifiedConversationID;
-  if (!id || !state.conversations.some((item) => item.id === id)) return;
-  notifiedConversationID = null;
-  actions().openConversation(id);
+  if (!notifiedOpen.pending()) return;
+  const plan = notifiedOpen.take({
+    conversationIDs: state.conversations.map((item) => item.id),
+    search: state.search,
+    remoteSearch: state.remoteSearch,
+    threadLayout: state.threadLayout,
+  });
+  if (!plan) return;
+  readingClosed = false;
+  if (plan.clearSearch) {
+    cancelRemoteSearch();
+    set({ search: "", remoteSearch: null });
+  }
+  if (plan.dropLayout) set({ threadLayout: null });
+  actions().openConversation(plan.conversationID);
+  desktopAPI()?.openedConversation?.(plan.conversationID);
 }
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
@@ -1283,11 +1315,19 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   applyDueSnoozes();
 }
 
-const hydratedPartialKeys = new Set<string>();
+const hydratedPartialKeys = new Map<string, number>();
+/** A fetch that came back with the message still a snippet (offline, a failed call) tries again after these waits. */
+const PARTIAL_RETRY_MS = [1500, 5000, 15000];
 
-/** A live sync only carries Gmail's snippet. Fetch the open thread so the signature and phone are intact. */
+/**
+ * A live sync only carries Gmail's snippet. Fetch the full body of every open thread right away,
+ * at interactive priority. Runs after a full snapshot and after every live delta: a new message
+ * that lands in the thread you are reading used to sit on "Loading the rest" until you clicked away.
+ */
 function hydrateOpenPartials() {
   if (state.dataMode !== "real") return;
+  const api = desktopAPI();
+  if (!api) return;
   const ids = new Set<string>();
   if (state.selectedID) ids.add(state.selectedID);
   for (const id of state.threadLayout?.ids ?? []) ids.add(id);
@@ -1296,8 +1336,25 @@ function hydrateOpenPartials() {
     if (!partials.length) continue;
     const key = `${id}:${partials.join(",")}`;
     if (hydratedPartialKeys.has(key)) continue;
-    hydratedPartialKeys.add(key);
-    void desktopAPI()?.hydrateThread(id);
+    hydratedPartialKeys.set(key, 0);
+    void hydrateUntilFull(api, id, key);
+  }
+}
+
+async function hydrateUntilFull(api: DesktopAPI, id: string, key: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    await api.hydrateThread(id).catch(() => undefined);
+    const stillPartial = (state.messages[id] ?? []).some((message) => message.isPartial);
+    const stillOpen = state.selectedID === id || Boolean(state.threadLayout?.ids.includes(id));
+    if (!stillPartial || !stillOpen) return;
+    const wait = PARTIAL_RETRY_MS[attempt];
+    if (wait === undefined) {
+      // Out of retries. Forget the key so the next open or push tries again.
+      hydratedPartialKeys.delete(key);
+      return;
+    }
+    hydratedPartialKeys.set(key, attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
 }
 
@@ -1441,6 +1498,7 @@ function applyDelta(delta: MailDelta) {
     conversations: changed,
     messages: delta.messages,
   });
+  hydrateOpenPartials();
   revealNotifiedConversation();
   applyDueSnoozes();
 }
@@ -1591,6 +1649,8 @@ export async function boot() {
     });
     applyDueSnoozes();
   }
+  // Subscribed and holding the first snapshot: banner opens can come now (see notificationOpenRouter.ts).
+  api.rendererReady?.();
   startSnoozeClock();
   syncAllSnoozeNotifications();
   let notifyPref = getAppPrefs().desktopNotificationsEnabled;

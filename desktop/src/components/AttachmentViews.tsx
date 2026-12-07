@@ -816,8 +816,10 @@ export function ThreadAttachmentRail({
     return (
       <div className="thread-files-empty">
         <EmptyState
+          well
+          kicker="Files"
           title="No attachments"
-          detail="Files in this conversation will show up here."
+          detail="Files shared in this conversation appear here."
           art={<EmptyIllustration name="no-attachments" />}
         />
       </div>

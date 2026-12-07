@@ -12,6 +12,7 @@ import {
   bundlePathFromExecPath,
   createIconApplier,
   parseAppIconStyle,
+  quitBundleIconAction,
   resolveAppIconStyle,
   type AppIconStyle,
   type AppIconTarget,
@@ -83,6 +84,29 @@ test("the app's own icon is written when missing or stale, and removed for Syste
   assert.equal(bundleIconAction({ target: "system", written: "dark", hasCustomIcon: true }), "clear");
   assert.equal(bundleIconAction({ target: "system", written: null, hasCustomIcon: true }), "clear");
   assert.equal(bundleIconAction({ target: "system", written: "system", hasCustomIcon: false }), "none");
+});
+
+test("a normal quit re-checks the icon on the app and asks macOS to re-read it", () => {
+  // The common case: the pick is on the app. The Dock still has to be told, or it keeps its cached default.
+  assert.equal(quitBundleIconAction({ target: "dark", hasCustomIcon: true, stagedUpdate: false }), "refresh");
+  assert.equal(quitBundleIconAction({ target: "clear-light", hasCustomIcon: true, stagedUpdate: false }), "refresh");
+  // The file went missing while z8l ran: put it back before the Dock redraws.
+  assert.equal(quitBundleIconAction({ target: "dark", hasCustomIcon: false, stagedUpdate: false }), "write");
+  // System has no file, and an update swap needs the plain signed bundle.
+  assert.equal(quitBundleIconAction({ target: "system", hasCustomIcon: false, stagedUpdate: false }), "skip");
+  assert.equal(quitBundleIconAction({ target: "system", hasCustomIcon: true, stagedUpdate: false }), "skip");
+  assert.equal(quitBundleIconAction({ target: "dark", hasCustomIcon: true, stagedUpdate: true }), "skip");
+  assert.equal(quitBundleIconAction({ target: "dark", hasCustomIcon: false, stagedUpdate: true }), "skip");
+});
+
+test("the helper tells macOS about every icon change, and the app loads that call", () => {
+  const swift = fs.readFileSync(path.join(here, "..", "helpers", "AppIcon.swift"), "utf8");
+  const ts = fs.readFileSync(path.join(here, "..", "electron", "appIcon.ts"), "utf8");
+  assert.match(swift, /@_cdecl\("z8l_refresh_bundle_icon"\)/);
+  // setIcon and the clear both go through the refresh, not just the standalone call.
+  assert.equal((swift.match(/refreshIconCaches\(bundle\)/g) ?? []).length, 3);
+  assert.match(swift, /noteFileSystemChanged/);
+  assert.match(ts, /z8l_refresh_bundle_icon\(const char \*bundle\)/);
 });
 
 test("the window launch argument round-trips every choice", () => {

@@ -36,7 +36,7 @@ export function listStatePreview(): ListStatePreview {
   return "off";
 }
 
-export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error" | "home" | "focus" | "return";
+export type GrokPreviewMode = "on" | "off" | "unconfigured" | "error" | "home" | "focus" | "return" | "sending" | "sending-custom" | "sent";
 
 export type GrokPreview = {
   mode: GrokPreviewMode;
@@ -624,7 +624,7 @@ const GROK_PREVIEW_ON: GrokPreview = { mode: "on", item: "" };
 
 /**
  * Grok Bot fixtures in UI preview.
- * `?grok=home|focus|return|warn|error|off` (also `unconfigured` / `key`).
+ * `?grok=home|focus|return|warn|error|off|sending|sent` (also `unconfigured` / `key`).
  * `home` opens the modal. `focus` opens with an example chip or action focused.
  * `item` overrides the focused `data-grok-key` (`summarize` by default for `focus`).
  * `return` leaves the header Grok Bot button focused with the presence ring, as after Escape.
@@ -640,14 +640,14 @@ export function grokPreview(): GrokPreview {
   if (raw === "0" || raw === "off") return { mode: "off", item };
   if (raw === "unconfigured" || raw === "warn" || raw === "key") return { mode: "unconfigured", item };
   if (raw === "error") return { mode: "error", item };
-  if (raw === "home" || raw === "focus" || raw === "return") return { mode: raw, item };
+  if (raw === "home" || raw === "focus" || raw === "return" || raw === "sending" || raw === "sending-custom" || raw === "sent") return { mode: raw, item };
   return { mode: "on", item };
 }
 
 /** Chip or action key to focus inside a seeded Grok modal. Null keeps the prompt. */
 export function grokPreviewFocusKey(preview: GrokPreview): string | null {
   if (preview.mode === "focus") return preview.item || "summarize";
-  if (preview.mode === "home" || preview.mode === "error" || preview.mode === "unconfigured" || preview.mode === "off") {
+  if (preview.mode === "home" || preview.mode === "sending" || preview.mode === "sending-custom" || preview.mode === "sent" || preview.mode === "error" || preview.mode === "unconfigured" || preview.mode === "off") {
     return preview.item || null;
   }
   return null;
@@ -656,6 +656,18 @@ export function grokPreviewFocusKey(preview: GrokPreview): string | null {
 /** Header button that a `?grok=` seed should open or ring. */
 export function grokPreviewOpener(root: ParentNode): HTMLElement | null {
   return root.querySelector<HTMLElement>("[data-grok-opener]");
+}
+
+export type GrokTestPreview = "off" | "sending" | "ok" | "error";
+
+/**
+ * Settings → Grok Bot test row in UI preview. `?grokTest=sending|ok|error` seeds that state.
+ * A click on Send test in preview runs a fake 600 ms send that ends in `ok`, or in `error` for `?grokTest=error`.
+ */
+export function grokTestPreview(): GrokTestPreview {
+  if (!UI_PREVIEW || typeof window === "undefined") return "off";
+  const raw = (new URLSearchParams(window.location.search).get("grokTest") ?? "").trim().toLowerCase();
+  return raw === "sending" || raw === "ok" || raw === "error" ? raw : "off";
 }
 
 export function grokPreviewMode(): GrokPreviewMode {
@@ -858,8 +870,8 @@ export type FilesPreview = {
   rail: boolean;
   /** `?filesq=` types into the Files view filter. */
   filter: string;
-  /** `?remote=loading|error` shows the Gmail status line under the files in the command bar. */
-  remote: "off" | "loading" | "error";
+  /** `?remote=loading|error|ratelimit` shows the Gmail status line under the files in the command bar. */
+  remote: "off" | "loading" | "error" | "ratelimit";
 };
 
 const FILES_PREVIEW_OFF: FilesPreview = { seed: false, rail: false, filter: "", remote: "off" };
@@ -878,7 +890,7 @@ export function filesPreview(): FilesPreview {
     seed: true,
     rail: raw === "rail",
     filter: params.get("filesq") ?? "",
-    remote: remote === "loading" || remote === "error" ? remote : "off",
+    remote: remote === "loading" || remote === "error" || remote === "ratelimit" ? remote : "off",
   };
 }
 

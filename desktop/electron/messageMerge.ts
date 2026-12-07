@@ -1,0 +1,40 @@
+import type { Message } from "./types.js";
+
+/** A metadata sync is a snippet. Keep the body, quote, and signature already fetched. */
+function keepFullBody(prev: Message | undefined, next: Message): Message {
+  if (!prev || !next.isPartial) return next;
+  if (prev.isPartial) return keepKnownFiles(prev, next);
+  return {
+    ...prev,
+    unread: next.unread,
+    isDraft: next.isDraft,
+    recipientEmails: next.recipientEmails.length ? next.recipientEmails : prev.recipientEmails,
+  };
+}
+
+export function mergeMessages(
+  existing: Message[] | undefined,
+  incoming: Message[],
+  replace = false,
+): Message[] {
+  if (!incoming.length) return replace ? [] : (existing ?? []);
+  if (!existing?.length) return incoming;
+  if (replace) {
+    const prevById = new Map(existing.map((message) => [message.id, message]));
+    return incoming.map((next) => keepFullBody(prevById.get(next.id), next));
+  }
+  const incomingPartial = incoming.every((m) => m.isPartial);
+  const existingFull = existing.some((m) => !m.isPartial);
+  if (incomingPartial && existingFull) return existing;
+  const prevById = new Map(existing.map((message) => [message.id, message]));
+  return incoming.map((next) => keepKnownFiles(prevById.get(next.id), next));
+}
+
+/**
+ * A Gmail message's parts never change. A later metadata sync has none, so it keeps the file list an
+ * earlier attachment-search fetch found, and the files stay findable.
+ */
+function keepKnownFiles(prev: Message | undefined, next: Message): Message {
+  if (!prev?.attachments.length || next.attachments.length || !next.isPartial) return next;
+  return { ...next, attachments: prev.attachments };
+}

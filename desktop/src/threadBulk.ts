@@ -1,3 +1,4 @@
+import { ArchiveFlipGuard, planArchive } from "./archiveIntent";
 import { isThreadMuted, setThreadMuted } from "./appPrefs";
 import { desktopAPI } from "./desktopApi";
 import { actions, beginMailboxAction, endMailboxAction, getState, listedConversations } from "./store";
@@ -112,8 +113,25 @@ export function runBulk(ids: string[], apply: (id: string) => void, removes: boo
   }
 }
 
+const archiveFlipGuard = new ArchiveFlipGuard();
+
+/**
+ * Archive, or Restore from Archive. The direction is decided once for the whole set, and an accidental
+ * double tap on one thread is ignored instead of undoing the first.
+ */
 export function bulkArchive(ids: string[]) {
-  runBulk(ids, (id) => actions().archive(id), true);
+  const items = ids.flatMap((id) => {
+    const conversation = getState().conversations.find((item) => item.id === id);
+    return conversation ? [{ id, mailbox: conversation.mailbox }] : [];
+  });
+  const plan = planArchive(items);
+  if (plan.direction === "none") return;
+  const direction = plan.direction;
+  const now = Date.now();
+  const fresh = plan.ids.filter((id) => !archiveFlipGuard.shouldSkip(id, direction, now));
+  if (fresh.length === 0) return;
+  for (const id of fresh) archiveFlipGuard.note(id, direction, now);
+  runBulk(fresh, (id) => actions().archive(id), true);
 }
 
 export function bulkTrash(ids: string[]) {

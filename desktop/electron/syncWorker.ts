@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
+import { userDataDir } from "./paths.js";
 import { googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
@@ -44,10 +46,12 @@ import {
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { takePendingConversationOpen } from "./mailWatchMain.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
-import { Priority, type PriorityValue } from "./gmailQuota.js";
+import { Priority, realClock, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
 import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
+import { LabelOutbox, OutboxRunner, type ArchiveIntent } from "./labelOutbox.js";
+import { fileOutboxStorage } from "./labelOutboxStore.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
@@ -138,12 +142,17 @@ class SyncWorker {
   private lastFlagsKey = "";
 
   private get cache(): MailCache {
-    if (!this.loadedCache) this.loadedCache = mailStore.load();
+    if (!this.loadedCache) this.loadedCache = this.outbox.reconcile(mailStore.load());
     return this.loadedCache;
   }
 
+  /**
+   * Every cache write goes through here, so a read from Gmail that started before an archive landed
+   * (incremental sync, peek, paging, search, hydrate, full sync) cannot put INBOX back on a thread
+   * whose archive is pending or just confirmed. See labelOutbox.ts.
+   */
   private set cache(value: MailCache) {
-    this.loadedCache = value;
+    this.loadedCache = this.outbox.reconcile(value);
   }
   private signingIn = false;
   private authError: string | null = null;
@@ -165,6 +174,15 @@ class SyncWorker {
       onFailed: (entries, message) => this.rollBackLabelWrites(entries, message),
     },
   );
+  /** Archive and Unarchive intents: on disk the moment they are made, retried until Gmail has them. */
+  private readonly outboxStorage = fileOutboxStorage(() => path.join(userDataDir(), "label-outbox.json"));
+  private readonly outbox = new LabelOutbox(this.outboxStorage, realClock);
+  private readonly outboxRunner = new OutboxRunner(this.outbox, {
+    clock: realClock,
+    send: (intent, attempt) => this.sendIntent(intent, attempt.forceRefresh),
+    onGaveUp: (intent, message) => this.rollBackIntent(intent, message),
+  });
+  private outboxTimer: ReturnType<typeof setTimeout> | null = null;
   private resyncGate = new ResyncGate();
   private hydrating = new Set<string>();
   private olderFlight = new Map<string, Promise<{ added: number; exhausted: boolean }>>();
@@ -217,6 +235,8 @@ class SyncWorker {
       this.persist();
     }
     if (this.prefs.dataMode === "real" && session) {
+      // Archives that were still waiting for Gmail when the app last quit go out now.
+      this.kickOutbox();
       if (this.inQuotaBackoff()) {
         this.sweepQuotaBackoff(false);
       } else {
@@ -345,6 +365,7 @@ class SyncWorker {
     const session = tokenStore.load();
     if (session) tokenStore.delete(session.email);
     this.stopLive();
+    this.outbox.clear();
     mailStore.clear();
     this.cache = emptyMail();
     this.authError = null;
@@ -390,6 +411,7 @@ class SyncWorker {
   }
 
   async setSpam(conversationID: string, spam: boolean): Promise<void> {
+    this.cancelIntentFor(conversationID);
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
     this.cache = patchConversation(this.cache, conversationID, {
@@ -1055,27 +1077,118 @@ class SyncWorker {
   }
 
   async archive(conversationID: string): Promise<void> {
-    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
-    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
-    this.cache = patchConversation(this.cache, conversationID, { mailbox: "archive", inboxTab: null });
-    this.persist();
-    this.push();
-    if (conversation?.forkParentID) return;
-    await this.modify("archive", conversationID, [], ["INBOX"], undo);
+    this.moveToInboxOrArchive(conversationID, "archive");
   }
 
   async unarchive(conversationID: string): Promise<void> {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation || conversation.mailbox !== "archive") return;
-    const undo = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
-    this.cache = patchConversation(this.cache, conversationID, {
-      mailbox: "inbox",
-      inboxTab: conversation.inboxTab ?? "primary",
-    });
+    this.moveToInboxOrArchive(conversationID, "unarchive");
+  }
+
+  /**
+   * Show the change now, then record it as a durable intent. The Gmail write, its retries, and keeping
+   * sync from undoing it all belong to the outbox. Returns as soon as the intent is on disk.
+   */
+  private moveToInboxOrArchive(conversationID: string, kind: "archive" | "unarchive"): void {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    const threadID = conversation.gmailThreadID;
+    const live = Boolean(threadID) && !conversation.forkParentID && this.prefs.dataMode === "real";
+    const prev = { mailbox: conversation.mailbox, inboxTab: conversation.inboxTab };
+    // The intent must exist before the cache changes, or the cache setter would not guard the new state.
+    if (live && threadID) {
+      this.outbox.enqueue({
+        threadID,
+        conversationID,
+        kind,
+        account: this.cache.account?.email ?? tokenStore.load()?.email ?? "",
+        prev,
+        knownMessageIDs: (this.cache.messages[conversationID] ?? [])
+          .map((m) => m.gmailMessageID)
+          .filter((id): id is string => Boolean(id)),
+      });
+    }
+    this.cache = patchConversation(
+      this.cache,
+      conversationID,
+      kind === "archive"
+        ? { mailbox: "archive", inboxTab: null }
+        : { mailbox: "inbox", inboxTab: conversation.inboxTab ?? "primary" },
+    );
     this.persist();
     this.push();
-    if (conversation.forkParentID) return;
-    await this.modify("unarchive", conversationID, ["INBOX"], [], undo);
+    if (live) this.kickOutbox();
+  }
+
+  /** A write from another path (spam, trash) takes over the thread's labels. Drop any archive intent so it cannot fight it. */
+  private cancelIntentFor(conversationID: string): void {
+    const threadID = this.cache.conversations.find((c) => c.id === conversationID)?.gmailThreadID;
+    if (threadID) this.outbox.cancel(threadID);
+  }
+
+  private async sendIntent(intent: ArchiveIntent, forceRefresh: boolean): Promise<void> {
+    if (!tokenStore.load()) throw new Error("Not signed in to Gmail.");
+    const add = intent.kind === "unarchive" ? ["INBOX"] : [];
+    const remove = intent.kind === "archive" ? ["INBOX"] : [];
+    try {
+      const token = await validAccessToken(forceRefresh);
+      this.echoes.note([intent.threadID], add, remove);
+      // Thread level on purpose: it covers a message that arrived after the cache was read, which a
+      // batchModify of cached message ids would leave in the inbox.
+      await new GmailAPIClient(token, { priority: Priority.interactive }).modifyThread(intent.threadID, add, remove);
+    } catch (error) {
+      console.log(`[z8l] ${intent.kind} failed (will retry if it can):`, messageOf(error));
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      throw error;
+    }
+  }
+
+  /** Gmail refused for good, or the retries ran out. Put the thread back where it was, say so, and offer Retry. */
+  private rollBackIntent(intent: ArchiveIntent, message: string): void {
+    const current = this.cache.conversations.find((c) => c.id === intent.conversationID);
+    if (current) {
+      const target = intent.kind === "archive" ? "archive" : "inbox";
+      if (current.mailbox === target) {
+        this.cache = patchConversation(
+          this.cache,
+          intent.conversationID,
+          intent.kind === "archive"
+            ? { mailbox: intent.prev.mailbox, inboxTab: intent.prev.inboxTab }
+            : { mailbox: "archive", inboxTab: null },
+        );
+        this.persist();
+        this.push();
+      }
+    }
+    const payload: WriteFailure = { op: intent.kind, conversationID: intent.conversationID, message };
+    broadcastToWindows("z8l:write-failed", payload);
+  }
+
+  /** A sync just reached Gmail, so the network is up: do not make waiting archives sit out their backoff. */
+  private outboxOnline(): void {
+    if (this.outbox.size === 0) return;
+    this.outbox.retryNow();
+    this.kickOutbox();
+  }
+
+  private kickOutbox(): void {
+    void this.outboxRunner
+      .tick()
+      .catch((error) => console.log("[z8l] label outbox:", messageOf(error)))
+      .finally(() => this.scheduleOutbox());
+  }
+
+  private scheduleOutbox(): void {
+    if (this.outboxTimer) clearTimeout(this.outboxTimer);
+    this.outboxTimer = null;
+    const at = this.outbox.nextWakeAt();
+    if (at === null) return;
+    this.outboxTimer = setTimeout(() => {
+      this.outboxTimer = null;
+      this.kickOutbox();
+    }, Math.max(50, at - Date.now()));
+    this.outboxTimer.unref?.();
   }
 
   async trash(conversationID: string): Promise<void> {
@@ -1083,6 +1196,7 @@ class SyncWorker {
       console.warn("[z8l] trash got a local compose draft; the renderer owns those:", conversationID);
       return;
     }
+    this.cancelIntentFor(conversationID);
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
     if (conversation.mailbox === "drafts") {
@@ -1299,6 +1413,7 @@ class SyncWorker {
         await this.runSync(kind, userVisible, false);
         this.authError = null;
         this.clearQuotaBackoff();
+        this.outboxOnline();
         return true;
       } catch (error) {
         if (error instanceof GmailAPIError && error.isUnauthorized) {
@@ -1306,6 +1421,7 @@ class SyncWorker {
           await this.runSync(kind, userVisible, true);
           this.authError = null;
           this.clearQuotaBackoff();
+          this.outboxOnline();
           return true;
         }
         throw error;
@@ -1602,6 +1718,7 @@ class SyncWorker {
 
   /** Write any pending cache change now (quit). */
   flushCache(): void {
+    this.outboxStorage.flush();
     mailStore.flushSync();
   }
 

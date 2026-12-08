@@ -1,4 +1,10 @@
+import { NAME_RANK, nameSourceOf } from "./personNames.js";
 import type { Person } from "./types.js";
+
+export type ProfileOptions = {
+  /** The person is the account owner (or a send-as alias). Their name is never taken from a signature. */
+  isSelf?: boolean;
+};
 
 export type PersonProfile = {
   inferredName: string;
@@ -9,13 +15,23 @@ export type PersonProfile = {
   address: string;
 };
 
-export function applyingProfile(person: Person, profile: PersonProfile, signature = ""): Person {
+export function applyingProfile(
+  person: Person,
+  profile: PersonProfile,
+  signature = "",
+  options: ProfileOptions = {},
+): Person {
   const inferred = isSignaturePlaceholderName(profile.inferredName) ? "" : profile.inferredName;
   const current =
     person.nameLocked || !isSignaturePlaceholderName(person.name)
       ? person.name
       : person.email.split("@")[0] || person.name;
-  const name = person.nameLocked || !inferred ? current : richerName(current, inferred, person.email);
+  // A signature is only a guess at a name. It never replaces a name from a stronger source
+  // (the sender's own From header, a Google contact) and never renames the account owner.
+  const signatureMayRename =
+    !options.isSelf && NAME_RANK[nameSourceOf(person)] <= NAME_RANK.signature;
+  const name =
+    person.nameLocked || !inferred || !signatureMayRename ? current : richerName(current, inferred, person.email);
   return {
     ...person,
     name,
@@ -74,11 +90,27 @@ export function parseProfile(signature: string, senderName: string, senderEmail:
     }
     if (!profile.company && looksLikeCompany(line)) profile.company = line;
   }
-  if (addressParts.length) profile.address = addressParts.join(", ");
+  if (addressParts.length) profile.address = dedupeAddressParts(addressParts).join(", ");
   if (!profile.inferredName && looksLikePersonName(senderName) && !isSignaturePlaceholderName(senderName)) {
     profile.inferredName = senderName;
   }
   return profile;
+}
+
+/** Drop a repeated address line, and a line that is only part of another line (city/state/zip again). */
+export function dedupeAddressParts(parts: string[]): string[] {
+  const fold = (value: string) => value.toLowerCase().replace(/[\s,]+/g, " ").trim();
+  const kept: string[] = [];
+  for (const part of parts) {
+    const folded = fold(part);
+    if (!folded) continue;
+    if (kept.some((other) => ` ${fold(other)} `.includes(` ${folded} `))) continue;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (` ${folded} `.includes(` ${fold(kept[i]!)} `)) kept.splice(i, 1);
+    }
+    kept.push(part.trim());
+  }
+  return kept;
 }
 
 function initialsFrom(name: string): string {
@@ -172,6 +204,7 @@ function isTitle(line: string): boolean {
 
 function looksLikePersonName(line: string): boolean {
   if (isSignaturePlaceholderName(line)) return false;
+  if (isTitle(line)) return false;
   const words = line.split(/\s+/);
   if (words.length < 2 || words.length > 4 || line.length > 40 || /\d/.test(line)) return false;
   if (looksLikeSentence(line)) return false;
@@ -206,12 +239,28 @@ function looksLikeSentence(line: string): boolean {
   return line.endsWith(".") && words.length >= 5;
 }
 
+const CLOSINGS = [
+  "thanks", "thank you", "thanks again", "thanks so much", "many thanks", "best", "best regards", "kind regards",
+  "warm regards", "regards", "cheers", "sincerely", "sincerely yours", "warmly", "take care", "talk soon",
+  "all the best", "thanks regards", "thank u", "thx", "ty", "respectfully", "yours", "yours truly", "cordially",
+];
+
+/**
+ * A sign-off, alone ("Thanks,") or with the sender's name on the same line ("Thanks,Dean", "Best - Jordan").
+ * Older builds read "Thanks,Dean" as a company, so the popover said "Project Manager · Thanks,Dean".
+ */
 function isClosing(line: string): boolean {
-  const folded = line.toLowerCase().replace(/[,.!\s]+$/g, "");
-  return [
-    "thanks", "thank you", "thanks!", "best", "best regards", "kind regards",
-    "regards", "cheers", "sincerely", "warmly", "take care", "talk soon",
-  ].includes(folded);
+  const folded = line.toLowerCase().replace(/\s+/g, " ").trim();
+  const bare = folded.replace(/[,.!\s]+$/g, "");
+  if (CLOSINGS.includes(bare)) return true;
+  if (CLOSINGS.includes(folded.replace(/\s*(?:&|and)\s*/g, " ").replace(/\s+/g, " "))) return true;
+  const split = /^([a-z][a-z ]*?)\s*[,\-–—!]\s*(\S.*)$/.exec(folded);
+  if (!split) return false;
+  const lead = split[1]!.trim();
+  const rest = split[2]!.replace(/[,.!\s]+$/g, "").trim();
+  if (!CLOSINGS.includes(lead)) return false;
+  const words = rest.split(" ").filter(Boolean);
+  return words.length >= 1 && words.length <= 3 && !/\d|@/.test(rest);
 }
 
 function isDeviceFooter(line: string): boolean {

@@ -1,0 +1,317 @@
+/* Spreadsheet preview in the attachment viewer. Tokens follow the app theme (light and dark). */
+
+/* The card takes the sheet's size, up to most of the window. */
+.attach-preview-card.file-preview-card.has-sheet {
+  width: max-content;
+  min-width: min(560px, calc(100vw - 40px));
+  max-width: min(1120px, calc(100vw - 40px));
+  max-height: min(90vh, calc(100vh - 40px));
+}
+
+.file-preview-card > .attach-preview-body.has-sheet {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  max-height: calc(90vh - 132px);
+  overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.file-preview-card > .attach-preview-body.has-sheet > .attach-preview-zoom {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.sheet-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.sheet-preview.is-message {
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: min(560px, calc(100vw - 80px));
+  min-height: 240px;
+}
+
+.sheet-preview.is-message .empty-state,
+.sheet-preview.is-message [class*="detail"] {
+  max-width: 420px;
+}
+
+.sheet-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 3px 6px 3px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-status-sep {
+  color: var(--text-3);
+}
+
+.sheet-selection-label {
+  color: var(--text);
+  font-weight: 560;
+}
+
+.sheet-find {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sheet-find-input {
+  width: 180px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, var(--text) 10%);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elev));
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.sheet-find-input:focus-visible {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.sheet-find-count {
+  min-width: 64px;
+  padding: 0 4px;
+  text-align: right;
+  color: var(--text-3);
+}
+
+.sheet-find-btn,
+.sheet-find-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sheet-find-btn:hover:not(:disabled),
+.sheet-find-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sheet-find-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sheet-find-btn:focus-visible,
+.sheet-find-toggle:focus-visible,
+.sheet-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.sheet-cap-notice {
+  margin: 0;
+  padding: 5px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.sheet-scroll {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  background: var(--bg-elev);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 32%, transparent) transparent;
+}
+
+.sheet-grid {
+  position: relative;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: cell;
+}
+
+.sheet-grid:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.sheet-col-heads {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, var(--text) 6%);
+}
+
+.sheet-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  border-right: 1px solid color-mix(in srgb, var(--border) 90%, var(--text) 6%);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 90%, var(--text) 6%);
+}
+
+.sheet-col-head {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-right: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.sheet-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.sheet-row-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding-right: 8px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  border-right: 1px solid color-mix(in srgb, var(--border) 90%, var(--text) 6%);
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sheet-col-head.is-in-selection,
+.sheet-row-head.is-in-selection {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-elev));
+  color: var(--text);
+}
+
+.sheet-cell {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  line-height: 25px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.sheet-cell.is-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheet-cell.is-selected {
+  background: var(--accent-soft);
+}
+
+.sheet-cell.is-hit {
+  background: color-mix(in srgb, #e0b15a 32%, transparent);
+}
+
+.sheet-cell.is-active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.sheet-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 4px 8px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+  background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sheet-tab {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sheet-tab:hover:not(.is-active) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sheet-tab.is-active {
+  border-color: color-mix(in srgb, var(--border) 90%, var(--text) 6%);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--accent);
+}

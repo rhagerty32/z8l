@@ -47,7 +47,12 @@ import {
   type ZoomAnchor,
 } from "../previewZoom";
 import { restoreContextMenuFocus } from "./ContextMenu";
+import { lazyView } from "./lazyView";
+import { isSheetAttachment } from "../sheet/detect";
 import { EmptyState } from "./EmptyState";
+
+/** Spreadsheet viewer (CSV/TSV/Excel). Its own chunk, loaded only when a spreadsheet opens. */
+const SheetPreview = lazyView(() => import("./SheetPreview"), "SheetPreview");
 
 /** The attachment viewer modal. Loaded on first open, so it stays out of the startup chunk. */
 
@@ -393,7 +398,8 @@ export function AttachmentPreview({
   const [pdfPages, setPdfPages] = useState<PdfPageImage[]>([]);
   const [pdfFailed, setPdfFailed] = useState(false);
   const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
-  const textFile = Boolean(previewSrc) && !pdf && !image && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
+  const sheet = Boolean(previewSrc) && isSheetAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
+  const textFile = Boolean(previewSrc) && !pdf && !image && !sheet && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
   const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const textEnsurers = useRef(new Map<number, () => Promise<void>>());
@@ -1006,6 +1012,8 @@ export function AttachmentPreview({
         ))}
       </div>
     );
+  } else if (sheet && previewSrc) {
+    body = <SheetPreview src={previewSrc} filename={attachment.filename} mime={attachment.mimeType ?? mimeFromSrc(previewSrc)} />;
   } else if (textFile && textPreview) {
     body = (
       <div className="attach-preview-text-wrap">
@@ -1080,7 +1088,7 @@ export function AttachmentPreview({
       {inline ? <div ref={scrimRef} className="inline-zoom-scrim" aria-hidden="true" /> : null}
       <div
         ref={dialogRef}
-        className={inline ? "attach-preview-card file-preview-card is-inline-image" : "attach-preview-card file-preview-card"}
+        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby="attach-preview-title"
@@ -1114,7 +1122,7 @@ export function AttachmentPreview({
           </button>
         </header>
         <div
-          className={["attach-preview-body", heldFrame || frame ? "is-locked" : "", textFile && textPreview ? "has-text" : ""].filter(Boolean).join(" ")}
+          className={["attach-preview-body", heldFrame || frame ? "is-locked" : "", textFile && textPreview ? "has-text" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
           ref={(el) => {
             bodyRef.current = el;
             setScrollRoot(el);

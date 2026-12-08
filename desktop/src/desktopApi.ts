@@ -138,6 +138,25 @@ export type SendMailAttachment = {
   fileURL?: string;
 };
 
+export type SendReactionPayload = {
+  to: string[];
+  cc: string[];
+  subject: string;
+  emoji: string;
+  /** Gmail thread to reply in. */
+  threadId?: string;
+  /** RFC Message-ID of the message being reacted to (single). */
+  inReplyTo: string;
+  references?: string;
+};
+
+export type SendReactionResult = {
+  /** Gmail id of the sent reaction email. Empty in demo mode, where nothing is sent. */
+  gmailMessageID: string;
+  threadId?: string;
+  demo?: boolean;
+};
+
 export type SendMailPayload = {
   kind: "reply" | "new";
   optimisticConversationID: string;
@@ -441,6 +460,8 @@ export type DesktopAPI = {
   /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
   hashAttachments?: (items: FetchAttachmentPayload[]) => Promise<Record<string, string>>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
+  /** Sends a Gmail-style emoji reaction email in the thread. */
+  sendReaction?: (payload: SendReactionPayload) => Promise<SendReactionResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
   cancelScheduledMail?: (payload: CancelScheduledMailPayload) => Promise<void>;
   sendReviewPreview?: (payload: ReviewPreviewPayload) => Promise<ReviewPreviewResult>;
@@ -468,6 +489,8 @@ export type DesktopAPI = {
   setSpam?: (id: string, spam: boolean) => Promise<void>;
   deleteMessage?: (conversationID: string, messageID: string) => Promise<void>;
   renamePerson?: (email: string, name: string) => Promise<Bootstrap>;
+  loadContactOverrides?: () => Promise<Record<string, unknown>>;
+  saveContactOverrides?: (overrides: Record<string, unknown>) => Promise<Record<string, unknown>>;
   draftStatus?: () => Promise<DraftStatus>;
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
   hubspotStatus?: () => Promise<{ configured: boolean }>;

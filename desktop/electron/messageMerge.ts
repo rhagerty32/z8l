@@ -35,6 +35,14 @@ export function mergeMessages(
  * earlier attachment-search fetch found, and the files stay findable.
  */
 function keepKnownFiles(prev: Message | undefined, next: Message): Message {
-  if (!prev?.attachments.length || next.attachments.length || !next.isPartial) return next;
-  return { ...next, attachments: prev.attachments };
+  let merged = next;
+  if (prev?.attachments.length && !next.attachments.length && next.isPartial) {
+    merged = { ...merged, attachments: prev.attachments };
+  }
+  // A reaction found in the full MIME stays found when a later metadata sync can only guess from the snippet.
+  const known = prev?.reaction;
+  if (known?.emoji && !merged.reaction?.emoji) {
+    merged = { ...merged, reaction: { ...merged.reaction, ...known } };
+  }
+  return merged;
 }

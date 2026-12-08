@@ -772,7 +772,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             {firstSyncing ? <ListSkeleton label={state.syncLabel} trailing /> : null}
           </>
         )}
-        {olderRequest && showsMail(state) && !olderExhausted && (loadingOlder || olderStalled) ? (
+        {olderRequest && showsMail(state) && !firstSyncing && !firstSyncFailed && !olderExhausted && (loadingOlder || olderStalled) ? (
           <div className="list-older">
             {loadingOlder ? (
               <span>{olderRequest.kind === "search" ? "Searching Gmail…" : "Loading older mail…"}</span>

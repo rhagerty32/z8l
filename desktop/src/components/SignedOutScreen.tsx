@@ -20,7 +20,7 @@ export function SignedOutScreen() {
   return (
     <main className="signed-out-screen" data-signed-out-screen={waiting ? "waiting" : "home"}>
       <div className="signed-out-content">
-        <img className="signed-out-mark is-light" src={markUrl} width={76} height={67} alt="" />
+        <img className="signed-out-mark is-light" src={markUrl} width={76} height={76} alt="" />
         <img className="signed-out-mark is-dark" src={appIconDarkUrl} width={76} height={76} alt="" />
         <h1 className="signed-out-title">Welcome to z8l</h1>
         <p className="signed-out-body">

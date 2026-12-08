@@ -24,6 +24,7 @@ const view = (b) => ({
   google: b.google?.email ?? null,
   conversations: b.conversations.length,
   syncLabel: b.syncLabel,
+  firstSync: b.firstSync,
   authError: b.authError,
   livePollArmed: timers.some((ms) => ms === 60_000 || ms === 120_000),
   hasDataMode: "dataMode" in b,
@@ -74,6 +75,7 @@ if (record) {
   fs.writeFileSync(path.join(record, `${scenario}-events.json`), JSON.stringify(events));
 }
 out.progress = events.filter((e) => e.channel === "z8l:sync-progress").map((e) => e.payload.label);
+out.progressFirstSync = events.filter((e) => e.channel === "z8l:sync-progress").map((e) => e.payload.firstSync);
 w.flushCache();
 console.log("RESULT " + JSON.stringify(out));
 process.exit(0);

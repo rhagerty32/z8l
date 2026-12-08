@@ -109,7 +109,9 @@ function InboxPulse({ state }: { state: ShellState }) {
     const pulse = state.syncLabel
       ? "Syncing…"
       : state.authError
-        ? "Sync paused"
+        ? state.conversations.length === 0
+          ? "Sync failed"
+          : "Sync paused"
         : "All caught up";
     return (
       <div className="sidebar-pulse" role="status">

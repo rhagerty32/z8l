@@ -142,6 +142,7 @@ export function filesPreviewSnapshot(): Bootstrap {
     authError: null,
     syncFraction: 1,
     syncLabel: "",
+    firstSync: false,
     account: { email: ME, displayName: "Jordan Ellis", color: "green" },
     people,
     conversations,

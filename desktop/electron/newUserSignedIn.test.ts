@@ -18,6 +18,7 @@ type View = {
   google: string | null;
   conversations: number;
   syncLabel: string;
+  firstSync: boolean;
   authError: string | null;
   livePollArmed: boolean;
   hasDataMode: boolean;
@@ -28,6 +29,7 @@ type Result = {
   prefsBefore?: Record<string, unknown> | null;
   prefsAfter?: Record<string, unknown> | null;
   progress: string[];
+  progressFirstSync: boolean[];
 };
 
 function run(scenario: string, home: string, extraEnv: Record<string, string> = {}): Result {
@@ -65,6 +67,9 @@ test("fresh install: signed out at launch, then sign-in shows Syncing… and the
 
   assert.equal(r.steps.duringSignIn.google, "cooper@example.com");
   assert.match(r.steps.duringSignIn.syncLabel, /…$/, "syncing state while the first sync runs");
+  assert.equal(r.steps.duringSignIn.firstSync, true, "the first pull of a new account says so (list header, progress line, skeleton rows)");
+  assert.ok(r.progressFirstSync.includes(true), "progress events carry firstSync");
+  assert.equal(r.steps.signInReturned.firstSync, false, "not a first sync once the pull is done");
   assert.ok(r.progress.some((label) => label.startsWith("Syncing")), "progress pushed to the window");
 
   assert.equal(r.steps.signInReturned.google, "cooper@example.com");

@@ -101,9 +101,9 @@ export function SurfaceHint({
 }
 
 /** Row skeletons matched to a conversation row: 7px + 19.5px title + 1px + 16.2px snippet + 8px + 1px border. */
-export function ListSkeleton({ label }: { label: string }) {
+export function ListSkeleton({ label, trailing = false }: { label: string; trailing?: boolean }) {
   return (
-    <div className="list-skeleton" role="status" aria-live="polite" aria-atomic="true" aria-busy="true" aria-label={label}>
+    <div className={trailing ? "list-skeleton is-trailing" : "list-skeleton"} role="status" aria-live="polite" aria-atomic="true" aria-busy="true" aria-label={label}>
       <span className="sr-only">{label}</span>
       {Array.from({ length: 8 }, (_, index) => (
         <div className="list-skeleton-row" key={index} aria-hidden>

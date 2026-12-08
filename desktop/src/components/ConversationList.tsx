@@ -190,6 +190,8 @@ const LIST_KEYS = [
   "threadLayout",
   "uiPreview",
   "syncLabel",
+  "syncFraction",
+  "firstSync",
   "authError",
 ] as const;
 
@@ -225,6 +227,10 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const searchQuery = state.search.trim();
   const searchTerms = useMemo(() => searchHighlightTerms(searchQuery), [searchQuery]);
   const vacant = emptyView(state, prefs.inboxSortMode, listState);
+  // First pull of a new account: the header carries the sync label and a progress line, and skeleton rows wait
+  // under any rows that have arrived. If it failed with nothing loaded, the thread pane holds the error card.
+  const firstSyncing = Boolean(state.google && !state.uiPreview && state.firstSync && state.syncLabel && !state.authError);
+  const firstSyncFailed = Boolean(state.google && !state.uiPreview && state.authError && state.conversations.length === 0);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [threadRaw, setThreadRaw] = useState<{
     conversationID: string;
@@ -657,7 +663,13 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
               {state.remoteSearch?.query === searchQuery && state.remoteSearch.error ? " · Couldn’t search Gmail" : null}
             </div>
           ) : null}
-          {listed.length > 0 ? <div className="list-count">{listed.length}</div> : null}
+          {firstSyncing ? (
+            <div className="list-sync-label" title={state.syncLabel}>
+              {state.syncLabel}
+            </div>
+          ) : listed.length > 0 ? (
+            <div className="list-count">{listed.length}</div>
+          ) : null}
         </div>
         <div className="list-header-actions">
           {searchQuery ? (
@@ -692,10 +704,22 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
           </button>
         </div>
       </header>
+      {firstSyncing ? (
+        <div
+          className="list-sync-progress"
+          role="progressbar"
+          aria-label={state.syncLabel}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(state.syncFraction * 100)}
+        >
+          <span style={{ width: `${Math.round(Math.min(1, Math.max(0.02, state.syncFraction)) * 100)}%` }} />
+        </div>
+      ) : null}
       {multi.ids.length > 0 ? <SelectionBar ids={multi.ids} /> : null}
       <div className="list-scroll" ref={scrollRef}>
         {listed.length === 0 ? (
-          vacant.tone === "loading" ? (
+          firstSyncFailed ? null : vacant.tone === "loading" ? (
             <ListSkeleton label={vacant.title} />
           ) : (
             <EmptyState
@@ -745,6 +769,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                 );
               })}
             </div>
+            {firstSyncing ? <ListSkeleton label={state.syncLabel} trailing /> : null}
           </>
         )}
         {olderRequest && showsMail(state) && !olderExhausted && (loadingOlder || olderStalled) ? (
@@ -1326,6 +1351,7 @@ function emptyView(
     | "remoteSearch"
     | "uiPreview"
     | "syncLabel"
+    | "firstSync"
     | "authError"
     | "google"
     | "conversations"
@@ -1342,8 +1368,9 @@ function emptyView(
   const syncing = preview === "loading" || (state.google && !state.uiPreview && state.syncLabel && !state.authError);
   if (syncing) {
     const title = state.syncLabel || "Syncing mail";
-    // The skeleton stays for a refresh that already has mail. The drawing is the first sync, when the list is blank.
-    if (state.conversations.length === 0) return { title, tone: "default", art: "syncing" };
+    // The first pull of a new account is skeleton rows (the drawing and the label live in the thread pane and the
+    // list header). A later refresh of an empty mailbox keeps the drawing.
+    if (state.conversations.length === 0 && !state.firstSync) return { title, tone: "default", art: "syncing" };
     return { title, tone: "loading" };
   }
   if (preview === "error" || (state.google && !state.uiPreview && state.authError)) {

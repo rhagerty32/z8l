@@ -220,6 +220,11 @@ class SyncWorker {
     return !this.uiPreview && tokenStore.load() !== null;
   }
 
+  /** A sync is running and this account has never finished one (history id lands when the full pull ends). */
+  private get firstSync(): boolean {
+    return this.syncLabel !== "" && !this.cache.historyID;
+  }
+
   restore(): void {
     if (this.uiPreview) {
       this.stopLive();
@@ -286,6 +291,7 @@ class SyncWorker {
       authError: uiPreview ? null : this.authError,
       syncFraction: uiPreview ? 0 : this.syncFraction,
       syncLabel: uiPreview ? "" : this.syncLabel,
+      firstSync: uiPreview ? false : this.firstSync,
       account: session ? this.cache.account : null,
     };
   }
@@ -2080,7 +2086,7 @@ class SyncWorker {
   }
 
   private pushProgress(): void {
-    const payload: SyncProgress = { fraction: this.syncFraction, label: this.syncLabel };
+    const payload: SyncProgress = { fraction: this.syncFraction, label: this.syncLabel, firstSync: this.firstSync };
     broadcastToWindows("z8l:sync-progress", payload);
   }
 }

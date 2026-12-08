@@ -189,6 +189,8 @@ export type SyncedDelta = {
 export type SyncProgress = {
   fraction: number;
   label: string;
+  /** The first full pull for this account: nothing has finished syncing yet. */
+  firstSync: boolean;
 };
 
 export type Bootstrap = {
@@ -201,6 +203,8 @@ export type Bootstrap = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  /** A sync is running and the account has never finished one (see SyncProgress). */
+  firstSync: boolean;
   account: Account | null;
   people: Record<string, Person>;
   conversations: Conversation[];

@@ -2,7 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 import { createKeyedMemo, createLastValueMemo, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
-import { showsMail } from "./signedOut";
+import { isSignedOut, showsMail } from "./signedOut";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { noteThreadOpened } from "./replyFocus";
@@ -203,6 +203,7 @@ export type AppState = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  firstSync: boolean;
   draftReplyAvailable: boolean;
   draftReplyHelp: string;
   gmailLabels: GmailLabel[];
@@ -235,6 +236,7 @@ type VolatileKey =
   | "compose"
   | "syncFraction"
   | "syncLabel"
+  | "firstSync"
   | "settingsSection"
   | "threadLayout";
 
@@ -250,6 +252,7 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "compose",
   "syncFraction",
   "syncLabel",
+  "firstSync",
   "settingsSection",
   "threadLayout",
 ]);
@@ -307,6 +310,7 @@ let state: AppState = {
   authError: null,
   syncFraction: 0,
   syncLabel: "",
+  firstSync: false,
   draftReplyAvailable: false,
   draftReplyHelp: "Draft a reply with Apple Intelligence",
   gmailLabels: loadGmailLabels(),
@@ -1222,6 +1226,7 @@ function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
     authError: boot.authError,
     syncFraction: boot.syncFraction,
     syncLabel: boot.syncLabel,
+    firstSync: boot.firstSync,
   };
 }
 
@@ -1694,7 +1699,7 @@ export async function boot() {
   api.onDelta?.((delta) => applyDelta(delta));
   api.onWriteFailed?.((failure) => showWriteFailure(failure));
   api.onSyncProgress((progress) => {
-    set({ syncFraction: progress.fraction, syncLabel: progress.label });
+    set({ syncFraction: progress.fraction, syncLabel: progress.label, firstSync: progress.firstSync });
   });
   api.onOpenConversation?.((id) => requestOpenNotifiedConversation(id));
   try {
@@ -1781,11 +1786,12 @@ function finishRemoteSearch(gen: number, query: string, result: SearchMailResult
 export function actions() {
   return {
     async connectGoogle() {
+      // From the signed-out screen the status and any error show right there; elsewhere they show in Settings > Accounts.
+      const inSettings = isSignedOut(state) ? {} : { settingsOpen: true, settingsSection: "accounts" as const };
       if (state.uiPreview) {
         set({
           authError: "UI preview mode — Google sign-in is disabled.",
-          settingsOpen: true,
-          settingsSection: "accounts",
+          ...inSettings,
         });
         return;
       }
@@ -1793,21 +1799,19 @@ export function actions() {
       if (!api || typeof api.googleSignIn !== "function") {
         set({
           authError: "Google sign-in needs the Electron app (`npm run dev`).",
-          settingsOpen: true,
-          settingsSection: "accounts",
+          ...inSettings,
         });
         return;
       }
       if (state.electron && !state.oauthConfigured) {
         set({
           authError: missingGoogleClientMessage(),
-          settingsOpen: true,
-          settingsSection: "accounts",
+          ...inSettings,
           signingIn: false,
         });
         return;
       }
-      set({ settingsOpen: true, settingsSection: "accounts", signingIn: true, authError: null });
+      set({ ...inSettings, signingIn: true, authError: null });
       try {
         const snapshot = await api.googleSignIn();
         applySnapshot(snapshot);

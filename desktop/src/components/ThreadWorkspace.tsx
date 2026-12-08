@@ -1,7 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useAppPrefs } from "../appPrefs";
 import { messageUsesRichPreview } from "../emailHtml";
 import { actions, useAppPick, type AppState } from "../store";
+import { syncErrorKind } from "../syncError";
 import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
@@ -21,6 +22,9 @@ const WORKSPACE_KEYS = [
   "uiPreview",
   "messages",
   "google",
+  "syncLabel",
+  "firstSync",
+  "authError",
 ] as const;
 
 function richHtmlConversationID(state: Pick<AppState, "conversations" | "messages">): string | null {
@@ -92,8 +96,7 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
     }
   }, [layout, state.conversations]);
 
-  const needsAccount = !state.google && !state.uiPreview;
-  const empty = <ReadingEmpty needsAccount={needsAccount} />;
+  const empty = <ReadingEmpty />;
 
   return (
     <section
@@ -135,26 +138,77 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
   );
 });
 
-function ReadingEmpty({ needsAccount }: { needsAccount: boolean }) {
+/** What the empty reading pane says. Signed out never gets here: the signed-out screen replaces the whole window. */
+function ReadingEmpty() {
+  const state = useAppPick(WORKSPACE_KEYS);
+  const live = Boolean(state.google) && !state.uiPreview;
+  if (live && state.authError && state.conversations.length === 0) {
+    return <FirstSyncError authError={state.authError} />;
+  }
+  if (live && state.firstSync && state.syncLabel) {
+    return (
+      <section className="thread-pane empty-thread">
+        <div className="reading-empty empty-state">
+          <EmptyIllustration name="syncing" />
+          <h2>Syncing your mail</h2>
+          <p className="reading-empty-lead">Conversations show up here as they load.</p>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="thread-pane empty-thread">
       <div className="reading-empty empty-state">
-        <EmptyIllustration name={needsAccount ? "connect-google" : "nothing-selected"} />
-        <h2>{needsAccount ? "Connect Google" : "Nothing open"}</h2>
-        <p className="reading-empty-lead">
-          {needsAccount
-            ? "Sign in and the thread you pick shows up here."
-            : "Pick a conversation from the list, or start a new one."}
-        </p>
-        {needsAccount ? (
-          <button className="primary-chip" type="button" onClick={() => actions().openSettings("accounts")}>
-            Open Accounts
+        <EmptyIllustration name="nothing-selected" />
+        <h2>Nothing open</h2>
+        <p className="reading-empty-lead">Pick a conversation from the list, or start a new one.</p>
+        <button className="primary-chip reading-empty-compose" type="button" onClick={() => actions().beginCompose()}>
+          New message
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** The first pull of a new account failed and nothing has loaded: one card with the way forward (Brynn's Figma). */
+function FirstSyncError({ authError }: { authError: string }) {
+  const [details, setDetails] = useState(false);
+  const kind = syncErrorKind(authError);
+  const expired = kind === "expired";
+  const offline = kind === "offline";
+  const title = expired ? "Google sign-in expired" : "Couldn’t load your mail";
+  const lead = expired
+    ? "Sign in with Google again to finish loading your mail."
+    : offline
+      ? "z8l couldn’t reach Gmail. Check your internet connection, then try again."
+      : "z8l couldn’t finish loading your mail. Try again in a moment.";
+  return (
+    <section className="thread-pane empty-thread">
+      <div className="reading-empty empty-state first-sync-error" data-first-sync-error="">
+        <EmptyIllustration name={expired ? "auth-expired" : "refresh-error"} />
+        <h2>{title}</h2>
+        <p className="reading-empty-lead">{lead}</p>
+        <div className="first-sync-error-actions">
+          <button
+            className="primary-chip"
+            type="button"
+            onClick={() => void (expired ? actions().connectGoogle() : actions().resync())}
+          >
+            {expired ? "Sign in again" : "Retry"}
           </button>
-        ) : (
-          <button className="primary-chip reading-empty-compose" type="button" onClick={() => actions().beginCompose()}>
-            New message
+          <button className="first-sync-error-secondary" type="button" onClick={() => void actions().disconnectGoogle()}>
+            Use a different account
           </button>
-        )}
+        </div>
+        <button
+          className="first-sync-error-link"
+          type="button"
+          aria-expanded={details}
+          onClick={() => setDetails((open) => !open)}
+        >
+          {details ? "Hide details" : "View details"}
+        </button>
+        {details ? <p className="first-sync-error-details">{authError}</p> : null}
       </div>
     </section>
   );

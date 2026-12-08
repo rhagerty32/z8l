@@ -674,7 +674,8 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "trash",
     section: "thread",
     label: "Delete",
-    description: "Move the focused list row, or the selected thread, to Trash. In Trash, delete it forever.",
+    description:
+      "Move the focused list row, or the selected thread, to Trash. In Trash, delete it forever. Also D D, Delete, and Backspace on Mac. Never while typing.",
     default: { key: "#", shift: true },
   },
   {
@@ -1936,6 +1937,56 @@ export function navKey(e: KeyboardEvent | { nativeEvent: KeyboardEvent }): strin
 /** True for any of the listed actions. */
 export function matchesAnyShortcut(e: KeyboardEvent | { nativeEvent: KeyboardEvent }, ...ids: ShortcutId[]): boolean {
   return ids.some((id) => eventMatchesShortcut(e, id));
+}
+
+const VIM_TRASH_MS = 500;
+
+export type RepeatKeyState = { key: string; at: number } | null;
+
+/** Two presses of `want` in quick succession, with no modifiers. Any other key clears the pending tap. */
+export function matchRepeatKey(
+  event: { key: string; repeat?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean },
+  want: string,
+  prev: RepeatKeyState,
+  now: number,
+  windowMs = VIM_TRASH_MS,
+): { match: boolean; next: RepeatKeyState } {
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    return { match: false, next: null };
+  }
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (key !== want) return { match: false, next: null };
+  if (prev && prev.key === want && now - prev.at <= windowMs) {
+    return { match: true, next: null };
+  }
+  return { match: false, next: { key: want, at: now } };
+}
+
+let vimTrashTap: RepeatKeyState = null;
+
+/** Vim-style D D. Call once per keydown so a different key cancels the pending D. */
+export function eventMatchesVimTrash(e: KeyboardEvent, now = Date.now()): boolean {
+  if (isTypingTarget(e.target)) {
+    vimTrashTap = null;
+    return false;
+  }
+  const result = matchRepeatKey(e, "d", vimTrashTap, now);
+  vimTrashTap = result.next;
+  return result.match;
+}
+
+export function resetVimTrashTap() {
+  vimTrashTap = null;
+}
+
+/**
+ * Forward Delete always, and Backspace on Mac (the key labeled Delete).
+ * Callers must still skip typing, menus, and Settings.
+ */
+export function eventMatchesThreadDeleteKey(e: KeyboardEvent): boolean {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return false;
+  if (e.key === "Delete") return true;
+  return isMacPlatform() && e.key === "Backspace";
 }
 
 /** Run an action as if its key were pressed. The app menu uses this, so a menu click and the key do the same thing. */

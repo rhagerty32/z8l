@@ -1,5 +1,5 @@
 import { partialSnippetText } from "../partialSnippet";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
@@ -23,7 +23,8 @@ import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
-import { openRenameDialog } from "../renameDialog";
+import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../renameDialog";
+import { ThreadRenameField } from "./ThreadRenameField";
 import {
   FORWARD_FOCUSED,
   FRAME_FOCUS,
@@ -169,6 +170,8 @@ export function Thread({
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = selfEmailSet(state.account);
   const title = conversationTitle(conversation, state.people, selfEmails);
+  const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
+  const renaming = rename?.id === conversation.id && rename.surface === "thread";
   const others = conversation.participantEmails
     .filter((e) => !selfEmails.has(e.toLowerCase()))
     .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
@@ -757,6 +760,9 @@ export function Thread({
           <span className="thread-kicker">Conversation</span>
           <h2>
             {conversation.forkParentID ? <Icon name="fork" size={14} /> : null}
+            {renaming ? (
+              <ThreadRenameField id={conversation.id} value={title} />
+            ) : (
             <span
               className={canDragPane ? "thread-subject-handle" : undefined}
               title={canDragPane ? "Drag to move this pane. Double-click to rename." : "Double-click to rename"}
@@ -786,6 +792,7 @@ export function Thread({
             >
               <HighlightedText text={title} terms={searchTerms} />
             </span>
+            )}
           </h2>
         </div>
         <div className="thread-people">

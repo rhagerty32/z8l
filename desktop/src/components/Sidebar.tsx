@@ -14,7 +14,7 @@ import { pushActionToast } from "../actionToast";
 import { bulkMarkRead } from "../threadBulk";
 import type { InboxTab, Mailbox, Nav, Z8lBucket } from "../types";
 import { snoozedCount } from "../snooze";
-import { defaultInboxNav, resolveNav } from "../inboxSort";
+import { defaultInboxNav, resolveNav, toggleFilterNav } from "../inboxSort";
 import {
   DEFAULT_SIDEBAR_MAILBOXES,
   mergeSidebarOrder,
@@ -761,7 +761,7 @@ export const Sidebar = memo(function Sidebar() {
               label: "Unread",
               count: unreadCount(state, { kind: "unread" }),
               active: state.nav.kind === "unread",
-              onSelect: () => actions().selectNav({ kind: "unread" }),
+              onSelect: () => actions().selectNav(toggleFilterNav(state.nav, { kind: "unread" }, prefs.inboxSortMode)),
             },
             ...(prefs.waitingEnabled
               ? [
@@ -771,7 +771,7 @@ export const Sidebar = memo(function Sidebar() {
                     label: "Waiting",
                     count: waitingCount(state),
                     active: state.nav.kind === "waiting",
-                    onSelect: () => actions().selectNav({ kind: "waiting" }),
+                    onSelect: () => actions().selectNav(toggleFilterNav(state.nav, { kind: "waiting" }, prefs.inboxSortMode)),
                   },
                 ]
               : []),

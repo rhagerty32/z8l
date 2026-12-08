@@ -1422,7 +1422,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "rename-thread",
       title: "Rename thread",
-      subtitle: "A name only you see, in your list and the reading pane",
+      subtitle: "Edit the name in place. Only you see it.",
       icon: <Pencil size={14} strokeWidth={1.75} />,
       keepFocus: true,
       group: "thread",

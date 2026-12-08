@@ -13,6 +13,19 @@ const MAX_BANNERS = 8;
 
 export { shouldShowLocalMailBanner };
 
+/** Cheap check: do not prompt. Mail banners call `showNotification`, which is what the OS prompt is tied to. */
+async function desktopNotificationsAllowed(): Promise<boolean> {
+  const api = desktopAPI();
+  if (api?.notificationAccess) {
+    const access = await api.notificationAccess();
+    return access.supported && access.permission !== "denied";
+  }
+  if (typeof Notification === "undefined") return false;
+  if (Notification.permission === "denied") return false;
+  if (Notification.permission === "granted") return true;
+  return (await requestDesktopNotifications()) === "granted";
+}
+
 let primed = false;
 const knownIDs = new Set<string>();
 
@@ -138,8 +151,7 @@ async function notifyNewMail(
   const policy = (await desktopAPI()?.notificationPolicy?.()) ?? null;
   const windowFocused = typeof document !== "undefined" && document.hasFocus();
   if (!shouldShowLocalMailBanner(policy, windowFocused)) return;
-  const permission = await requestDesktopNotifications();
-  if (permission !== "granted") return;
+  if (!(await desktopNotificationsAllowed())) return;
   const self = input.accountEmail?.toLowerCase() ?? "";
   const selfEmails = new Set(self ? [self] : []);
   let posted = 0;

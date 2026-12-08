@@ -270,7 +270,7 @@ const RENAME_PREVIEW_MODES: RenamePreviewMode[] = ["home", "focus", "return"];
 /**
  * Conversation rename fixtures in UI preview.
  * `?rename=home|focus|return` targets the first list row (or pin).
- * `home` and `focus` open the rename dialog.
+ * `home` and `focus` start inline rename on that row.
  * `return` leaves that row focused with the presence ring, as after Escape.
  */
 export function renamePreview(): RenamePreview {

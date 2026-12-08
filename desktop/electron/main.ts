@@ -26,6 +26,7 @@ import {
   deliverConversationOpen,
   notificationAccess,
   primeNotificationCenter,
+  requestNotificationPermission,
   setNotificationOpenHandler,
   showDesktopNotification,
   type DesktopNotificationPayload,
@@ -603,6 +604,7 @@ function registerIpc() {
     windowFrom(event)?.setWindowButtonVisibility(false);
   });
   ipcMain.handle("z8l:notification-access", () => notificationAccess());
+  ipcMain.handle("z8l:request-notification-access", () => requestNotificationPermission());
   ipcMain.handle("z8l:notification-policy", () => ({
     focused: BrowserWindow.getFocusedWindow() != null,
     remote: apnsRegistered(),

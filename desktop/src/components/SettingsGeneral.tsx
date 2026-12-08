@@ -64,7 +64,14 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   const [notifyError, setNotifyError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (desktopAPI()?.showNotification) return;
+    const api = desktopAPI();
+    if (api?.notificationAccess) {
+      void api.notificationAccess().then((access) => {
+        if (access.permission) setNotifyPermission(access.permission);
+        if (!access.supported) setNotifyPermission("denied");
+      });
+      return;
+    }
     if (typeof Notification !== "undefined") setNotifyPermission(Notification.permission);
   }, [prefs.desktopNotificationsEnabled]);
 

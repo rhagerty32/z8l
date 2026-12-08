@@ -17,6 +17,7 @@ export type NotificationShowResult = {
 
 export type NotificationAccess = {
   supported: boolean;
+  permission: "granted" | "denied" | "default";
   detail?: string;
 };
 
@@ -73,6 +74,8 @@ function mapFailure(error: string | undefined): NotificationShowResult {
   };
 }
 
+let knownPermission: NotificationAccess["permission"] = "default";
+
 /**
  * Electron 42+ creates UNUserNotificationCenter on first `new Notification()`, which
  * requests authorization and installs a delegate that presents banners while focused.
@@ -87,21 +90,88 @@ export function primeNotificationCenter(): NotificationAccess {
     exe: app.getPath("exe"),
   });
   if (!supported) {
-    return { supported: false, detail: "Desktop notifications are not supported on this system." };
+    knownPermission = "denied";
+    return {
+      supported: false,
+      permission: "denied",
+      detail: "Desktop notifications are not supported on this system.",
+    };
   }
   const probe = new Notification({ title: "z8l", body: "Ready", silent: true });
   live.add(probe);
   probe.on("failed", (_event, error) => {
     console.warn("[z8l:notify] prime failed:", error);
   });
-  return { supported: true };
+  return { supported: true, permission: knownPermission };
 }
 
 export function notificationAccess(): NotificationAccess {
   if (!Notification.isSupported()) {
-    return { supported: false, detail: "Desktop notifications are not supported on this system." };
+    return { supported: false, permission: "denied", detail: "Desktop notifications are not supported on this system." };
   }
-  return { supported: true };
+  return { supported: true, permission: knownPermission };
+}
+
+/**
+ * Ask the OS for notification permission. Electron 42's UNUserNotificationCenter prompt
+ * runs when a Notification is shown, not when the constructor runs.
+ */
+export function requestNotificationPermission(): Promise<NotificationAccess> {
+  if (!Notification.isSupported()) {
+    knownPermission = "denied";
+    return Promise.resolve({
+      supported: false,
+      permission: "denied",
+      detail: "Desktop notifications are not supported on this system.",
+    });
+  }
+  if (knownPermission === "granted") {
+    return Promise.resolve({ supported: true, permission: "granted" });
+  }
+  const probe = new Notification({
+    title: "z8l",
+    body: "Notifications are on.",
+    silent: true,
+  });
+  live.add(probe);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (access: NotificationAccess) => {
+      if (settled) return;
+      settled = true;
+      try {
+        probe.close();
+      } catch {
+        /* already dismissed */
+      }
+      live.delete(probe);
+      resolve(access);
+    };
+    probe.once("show", () => {
+      log("permission granted");
+      knownPermission = "granted";
+      finish({ supported: true, permission: "granted" });
+    });
+    probe.once("failed", (_event, error) => {
+      const mapped = mapFailure(error);
+      log("permission failed", { detail: mapped.detail });
+      knownPermission = mapped.reason === "denied" ? "denied" : "default";
+      finish({
+        supported: true,
+        permission: knownPermission,
+        detail: mapped.detail,
+      });
+    });
+    probe.show();
+    setTimeout(() => {
+      finish({
+        supported: true,
+        permission: "default",
+        detail:
+          "macOS did not finish the permission prompt. Allow z8l in System Settings → Notifications, then try again.",
+      });
+    }, 20000);
+  });
 }
 
 function postNotification(

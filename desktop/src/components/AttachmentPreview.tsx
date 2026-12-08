@@ -1,5 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  MOTION,
+  ghostKeyframes,
+  resizeKeyframes,
+  isRectVisible,
+  pagerState,
+  stepPager,
+  viewerArrowAction,
+  type Rect,
+} from "../inlineImages";
+import { animateOnce } from "../inlineMotion";
 import { stepPersonItem } from "../personPopoverNav";
 import { eventMatchesShortcut, matchesAnyShortcut } from "../shortcuts";
 import { actions } from "../store";
@@ -61,6 +73,126 @@ function attachFocusables(root: HTMLElement | null): HTMLElement[] {
   );
   return [...chips, ...extras];
 }
+/** Inline-image mode: the viewer opened from a picture in a message body instead of an attachment chip. */
+export type InlinePreviewMode = {
+  title: string;
+  meta: string;
+  /** Position of this picture among the message's openable pictures. */
+  index: number;
+  count: number;
+  onPage: (index: number) => void;
+  /** The inline picture (its wrapper) at a position, for the morph and the fly-back. */
+  source: (index: number) => HTMLElement | null;
+};
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function rectOf(el: Element): Rect {
+  const r = el.getBoundingClientRect();
+  return { left: r.left, top: r.top, width: r.width, height: r.height };
+}
+
+/** The part of the window a source picture can be seen in: the viewport cut by every scrolling ancestor. */
+function visibleArea(el: Element): Rect {
+  let left = 0;
+  let top = 0;
+  let right = window.innerWidth;
+  let bottom = window.innerHeight;
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (!/(auto|scroll|hidden|clip)/.test(`${style.overflowX} ${style.overflowY}`)) continue;
+    const r = node.getBoundingClientRect();
+    left = Math.max(left, r.left);
+    top = Math.max(top, r.top);
+    right = Math.min(right, r.right);
+    bottom = Math.min(bottom, r.bottom);
+  }
+  return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+}
+
+/** fill "both" while it runs, cancelled once it finishes, so no finished fill keeps holding styles. */
+const animate = animateOnce;
+
+/** A picture laid over the viewer at `rect`, outside the card so the morph isn't clipped by it. */
+function makeGhost(host: HTMLElement, src: string, rect: Rect): HTMLImageElement {
+  const ghost = document.createElement("img");
+  ghost.className = "inline-zoom-ghost";
+  ghost.alt = "";
+  ghost.src = src;
+  ghost.setAttribute("aria-hidden", "true");
+  Object.assign(ghost.style, {
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+  });
+  host.appendChild(ghost);
+  return ghost;
+}
+
+/** Bytes of a data: URI, decoded here: the page's CSP keeps fetch() off data: URLs. */
+function dataUriBlob(src: string): Blob | null {
+  const comma = src.indexOf(",");
+  if (!src.startsWith("data:") || comma < 0) return null;
+  const header = src.slice(5, comma);
+  const mime = header.split(";")[0] || "application/octet-stream";
+  const payload = src.slice(comma + 1);
+  if (!/;base64$/i.test(header)) return new Blob([decodeURIComponent(payload)], { type: mime });
+  const binary = atob(payload.replace(/\s+/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+/** Re-draw a picture as PNG. Remote pictures without CORS taint the canvas and reject. */
+function pngFromImage(src: string): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (!src.startsWith("data:") && !src.startsWith("blob:")) img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        canvas.getContext("2d")?.drawImage(img, 0, 0);
+        canvas.toBlob((png) => (png ? resolve(png) : reject(new Error("encode"))), "image/png");
+      } catch (error) {
+        reject(error);
+      }
+    };
+    img.onerror = () => reject(new Error("load"));
+    img.src = src;
+  });
+}
+
+async function imagePng(src: string): Promise<Blob> {
+  const direct = dataUriBlob(src);
+  if (direct?.type === "image/png") return direct;
+  return pngFromImage(src);
+}
+
+async function copyImageToClipboard(src: string): Promise<void> {
+  const png = await imagePng(src);
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
+/** Download a picture. data: and blob: save as they are; anything else is re-drawn locally, or opens in the browser. */
+async function downloadImage(src: string, filename: string): Promise<void> {
+  if (src.startsWith("data:") || src.startsWith("blob:")) {
+    downloadLocal(src, filename);
+    return;
+  }
+  try {
+    const url = URL.createObjectURL(await pngFromImage(src));
+    downloadLocal(url, filename.replace(/\.[a-z0-9]+$/i, "") + ".png");
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } catch {
+    if (/^https?:/i.test(src)) window.open(src, "_blank", "noopener,noreferrer");
+  }
+}
+
 function downloadLocal(src: string, filename: string) {
   const a = document.createElement("a");
   a.href = src;
@@ -216,6 +348,7 @@ export function AttachmentPreview({
   returnFocus,
   onClose,
   onGoToMessage,
+  inline,
 }: {
   attachment: Attachment;
   message?: Message;
@@ -225,8 +358,19 @@ export function AttachmentPreview({
   onClose: () => void;
   /** Opened from search. The third action jumps to the message instead of attaching to whatever thread is open. */
   onGoToMessage?: () => void;
+  /** Opened from a picture in a message body. Swaps the header copy and footer, and adds the morph and pager. */
+  inline?: InlinePreviewMode;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const inlineRef = useRef(inline ?? null);
+  inlineRef.current = inline ?? null;
+  const motionRef = useRef<"opening" | "open" | "closing">(inline ? "opening" : "open");
+  const hiddenSourceRef = useRef<HTMLElement | null>(null);
+  const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null; size: { width: number; height: number } | null } | null>(null);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -235,7 +379,10 @@ export function AttachmentPreview({
   const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
   const pinchGestureRef = useRef<{ anchor: ZoomAnchor; at: number } | null>(null);
   const [fitTick, setFitTick] = useState(0);
+  const [heldFrame, setHeldFrame] = useState<{ viewW: number; viewH: number; itemW: number } | null>(null);
   const [frame, setFrame] = useState<{ viewW: number; viewH: number; itemW: number } | null>(null);
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
   const restoreRef = useRef<HTMLElement | null>(null);
   const returnFocusRef = useRef(returnFocus ?? null);
   returnFocusRef.current = returnFocus ?? null;
@@ -279,6 +426,8 @@ export function AttachmentPreview({
     const body = bodyRef.current;
     const stage = stageRef.current;
     if (!body || !stage) return;
+    // While the body animates to a new fit, it reads the animated size. The fit it is heading to is already set.
+    if (body.classList.contains("is-resizing")) return;
     const prevZoom = stage.style.zoom;
     const prevStageW = stage.style.width;
     const prevW = body.style.width;
@@ -301,6 +450,111 @@ export function AttachmentPreview({
         : { viewW, viewH, itemW },
     );
   }, [canZoom, pdfPages, previewSrc, attachment.id, fitTick]);
+
+  // Inline mode: the card starts hidden. The picture morphs from the inline rect once it has its fitted rect.
+  useLayoutEffect(() => {
+    if (!inlineRef.current) return;
+    const card = dialogRef.current;
+    const scrim = scrimRef.current;
+    if (card) card.dataset.opening = "";
+    if (scrim) scrim.dataset.opening = "";
+    // A picture that never lays out (it failed to load) still gets a plain fade in.
+    const id = window.setTimeout(() => {
+      if (motionRef.current === "opening") runOpen(true);
+    }, 500);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  const runOpen = (plain = false) => {
+    const mode = inlineRef.current;
+    const card = dialogRef.current;
+    const scrim = scrimRef.current;
+    const overlay = overlayRef.current;
+    if (!mode || !card || motionRef.current !== "opening") return;
+    motionRef.current = "open";
+    const source = mode.source(mode.index);
+    const picture = imgRef.current;
+    const reveal = () => {
+      delete card.dataset.opening;
+      if (scrim) delete scrim.dataset.opening;
+    };
+    if (plain || prefersReducedMotion() || !source || !picture || !overlay) {
+      hideSource(source);
+      reveal();
+      const duration = MOTION.reducedOpenMs;
+      void animate(card, [{ opacity: 0 }, { opacity: 1 }], { duration, easing: "linear" });
+      if (scrim) void animate(scrim, [{ opacity: 0 }, { opacity: 1 }], { duration, easing: "linear" });
+      return;
+    }
+    const from = rectOf(source.querySelector("img") ?? source);
+    const to = rectOf(picture);
+    const ghost = makeGhost(overlay, picture.currentSrc || picture.src, to);
+    picture.style.visibility = "hidden";
+    hideSource(source);
+    reveal();
+    void Promise.all([
+      animate(ghost, ghostKeyframes(from, to), { duration: MOTION.openMs, easing: MOTION.ease }),
+      animate(card, [{ opacity: 0 }, { opacity: 1 }], {
+        delay: MOTION.openChromeDelayMs,
+        duration: MOTION.openChromeMs,
+        easing: "ease-out",
+      }),
+      scrim ? animate(scrim, [{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.openScrimMs, easing: "ease-out" }) : null,
+    ]).then(() => {
+      if (motionRef.current !== "closing") picture.style.visibility = "";
+      ghost.remove();
+    });
+  };
+
+  /** Pager: the old picture slides out and fades while the new one slides in. The card takes the new fit. */
+  const runPageIn = () => {
+    const pending = pageFromRef.current;
+    const mode = inlineRef.current;
+    if (!pending || !mode) return;
+    // Wait for the new picture: its fit isn't final until it has loaded.
+    const loading = imgRef.current;
+    if (loading && !loading.complete) return;
+    pageFromRef.current = null;
+    // The body was held at the old size while the new picture loaded. Hand it the new fit, animated.
+    const body = bodyRef.current;
+    const fit = frameRef.current;
+    if (body && fit) {
+      body.style.width = `${fit.viewW}px`;
+      body.style.height = `${fit.viewH}px`;
+      const frames = pending.size && !prefersReducedMotion() ? resizeKeyframes(pending.size, { width: fit.viewW, height: fit.viewH }) : null;
+      if (frames) {
+        body.classList.add("is-resizing");
+        void animate(body, frames, { duration: MOTION.pagerResizeMs, easing: MOTION.ease }).then(() => body.classList.remove("is-resizing"));
+      }
+    }
+    setHeldFrame(null);
+    hideSource(mode.source(mode.index));
+    const picture = imgRef.current;
+    const { dir, ghost } = pending;
+    const slide = MOTION.pagerSlidePx * dir;
+    if (ghost) {
+      void animate(ghost, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-slide}px)` }], {
+        duration: MOTION.pagerFadeMs,
+        easing: MOTION.ease,
+      }).then(() => ghost.remove());
+    }
+    if (picture && ghost) {
+      void animate(picture, [{ opacity: 0, transform: `translateX(${slide}px)` }, { opacity: 1, transform: "none" }], {
+        duration: MOTION.pagerFadeMs,
+        easing: MOTION.ease,
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!inlineRef.current || !frame) return;
+    // Wait a frame so a fit change from this same load has been committed and laid out.
+    const id = window.requestAnimationFrame(() => {
+      if (motionRef.current === "opening") runOpen();
+      else if (pageFromRef.current) runPageIn();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [frame, fitTick]);
 
   // Zoom stays anchored to a point on screen: the cursor for pinch, the view's center for the
   // buttons and shortcuts. The anchor and the target zoom live in refs so a burst of pinch
@@ -358,11 +612,82 @@ export function AttachmentPreview({
     return () => el.removeEventListener("wheel", onWheel);
   }, [canZoom]);
 
-  const close = (restore: boolean) => {
+  const hideSource = (el: HTMLElement | null) => {
+    const prev = hiddenSourceRef.current;
+    if (prev && prev !== el) prev.style.visibility = "";
+    hiddenSourceRef.current = el;
+    if (el) el.style.visibility = "hidden";
+  };
+
+  const finishClose = (restore: boolean) => {
+    // Inline close animations are cancelled when they finish; keep the overlay hidden until React unmounts it.
+    if (inlineRef.current && overlayRef.current) overlayRef.current.style.visibility = "hidden";
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
+    hideSource(null);
     onCloseRef.current();
     if (target) restoreContextMenuFocus(target);
   };
+
+  /** Inline close: fly back to the picture you're on, or fade and shrink when it's off screen. */
+  const closeInline = async (restore: boolean) => {
+    const mode = inlineRef.current;
+    const overlay = overlayRef.current;
+    const card = dialogRef.current;
+    const scrim = scrimRef.current;
+    if (!mode || !overlay || !card) return finishClose(restore);
+    motionRef.current = "closing";
+    overlay.style.pointerEvents = "none";
+    const reduced = prefersReducedMotion();
+    const ease = MOTION.ease;
+    if (reduced) {
+      await Promise.all([
+        animate(card, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.reducedCloseMs, easing: "linear" }),
+        scrim ? animate(scrim, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.reducedCloseMs, easing: "linear" }) : null,
+      ]);
+      return finishClose(restore);
+    }
+    const source = mode.source(mode.index);
+    const picture = imgRef.current;
+    const sourceRect = source ? rectOf(source) : null;
+    const flyBack =
+      source && picture && sourceRect && zoomTargetRef.current === 1 && isRectVisible(sourceRect, visibleArea(source));
+    if (flyBack && picture && sourceRect) {
+      const from = rectOf(picture);
+      const ghost = makeGhost(overlay, picture.currentSrc || picture.src, from);
+      picture.style.visibility = "hidden";
+      await Promise.all([
+        animate(ghost, ghostKeyframes(from, sourceRect), { duration: MOTION.closeMs, easing: ease }),
+        animate(card, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.closeChromeMs, easing: "ease-out" }),
+        scrim ? animate(scrim, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.closeScrimMs, easing: "ease-out" }) : null,
+      ]);
+      ghost.remove();
+      return finishClose(restore);
+    }
+    await Promise.all([
+      animate(card, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `scale(${MOTION.offscreenScale})` }], {
+        duration: MOTION.offscreenCloseMs,
+        easing: "ease-out",
+      }),
+      scrim ? animate(scrim, [{ opacity: 1 }, { opacity: 0 }], { duration: MOTION.closeScrimMs, easing: "ease-out" }) : null,
+    ]);
+    return finishClose(restore);
+  };
+
+  const close = (restore: boolean) => {
+    if (inlineRef.current) {
+      if (motionRef.current === "closing") return;
+      void closeInline(restore);
+      return;
+    }
+    finishClose(restore);
+  };
+
+  // Whatever closes the viewer, the inline picture comes back.
+  useEffect(() => () => {
+    const hidden = hiddenSourceRef.current;
+    if (hidden) hidden.style.visibility = "";
+    hiddenSourceRef.current = null;
+  }, []);
 
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -439,6 +764,15 @@ export function AttachmentPreview({
         close(true);
         return;
       }
+      // Inline mode with 2+ pictures: ←/→ page wherever focus sits in the viewer. ↑/↓/Home/End keep moving chips.
+      const mode = inlineRef.current;
+      const arrow = mode ? viewerArrowAction(event.key, mode.count) : null;
+      if ((arrow === "prev" || arrow === "next") && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        pageRef.current(arrow === "prev" ? -1 : 1);
+        return;
+      }
       if (event.key !== "Tab") return;
       event.preventDefault();
       event.stopPropagation();
@@ -481,8 +815,61 @@ export function AttachmentPreview({
 
   const download = () => {
     if (!previewSrc) return;
+    if (inline) {
+      void downloadImage(previewSrc, attachment.filename);
+      return;
+    }
     downloadLocal(previewSrc, attachment.filename);
   };
+
+  const copyImage = () => {
+    if (!previewSrc) return;
+    void copyImageToClipboard(previewSrc).then(
+      () => setCopyState("copied"),
+      () => setCopyState("failed"),
+    );
+  };
+
+  useEffect(() => {
+    if (copyState === "idle") return;
+    const id = window.setTimeout(() => setCopyState("idle"), 1600);
+    return () => window.clearTimeout(id);
+  }, [copyState]);
+
+  const page = (delta: number) => {
+    const mode = inlineRef.current;
+    if (!mode || motionRef.current !== "open") return;
+    const next = stepPager(mode.index, mode.count, delta);
+    if (next === mode.index) return;
+    const picture = imgRef.current;
+    const overlay = overlayRef.current;
+    let ghost: HTMLImageElement | null = null;
+    if (picture && overlay && !prefersReducedMotion()) {
+      ghost = makeGhost(overlay, picture.currentSrc || picture.src, rectOf(picture));
+      ghost.classList.add("is-paging");
+    }
+    const fit = frameRef.current;
+    const size = fit ? { width: fit.viewW, height: fit.viewH } : null;
+    pageFromRef.current = { dir: Math.sign(next - mode.index), ghost, size };
+    // Hold the body at this size until the next picture's fit is known, so the card never snaps.
+    if (fit) setHeldFrame(fit);
+    mode.onPage(next);
+  };
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  // Paging to either end disables the button you pressed, and a disabled button drops focus. Keep it in the viewer.
+  const inlineIndex = inline?.index;
+  useEffect(() => {
+    if (inlineIndex === undefined) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && dialog.contains(active) && !(active as HTMLButtonElement).disabled) return;
+    if (active instanceof HTMLElement && active !== document.body && !dialog.contains(active)) return;
+    const live = Array.from(dialog.querySelectorAll<HTMLButtonElement>(".inline-zoom-page")).find((button) => !button.disabled);
+    (live ?? dialog).focus({ preventScroll: true });
+  }, [inlineIndex]);
 
   const usable = previewSrc ? { ...attachment, dataURL: previewSrc } : attachment;
 
@@ -569,6 +956,7 @@ export function AttachmentPreview({
     ["ghost-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   const meta = attachmentMetaLine(attachment);
+  const pagerInfo = inline ? pagerState(inline.index, inline.count) : null;
   const missingLabel =
     status === "loading"
       ? "Loading from Gmail…"
@@ -586,9 +974,10 @@ export function AttachmentPreview({
   if (image && previewSrc) {
     body = (
       <img
+        ref={imgRef}
         className="attach-preview-img"
         src={previewSrc}
-        alt={attachment.filename}
+        alt={inline ? inline.title : attachment.filename}
         onLoad={() => setFitTick((tick) => tick + 1)}
       />
     );
@@ -684,7 +1073,8 @@ export function AttachmentPreview({
 
   return createPortal(
     <div
-      className="attach-preview-overlay"
+      ref={overlayRef}
+      className={inline ? "attach-preview-overlay is-inline-zoom" : "attach-preview-overlay"}
       role="presentation"
       onMouseDown={(event) => {
         downOnBackdropRef.current = event.target === event.currentTarget;
@@ -695,9 +1085,10 @@ export function AttachmentPreview({
         if (closes) close(true);
       }}
     >
+      {inline ? <div ref={scrimRef} className="inline-zoom-scrim" aria-hidden="true" /> : null}
       <div
         ref={dialogRef}
-        className={sheet ? "attach-preview-card file-preview-card has-sheet" : "attach-preview-card file-preview-card"}
+        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby="attach-preview-title"
@@ -707,11 +1098,15 @@ export function AttachmentPreview({
       >
         <header className="attach-preview-header">
           <div className="attach-preview-heading">
-            <span className="attach-preview-kicker">Attachment</span>
-            <strong id="attach-preview-title" title={attachment.filename}>
-              {attachment.filename}
+            <span className="attach-preview-kicker">{inline ? "Inline image" : "Attachment"}</span>
+            <strong id="attach-preview-title" title={inline ? inline.title : attachment.filename}>
+              {inline ? inline.title : attachment.filename}
             </strong>
-            {meta ? <span className="attach-preview-meta">{meta}</span> : null}
+            {inline ? (
+              inline.meta ? <span className="attach-preview-meta">{inline.meta}</span> : null
+            ) : meta ? (
+              <span className="attach-preview-meta">{meta}</span>
+            ) : null}
           </div>
           <button
             className={`${chipClass("close")} attach-preview-close`}
@@ -727,14 +1122,14 @@ export function AttachmentPreview({
           </button>
         </header>
         <div
-          className={["attach-preview-body", frame ? "is-locked" : "", textFile && textPreview ? "has-text" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
+          className={["attach-preview-body", heldFrame || frame ? "is-locked" : "", textFile && textPreview ? "has-text" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
           ref={(el) => {
             bodyRef.current = el;
             setScrollRoot(el);
           }}
           style={
-            frame
-              ? { width: frame.viewW, height: frame.viewH, boxSizing: "border-box" }
+            heldFrame || frame
+              ? { width: (heldFrame ?? frame)!.viewW, height: (heldFrame ?? frame)!.viewH, boxSizing: "border-box" }
               : undefined
           }
         >
@@ -750,7 +1145,7 @@ export function AttachmentPreview({
             {body}
           </div>
         </div>
-        <footer className="attach-preview-footer">
+        <footer className={inline ? "attach-preview-footer is-inline-image" : "attach-preview-footer"}>
           {canZoom ? (
             <div className="attach-zoom" aria-label="Zoom">
               <button
@@ -783,60 +1178,116 @@ export function AttachmentPreview({
           ) : (
             <span />
           )}
-          <div className="attach-preview-actions">
-            <button
-              className={actionClass("download")}
-              type="button"
-              data-attach-item=""
-              data-attach-key="download"
-              disabled={!canDownload}
-              title={canDownload ? "Download" : missingLabel}
-              onClick={download}
-              onFocus={() => canDownload && setSelectedKey("download")}
-              onPointerEnter={() => canDownload && setSelectedKey("download")}
-            >
-              Download
-            </button>
-            <button
-              className={actionClass("forward")}
-              type="button"
-              data-attach-item=""
-              data-attach-key="forward"
-              onClick={forward}
-              onFocus={() => setSelectedKey("forward")}
-              onPointerEnter={() => setSelectedKey("forward")}
-            >
-              Forward
-            </button>
-            {onGoToMessage ? (
-            <button
-              className={actionClass("attach")}
-              type="button"
-              data-attach-item=""
-              data-attach-key="attach"
-              title="Open the conversation at this message"
-              onClick={onGoToMessage}
-              onFocus={() => setSelectedKey("attach")}
-              onPointerEnter={() => setSelectedKey("attach")}
-            >
-              Go to message
-            </button>
-            ) : (
-            <button
-              className={actionClass("attach")}
-              type="button"
-              data-attach-item=""
-              data-attach-key="attach"
-              disabled={!threadID}
-              title={threadID ? "Attach to this thread’s reply" : "No thread"}
-              onClick={attachToThread}
-              onFocus={() => threadID && setSelectedKey("attach")}
-              onPointerEnter={() => threadID && setSelectedKey("attach")}
-            >
-              Attach to this thread
-            </button>
-            )}
-          </div>
+          {inline && pagerInfo?.show ? (
+            <div className="inline-zoom-pager" role="group" aria-label="Images in this message">
+              <button
+                className="ghost-chip attach-zoom-btn inline-zoom-page"
+                type="button"
+                aria-label="Previous image"
+                disabled={!pagerInfo.canPrev}
+                onClick={() => page(-1)}
+              >
+                <ChevronLeft size={16} strokeWidth={1.75} aria-hidden />
+              </button>
+              <span className="inline-zoom-count" aria-live="polite">
+                {pagerInfo.label}
+              </span>
+              <button
+                className="ghost-chip attach-zoom-btn inline-zoom-page"
+                type="button"
+                aria-label="Next image"
+                disabled={!pagerInfo.canNext}
+                onClick={() => page(1)}
+              >
+                <ChevronRight size={16} strokeWidth={1.75} aria-hidden />
+              </button>
+            </div>
+          ) : null}
+          {inline ? (
+            <div className="attach-preview-actions">
+              <button
+                className={actionClass("download")}
+                type="button"
+                data-attach-item=""
+                data-attach-key="download"
+                disabled={!canDownload}
+                onClick={download}
+                onFocus={() => canDownload && setSelectedKey("download")}
+                onPointerEnter={() => canDownload && setSelectedKey("download")}
+              >
+                Download
+              </button>
+              <button
+                className={actionClass("copy")}
+                type="button"
+                data-attach-item=""
+                data-attach-key="copy"
+                disabled={!canDownload}
+                onClick={copyImage}
+                onFocus={() => canDownload && setSelectedKey("copy")}
+                onPointerEnter={() => canDownload && setSelectedKey("copy")}
+              >
+                <span className="inline-zoom-copy-label" data-state={copyState}>
+                  {copyState === "copied" ? "Copied" : copyState === "failed" ? "Couldn’t copy" : "Copy image"}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="attach-preview-actions">
+              <button
+                className={actionClass("download")}
+                type="button"
+                data-attach-item=""
+                data-attach-key="download"
+                disabled={!canDownload}
+                title={canDownload ? "Download" : missingLabel}
+                onClick={download}
+                onFocus={() => canDownload && setSelectedKey("download")}
+                onPointerEnter={() => canDownload && setSelectedKey("download")}
+              >
+                Download
+              </button>
+              <button
+                className={actionClass("forward")}
+                type="button"
+                data-attach-item=""
+                data-attach-key="forward"
+                onClick={forward}
+                onFocus={() => setSelectedKey("forward")}
+                onPointerEnter={() => setSelectedKey("forward")}
+              >
+                Forward
+              </button>
+              {onGoToMessage ? (
+              <button
+                className={actionClass("attach")}
+                type="button"
+                data-attach-item=""
+                data-attach-key="attach"
+                title="Open the conversation at this message"
+                onClick={onGoToMessage}
+                onFocus={() => setSelectedKey("attach")}
+                onPointerEnter={() => setSelectedKey("attach")}
+              >
+                Go to message
+              </button>
+              ) : (
+              <button
+                className={actionClass("attach")}
+                type="button"
+                data-attach-item=""
+                data-attach-key="attach"
+                disabled={!threadID}
+                title={threadID ? "Attach to this thread’s reply" : "No thread"}
+                onClick={attachToThread}
+                onFocus={() => threadID && setSelectedKey("attach")}
+                onPointerEnter={() => threadID && setSelectedKey("attach")}
+              >
+                Attach to this thread
+              </button>
+              )}
+            </div>
+          )}
         </footer>
       </div>
     </div>,

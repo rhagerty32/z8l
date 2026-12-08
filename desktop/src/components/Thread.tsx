@@ -127,6 +127,7 @@ import {
 import { pushActionToast } from "../actionToast";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
+import { useInlineImageZoom } from "./InlineImageZoom";
 
 type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
 
@@ -1911,7 +1912,7 @@ function Bubble({
           onClick={(event) => {
             if (!clamped) return;
             const hit = event.target;
-            if (hit instanceof Element && hit.closest("a, button, input, textarea")) return;
+            if (hit instanceof Element && hit.closest("a, button, input, textarea, [data-inline-img]")) return;
             setBodyOpen(true);
           }}
           onFocus={() => setKeyTarget(true)}
@@ -2164,7 +2165,15 @@ function MessageBody({
   if (safe) {
     return (
       <div className="message-clamp">
-        <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} terms={searchTerms} />
+        <HtmlBody
+          html={safe}
+          findQuery={findQuery}
+          findHit={findHit}
+          messageID={message.id}
+          terms={searchTerms}
+          senderName={senderName ?? message.from}
+          sentAt={message.sentAt}
+        />
         {fade}
       </div>
     );
@@ -2224,14 +2233,22 @@ function HtmlBody({
   findHit,
   messageID,
   terms,
+  senderName,
+  sentAt,
 }: {
   html: string;
   findQuery: string;
   findHit: ThreadFindHit | null;
   messageID: string;
   terms: readonly string[];
+  senderName: string;
+  sentAt?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const viewer = useInlineImageZoom(ref, html, senderName, sentAt);
+  // A stable object: React resets innerHTML when this prop changes identity, which would drop the
+  // inline image wrappers (and find marks) on every unrelated re-render, even mid-click.
+  const markup = useMemo(() => ({ __html: html }), [html]);
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
@@ -2242,7 +2259,12 @@ function HtmlBody({
     }
     highlightHtmlTerms(root, terms);
   }, [html, findQuery, findHit, messageID, terms]);
-  return <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <>
+      <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={markup} />
+      {viewer}
+    </>
+  );
 }
 
 function plainBody(message: Message): string {

@@ -9,6 +9,8 @@ import { extractFromText, looksLikeFilingSlip, messageExtractText } from "./emai
 import { looksAutomatedEmail } from "./waiting";
 import type { Conversation, InboxSortMode, InboxTab, Message, Nav, Z8lBucket } from "./types";
 
+export { defaultInboxNav, sameNav, toggleFilterNav } from "./inboxNav";
+
 export const INBOX_SORT_MODES: { id: InboxSortMode; title: string; detail: string }[] = [
   { id: "z8l", title: "z8l", detail: "One Inbox." },
   { id: "gmail", title: "Gmail tabs (legacy)", detail: "Primary, Social, Promotions, Updates, and Forums." },
@@ -29,10 +31,6 @@ const CALENDAR = /\b(invitation|accepted:|declined:|tentative:|canceled event|ca
 
 type CacheEntry = { key: string; bucket: Z8lBucket };
 const cache = new WeakMap<Conversation, CacheEntry>();
-
-export function defaultInboxNav(mode: InboxSortMode): Nav {
-  return mode === "z8l" ? { kind: "z8l", bucket: "imbox" } : { kind: "tab", tab: "primary" };
-}
 
 export function gmailTabToBucket(tab: InboxTab): Z8lBucket {
   if (tab === "updates") return "paperTrail";

@@ -17,6 +17,7 @@ import { Icon } from "../icons";
 import { EmptyState } from "./EmptyState";
 import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
 import { aimApex, boxContains, bridgeContains, type MenuBox, type MenuPoint } from "../submenuTriangle";
+import { isOverflowMenuTrigger } from "../overflowMenu";
 
 const RETURN_CLASS = "context-menu-return";
 
@@ -652,7 +653,7 @@ export function ContextMenu({
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (isInsideAppMenu(event.target)) return;
+      if (isInsideAppMenu(event.target) || isOverflowMenuTrigger(event.target)) return;
       event.preventDefault();
       close(true);
     };

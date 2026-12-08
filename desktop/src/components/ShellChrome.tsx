@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
+import { toggleFilterNav } from "../inboxSort";
 import { actions, unreadCount, useAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey } from "../uiPreview";
@@ -128,7 +129,7 @@ function InboxPulse({ state }: { state: ShellState }) {
         aria-pressed={unreadOn}
         aria-label={`${unread} unread`}
         title="Unread"
-        onClick={() => actions().selectNav({ kind: "unread" })}
+        onClick={() => actions().selectNav(toggleFilterNav(state.nav, { kind: "unread" }, prefs.inboxSortMode))}
       >
         <span className="sidebar-pulse-num">{unread}</span>
         <span className="sidebar-pulse-word"> unread</span>
@@ -144,7 +145,7 @@ function InboxPulse({ state }: { state: ShellState }) {
             aria-pressed={waitingOn}
             aria-label={`${waiting} waiting`}
             title="Waiting on a reply"
-            onClick={() => actions().selectNav({ kind: "waiting" })}
+            onClick={() => actions().selectNav(toggleFilterNav(state.nav, { kind: "waiting" }, prefs.inboxSortMode))}
           >
             <span className="sidebar-pulse-num">{waiting}</span>
             <span className="sidebar-pulse-word"> waiting</span>

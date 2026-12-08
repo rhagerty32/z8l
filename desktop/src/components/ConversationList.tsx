@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { MessageSquare } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
@@ -51,7 +51,8 @@ import { RowQuickActions } from "./RowQuickActions";
 import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
-import { openRenameDialog } from "../renameDialog";
+import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../renameDialog";
+import { ThreadRenameField } from "./ThreadRenameField";
 import { searchHighlightTerms, searchListLine } from "../searchHighlight";
 import { HighlightedText } from "./HighlightedText";
 import { popOutThread } from "../popThread";
@@ -455,18 +456,19 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     return () => window.clearTimeout(timer);
   }, [revealId]);
 
+  const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
   const keepAlive = [
     state.selectedID,
     focusKeepId,
     revealId,
     menu?.id,
+    rename?.surface === "list" ? rename.id : null,
   ].map((id) => (id ? restIndex.get(id) : undefined));
   const shown = renderedIndexes(win, keepAlive, rest.length);
 
-  const onMenu = useCallback(
-    (id: string, x: number, y: number, returnTo: HTMLElement) => setMenu({ id, x, y, returnTo }),
-    [],
-  );
+  const onMenu = useCallback((id: string, x: number, y: number, returnTo: HTMLElement) => {
+    setMenu((open) => (open?.id === id ? null : { id, x, y, returnTo }));
+  }, []);
   useEffect(() => {
     setSplitListTarget(listRef.current);
     return () => setSplitListTarget(null);
@@ -646,6 +648,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     minute,
     terms: searchTerms,
   };
+  const renamingId = rename?.surface === "list" ? rename.id : null;
 
   return (
     <section
@@ -742,6 +745,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
                     actionsOpen={menu?.id === c.id}
+                    renaming={renamingId === c.id}
                     {...rowCommon}
                   />
                 ))}
@@ -764,6 +768,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
                     actionsOpen={menu?.id === c.id}
+                    renaming={renamingId === c.id}
                     {...rowCommon}
                   />
                 );
@@ -939,6 +944,7 @@ type RowProps = {
   slot: RowSlot | null;
   checked: boolean;
   actionsOpen: boolean;
+  renaming: boolean;
   /** Changes once a minute so relative times ("2m", "Yesterday") refresh on rows that are otherwise memoized. */
   minute: number;
   terms: readonly string[];
@@ -953,6 +959,7 @@ const PinCell = memo(function PinCell({
   slot,
   checked,
   actionsOpen,
+  renaming,
   terms,
   onMenu: openMenu,
 }: RowProps) {
@@ -1011,7 +1018,11 @@ const PinCell = memo(function PinCell({
       <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={46} />
       <span className="pin-title">
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
-        <HighlightedText text={title} terms={terms} />
+        {renaming ? (
+          <ThreadRenameField id={conversation.id} value={title} wellClassName="conv-rename-well" />
+        ) : (
+          <HighlightedText text={title} terms={terms} />
+        )}
       </span>
       <ConversationLabelMarks labels={userLabelsOn(conversation, labels)} size={9} />
       <OverflowMoreButton menuOpen={actionsOpen} className="pin-more" onOpenMenu={onMenu} />
@@ -1064,6 +1075,7 @@ const ConversationRow = memo(function ConversationRow({
   slot,
   checked,
   actionsOpen,
+  renaming,
   terms,
   onMenu: openMenu,
 }: RowProps & { messages: Message[]; top: number }) {
@@ -1169,7 +1181,15 @@ const ConversationRow = memo(function ConversationRow({
             </div>
             <div className="conv-detail">
               <span className={detail && detail !== "(no subject)" ? "conv-title" : "conv-title is-empty"}>
-                <HighlightedText text={detail} terms={terms} />
+                {renaming ? (
+                  <ThreadRenameField
+                    id={conversation.id}
+                    value={conversationTitle(conversation, state.people, selfEmailSet(state.account))}
+                    wellClassName="conv-rename-well"
+                  />
+                ) : (
+                  <HighlightedText text={detail} terms={terms} />
+                )}
               </span>
               {rowLabels.length > 0 || attachCount > 0 || messageCount > 1 ? (
                 <span className="conv-glyphs">

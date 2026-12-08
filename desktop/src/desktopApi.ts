@@ -532,7 +532,17 @@ export type DesktopAPI = {
   onUpdateStatus?: (callback: (status: AppUpdateStatus) => void) => () => void;
   /** Files and images the OS clipboard has, when the paste event itself has none. */
   readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;
-  notificationAccess?: () => Promise<{ supported: boolean; detail?: string }>;
+  notificationAccess?: () => Promise<{
+    supported: boolean;
+    permission?: "granted" | "denied" | "default";
+    detail?: string;
+  }>;
+  /** Prompt the OS for notification permission and return the result. */
+  requestNotificationAccess?: () => Promise<{
+    supported: boolean;
+    permission: "granted" | "denied" | "default";
+    detail?: string;
+  }>;
   /** `focused` means a z8l window is frontmost. `remote` means Apple push will banner on its own. */
   notificationPolicy?: () => Promise<{ focused: boolean; remote: boolean }>;
   setMailWatchPrefs?: (payload: {

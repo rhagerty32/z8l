@@ -13,8 +13,9 @@
 ![Electron 42](https://img.shields.io/badge/Electron-42-3D7A59)
 ![Gmail API](https://img.shields.io/badge/Gmail-API-3D7A59)
 [![Release](https://img.shields.io/github/v/release/rhagerty32/z8l?color=3D7A59&label=release)](https://github.com/rhagerty32/z8l/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-3D7A59)](LICENSE)
 
-[Install](#install) · [Connect Gmail](#connect-gmail) · [Shortcuts](#shortcuts) · [Integrations](#integrations) · [Build](#build-and-checks) · [Contributing](#contributing)
+[Install](#install) · [Connect Gmail](#connect-gmail) · [Shortcuts](#shortcuts) · [Integrations](#integrations) · [Build](#build-and-checks) · [Contributing](#contributing) · [License](#license)
 
 </div>
 
@@ -227,3 +228,9 @@ Apple signing uses the same secret names as Tap. The team is Spot Parking, `Y334
 | `APPLE_PROVISIONING_PROFILE` | Optional. Base64 Developer ID `.provisionprofile` for `app.z8l.desktop` with Push Notifications. When it is set, the build embeds it and the push entitlement |
 
 The app trusts the `sha512` in `latest-mac.yml`. Only this workflow can publish that file.
+
+## License
+
+z8l is licensed under GPL-3.0. See [LICENSE](LICENSE).
+
+**Trademark:** The z8l name and logo are not covered by the license; forks must use a different name and logo.

@@ -82,7 +82,7 @@ import { contactOverridesPath } from "./paths.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
-import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload } from "./types.js";
+import type { DataMode, FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload, SendReactionPayload } from "./types.js";
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
@@ -507,6 +507,7 @@ function registerIpc() {
     syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
   );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
+  ipcMain.handle("z8l:send-reaction", (_event, payload: SendReactionPayload) => syncWorker.sendReaction(payload));
   ipcMain.handle("z8l:schedule-mail", (_event, payload: ScheduleMailPayload) =>
     syncWorker.scheduleMail(payload),
   );

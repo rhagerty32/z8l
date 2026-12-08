@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("z8l", {
   attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
   hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
+  sendReaction: (payload) => ipcRenderer.invoke("z8l:send-reaction", payload),
   scheduleMail: (payload) => ipcRenderer.invoke("z8l:schedule-mail", payload),
   cancelScheduledMail: (payload) => ipcRenderer.invoke("z8l:cancel-scheduled-mail", payload),
   sendReviewPreview: (payload) => ipcRenderer.invoke("z8l:send-review-preview", payload),

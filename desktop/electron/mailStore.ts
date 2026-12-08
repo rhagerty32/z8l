@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./atomicFile.js";
 import { redistributeForks } from "./forks.js";
-import { hashedColor, initialsFrom } from "./gmailMap.js";
+import { hashedColor, initialsFrom, threadUnreadWithoutReactions } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
@@ -354,6 +354,7 @@ export function upsertCache(
     conversations: [...convMap.values()],
     messages,
   });
+  forked.conversations = withoutReactionUnread(forked.conversations, forked.messages);
 
   return {
     ...cache,
@@ -429,4 +430,14 @@ export function removeConversations(cache: MailCache, ids: string[]): MailCache 
     conversations: cache.conversations.filter((c) => !drop.has(c.id)),
     messages,
   };
+}
+
+/** Reaction emails do not make a thread unread, whichever sync wrote the thread last. */
+function withoutReactionUnread(conversations: Conversation[], messages: Record<string, Message[]>): Conversation[] {
+  return conversations.map((conversation) => {
+    if (!conversation.unread) return conversation;
+    const list = messages[conversation.id];
+    if (!list?.some((message) => message.reaction?.emoji)) return conversation;
+    return threadUnreadWithoutReactions(list, true) ? conversation : { ...conversation, unread: false };
+  });
 }

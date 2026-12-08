@@ -100,6 +100,20 @@ export type Message = {
   unread?: boolean;
   /** Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` headers. Absent on older caches and on mail with no list headers. */
   unsubscribe?: UnsubscribeInfo;
+  /**
+   * Gmail emoji reaction. A reaction's `to` is the normalized RFC Message-ID from its In-Reply-To; when
+   * that message is not in the thread, Gmail shows the reaction as a normal email and so does z8l.
+   * `list` and `sentTo` are the List-Id / To+Cc headers, read to apply Gmail's reaction limits.
+   */
+  reaction?: {
+    /** A valid reaction email, hidden in the thread and shown as a chip on its target. */
+    emoji?: string;
+    to?: string;
+    /** A List-Id header is present (mailing list). */
+    list?: boolean;
+    /** Distinct addresses in To and Cc. */
+    sentTo?: number;
+  };
 };
 
 export type UnsubscribeInfo = {
@@ -262,6 +276,25 @@ export type SendMailPayload = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+};
+
+export type SendReactionPayload = {
+  to: string[];
+  cc: string[];
+  subject: string;
+  emoji: string;
+  /** Gmail thread to reply in. */
+  threadId?: string;
+  /** RFC Message-ID of the message being reacted to (single). */
+  inReplyTo: string;
+  references?: string;
+};
+
+export type SendReactionResult = {
+  /** Gmail id of the sent reaction email. Empty in demo mode, where nothing is sent. */
+  gmailMessageID: string;
+  threadId?: string;
+  demo?: boolean;
 };
 
 export type SendMailResult = {

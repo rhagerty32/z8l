@@ -37,6 +37,14 @@ export type Person = {
   /** Up to a few distinct names this address has used in From headers. Two or more means a shared sender. */
   seenNames?: string[];
   pictureURL?: string;
+  /** Contact popover edits: a corrected address to display. The contact stays keyed by `email`. */
+  displayEmail?: string;
+  /** Contact popover edits: phones, websites and addresses after the first one. */
+  extraPhones?: string[];
+  extraWebsites?: string[];
+  extraAddresses?: string[];
+  /** True when the user has edited this contact in the popover. */
+  hasUserEdits?: boolean;
 };
 
 /** Weakest to strongest: address local part, a name someone else typed in To/Cc, a name read from a signature, Google "Other contacts", the sender's own From header, a saved Google contact. */
@@ -102,6 +110,20 @@ export type Message = {
   unread?: boolean;
   /** Parsed `List-Unsubscribe` / `List-Unsubscribe-Post` headers. Absent on older caches and on mail with no list headers. */
   unsubscribe?: UnsubscribeInfo;
+  /**
+   * Gmail emoji reaction. A reaction's `to` is the normalized RFC Message-ID from its In-Reply-To; when
+   * that message is not in the thread, Gmail shows the reaction as a normal email and so does z8l.
+   * `list` and `sentTo` are the List-Id / To+Cc headers, read to apply Gmail's reaction limits.
+   */
+  reaction?: {
+    /** A valid reaction email, hidden in the thread and shown as a chip on its target. */
+    emoji?: string;
+    to?: string;
+    /** A List-Id header is present (mailing list). */
+    list?: boolean;
+    /** Distinct addresses in To and Cc. */
+    sentTo?: number;
+  };
 };
 
 export type UnsubscribeInfo = {

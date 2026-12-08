@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import type { AppState } from "../store";
 import { SettingsAccounts } from "./SettingsAccounts";
 import { SettingsGeneral } from "./SettingsGeneral";
@@ -7,8 +8,10 @@ import { SettingsShortcuts } from "./SettingsShortcuts";
 import { SettingsSidebarPages } from "./SettingsSidebarPages";
 import { SettingsSlash } from "./SettingsSlash";
 import { SettingsSignature } from "./SettingsSignature";
-import { SettingsReview } from "./SettingsReview";
 import { SettingsTheme } from "./SettingsTheme";
+
+// Review Window settings are opened rarely; load them on first visit.
+const SettingsReview = lazy(() => import("./SettingsReview").then((module) => ({ default: module.SettingsReview })));
 
 export function Settings({ state }: { state: AppState }) {
   return (
@@ -23,7 +26,9 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "signature" ? <SettingsSignature state={state} /> : null}
       {state.settingsSection === "integrations" ? <SettingsIntegrations /> : null}
       {state.settingsSection === "review" ? (
-        <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
+        <Suspense fallback={null}>
+          <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
+        </Suspense>
       ) : null}
     </section>
   );

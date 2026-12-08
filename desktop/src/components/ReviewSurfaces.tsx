@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Clock3, Info, Pause, TriangleAlert, X } from "lucide-react";
+import { reviewBannerModel, runBannerAction } from "../reviewBanner";
 import { actions, type AppState } from "../store";
 import { eventMatchesShortcut, isRecordingShortcut, isTypingTarget } from "../shortcuts";
 import {
@@ -17,43 +19,145 @@ import {
 } from "../reviewWindow";
 
 
+type BannerContent = { kind: "send"; send: ReviewedSend } | { kind: "notice"; text: string };
+
+const BANNER_MOTION_MS = 220;
+
+function bannerMotionMs(element: HTMLElement | null): number {
+  if (!element) return BANNER_MOTION_MS;
+  const value = window.getComputedStyle(element).transitionDuration.split(",")[0]?.trim() ?? "";
+  const ms = value.endsWith("ms") ? parseFloat(value) : parseFloat(value) * 1000;
+  return Number.isFinite(ms) ? ms : BANNER_MOTION_MS;
+}
+
+/**
+ * The pending-review bar above the inbox. It sits in the layout, not over it: the slot animates
+ * its row from 0fr to 1fr, so the list and thread slide down and back up instead of jumping.
+ */
 export function ReviewBanner({ accountId }: { accountId: string }) {
   const data = useReviewWindow();
   const session = useReviewSession();
   const settings = data.settings.find((item) => item.accountId === accountId) ?? settingsFor(accountId);
-  const now = Date.now();
   const send = activeReviewedSends().find((item) => !item.dismissedBanner && item.accountId === accountId);
   useReviewSync(Boolean(send) || data.sends.some((item) => item.state === "pending_review" || item.state === "on_hold"));
-  if (!send && session.notice) {
-    return (
-      <div className="review-banner is-warn" role="status">
-        <p>{session.notice}</p>
-        <button type="button" onClick={() => actions().dismissReviewNotice()}>
-          Dismiss
-        </button>
-      </div>
-    );
-  }
-  if (!send) return null;
-  const copy = bannerCopy(send, now, settings.timeZone);
+  const live: BannerContent | null = send
+    ? { kind: "send", send }
+    : session.notice
+      ? { kind: "notice", text: session.notice }
+      : null;
+
+  // Keep the last content on screen while the row collapses, then drop it.
+  const [shown, setShown] = useState<BannerContent | null>(live);
+  const [open, setOpen] = useState(Boolean(live));
+  const clip = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (live) {
+      setShown(live);
+      const frame = window.requestAnimationFrame(() => setOpen(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    setOpen(false);
+    // Wait out the collapse the CSS actually runs (0s under reduced motion).
+    const timer = window.setTimeout(() => setShown(null), bannerMotionMs(slot.current) + 60);
+    return () => window.clearTimeout(timer);
+  }, [live?.kind, live?.kind === "send" ? live.send : null, live?.kind === "notice" ? live.text : null]);
+
+  // Collapsing must not strand focus inside a hidden bar.
+  useEffect(() => {
+    if (open || !clip.current) return;
+    if (clip.current.contains(document.activeElement)) (document.activeElement as HTMLElement | null)?.blur();
+  }, [open]);
+
+  const content = live ?? shown;
   return (
-    <div className={`review-banner is-${copy.tone}`} role="status">
-      <p>{copy.text}</p>
-      <div className="review-banner-actions">
-        <button type="button" onClick={() => actions().reviewSendNow(send.id)}>
-          Send now
-        </button>
-        <button type="button" onClick={() => actions().reviewBeginEdit(send.id)}>
-          Edit
-        </button>
-        <button type="button" onClick={() => openReviewCancelPrompt(send.id)}>
-          Cancel
-        </button>
-        <button type="button" onClick={() => actions().dismissReviewBanner(send.id)}>
-          Dismiss
-        </button>
+    <div ref={slot} className={open ? "review-banner-slot is-open" : "review-banner-slot"} data-review-banner-slot="">
+      <div className="review-banner-clip" ref={clip} inert={!open || undefined} aria-hidden={!open || undefined}>
+        {content?.kind === "send" ? (
+          <BannerBody send={content.send} timeZone={settings.timeZone} confirming={session.cancelSendId === content.send.id} />
+        ) : content?.kind === "notice" ? (
+          <div className="review-banner is-notice" role="status">
+            <span className="review-banner-mark" aria-hidden>
+              <Info size={14} />
+            </span>
+            <p className="review-banner-copy">
+              <span className="review-banner-detail">{content.text}</span>
+            </p>
+            <div className="review-banner-actions">
+              <button type="button" className="ghost-chip rw-btn" onClick={() => actions().dismissReviewNotice()}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
-      {session.cancelSendId === send.id ? <CancelConfirm sendId={send.id} /> : null}
+    </div>
+  );
+}
+
+const bannerHandlers = {
+  sendNow: (id: string) => actions().reviewSendNow(id),
+  toggleHold: (id: string) => actions().reviewToggleHold(id),
+  edit: (id: string) => actions().reviewBeginEdit(id),
+  askCancel: (id: string) => openReviewCancelPrompt(id),
+  retry: (id: string) => actions().reviewRetry(id),
+  dismiss: (id: string) => actions().dismissReviewBanner(id),
+};
+
+function BannerBody({ send, timeZone, confirming }: { send: ReviewedSend; timeZone: string; confirming: boolean }) {
+  const session = useReviewSession();
+  const busy = session.busy[send.id] ?? null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!send.sendAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [send.sendAt]);
+  const model = reviewBannerModel(send, now, timeZone, busy);
+  if (confirming) return <CancelConfirm send={send} />;
+  return (
+    <div className={`review-banner is-${model.tone}`} role="region" aria-label="Pending review">
+      <span className="review-banner-mark" aria-hidden>
+        {send.state === "on_hold" ? <Pause size={14} /> : model.tone === "warn" ? <TriangleAlert size={14} /> : <Clock3 size={14} />}
+      </span>
+      <p className="review-banner-copy" aria-live="polite">
+        <span className="review-banner-head">
+          <span className="review-banner-kicker">{model.kicker}</span>
+          <span className="review-banner-title">{model.title}</span>
+        </span>
+        <span className="review-banner-detail">{model.detail}</span>
+      </p>
+      {model.countdown ? (
+        <span className="review-banner-countdown" role="timer" aria-label={model.countdownLabel ?? undefined}>
+          {model.countdown}
+        </span>
+      ) : null}
+      <div className="review-banner-actions">
+        {model.actions.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={
+              item.variant === "primary"
+                ? "primary-chip rw-btn is-primary"
+                : item.variant === "secondary"
+                  ? "ghost-chip rw-btn is-secondary"
+                  : item.variant === "icon"
+                    ? "icon-btn rw-btn is-icon"
+                    : "ghost-chip rw-btn"
+            }
+            data-banner-action={item.id}
+            disabled={item.disabled}
+            aria-busy={item.busy || undefined}
+            aria-label={item.variant === "icon" ? "Hide this bar" : undefined}
+            title={item.variant === "icon" ? "Hide this bar. The send stays scheduled." : undefined}
+            onClick={() => runBannerAction(item.id, send.id, bannerHandlers)}
+          >
+            {item.busy ? <span className="review-banner-spinner" aria-hidden /> : null}
+            {item.variant === "icon" ? <X size={14} aria-hidden /> : item.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -140,7 +244,7 @@ export function ReviewDetail({ state, conversationId }: { state: Pick<AppState, 
           </button>
         ) : null}
       </div>
-      {session.cancelSendId === send.id ? <CancelConfirm sendId={send.id} /> : null}
+      {session.cancelSendId === send.id ? <DetailCancelConfirm sendId={send.id} /> : null}
       {session.editSendId === send.id ? <EditChoice send={send} /> : null}
     </div>
   );
@@ -161,7 +265,52 @@ function ConcernList({ send }: { send: ReviewedSend }) {
   );
 }
 
-function CancelConfirm({ sendId }: { sendId: string }) {
+function CancelConfirm({ send }: { send: ReviewedSend }) {
+  return (
+    <div
+      className="review-banner is-warn is-confirm"
+      role="alertdialog"
+      aria-label="Cancel scheduled send"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeReviewPrompts();
+        }
+      }}
+    >
+      <span className="review-banner-mark" aria-hidden>
+        <TriangleAlert size={14} />
+      </span>
+      <p className="review-banner-copy">
+        <span className="review-banner-head">
+          <span className="review-banner-title">Cancel “{send.subject.trim() || "(no subject)"}”?</span>
+        </span>
+        <span className="review-banner-detail">
+          It won't send.{send.previewThreadIds.length ? " Reviewers get a short note saying so." : ""}
+        </span>
+      </p>
+      <div className="review-banner-actions">
+        <button type="button" className="ghost-chip rw-btn is-secondary" autoFocus onClick={() => closeReviewPrompts()}>
+          Keep
+        </button>
+        <button
+          type="button"
+          className="primary-chip rw-btn is-danger"
+          data-banner-action="confirm-cancel"
+          onClick={() => {
+            closeReviewPrompts();
+            actions().reviewCancel(send.id);
+          }}
+        >
+          Cancel send
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DetailCancelConfirm({ sendId }: { sendId: string }) {
   return (
     <div className="review-confirm" role="dialog" aria-label="Cancel scheduled send">
       <p>Cancel this send?</p>

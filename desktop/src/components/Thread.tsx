@@ -114,12 +114,23 @@ import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackHeaderButton";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
-import { MessageReactionRow } from "./MessageReactions";
+import { MessageReactionChips, MessageReactionRow } from "./MessageReactions";
+import { getPendingReactions, reactToMessage } from "../messageReactions";
+import { useReactionChips } from "../reactionChips";
+import {
+  REACTION_BLOCK_COPY,
+  reactionBlockFor,
+  reactionRecipients,
+  visibleThreadMessages,
+  type ReactionViewer,
+} from "../reactionRules";
+import { pushActionToast } from "../actionToast";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
 import { NewMessagePill } from "./NewMessagePill";
 import { loadThreadMotion, threadMotionRuntime } from "../threadMotionLoader";
+import { useInlineImageZoom } from "./InlineImageZoom";
 
 type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
 
@@ -176,7 +187,9 @@ export function Thread({
     .filter((e) => !selfEmails.has(e.toLowerCase()))
     .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
-  const messages = state.messages[conversation.id] ?? [];
+  const allMessages = state.messages[conversation.id] ?? [];
+  // Reaction emails are chips on the message they react to, not bubbles of their own.
+  const messages = useMemo(() => visibleThreadMessages(allMessages), [allMessages]);
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -1585,6 +1598,46 @@ function Bubble({
   const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
   const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const reactionState = useAppStable();
+  const reactionViewer = useMemo<ReactionViewer>(
+    () => ({
+      selfEmails: [reactionState.account?.email, ...(reactionState.account?.selfEmails ?? [])].filter(
+        (email): email is string => Boolean(email),
+      ),
+    }),
+    [reactionState.account],
+  );
+  const reactionNameFor = useCallback(
+    (email: string, item: Message) =>
+      reactionState.people[email.toLowerCase()]?.name || item.fromName || email.split("@")[0] || email,
+    [reactionState.people],
+  );
+  const reactionThread = reactionState.messages[message.conversationID] ?? threadMessages;
+  const reactionChips = useReactionChips(message, reactionThread, reactionViewer, reactionNameFor);
+  const reactionBlock = reactionBlockFor(message, reactionThread, reactionViewer);
+  const react = (emoji: string) => {
+    const block = reactionBlockFor(message, reactionThread, reactionViewer, emoji);
+    if (block) {
+      pushActionToast({ verb: REACTION_BLOCK_COPY[block], undoable: false });
+      return;
+    }
+    const recipients = reactionRecipients(message, reactionViewer);
+    const conversation = reactionState.conversations.find((item) => item.id === message.conversationID);
+    const target = message.rfcMessageID!;
+    reactToMessage({
+      messageID: message.id,
+      emoji,
+      payload: {
+        to: recipients.to,
+        cc: recipients.cc,
+        subject: subject ?? conversation?.subject ?? "",
+        emoji,
+        threadId: conversation?.gmailThreadID,
+        inReplyTo: target,
+        references: target,
+      },
+    });
+  };
   useHoldHeightOnFill(bubbleRef, Boolean(message.isPartial), message.id);
 
   const personFiles = uniqueFilesNow(
@@ -1904,7 +1957,7 @@ function Bubble({
           onClick={(event) => {
             if (!clamped) return;
             const hit = event.target;
-            if (hit instanceof Element && hit.closest("a, button, input, textarea")) return;
+            if (hit instanceof Element && hit.closest("a, button, input, textarea, [data-inline-img]")) return;
             setBodyOpen(true);
           }}
           onFocus={() => setKeyTarget(true)}
@@ -1977,6 +2030,15 @@ function Bubble({
           ) : null}
           <AttachmentList message={message} />
         </div>
+        <MessageReactionChips
+          chips={reactionChips}
+          pendingKeyFor={(emoji) =>
+            getPendingReactions().find(
+              (item) => item.messageID === message.id && item.emoji === emoji && item.state === "pending",
+            )?.key ?? null
+          }
+          onReact={react}
+        />
         {htmlPreviewOpen && richLayout && fullHtml ? (
           <HtmlPreviewModal
             html={fullHtml}
@@ -1989,7 +2051,10 @@ function Bubble({
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
           <MessageReactionRow
-            onPick={() => {
+            blockedReason={reactionBlock ? REACTION_BLOCK_COPY[reactionBlock] : null}
+            selected={reactionChips.filter((chip) => chip.mine).map((chip) => chip.emoji)}
+            onPick={(emoji) => {
+              react(emoji);
               const target = bubbleRef.current;
               close();
               if (target) restoreContextMenuFocus(target);
@@ -2145,7 +2210,15 @@ function MessageBody({
   if (safe) {
     return (
       <div className="message-clamp">
-        <HtmlBody html={safe} findQuery={findQuery} findHit={findHit} messageID={message.id} terms={searchTerms} />
+        <HtmlBody
+          html={safe}
+          findQuery={findQuery}
+          findHit={findHit}
+          messageID={message.id}
+          terms={searchTerms}
+          senderName={senderName ?? message.from}
+          sentAt={message.sentAt}
+        />
         {fade}
       </div>
     );
@@ -2205,14 +2278,22 @@ function HtmlBody({
   findHit,
   messageID,
   terms,
+  senderName,
+  sentAt,
 }: {
   html: string;
   findQuery: string;
   findHit: ThreadFindHit | null;
   messageID: string;
   terms: readonly string[];
+  senderName: string;
+  sentAt?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const viewer = useInlineImageZoom(ref, html, senderName, sentAt);
+  // A stable object: React resets innerHTML when this prop changes identity, which would drop the
+  // inline image wrappers (and find marks) on every unrelated re-render, even mid-click.
+  const markup = useMemo(() => ({ __html: html }), [html]);
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
@@ -2223,7 +2304,12 @@ function HtmlBody({
     }
     highlightHtmlTerms(root, terms);
   }, [html, findQuery, findHit, messageID, terms]);
-  return <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <>
+      <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={markup} />
+      {viewer}
+    </>
+  );
 }
 
 function plainBody(message: Message): string {

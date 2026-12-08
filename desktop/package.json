@@ -5,6 +5,7 @@
   "version": "0.1.10",
   "description": "z8l Electron client — mail that reads like a conversation",
   "author": "z8l",
+  "license": "GPL-3.0-only",
   "type": "module",
   "main": "electron-dist/main.js",
   "engines": {

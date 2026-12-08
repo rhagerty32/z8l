@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld("z8l", {
   deleteMessage: (conversationID, messageID) =>
     ipcRenderer.invoke("z8l:delete-message", conversationID, messageID),
   renamePerson: (email, name) => ipcRenderer.invoke("z8l:rename-person", email, name),
+  loadContactOverrides: () => ipcRenderer.invoke("z8l:contact-overrides:load"),
+  saveContactOverrides: (overrides) => ipcRenderer.invoke("z8l:contact-overrides:save", overrides),
   draftStatus: () => ipcRenderer.invoke("z8l:draft-status"),
   draftReply: (prompt) => ipcRenderer.invoke("z8l:draft-reply", prompt),
   hubspotStatus: () => ipcRenderer.invoke("z8l:hubspot-status"),

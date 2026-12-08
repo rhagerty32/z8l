@@ -77,6 +77,8 @@ import {
   writeMailWatchPrefs,
 } from "./mailWatchMain.js";
 import { NotificationOpenRouter } from "./notificationOpenRouter.js";
+import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
+import { contactOverridesPath } from "./paths.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
@@ -533,6 +535,8 @@ function registerIpc() {
   ipcMain.handle("z8l:rename-person", (_event, email: string, name: string) =>
     syncWorker.renamePerson(email, name),
   );
+  ipcMain.handle("z8l:contact-overrides:load", () => loadContactOverrides());
+  ipcMain.handle("z8l:contact-overrides:save", (_event, overrides: unknown) => saveContactOverrides(overrides));
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
   ipcMain.handle("z8l:hubspot-status", () => ({ configured: hubspotConfigured() }));
@@ -799,6 +803,7 @@ app.whenReady().then(() => {
   });
   installAppMenu();
   bindAppUpdater();
+  setContactOverridesPath(contactOverridesPath);
   registerIpc();
   primeNotificationCenter();
   primeScheduledNotifications(notificationActivationPath(), () => {

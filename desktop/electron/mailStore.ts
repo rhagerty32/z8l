@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./atomicFile.js";
 import { redistributeForks } from "./forks.js";
-import { hashedColor, initialsFrom } from "./gmailMap.js";
+import { hashedColor, initialsFrom, threadUnreadWithoutReactions } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
+import { healContactSignatures } from "./contactSignature.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
 import type { Conversation, DataMode, MailCache, Message } from "./types.js";
 
@@ -186,27 +187,7 @@ function dropStaleTempFiles() {
 
 export const mailStore = {
   load(): MailCache {
-    dropStaleTempFiles();
-    const db = databaseOrOpen();
-    if (db.isReady()) {
-      db.retireLegacy(mailPath(), legacyJsonBackupPath());
-      return db.load();
-    }
-    if (db.isEmpty() && fs.existsSync(mailPath())) {
-      try {
-        const cache = normalizeMailCache(JSON.parse(fs.readFileSync(mailPath(), "utf8")) as unknown);
-        db.importCache(cache);
-        const backup = legacyJsonBackupPath();
-        if (!fs.existsSync(backup)) fs.renameSync(mailPath(), backup);
-        else fs.rmSync(mailPath(), { force: true });
-        console.log("[z8l] migrated mail.json into mail.sqlite");
-        return cache;
-      } catch (error) {
-        console.log("[z8l] mail.json import failed:", error instanceof Error ? error.message : error);
-      }
-    }
-    db.markReady();
-    return db.load();
+    return healLoadedCache(loadStoredCache());
   },
 
   /** Queue the newest cache. Changed rows are written after a short quiet period. */
@@ -283,6 +264,47 @@ export const mailStore = {
   },
 };
 
+function loadStoredCache(): MailCache {
+  dropStaleTempFiles();
+  const db = databaseOrOpen();
+  if (db.isReady()) {
+    db.retireLegacy(mailPath(), legacyJsonBackupPath());
+    return db.load();
+  }
+  if (db.isEmpty() && fs.existsSync(mailPath())) {
+    try {
+      const cache = normalizeMailCache(JSON.parse(fs.readFileSync(mailPath(), "utf8")) as unknown);
+      db.importCache(cache);
+      const backup = legacyJsonBackupPath();
+      if (!fs.existsSync(backup)) fs.renameSync(mailPath(), backup);
+      else fs.rmSync(mailPath(), { force: true });
+      console.log("[z8l] migrated mail.json into mail.sqlite");
+      return cache;
+    } catch (error) {
+      console.log("[z8l] mail.json import failed:", error instanceof Error ? error.message : error);
+    }
+  }
+  db.markReady();
+  return db.load();
+}
+
+/**
+ * Repair contact details that older builds read from signatures in the quoted history.
+ * Runs on every load; it is idempotent, so a healed cache comes back unchanged.
+ */
+function healLoadedCache(cache: MailCache): MailCache {
+  try {
+    const healed = healContactSignatures(cache);
+    if (!healed.changed) return cache;
+    mailStore.schedule(healed.cache);
+    console.log("[z8l] re-read contact signatures from each sender's own messages");
+    return healed.cache;
+  } catch (error) {
+    console.log("[z8l] contact signature heal skipped:", error instanceof Error ? error.message : error);
+    return cache;
+  }
+}
+
 export { applyDirectoryNames, mergeMessages };
 
 export function upsertCache(
@@ -332,6 +354,7 @@ export function upsertCache(
     conversations: [...convMap.values()],
     messages,
   });
+  forked.conversations = withoutReactionUnread(forked.conversations, forked.messages);
 
   return {
     ...cache,
@@ -407,4 +430,14 @@ export function removeConversations(cache: MailCache, ids: string[]): MailCache 
     conversations: cache.conversations.filter((c) => !drop.has(c.id)),
     messages,
   };
+}
+
+/** Reaction emails do not make a thread unread, whichever sync wrote the thread last. */
+function withoutReactionUnread(conversations: Conversation[], messages: Record<string, Message[]>): Conversation[] {
+  return conversations.map((conversation) => {
+    if (!conversation.unread) return conversation;
+    const list = messages[conversation.id];
+    if (!list?.some((message) => message.reaction?.emoji)) return conversation;
+    return threadUnreadWithoutReactions(list, true) ? conversation : { ...conversation, unread: false };
+  });
 }

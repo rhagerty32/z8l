@@ -90,7 +90,9 @@ import {
 } from "./threadLayout";
 import type { BranchRun } from "./timeline";
 import { bindingsEqual, type ShortcutBinding } from "./shortcuts";
-import { initialsFrom } from "./person";
+import { initialsFrom, selfEmailSet } from "./person";
+import { applyContactOverrides, subscribeContactOverrides, syncContactOverridesWithDisk } from "./contactOverrides";
+import { cutAtQuote } from "./signatureQuote";
 import { applyingProfile, parseProfile } from "./personProfile";
 import { appendedTo } from "./mailSignature";
 import { getSignature } from "./signatureStore";
@@ -663,9 +665,68 @@ function openStoredComposeDraft(id: string): boolean {
   return true;
 }
 
+/** The contact as z8l detected it (synced headers, Google contacts, signatures), without popover edits. */
+export function detectedPerson(email: string): Person | undefined {
+  const key = email.trim().toLowerCase();
+  const base = detectedPeople ?? state.people;
+  return base[key] ?? base[email];
+}
+
+/**
+ * Fold a people write into the detected map. Callers often build the new map from `state.people`,
+ * which already has edits laid on top; an entry that is the same object as before is unchanged, and
+ * an entry that merely repeats the edited version is not a new detection either.
+ */
+function absorbDetectedPeople(
+  detected: Record<string, Person> | null,
+  prevDisplayed: Record<string, Person>,
+  incoming: Record<string, Person>,
+): Record<string, Person> {
+  if (!detected) return incoming;
+  const next = { ...detected };
+  for (const [key, person] of Object.entries(incoming)) {
+    if (prevDisplayed[key] === person && detected[key]) continue;
+    const before = detected[key];
+    if (before && prevDisplayed[key] && prevDisplayed[key] !== before && sameDetectedFields(person, prevDisplayed[key]!)) continue;
+    next[key] = person;
+  }
+  for (const key of Object.keys(next)) {
+    if (!(key in incoming)) delete next[key];
+  }
+  return next;
+}
+
+const DETECTED_FIELDS = ["name", "title", "company", "phone", "website", "address", "signatureText", "nameSource", "nameLocked"] as const;
+
+function sameDetectedFields(a: Person, b: Person): boolean {
+  return DETECTED_FIELDS.every((field) => (a[field] ?? undefined) === (b[field] ?? undefined));
+}
+
+/** People as synced and parsed, before contact popover edits. Reset rebuilds from this. */
+let detectedPeople: Record<string, Person> | null = null;
+
+let applyingOverrides = false;
+subscribeContactOverrides(() => {
+  const base = detectedPeople ?? state.people;
+  const edited = applyContactOverrides(base);
+  if (edited === state.people) return;
+  applyingOverrides = true;
+  try {
+    set({ people: edited });
+  } finally {
+    applyingOverrides = false;
+  }
+});
+
 function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   const prev = state;
   state = typeof patch === "function" ? patch(state) : { ...state, ...patch };
+  // Contact popover edits are laid on top of whatever people a sync, boot or rename just wrote.
+  if (state.people !== prev.people && !applyingOverrides) {
+    detectedPeople = absorbDetectedPeople(detectedPeople, prev.people, state.people);
+    const edited = applyContactOverrides(detectedPeople);
+    if (edited !== state.people) state = { ...state, people: edited };
+  }
   if (prev.composing && !state.composing && composeHasContent(state.compose)) parkOpenCompose();
   if (state.selectedID) readingClosed = false;
   if (
@@ -1087,16 +1148,21 @@ function withLockedNames(people: Record<string, Person>): Record<string, Person>
 function enrichPeopleFromMessages(
   people: Record<string, Person>,
   messages: Record<string, Message[]>,
+  account?: { email: string; selfEmails?: string[] } | null,
 ): Record<string, Person> {
   const next = { ...people };
+  const selfEmails = selfEmailSet(account);
   for (const list of Object.values(messages)) {
     for (const message of list) {
-      const signature = (message.signatureBody ?? "").trim();
+      // Older builds copied signatures out of the quoted history into `signatureBody`. Cut there.
+      const signature = cutAtQuote(message.signatureBody ?? "");
       if (!signature) continue;
       const key = message.from.toLowerCase();
       const prev = next[key] ?? next[message.from];
       if (!prev) continue;
-      next[key] = applyingProfile(prev, parseProfile(signature, prev.name, key), signature);
+      next[key] = applyingProfile(prev, parseProfile(signature, prev.name, key), signature, {
+        isSelf: selfEmails.has(key),
+      });
     }
   }
   return next;
@@ -1291,7 +1357,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     ...flags,
     ...(focused ? { nav: navForConversation(focused), composing: false, settingsOpen: false } : {}),
     account: boot.account,
-    people: withLockedNames(enrichPeopleFromMessages(boot.people, drafted.messages)),
+    people: withLockedNames(enrichPeopleFromMessages(boot.people, drafted.messages, boot.account)),
     conversations: drafted.conversations,
     messages: drafted.messages,
     selectedID: locked ?? (readingClosed ? null : selectedID),
@@ -1470,7 +1536,7 @@ function applyDelta(delta: MailDelta) {
     people = { ...people };
     for (const person of delta.people) people[person.email] = person;
   }
-  people = withLockedNames(enrichPeopleFromMessages(people, delta.messages));
+  people = withLockedNames(enrichPeopleFromMessages(people, delta.messages, state.account));
 
   const next = { ...state, conversations, messages };
   const current = state.selectedID ? conversations.find((c) => c.id === state.selectedID) : undefined;
@@ -1611,6 +1677,7 @@ function startSnoozeClock() {
 }
 
 export async function boot() {
+  await syncContactOverridesWithDisk();
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
     const previewSearch = mailSearchPreview();
@@ -3139,7 +3206,7 @@ export function actions() {
       const key = email.trim().toLowerCase();
       if (!trimmed || !key) return;
       if (state.account?.email.toLowerCase() === key) return;
-      const prev = state.people[key];
+      const prev = detectedPerson(key) ?? state.people[key];
       const person: Person = {
         name: trimmed,
         email: key,

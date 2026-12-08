@@ -19115,11 +19115,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 .composer-review-toggle,
 .composer-send,
 .review-quiet-accept,
-.review-banner-actions button,
 .review-confirm button,
-.review-group button,
-.review-chip,
-.review-day {
+.review-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -19339,7 +19336,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .review-bar,
-.review-banner,
 .review-detail {
   display: flex;
   flex-direction: column;
@@ -19421,37 +19417,18 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   border-radius: 4px;
 }
 
-.review-banner,
 .review-detail {
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
 
-.mail-main:has(> .review-banner) {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.mail-main > .review-banner {
-  grid-column: 1 / -1;
-  grid-row: 1;
-}
-
-.mail-main:has(> .review-banner) > :not(.review-banner) {
-  grid-row: 2;
-}
-
-.review-banner.is-warn,
 .review-detail.is-warn,
 .review-line.is-warn {
   color: color-mix(in srgb, var(--danger, #b45309) 70%, var(--text));
 }
 
 .review-bar-row,
-.review-banner-actions,
-.review-days,
-.review-group-head,
 .review-status-list li,
-.review-concerns li,
-.review-member-list li {
+.review-concerns li {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -19602,49 +19579,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   position: relative;
 }
 
-.settings-review .review-days {
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-top: 4px;
-}
-
-.settings-review .review-day {
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: 6px;
-}
-
-.settings-review .review-day:hover:not(:focus):not(:focus-visible):not(.is-on) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.settings-review .review-bar-row {
-  align-items: flex-end;
-  gap: 16px;
-  margin-top: 8px;
-}
-
-.settings-review .review-field {
-  gap: 6px;
-  min-width: 88px;
-}
-
-.settings-review .review-field > span {
-  padding-left: 2px;
-}
-
-.settings-review .review-field.is-settings {
-  width: min(240px, 100%);
-  gap: 0;
-  margin-top: 2px;
-}
-
-.settings-review .review-field.is-settings .review-field-trigger {
-  min-height: 32px;
-  padding: 8px 2px;
-}
-
 .settings-general .general-settings-section-head.is-split .review-field.is-settings {
   width: 200px;
   flex: none;
@@ -19664,36 +19598,8 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   z-index: 30;
 }
 
-.settings-review .review-field input {
-  padding: 8px 2px;
-}
-
-.settings-review .review-group {
-  gap: 8px;
-  padding: 12px 0 4px;
-}
-
-.settings-review .review-group button,
-.settings-review .review-member-list button {
-  min-height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-}
-
-.settings-review .review-group button:hover:not(:disabled):not(:focus):not(:focus-visible),
-.settings-review .review-member-list button:hover:not(:focus):not(:focus-visible) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.settings-review .review-member-list li {
-  padding: 6px 0;
-}
-
 .review-field select,
-.review-field input,
-.review-group input,
-.settings-review select {
+.review-field input {
   border: 0;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   border-radius: 0;
@@ -19704,7 +19610,6 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .review-line,
-.review-banner p,
 .review-detail p {
   margin: 0;
   font-size: var(--type-caption);
@@ -19729,10 +19634,969 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
   padding: 6px 8px;
 }
 
-.review-suggest button.is-active,
-.review-day.is-on {
+.review-suggest button.is-active {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+/* Review Window palette: one place for the mixes, so the build emits each fallback once. */
+.settings-review,
+.review-banner-slot {
+  --rw-wash: color-mix(in srgb, var(--text) 6%, transparent);
+  --rw-wash-strong: color-mix(in srgb, var(--text) 10%, transparent);
+  --rw-raised: color-mix(in srgb, var(--text) 5%, var(--bg-elev));
+  --rw-raised-strong: color-mix(in srgb, var(--text) 9%, var(--bg-elev));
+  --rw-line: color-mix(in srgb, var(--border) 90%, var(--text) 10%);
+  --rw-line-strong: color-mix(in srgb, var(--border) 78%, var(--text) 16%);
+  --rw-line-soft: color-mix(in srgb, var(--border) 85%, transparent);
+  --rw-glass: color-mix(in srgb, var(--bg-elev) 70%, transparent);
+  --rw-ring: color-mix(in srgb, var(--action) 75%, transparent);
+  --rw-action-wash: color-mix(in srgb, var(--action) 16%, transparent);
+  --rw-action-line: color-mix(in srgb, var(--action) 30%, var(--border));
+  --rw-danger-ink: color-mix(in srgb, var(--danger) 88%, var(--text) 6%);
+  --rw-danger-wash: color-mix(in srgb, var(--danger) 10%, transparent);
+  --rw-danger-line: color-mix(in srgb, var(--danger) 34%, var(--border));
+  --rw-danger-ring: color-mix(in srgb, var(--danger) 75%, transparent);
+}
+
+/* ---------------- Settings > Review Window ---------------- */
+.settings-review .general-settings-well {
+  gap: 12px;
+}
+
+.settings-review .rw-row {
+  align-items: center;
+}
+
+.settings-general .general-settings-section-head.is-split > .rw-btn.is-secondary,
+.rw-btn.is-secondary {
+  height: 28px;
+  padding: 0 11px;
+  border-color: var(--rw-line);
+  background: var(--bg-elev);
+  color: var(--text);
+}
+
+.settings-general .general-settings-section-head.is-split > .rw-btn.is-secondary:hover:not(:focus-visible),
+.rw-btn.is-secondary:hover:not(:disabled):not(:focus-visible) {
+  background: var(--rw-raised);
+}
+
+.settings-general .rw-btn:focus-visible,
+.rw-btn:focus-visible,
+.rw-name:focus-visible,
+.rw-menu-btn:focus-visible,
+.rw-day:focus-visible,
+.rw-zone-btn:focus-visible,
+.rw-chip-x:focus-visible,
+.settings-review .rw-segment button:focus-visible {
+  outline: none;
+  background: var(--point);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1.5px var(--rw-ring);
+}
+
+.rw-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 16px 16px;
+  border: 1px dashed var(--rw-line-strong);
+  border-radius: 10px;
+}
+
+.rw-empty-title {
+  margin: 0;
+  font-size: var(--type-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rw-empty .rw-btn {
+  margin-top: 6px;
+}
+
+.rw-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rw-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--rw-line-soft);
+  border-radius: 10px;
+  background: var(--rw-glass);
+}
+
+.rw-group.is-default {
+  border-color: var(--rw-action-line);
+}
+
+.rw-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.rw-spacer {
+  flex: 1;
+}
+
+.rw-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 280px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-body);
+  font-weight: 620;
+  cursor: text;
+}
+
+.rw-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-name-pencil {
+  flex: none;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.rw-name:hover:not(:focus-visible) {
+  background: var(--hover);
+}
+
+.rw-name:hover .rw-name-pencil,
+.rw-name:focus-visible .rw-name-pencil {
+  opacity: 1;
+}
+
+.rw-btn {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.rw-btn:hover:not(:disabled):not(:focus-visible) {
+  background: var(--rw-wash);
+  color: var(--text);
+}
+.rw-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rw-btn[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+}
+.rw-btn.is-secondary {
+  border-color: var(--rw-line-strong);
+  background: var(--bg-elev);
+  color: var(--text);
+}
+.rw-btn.is-secondary:hover:not(:disabled):not(:focus-visible) {
+  background: var(--rw-raised);
+}
+.rw-btn.is-quiet {
+  height: 26px;
+  padding: 0 9px;
+}
+.rw-btn.is-icon {
+  width: 28px;
+  padding: 0;
+  color: var(--text-3);
+}
+.rw-btn.is-primary,
+.rw-btn.is-danger {
+  border: 0;
+  background: var(--action);
+  color: var(--action-ink);
+  font-weight: 600;
+}
+.rw-btn.is-primary:hover:not(:disabled):not(:focus-visible) {
+  background: var(--action-hover);
+  color: var(--action-ink);
+}
+.rw-btn.is-danger,
+.rw-btn.is-danger:hover:not(:disabled):not(:focus-visible) {
+  background: var(--rw-danger-ink);
+  color: #fff;
+}
+.rw-btn:focus-visible,
+.rw-name:focus-visible,
+.rw-menu-btn:focus-visible,
+.rw-day:focus-visible,
+.rw-zone-btn:focus-visible,
+.rw-chip-x:focus-visible,
+.settings-review .rw-segment button:focus-visible {
+  outline: none;
+  background: var(--point);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1.5px var(--rw-ring);
+}
+.rw-btn.is-primary:focus-visible,
+.rw-btn.is-danger:focus-visible {
+  --rw-fill: var(--action-hover);
+  background: var(--rw-fill);
+  color: var(--action-ink);
+  box-shadow:
+    inset 0 0 0 1.5px currentColor,
+    inset 0 0 0 3px var(--rw-fill);
+}
+.rw-btn.is-danger:focus-visible {
+  --rw-fill: var(--rw-danger-ink);
+  color: #fff;
+}
+
+.settings-modal .settings-review .rw-name-input,
+.rw-name-input {
+  width: 220px;
+  height: 28px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-body);
+  font-weight: 620;
+  box-shadow: inset 0 0 0 1.5px var(--rw-ring);
+}
+
+.rw-name-input:focus,
+.rw-name-input:focus-visible {
+  outline: none;
+}
+
+.rw-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px 0 6px;
+  border-radius: 999px;
+  background: var(--rw-action-wash);
+  color: var(--action-text);
+  font-size: var(--type-kicker);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.rw-group-count {
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  white-space: nowrap;
+}
+
+.rw-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.rw-menu-btn {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.rw-menu-btn[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rw-menu,
+.rw-suggest,
+.rw-zone-pop {
+  position: absolute;
+  z-index: 40;
+  padding: 4px;
+  border: 1px solid var(--rw-line);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow:
+    0 1px 0 var(--rw-wash) inset,
+    0 12px 32px rgb(0 0 0 / 0.24);
+}
+
+.rw-menu {
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 188px;
+}
+
+.rw-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rw-menu-item em {
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+  font-style: normal;
+}
+
+.rw-menu-item.is-danger {
+  color: var(--rw-danger-ink);
+}
+
+.rw-menu-item[aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.rw-menu-item:hover:not([aria-disabled="true"]),
+.rw-menu-item:focus,
+.rw-menu-item:focus-visible {
+  outline: none;
+  background: var(--point);
+}
+
+.rw-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--rw-danger-wash);
+}
+
+.rw-confirm p {
+  margin: 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.rw-confirm strong {
+  color: var(--text);
+  font-weight: 620;
+}
+
+.rw-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.rw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  height: 28px;
+  padding: 0 3px 0 5px;
+  border-radius: 999px;
+  background: var(--rw-wash);
+  color: var(--text);
+  font-size: var(--type-caption);
+}
+
+.rw-chip .avatar-wrap {
+  flex: none;
+}
+
+.rw-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-chip-x {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.rw-chip-x:hover:not(:focus-visible) {
+  background: var(--rw-wash-strong);
+  color: var(--text);
+}
+
+.rw-add {
+  flex: 1 1 180px;
+  min-width: 180px;
+}
+
+.rw-add-field {
+  position: relative;
+}
+
+.rw-add-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--rw-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.rw-add-input::placeholder {
+  color: var(--text-3);
+}
+
+.settings-modal .settings-review .rw-add-input:focus,
+.settings-modal .settings-review .rw-add-input:focus-visible {
+  outline: none;
+  border-style: solid;
+  border-color: transparent;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1.5px var(--rw-ring);
+}
+
+.settings-modal .settings-review .rw-add-input.is-invalid {
+  border-style: solid;
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--rw-danger-ring);
+}
+
+.rw-add-error {
+  margin: 4px 0 0 10px;
+  font-size: var(--type-kicker);
+  color: var(--rw-danger-ink);
+}
+
+.rw-suggest {
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 260px;
+  margin: 0;
+  list-style: none;
+}
+
+.rw-suggest li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: var(--type-caption);
+  cursor: pointer;
+}
+
+.rw-suggest li.is-active,
+.rw-zone-list li.is-active {
+  background: var(--point);
+}
+
+.rw-suggest-name {
+  color: var(--text);
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.rw-suggest-email {
+  overflow: hidden;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-review .general-settings-section-head.is-split > .rw-segment {
+  flex: none;
+  min-width: 0;
+}
+
+.settings-review .rw-segment button {
+  cursor: pointer;
+}
+
+.rw-quiet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--rw-line-soft);
+  border-radius: 10px;
+  background: var(--rw-glass);
+  animation: rw-reveal var(--motion-med) var(--ease-out);
+}
+
+@keyframes rw-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.rw-quiet-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.rw-quiet-label {
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.rw-quiet-control {
+  display: flex;
+  min-width: 0;
+}
+
+.rw-days {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.rw-day {
+  min-width: 40px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--rw-line-soft);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.rw-day:hover:not(:focus-visible):not(.is-on) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rw-day.is-on {
+  border-color: transparent;
+  background: var(--rw-action-wash);
+  color: var(--action-text);
+}
+
+.rw-day.is-on:hover:not(:focus-visible) {
+  background: var(--rw-action-wash);
+}
+
+.rw-hours {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-hours-to {
+  color: var(--text-3);
+  font-size: var(--type-caption);
+}
+
+.rw-time,
+.rw-zone-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--rw-line);
+  border-radius: 7px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+  color-scheme: light dark;
+}
+
+.settings-modal .settings-review .rw-time:focus,
+.settings-modal .settings-review .rw-time:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--rw-ring);
+}
+
+.rw-time::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+}
+
+.rw-zone {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.rw-zone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.rw-zone-btn:hover:not(:focus-visible) {
+  background: var(--rw-raised);
+}
+
+.rw-zone-btn svg {
+  color: var(--text-3);
+}
+
+.rw-zone-abbr {
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+  font-weight: 600;
+}
+
+.rw-zone-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--rw-wash);
+  color: var(--text-2);
+  font-size: var(--type-kicker);
+}
+
+.rw-zone-pop {
+  top: calc(100% + 4px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+}
+
+.rw-zone-pop.is-up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.rw-zone-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--hover);
+  color: var(--text-3);
+}
+
+.rw-zone-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.rw-zone-search input:focus,
+.rw-zone-search input:focus-visible {
+  outline: none;
+}
+
+.rw-zone-list {
+  max-height: 240px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.rw-zone-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: var(--type-caption);
+  cursor: pointer;
+}
+
+.rw-zone-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-zone-list li.is-current {
+  font-weight: 600;
+}
+
+.rw-zone-list li svg {
+  color: var(--action-text);
+}
+
+.rw-zone-none {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.rw-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 1px;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+}
+
+.rw-summary.is-on {
+  color: var(--text-2);
+}
+
+.rw-summary.is-on svg {
+  color: var(--action-text);
+}
+
+.rw-summary.is-warn {
+  color: var(--rw-danger-ink);
+}
+
+/* ---------------- Pending review bar ---------------- */
+.mail-main:has(> .review-banner-slot) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.mail-main > .review-banner-slot {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.mail-main:has(> .review-banner-slot) > :not(.review-banner-slot) {
+  grid-row: 2;
+}
+
+/* Height animates from 0fr to 1fr, so everything under the bar slides instead of jumping. */
+.review-banner-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.review-banner-slot.is-open {
+  grid-template-rows: 1fr;
+}
+
+.review-banner-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.review-banner-slot:not(.is-open) .review-banner {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-banner-slot,
+  .review-banner,
+  .rw-quiet {
+    transition: none;
+    animation: none;
+  }
+}
+
+.review-banner {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 var(--shell-inset, 8px) 6px;
+  padding: 7px 8px 7px 10px;
+  border: 1px solid var(--rw-action-line);
+  border-radius: 10px;
+  background: var(--rw-action-wash);
+  color: var(--text);
+  transition: opacity 180ms ease-out;
+}
+
+.review-banner.is-warn {
+  border-color: var(--rw-danger-line);
+  background: var(--rw-danger-wash);
+}
+
+.review-banner.is-hold {
+  border-color: var(--rw-line-strong);
+  background: var(--rw-raised);
+}
+
+.review-banner.is-notice {
+  border-color: var(--border);
+  background: var(--bg-elev);
+}
+
+.review-banner-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--rw-action-wash);
+  color: var(--action-text);
+}
+
+.review-banner.is-warn .review-banner-mark {
+  background: var(--rw-danger-wash);
+  color: var(--rw-danger-ink);
+}
+
+.review-banner.is-hold .review-banner-mark,
+.review-banner.is-notice .review-banner-mark {
+  background: var(--rw-wash-strong);
+  color: var(--text-2);
+}
+
+.review-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.review-banner-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.review-banner-kicker {
+  flex: none;
+  color: var(--action-text);
+  font-size: var(--type-kicker);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.review-banner.is-warn .review-banner-kicker {
+  color: var(--rw-danger-ink);
+}
+
+.review-banner.is-hold .review-banner-kicker {
+  color: var(--text-2);
+}
+
+.review-banner-title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-banner-detail {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-banner-countdown {
+  flex: none;
+  min-width: 52px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--rw-wash);
+  color: var(--text);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: center;
+}
+
+.review-banner-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
+.review-banner-spinner {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: grok-spin 0.8s linear infinite;
+}
+
+@media (max-width: 900px) {
+  .review-banner-countdown {
+    display: none;
+  }
 }
 
 .review-badge {
@@ -19743,33 +20607,18 @@ html.is-thread-scrolling .bubble-row.is-out .bubble:hover:not(.is-rich-mail) {
 }
 
 .review-status-list,
-.review-concerns,
-.review-member-list {
+.review-concerns {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.review-status-list li,
-.review-member-list li {
+.review-status-list li {
   justify-content: space-between;
   padding: 4px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
 }
 
-.review-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-}
-
-.review-group:focus-visible,
-.settings-review [data-review-row]:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
 
 .review-confirm {
   display: flex;

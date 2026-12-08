@@ -33,7 +33,7 @@ export type ReviewSettings = {
   suggestReview: boolean;
 };
 
-export type ReviewEventType = "send_early_vote" | "concern" | "hold" | "release" | "edited" | "sent" | "cancelled" | "bounced";
+export type ReviewEventType = "send_early_vote" | "looks_good" | "concern" | "hold" | "release" | "edited" | "sent" | "cancelled" | "bounced";
 
 export type ReviewEvent = {
   type: ReviewEventType;
@@ -78,7 +78,7 @@ export type ComposerReview = {
   quietAccepted: boolean;
 };
 
-export type ReviewerStatus = "Voted send early" | "Pending" | "Concern" | "Hold" | "Bounced";
+export type ReviewerStatus = "Voted send early" | "Looks good" | "Pending" | "Concern" | "Hold" | "Bounced";
 
 type Persisted = {
   groups: ReviewGroup[];
@@ -87,14 +87,18 @@ type Persisted = {
   composer: Record<string, ComposerReview>;
 };
 
+/** A banner action that is waiting on the network. Lives in memory only. */
+export type ReviewBusy = "send_now" | "cancel" | "hold" | "release" | "retry";
+
 export type ReviewSession = {
   editSendId: string | null;
   cancelSendId: string | null;
   editingSendId: string | null;
   notice: string | null;
+  busy: Record<string, ReviewBusy>;
 };
 
-let session: ReviewSession = { editSendId: null, cancelSendId: null, editingSendId: null, notice: null };
+let session: ReviewSession = { editSendId: null, cancelSendId: null, editingSendId: null, notice: null, busy: {} };
 let sessionSnapshot: ReviewSession = session;
 
 const listeners = new Set<() => void>();
@@ -141,6 +145,18 @@ export function finishReviewEdit() {
 export function setReviewNotice(notice: string | null) {
   session = { ...session, notice };
   emit();
+}
+
+export function setReviewBusy(sendId: string, busy: ReviewBusy | null) {
+  const next = { ...session.busy };
+  if (busy) next[sendId] = busy;
+  else delete next[sendId];
+  session = { ...session, busy: next };
+  emit();
+}
+
+export function reviewBusy(sendId: string): ReviewBusy | null {
+  return session.busy[sendId] ?? null;
 }
 
 function subscribe(listener: () => void) {
@@ -252,29 +268,64 @@ export function patchReviewSettings(accountId: string, patch: Partial<ReviewSett
   emit();
 }
 
+export const DEFAULT_GROUP_NAME = "Reviewers";
+
+/** Trim and collapse spaces. An empty name keeps the one the group already had. */
+export function cleanGroupName(name: string, fallback = DEFAULT_GROUP_NAME): string {
+  return name.replace(/\s+/g, " ").trim() || fallback.trim() || DEFAULT_GROUP_NAME;
+}
+
+/** Saves in place, so editing a group never moves it to the bottom of the list. */
 export function saveReviewGroup(group: ReviewGroup) {
   const next = store();
-  let groups = next.groups.filter((item) => item.id !== group.id);
-  if (group.isDefault) {
-    groups = groups.map((item) =>
-      item.accountId === group.accountId ? { ...item, isDefault: false } : item,
-    );
-  }
-  groups.push({
+  const previous = next.groups.find((item) => item.id === group.id);
+  const saved: ReviewGroup = {
     ...group,
-    name: group.name.trim() || "Reviewers",
+    name: cleanGroupName(group.name, previous?.name),
     memberEmails: uniqueEmails(group.memberEmails),
+  };
+  let groups = next.groups.map((item) => {
+    if (item.id === group.id) return saved;
+    if (group.isDefault && item.accountId === group.accountId) return { ...item, isDefault: false };
+    return item;
   });
+  if (!previous) groups = [...groups, saved];
   data = { ...next, groups };
   persist();
   emit();
 }
 
-export function deleteReviewGroup(id: string) {
+/** Rename only. The default flag and members stay exactly as stored. */
+export function renameReviewGroup(id: string, name: string): string | null {
+  const current = store().groups.find((item) => item.id === id);
+  if (!current) return null;
+  const clean = cleanGroupName(name, current.name);
+  if (clean !== current.name) saveReviewGroup({ ...current, name: clean });
+  return clean;
+}
+
+export function setDefaultReviewGroup(id: string) {
+  const current = store().groups.find((item) => item.id === id);
+  if (!current || current.isDefault) return;
+  saveReviewGroup({ ...current, isDefault: true });
+}
+
+/** The last group for an account cannot be deleted. Deleting the default promotes the next one. */
+export function deleteReviewGroup(id: string): boolean {
   const next = store();
-  data = { ...next, groups: next.groups.filter((group) => group.id !== id) };
+  const target = next.groups.find((group) => group.id === id);
+  if (!target) return false;
+  const siblings = next.groups.filter((group) => group.accountId === target.accountId && group.id !== id);
+  if (siblings.length === 0) return false;
+  let groups = next.groups.filter((group) => group.id !== id);
+  if (target.isDefault && !siblings.some((group) => group.isDefault)) {
+    const heir = siblings[0]!.id;
+    groups = groups.map((group) => (group.id === heir ? { ...group, isDefault: true } : group));
+  }
+  data = { ...next, groups };
   persist();
   emit();
+  return true;
 }
 
 export function composerReview(key: string, accountId: string): ComposerReview {
@@ -351,6 +402,63 @@ export function patchReviewedSend(id: string, patch: Partial<ReviewedSend>) {
   upsertReviewedSend({ ...current, ...patch, id });
 }
 
+/** Gmail sync replaced the local draft. Point reviewed sends at the synced copy. */
+export function repointReviewedSends(oldMessageId: string, messageId: string, conversationId: string): boolean {
+  const hits = store().sends.filter((item) => item.scheduledMessageId === oldMessageId);
+  if (!hits.length) return false;
+  const changed = hits.some((item) => item.scheduledMessageId !== messageId || item.conversationId !== conversationId);
+  if (!changed) return false;
+  data = {
+    ...store(),
+    sends: store().sends.map((item) =>
+      item.scheduledMessageId === oldMessageId ? { ...item, scheduledMessageId: messageId, conversationId } : item,
+    ),
+  };
+  persist();
+  emit();
+  return true;
+}
+
+type DraftLike = { id: string; isDraft?: boolean; scheduledAt?: string };
+
+/**
+ * Find the draft a reviewed send points at. Gmail sync swaps the local draft for the synced one,
+ * which has a new message id and sometimes a new conversation. Look in order: the stored ids, the
+ * same message id anywhere, the scheduled-send record that sync already moved, and the only
+ * scheduled draft left in the conversation.
+ */
+export function locateReviewedDraft<M extends DraftLike>(
+  send: Pick<ReviewedSend, "conversationId" | "scheduledMessageId">,
+  messages: Record<string, M[]>,
+  scheduled: { messageID: string; conversationID: string }[] = [],
+): { conversationId: string; message: M } | null {
+  const direct = (messages[send.conversationId] ?? []).find((item) => item.id === send.scheduledMessageId);
+  if (direct) return { conversationId: send.conversationId, message: direct };
+  for (const [conversationId, list] of Object.entries(messages)) {
+    const hit = list.find((item) => item.id === send.scheduledMessageId);
+    if (hit) return { conversationId, message: hit };
+  }
+  const known = new Set(scheduled.map((item) => item.messageID));
+  for (const record of scheduled) {
+    if (record.conversationID !== send.conversationId) continue;
+    const hit = (messages[record.conversationID] ?? []).find((item) => item.id === record.messageID);
+    if (hit) return { conversationId: record.conversationID, message: hit };
+  }
+  const drafts = (messages[send.conversationId] ?? []).filter((item) => item.isDraft && item.scheduledAt && !known.has(item.id));
+  if (drafts.length === 1) return { conversationId: send.conversationId, message: drafts[0]! };
+  return null;
+}
+
+/**
+ * A worker read that started before a local action finished must not overwrite it. True when the
+ * send changed state or version while the read was in flight, or an action is still running.
+ */
+export function workerReadIsStale(before: ReviewedSend, current: ReviewedSend | undefined, busy: ReviewBusy | null): boolean {
+  if (!current) return true;
+  if (busy) return true;
+  return current.state !== before.state || current.version !== before.version || current.events.length !== before.events.length;
+}
+
 export function removeReviewedSend(id: string) {
   data = { ...store(), sends: store().sends.filter((item) => item.id !== id) };
   persist();
@@ -425,7 +533,7 @@ export function zonedDateTime(timeZone: string, year: number, month: number, day
   return new Date(guess - zoneOffsetMs(once, timeZone));
 }
 
-function minutesOfDay(hhmm: string): number | null {
+export function minutesOfDay(hhmm: string): number | null {
   const match = /^(\d{2}):(\d{2})$/.exec(hhmm);
   if (!match) return null;
   const hour = Number(match[1]);
@@ -478,14 +586,37 @@ export function computeSendAt(delay: ReviewDelay, now: Date, timeZone: string): 
   return new Date(now.getTime() + delay * 60 * 1000);
 }
 
+/**
+ * Short zone label for a time: "MT", "ET", "PT" instead of "MST" or "MDT", so a label is never
+ * wrong across daylight saving. Zones with no short generic name fall back to the short name.
+ */
+export function zoneLabel(date: Date, timeZone: string): string {
+  const pick = (style: "shortGeneric" | "short") => {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: style }).formatToParts(date);
+      return parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+    } catch {
+      return "";
+    }
+  };
+  const generic = pick("shortGeneric");
+  if (generic && !/\s/.test(generic) && !/^GMT/.test(generic)) return generic;
+  const short = pick("short");
+  if (short === "GMT" || short === "UTC" || short === "GMT+0") return "UTC";
+  return short || generic || timeZone;
+}
+
+export function formatTime(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
 export function formatClock(date: Date, timeZone: string): string {
   try {
-    return new Intl.DateTimeFormat(undefined, {
-      timeZone,
-      hour: "numeric",
-      minute: "2-digit",
-      timeZoneName: "short",
-    }).format(date);
+    return `${formatTime(date, timeZone)} ${zoneLabel(date, timeZone)}`;
   } catch {
     return date.toISOString();
   }
@@ -510,7 +641,7 @@ export function previewSubject(subject: string, version: number): string {
   return version <= 1 ? `[Review] ${base}` : `[Review v${version}] ${base}`;
 }
 
-export function classifyReply(text: string): "hold" | "send_early" | "concern" | null {
+export function classifyReply(text: string): "hold" | "send_early" | "looks_good" | "concern" | null {
   const stripped = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   let line = "";
   for (const part of stripped.split("\n")) {
@@ -521,10 +652,30 @@ export function classifyReply(text: string): "hold" | "send_early" | "concern" |
     }
   }
   if (!line) return null;
-  const normalized = line.toLowerCase().replace(/[.!]+$/g, "").trim();
+  const normalized = line.toLowerCase().replace(/[.!]+$/g, "").replace(/\s+/g, " ").trim();
   if (normalized === "hold") return "hold";
-  if (normalized === "send" || normalized === "send early") return "send_early";
+  if (normalized === "send" || normalized === "send early" || normalized === "send now") return "send_early";
+  if (LOOKS_GOOD.has(normalized)) return "looks_good";
   return "concern";
+}
+
+const LOOKS_GOOD = new Set(["looks good", "looks good to me", "lgtm", "approve", "approved", "good to go", "👍"]);
+
+/** Reply keyword the email buttons prefill. `classifyReply` reads the first line. */
+export const REVIEW_REPLY_KEYWORDS = { looks_good: "Looks good", hold: "Hold", send_now: "Send early" } as const;
+
+/**
+ * A reply a reviewer started from a mailto button lands as a new message, not always in the
+ * preview thread. Its subject is still `Re: [Review] Subject`, so match on that too.
+ */
+export function isPreviewReplySubject(subject: string, sendSubject: string): boolean {
+  const strip = (value: string) => value.replace(/^\s*((re|fwd?|aw|sv)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const reply = /^\s*re\s*:/i.test(subject);
+  if (!reply) return false;
+  const core = strip(subject);
+  const match = /^\[review(?: v\d+)?\]\s*(.*)$/.exec(core);
+  if (!match) return false;
+  return match[1] === strip(sendSubject.trim() || "(no subject)");
 }
 
 export function isBounceSender(email: string): boolean {
@@ -562,7 +713,9 @@ function listLine(label: string, emails: string[]): string | null {
   return `${label}: ${emails.join(", ")}`;
 }
 
-export function buildPreviewText(args: {
+export type PreviewLinks = { sendEarly?: string; hold?: string };
+
+export type PreviewArgs = {
   sendAt: Date | null;
   timeZone: string;
   now: Date;
@@ -573,19 +726,27 @@ export function buildPreviewText(args: {
   attachments: { name: string; size: string }[];
   body: string;
   version: number;
-  links?: { sendEarly?: string; hold?: string };
+  links?: PreviewLinks;
   concernMailto: string;
-}): string {
-  const when = args.sendAt
-    ? `This email sends automatically at ${formatClock(args.sendAt, args.timeZone)} (${remainingLabel(args.sendAt.toISOString(), args.now.getTime())}).`
-    : "This email sends when every reviewer votes send early, or when you send it.";
+  /** Mailto fallbacks for the buttons. Worker links win when present. */
+  actionMailtos?: { looksGood: string; hold: string; sendNow: string };
+};
+
+/** The status line both parts open with. */
+export function previewStatusLine(args: Pick<PreviewArgs, "sendAt" | "timeZone" | "now">): string {
+  if (!args.sendAt) return "Waiting on reviewers — this sends once every reviewer votes to send, or when the sender sends it.";
+  return `No action needed — this sends automatically at ${formatClock(args.sendAt, args.timeZone)} (${remainingLabel(args.sendAt.toISOString(), args.now.getTime())}).`;
+}
+
+export function buildPreviewText(args: PreviewArgs): string {
   const lines = [
-    when,
+    previewStatusLine(args),
+    "",
     listLine("To", args.to),
     listLine("Cc", args.cc),
     listLine("Bcc", args.bcc),
     `Subject: ${args.subject.trim() || "(no subject)"}`,
-  ].filter((line): line is string => Boolean(line));
+  ].filter((line): line is string => line !== null);
   if (args.attachments.length) {
     lines.push("Attachments:");
     for (const file of args.attachments) lines.push(`- ${file.name} (${file.size})`);
@@ -593,13 +754,23 @@ export function buildPreviewText(args: {
     lines.push("Attachments: none");
   }
   lines.push("");
-  if (args.links?.sendEarly) lines.push(`Send early: ${args.links.sendEarly}`);
-  if (args.links?.hold) lines.push(`Hold: ${args.links.hold}`);
-  lines.push(`Reply with a concern: ${args.concernMailto}`);
+  lines.push(args.version > 1 ? `Updated preview (v${args.version}). Ignore earlier versions.` : "");
+  const keyword = REVIEW_REPLY_KEYWORDS;
+  lines.push(`Looks good: reply "${keyword.looks_good}"`);
+  lines.push(args.links?.hold ? `Hold: ${args.links.hold}` : `Hold: reply "${keyword.hold}"`);
+  lines.push(args.links?.sendEarly ? `Send now: ${args.links.sendEarly}` : `Send now: reply "${keyword.send_now}"`);
+  lines.push("Reply with a concern: reply to this email and say what to change.");
+  if (args.sendAt) lines.push("Send now goes out once every reviewer agrees.");
   lines.push("");
-  lines.push(args.version > 1 ? `Updated preview (v${args.version}).` : "");
+  lines.push("-----");
   lines.push(args.body.trim());
-  return lines.filter((line, index, all) => line !== "" || all[index - 1] !== "").join("\n");
+  return lines.filter((line, index, all) => line !== "" || (index > 0 && all[index - 1] !== "")).join("\n");
+}
+
+/** A mailto that replies to the sender with a keyword `classifyReply` understands. */
+export function reviewActionMailto(sender: string, subject: string, version: number, keyword: string): string {
+  const reply = encodeURIComponent(`Re: ${previewSubject(subject, version)}`);
+  return `mailto:${sender}?subject=${reply}&body=${encodeURIComponent(keyword)}`;
 }
 
 export function concernMailto(sender: string, subject: string, version: number): string {
@@ -636,6 +807,7 @@ export function reviewerViews(send: ReviewedSend): { email: string; status: Revi
     if (events.some((event) => event.type === "bounced")) return { email, status: "Bounced" };
     if (events.some((event) => event.type === "concern")) return { email, status: "Concern" };
     if (events.some((event) => event.type === "send_early_vote")) return { email, status: "Voted send early" };
+    if (events.some((event) => event.type === "looks_good")) return { email, status: "Looks good" };
     if (send.state === "on_hold" && events.length === 0 && send.events.some((event) => event.type === "hold" && normalizeEmail(event.by) === key)) {
       return { email, status: "Hold" };
     }
@@ -738,6 +910,10 @@ export function absorbPreviewReplies(args: {
       votes.push(from);
       continue;
     }
+    if (intent === "looks_good") {
+      events.push({ type: "looks_good", by: from, at: message.sentAt || args.now, messageId: message.id });
+      continue;
+    }
     if (intent === "concern") {
       events.push({ type: "concern", by: from, at: message.sentAt || args.now, messageId: message.id });
       concern = true;
@@ -779,10 +955,17 @@ export function defaultDelayChoices(): { id: DefaultDelay; label: string }[] {
   ];
 }
 
+/** Test hook: drop the in-memory copy so the next read loads from storage, like an app restart. */
+export function reloadReviewWindowForTests() {
+  data = null;
+  snapshot = null;
+  emit();
+}
+
 /** Test hook. */
 export function resetReviewWindowForTests() {
   data = { groups: [], settings: [], sends: [], composer: {} };
-  session = { editSendId: null, cancelSendId: null, editingSendId: null, notice: null };
+  session = { editSendId: null, cancelSendId: null, editingSendId: null, notice: null, busy: {} };
   snapshot = null;
   try {
     localStorage.removeItem(STORAGE_KEY);

@@ -2,7 +2,8 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 import { createKeyedMemo, createLastValueMemo, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
-import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type DataMode, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
+import { isSignedOut, showsMail } from "./signedOut";
+import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { noteThreadOpened } from "./replyFocus";
 import { conversationTitle, snippet } from "./format";
@@ -193,7 +194,6 @@ export type AppState = {
   replyBccByThread: Record<string, string[]>;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
-  dataMode: DataMode;
   uiPreview: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
@@ -203,6 +203,7 @@ export type AppState = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  firstSync: boolean;
   draftReplyAvailable: boolean;
   draftReplyHelp: string;
   gmailLabels: GmailLabel[];
@@ -235,6 +236,7 @@ type VolatileKey =
   | "compose"
   | "syncFraction"
   | "syncLabel"
+  | "firstSync"
   | "settingsSection"
   | "threadLayout";
 
@@ -250,6 +252,7 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "compose",
   "syncFraction",
   "syncLabel",
+  "firstSync",
   "settingsSection",
   "threadLayout",
 ]);
@@ -298,7 +301,6 @@ let state: AppState = {
   replyBccByThread: {},
   settingsOpen: false,
   settingsSection: "general",
-  dataMode: "dummy",
   uiPreview: false,
   oauthConfigured: false,
   scheduleConfigured: false,
@@ -308,6 +310,7 @@ let state: AppState = {
   authError: null,
   syncFraction: 0,
   syncLabel: "",
+  firstSync: false,
   draftReplyAvailable: false,
   draftReplyHelp: "Draft a reply with Apple Intelligence",
   gmailLabels: loadGmailLabels(),
@@ -464,19 +467,19 @@ function recordScheduleUndo(messageID: string) {
 }
 
 function applyArchiveMove(id: string) {
-  if (state.dataMode === "real") void desktopAPI()?.archive(id);
+  if (showsMail(state)) void desktopAPI()?.archive(id);
   moveMailbox(id, "archive");
 }
 
 function applyUnarchiveMove(id: string) {
-  if (state.dataMode === "real") void desktopAPI()?.unarchive?.(id);
+  if (showsMail(state)) void desktopAPI()?.unarchive?.(id);
   const conversation = state.conversations.find((c) => c.id === id);
   if (!conversation || conversation.mailbox !== "archive") return;
   moveMailbox(id, "inbox");
 }
 
 function applySetSpamMove(id: string, spam: boolean) {
-  if (state.dataMode === "real") void desktopAPI()?.setSpam?.(id, spam);
+  if (showsMail(state)) void desktopAPI()?.setSpam?.(id, spam);
   moveMailbox(id, spam ? "spam" : "inbox");
 }
 
@@ -730,10 +733,10 @@ function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   if (prev.composing && !state.composing && composeHasContent(state.compose)) parkOpenCompose();
   if (state.selectedID) readingClosed = false;
   if (
-    state.dataMode === "real" &&
+    showsMail(state) &&
     state.account?.email &&
     !state.composing &&
-    (prev.selectedID !== state.selectedID || prev.dataMode !== state.dataMode || prev.account?.email !== state.account.email)
+    (prev.selectedID !== state.selectedID || prev.account?.email !== state.account.email)
   ) {
     writeOpenThread(state.account.email, readingClosed ? null : state.selectedID);
   }
@@ -752,7 +755,7 @@ function applyPaneRemoval(prev: AppState, id: string): AppState {
 
 function markThreadOpened(id: string) {
   dismissSnoozeUnread(id);
-  if (state.dataMode === "real") {
+  if (showsMail(state)) {
     void desktopAPI()?.markRead(id);
     void desktopAPI()?.hydrateThread(id);
   }
@@ -771,7 +774,7 @@ function conversationsMarkingRead(conversations: Conversation[], ids: readonly s
 }
 
 function markReadNow(ids: readonly string[]) {
-  if (state.dataMode !== "real" || ids.length === 0) return;
+  if (!showsMail(state) || ids.length === 0) return;
   const api = desktopAPI();
   if (!api) return;
   for (const id of ids) void api.markRead(id);
@@ -1211,9 +1214,9 @@ function writeOpenThread(account: string, id: string | null) {
   }
 }
 
+
 function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
   return {
-    dataMode: boot.dataMode,
     uiPreview: Boolean(boot.uiPreview),
     oauthConfigured: boot.oauthConfigured,
     scheduleConfigured: boot.scheduleConfigured,
@@ -1223,6 +1226,7 @@ function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
     authError: boot.authError,
     syncFraction: boot.syncFraction,
     syncLabel: boot.syncLabel,
+    firstSync: boot.firstSync,
   };
 }
 
@@ -1234,7 +1238,7 @@ const threadPrefetcher = createPrefetcher({
 
 const hoverPrefetcher = createHoverPrefetcher({
   needsBody: (id) =>
-    state.dataMode === "real" &&
+    showsMail(state) &&
     id !== state.selectedID &&
     (state.messages[id] ?? []).some((message) => message.isPartial),
   fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
@@ -1286,13 +1290,12 @@ function revealNotifiedConversation() {
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
   if (resetSelection) mailboxUndo.clear();
   mailSeq = boot.seq ?? 0;
-  rawMail =
-    boot.dataMode === "real"
-      ? { conversations: boot.conversations, messages: boot.messages, people: boot.people, gmailLabels: boot.gmailLabels }
-      : null;
+  rawMail = showsMail(boot)
+    ? { conversations: boot.conversations, messages: boot.messages, people: boot.people, gmailLabels: boot.gmailLabels }
+    : null;
   const flags = snapshotFlags(boot);
 
-  if (boot.dataMode === "dummy") {
+  if (!showsMail(boot)) {
     resetMailNotifications();
     cancelRemoteSearch();
     set({
@@ -1368,16 +1371,16 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
         : null,
     gmailLabels: remoteLabels.labels,
   });
-  if (openedPop && locked && boot.dataMode === "real") {
+  if (openedPop && locked && showsMail(boot)) {
     void desktopAPI()?.markRead(locked);
     void desktopAPI()?.hydrateThread(locked);
-  } else if (cold && selectedID && boot.dataMode === "real") {
+  } else if (cold && selectedID && showsMail(boot)) {
     void desktopAPI()?.hydrateThread(selectedID);
   }
   hydrateOpenPartials();
   revealNotifiedConversation();
   ingestMailSnapshot({
-    dataMode: boot.dataMode,
+    signedIn: showsMail(boot),
     accountEmail: boot.account?.email ?? null,
     people: state.people,
     conversations: state.conversations,
@@ -1396,7 +1399,7 @@ const PARTIAL_RETRY_MS = [1500, 5000, 15000];
  * that lands in the thread you are reading used to sit on "Loading the rest" until you clicked away.
  */
 function hydrateOpenPartials() {
-  if (state.dataMode !== "real") return;
+  if (!showsMail(state)) return;
   const api = desktopAPI();
   if (!api) return;
   const ids = new Set<string>();
@@ -1467,8 +1470,8 @@ function deltaTouchesMailbox(delta: MailDelta): boolean {
  */
 function deltaNeedsFullApply(delta: MailDelta): boolean {
   return (
-    state.dataMode !== "real" ||
-    delta.dataMode !== "real" ||
+    !showsMail(state) ||
+    !showsMail(delta) ||
     Boolean(delta.focusConversationID) ||
     delta.gmailLabels !== undefined ||
     pendingSends.size > 0 ||
@@ -1479,7 +1482,7 @@ function deltaNeedsFullApply(delta: MailDelta): boolean {
 
 function applyDelta(delta: MailDelta) {
   if (delta.seq <= mailSeq) return;
-  if (delta.dataMode !== "real") {
+  if (!showsMail(delta)) {
     applySnapshot({ ...delta, people: {}, conversations: [], messages: {}, seq: delta.seq });
     return;
   }
@@ -1683,7 +1686,6 @@ export async function boot() {
     const previewSearch = mailSearchPreview();
     set({
       electron: false,
-      dataMode: "dummy",
       uiPreview: isUiPreviewEnv(),
       ...emptyMailbox(),
       ...(previewSearch ? { search: previewSearch } : {}),
@@ -1697,7 +1699,7 @@ export async function boot() {
   api.onDelta?.((delta) => applyDelta(delta));
   api.onWriteFailed?.((failure) => showWriteFailure(failure));
   api.onSyncProgress((progress) => {
-    set({ syncFraction: progress.fraction, syncLabel: progress.label });
+    set({ syncFraction: progress.fraction, syncLabel: progress.label, firstSync: progress.firstSync });
   });
   api.onOpenConversation?.((id) => requestOpenNotifiedConversation(id));
   try {
@@ -1783,40 +1785,13 @@ function finishRemoteSearch(gen: number, query: string, result: SearchMailResult
 
 export function actions() {
   return {
-    async setDataMode(mode: DataMode) {
-      if (state.uiPreview && mode === "real") return;
-      const api = desktopAPI();
-      if (!api) {
-        applySnapshot(
-          {
-            dataMode: "dummy",
-            oauthConfigured: false,
-            scheduleConfigured: false,
-            electron: false,
-            google: null,
-            signingIn: false,
-            authError: mode === "real" ? "Google sign-in needs the Electron app (`npm run dev`)." : null,
-            syncFraction: 0,
-            syncLabel: "",
-            account: null,
-            people: {},
-            conversations: [],
-            messages: {},
-          },
-          true,
-        );
-        return;
-      }
-      const snapshot = await api.setDataMode(mode);
-      applySnapshot(snapshot, true);
-    },
-
     async connectGoogle() {
+      // From the signed-out screen the status and any error show right there; elsewhere they show in Settings > Accounts.
+      const inSettings = isSignedOut(state) ? {} : { settingsOpen: true, settingsSection: "accounts" as const };
       if (state.uiPreview) {
         set({
           authError: "UI preview mode — Google sign-in is disabled.",
-          settingsOpen: true,
-          settingsSection: "accounts",
+          ...inSettings,
         });
         return;
       }
@@ -1824,21 +1799,19 @@ export function actions() {
       if (!api || typeof api.googleSignIn !== "function") {
         set({
           authError: "Google sign-in needs the Electron app (`npm run dev`).",
-          settingsOpen: true,
-          settingsSection: "accounts",
+          ...inSettings,
         });
         return;
       }
       if (state.electron && !state.oauthConfigured) {
         set({
           authError: missingGoogleClientMessage(),
-          settingsOpen: true,
-          settingsSection: "accounts",
+          ...inSettings,
           signingIn: false,
         });
         return;
       }
-      set({ settingsOpen: true, settingsSection: "accounts", signingIn: true, authError: null });
+      set({ ...inSettings, signingIn: true, authError: null });
       try {
         const snapshot = await api.googleSignIn();
         applySnapshot(snapshot);
@@ -1916,7 +1889,7 @@ export function actions() {
         messages: state.messages,
       });
       markReadNow(clearIDs);
-      if (selectedID && state.dataMode === "real") void desktopAPI()?.hydrateThread(selectedID);
+      if (selectedID && showsMail(state)) void desktopAPI()?.hydrateThread(selectedID);
     },
 
     selectConversation(id: string) {
@@ -1944,7 +1917,7 @@ export function actions() {
         }));
       });
       if (clearID) markReadNow([clearID]);
-      if (state.dataMode === "real") {
+      if (showsMail(state)) {
         void desktopAPI()?.hydrateThread(id);
         threadPrefetcher.schedule(id, from?.id ?? null);
       }
@@ -2046,7 +2019,7 @@ export function actions() {
         remoteSearch: { query: trimmed, ids: [], loading: true, exhausted: false, error: null },
       });
       const api = desktopAPI();
-      if (!api?.searchMail || state.dataMode !== "real") {
+      if (!api?.searchMail || !showsMail(state)) {
         cancelRemoteSearch();
         set({ search: trimmed, remoteSearch: null });
         return;
@@ -2192,7 +2165,7 @@ export function actions() {
         createdConversation: false,
         restore: restoreReply,
         flush: () => {
-          if (getState().dataMode !== "real") {
+          if (!showsMail(getState())) {
             logHubSpotSend(hubSpot);
             return;
           }
@@ -2256,7 +2229,7 @@ export function actions() {
     },
 
     beginCompose(seed?: Partial<ComposeDraft>) {
-      if (state.dataMode === "real" && !state.account) {
+      if (showsMail(state) && !state.account) {
         set({ settingsOpen: true, settingsSection: "accounts" });
         return;
       }
@@ -2425,7 +2398,7 @@ export function actions() {
         createdConversation: true,
         restore: restoreNew,
         flush: () => {
-          if (getState().dataMode !== "real") {
+          if (!showsMail(getState())) {
             logHubSpotSend(hubSpot);
             return;
           }
@@ -2557,7 +2530,7 @@ export function actions() {
         }));
       };
       recordScheduleUndo(message.id);
-      if (state.dataMode !== "real") return;
+      if (!showsMail(state)) return;
       const parent = conversation.forkParentID
         ? state.conversations.find((c) => c.id === conversation.forkParentID)
         : undefined;
@@ -2690,7 +2663,7 @@ export function actions() {
         }));
       };
       recordScheduleUndo(message.id);
-      if (state.dataMode !== "real") return;
+      if (!showsMail(state)) return;
       fireGmailSchedule(
         {
           kind: "new",
@@ -2813,7 +2786,7 @@ export function actions() {
       if (!conversation) return;
       const prevMailbox = conversation.mailbox;
       clearSnoozeUntil(id);
-      if (state.dataMode === "real") {
+      if (showsMail(state)) {
         if (prevMailbox === "drafts" && cancelScheduledInDraftThread(id)) return;
         void desktopAPI()?.trash(id);
         return;
@@ -2860,7 +2833,7 @@ export function actions() {
         return;
       }
       const snap = captureSelection();
-      if (state.dataMode === "real") {
+      if (showsMail(state)) {
         if (prev === "spam") void desktopAPI()?.setSpam?.(id, false);
         if (mailbox === "archive") void desktopAPI()?.archive?.(id);
         if (mailbox === "inbox") void desktopAPI()?.unarchive?.(id);
@@ -2900,7 +2873,7 @@ export function actions() {
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, localTitle } : c)),
       });
-      if (state.dataMode === "real") void desktopAPI()?.renameConversation?.(id, localTitle);
+      if (showsMail(state)) void desktopAPI()?.renameConversation?.(id, localTitle);
     },
 
     unforkConversation(id: string) {
@@ -2918,7 +2891,7 @@ export function actions() {
           composing: state.selectedID === id ? false : state.composing,
         });
       });
-      if (state.dataMode === "real") {
+      if (showsMail(state)) {
         const parent = next.conversations.find((c) => c.id === next.parentID);
         if (parent) {
           void desktopAPI()?.persistUnfork?.({
@@ -2952,7 +2925,7 @@ export function actions() {
       removeScheduledSend(messageID);
       dropQueuedMessage(conversationID, messageID, created);
       forgetMailboxUndo(`schedule:${messageID}`);
-      if (state.dataMode !== "real") return;
+      if (!showsMail(state)) return;
       if (scheduleId) {
         void desktopAPI()
           ?.cancelScheduledMail?.({ scheduleId, draftId })
@@ -2992,7 +2965,7 @@ export function actions() {
           c.id === threadID && last ? { ...c, lastMessageAt: last.sentAt } : c,
         ),
       });
-      if (state.dataMode === "real") void desktopAPI()?.deleteMessage?.(threadID, message.id);
+      if (showsMail(state)) void desktopAPI()?.deleteMessage?.(threadID, message.id);
     },
 
     markUnread(id: string) {
@@ -3011,7 +2984,7 @@ export function actions() {
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: true } : c)),
         messages,
       });
-      if (state.dataMode === "real") void desktopAPI()?.markUnread(id);
+      if (showsMail(state)) void desktopAPI()?.markUnread(id);
       recordMailboxUndo(
         {
           label: "Marked unread",
@@ -3035,7 +3008,7 @@ export function actions() {
           [id]: list.map((message) => (message.unread ? { ...message, unread: false } : message)),
         },
       });
-      if (state.dataMode === "real") void desktopAPI()?.markRead(id);
+      if (showsMail(state)) void desktopAPI()?.markRead(id);
       recordMailboxUndo(
         {
           label: "Marked read",
@@ -3145,7 +3118,7 @@ export function actions() {
           ? (listed[0]?.id ?? null)
           : state.selectedID;
       set({ conversations, selectedID });
-      if (state.dataMode === "real") {
+      if (showsMail(state)) {
         for (const id of ids) void desktopAPI()?.markUnread(id);
       }
     },
@@ -3165,7 +3138,7 @@ export function actions() {
           composing: false,
         });
       });
-      if (state.dataMode === "real") {
+      if (showsMail(state)) {
         const fork = next.conversations.find((c) => c.id === next.forkID);
         const updatedParent = next.conversations.find((c) => c.id === parentID);
         if (fork && updatedParent) {
@@ -3190,7 +3163,7 @@ export function actions() {
           c.id === id ? { ...c, pinnedAt: nextPinned } : c,
         ),
       });
-      if (state.dataMode === "real") void desktopAPI()?.pin(id, Boolean(nextPinned));
+      if (showsMail(state)) void desktopAPI()?.pin(id, Boolean(nextPinned));
       recordMailboxUndo(
         {
           label: wasPinned ? "Unpinned" : "Pinned",
@@ -3223,7 +3196,7 @@ export function actions() {
       };
       set({ people: { ...state.people, [key]: person } });
       saveLockedName(key, trimmed);
-      if (state.dataMode === "real") void desktopAPI()?.renamePerson?.(key, trimmed);
+      if (showsMail(state)) void desktopAPI()?.renamePerson?.(key, trimmed);
     },
 
     selectRelative(delta: number) {
@@ -3725,7 +3698,7 @@ function commitReviewedNew() {
   });
   upsertReviewedSend(send);
   setComposerReview("compose", stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
-  if (getState().dataMode !== "real") return;
+  if (!showsMail(getState())) return;
   void publishReviewed(send, {
     kind: "new",
     optimisticConversationID: id,
@@ -3816,7 +3789,7 @@ function commitReviewedReply(conversationID: string) {
   };
   upsertReviewedSend(send);
   setComposerReview(conversationID, stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
-  if (getState().dataMode !== "real") return;
+  if (!showsMail(getState())) return;
   const parent = conversation.forkParentID ? stateNow.conversations.find((item) => item.id === conversation.forkParentID) : undefined;
   const threading = threadingHeaders(stateNow.messages[conversationID] ?? []);
   void publishReviewed(send, {
@@ -3839,7 +3812,7 @@ function commitReviewedReply(conversationID: string) {
 
 async function sendReviewerNote(send: ReviewedSend, note: { subject: string; text: string }) {
   const api = desktopAPI();
-  if (getState().dataMode !== "real" || !api?.sendReviewPreview || send.reviewerEmails.length === 0) return;
+  if (!showsMail(getState()) || !api?.sendReviewPreview || send.reviewerEmails.length === 0) return;
   await Promise.all(
     send.reviewerEmails.map((email) =>
       api
@@ -3960,7 +3933,7 @@ async function publishReviewed(send: ReviewedSend, payload: ScheduleMailPayload)
 }
 
 const reviewActions = createReviewActions({
-  real: () => getState().dataMode === "real",
+  real: () => showsMail(getState()),
   patchScheduledMail: (payload) => {
     const api = desktopAPI();
     if (!api?.patchScheduledMail) return Promise.reject(new Error("Scheduled send is not configured."));
@@ -4045,7 +4018,7 @@ async function commitReviewedEdit(id: string, mode: "restart" | "keep") {
   const settings = settingsFor(send.accountId);
   if (mode === "keep") {
     patchReviewedSend(id, { events: [...send.events, { type: "edited", by: send.accountId, at: new Date().toISOString() }] });
-    if (getState().dataMode === "real") await pushDraftAndNote(send, html, text, false);
+    if (showsMail(getState())) await pushDraftAndNote(send, html, text, false);
     return;
   }
   const version = send.version + 1;
@@ -4061,7 +4034,7 @@ async function commitReviewedEdit(id: string, mode: "restart" | "keep") {
     patchScheduledSend(send.scheduledMessageId, { sendAt });
     patchLocalMessage(send.conversationId, send.scheduledMessageId, { scheduledAt: sendAt });
   }
-  if (getState().dataMode === "real") await pushDraftAndNote({ ...send, version, sendAt }, html, text, true);
+  if (showsMail(getState())) await pushDraftAndNote({ ...send, version, sendAt }, html, text, true);
 }
 
 async function pushDraftAndNote(send: ReviewedSend, html: string, text: string, restart: boolean) {
@@ -4157,7 +4130,7 @@ async function changeReviewedReviewers(id: string, email: string) {
       return;
     }
     const api = desktopAPI();
-    if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
+    if (send.scheduleId && api?.patchScheduledMail && showsMail(getState())) {
       try {
         await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { reviewerEmails: [] } });
       } catch (error) {
@@ -4171,7 +4144,7 @@ async function changeReviewedReviewers(id: string, email: string) {
   }
   patchReviewedSend(id, { reviewerEmails });
   const api = desktopAPI();
-  if (send.scheduleId && api?.patchScheduledMail && getState().dataMode === "real") {
+  if (send.scheduleId && api?.patchScheduledMail && showsMail(getState())) {
     await api.patchScheduledMail({ scheduleId: send.scheduleId, patch: { reviewerEmails } }).catch(() => undefined);
   }
 }
@@ -4238,7 +4211,7 @@ function absorbReviewedReplies() {
     if (absorbed.send.events.length === send.events.length && absorbed.send.state === send.state) continue;
     upsertReviewedSend(absorbed.send);
     const api = desktopAPI();
-    if (send.scheduleId && api?.patchScheduledMail && stateNow.dataMode === "real") {
+    if (send.scheduleId && api?.patchScheduledMail && showsMail(stateNow)) {
       const votes = absorbed.send.events.filter((event) => event.type === "send_early_vote").map((event) => event.by);
       void api.patchScheduledMail({
         scheduleId: send.scheduleId,

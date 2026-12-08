@@ -1,7 +1,6 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { EyeOff } from "lucide-react";
 import { createPortal } from "react-dom";
-import { accountChoices, type AccountChoice } from "../accountSwitcher";
 import { accountAvatarPerson } from "../format";
 import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
@@ -27,7 +26,7 @@ import {
   sidebarItemOn,
   sidebarPage,
 } from "../sidebarOrder";
-import { accountsPreview, sidebarPreview } from "../uiPreview";
+import { sidebarPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
@@ -167,7 +166,6 @@ const SIDEBAR_KEYS = [
   "nav",
   "syncLabel",
   "uiPreview",
-  "dataMode",
   "gmailLabels",
   "settingsOpen",
   "conversations",
@@ -189,7 +187,6 @@ export const Sidebar = memo(function Sidebar() {
     account?.email ||
     (state.uiPreview ? "UI preview" : "Connect Google in Accounts");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [switcher, setSwitcher] = useState<{ x: number; y: number; returnTo: HTMLElement } | null>(null);
   const [sideMenu, setSideMenu] = useState<{
     x: number;
     y: number;
@@ -215,7 +212,7 @@ export const Sidebar = memo(function Sidebar() {
   const suppressNavClick = useRef(false);
   const [reorder, setReorder] = useState<ReorderVisual | null>(null);
   const menuOpenRef = useRef(false);
-  menuOpenRef.current = Boolean(switcher || sideMenu);
+  menuOpenRef.current = Boolean(sideMenu);
   const sidebarWidth = prefs.sidebarWidth;
   const interactive = open || peeking;
 
@@ -278,12 +275,12 @@ export const Sidebar = memo(function Sidebar() {
   }, []);
 
   useEffect(() => {
-    if (open || switcher || sideMenu) return;
+    if (open || sideMenu) return;
     const active = document.activeElement;
     if (active instanceof Node && navRef.current?.contains(active)) return;
     focusedRef.current = false;
     if (peekingRef.current) endPeek();
-  }, [open, switcher, sideMenu]);
+  }, [open, sideMenu]);
 
   useEffect(() => {
     if (open) {
@@ -367,26 +364,11 @@ export const Sidebar = memo(function Sidebar() {
     return () => document.removeEventListener("pointermove", onMove);
   }, [open, sidebarWidth]);
 
-  const openSwitcher = (from?: HTMLElement | null) => {
-    const btn = from ?? navRef.current?.querySelector<HTMLElement>("[data-sidebar-account]");
-    const root = navRef.current;
-    if (!(btn instanceof HTMLElement) || !root) return;
-    if (!open) startPeek();
-    focusStop(root, btn);
-    const place = () => {
-      const rect = btn.getBoundingClientRect();
-      setSideMenu(null);
-      setSwitcher({ x: Math.max(12, rect.left), y: Math.round(rect.top), returnTo: btn });
-    };
-    if (btn.getBoundingClientRect().right <= 8) window.setTimeout(place, 180);
-    else place();
-  };
-
   const openSideMenu = (el: HTMLElement, x?: number, y?: number) => {
     const rect = el.getBoundingClientRect();
     const kind = el.dataset.sidebarKind;
-    setSwitcher(null);
-    const itemKind = kind === "header" || kind === "account" ? kind : "item";
+    const itemKind = kind === "header" ? kind : "item";
+    if (kind === "account") return;
     const nav = itemKind === "item" ? navForSidebarStop(el.dataset.sidebarStop ?? "", z8lMode) : null;
     if (itemKind === "item" && !nav) return;
     setSideMenu({
@@ -532,15 +514,8 @@ export const Sidebar = memo(function Sidebar() {
     focusStop(root, active);
   }, []);
 
-  useLayoutEffect(() => {
-    if (!accountsPreview()) return;
-    openSwitcher();
-    // Seed once for the preview screenshot.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
-    const onOpenAccounts = () => openSwitcher();
     const onOpenMenu = () => {
       const root = navRef.current;
       const current =
@@ -565,11 +540,9 @@ export const Sidebar = memo(function Sidebar() {
       const result = sidebarKeyAction(readStops(root), current?.dataset.sidebarStop ?? null, { key });
       if (result.command.type !== "noop") applyCommand(result.command, current);
     };
-    window.addEventListener("z8l-open-account-switcher", onOpenAccounts);
     window.addEventListener("z8l-open-sidebar-menu", onOpenMenu);
     window.addEventListener("z8l-sidebar-command", onCommand as EventListener);
     return () => {
-      window.removeEventListener("z8l-open-account-switcher", onOpenAccounts);
       window.removeEventListener("z8l-open-sidebar-menu", onOpenMenu);
       window.removeEventListener("z8l-sidebar-command", onCommand as EventListener);
     };
@@ -833,28 +806,6 @@ export const Sidebar = memo(function Sidebar() {
   };
   const labelItems = orderSidebarItems(state.gmailLabels, prefs.sidebarLabelOrder, (label) => label.id);
 
-  const choices = accountChoices({
-    uiPreview: state.uiPreview,
-    dataMode: state.dataMode,
-    accountName: headerName,
-    accountEmail: account?.email || headerEmail,
-    google: state.google ? { displayName: state.google.displayName, email: state.google.email } : null,
-  });
-
-  const chooseAccount = (choice: AccountChoice) => {
-    const returnTo = switcher?.returnTo ?? null;
-    setSwitcher(null);
-    if (choice.action === "stay") {
-      if (returnTo) focusStop(navRef.current ?? returnTo, returnTo);
-      return;
-    }
-    if (choice.action === "google") {
-      void actions().setDataMode("real");
-      return;
-    }
-    actions().openSettings("accounts");
-  };
-
   return (
     <>
     <SidebarRoot collapsible="offcanvas">
@@ -1026,32 +977,6 @@ export const Sidebar = memo(function Sidebar() {
           />,
           hoverHost,
         )}
-    {switcher ? (
-      <ContextMenu
-        x={switcher.x}
-        y={switcher.y}
-        placement="above"
-        returnTo={switcher.returnTo}
-        onClose={() => {
-          menuOpenRef.current = false;
-          setSwitcher(null);
-          if (!open) endPeek();
-        }}
-      >
-        {choices.map((choice) => (
-          <Fragment key={choice.id}>
-            {choice.id === "manage" ? <MenuDivider /> : null}
-            <MenuItem
-              checked={choice.checked}
-              hint={choice.id === "manage" ? undefined : choice.detail}
-              onClick={() => chooseAccount(choice)}
-            >
-              {choice.label}
-            </MenuItem>
-          </Fragment>
-        ))}
-      </ContextMenu>
-    ) : null}
     {sideMenu ? (
       <ContextMenu
         x={sideMenu.x}
@@ -1063,17 +988,7 @@ export const Sidebar = memo(function Sidebar() {
           if (!open) endPeek();
         }}
       >
-        {sideMenu.kind === "account" ? (
-          <MenuItem
-            onClick={() => {
-              const target = sideMenu.returnTo;
-              setSideMenu(null);
-              openSwitcher(target);
-            }}
-          >
-            Switch account
-          </MenuItem>
-        ) : sideMenu.nav ? (
+        {sideMenu.nav ? (
           <>
             <MenuItem
               icon={<Icon name="mailOpen" size={14} />}

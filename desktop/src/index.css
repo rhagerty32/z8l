@@ -22817,3 +22817,284 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .person-popover-reset {
   width: 100%;
 }
+
+/* ── Signed-out screen (components/SignedOutScreen.tsx) ─────────────────────────────────────────
+ * Brynn's Figma: one centered welcome, nudged 18px above true center. Geist styles from the file:
+ * headline 26/32 semibold -0.65, body 15/22.5 -0.15, status 15/22 medium, detail 13/19, footnote 12/17. */
+.signed-out-screen {
+  --google-btn-bg: #131314;
+  --google-btn-ink: #e3e3e3;
+  /* Ryan, Dec 8: a softer edge than Google's stock #747775 / #8e918f (1px, about 4.6:1) and one radius step up. */
+  --google-btn-border: color-mix(in srgb, var(--text) 18%, transparent);
+  --google-btn-hover: color-mix(in srgb, var(--text) 8%, var(--google-btn-bg));
+  --google-btn-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  padding: 24px;
+  box-sizing: border-box;
+  color: var(--text);
+  background: var(--bg);
+}
+:root[data-theme="light"] .signed-out-screen {
+  --google-btn-bg: #ffffff;
+  --google-btn-ink: #1f1f1f;
+}
+.signed-out-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: -36px;
+  text-align: center;
+}
+.signed-out-mark {
+  display: none;
+  margin-bottom: 28px;
+}
+.signed-out-mark.is-dark {
+  display: block;
+}
+/* The app icon carries its own padding; the bare mark gets the same 76px box so both sit at the same height (Brynn's frames). */
+.signed-out-mark.is-light {
+  box-sizing: border-box;
+  padding: 15px;
+  object-fit: contain;
+}
+:root[data-theme="light"] .signed-out-mark.is-dark {
+  display: none;
+}
+:root[data-theme="light"] .signed-out-mark.is-light {
+  display: block;
+}
+.signed-out-title {
+  margin: 0 0 12px;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.65px;
+  color: var(--text);
+}
+.signed-out-body {
+  margin: 0 0 32px;
+  width: 400px;
+  max-width: 100%;
+  font-size: 15px;
+  line-height: 22.5px;
+  letter-spacing: -0.15px;
+  color: var(--text-2);
+}
+.signed-out-footnote {
+  margin: 20px 0 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-3);
+}
+.signed-out-error {
+  margin: 14px 0 0;
+  max-width: 360px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--danger, var(--text-2));
+}
+
+/* The Google button: Google's 180 x 40 geometry, z8l's radius and border. */
+.google-connect-button {
+  position: relative;
+  flex: none;
+  width: 180px;
+  height: 40px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--google-btn-border);
+  border-radius: var(--google-btn-radius);
+  background: var(--google-btn-bg);
+  color: var(--google-btn-ink);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.google-connect-button:hover {
+  background: var(--google-btn-hover);
+}
+.google-connect-button:active {
+  background: color-mix(in srgb, var(--text) 12%, var(--google-btn-bg));
+}
+.google-connect-button:focus-visible {
+  border-color: color-mix(in srgb, var(--text) 42%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--text) 14%, transparent);
+}
+.google-connect-g {
+  position: absolute;
+  left: 11px;
+  top: 9px;
+}
+.google-connect-label {
+  position: absolute;
+  left: 41.4px;
+  top: 13.8px;
+  overflow: visible;
+}
+
+/* Waiting for the browser: the button's slot becomes a status line and Cancel. */
+.signed-out-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.signed-out-waiting-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.signed-out-waiting-title {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 22px;
+  letter-spacing: -0.15px;
+  color: var(--text);
+}
+.signed-out-waiting-detail {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 19px;
+  letter-spacing: -0.13px;
+  color: var(--text-2);
+}
+.signed-out-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  border-top-color: color-mix(in srgb, var(--text) 16%, transparent);
+  animation: signed-out-spin 0.9s linear infinite;
+}
+@keyframes signed-out-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.signed-out-cancel {
+  margin-top: 22px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  letter-spacing: -0.13px;
+  cursor: pointer;
+}
+.signed-out-cancel:hover {
+  background: var(--hover);
+}
+.signed-out-cancel:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .signed-out-spinner {
+    animation: none;
+  }
+  .google-connect-button {
+    transition: none;
+  }
+}
+
+/* First sync (Brynn's Figma): the list header's sync label, a thin progress line on its bottom edge, and
+ * skeleton rows under the rows that have arrived. */
+.list-sync-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--type-caption);
+  line-height: 16px;
+  letter-spacing: -0.12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.list-sync-progress {
+  position: relative;
+  flex: none;
+  height: 2px;
+  margin-top: -2px;
+  z-index: 1;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.list-sync-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+.list-skeleton.is-trailing {
+  height: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .list-sync-progress > span {
+    transition: none;
+  }
+}
+
+/* First-sync error card in the thread pane (Brynn's Figma): 320px text, Retry primary, one quiet way out. */
+.first-sync-error .reading-empty-lead {
+  width: 320px;
+  max-width: 100%;
+  margin: 0 0 12px;
+  font-size: var(--type-display);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.first-sync-error-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.first-sync-error-secondary {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 600;
+  cursor: pointer;
+}
+.first-sync-error-secondary:hover {
+  background: var(--hover);
+}
+.first-sync-error-secondary:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+.first-sync-error-link {
+  margin-top: 6px;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: var(--type-body);
+  font-weight: 500;
+  letter-spacing: -0.13px;
+  cursor: pointer;
+}
+.first-sync-error-link:hover {
+  color: var(--text);
+}
+.first-sync-error-link:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+.first-sync-error-details {
+  width: 320px;
+  max-width: 100%;
+  margin: 4px 0 0;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  word-break: break-word;
+  color: var(--text-3);
+}

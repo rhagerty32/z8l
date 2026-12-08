@@ -8,7 +8,6 @@ import { getAttachmentHashes, useAttachmentHashes } from "../attachmentHashStore
 import { FileHitThumb, SearchAttachmentPreview, fileHitMeta, highlightName } from "./FileSearchViews";
 import { revealAttachmentWhenOpen } from "../attachmentDedupeState";
 import { allowReplyFieldFocus } from "../replyFocus";
-import { accountChoices } from "../accountSwitcher";
 import {
   getAppPrefs,
   isThreadMuted,
@@ -2699,43 +2698,6 @@ function paletteCommands(
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-sidebar-command", { detail: "ArrowRight" })), 0);
       },
     },
-    {
-      id: "account-switcher",
-      title: "Account switcher",
-      subtitle: "Pick an account",
-      shortcut: "openAccountSwitcher",
-      icon: <Users size={14} strokeWidth={1.75} />,
-      home: true,
-      keepFocus: true,
-      group: "navigate",
-      run: () => {
-        window.setTimeout(() => window.dispatchEvent(new CustomEvent("z8l-open-account-switcher")), 0);
-      },
-    },
-    ...accountChoices({
-      uiPreview: state.uiPreview,
-      dataMode: state.dataMode,
-      accountName: state.account?.displayName ?? "",
-      accountEmail: state.account?.email ?? "",
-      google: state.google ? { displayName: state.google.displayName, email: state.google.email } : null,
-    })
-      .filter((choice) => choice.action !== "stay")
-      .map((choice) => ({
-        id: `account-${choice.id}`,
-        title: choice.id === "manage" ? choice.label : choice.action === "manage" ? "Manage accounts" : `Switch to ${choice.label}`,
-        subtitle: choice.detail || "Accounts",
-        shortcut: choice.action === "manage" ? ("openSettings" as const) : undefined,
-        icon: <Users size={14} strokeWidth={1.75} />,
-        keepFocus: true,
-        group: "navigate" as const,
-        run: () => {
-          if (choice.action === "google") {
-            void actions().setDataMode("real");
-            return;
-          }
-          actions().openSettings("accounts");
-        },
-      })),
     {
       id: "sidebar-menu",
       title: "Sidebar menu",

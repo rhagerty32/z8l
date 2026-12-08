@@ -9,14 +9,13 @@ import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mail
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { healContactSignatures } from "./contactSignature.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
-import type { Conversation, DataMode, MailCache, Message } from "./types.js";
+import type { Conversation, MailCache, Message } from "./types.js";
 
 import { parseAppIconStyle, type AppIconStyle } from "./appIconChoice.js";
 
 export type { AppIconStyle };
 
 export type Prefs = {
-  dataMode: DataMode;
   appIcon: AppIconStyle;
   /** What was last put on the app bundle's own icon, as "<bundle path>|<app version>|<icon>". See appIcon.ts. */
   appIconWritten: string | null;
@@ -38,12 +37,11 @@ export const prefsStore = {
     try {
       const raw = JSON.parse(fs.readFileSync(prefsPath(), "utf8")) as Partial<Prefs>;
       return {
-        dataMode: raw.dataMode === "real" ? "real" : "dummy",
         appIcon: parseAppIconStyle(raw.appIcon),
         appIconWritten: typeof raw.appIconWritten === "string" ? raw.appIconWritten : null,
       };
     } catch {
-      return { dataMode: "dummy", appIcon: "system", appIconWritten: null };
+      return { appIcon: "system", appIconWritten: null };
     }
   },
   save(patch: Partial<Prefs>): void {
@@ -56,9 +54,10 @@ export const prefsStore = {
     } catch {
       /* first write */
     }
+    // The old "dataMode" key (dummy vs real mail) is gone; drop it so prefs.json stops carrying it.
+    delete existing.dataMode;
     const next = {
       ...existing,
-      dataMode: existing.dataMode === "real" ? "real" : "dummy",
       appIcon: parseAppIconStyle(existing.appIcon),
       appIconWritten: typeof existing.appIconWritten === "string" ? existing.appIconWritten : null,
       ...patch,

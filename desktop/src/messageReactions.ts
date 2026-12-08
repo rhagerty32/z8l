@@ -32,7 +32,7 @@ type SentReaction = {
   sentAt: number;
 };
 
-export type ReactionSender = (payload: SendReactionPayload) => Promise<{ gmailMessageID: string; demo?: boolean }>;
+export type ReactionSender = (payload: SendReactionPayload) => Promise<{ gmailMessageID: string; skipped?: boolean }>;
 
 let pending: PendingReaction[] = [];
 let sent: SentReaction[] | null = null;
@@ -109,24 +109,15 @@ export function useSentReactionCache(): readonly SentReaction[] {
   return useSyncExternalStore(subscribeReactions, getSentReactionCache, () => snapshotSent);
 }
 
-async function isDemoMode(api: NonNullable<ReturnType<typeof desktopAPI>>): Promise<boolean> {
-  try {
-    const boot = await api.bootstrap?.();
-    return Boolean(boot && boot.dataMode !== "real");
-  } catch {
-    return false;
-  }
-}
-
 async function defaultSender(payload: SendReactionPayload) {
   const api = desktopAPI();
   if (!api?.sendReaction) {
-    // Browser preview and demo mode have no Gmail to send through; the chip just stays.
-    if (!api || (await isDemoMode(api))) return { gmailMessageID: "", demo: true };
+    // Browser preview has no Gmail to send through; the chip just stays.
+    if (!api) return { gmailMessageID: "", skipped: true };
     throw new Error("Update z8l to send reactions through Gmail.");
   }
   const result = await api.sendReaction(payload);
-  return result ?? { gmailMessageID: "", demo: true };
+  return result ?? { gmailMessageID: "", skipped: true };
 }
 
 export type ReactArgs = {
@@ -205,7 +196,7 @@ export function resetReactionsForTest(options: { sender?: ReactionSender; undoMs
   timers.clear();
   pending = [];
   sent = [];
-  senderOverride = options.sender ?? (async () => ({ gmailMessageID: "mock", demo: true }));
+  senderOverride = options.sender ?? (async () => ({ gmailMessageID: "mock", skipped: true }));
   undoMs = options.undoMs ?? REACTION_UNDO_MS;
   emit();
 }

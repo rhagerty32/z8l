@@ -20,7 +20,6 @@ function initialAppIconFromArgv(argv) {
 contextBridge.exposeInMainWorld("z8l", {
   platform: process.platform,
   bootstrap: () => ipcRenderer.invoke("z8l:bootstrap"),
-  setDataMode: (mode) => ipcRenderer.invoke("z8l:set-data-mode", mode),
   googleSignIn: () => ipcRenderer.invoke("z8l:google-sign-in"),
   googleSignOut: () => ipcRenderer.invoke("z8l:google-sign-out"),
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),

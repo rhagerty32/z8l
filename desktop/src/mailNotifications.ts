@@ -81,13 +81,13 @@ export function resetMailNotifications() {
 }
 
 export function ingestMailSnapshot(input: {
-  dataMode: string;
+  signedIn: boolean;
   accountEmail: string | null;
   people: Record<string, Person>;
   conversations: Conversation[];
   messages: Record<string, Message[]>;
 }) {
-  if (input.dataMode !== "real") {
+  if (!input.signedIn) {
     resetMailNotifications();
     return;
   }

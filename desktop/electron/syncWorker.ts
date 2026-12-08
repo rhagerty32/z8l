@@ -62,12 +62,10 @@ import {
   applyPersonPhotos,
   mailStore,
   patchConversation,
-  prefsStore,
   quotaBackoffStore,
   removeConversations,
   setConversationMessagesUnread,
   upsertCache,
-  type Prefs,
 } from "./mailStore.js";
 import { cancelGoogleSignIn, signInWithGoogle, validAccessToken } from "./oauth.js";
 import {
@@ -83,7 +81,6 @@ import type {
   Bootstrap,
   BootstrapFlags,
   Conversation,
-  DataMode,
   FetchAttachmentPayload,
   FetchAttachmentResult,
   GoogleSession,
@@ -125,7 +122,7 @@ const QUOTA_BACKOFF_MIN_MS = 60_000;
 const QUOTA_BACKOFF_DEFAULT_MS = 120_000;
 const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
 
-/** The renderer is sent this (always the same object) in dummy mode, so a delta is flags only. */
+/** The renderer is sent this (always the same object) while nobody is signed in, so a delta is flags only. */
 const EMPTY_CACHE: MailCache = emptyMail();
 
 setInlineImageSink((mime, bytes) => blobStore.put(bytes, mime));
@@ -141,7 +138,6 @@ function sessionPhoto(session: { pictureURL?: string }): string | undefined {
 class SyncWorker {
   /** Attachment parts being hashed right now, so reopening a thread never starts the same download twice. */
   private hashing = new Set<string>();
-  private prefs: Prefs = { dataMode: "dummy", appIcon: "system", appIconWritten: null };
   /** Loaded once, on first use. It used to be parsed at import and again in restore(). */
   private loadedCache: MailCache | null = null;
   private seq = 0;
@@ -216,13 +212,21 @@ class SyncWorker {
     return uiPreviewConfig.isEnabled();
   }
 
+  /**
+   * Somebody is signed in, so the window shows their mail and Gmail work runs. This is the only mode there
+   * is: nobody signed in means an empty mailbox and the signed-out screen, never sample data.
+   */
+  private get live(): boolean {
+    return !this.uiPreview && tokenStore.load() !== null;
+  }
+
+  /** A sync is running and this account has never finished one (history id lands when the full pull ends). */
+  private get firstSync(): boolean {
+    return this.syncLabel !== "" && !this.cache.historyID;
+  }
+
   restore(): void {
-    this.prefs = prefsStore.load();
     if (this.uiPreview) {
-      if (this.prefs.dataMode !== "dummy") {
-        this.prefs.dataMode = "dummy";
-        prefsStore.save({ dataMode: "dummy" });
-      }
       this.stopLive();
       this.syncFraction = 0;
       this.syncLabel = "";
@@ -232,56 +236,50 @@ class SyncWorker {
     this.migrateInlineImages();
     this.restoreQuotaBackoff();
     const session = tokenStore.load();
-    if (session) {
-      if (!this.cache.account) {
-        this.cache.account = accountFromProfile(session.email, session.name);
-      }
-      this.ensureAccountPerson(session);
-      this.hydratePhotos();
-      this.persist();
+    if (!session) return;
+    if (!this.cache.account) {
+      this.cache.account = accountFromProfile(session.email, session.name);
     }
-    if (this.prefs.dataMode === "real" && session) {
-      // Archives that were still waiting for Gmail when the app last quit go out now.
-      this.kickOutbox();
-      if (this.inQuotaBackoff()) {
-        this.sweepQuotaBackoff(false);
-      } else {
-        void this.queueSync(
-          "automatic",
-          Boolean(!this.cache.historyID || this.cache.conversations.length === 0),
-        ).then((ok) => {
-          if (ok) void this.refreshPhotos();
-        });
-      }
-      this.startLive();
+    this.ensureAccountPerson(session);
+    this.hydratePhotos();
+    this.persist();
+    // Archives that were still waiting for Gmail when the app last quit go out now.
+    this.kickOutbox();
+    if (this.inQuotaBackoff()) {
+      this.sweepQuotaBackoff(false);
+    } else {
+      void this.queueSync(
+        "automatic",
+        Boolean(!this.cache.historyID || this.cache.conversations.length === 0),
+      ).then((ok) => {
+        if (ok) void this.refreshPhotos();
+      });
     }
+    this.startLive();
   }
 
   /** Full snapshot. Resets the delta baseline, so the next push is relative to this one. */
   bootstrap(): Bootstrap {
     this.sweepQuotaBackoff(false);
     const flags = this.flags();
-    const real = flags.dataMode === "real";
-    this.mirror.reset(real ? this.cache : EMPTY_CACHE);
+    const live = flags.google !== null;
+    this.mirror.reset(live ? this.cache : EMPTY_CACHE);
     this.lastFlagsKey = JSON.stringify(flags);
     return {
       ...flags,
       seq: ++this.seq,
-      account: real ? this.cache.account : null,
-      people: real ? this.cache.people : {},
-      conversations: real ? this.cache.conversations : [],
-      messages: real ? this.cache.messages : {},
-      gmailLabels: real ? this.cache.gmailLabels : [],
+      account: live ? this.cache.account : null,
+      people: live ? this.cache.people : {},
+      conversations: live ? this.cache.conversations : [],
+      messages: live ? this.cache.messages : {},
+      gmailLabels: live ? this.cache.gmailLabels : [],
     };
   }
 
   private flags(): BootstrapFlags {
     const uiPreview = this.uiPreview;
-    const dataMode: DataMode = uiPreview ? "dummy" : this.prefs.dataMode;
     const session = uiPreview ? null : tokenStore.load();
-    const real = dataMode === "real";
     return {
-      dataMode,
       uiPreview,
       oauthConfigured: uiPreview ? false : googleConfig.isConfigured(),
       scheduleConfigured: uiPreview ? false : googleConfig.isConfigured() && scheduleConfig.isConfigured(),
@@ -293,39 +291,9 @@ class SyncWorker {
       authError: uiPreview ? null : this.authError,
       syncFraction: uiPreview ? 0 : this.syncFraction,
       syncLabel: uiPreview ? "" : this.syncLabel,
-      account: real ? this.cache.account : null,
+      firstSync: uiPreview ? false : this.firstSync,
+      account: session ? this.cache.account : null,
     };
-  }
-
-  async setDataMode(mode: DataMode): Promise<Bootstrap> {
-    if (this.uiPreview) {
-      if (mode === "real") {
-        this.authError = "UI preview mode — Google sign-in is off.";
-        this.push();
-        return this.bootstrap();
-      }
-      this.prefs.dataMode = "dummy";
-      prefsStore.save({ dataMode: "dummy" });
-      this.prefs = prefsStore.load();
-      this.stopLive();
-      this.syncFraction = 0;
-      this.syncLabel = "";
-      this.push();
-      return this.bootstrap();
-    }
-    this.prefs.dataMode = mode;
-    prefsStore.save({ dataMode: mode });
-    this.prefs = prefsStore.load();
-    if (mode === "real" && tokenStore.load()) {
-      this.startLive();
-      void this.queueSync("automatic", !this.cache.historyID);
-    } else {
-      this.stopLive();
-      this.syncFraction = 0;
-      this.syncLabel = "";
-    }
-    this.push();
-    return this.bootstrap();
   }
 
   async signIn(): Promise<Bootstrap> {
@@ -344,10 +312,21 @@ class SyncWorker {
       this.ensureAccountPerson(session);
       this.persist();
       this.signingIn = false;
+      // The token is saved, so the window now shows this account. Say "Syncing…" from this push on,
+      // before the queued sync starts.
+      this.syncFraction = 0.02;
+      this.syncLabel = `Syncing ${session.email}…`;
       this.push();
+      this.pushProgress();
       void this.refreshPhotos();
-      await this.queueSync("full", this.prefs.dataMode === "real");
-      if (this.prefs.dataMode === "real") this.startLive();
+      const synced = await this.queueSync("full", true);
+      // Live updates (relay push, or the fallback poll) run even when the first sync failed,
+      // so mail arrives on its own once Gmail answers again.
+      this.startLive();
+      if (!synced && !this.authError) {
+        // The list's error state with Retry. Without it a failed first sync is a silent empty inbox.
+        this.authError = "Couldn’t load your mail. Check your connection and try again.";
+      }
     } catch (error) {
       this.signingIn = false;
       if (isCanceled(error)) {
@@ -457,7 +436,7 @@ class SyncWorker {
   }
 
   async sendMail(payload: SendMailPayload): Promise<SendMailResult> {
-    if (this.prefs.dataMode !== "real") {
+    if (!this.live) {
       return { conversationID: payload.optimisticConversationID };
     }
     const account = this.cache.account;
@@ -527,8 +506,8 @@ class SyncWorker {
    * text/vnd.google.email-reaction+json part. No optimistic bubble is staged; the renderer shows the chip.
    */
   async sendReaction(payload: SendReactionPayload): Promise<SendReactionResult> {
-    if (this.prefs.dataMode !== "real") {
-      return { gmailMessageID: "", demo: true };
+    if (this.uiPreview) {
+      return { gmailMessageID: "", skipped: true };
     }
     const account = this.cache.account;
     if (!tokenStore.load() || !account) {
@@ -562,8 +541,8 @@ class SyncWorker {
   }
 
   async scheduleMail(payload: ScheduleMailPayload): Promise<ScheduleMailResult> {
-    if (this.prefs.dataMode !== "real") {
-      throw new Error("Scheduled send requires real Gmail mode.");
+    if (!this.live) {
+      throw new Error("Scheduled send needs a signed-in Google account.");
     }
     if (!scheduleConfig.isConfigured()) {
       throw new Error("Scheduled send is not configured.");
@@ -711,7 +690,7 @@ class SyncWorker {
   }
 
   async hydrateThread(conversationID: string, priority: PriorityValue = Priority.interactive): Promise<void> {
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (conversation?.forkParentID) return;
     const threadID = conversation?.gmailThreadID;
@@ -781,7 +760,7 @@ class SyncWorker {
    * have Gmail's snippet, in the background. Opening one then shows the whole message at once.
    */
   private warmNewestBodies(onlyIDs?: Iterable<string>): void {
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     const only = onlyIDs ? new Set(onlyIDs) : undefined;
     const ids = newestPartialInboxThreads(this.cache.conversations, this.cache.messages, WARM_NEWEST_BODIES, only);
     if (ids.length === 0) return;
@@ -792,7 +771,7 @@ class SyncWorker {
 
   /** Next page of the list the sidebar is showing. One flight per cursor key. */
   async loadOlder(request: unknown): Promise<{ added: number; exhausted: boolean }> {
-    if (this.prefs.dataMode !== "real") return { added: 0, exhausted: true };
+    if (!this.live) return { added: 0, exhausted: true };
     const query = olderQuery(request);
     if (!query) return { added: 0, exhausted: true };
     const inflight = this.olderFlight.get(query.key);
@@ -824,7 +803,7 @@ class SyncWorker {
     error?: string;
   }> {
     const empty = { conversationIDs: [] as string[], exhausted: true, added: 0 };
-    if (this.prefs.dataMode !== "real") return empty;
+    if (!this.live) return empty;
     const parsed = searchQuery(request);
     if (!parsed) return empty;
     const email = this.cache.account?.email;
@@ -906,7 +885,7 @@ class SyncWorker {
    * no cursor: it never moves the thread list's own search or its page cursors.
    */
   async searchFiles(request: unknown): Promise<{ added: number; stale?: boolean; error?: string }> {
-    if (this.prefs.dataMode !== "real") return { added: 0 };
+    if (!this.live) return { added: 0 };
     const parsed = fileSearchRequest(request);
     const sent = parsed ? gmailFileSearchText(parsed.query) : null;
     if (!parsed || !sent) return { added: 0 };
@@ -980,7 +959,7 @@ class SyncWorker {
     const message = list.find((m) => m.id === messageID);
     if (!message) return null;
     if (message.rfcMessageID) return message.rfcMessageID;
-    if (this.prefs.dataMode !== "real" || !message.gmailMessageID || this.inQuotaBackoff()) return null;
+    if (!this.live || !message.gmailMessageID || this.inQuotaBackoff()) return null;
     try {
       const token = await validAccessToken();
       const raw = await new GmailAPIClient(token, { priority: Priority.interactive }).rfcMessageID(message.gmailMessageID);
@@ -1010,7 +989,7 @@ class SyncWorker {
    * user actually opened, or any send, goes ahead of it in the Gmail quota queue.
    */
   async prefetchThreads(ids: string[]): Promise<void> {
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     for (const id of ids.slice(0, 2)) {
       if (typeof id !== "string") continue;
       await this.hydrateThread(id, Priority.background);
@@ -1023,7 +1002,7 @@ class SyncWorker {
     const message = wanted.find((m) => m.unsubscribe) ?? wanted[0];
     const email = message?.from.toLowerCase();
     const sender = (email && this.cache.people[email]?.name) || email || "this sender";
-    if (this.prefs.dataMode !== "real") {
+    if (!this.live) {
       return { ok: true, method: "one-click", message: `Unsubscribed from ${sender}` };
     }
     return unsubscribeMessage({
@@ -1036,7 +1015,7 @@ class SyncWorker {
   }
 
   async fetchAttachment(payload: FetchAttachmentPayload): Promise<FetchAttachmentResult | null> {
-    if (this.prefs.dataMode !== "real") return null;
+    if (!this.live) return null;
     const messageID = payload.gmailMessageID?.trim();
     const attachmentID = payload.gmailAttachmentID?.trim();
     if (!messageID || !attachmentID || !tokenStore.load()) return null;
@@ -1085,7 +1064,7 @@ class SyncWorker {
    * files up to 10 MB, and nothing at all while Gmail quota is backing off. The bytes are dropped after hashing.
    */
   async hashAttachments(items: FetchAttachmentPayload[]): Promise<Record<string, string>> {
-    if (this.prefs.dataMode !== "real" || !tokenStore.load()) return {};
+    if (!this.live) return {};
     const wanted = new Map<string, FetchAttachmentPayload>();
     for (const item of items.slice(0, HASH_BATCH_LIMIT)) {
       const messageID = item?.gmailMessageID?.trim();
@@ -1164,7 +1143,7 @@ class SyncWorker {
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
     const threadID = conversation.gmailThreadID;
-    const live = Boolean(threadID) && !conversation.forkParentID && this.prefs.dataMode === "real";
+    const live = Boolean(threadID) && !conversation.forkParentID && this.live;
     const prev = { mailbox: conversation.mailbox, inboxTab: conversation.inboxTab };
     // The intent must exist before the cache changes, or the cache setter would not guard the new state.
     if (live && threadID) {
@@ -1316,7 +1295,7 @@ class SyncWorker {
     this.cache = removal.cache;
     this.persist();
     this.push();
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     await this.labelBatcher.drain();
     const threadID = conversation.gmailThreadID;
     if (threadID) this.echoes.note([threadID], [], ["DRAFT"]);
@@ -1408,7 +1387,7 @@ class SyncWorker {
   }
 
   async poll(): Promise<void> {
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     if (!tokenStore.load()) return;
     this.sweepQuotaBackoff(true);
     if (this.inQuotaBackoff()) return;
@@ -1418,7 +1397,7 @@ class SyncWorker {
 
   /** A Gmail push notification arrived. Sync now unless we already hold that history id. */
   private async nudge(historyId: string): Promise<void> {
-    if (this.prefs.dataMode !== "real" || !tokenStore.load()) return;
+    if (!this.live) return;
     if (!isNewerThanSynced(historyId, this.cache.historyID)) return;
     this.sweepQuotaBackoff(true);
     if (this.inQuotaBackoff()) return;
@@ -1893,7 +1872,7 @@ class SyncWorker {
   }
 
   private async refreshPhotos(): Promise<void> {
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     if (this.inQuotaBackoff()) return;
     if (this.photosRefreshing) {
       this.photosQueued = true;
@@ -2036,12 +2015,12 @@ class SyncWorker {
 
   /** Conversations in the local mailbox, for matching a banner click to a thread. */
   conversationRefs(): { id: string; gmailThreadID?: string; accountID?: string }[] {
-    if (this.prefs.dataMode !== "real") return [];
+    if (!this.live) return [];
     return this.cache.conversations.map((c) => ({ id: c.id, gmailThreadID: c.gmailThreadID, accountID: c.accountID }));
   }
 
   signedInAccount(): string | null {
-    if (this.uiPreview || this.prefs.dataMode !== "real") return null;
+    if (!this.live) return null;
     return this.cache.account?.email ?? tokenStore.load()?.email ?? null;
   }
 
@@ -2056,7 +2035,7 @@ class SyncWorker {
    * known; otherwise run a sync. Either way the next push lets the click open it.
    */
   async loadThreadForOpen(gmailThreadID: string | undefined): Promise<void> {
-    if (this.prefs.dataMode !== "real") return;
+    if (!this.live) return;
     const email = this.cache.account?.email ?? tokenStore.load()?.email;
     const threadID = gmailThreadID?.trim();
     if (!threadID || !email || this.inQuotaBackoff()) {
@@ -2083,8 +2062,8 @@ class SyncWorker {
   /** Send what changed since the last push. Sends nothing when nothing did. */
   private push(focus?: string): void {
     const flags = this.flags();
-    const real = flags.dataMode === "real";
-    const diff = this.mirror.advance(real ? this.cache : EMPTY_CACHE);
+    const live = flags.google !== null;
+    const diff = this.mirror.advance(live ? this.cache : EMPTY_CACHE);
     const flagsKey = JSON.stringify(flags);
     if (!focus && isEmptyDiff(diff) && flagsKey === this.lastFlagsKey) return;
     this.lastFlagsKey = flagsKey;
@@ -2107,7 +2086,7 @@ class SyncWorker {
   }
 
   private pushProgress(): void {
-    const payload: SyncProgress = { fraction: this.syncFraction, label: this.syncLabel };
+    const payload: SyncProgress = { fraction: this.syncFraction, label: this.syncLabel, firstSync: this.firstSync };
     broadcastToWindows("z8l:sync-progress", payload);
   }
 }

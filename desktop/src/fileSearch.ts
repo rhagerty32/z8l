@@ -356,8 +356,8 @@ export function fileSearchErrorText(error: string | null | undefined): string {
 }
 
 /** Whether to ask Gmail for older files too. Needs a real mailbox and enough to look for. */
-export function canAskGmailForFiles(query: string, state: { dataMode: string; uiPreview: boolean }): boolean {
-  if (state.dataMode !== "real" || state.uiPreview) return false;
+export function canAskGmailForFiles(query: string, state: { google: unknown; uiPreview: boolean }): boolean {
+  if (!state.google || state.uiPreview) return false;
   const q = parseFileQuery(query);
   if (!hasFileCriteria(q)) return false;
   // One letter matches half the mailbox; wait for a second one unless a type narrows it.

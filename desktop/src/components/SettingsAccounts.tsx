@@ -21,12 +21,7 @@ function googleAccountPerson(state: AppState, google: NonNullable<AppState["goog
 function visibleActions(state: AppState): AccountAction[] {
   if (state.uiPreview) return [];
   if (state.signingIn && !state.google) return ["cancel"];
-  if (state.google) {
-    const ids: AccountAction[] = [];
-    if (state.dataMode !== "dummy") ids.push("resync");
-    ids.push("disconnect");
-    return ids;
-  }
+  if (state.google) return ["resync", "disconnect"];
   return ["connect"];
 }
 
@@ -36,7 +31,6 @@ function pushLine(status: GmailPushStatus | null): string | null {
 }
 
 export function SettingsAccounts({ state }: { state: AppState }) {
-  const dummy = state.dataMode === "dummy";
   const google = state.google;
   const preview = state.uiPreview;
   const signing = state.signingIn && !preview && !google;
@@ -45,7 +39,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
   const [focused, setFocused] = useState<AccountAction | null>(null);
   const actionIds = visibleActions(state);
   const [push, setPush] = useState<GmailPushStatus | null>(null);
-  const live = Boolean(state.google) && state.dataMode !== "dummy" && !state.uiPreview;
+  const live = Boolean(state.google) && !state.uiPreview;
 
   useEffect(() => {
     const read = desktopAPI()?.gmailPushStatus;
@@ -194,18 +188,16 @@ export function SettingsAccounts({ state }: { state: AppState }) {
                   <span>{google.email}</span>
                 </div>
                 <div className="account-identity-actions">
-                  {!dummy ? (
-                    <button
-                      className="ghost-chip"
-                      type="button"
-                      {...bindAction("resync")}
-                      disabled={Boolean(state.syncLabel)}
-                      title={state.syncLabel || "Pull new mail from Gmail"}
-                      onClick={() => void actions().resync()}
-                    >
-                      {state.syncLabel ? "Syncing" : "Resync"}
-                    </button>
-                  ) : null}
+                  <button
+                    className="ghost-chip"
+                    type="button"
+                    {...bindAction("resync")}
+                    disabled={Boolean(state.syncLabel)}
+                    title={state.syncLabel || "Pull new mail from Gmail"}
+                    onClick={() => void actions().resync()}
+                  >
+                    {state.syncLabel ? "Syncing" : "Resync"}
+                  </button>
                   <button
                     className="ghost-chip"
                     type="button"

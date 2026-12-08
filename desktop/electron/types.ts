@@ -153,8 +153,6 @@ export type GmailLabel = {
   color?: GmailLabelColor;
 };
 
-export type DataMode = "dummy" | "real";
-
 export type GoogleProfile = {
   email: string;
   displayName: string;
@@ -191,10 +189,11 @@ export type SyncedDelta = {
 export type SyncProgress = {
   fraction: number;
   label: string;
+  /** The first full pull for this account: nothing has finished syncing yet. */
+  firstSync: boolean;
 };
 
 export type Bootstrap = {
-  dataMode: DataMode;
   uiPreview?: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
@@ -204,6 +203,8 @@ export type Bootstrap = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  /** A sync is running and the account has never finished one (see SyncProgress). */
+  firstSync: boolean;
   account: Account | null;
   people: Record<string, Person>;
   conversations: Conversation[];
@@ -291,10 +292,10 @@ export type SendReactionPayload = {
 };
 
 export type SendReactionResult = {
-  /** Gmail id of the sent reaction email. Empty in demo mode, where nothing is sent. */
+  /** Gmail id of the sent reaction email. Empty when nothing was sent (UI preview). */
   gmailMessageID: string;
   threadId?: string;
-  demo?: boolean;
+  skipped?: boolean;
 };
 
 export type SendMailResult = {

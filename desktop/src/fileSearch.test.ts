@@ -281,15 +281,15 @@ test("the Files view filter matches name, type word or sender, and highlights on
   assert.equal(railMatches(att("budget.xlsx"), "Maya Chen", "sh"), null);
 });
 
-test("Gmail is asked only for a real mailbox and a query with something to find", () => {
-  const live = { dataMode: "real", uiPreview: false };
+test("Gmail is asked only for a signed-in mailbox and a query with something to find", () => {
+  const live = { google: { email: "me@example.com" }, uiPreview: false };
   assert.equal(canAskGmailForFiles("invoice", live), true);
   assert.equal(canAskGmailForFiles("i", live), false);
   assert.equal(canAskGmailForFiles("type:pdf", live), true);
   assert.equal(canAskGmailForFiles("type:", live), false);
   assert.equal(canAskGmailForFiles("invoice label:work", live), false);
-  assert.equal(canAskGmailForFiles("invoice", { dataMode: "dummy", uiPreview: false }), false);
-  assert.equal(canAskGmailForFiles("invoice", { dataMode: "real", uiPreview: true }), false);
+  assert.equal(canAskGmailForFiles("invoice", { google: null, uiPreview: false }), false);
+  assert.equal(canAskGmailForFiles("invoice", { google: { email: "me@example.com" }, uiPreview: true }), false);
   assert.equal(fileQueryKey("  Invoice   TYPE:PDF "), "invoice type:pdf");
 });
 

@@ -133,7 +133,6 @@ export function filesPreviewSnapshot(): Bootstrap {
     file("invite.ics", 1_200, { mimeType: "text/calendar" }),
   ]);
   return {
-    dataMode: "real",
     uiPreview: true,
     oauthConfigured: true,
     scheduleConfigured: false,
@@ -143,6 +142,7 @@ export function filesPreviewSnapshot(): Bootstrap {
     authError: null,
     syncFraction: 1,
     syncLabel: "",
+    firstSync: false,
     account: { email: ME, displayName: "Jordan Ellis", color: "green" },
     people,
     conversations,

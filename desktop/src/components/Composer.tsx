@@ -335,8 +335,8 @@ function placeCaretAtEnd(root: HTMLElement) {
   selection.addRange(range);
 }
 
-export function scheduleHelpFor(state: { dataMode: string; scheduleConfigured: boolean }): string | null {
-  if (state.dataMode !== "real") return "Sign in with Google to schedule a send.";
+export function scheduleHelpFor(state: { google: unknown; scheduleConfigured: boolean }): string | null {
+  if (!state.google) return "Sign in with Google to schedule a send.";
   if (!state.scheduleConfigured) {
     return import.meta.env.DEV
       ? "Add the Supabase URL and anon key to desktop/.env, then restart."

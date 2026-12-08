@@ -66,7 +66,9 @@ test("preview text keeps real recipients off the send list and names them in the
   assert.match(text, /To: client@acme.com/);
   assert.match(text, /Bcc: hidden@acme.com/);
   assert.match(text, /pricing.pdf/);
-  assert.match(text, /Send early: https:\/\/worker.test\/r\/send/);
+  assert.match(text, /Send now: https:\/\/worker.test\/r\/send/);
+  assert.match(text, /Hold: https:\/\/worker.test\/r\/hold/);
+  assert.match(text, /^No action needed — this sends automatically at 7:14 PM UTC \(in 1 hour\)\./);
   assert.match(text, /Here is the update/);
   assert.equal(text.startsWith("To:"), false);
 });

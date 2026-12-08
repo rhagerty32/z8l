@@ -14,6 +14,7 @@ import {
   rankedName,
 } from "./personNames.js";
 import { parseListUnsubscribe } from "./unsubscribe.js";
+import { findReactionEmoji, hasReactionPartType, singleInReplyTo, snippetLooksLikeReaction } from "./emailReaction.js";
 import type {
   Attachment,
   Conversation,
@@ -257,9 +258,30 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
   return { visible, quoted };
 }
 
+/**
+ * Join the signature pieces found in the sender's own part of a message. The HTML and plain-text
+ * parts of one email usually carry the same signature, so a piece already contained in another is dropped.
+ */
+export function joinOwnSignatures(pieces: string[]): string {
+  const kept: string[] = [];
+  for (const piece of pieces.map((p) => p.trim()).filter(Boolean)) {
+    const folded = foldText(piece);
+    if (kept.some((other) => foldText(other).includes(folded))) continue;
+    for (let i = kept.length - 1; i >= 0; i--) {
+      if (folded.includes(foldText(kept[i]!))) kept.splice(i, 1);
+    }
+    kept.push(piece);
+  }
+  return kept.join("\n").trim();
+}
+
+function foldText(value: string): string {
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
 const MAX_INLINE_BYTES = 400_000;
 
-function clipMime(payload?: GmailPayload): {
+export function clipMime(payload?: GmailPayload): {
   body: string;
   quoted?: string;
   htmlBody?: string;
@@ -277,11 +299,10 @@ function clipMime(payload?: GmailPayload): {
       if (cut > 0) visibleHtml = visibleHtml.slice(0, cut);
     }
     const plainPeeled = peelPlainSignature(plainSplit.visible || htmlToText(visibleHtml));
+    // Only the part this sender wrote counts. A signature inside the quoted history belongs to
+    // whoever wrote that earlier message, so it is left out of this message's signature.
     const sigInQuote = peelHtmlSignature(split.quoted);
-    const signature = [htmlToText(peeled.signature), htmlToText(sigInQuote.signature), plainPeeled.signature]
-      .filter(Boolean)
-      .join("\n")
-      .trim();
+    const signature = joinOwnSignatures([htmlToText(peeled.signature), plainPeeled.signature]);
     const quoted = htmlToText(sigInQuote.visible || split.quoted) || plainSplit.quoted || undefined;
     return {
       body: plainPeeled.body || htmlToText(visibleHtml) || htmlToText(parts.html),
@@ -754,6 +775,7 @@ function mapThread(
       ? new Date(Number(gmail.internalDate)).toISOString()
       : new Date().toISOString();
     const isDraft = labels.has("DRAFT");
+    const reaction = reactionInfo(gmail.payload, headers, gmail.snippet, isPartial);
 
     if (isPartial) {
       const snippet = decodeHtmlEntities((gmail.snippet ?? "").replaceAll("\n", " ")).trim();
@@ -774,6 +796,7 @@ function mapThread(
         isDraft: isDraft || undefined,
         unread: labels.has("UNREAD"),
         unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
+        ...reaction,
       });
       continue;
     }
@@ -806,11 +829,14 @@ function mapThread(
       isDraft: isDraft || undefined,
       unread: labels.has("UNREAD"),
       unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
+      ...reaction,
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);
       if (person) {
-        const profiled = applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody);
+        const profiled = applyingProfile(person, parseProfile(clipped.signatureBody, person.name, fromEmail), clipped.signatureBody, {
+          isSelf: fromEmail === account,
+        });
         // A name from a signature is a guess. It only fills in a name that came from a weaker source.
         const source = nameSourceOf(person);
         const next: Person =
@@ -828,6 +854,8 @@ function mapThread(
   const mailbox = mailboxFromLabels(allLabels);
   if (!last || !mailbox) return null;
   const latestLabels = new Set(gmailMessages.at(-1)?.labelIds ?? []);
+  unread = threadUnreadWithoutReactions(mapped, unread);
+  const lastVisible = [...mapped].reverse().find((message) => !isHiddenReaction(message, mapped)) ?? last;
   const conversation: Conversation = {
     id: conversationID,
     accountID: accountEmail,
@@ -835,7 +863,7 @@ function mapThread(
     inboxTab: inboxTabFromLatest(latestLabels, mailbox),
     subject,
     participantEmails: [...participants],
-    lastMessageAt: last.sentAt,
+    lastMessageAt: lastVisible.sentAt,
     unread,
     localTitle: null,
     pinnedAt: null,
@@ -843,6 +871,53 @@ function mapThread(
     userLabelIDs: userLabelIDs(allLabels),
   };
   return { conversation, messages: mapped };
+}
+
+
+/**
+ * Reaction info for one Gmail message. Full and "files" fetches show the reaction part; a metadata
+ * sync has no parts, so Gmail's fallback text in the snippet stands in, with an In-Reply-To.
+ */
+function reactionInfo(
+  payload: GmailPayload | undefined,
+  headers: Record<string, string>,
+  snippet: string | undefined,
+  isPartial: boolean,
+): Pick<Message, "reaction"> {
+  const info: NonNullable<Message["reaction"]> = {};
+  const target = singleInReplyTo(headers["in-reply-to"]);
+  const partsKnown = !isPartial || Boolean(payload?.parts?.length);
+  let emoji: string | null = null;
+  if (partsKnown && hasReactionPartType(payload)) {
+    emoji = findReactionEmoji(payload) ?? (payload?.parts?.length && !payload.body?.data ? snippetLooksLikeReaction(decodeHtmlEntities((snippet ?? "").replaceAll("\n", " "))) : null);
+  } else if (!partsKnown && target) {
+    emoji = snippetLooksLikeReaction(decodeHtmlEntities((snippet ?? "").replaceAll("\n", " ")));
+  }
+  if (emoji) {
+    info.emoji = emoji;
+    if (target) info.to = target;
+  }
+  if (headers["list-id"]) info.list = true;
+  const sentTo = new Set(
+    [...parseList(headers.to ?? ""), ...parseList(headers.cc ?? "")].map((addr) => addr.email.toLowerCase()),
+  );
+  if (sentTo.size) info.sentTo = sentTo.size;
+  return Object.keys(info).length ? { reaction: info } : {};
+}
+
+/** A reaction email never makes the thread unread. If only reactions are unread, the thread is read. */
+export function threadUnreadWithoutReactions(messages: Message[], unread: boolean): boolean {
+  if (!unread) return false;
+  const unreadMessages = messages.filter((message) => message.unread);
+  if (!unreadMessages.length) return unread;
+  return unreadMessages.some((message) => !isHiddenReaction(message, messages));
+}
+
+/** A reaction email that points at a message in the same thread is shown as a chip, not a bubble. */
+export function isHiddenReaction(message: Message, thread: readonly Message[]): boolean {
+  const to = message.reaction?.emoji ? message.reaction.to : undefined;
+  if (!to) return false;
+  return thread.some((other) => other !== message && other.rfcMessageID && other.rfcMessageID === to && !other.reaction?.emoji);
 }
 
 export function accountFromProfile(

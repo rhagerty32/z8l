@@ -968,7 +968,7 @@ export function App() {
         >
           <Sidebar />
           <SidebarInset className={mailMainClass}>
-            {state.account ? <ReviewBanner accountId={state.account.email} /> : null}
+            {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
             {listOpen ? <ConversationList onSearch={openPalette} /> : null}
             <ThreadWorkspace />
             <ThreadInspector open={inspectorOpen} />

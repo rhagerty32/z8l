@@ -12,6 +12,7 @@ import {
   snippet,
 } from "../format";
 import { selfEmailSet } from "../person";
+import { visibleThreadMessages } from "../reactionRules";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
@@ -1047,12 +1048,12 @@ const ConversationRow = memo(function ConversationRow({
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
   const preview = snippet(messages);
-  const last = messages.at(-1);
+  const last = visibleThreadMessages(messages).at(-1);
   const sender = listSenderName(state, conversation);
   const subject = (conversation.localTitle?.trim() || conversation.subject.trim());
   const detail = terms.length > 0 ? searchListLine(subject, preview, messages, terms) : subject || preview || "(no subject)";
   const attachCount = messages.reduce((count, message) => count + message.attachments.length, 0);
-  const messageCount = messages.length;
+  const messageCount = visibleThreadMessages(messages).length;
   const rowLabels = userLabelsOn(conversation, labels);
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {

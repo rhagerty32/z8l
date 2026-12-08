@@ -1,6 +1,7 @@
 import { editorPlainText } from "./editorSettings.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 import { initialsFrom } from "./person.ts";
+import { visibleThreadMessages } from "./reactionRules.ts";
 import type { Account, Conversation, Message, Person } from "./types";
 
 const COLORS: Record<Person["color"], { fill: string; on: string }> = {
@@ -132,7 +133,8 @@ export function dateSeparator(iso: string): string {
   });
 }
 
-export function snippet(messages: Message[]): string {
+export function snippet(allMessages: Message[]): string {
+  const messages = visibleThreadMessages(allMessages);
   const last = messages.at(-1);
   if (!last) return "";
   return decodeHtmlEntities(editorPlainText(last.body)).replace(/\s+/g, " ").trim();

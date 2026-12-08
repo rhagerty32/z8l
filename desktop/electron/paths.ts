@@ -16,6 +16,10 @@ export function prefsPath(): string {
   return path.join(userDataDir(), "prefs.json");
 }
 
+export function contactOverridesPath(): string {
+  return path.join(userDataDir(), "contact-overrides.json");
+}
+
 export function quotaBackoffPath(): string {
   return path.join(userDataDir(), "quota-backoff.json");
 }

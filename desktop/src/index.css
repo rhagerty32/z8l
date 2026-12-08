@@ -1499,43 +1499,84 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
   container-type: inline-size;
 }
 
+/*
+ * Account button: a solid accent fill, like the Grok Bot Send button. It reads the same --action tokens
+ * (derived from the color theme's Selected accent by actionPalette), so it follows every preset and custom
+ * theme. --action-ink is white or near-black, picked per accent so the label clears WCAG AA (4.5:1) on the
+ * fill, hover and pressed colors.
+ * The email line uses the full ink too: --action-ink is only guaranteed 4.5:1, so any dimming would fail AA.
+ */
 button.sidebar-account-btn {
   width: 100%;
   margin: 0;
-  padding: 4px 8px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 6px;
-  background: transparent;
+  border-radius: 8px;
+  background: var(--action);
   box-shadow: none;
-  color: inherit;
+  color: var(--action-ink);
   text-align: left;
   font: inherit;
-  transition: background var(--motion-fast) ease;
+  transition:
+    background var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+button.sidebar-account-btn .sidebar-name {
+  color: var(--action-ink);
+  font-weight: 600;
+}
+
+button.sidebar-account-btn .sidebar-email {
+  color: var(--action-ink);
+  font-weight: 450;
+}
+
+button.sidebar-account-btn .avatar {
+  box-shadow: 0 0 0 1.5px var(--action-ink);
+}
+
+button.sidebar-account-btn .sidebar-account-fallback {
+  background: var(--action-ink);
+  color: var(--action);
 }
 
 button.sidebar-account-btn:hover {
-  background: var(--hover);
-  color: var(--text);
+  background: var(--action-hover);
+  color: var(--action-ink);
 }
 
+button.sidebar-account-btn:active,
 button.sidebar-account-btn.is-on {
-  background: var(--point);
-  color: var(--text);
+  background: var(--action-press);
+  color: var(--action-ink);
 }
 
-button.sidebar-account-btn:focus-visible:not(.is-on),
-button.sidebar-account-btn.is-kb-focus:not(.is-on) {
-  background: var(--hover);
-  color: var(--text);
-}
-
-button.sidebar-account-btn:focus,
-button.sidebar-account-btn:focus-visible,
-button.sidebar-account-btn.is-kb-focus,
-button.sidebar-account-btn.context-menu-return:focus,
-button.sidebar-account-btn.context-menu-return:focus-visible {
+button.sidebar-account-btn:focus {
   outline: none;
   box-shadow: none;
+}
+
+/* Roving sidebar focus (also set on mouse focus): the hover fill, no ring. */
+button.sidebar-account-btn.is-kb-focus:not(.is-on, :active) {
+  background: var(--action-hover);
+}
+
+/* Keyboard focus: the same double inset ring as the primary chips (ink, then fill), visible on any accent. */
+button.sidebar-account-btn:focus-visible:not(:active),
+button.sidebar-account-btn.context-menu-return:focus-visible:not(:active) {
+  outline: none;
+  background: var(--action-hover);
+  box-shadow:
+    inset 0 0 0 1.5px var(--action-ink),
+    inset 0 0 0 3px var(--action-hover);
+}
+
+button.sidebar-account-btn.is-on:focus-visible {
+  background: var(--action-press);
+  box-shadow:
+    inset 0 0 0 1.5px var(--action-ink),
+    inset 0 0 0 3px var(--action-press);
 }
 
 [data-collapsible="icon"] .sidebar-nav-hints {
@@ -1615,13 +1656,22 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   font-weight: 600;
 }
 
-[data-collapsible="icon"] .sidebar-account-header,
-[data-collapsible="icon"] button.sidebar-account-btn {
+[data-collapsible="icon"] .sidebar-account-header {
   justify-content: center;
   padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* Collapsed rail: keep the accent fill as a compact square around the avatar. */
+[data-collapsible="icon"] button.sidebar-account-btn {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
 }
 
 [data-collapsible="icon"] .sidebar-dock-wrap {
@@ -21390,4 +21440,158 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .plugin-fields .settings-text-input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+
+/* Contact popover: edit (pencil), inline edit form, Reset. */
+.person-popover-edit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.person-popover-edit:hover,
+.person-popover-edit.is-selected {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.person-popover.is-editing {
+  width: min(320px, calc(100vw - 24px));
+}
+
+.person-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.person-edit-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.person-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.person-edit-label {
+  font-size: var(--type-kicker);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.person-edit-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-elev));
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.person-edit-input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+}
+
+.person-edit-list-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.person-edit-icon {
+  display: inline-flex;
+  color: var(--text-3);
+}
+
+.person-edit-icon-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.person-edit-icon-button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.person-edit-add {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-kicker);
+  font-weight: 560;
+}
+
+.person-edit-add:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.person-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.person-edit-cancel,
+.person-edit-save,
+.person-popover-reset {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.person-edit-save {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-contrast, #fff);
+}
+
+.person-edit-cancel:hover,
+.person-popover-reset:hover,
+.person-popover-reset.is-selected {
+  background: var(--hover);
+}
+
+.person-popover-reset {
+  width: 100%;
 }

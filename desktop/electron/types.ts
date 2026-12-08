@@ -33,6 +33,14 @@ export type Person = {
   /** Up to a few distinct names this address has used in From headers. Two or more means a shared sender. */
   seenNames?: string[];
   pictureURL?: string;
+  /** Contact popover edits: a corrected address to display. The contact stays keyed by `email`. */
+  displayEmail?: string;
+  /** Contact popover edits: phones, websites and addresses after the first one. */
+  extraPhones?: string[];
+  extraWebsites?: string[];
+  extraAddresses?: string[];
+  /** True when the user has edited this contact in the popover. */
+  hasUserEdits?: boolean;
 };
 
 /** Weakest to strongest: address local part, a name someone else typed in To/Cc, a name read from a signature, Google "Other contacts", the sender's own From header, a saved Google contact. */

@@ -1535,84 +1535,43 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
   container-type: inline-size;
 }
 
-/*
- * Account button: a solid accent fill, like the Grok Bot Send button. It reads the same --action tokens
- * (derived from the color theme's Selected accent by actionPalette), so it follows every preset and custom
- * theme. --action-ink is white or near-black, picked per accent so the label clears WCAG AA (4.5:1) on the
- * fill, hover and pressed colors.
- * The email line uses the full ink too: --action-ink is only guaranteed 4.5:1, so any dimming would fail AA.
- */
 button.sidebar-account-btn {
   width: 100%;
   margin: 0;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border: 0;
-  border-radius: 8px;
-  background: var(--action);
+  border-radius: 6px;
+  background: transparent;
   box-shadow: none;
-  color: var(--action-ink);
+  color: inherit;
   text-align: left;
   font: inherit;
-  transition:
-    background var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease;
-}
-
-button.sidebar-account-btn .sidebar-name {
-  color: var(--action-ink);
-  font-weight: 600;
-}
-
-button.sidebar-account-btn .sidebar-email {
-  color: var(--action-ink);
-  font-weight: 450;
-}
-
-button.sidebar-account-btn .avatar {
-  box-shadow: 0 0 0 1.5px var(--action-ink);
-}
-
-button.sidebar-account-btn .sidebar-account-fallback {
-  background: var(--action-ink);
-  color: var(--action);
+  transition: background var(--motion-fast) ease;
 }
 
 button.sidebar-account-btn:hover {
-  background: var(--action-hover);
-  color: var(--action-ink);
+  background: var(--hover);
+  color: var(--text);
 }
 
-button.sidebar-account-btn:active,
 button.sidebar-account-btn.is-on {
-  background: var(--action-press);
-  color: var(--action-ink);
+  background: var(--point);
+  color: var(--text);
 }
 
-button.sidebar-account-btn:focus {
+button.sidebar-account-btn:focus-visible:not(.is-on),
+button.sidebar-account-btn.is-kb-focus:not(.is-on) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+button.sidebar-account-btn:focus,
+button.sidebar-account-btn:focus-visible,
+button.sidebar-account-btn.is-kb-focus,
+button.sidebar-account-btn.context-menu-return:focus,
+button.sidebar-account-btn.context-menu-return:focus-visible {
   outline: none;
   box-shadow: none;
-}
-
-/* Roving sidebar focus (also set on mouse focus): the hover fill, no ring. */
-button.sidebar-account-btn.is-kb-focus:not(.is-on, :active) {
-  background: var(--action-hover);
-}
-
-/* Keyboard focus: the same double inset ring as the primary chips (ink, then fill), visible on any accent. */
-button.sidebar-account-btn:focus-visible:not(:active),
-button.sidebar-account-btn.context-menu-return:focus-visible:not(:active) {
-  outline: none;
-  background: var(--action-hover);
-  box-shadow:
-    inset 0 0 0 1.5px var(--action-ink),
-    inset 0 0 0 3px var(--action-hover);
-}
-
-button.sidebar-account-btn.is-on:focus-visible {
-  background: var(--action-press);
-  box-shadow:
-    inset 0 0 0 1.5px var(--action-ink),
-    inset 0 0 0 3px var(--action-press);
 }
 
 [data-collapsible="icon"] .sidebar-nav-hints {
@@ -1692,22 +1651,13 @@ button.sidebar-account-btn.is-on:focus-visible {
   font-weight: 600;
 }
 
-[data-collapsible="icon"] .sidebar-account-header {
+[data-collapsible="icon"] .sidebar-account-header,
+[data-collapsible="icon"] button.sidebar-account-btn {
   justify-content: center;
   padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
-}
-
-/* Collapsed rail: keep the accent fill as a compact square around the avatar. */
-[data-collapsible="icon"] button.sidebar-account-btn {
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  margin: 0 auto;
-  padding: 0;
-  border: 0;
 }
 
 [data-collapsible="icon"] .sidebar-dock-wrap {

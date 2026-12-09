@@ -40,6 +40,7 @@ import {
   bulkWaiting,
   clearRowSelection,
   currentActionIds,
+  emptyListedFolder,
   extendFocusedSelection,
   selectAllVisibleRows,
   toggleFocusedRow,
@@ -108,6 +109,7 @@ import {
   actions,
   conversationWaitingStatus,
   FOLDERS,
+  listedConversations,
   TABS,
   useAppState,
   type AppState,
@@ -1110,14 +1112,31 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     },
     {
       id: "select-all-visible",
-      title: "Select all visible",
-      subtitle: "Select every row in the list",
+      title: "Select all",
+      subtitle: "Select every thread in the current list",
       shortcut: "selectAllVisible",
       icon: <Check size={14} strokeWidth={1.75} />,
       keepFocus: true,
       group: "thread",
       run: () => selectAllVisibleRows(id),
     },
+    ...(state.nav.kind === "mailbox" &&
+    (state.nav.mailbox === "spam" || state.nav.mailbox === "trash") &&
+    listedConversations().length > 0
+      ? [
+          {
+            id: "empty-folder",
+            title: state.nav.mailbox === "spam" ? "Empty Spam" : "Empty Trash",
+            subtitle:
+              state.nav.mailbox === "spam"
+                ? "Move every thread in Spam to Trash"
+                : "Delete every thread in Trash forever",
+            icon: <Trash2 size={14} strokeWidth={1.75} />,
+            group: "thread" as const,
+            run: () => emptyListedFolder(),
+          } satisfies PaletteCommand,
+        ]
+      : []),
     {
       id: "clear-row-selection",
       title: "Clear selection",
@@ -1886,6 +1905,16 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
       keepFocus: true,
       group: "compose",
       run: later("underline"),
+    },
+    {
+      id: "insert-link",
+      title: "Insert link",
+      subtitle: "Link the selection, or type display text and a URL",
+      shortcut: "formatLink",
+      icon: <Link2 size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "compose",
+      run: later("insert-link"),
     },
     {
       id: "toggle-review",

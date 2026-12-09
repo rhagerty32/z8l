@@ -34,6 +34,8 @@ import {
   bulkSpam,
   bulkTrash,
   clearRowSelection,
+  emptyListedFolder,
+  selectAllVisibleRows,
 } from "../threadBulk";
 import { pruneToVisible, registerListViewport, useThreadMultiSelect } from "../threadMultiSelect";
 import {
@@ -225,6 +227,13 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     return map;
   }, [state.threadLayout]);
   const title = listTitle(state, prefs.inboxSortMode);
+  const folderNav = resolveNav(state.nav, prefs.inboxSortMode);
+  const emptyFolderLabel =
+    listed.length > 0 && folderNav.kind === "mailbox" && folderNav.mailbox === "spam"
+      ? "Empty Spam"
+      : listed.length > 0 && folderNav.kind === "mailbox" && folderNav.mailbox === "trash"
+        ? "Empty Trash"
+        : null;
   const searchQuery = state.search.trim();
   const searchTerms = useMemo(() => searchHighlightTerms(searchQuery), [searchQuery]);
   const vacant = emptyView(state, prefs.inboxSortMode, listState);
@@ -687,6 +696,28 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
               <Icon name="close" />
             </button>
           ) : null}
+          {listed.length > 0 ? (
+            <button
+              className="list-header-text-btn"
+              type="button"
+              title="Select all"
+              aria-label="Select all"
+              onClick={() => selectAllVisibleRows(state.selectedID)}
+            >
+              Select all
+            </button>
+          ) : null}
+          {emptyFolderLabel ? (
+            <button
+              className="list-header-text-btn is-danger"
+              type="button"
+              title={emptyFolderLabel}
+              aria-label={emptyFolderLabel}
+              onClick={() => emptyListedFolder()}
+            >
+              {emptyFolderLabel}
+            </button>
+          ) : null}
           <button
             className="icon-btn list-header-btn"
             type="button"
@@ -893,6 +924,9 @@ function SelectionBar({ ids }: { ids: string[] }) {
         <SelectAction label="Move" binding="moveToFolder" onClick={(event) => openPickerFrom("move", anchor, event.currentTarget)} />
         {canLeave ? <SelectAction label="Spam" binding="spam" onClick={() => bulkSpam(ids)} /> : null}
         <SelectAction label="Delete" tone="delete" binding="trash" onClick={() => bulkTrash(ids)} />
+        {ids.length < listedConversations().length ? (
+          <SelectAction label="Select all" binding="selectAllVisible" onClick={() => selectAllVisibleRows(state.selectedID)} />
+        ) : null}
       </div>
       <button
         className="list-select-clear"
@@ -1151,12 +1185,14 @@ const ConversationRow = memo(function ConversationRow({
               <span className="conv-top-end">
                 <span className="conv-top-meta">
                   <span
-                    className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
+                    className={
+                      last?.scheduledAt ? "conv-time is-scheduled" : last?.isDraft ? "conv-time is-draft" : "conv-time"
+                    }
                     title={
                       last?.scheduledAt
                         ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
                         : last?.isDraft
-                          ? "Scheduled · not sent yet"
+                          ? "Draft"
                           : undefined
                     }
                   >
@@ -1168,8 +1204,8 @@ const ConversationRow = memo(function ConversationRow({
                       </>
                     ) : last?.isDraft ? (
                       <>
-                        <Icon name="snooze" size={11} />
-                        Scheduled
+                        <Icon name="drafts" size={11} />
+                        Draft
                       </>
                     ) : (
                       relativeListTime(conversation.lastMessageAt)

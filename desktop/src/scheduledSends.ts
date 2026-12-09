@@ -1,4 +1,4 @@
-import { editorPlainText } from "./editorSettings";
+import { editorPlainText } from "./editorSettings.ts";
 
 const STORAGE_KEY = "z8l.scheduledSends";
 
@@ -77,13 +77,13 @@ export function scheduledSendForMessage(messageID: string): ScheduledSend | unde
   return records.find((item) => item.messageID === messageID);
 }
 
-export function messageIsScheduled(message: { scheduledAt?: string; isDraft?: boolean }): boolean {
-  return Boolean(message.scheduledAt || message.isDraft);
+export function messageIsScheduled(message: { scheduledAt?: string }): boolean {
+  return Boolean(message.scheduledAt);
 }
 
 export function conversationHasScheduled(
   conversationID: string,
-  messages: { scheduledAt?: string; isDraft?: boolean }[],
+  messages: { scheduledAt?: string }[],
 ): boolean {
   if (messages.some(messageIsScheduled)) return true;
   const now = Date.now();
@@ -92,7 +92,7 @@ export function conversationHasScheduled(
   );
 }
 
-export function conversationIsOnlyScheduled(messages: { scheduledAt?: string; isDraft?: boolean }[]): boolean {
+export function conversationIsOnlyScheduled(messages: { scheduledAt?: string }[]): boolean {
   return messages.length > 0 && messages.every(messageIsScheduled);
 }
 

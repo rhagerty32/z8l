@@ -95,7 +95,8 @@ export type SettingsFindSection =
   | "slash"
   | "integrations"
   | "review"
-  | "sidebar";
+  | "sidebar"
+  | "threadlist";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -120,9 +121,11 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
   { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
-  { section: "theme", label: "Thread list", keywords: "unread dot bold background preview" },
   { section: "theme", label: "Thread studio", keywords: "layout quotes density messages" },
   { section: "theme", label: "Panels", keywords: "sidebar list inspector width" },
+  { section: "threadlist", label: "Layout", keywords: "thread list preset classic subject first compact conversation custom rows" },
+  { section: "threadlist", label: "Row", keywords: "top line sender subject preview time right edge after sender" },
+  { section: "threadlist", label: "Details", keywords: "density unread dot bold background avatars initials attachment reply count read" },
   { section: "labels", label: "Your labels", keywords: "tags color hotkey" },
   { section: "slash", label: "Built-in commands", keywords: "slash quote" },
   { section: "slash", label: "Snippets", keywords: "slash custom html" },

@@ -10,6 +10,7 @@ import { SettingsSlash } from "./SettingsSlash";
 import { SettingsSignature } from "./SettingsSignature";
 import { SettingsStats } from "./SettingsStats";
 import { SettingsTheme } from "./SettingsTheme";
+import { SettingsThreadList } from "./SettingsThreadList";
 
 // Review Window settings are opened rarely; load them on first visit.
 const SettingsReview = lazy(() => import("./SettingsReview").then((module) => ({ default: module.SettingsReview })));
@@ -22,6 +23,7 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "stats" ? <SettingsStats state={state} /> : null}
       {state.settingsSection === "theme" ? <SettingsTheme /> : null}
       {state.settingsSection === "sidebar" ? <SettingsSidebarPages state={state} /> : null}
+      {state.settingsSection === "threadlist" ? <SettingsThreadList state={state} /> : null}
       {state.settingsSection === "shortcuts" ? <SettingsShortcuts /> : null}
       {state.settingsSection === "labels" ? <SettingsLabels state={state} /> : null}
       {state.settingsSection === "slash" ? <SettingsSlash /> : null}

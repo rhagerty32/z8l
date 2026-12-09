@@ -19,7 +19,10 @@ import {
   toggleSidebar,
   THREAD_DOUBLE_CLICKS,
   WAITING_DISMISS_CONTROLS,
+  patchThreadListPrefs,
+  setThreadListPreset,
 } from "../appPrefs";
+import { THREAD_LIST_PRESET_COPY, THREAD_LIST_PRESET_ORDER, THREAD_LIST_UNREAD } from "../threadListSettings";
 import { getShowTrafficLights, setShowTrafficLights } from "../chrome";
 import { currentVerticalOn, toggleVerticalFromShortcut, useVerticalLayout } from "../verticalSession";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
@@ -2048,29 +2051,29 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
         actions().selectNav(defaultInboxNav("gmail"));
       },
     },
-    {
-      id: "toggle-unread-dot",
-      title: flip("the unread dot", prefs.unreadShowDot),
-      subtitle: "Dot on unread threads",
+    ...THREAD_LIST_PRESET_ORDER.filter((id) => id !== "custom").map((id) => ({
+      id: `thread-list-${id}`,
+      title: `Thread list · ${THREAD_LIST_PRESET_COPY[id].title}`,
+      subtitle: THREAD_LIST_PRESET_COPY[id].detail,
       icon: <Icon name="unread" size={14} />,
-      group: "settings",
-      run: () => togglePref("unreadShowDot", !getAppPrefs().unreadShowDot),
-    },
+      group: "settings" as const,
+      run: () => setThreadListPreset(id),
+    })),
+    ...THREAD_LIST_UNREAD.map((option) => ({
+      id: `thread-list-unread-${option.id}`,
+      title: `Unread threads · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Bold size={14} strokeWidth={1.75} />,
+      group: "settings" as const,
+      run: () => patchThreadListPrefs({ unread: option.id }),
+    })),
     {
       id: "toggle-unread-background",
-      title: flip("the unread background", prefs.unreadShowBackground),
+      title: flip("the unread background", prefs.threadList.unreadFill),
       subtitle: "Wash behind unread threads",
       icon: <Icon name="unread" size={14} />,
       group: "settings",
-      run: () => togglePref("unreadShowBackground", !getAppPrefs().unreadShowBackground),
-    },
-    {
-      id: "toggle-unread-bold",
-      title: flip("bold unread text", prefs.unreadBold),
-      subtitle: "Weight of unread thread titles",
-      icon: <Bold size={14} strokeWidth={1.75} />,
-      group: "settings",
-      run: () => togglePref("unreadBold", !getAppPrefs().unreadBold),
+      run: () => patchThreadListPrefs({ unreadFill: !getAppPrefs().threadList.unreadFill }),
     },
     {
       id: "toggle-auto-digest",
@@ -2176,6 +2179,7 @@ function paletteCommands(
     { id: "stats", title: "Stats for nerds" },
     { id: "general", title: "General" },
     { id: "theme", title: "Appearance" },
+    { id: "threadlist", title: "Thread list" },
     { id: "shortcuts", title: "Keyboard shortcuts" },
     { id: "labels", title: "Labels" },
     { id: "slash", title: "Slash commands" },

@@ -15,6 +15,16 @@ import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
 import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
+import {
+  DEFAULT_THREAD_LIST,
+  applyThreadListPreset,
+  migrateThreadList,
+  patchThreadList,
+  resetThreadList,
+  sanitizeThreadList,
+  type ThreadListPresetId,
+  type ThreadListSettings,
+} from "./threadListSettings";
 import { DEFAULT_ROW_QUICK, sanitizeRowQuick, type RowQuickSlots } from "./rowQuickActions";
 import {
   DEFAULT_BACKFILL,
@@ -65,9 +75,8 @@ export type AppPrefs = {
   mutedThreadIDs: string[];
   mutedSenders: string[];
   messagePreviewLength: MessagePreviewLength;
-  unreadShowDot: boolean;
-  unreadShowBackground: boolean;
-  unreadBold: boolean;
+  /** Settings › Thread list. Global: every account, normal and wide rows. Owns the unread style. */
+  threadList: ThreadListSettings;
   unreadAccent: UnreadAccent;
   outgoingAccent: OutgoingAccent;
   legacySentMailbox: boolean;
@@ -105,6 +114,13 @@ export type AppPrefs = {
   backfill: BackfillPref;
 };
 
+/** Appearance › Thread list switches before Settings › Thread list. Read once to migrate, never written. */
+export const LEGACY_UNREAD_KEYS = {
+  unreadShowDot: "z8l.unreadShowDot",
+  unreadShowBackground: "z8l.unreadShowBackground",
+  unreadBold: "z8l.unreadBold",
+} as const;
+
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
 export const PREF_KEYS = {
   sidebarOpen: "z8l.sidebarOpen",
@@ -118,9 +134,7 @@ export const PREF_KEYS = {
   mutedThreadIDs: "z8l.mutedThreadIDs",
   mutedSenders: "z8l.mutedSenders",
   messagePreviewLength: "z8l.messagePreviewLength",
-  unreadShowDot: "z8l.unreadShowDot",
-  unreadShowBackground: "z8l.unreadShowBackground",
-  unreadBold: "z8l.unreadBold",
+  threadList: "z8l.threadList",
   unreadAccent: "z8l.unreadAccent",
   outgoingAccent: "z8l.outgoingAccent",
   legacySentMailbox: "z8l.legacySentMailbox",
@@ -206,9 +220,7 @@ const DEFAULTS: AppPrefs = {
   mutedThreadIDs: [],
   mutedSenders: [],
   messagePreviewLength: "medium",
-  unreadShowDot: true,
-  unreadShowBackground: false,
-  unreadBold: true,
+  threadList: DEFAULT_THREAD_LIST,
   unreadAccent: "blue",
   outgoingAccent: "z8l",
   legacySentMailbox: false,
@@ -332,9 +344,7 @@ function loadPrefs(): AppPrefs {
       PREVIEW_LENGTHS.map((item) => item.id),
       DEFAULTS.messagePreviewLength,
     ),
-    unreadShowDot: readBool(PREF_KEYS.unreadShowDot, DEFAULTS.unreadShowDot),
-    unreadShowBackground: readBool(PREF_KEYS.unreadShowBackground, DEFAULTS.unreadShowBackground),
-    unreadBold: readBool(PREF_KEYS.unreadBold, DEFAULTS.unreadBold),
+    threadList: readThreadList(),
     unreadAccent: readString(
       PREF_KEYS.unreadAccent,
       UNREAD_ACCENTS.map((item) => item.id),
@@ -385,6 +395,32 @@ function loadPrefs(): AppPrefs {
     verticalSplitRatio: readStoredVerticalRatio(PREF_KEYS.verticalSplitRatio),
     backfill: sanitizeBackfill(readJSON(PREF_KEYS.backfill, DEFAULT_BACKFILL)),
   };
+}
+
+function readOptionalBool(key: string): boolean | null {
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored === "0" || stored === "false") return false;
+    if (stored === "1" || stored === "true") return true;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+/** Stored Thread list setting, or the old Appearance switches carried over the first time. */
+function readThreadList(): ThreadListSettings {
+  try {
+    const raw = localStorage.getItem(PREF_KEYS.threadList);
+    if (raw) return sanitizeThreadList(JSON.parse(raw));
+  } catch {
+    /* fall through to the migration */
+  }
+  return migrateThreadList({
+    unreadShowDot: readOptionalBool(LEGACY_UNREAD_KEYS.unreadShowDot),
+    unreadShowBackground: readOptionalBool(LEGACY_UNREAD_KEYS.unreadShowBackground),
+    unreadBold: readOptionalBool(LEGACY_UNREAD_KEYS.unreadBold),
+  });
 }
 
 function readStoredString(key: string): string | null {
@@ -480,11 +516,13 @@ export function outgoingAccentHex(accent: OutgoingAccent): string {
 
 export function applyListChrome(next: AppPrefs = prefs) {
   const root = document.documentElement;
-  if (next.unreadShowBackground) root.dataset.unreadBg = "1";
+  const unread = next.threadList.unread;
+  if (next.threadList.unreadFill) root.dataset.unreadBg = "1";
   else delete root.dataset.unreadBg;
   applyColorTheme();
-  root.style.setProperty("--unread-weight", next.unreadBold ? "620" : "400");
-  root.style.setProperty("--unread-dot-opacity", next.unreadShowDot ? "1" : "0");
+  // Pinned cells still read these; list rows style themselves from data-tl-unread.
+  root.style.setProperty("--unread-weight", unread === "dot" ? "400" : "620");
+  root.style.setProperty("--unread-dot-opacity", unread === "bold" ? "0" : "1");
   const outHex = outgoingAccentHex(next.outgoingAccent);
   const out = hexToRgb(outHex);
   root.style.setProperty("--out", `rgba(${out.r}, ${out.g}, ${out.b}, 0.22)`);
@@ -517,6 +555,7 @@ function commit(next: AppPrefs) {
     layoutWidthBreakpoint: clampLayoutBreakpoint(next.layoutWidthBreakpoint),
     verticalSplitRatio: sanitizeVerticalRatio(next.verticalSplitRatio),
     backfill: sanitizeBackfill(next.backfill),
+    threadList: sanitizeThreadList(next.threadList),
   };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
@@ -530,9 +569,7 @@ function commit(next: AppPrefs) {
   persistJSON(PREF_KEYS.mutedThreadIDs, next.mutedThreadIDs);
   persistJSON(PREF_KEYS.mutedSenders, next.mutedSenders);
   persistString(PREF_KEYS.messagePreviewLength, next.messagePreviewLength);
-  persistBool(PREF_KEYS.unreadShowDot, next.unreadShowDot);
-  persistBool(PREF_KEYS.unreadShowBackground, next.unreadShowBackground);
-  persistBool(PREF_KEYS.unreadBold, next.unreadBold);
+  persistJSON(PREF_KEYS.threadList, next.threadList);
   persistString(PREF_KEYS.unreadAccent, next.unreadAccent);
   persistString(PREF_KEYS.outgoingAccent, next.outgoingAccent);
   persistBool(PREF_KEYS.legacySentMailbox, next.legacySentMailbox);
@@ -705,3 +742,18 @@ export function applyDockBadge(count: number) {
 }
 
 applyListChrome(prefs);
+
+/** Settings › Thread list: change row keys (switches to Custom when a row key changes). */
+export function patchThreadListPrefs(patch: Partial<ThreadListSettings>) {
+  patchAppPrefs((prev) => ({ ...prev, threadList: patchThreadList(prev.threadList, patch) }));
+}
+
+/** Settings › Thread list: pick a preset. Presets overwrite every row key. */
+export function setThreadListPreset(preset: ThreadListPresetId) {
+  patchAppPrefs((prev) => ({ ...prev, threadList: applyThreadListPreset(prev.threadList, preset) }));
+}
+
+/** Settings › Thread list › Reset to default (Classic). */
+export function resetThreadListPrefs() {
+  patchAppPrefs((prev) => ({ ...prev, threadList: resetThreadList(prev.threadList) }));
+}

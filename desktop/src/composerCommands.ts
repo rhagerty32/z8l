@@ -19,6 +19,7 @@ export type ComposerCommand =
   | "bold"
   | "italic"
   | "underline"
+  | "insert-link"
   | "toggle-review"
   | "send-reviewed"
   | "draft-reply";

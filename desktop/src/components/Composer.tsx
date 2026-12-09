@@ -17,7 +17,9 @@ import {
 } from "lucide-react";
 import { ComposerAttachmentChip } from "./AttachmentViews";
 import { ComposerColorMenus } from "./ComposerColorMenus";
+import { ComposerLinkMenu } from "./ComposerLinkMenu";
 import { ReplyModeMenu } from "./ReplyModeMenu";
+import { applyComposerLink, selectionLinkDraft } from "../composerLink";
 import { presetPaint, type ComposeColorPresetId } from "../composeColors";
 import {
   canCommitSlash,
@@ -1888,7 +1890,7 @@ export function Composer({
               syncFormatState();
             }}
             onKeyUp={(e) => {
-              if (matchesAnyShortcut(e, "formatBold", "formatItalic", "formatUnderline")) return;
+              if (matchesAnyShortcut(e, "formatBold", "formatItalic", "formatUnderline", "formatLink")) return;
               syncFormatState();
             }}
             onMouseUp={() => {
@@ -2056,6 +2058,12 @@ export function Composer({
                 applyInlineKind(kind);
                 return;
               }
+              if (eventMatchesShortcut(e, "formatLink")) {
+                if (e.repeat) return;
+                e.preventDefault();
+                captureSelection();
+                return;
+              }
               if (eventMatchesShortcut(e, "scheduleSend")) {
                 e.preventDefault();
                 return;
@@ -2118,7 +2126,7 @@ export function Composer({
                 const plainTab =
                   event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey;
                 const menuOpen = document.querySelector(
-                  ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .send-later-menu, .review-popover",
+                  ".composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .composer-link-popover, .send-later-menu, .review-popover",
                 );
                 if (plainTab && !menuOpen) {
                   const items = [...event.currentTarget.querySelectorAll<HTMLElement>(COMPOSER_TOOLBAR_TAB)].filter(
@@ -2281,6 +2289,24 @@ export function Composer({
                 <>
                   <span className="composer-toolbar-sep" aria-hidden />
                   <div className="composer-toolbar-group">
+                    <ComposerLinkMenu
+                      onMouseDown={captureSelection}
+                      readDraft={() => {
+                        restoreSelection();
+                        const el = ref.current;
+                        return el ? selectionLinkDraft(el) : { text: "", href: "" };
+                      }}
+                      onApply={(href, text) => {
+                        const el = ref.current;
+                        if (!el) return false;
+                        allowReplyFieldFocus();
+                        el.focus();
+                        restoreSelection();
+                        const ok = applyComposerLink(el, href, text);
+                        if (ok) emitHtmlChange();
+                        return ok;
+                      }}
+                    />
                     <ComposerColorMenus
                       color={formatState.color}
                       background={formatState.background}

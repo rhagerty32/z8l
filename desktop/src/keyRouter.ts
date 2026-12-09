@@ -124,7 +124,7 @@ export const ROUTER_SURFACE_SELECTORS: [RouterSurface, string][] = [
 ];
 
 /** Pop-ups that hang off the draft while focus stays in the editor. */
-const EDITOR_POPUPS = ".slash-menu, .recipient-typeahead, .composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .reply-mode-popover";
+const EDITOR_POPUPS = ".slash-menu, .recipient-typeahead, .composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .composer-link-popover, .reply-mode-popover";
 
 export type RouteInput = {
   key: string;

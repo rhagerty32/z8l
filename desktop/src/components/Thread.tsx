@@ -43,7 +43,6 @@ import { focusSelectedListRow, rememberSurfaceFocus } from "../surfaceFocus";
 import { popThreadQuery } from "../popThread";
 import {
   eventMatchesShortcut,
-  isRecordingShortcut,
   isTypingTarget,
   useShortcutBindings,
 } from "../shortcuts";
@@ -51,7 +50,6 @@ import {
   formatCopiedMessage,
   formatCopiedTranscript,
   messageIdsTouchingSelection,
-  selectNodeContents,
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
@@ -593,28 +591,6 @@ export function Thread({
     document.addEventListener("copy", onCopy);
     return () => document.removeEventListener("copy", onCopy);
   }, [messages, state.people, state.account]);
-
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (isRecordingShortcut()) return;
-      const inList = e.target instanceof Element && Boolean(e.target.closest(".list-pane"));
-      if (
-        eventMatchesShortcut(e, "selectThread") &&
-        !inList &&
-        // The attachment viewer has its own ⌘A for the open document.
-        !(e.target instanceof Element && e.target.closest(".attach-preview-overlay")) &&
-        !isTypingTarget(e.target) &&
-        !document.querySelector(".command-palette") &&
-        scroller.current
-      ) {
-        e.preventDefault();
-        selectNodeContents(scroller.current);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, messages, state.people, state.account]);
 
   useEffect(() => {
     if (!active || !state.draftReplyAvailable || dismissed) return;
@@ -1598,7 +1574,7 @@ function Bubble({
   const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
   const showName = !grouped;
   const showTime = true;
-  const scheduled = Boolean(message.scheduledAt || message.isDraft);
+  const scheduled = Boolean(message.scheduledAt);
   const showRail = runStyle === "spine" && (grouped || runRole === "first");
   const showAvatar = !grouped;
   const prefs = useAppPrefs();

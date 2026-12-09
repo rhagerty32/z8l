@@ -9,7 +9,7 @@ import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEdi
 
 /** Menus and prompts that already consume Escape. Compose stays open until they close. */
 const NESTED_OVERLAY =
-  ".recipient-typeahead, .composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .slash-menu, .send-later-menu, .reply-mode-popover, .composer-prompt, .person-popover";
+  ".recipient-typeahead, .composer-color-popover, .composer-size-popover, .composer-hubspot-popover, .composer-link-popover, .slash-menu, .send-later-menu, .reply-mode-popover, .composer-prompt, .person-popover";
 
 export function composeNestedOverlayOpen(): boolean {
   return Boolean(document.querySelector(NESTED_OVERLAY));

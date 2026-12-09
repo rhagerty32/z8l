@@ -57,6 +57,11 @@ export function selectAllVisibleRows(fallback: string | null) {
   setThreadMultiSelect(selectAllVisible(visible, focusedListConversationId(fallback)));
 }
 
+/** Trash every thread currently listed. Same path as selecting all, then Delete. */
+export function emptyListedFolder() {
+  bulkTrash(listedConversations().map((conversation) => conversation.id));
+}
+
 export function applyRowClick(
   event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean },
   id: string,

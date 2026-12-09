@@ -168,7 +168,7 @@ export const OUTGOING_ACCENTS: { id: OutgoingAccent; title: string; hex: string 
 
 export const THREAD_DOUBLE_CLICKS: { id: ThreadDoubleClick; title: string; detail: string }[] = [
   { id: "none", title: "Nothing", detail: "Double-click does not run an action." },
-  { id: "rename", title: "Rename", detail: "Open the rename dialog." },
+  { id: "rename", title: "Rename", detail: "Rename the thread in place." },
   { id: "archive", title: "Archive", detail: "Archive the thread. In Archive, this restores it." },
   { id: "unread", title: "Unread", detail: "Mark the thread unread." },
   { id: "pop", title: "Pop out", detail: "Open the thread in its own window." },
@@ -669,12 +669,26 @@ export function removeTeamMember(email: string) {
 
 export async function requestDesktopNotifications(): Promise<NotificationPermission> {
   const api = desktopAPI();
+  if (api?.requestNotificationAccess) {
+    const access = await api.requestNotificationAccess();
+    if (!access.supported) return "denied";
+    return access.permission;
+  }
   if (api?.showNotification) {
-    if (api.notificationAccess) {
-      const access = await api.notificationAccess();
-      if (!access.supported) return "denied";
+    try {
+      const result = await api.showNotification({
+        title: "z8l",
+        body: "Notifications are on.",
+      });
+      if (result && typeof result === "object" && "ok" in result) {
+        if (result.ok) return "granted";
+        if (result.reason === "denied" || result.reason === "unsupported") return "denied";
+        return "default";
+      }
+      return "granted";
+    } catch {
+      return "denied";
     }
-    return "granted";
   }
   if (typeof Notification === "undefined") return "denied";
   if (Notification.permission === "granted" || Notification.permission === "denied") {

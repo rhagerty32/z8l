@@ -58,8 +58,7 @@ import {
 } from "./messageFocus";
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
-import { RenameThreadDialog } from "./components/RenameThreadDialog";
-import { closeRenameDialog } from "./renameDialog";
+import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal } from "./components/lazyViews";
@@ -71,8 +70,8 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, isCloseWindowEvent, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
-import { navForInboxShortcut } from "./inboxSort";
+import { eventMatchesBinding, eventMatchesShortcut, eventMatchesThreadDeleteKey, eventMatchesVimTrash, isCloseWindowEvent, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
+import { navForInboxShortcut, toggleFilterNav } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
 import { popOutThread, popThreadQuery } from "./popThread";
@@ -306,6 +305,7 @@ export function App() {
 
       const target = e.target as HTMLElement | null;
       const typing = isTypingTarget(target);
+      const vimTrash = eventMatchesVimTrash(e);
 
       if (eventMatchesShortcut(e, "undo")) {
         if (typing) return;
@@ -398,7 +398,7 @@ export function App() {
       }
 
       if (eventMatchesShortcut(e, "cancel")) {
-        if (document.querySelector(".rename-scrim")) {
+        if (getRenameDialog() && !isTypingTarget(e.target)) {
           e.preventDefault();
           closeRenameDialog();
           return;
@@ -584,13 +584,13 @@ export function App() {
       }
       if (eventMatchesShortcut(e, "navUnread")) {
         e.preventDefault();
-        actions().selectNav({ kind: "unread" });
+        actions().selectNav(toggleFilterNav(state.nav, { kind: "unread" }, prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navWaiting")) {
         if (!prefs.waitingEnabled) return;
         e.preventDefault();
-        actions().selectNav({ kind: "waiting" });
+        actions().selectNav(toggleFilterNav(state.nav, { kind: "waiting" }, prefs.inboxSortMode));
         return;
       }
       if (eventMatchesShortcut(e, "navPrimary")) {
@@ -774,9 +774,11 @@ export function App() {
         if (ids.length === 0) return;
         e.preventDefault();
         alignMute(ids, id);
-      } else if (eventMatchesShortcut(e, "trash")) {
+      } else if (eventMatchesShortcut(e, "trash") || vimTrash || eventMatchesThreadDeleteKey(e)) {
         if (e.repeat) return;
-        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        if (typing) return;
+        if (state.settingsOpen || goOpen) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], [role='dialog'], [role='alertdialog']")) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
         const ids = knownConversationIds(currentActionIds(id), state.conversations);
@@ -964,7 +966,6 @@ export function App() {
           />
         ) : null}
         <ThreadActionPicker />
-        <RenameThreadDialog />
         <ActionToasts />
       </>
     );
@@ -1042,7 +1043,6 @@ export function App() {
         />
       ) : null}
       <ThreadActionPicker />
-      <RenameThreadDialog />
       <ActionToasts />
     </>
   );

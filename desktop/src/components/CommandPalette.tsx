@@ -64,7 +64,8 @@ import {
   type MailSuggestion,
 } from "../mailSearch";
 import { recentSearchPreview } from "../uiPreview";
-import { getSignature, setSignature } from "../signatureStore";
+import { getLibrary, setLibrary } from "../signatureStore";
+import { assignmentFor, setAssignment, type SigAssignment } from "../signatureLibrary";
 import { getTheme, setTheme, type Theme } from "../theme";
 import { COPY_SHORTCUT_TARGETS, copyForShortcut } from "../copyLinks";
 import { popOutThread } from "../popThread";
@@ -1417,7 +1418,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     {
       id: "rename-thread",
       title: "Rename thread",
-      subtitle: "A name only you see, in your list and the reading pane",
+      subtitle: "Edit the name in place. Only you see it.",
       icon: <Pencil size={14} strokeWidth={1.75} />,
       keepFocus: true,
       group: "thread",
@@ -1919,10 +1920,21 @@ function togglePref<K extends keyof ReturnType<typeof getAppPrefs>>(key: K, valu
   patchAppPrefs({ [key]: value } as Partial<ReturnType<typeof getAppPrefs>>);
 }
 
+/** Off clears it; on picks the signature used for the other kind, else the first one. */
+function toggleSignatureKind(account: string | null, kind: keyof SigAssignment) {
+  setLibrary((lib) => {
+    const pick = assignmentFor(lib, account);
+    if (pick[kind]) return setAssignment(lib, account, { [kind]: null });
+    const other = kind === "newMessages" ? pick.replies : pick.newMessages;
+    return setAssignment(lib, account, { [kind]: other ?? lib.signatures[0]?.id ?? null });
+  });
+}
+
 function settingsPaletteCommands(state: AppState): PaletteCommand[] {
   const prefs = getAppPrefs();
   const theme = getTheme();
-  const signature = getSignature();
+  const signatureAccount = state.account?.email ?? null;
+  const signaturePick = assignmentFor(getLibrary(), signatureAccount);
   const lights = getShowTrafficLights();
   const themeIcon = theme === "light" ? <Sun size={14} strokeWidth={1.75} /> : theme === "dark" ? <Moon size={14} strokeWidth={1.75} /> : <Monitor size={14} strokeWidth={1.75} />;
   const setMode = (next: Theme) => () => setTheme(next);
@@ -2095,30 +2107,26 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       group: "settings",
       run: () => setShowTrafficLights(!getShowTrafficLights()),
     },
-    {
-      id: "toggle-signature",
-      title: flip("the signature", signature.enabled),
-      subtitle: "Append your signature to mail you send",
-      icon: <Pencil size={14} strokeWidth={1.75} />,
-      group: "settings",
-      run: () => setSignature((prev) => ({ ...prev, enabled: !prev.enabled })),
-    },
-    {
-      id: "toggle-signature-new",
-      title: flip("the signature on new messages", signature.onNewMessages),
-      subtitle: "New messages only",
-      icon: <Pencil size={14} strokeWidth={1.75} />,
-      group: "settings",
-      run: () => setSignature((prev) => ({ ...prev, onNewMessages: !prev.onNewMessages })),
-    },
-    {
-      id: "toggle-signature-replies",
-      title: flip("the signature on replies", signature.onReplies),
-      subtitle: "Replies only",
-      icon: <Pencil size={14} strokeWidth={1.75} />,
-      group: "settings",
-      run: () => setSignature((prev) => ({ ...prev, onReplies: !prev.onReplies })),
-    },
+    ...(getLibrary().signatures.length
+      ? [
+          {
+            id: "toggle-signature-new",
+            title: flip("the signature on new messages", Boolean(signaturePick.newMessages)),
+            subtitle: "New messages from this account",
+            icon: <Pencil size={14} strokeWidth={1.75} />,
+            group: "settings" as const,
+            run: () => toggleSignatureKind(signatureAccount, "newMessages"),
+          },
+          {
+            id: "toggle-signature-replies",
+            title: flip("the signature on replies", Boolean(signaturePick.replies)),
+            subtitle: "Replies and forwards from this account",
+            icon: <Pencil size={14} strokeWidth={1.75} />,
+            group: "settings" as const,
+            run: () => toggleSignatureKind(signatureAccount, "replies"),
+          },
+        ]
+      : []),
   ];
 }
 

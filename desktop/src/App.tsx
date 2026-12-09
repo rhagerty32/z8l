@@ -502,6 +502,11 @@ export function App() {
           requestComposerCommand("hubspot");
           return;
         }
+        if (eventMatchesShortcut(e, "formatLink")) {
+          e.preventDefault();
+          requestComposerCommand("insert-link");
+          return;
+        }
       }
 
       // A choice made from the Mail menu is explicit: it must work even when a field (search) still has focus.
@@ -691,8 +696,8 @@ export function App() {
         e.preventDefault();
         extendFocusedSelection(-1, state.selectedID);
       } else if (eventMatchesShortcut(e, "selectAllVisible")) {
-        if (!listPaneHasFocus()) return;
-        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], .command-palette, .keyboard-help, .attach-preview-overlay")) return;
+        if (target?.closest(".composer-wrap, .compose-new, .composer-link-popover")) return;
         e.preventDefault();
         selectAllVisibleRows(state.selectedID);
       } else if (eventMatchesShortcut(e, "nextConversation")) {

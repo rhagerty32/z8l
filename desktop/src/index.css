@@ -5962,6 +5962,32 @@ button.theme-color-swatch:focus-visible {
 }
 
 /* Same borderless treatment as thread header tools — wash only under the glyph. */
+.list-header-text-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.list-header-text-btn:hover,
+.list-header-text-btn:focus-visible {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  outline: none;
+}
+
+.list-header-text-btn.is-danger:hover,
+.list-header-text-btn.is-danger:focus-visible {
+  color: var(--select-delete);
+}
+
 .icon-btn.list-header-btn {
   width: 28px;
   height: 28px;
@@ -9924,6 +9950,13 @@ a.person-popover-row:hover span {
   color: var(--sched);
 }
 
+.conv-time.is-draft {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+}
+
 .bubble-meta {
   display: flex;
   gap: 8px;
@@ -11280,6 +11313,58 @@ html.is-thread-scrolling .bubble-row::before {
 
 .composer-color-popover-combined {
   min-width: 248px;
+}
+
+.composer-link-popover {
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 260px;
+  background: var(--bg-elev);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--text) 6%, transparent) inset,
+    0 14px 36px rgb(0 0 0 / 0.42);
+  padding: 10px;
+}
+
+.composer-link-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.composer-link-field span {
+  font-size: var(--type-kicker);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
+}
+
+.composer-link-field input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  border-radius: 8px;
+  background: var(--bg-list);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.composer-link-field input:focus,
+.composer-link-field input:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--text) 28%, var(--border));
+}
+
+.composer-link-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
 }
 
 .composer-color-section-label {

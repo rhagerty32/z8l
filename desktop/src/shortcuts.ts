@@ -33,6 +33,7 @@ export type ShortcutId =
   | "formatBold"
   | "formatItalic"
   | "formatUnderline"
+  | "formatLink"
   | "indent"
   | "outdent"
   | "previewZoomIn"
@@ -330,6 +331,14 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     default: { key: "u", meta: true },
   },
   {
+    id: "formatLink",
+    section: "composer",
+    label: "Insert link",
+    description:
+      "Insert a link in the composer. Highlight text and add a URL, or type both. ⌘K is search, so this is ⇧⌘K.",
+    default: { key: "k", meta: true, shift: true },
+  },
+  {
     id: "indent",
     section: "composer",
     label: "Indent list",
@@ -581,7 +590,8 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "selectThread",
     section: "thread",
     label: "Select thread",
-    description: "Select the text in the open reading pane, or in the open attachment. In the list, ⌘A selects every visible row.",
+    description:
+      "Select the text in the open attachment. ⌘A otherwise selects every thread in the current list when you are not typing.",
     default: { key: "a", meta: true },
   },
   {
@@ -622,8 +632,9 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   {
     id: "selectAllVisible",
     section: "thread",
-    label: "Select all visible",
-    description: "Select every visible list row when the list has focus.",
+    label: "Select all",
+    description:
+      "Select every thread in the current list. Works from the list, reading pane, or elsewhere, as long as a text field does not have focus. In a text field, ⌘A still selects the field’s text.",
     default: { key: "a", meta: true },
   },
   {
@@ -1118,6 +1129,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   formatBold: ["composer"],
   formatItalic: ["composer"],
   formatUnderline: ["composer"],
+  formatLink: ["composer"],
   indent: ["composer"],
   outdent: ["composer"],
   previewZoomIn: ["menu"],

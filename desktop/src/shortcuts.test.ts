@@ -820,6 +820,22 @@ test("composer menus open from Mac chords and do not collide", () => {
     assert.equal(eventMatchesBinding(press({ key, metaKey: true }), item.default), true);
     assert.equal(eventMatchesBinding(press({ key, metaKey: true, shiftKey: true }), item.default), false);
   }
+
+  const link = SHORTCUTS.find((shortcut) => shortcut.id === "formatLink");
+  const search = SHORTCUTS.find((shortcut) => shortcut.id === "focusSearch");
+  assert.ok(link);
+  assert.ok(search);
+  assert.equal(link.section, "composer");
+  assert.deepEqual(link.default, { key: "k", meta: true, shift: true });
+  assert.equal(formatShortcut(link.default), "⇧⌘K");
+  assert.deepEqual(search.default, { key: "k", meta: true });
+  assert.equal(formatShortcut(search.default), "⌘K");
+  assert.equal(findShortcutConflict("formatLink", getBinding("formatLink")), null);
+  assert.equal(findShortcutConflict("focusSearch", getBinding("focusSearch")), null);
+  assert.equal(eventMatchesBinding(press({ key: "k", metaKey: true, shiftKey: true }), link.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "k", metaKey: true }), link.default), false);
+  assert.equal(eventMatchesBinding(press({ key: "k", metaKey: true }), search.default), true);
+  assert.equal(eventMatchesBinding(press({ key: "k", metaKey: true, shiftKey: true }), search.default), false);
 });
 
 test("copy thread link is ⇧⌘C and only shares its chord with Show Cc, which owns it inside the composer", () => {

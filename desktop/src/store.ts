@@ -173,7 +173,8 @@ export type SettingsSection =
   | "slash"
   | "integrations"
   | "review"
-  | "sidebar";
+  | "sidebar"
+  | "threadlist";
 
 export type AppState = {
   account: Account | null;

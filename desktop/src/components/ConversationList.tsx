@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquare } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { getAppPrefs, useAppPrefs, type ThreadDoubleClick } from "../appPrefs";
 import {
@@ -42,7 +41,6 @@ import {
 import { pruneToVisible, registerListViewport, useThreadMultiSelect } from "../threadMultiSelect";
 import { VERTICAL_LAYOUT } from "../verticalLayout";
 import {
-  CONV_ROW_HEIGHT,
   LIST_OVERSCAN_ROWS,
   indexById,
   renderedIndexes,
@@ -53,6 +51,9 @@ import {
 } from "../listLayout";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { RowQuickActions } from "./RowQuickActions";
+import { Avatar } from "./Avatar";
+import { ThreadRowBody } from "./ThreadRowBody";
+import { threadRowGeometry, threadRowHeight, type ThreadListSettings } from "../threadListSettings";
 import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -281,8 +282,12 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   restRef.current = rest;
   /** Row parked at the top of the viewport, so a page can sort in without moving what you're reading. */
   const scrollAnchor = useRef<{ id: string; offset: number } | null>(null);
-  const rowHeightRef = useRef(CONV_ROW_HEIGHT);
   const [wideRows, setWideRows] = useState(false);
+  // Settings › Thread list decides the row height, for normal and wide (vertical-mode) rows alike.
+  const tl = prefs.threadList;
+  const rowHeight = threadRowHeight(tl, wideRows);
+  const rowHeightRef = useRef(rowHeight);
+  rowHeightRef.current = rowHeight;
 
   const measureWindow = useCallback(() => {
     const scroller = scrollRef.current;
@@ -322,19 +327,16 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   useEffect(() => {
     const pane = listRef.current;
     if (!pane) return;
-    const apply = () => {
-      const wide = pane.clientWidth >= VERTICAL_LAYOUT.wideListMin;
-      const next = wide ? VERTICAL_LAYOUT.wideRowHeight : CONV_ROW_HEIGHT;
-      const changed = rowHeightRef.current !== next;
-      rowHeightRef.current = next;
-      setWideRows(wide);
-      if (changed) measureWindow();
-    };
+    const apply = () => setWideRows(pane.clientWidth >= VERTICAL_LAYOUT.wideListMin);
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [measureWindow, VERTICAL_LAYOUT.wideRowHeight]);
+  }, []);
+
+  useLayoutEffect(() => {
+    measureWindow();
+  }, [measureWindow, rowHeight]);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -696,6 +698,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     Boolean(olderRequest);
 
   const rowCommon = {
+    tl,
+    wide: wideRows,
     people: rowPeople,
     labels: state.gmailLabels,
     onMenu,
@@ -1015,6 +1019,8 @@ function runThreadDoubleClick(id: string, anchor: HTMLElement) {
 
 type RowProps = {
   conversation: Conversation;
+  tl: ThreadListSettings;
+  wide: boolean;
   people: RowPeople;
   labels: GmailLabel[];
   selected: boolean;
@@ -1144,6 +1150,8 @@ function OverflowMoreButton({
 /** One list row. Memoized: it re-renders only when its own conversation, messages, flags or the roster change. */
 const ConversationRow = memo(function ConversationRow({
   conversation,
+  tl,
+  wide,
   messages,
   top,
   people: state,
@@ -1174,6 +1182,9 @@ const ConversationRow = memo(function ConversationRow({
   const faceScheduled = !loaded && Boolean(conversation.scheduledAt);
   const faceDraft = !loaded && Boolean(conversation.hasDraft) && !conversation.scheduledAt;
   const rowLabels = userLabelsOn(conversation, labels);
+  const geo = threadRowGeometry(tl, wide);
+  const geometry = { avatar: ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1] };
+  const face = tl.avatars ? (pinPeopleFor(state, conversation)[0] ?? null) : null;
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {
     open();
@@ -1182,9 +1193,14 @@ const ConversationRow = memo(function ConversationRow({
 
   return (
     <div
-      style={{ top }}
+      style={{ top, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
+      data-tl-density={tl.density}
+      data-tl-unread={tl.unread}
+      data-tl-quick={geo.quick}
       className={[
         "conv-row",
+        "tl-row",
+        wide ? "is-wide" : "",
         selected || splitOpen ? "is-selected" : "",
         checked ? "is-checked" : "",
         splitOpen ? "is-split" : "",
@@ -1215,98 +1231,70 @@ const ConversationRow = memo(function ConversationRow({
     >
       {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
       <RowQuickActions conversation={conversation} />
-      <div className="conv-copy">
-            <div className="conv-top">
-              <span className="conv-who">
-              {conversation.forkParentID ? (
-                <span className="conv-fork" title="Split from another thread">
-                  <Icon name="fork" size={12} />
-                </span>
-              ) : null}
-              <span className="conv-sender">
-                <HighlightedText text={sender} terms={terms} />
+      <ThreadRowBody
+        tl={tl}
+        wide={wide}
+        sender={<HighlightedText text={sender} terms={terms} />}
+        senderMarks={
+          <>
+            {conversation.forkParentID ? (
+              <span className="conv-fork" title="Split from another thread">
+                <Icon name="fork" size={12} />
               </span>
-              {slot ? (
-                <span className="conv-split-slot" title={slot.label} aria-label={slot.label}>
-                  <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
-                </span>
-              ) : null}
+            ) : null}
+            {slot ? (
+              <span className="conv-split-slot" title={slot.label} aria-label={slot.label}>
+                <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
               </span>
-              <span className="conv-top-end">
-                <span className="conv-top-meta">
-                  <span
-                    className={
-                      last?.scheduledAt || faceScheduled
-                        ? "conv-time is-scheduled"
-                        : last?.isDraft || faceDraft
-                          ? "conv-time is-draft"
-                          : "conv-time"
-                    }
-                    title={
-                      last?.scheduledAt || faceScheduled
-                        ? `Scheduled to send ${new Date(last?.scheduledAt || conversation.scheduledAt || "").toLocaleString()}`
-                        : last?.isDraft || faceDraft
-                          ? "Draft"
-                          : undefined
-                    }
-                  >
-                    {last ? <ReviewBadge messageId={last.id} /> : null}
-                    {last?.scheduledAt || faceScheduled ? (
-                      <>
-                        <Icon name="snooze" size={11} />
-                        {messageTime(last?.scheduledAt || conversation.scheduledAt || conversation.lastMessageAt)}
-                      </>
-                    ) : last?.isDraft || faceDraft ? (
-                      <>
-                        <Icon name="drafts" size={11} />
-                        Draft
-                      </>
-                    ) : (
-                      relativeListTime(conversation.lastMessageAt)
-                    )}
-                  </span>
-                </span>
-                <OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />
-              </span>
-            </div>
-            <div className="conv-detail">
-              <span className="conv-subject-line">
-              <span className={detail && detail !== "(no subject)" ? "conv-title" : "conv-title is-empty"}>
-                {renaming ? (
-                  <ThreadRenameField
-                    id={conversation.id}
-                    value={conversationTitle(conversation, state.people, selfEmailSet(state.account))}
-                    wellClassName="conv-rename-well"
-                  />
-                ) : (
-                  <HighlightedText text={detail} terms={terms} />
-                )}
-              </span>
-              {preview && preview !== detail ? <span className="conv-snippet">{preview}</span> : null}
-              </span>
-              {rowLabels.length > 0 || attachCount > 0 || messageCount > 1 ? (
-                <span className="conv-glyphs">
-                  <ListLabelChips labels={rowLabels} />
-                  {attachCount > 0 ? (
-                    <span
-                      className="conv-count"
-                      title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-                      aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-                    >
-                      <Icon name="paperclip" size={11} />
-                      {attachCount}
-                    </span>
-                  ) : null}
-                  {messageCount > 1 ? (
-                    <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
-                      <MessageSquare size={11} strokeWidth={1.75} aria-hidden="true" />
-                      {messageCount}
-                    </span>
-                  ) : null}
-                </span>
-              ) : null}
-            </div>
-      </div>
+            ) : null}
+          </>
+        }
+        subject={
+          renaming ? (
+            <ThreadRenameField
+              id={conversation.id}
+              value={conversationTitle(conversation, state.people, selfEmailSet(state.account))}
+              wellClassName="conv-rename-well"
+            />
+          ) : (
+            <HighlightedText text={detail} terms={terms} />
+          )
+        }
+        subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
+        preview={preview}
+        hasPreview={Boolean(preview) && preview !== detail}
+        timeClassName={last?.scheduledAt || faceScheduled ? "is-scheduled" : last?.isDraft || faceDraft ? "is-draft" : undefined}
+        timeTitle={
+          last?.scheduledAt || faceScheduled
+            ? `Scheduled to send ${new Date(last?.scheduledAt || conversation.scheduledAt || "").toLocaleString()}`
+            : last?.isDraft || faceDraft
+              ? "Draft"
+              : undefined
+        }
+        time={
+          <>
+            {last ? <ReviewBadge messageId={last.id} /> : null}
+            {last?.scheduledAt || faceScheduled ? (
+              <>
+                <Icon name="snooze" size={11} />
+                {messageTime(last?.scheduledAt || conversation.scheduledAt || conversation.lastMessageAt)}
+              </>
+            ) : last?.isDraft || faceDraft ? (
+              <>
+                <Icon name="drafts" size={11} />
+                Draft
+              </>
+            ) : (
+              relativeListTime(conversation.lastMessageAt)
+            )}
+          </>
+        }
+        attachCount={attachCount}
+        messageCount={messageCount}
+        labels={rowLabels.length > 0 ? <ListLabelChips labels={rowLabels} /> : undefined}
+        avatar={face ? <Avatar person={face} size={geometry.avatar} /> : null}
+        more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />}
+      />
     </div>
   );
 });

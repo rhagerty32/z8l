@@ -154,7 +154,7 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Color mode, layout, sidebar theme, thread look, and window chrome on this device.</p>
+          <p>Color mode, layout, sidebar theme, thread look, and window chrome on this device. Inbox rows live in Thread list.</p>
         </div>
       </header>
       <div className="settings-body settings-theme-body">
@@ -204,30 +204,6 @@ export function SettingsTheme() {
           note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons."
           extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
         />
-
-        <AppearanceWell
-          kicker="Thread list"
-          note="Unread threads can use a dot, a light background, bold text, or any mix. Presence from your theme colors the dot and the wash."
-        >
-          <div className="pref-control-stack" data-theme-group="unread">
-            <ToggleRow
-              label="Unread dot"
-              on={prefs.unreadShowDot}
-              onChange={(on) => patchAppPrefs({ unreadShowDot: on })}
-            />
-            <ToggleRow
-              label="Unread background"
-              on={prefs.unreadShowBackground}
-              onChange={(on) => patchAppPrefs({ unreadShowBackground: on })}
-            />
-            <ToggleRow
-              label="Bold unread text"
-              on={prefs.unreadBold}
-              onChange={(on) => patchAppPrefs({ unreadBold: on })}
-            />
-          </div>
-          <UnreadPreview prefs={prefs} />
-        </AppearanceWell>
 
         <AppearanceWell
           wide
@@ -1233,40 +1209,3 @@ function ToggleRow({
   );
 }
 
-function UnreadPreview({
-  prefs,
-}: {
-  prefs: {
-    unreadShowDot: boolean;
-    unreadShowBackground: boolean;
-    unreadBold: boolean;
-  };
-}) {
-  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
-  const hex = resolveColors(colorTheme).presence;
-  return (
-    <div className="unread-preview-well" aria-label="Unread thread preview">
-      <div
-        className="unread-preview"
-        style={{
-          background: prefs.unreadShowBackground ? `${hex}38` : "transparent",
-          fontWeight: prefs.unreadBold ? 620 : 400,
-        }}
-      >
-        <div className="conv-top">
-          {prefs.unreadShowDot ? <span className="unread-dot" style={{ background: hex, opacity: 1 }} /> : null}
-          <span className="conv-title">Revenue share split</span>
-          <span className="conv-time">12:24 PM</span>
-        </div>
-        <div className="conv-snippet">Ashley Foggett: Thank you for the quick response.</div>
-      </div>
-      <div className="unread-preview is-read">
-        <div className="conv-top">
-          <span className="conv-title">Q4 offsite rooms</span>
-          <span className="conv-time">11:02 AM</span>
-        </div>
-        <div className="conv-snippet">Maya Chen: Can we lock the rooms by Friday?</div>
-      </div>
-    </div>
-  );
-}

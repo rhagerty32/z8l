@@ -3181,10 +3181,16 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.16);
 }
 
-.layout-breakpoint input[type="range"]:hover::-webkit-slider-thumb,
-.layout-breakpoint input[type="range"]:focus-visible::-webkit-slider-thumb {
+.layout-breakpoint input[type="range"]:hover::-webkit-slider-thumb {
   box-shadow:
     0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.16);
+}
+
+/* Focus stays inside the thumb so overflow can't cut it (focus ring guard). */
+.layout-breakpoint input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent),
     0 1px 2px rgb(0 0 0 / 0.16);
 }
 
@@ -25397,3 +25403,755 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 /* Menus opened from inside Settings sit above its overlay. */
 .settings-overlay ~ .menu { z-index: 70; }
+
+/* ───────────── Settings › Thread list: row renderer ─────────────
+   One renderer for the list, vertical-mode wide rows, the settings preview and the preset cards.
+   Sizes per density come from the handoff (Geist, size/line height). `--tl-pad` and `--tl-first-lh`
+   are set on each row from threadRowGeometry(). */
+.conv-row.tl-row.tl-row {
+  --tl-top-size: 13px;
+  --tl-top-lh: 18px;
+  --tl-head-size: 14px;
+  --tl-head-lh: 18px;
+  --tl-line-size: 12px;
+  --tl-line-lh: 16px;
+  --tl-meta-size: 11px;
+  --tl-meta-lh: 12px;
+  --tl-avatar: 22px;
+  --tl-avatar-gap: 10px;
+  grid-template-columns: 6px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  padding: 0 12px;
+}
+
+.conv-row.tl-row.tl-row[data-tl-density="compact"] {
+  --tl-top-size: 12px;
+  --tl-top-lh: 16px;
+  --tl-head-size: 13px;
+  --tl-head-lh: 16px;
+  --tl-avatar: 20px;
+  --tl-avatar-gap: 8px;
+}
+
+.conv-row.tl-row.tl-row[data-tl-density="comfy"] {
+  --tl-top-size: 14px;
+  --tl-top-lh: 20px;
+  --tl-head-size: 15px;
+  --tl-head-lh: 20px;
+  --tl-line-size: 13px;
+  --tl-line-lh: 18px;
+  --tl-meta-size: 12px;
+  --tl-meta-lh: 14px;
+  --tl-avatar: 28px;
+  --tl-avatar-gap: 12px;
+}
+
+.conv-row.tl-row.tl-row.is-wide {
+  padding-right: 14px;
+}
+
+/* Bold only: no dot, so the 16 px gutter. */
+.conv-row.tl-row.tl-row[data-tl-unread="bold"] {
+  grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0;
+  padding-left: 16px;
+}
+
+.conv-row.tl-row.tl-row > .unread-dot {
+  align-self: start;
+  margin-top: calc(var(--tl-pad, 8px) + (var(--tl-first-lh, 18px) - 6px) / 2);
+}
+
+.conv-row.tl-row.tl-row[data-tl-unread="bold"] > .unread-dot {
+  display: none;
+}
+
+.tl-body {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  padding-top: var(--tl-pad, 8px);
+}
+
+.tl-avatar {
+  flex: none;
+  display: flex;
+  margin-right: var(--tl-avatar-gap);
+}
+
+.tl-avatar .avatar {
+  width: var(--tl-avatar) !important;
+  height: var(--tl-avatar) !important;
+  min-width: var(--tl-avatar) !important;
+  max-width: var(--tl-avatar) !important;
+  min-height: var(--tl-avatar) !important;
+  max-height: var(--tl-avatar) !important;
+}
+
+/* One-line rows center the avatar on the line. */
+.tl-body.is-one-line .tl-avatar {
+  margin-block: calc((var(--tl-first-lh) - var(--tl-avatar)) / 2);
+}
+
+.tl-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.tl-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: var(--tl-line-lh);
+  font-size: var(--tl-line-size);
+  line-height: var(--tl-line-lh);
+}
+
+.tl-line.is-top {
+  height: var(--tl-top-lh);
+  font-size: var(--tl-top-size);
+  line-height: var(--tl-top-lh);
+}
+
+.tl-line.is-top.is-headline {
+  height: var(--tl-head-lh);
+  font-size: var(--tl-head-size);
+  line-height: var(--tl-head-lh);
+}
+
+.tl-line.is-preview-two {
+  height: calc(var(--tl-line-lh) * 2);
+  align-items: flex-start;
+}
+
+/* Sender: Medium, full strength. It truncates last. */
+.tl-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0.001 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  color: var(--text);
+}
+
+.tl-sender-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-line:not(.is-top) .tl-sender {
+  font-weight: 400;
+}
+
+/* Two-line rows: the sender shares its line only with the time, so it can take the room. */
+.tl-line.is-top > .tl-sender:first-child {
+  flex-shrink: 1;
+}
+
+/* One-line rows cap the sender so the subject never disappears. */
+.tl-body.is-one-line:not(.is-wide) .tl-line.is-top > .tl-sender:first-child {
+  flex-shrink: 0.001;
+  max-width: 140px;
+}
+
+/* Subject: natural width, shrinks after the preview is gone. Full strength when read. */
+.conv-row.tl-row .tl-subject.conv-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 400;
+  letter-spacing: -0.006em;
+  color: var(--text);
+}
+
+.conv-row.tl-row .tl-line.is-headline .tl-subject.conv-title {
+  font-weight: 500;
+  letter-spacing: -0.012em;
+}
+
+.conv-row.tl-row .tl-subject.conv-title.is-empty {
+  color: var(--text-2);
+  font-style: italic;
+}
+
+/* Preview: fills what is left and gives way first. Under 24 px it hides (no lone "…"). */
+.tl-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+.conv-row.tl-row .tl-preview-text.conv-snippet {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--tl-line-size);
+  line-height: var(--tl-line-lh);
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+@container (max-width: 23.99px) {
+  .tl-preview-text {
+    visibility: hidden;
+  }
+}
+
+.conv-row.tl-row .tl-preview.is-two .tl-preview-text.conv-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.tl-preview.is-two {
+  container-type: normal;
+}
+
+.conv-row.tl-row .tl-subject.conv-title.is-inline {
+  display: inline;
+  margin-right: 4px;
+}
+
+/* Time and counts never shrink. Read time is text-2; unread time is text, SemiBold. */
+.conv-row.tl-row .tl-time.conv-time {
+  flex: none;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--tl-meta-size);
+  line-height: var(--tl-meta-lh);
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.conv-row.tl-row .tl-time.is-inline::before {
+  content: "·";
+  margin-right: 2px;
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.conv-row.tl-row.is-unread .tl-time.conv-time:not(.is-scheduled):not(.is-draft) {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.conv-row.tl-row .tl-counts.conv-glyphs {
+  flex: none;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--text-2);
+}
+
+.conv-row.tl-row .tl-counts .conv-count,
+.conv-row.tl-row .tl-counts .conv-label {
+  color: var(--text-2);
+  font-size: var(--tl-meta-size);
+}
+
+.tl-end {
+  flex: none;
+  margin-left: auto;
+}
+
+.tl-counts + .tl-end {
+  margin-left: 0;
+}
+
+/* Unread: SemiBold sender and subject unless the style is Dot only. */
+.conv-row.tl-row.is-unread:not([data-tl-unread="dot"]) .tl-sender,
+.conv-row.tl-row.is-unread:not([data-tl-unread="dot"]) .tl-subject.conv-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Selected: text throughout, preview at 78%. */
+.conv-row.tl-row.is-selected .tl-preview-text.conv-snippet,
+.conv-row.tl-row.is-selected .tl-time.conv-time,
+.conv-row.tl-row.is-selected .tl-counts,
+.conv-row.tl-row.is-selected .tl-counts .conv-count {
+  color: var(--text);
+}
+
+.conv-row.tl-row.is-selected .tl-preview-text.conv-snippet {
+  opacity: 0.78;
+}
+
+/* Wide rows: sender column, body, counts, time column. */
+.tl-body.is-wide {
+  width: 100%;
+}
+
+.tl-wide-grid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) auto 64px;
+  column-gap: 16px;
+  align-items: start;
+  font-size: var(--tl-top-size);
+  line-height: var(--tl-top-lh);
+}
+
+.tl-wide-grid > .tl-counts {
+  column-gap: 8px;
+  height: var(--tl-top-lh);
+  margin-left: 0;
+}
+
+.tl-col-sender {
+  display: flex;
+  min-width: 0;
+  height: var(--tl-top-lh);
+  align-items: center;
+}
+
+.tl-col-sender > .tl-sender {
+  flex-shrink: 1;
+}
+
+.tl-col-body.tl-line {
+  height: auto;
+  min-height: var(--tl-top-lh);
+  gap: 8px;
+}
+
+.tl-col-body .tl-preview.is-two {
+  margin-top: calc((var(--tl-top-lh) - var(--tl-line-lh)) / 2);
+}
+
+.tl-col-time {
+  display: flex;
+  justify-content: flex-end;
+  height: var(--tl-top-lh);
+  align-items: center;
+}
+
+.tl-col-time .tl-end {
+  margin-left: 0;
+}
+
+/* Subject → preview is 8 px; the rest of a line is 6 px. */
+.tl-line > .tl-subject + .tl-preview {
+  margin-left: 2px;
+}
+
+/* Hover buttons: stacked when the row has room, side by side on short rows. */
+.conv-row.tl-row.tl-row[data-tl-quick="stack-sm"] > .conv-quick {
+  top: calc((var(--conv-row-height, 48px) - 44px) / 2);
+  gap: 4px;
+}
+
+.conv-row.tl-row.tl-row[data-tl-quick="stack-sm"] .conv-quick-btn,
+.conv-row.tl-row.tl-row[data-tl-quick="row"] .conv-quick-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.conv-row.tl-row.tl-row[data-tl-quick="row"] > .conv-quick {
+  top: 50%;
+  transform: translateY(-50%);
+  flex-direction: row;
+  gap: 2px;
+  padding: 1px;
+  border-radius: 7px;
+  background: var(--bg-list);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.conv-row.tl-row.tl-row[data-tl-unread="bold"] > .conv-quick {
+  background: var(--bg-list);
+  border-radius: 7px;
+}
+
+/* Settings and preset-card copies of the row: static, no hover chrome. */
+.tl-static-rows .conv-row.tl-row {
+  position: relative;
+  height: var(--conv-row-height);
+  pointer-events: none;
+}
+
+.tl-static-rows .conv-row.tl-row:last-child {
+  border-bottom: 0;
+}
+
+/* ───────────── Settings › Thread list: page ───────────── */
+.tl-pane {
+  --tl-hair: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.tl-pane .tl-scroll {
+  padding-top: 4px;
+}
+
+.tl-column {
+  width: 100%;
+  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 32px;
+}
+
+.tl-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 24px 0 10px;
+}
+
+.tl-column > .tl-section-head:first-child {
+  margin-top: 8px;
+}
+
+.tl-section-head h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text);
+}
+
+.tl-section-head > span {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.tl-preview-card {
+  display: grid;
+  grid-template-columns: minmax(0, 352px) minmax(0, 1fr);
+  gap: 20px;
+  padding: 12px;
+  border: 1px solid var(--tl-hair);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.tl-preview-list {
+  overflow: hidden;
+  border: 1px solid var(--tl-hair);
+  border-radius: 8px;
+  background: var(--bg-list);
+  align-self: start;
+}
+
+.tl-preview-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px 4px 4px 0;
+}
+
+.tl-preview-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.tl-preview-name {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tl-preview-detail {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.tl-preview-count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 18px 0 0;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.tl-preview-count strong {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-preview-foot {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.tl-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tl-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 5px 7px;
+  border: 1px solid var(--tl-hair);
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: default;
+}
+
+.tl-preset:hover {
+  background: color-mix(in srgb, var(--text) 3.5%, var(--bg-elev));
+}
+
+.tl-preset:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tl-preset.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elev));
+}
+
+.tl-preset-thumb {
+  display: block;
+  height: 56px;
+  padding: 6px 7px;
+  overflow: hidden;
+  border: 1px solid var(--tl-hair);
+  border-radius: 5px;
+  background: var(--bg-list);
+}
+
+.tl-preset.is-custom.is-on .tl-preset-thumb {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.tl-preset-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 2px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.tl-radio {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--text-3);
+}
+
+.tl-preset.is-on .tl-radio {
+  box-shadow: inset 0 0 0 3px var(--accent);
+  background: var(--bg-elev);
+}
+
+.tl-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tl-skel-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.tl-skel-dot {
+  flex: none;
+  width: 3px;
+  height: 3px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tl-skel-dot.is-off {
+  background: transparent;
+}
+
+.tl-skel-avatar {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.tl-skel-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tl-skel-line {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  height: 3px;
+}
+
+.tl-skel-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 22%, transparent);
+  width: 30%;
+  flex: none;
+}
+
+.tl-skel-bar.is-strong {
+  background: color-mix(in srgb, var(--text) 62%, transparent);
+  width: 34%;
+}
+
+.tl-skel-bar.is-strong.is-wide {
+  width: 52%;
+}
+
+.tl-skel-bar.is-mid {
+  background: color-mix(in srgb, var(--text) 40%, transparent);
+  width: 30%;
+}
+
+.tl-skel-bar.is-short {
+  width: 24%;
+}
+
+.tl-skel-bar.is-soft {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.tl-skel-bar.is-fill {
+  flex: 1;
+  width: auto;
+}
+
+.tl-skel-bar.is-time {
+  width: 12%;
+  margin-left: auto;
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+.tl-group {
+  border: 1px solid var(--tl-hair);
+  border-radius: 8px;
+  background: var(--bg-elev);
+}
+
+.tl-option {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+  padding: 8px 10px 8px 12px;
+}
+
+.tl-option + .tl-option {
+  border-top: 1px solid var(--tl-hair);
+}
+
+.tl-option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.tl-option-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.tl-option-hint {
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.tl-changed-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tl-seg {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.tl-seg button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.tl-seg button:hover {
+  color: var(--text);
+}
+
+.tl-seg button.is-on {
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--tl-hair), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.tl-seg button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tl-pane .tl-option .pref-switch {
+  flex: none;
+}

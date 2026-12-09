@@ -37,6 +37,20 @@ export function apnsEnv(env: EnvReader) {
   return { keyId, teamId, privateKey, bundleId };
 }
 
+/** Typing joins need the HMAC and JWT secrets, not the Gmail watch topic. */
+export function typingEnv(env: EnvReader) {
+  const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const hmacSecret = value(env, "RELAY_HMAC_SECRET");
+  const jwtSecret = value(env, "RELAY_JWT_SECRET");
+  return {
+    allowedClientIds,
+    config: allowedClientIds.length > 0 && hmacSecret && jwtSecret ? { hmacSecret, jwtSecret } : null,
+  };
+}
+
 export function registerEnv(env: EnvReader) {
   const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")
     .split(",")

@@ -51,6 +51,46 @@ test("several unlinked photos stay even when a logo is removed", () => {
   assert.doesNotMatch(html, /logo\.png/);
 });
 
+test("paragraph margins stay as a blank line between blocks", () => {
+  const html = emailHtmlForBubble(`
+    <div style="font-size: 12pt">Hey Ryan &amp; Team,</div>
+    <div style="margin-top: 1em; margin-bottom: 1em">Below is the current breakdown.</div>
+    <div style="margin: 1em 0">I know some of these properties are already on the list.</div>
+    <div style="margin-top: 0; margin-bottom: 0">Thanks!</div>
+  `);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const divs = [...doc.querySelectorAll("div")];
+  assert.equal(divs[0]?.className, "");
+  assert.equal(divs[0]?.textContent, "Hey Ryan & Team,");
+  assert.equal(divs[1]?.classList.contains("z8l-gap-before"), true);
+  assert.equal(divs[1]?.classList.contains("z8l-gap-after"), true);
+  assert.equal(divs[2]?.classList.contains("z8l-gap-before"), true);
+  assert.equal(divs[2]?.classList.contains("z8l-gap-after"), true);
+  assert.equal(divs[3]?.className, "");
+});
+
+test("a data table stays a grid inside the message, and a layout table does not", () => {
+  const html = emailHtmlForBubble(`
+    <p>Below is the current breakdown.</p>
+    <table>
+      <tr><td>Property / Site</td><td>EGPS Revenue Share</td><td>Discount Allowance</td></tr>
+      <tr><td>1045. Tradewind Resorts</td><td>5%</td><td>—</td></tr>
+      <tr><td>1046. DoubleTree New Bern</td><td>10%</td><td>—</td></tr>
+    </table>
+    <table><tr><td>Thanks!</td></tr></table>
+  `);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const grid = doc.querySelector("table.z8l-grid");
+  assert.ok(grid);
+  assert.equal(grid?.parentElement?.className, "z8l-grid-scroll");
+  assert.equal(grid?.parentElement?.parentElement?.querySelector("[data-z8l-grid-full]")?.getAttribute("aria-label"), "View full screen");
+  assert.equal(grid?.querySelectorAll("tr").length, 3);
+  assert.equal(grid?.querySelector("tr")?.className, "z8l-grid-head");
+  assert.match(grid?.textContent ?? "", /Tradewind Resorts/);
+  assert.equal(doc.querySelectorAll("table").length, 1);
+  assert.match(html, /Thanks!/);
+});
+
 test("a gmail quote starts collapsed behind the ellipsis, and the signature stays out", () => {
   const html = emailHtmlForRawDocument(
     `<div>I think it's working</div><div class="gmail_quote"><div class="gmail_attr">On Sat wrote:</div><blockquote class="gmail_quote">Yoooo how's it going?</blockquote></div><div class="gmail_signature">Ryan Hagerty</div>`,

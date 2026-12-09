@@ -9,6 +9,8 @@ import {
 } from "./shortcuts";
 import { installKeyRouter } from "./keyRouter";
 import { actions, getState } from "./store";
+import { subscribeAppPrefs } from "./appPrefs";
+import { currentVerticalOn, subscribeDisplayPortrait, subscribeWindowWidth } from "./verticalSession";
 
 /** Which actions the app menu lists, grouped. Labels come from the keymap, so they never drift. */
 export const MENU_LAYOUT: { group: string; ids: ShortcutId[] }[] = [
@@ -59,6 +61,7 @@ export const MENU_LAYOUT: { group: string; ids: ShortcutId[] }[] = [
       "toggleSidebar",
       "toggleConversationList",
       "toggleInspector",
+      "toggleVerticalLayout",
       "focusSidebar",
       "focusInspector",
       "openSettings",
@@ -72,7 +75,13 @@ export function menuItems() {
     ids.map((id) => {
       const def = SHORTCUTS.find((item) => item.id === id);
       const binding = getBinding(id);
-      return { group, id, label: def?.label ?? id, binding: binding.key ? { ...binding } : null };
+      return {
+        group,
+        id,
+        label: def?.label ?? id,
+        binding: binding.key ? { ...binding } : null,
+        ...(id === "toggleVerticalLayout" ? { checked: currentVerticalOn() } : {}),
+      };
     }),
   );
 }
@@ -102,10 +111,14 @@ export function startShortcutBridge() {
       setMenuShortcuts(items);
     };
     flush();
-    onShortcutsChanged(() => {
+    const schedule = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, 150);
-    });
+    };
+    onShortcutsChanged(schedule);
+    subscribeAppPrefs(schedule);
+    subscribeDisplayPortrait(schedule);
+    subscribeWindowWidth(schedule);
   }
   onMenuAction?.((id) => {
     if (SHORTCUTS.some((item) => item.id === id)) dispatchShortcutAction(id as ShortcutId);

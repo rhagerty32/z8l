@@ -1,6 +1,7 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell, type IpcMainInvokeEvent, type NativeImage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
+import { isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
 import { readClipboardFiles } from "./clipboardRead.js";
 import path from "node:path";
@@ -16,7 +17,11 @@ import {
   prepareQuitWithStagedUpdate,
 } from "./appUpdate.js";
 import { closeShouldHide, markQuitting } from "./quitState.js";
-import { googleConfig } from "./config.js";
+import { googleConfig, relayConfig } from "./config.js";
+import { realClock } from "./gmailQuota.js";
+import { validAccessToken } from "./oauth.js";
+import { setTypingBinder } from "./typingBridge.js";
+import { createTypingPresence } from "./typingPresence.js";
 
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
 preferHybridTlsKeyExchange();
@@ -58,11 +63,10 @@ import {
   type SlackSendPayload,
 } from "./slackApi.js";
 import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slackOAuth.js";
-import { prefsStore } from "./mailStore.js";
+import { mailStore, prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
-import { createTailscalePresence, openTailscaleApp, type TailscaleIdentity } from "./tailscale.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
@@ -137,11 +141,55 @@ function windowFrom(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender);
 }
 
-const tailscale = createTailscalePresence({
-  onChange: (snapshot) => {
-    broadcastToWindows("z8l:tailscale", snapshot);
-  },
+/** Portrait when the display under this window is taller than it is wide, including a rotated panel. */
+function windowDisplayPortrait(win: BrowserWindow): boolean {
+  const display = screen.getDisplayMatching(win.getBounds());
+  const { width, height } = display.bounds;
+  if (height > width) return true;
+  return display.rotation === 90 || display.rotation === 270;
+}
+
+function attachDisplayWatch(win: BrowserWindow) {
+  let last: boolean | null = null;
+  const send = () => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return;
+    // Don't latch a value the renderer isn't ready to hear. did-finish-load sends again.
+    if (win.webContents.isLoading()) return;
+    const next = windowDisplayPortrait(win);
+    if (next === last) return;
+    last = next;
+    sendToWebContents(win.webContents, "z8l:display-portrait", next);
+  };
+  const onMetrics = () => send();
+  win.on("move", send);
+  win.on("resize", send);
+  screen.on("display-metrics-changed", onMetrics);
+  win.on("closed", () => {
+    screen.removeListener("display-metrics-changed", onMetrics);
+  });
+  win.webContents.on("did-finish-load", send);
+}
+
+const typing = createTypingPresence({
+  config: () => relayConfig.get(),
+  accessToken: (force) => validAccessToken(force),
+  fetch: (url, init) => fetch(url, init),
+  clock: realClock,
+  onChange: (snapshot) => broadcastToWindows("z8l:typing", snapshot),
+  log: (message) => console.log(`[z8l] ${message}`),
 });
+setTypingBinder(typing);
+
+const typingSenders = new Set<number>();
+
+function rememberTypingSender(sender: WebContents) {
+  if (typingSenders.has(sender.id)) return;
+  typingSenders.add(sender.id);
+  sender.once("destroyed", () => {
+    typingSenders.delete(sender.id);
+    typing.forget(sender.id);
+  });
+}
 
 function rendererWebPreferences() {
   return {
@@ -168,6 +216,16 @@ function closeKeepsAppRunning(win: BrowserWindow) {
     if (!closeShouldHide()) return;
     event.preventDefault();
     app.hide();
+  });
+}
+
+/** A file dropped on the window must not replace the app with that file. */
+function ignoreDroppedFileNavigation(win: BrowserWindow) {
+  const appPage = pathToFileURL(path.join(desktopRoot, "dist/index.html")).href;
+  win.webContents.on("will-navigate", (details) => {
+    if (!details.url.startsWith("file:")) return;
+    if (details.url.split("#")[0] === appPage.split("#")[0]) return;
+    details.preventDefault();
   });
 }
 
@@ -271,7 +329,9 @@ function createWindow() {
     void shell.openExternal(url);
     return { action: "deny" };
   });
+  ignoreDroppedFileNavigation(win);
   closeKeepsAppRunning(win);
+  attachDisplayWatch(win);
 
   win.webContents.once("did-fail-load", () => {
     if (!win.isDestroyed() && !win.isVisible()) win.show();
@@ -320,6 +380,8 @@ function openThreadWindow(conversationID: string) {
     void shell.openExternal(url);
     return { action: "deny" };
   });
+  ignoreDroppedFileNavigation(win);
+  attachDisplayWatch(win);
   loadRenderer(win, { pop: conversationID });
 }
 
@@ -431,6 +493,9 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
+  ipcMain.handle("z8l:prefetch-older", (_event, request: unknown) => {
+    syncWorker.prefetchOlder(request);
+  });
   ipcMain.handle("z8l:search-mail", (_event, request: unknown) => syncWorker.searchMail(request));
   ipcMain.handle("z8l:search-files", (_event, request: unknown) => syncWorker.searchFiles(request));
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
@@ -493,6 +558,10 @@ function registerIpc() {
     }, 80);
   });
   ipcMain.handle("z8l:hydrate-thread", (_event, id: string) => syncWorker.hydrateThread(id));
+  ipcMain.handle("z8l:stats-facts", (_event, timeZone: unknown) =>
+    mailStore.statsFacts(typeof timeZone === "string" ? timeZone : "UTC"),
+  );
+  ipcMain.handle("z8l:mail-usage", () => mailStore.usage()); // threads, messages, and database bytes
   ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
     syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
   );
@@ -521,6 +590,10 @@ function registerIpc() {
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));
   ipcMain.handle("z8l:trash", (_event, id: string) => syncWorker.trash(id));
   ipcMain.handle("z8l:mark-read", (_event, id: string) => syncWorker.markRead(id));
+  ipcMain.handle("z8l:auto-read-filters", () => syncWorker.autoReadFilters());
+  ipcMain.handle("z8l:set-auto-read", (_event, target: unknown, on: unknown) =>
+    syncWorker.setAutoRead(target, on === true),
+  );
   ipcMain.handle("z8l:mark-unread", (_event, id: string) => syncWorker.markUnread(id));
   ipcMain.handle("z8l:pin", (_event, id: string, pinned: boolean) => syncWorker.pin(id, pinned));
   ipcMain.handle("z8l:persist-fork", (_event, payload) => syncWorker.persistFork(payload));
@@ -567,9 +640,30 @@ function registerIpc() {
     listSlackConversations(String(query ?? "")),
   );
   ipcMain.handle("z8l:slack-send", (_event, payload: SlackSendPayload) => sendEmailToSlack(payload));
+  ipcMain.handle("z8l:display-portrait", (event) => {
+    const win = windowFrom(event);
+    return win ? windowDisplayPortrait(win) : false;
+  });
   ipcMain.handle("z8l:set-theme", (event, theme: "system" | "light" | "dark") => {
     nativeTheme.themeSource = theme;
     windowFrom(event)?.setBackgroundColor(chromeBackground());
+  });
+  ipcMain.handle("z8l:download-folder", () => downloadFolderInfo());
+  ipcMain.handle("z8l:choose-download-folder", async () => {
+    const current = downloadFolderInfo();
+    const result = await dialog.showOpenDialog({
+      title: "Choose download folder",
+      defaultPath: current.path,
+      properties: ["openDirectory", "createDirectory"],
+    });
+    const picked = result.filePaths[0];
+    if (result.canceled || !picked) return current;
+    prefsStore.save({ downloadDir: picked });
+    return downloadFolderInfo();
+  });
+  ipcMain.handle("z8l:reset-download-folder", () => {
+    prefsStore.save({ downloadDir: null });
+    return downloadFolderInfo();
   });
   ipcMain.handle("z8l:app-icon", () => prefsStore.load().appIcon);
   // What Settings needs to draw the picker: the Mac's real appearance (not the in-app light/dark
@@ -658,31 +752,11 @@ function registerIpc() {
     syncMailWatchAgent(next.enabled);
   });
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
-  ipcMain.handle("z8l:tailscale", () => tailscale.snapshot());
-  ipcMain.handle("z8l:tailscale-open", () => openTailscaleApp({ openExternal: (url) => shell.openExternal(url) }));
-  ipcMain.handle("z8l:tailscale-retry", () => {
-    tailscale.restart();
+  ipcMain.handle("z8l:typing", () => typing.snapshot());
+  ipcMain.on("z8l:typing-set", (event, payload: unknown) => {
+    rememberTypingSender(event.sender);
+    typing.setView(event.sender.id, payload);
   });
-  ipcMain.handle("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
-    if (!next || typeof next !== "object") return;
-    tailscale.setIdentity({
-      email: typeof next.email === "string" ? next.email : "",
-      name: typeof next.name === "string" ? next.name : "",
-    });
-  });
-  ipcMain.on("z8l:tailscale-identity", (_event, next: TailscaleIdentity) => {
-    if (!next || typeof next !== "object") return;
-    tailscale.setIdentity({
-      email: typeof next.email === "string" ? next.email : "",
-      name: typeof next.name === "string" ? next.name : "",
-    });
-  });
-  const applyTyping = (_event: unknown, payload: { ids?: unknown; typing?: unknown }) => {
-    const ids = Array.isArray(payload?.ids) ? payload.ids.filter((id): id is string => typeof id === "string") : [];
-    tailscale.setTyping(ids, payload?.typing === true);
-  };
-  ipcMain.on("z8l:tailscale-typing", applyTyping);
-  ipcMain.handle("z8l:tailscale-typing", applyTyping);
   ipcMain.handle("z8l:set-badge-count", (_event, count: number) => {
     const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
     if (process.platform === "darwin") {
@@ -708,6 +782,7 @@ function keymapMenus(): Electron.MenuItemConstructorOptions[] {
       // macOS has no display-only accelerator, so bare keys go in the label (see menuAccelerator).
       label: item.hint ? `${item.label}    ${item.hint}` : item.label,
       ...(item.accelerator ? { accelerator: item.accelerator } : {}),
+      ...(typeof item.checked === "boolean" ? { type: "checkbox" as const, checked: item.checked } : {}),
       registerAccelerator: false,
       click: (_menuItem: Electron.MenuItem, win: Electron.BaseWindow | undefined) => {
         const target = win && "webContents" in win ? (win as BrowserWindow) : BrowserWindow.getFocusedWindow();
@@ -764,6 +839,30 @@ function installAppMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function isDirectory(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function downloadFolderInfo(): { path: string; custom: boolean } {
+  const saved = prefsStore.load().downloadDir;
+  const downloads = app.getPath("downloads");
+  const folder = resolveDownloadDir(saved, downloads, isDirectory);
+  return { path: folder, custom: Boolean(saved && folder === saved) };
+}
+
+/** Save attachment downloads into the chosen folder. No Save dialog. */
+function installSilentDownloads() {
+  session.defaultSession.on("will-download", (_event, item) => {
+    if (!isSilentDownloadURL(item.getURL())) return;
+    const { path: folder } = downloadFolderInfo();
+    item.setSavePath(uniqueSavePath(folder, item.getFilename(), (candidate) => fs.existsSync(candidate)));
+  });
+}
+
 function stripImageReferrers(ses: Electron.Session) {
   ses.webRequest.onBeforeSendHeaders((details, callback) => {
     if (details.resourceType !== "image") {
@@ -791,6 +890,7 @@ app.whenReady().then(() => {
   syncMailWatchAgent(readMailWatchPrefs().enabled);
   preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
   stripImageReferrers(session.defaultSession);
+  installSilentDownloads();
   protocol.handle(AVATAR_SCHEME, (request) => {
     const file = avatarFileForRequest(request.url);
     if (!file) return new Response("Not found", { status: 404 });
@@ -821,11 +921,9 @@ app.whenReady().then(() => {
   app.on("browser-window-blur", () => {
     setTimeout(syncApnsPresence, 0);
   });
+  typing.start();
   syncWorker.restore();
   syncWorker.onMailboxChange(() => notificationOpens.mailboxChanged());
-  tailscale.start();
-  // Sleep or a network change can knock the Teammates listener off its socket. Rebind and recheck on wake.
-  powerMonitor.on("resume", () => tailscale.restart());
   createWindow();
   // Wired after the first window exists, so a click that launched z8l never opens a second one.
   // Clicks that arrived earlier were held in notifications.ts and run now.
@@ -876,7 +974,7 @@ app.on("before-quit", (event) => {
   attachmentFiles?.clear();
   clearAppPresence();
   syncWorker.flushCache();
-  tailscale.stop();
+  typing.stop();
   if (apnsQuietSent) return;
   apnsQuietSent = true;
   event.preventDefault();

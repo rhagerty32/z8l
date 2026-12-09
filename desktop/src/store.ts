@@ -6,6 +6,7 @@ import { isSignedOut, showsMail } from "./signedOut";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { noteThreadOpened } from "./replyFocus";
+import { messagesForList } from "./conversationFace";
 import { conversationTitle, snippet } from "./format";
 import {
   absorbPreviewReplies,
@@ -100,7 +101,7 @@ import { getSignature } from "./signatureStore";
 import { mergeHubSpotBcc } from "./hubspotStore";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { noteComposerSendFailure } from "./composerNotice";
-import { editorHasContent, editorPlainText } from "./editorSettings";
+import { editorCanSend, editorHasContent, editorPlainText } from "./editorSettings";
 import {
   composeDraftById,
   composeDraftRecord,
@@ -120,7 +121,9 @@ import {
   type WaitingStatus,
 } from "./waiting";
 import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
+import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
+import { remoteNavCount, type LabelCounts } from "./sidebarCounts";
 import {
   clearSnoozeUntil,
   dismissSnoozeUnread,
@@ -163,6 +166,7 @@ import { createUndoStack, mergeUndoEntries, type UndoEntry } from "./undoStack";
 export type SettingsSection =
   | "general"
   | "accounts"
+  | "stats"
   | "theme"
   | "shortcuts"
   | "labels"
@@ -204,6 +208,22 @@ export type AppState = {
   syncFraction: number;
   syncLabel: string;
   firstSync: boolean;
+  /** Unread threads in the whole account, excluding spam and trash. Null before Gmail has answered. */
+  accountUnread: number | null;
+  /** Gmail's thread counts for sidebar labels. Null before the first fetch. */
+  labelCounts: LabelCounts | null;
+  /** Gmail thread ids already walked, newest first. A list with a prefix hides anything past it. */
+  listPrefixes: Record<string, string[]>;
+  /** Background fill of the list on screen. Null when it is not running. */
+  listFill: {
+    have: number;
+    goal: number;
+    saved?: number;
+    list?: string;
+    cap?: number | null;
+    until?: number | null;
+    oldest?: number | null;
+  } | null;
   draftReplyAvailable: boolean;
   draftReplyHelp: string;
   gmailLabels: GmailLabel[];
@@ -223,7 +243,7 @@ export type RemoteSearch = {
   error: string | null;
 };
 
-export type ListState = CountState & Pick<AppState, "people" | "gmailLabels" | "nav" | "search" | "remoteSearch">;
+export type ListState = CountState & Pick<AppState, "people" | "gmailLabels" | "nav" | "search" | "remoteSearch" | "listPrefixes">;
 
 /** Fields that change while the user types, moves the list cursor or syncs. Panels that don't show them should not subscribe to them. */
 type VolatileKey =
@@ -237,6 +257,7 @@ type VolatileKey =
   | "syncFraction"
   | "syncLabel"
   | "firstSync"
+  | "listFill"
   | "settingsSection"
   | "threadLayout";
 
@@ -253,6 +274,7 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "syncFraction",
   "syncLabel",
   "firstSync",
+  "listFill",
   "settingsSection",
   "threadLayout",
 ]);
@@ -311,6 +333,10 @@ let state: AppState = {
   syncFraction: 0,
   syncLabel: "",
   firstSync: false,
+  accountUnread: null,
+  labelCounts: null,
+  listPrefixes: {},
+  listFill: null,
   draftReplyAvailable: false,
   draftReplyHelp: "Draft a reply with Apple Intelligence",
   gmailLabels: loadGmailLabels(),
@@ -937,9 +963,17 @@ export const listedStats = listedMemo.stats;
 export function listedConversations(s: ListState = state): Conversation[] {
   const remote = s.remoteSearch;
   return listedMemo.get(
-    [...listInputs(s), s.nav, s.search, remote?.query ?? "", remote?.ids.join("\n") ?? ""],
+    [...listInputs(s), s.nav, s.search, remote?.query ?? "", remote?.ids.join("\n") ?? "", JSON.stringify(s.listPrefixes ?? {})],
     () => computeListedConversations(s),
   );
+}
+
+function onPrefixList(c: Conversation, prefix: Set<string> | null, key: string | null): boolean {
+  if (!prefix) return true;
+  if (!c.gmailThreadID) return true;
+  if (prefix.has(c.gmailThreadID)) return true;
+  // Sent is folded into Inbox. Those threads are not pages of Gmail's inbox list.
+  return key === "box:inbox" && c.mailbox === "sent";
 }
 
 function computeListedConversations(s: ListState): Conversation[] {
@@ -958,7 +992,7 @@ function computeListedConversations(s: ListState): Conversation[] {
     const selfEmails = [s.account?.email, s.google?.email].filter((email): email is string => Boolean(email));
     return s.conversations
       .map((conversation) => {
-        const hit = mailMatches(conversation, s.messages[conversation.id] ?? [], {
+        const hit = mailMatches(conversation, messagesForList(conversation, s.messages[conversation.id]), {
           people: s.people,
           labels: s.gmailLabels,
           selfEmails,
@@ -973,7 +1007,10 @@ function computeListedConversations(s: ListState): Conversation[] {
       )
       .map((entry) => entry.conversation);
   }
-  const matches = s.conversations.filter((c) => inNav(c, s.nav, s));
+  const prefixKey = listPrefixKey(s.nav);
+  const prefix = prefixKey ? s.listPrefixes?.[prefixKey] : undefined;
+  const onPrefix = prefix ? new Set(prefix) : null;
+  const matches = s.conversations.filter((c) => inNav(c, s.nav, s) && onPrefixList(c, onPrefix, prefixKey));
   const snoozedNav = s.nav.kind === "snoozed";
   const scheduledNav = s.nav.kind === "scheduled";
   // Parse each thread's sort time once instead of on every comparison.
@@ -987,8 +1024,8 @@ function computeListedConversations(s: ListState): Conversation[] {
       return (getSnoozedUntil(a.id) ?? "").localeCompare(getSnoozedUntil(b.id) ?? "");
     }
     if (scheduledNav) {
-      return (soonestScheduledAt(a.id, s.messages[a.id] ?? []) ?? "").localeCompare(
-        soonestScheduledAt(b.id, s.messages[b.id] ?? []) ?? "",
+      return (soonestScheduledAt(a.id, messagesForList(a, s.messages[a.id])) ?? "").localeCompare(
+        soonestScheduledAt(b.id, messagesForList(b, s.messages[b.id])) ?? "",
       );
     }
     return (sortTimes.get(b) ?? conversationSortTime(b)) - (sortTimes.get(a) ?? conversationSortTime(a));
@@ -996,16 +1033,11 @@ function computeListedConversations(s: ListState): Conversation[] {
 }
 
 export function navForConversation(c: Conversation): Nav {
-  if (conversationIsOnlyScheduled(state.messages[c.id] ?? [])) return { kind: "scheduled" };
+  if (conversationIsOnlyScheduled(messagesForList(c, state.messages[c.id]))) return { kind: "scheduled" };
   if (isSnoozed(c.id)) return { kind: "snoozed" };
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
-  if (c.mailbox === "inbox") {
-    if (prefs.inboxSortMode === "z8l") {
-      return { kind: "z8l", bucket: z8lBucketFor(c, state.messages[c.id] ?? []) };
-    }
-    return { kind: "tab", tab: c.inboxTab ?? "primary" };
-  }
+  if (c.mailbox === "inbox") return { kind: "tab", tab: c.inboxTab ?? "primary" };
   if (c.mailbox === "sent" && foldSent) return defaultInboxNav(prefs.inboxSortMode);
   return { kind: "mailbox", mailbox: c.mailbox };
 }
@@ -1014,17 +1046,17 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
   const resolved = resolveNav(nav, prefs.inboxSortMode);
-  if (resolved.kind === "scheduled") return conversationHasScheduled(c.id, s.messages[c.id] ?? []);
+  if (resolved.kind === "scheduled") return conversationHasScheduled(c.id, messagesForList(c, s.messages[c.id]));
   if (resolved.kind === "snoozed") return isSnoozed(c.id);
   if (isSnoozed(c.id)) return false;
-  if (conversationIsOnlyScheduled(s.messages[c.id] ?? [])) return false;
+  if (conversationIsOnlyScheduled(messagesForList(c, s.messages[c.id]))) return false;
   if (resolved.kind === "unread") {
-    if (!c.unread) return false;
-    if (c.mailbox === "inbox") {
-      if (prefs.inboxSortMode === "z8l") return z8lBucketFor(c, s.messages[c.id] ?? []) === "imbox";
-      return true;
-    }
-    return foldSent && c.mailbox === "sent";
+    // The whole account, same set as `is:unread -in:spam -in:trash`. Older pages fill in as you scroll.
+    return c.unread && c.mailbox !== "spam" && c.mailbox !== "trash";
+  }
+  if (resolved.kind === "all") {
+    // Gmail All Mail: every category and label, including archive, sent, and drafts. Spam and Trash stay on their own rows.
+    return c.mailbox !== "spam" && c.mailbox !== "trash";
   }
   if (resolved.kind === "waiting") {
     if (!getAppPrefs().waitingEnabled) return false;
@@ -1042,12 +1074,19 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
   return c.mailbox === resolved.mailbox;
 }
 
-export function unreadCount(s: CountState, nav: Nav): number {
+export function unreadCount(s: CountState & { accountUnread?: number | null; labelCounts?: LabelCounts | null }, nav: Nav): number {
+  const resolved = resolveNav(nav, getAppPrefs().inboxSortMode);
+  // Gmail's total, including threads this window has not downloaded yet.
+  const remote = remoteNavCount(s.labelCounts, resolved);
+  if (remote !== null) return remote;
+  if (resolved.kind === "unread" && typeof s.accountUnread === "number") return s.accountUnread;
   return memoCount(s, `unread|${JSON.stringify(nav)}`, () => s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length);
 }
 
 /** Every draft, including ones already opened. The other mailboxes count unread only. */
-export function draftCount(s: CountState): number {
+export function draftCount(s: CountState & { labelCounts?: LabelCounts | null }): number {
+  const remote = remoteNavCount(s.labelCounts, { kind: "mailbox", mailbox: "drafts" });
+  if (remote !== null) return remote;
   return memoCount(s, "drafts", () =>
     s.conversations.filter((c) => inNav(c, { kind: "mailbox", mailbox: "drafts" }, s)).length,
   );
@@ -1065,7 +1104,7 @@ export function waitingCount(s: CountState): number {
 
 export function scheduledCount(s: CountState = state): number {
   return memoCount(s, "scheduled", () =>
-    s.conversations.filter((c) => conversationHasScheduled(c.id, s.messages[c.id] ?? [])).length,
+    s.conversations.filter((c) => conversationHasScheduled(c.id, messagesForList(c, s.messages[c.id]))).length,
   );
 }
 
@@ -1227,6 +1266,10 @@ function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
     syncFraction: boot.syncFraction,
     syncLabel: boot.syncLabel,
     firstSync: boot.firstSync,
+    accountUnread: boot.accountUnread ?? null,
+    labelCounts: boot.labelCounts ?? null,
+    listPrefixes: boot.listPrefixes ?? {},
+    listFill: boot.listFill ?? null,
   };
 }
 
@@ -1285,6 +1328,39 @@ function revealNotifiedConversation() {
   if (plan.dropLayout) set({ threadLayout: null });
   actions().openConversation(plan.conversationID);
   desktopAPI()?.openedConversation?.(plan.conversationID);
+}
+
+function residentMessageIds(
+  messages: Record<string, Message[]>,
+  selectedID: string | null,
+  layout: ThreadLayout | null,
+): Set<string> {
+  const keep = new Set<string>();
+  if (selectedID) keep.add(selectedID);
+  for (const id of layout?.ids ?? []) keep.add(id);
+  for (const [id, list] of Object.entries(messages)) {
+    if (list.some((message) => message.isDraft || message.scheduledAt || message.scheduleId)) keep.add(id);
+  }
+  return keep;
+}
+
+/** The window keeps the open thread, a split, and drafts. The rest of the bodies stay in SQLite. */
+function pruneMessages(
+  messages: Record<string, Message[]>,
+  selectedID: string | null,
+  layout: ThreadLayout | null,
+): Record<string, Message[]> {
+  const keep = residentMessageIds(messages, selectedID, layout);
+  let dropped = false;
+  const next: Record<string, Message[]> = {};
+  for (const [id, list] of Object.entries(messages)) {
+    if (!keep.has(id)) {
+      dropped = true;
+      continue;
+    }
+    next[id] = list;
+  }
+  return dropped ? next : messages;
 }
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
@@ -1356,19 +1432,23 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     boot.account?.email ?? state.account?.email ?? "",
     openComposeDraftId,
   );
+  const shownID = locked ?? (readingClosed ? null : selectedID);
+  const keptLayout = locked
+    ? null
+    : !resetSelection && !boot.focusConversationID
+      ? retainLayout(state.threadLayout, (id) => drafted.conversations.some((item) => item.id === id))
+      : null;
+  const messages = pruneMessages(drafted.messages, shownID, keptLayout);
+  if (rawMail) rawMail = { ...rawMail, messages };
   set({
     ...flags,
     ...(focused ? { nav: navForConversation(focused), composing: false, settingsOpen: false } : {}),
     account: boot.account,
-    people: withLockedNames(enrichPeopleFromMessages(boot.people, drafted.messages, boot.account)),
+    people: withLockedNames(enrichPeopleFromMessages(boot.people, messages, boot.account)),
     conversations: drafted.conversations,
-    messages: drafted.messages,
+    messages,
     selectedID: locked ?? (readingClosed ? null : selectedID),
-    threadLayout: locked
-      ? null
-      : !resetSelection && !boot.focusConversationID
-        ? retainLayout(state.threadLayout, (id) => drafted.conversations.some((item) => item.id === id))
-        : null,
+    threadLayout: keptLayout,
     gmailLabels: remoteLabels.labels,
   });
   if (openedPop && locked && showsMail(boot)) {
@@ -1531,8 +1611,8 @@ function applyDelta(delta: MailDelta) {
   for (const conversation of changed) {
     if (!present.has(conversation.id) && !removed.has(conversation.id)) conversations.push(conversation);
   }
-  const messages = { ...state.messages, ...delta.messages };
-  for (const id of removed) delete messages[id];
+  const incomingMessages = { ...state.messages, ...delta.messages };
+  for (const id of removed) delete incomingMessages[id];
 
   let people = state.people;
   if (delta.people.length > 0) {
@@ -1541,7 +1621,7 @@ function applyDelta(delta: MailDelta) {
   }
   people = withLockedNames(enrichPeopleFromMessages(people, delta.messages, state.account));
 
-  const next = { ...state, conversations, messages };
+  const next = { ...state, conversations, messages: incomingMessages };
   const current = state.selectedID ? conversations.find((c) => c.id === state.selectedID) : undefined;
   const keepSelected = Boolean(current) && !state.search.trim() && inNav(current!, state.nav, next);
   const popped = popThreadQuery();
@@ -1553,6 +1633,13 @@ function applyDelta(delta: MailDelta) {
       : keepSelected
         ? state.selectedID
         : pickSelected(conversations, state.nav, state.selectedID);
+  const threadLayout = readingClosed
+    ? null
+    : state.threadLayout
+      ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
+      : state.threadLayout;
+  const messages = pruneMessages(incomingMessages, selectedID, threadLayout);
+  if (rawMail) rawMail = { ...rawMail, messages };
   set({
     ...snapshotFlags(delta),
     account: delta.account,
@@ -1560,11 +1647,7 @@ function applyDelta(delta: MailDelta) {
     conversations,
     messages,
     selectedID,
-    threadLayout: readingClosed
-      ? null
-      : state.threadLayout
-        ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
-        : state.threadLayout,
+    threadLayout,
   });
   ingestMailDelta({
     accountEmail: delta.account?.email ?? null,
@@ -2067,7 +2150,8 @@ export function actions() {
         return;
       }
       const html = getReplyDraft(conversationID);
-      if (!editorHasContent(html) || !state.account) return;
+      const attachmentCount = state.draftAttachmentsByThread[conversationID]?.length ?? 0;
+      if (!editorCanSend(html, attachmentCount) || !state.account) return;
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
@@ -2310,7 +2394,7 @@ export function actions() {
       const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
       const to = toList[0] ?? "";
       const html = state.compose.body;
-      if (!state.account || !to || !editorHasContent(html)) return;
+      if (!state.account || !to || !editorCanSend(html, state.compose.attachments?.length ?? 0)) return;
       const composeSnapshot = {
         ...state.compose,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
@@ -2438,7 +2522,8 @@ export function actions() {
 
     scheduleReply(conversationID: string, sendAt: string) {
       const html = getReplyDraft(conversationID);
-      if (!editorHasContent(html) || !state.account) return;
+      const attachmentCount = state.draftAttachmentsByThread[conversationID]?.length ?? 0;
+      if (!editorCanSend(html, attachmentCount) || !state.account) return;
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
@@ -2581,7 +2666,7 @@ export function actions() {
       const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
       const to = toList[0] ?? "";
       const html = state.compose.body;
-      if (!state.account || !to || !editorHasContent(html)) return;
+      if (!state.account || !to || !editorCanSend(html, state.compose.attachments?.length ?? 0)) return;
       const composeSnapshot = {
         ...state.compose,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
@@ -3631,7 +3716,7 @@ function commitReviewedNew() {
   const bcc = uniqueMailAddresses(stateNow.compose.bcc ?? []);
   const to = toList[0] ?? "";
   const html = stateNow.compose.body;
-  if (!to || !editorHasContent(html)) return;
+  if (!to || !editorCanSend(html, stateNow.compose.attachments?.length ?? 0)) return;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const signed = appendedTo(getSignature(), html, false);
@@ -3731,7 +3816,7 @@ function commitReviewedReply(conversationID: string) {
     return;
   }
   const html = getReplyDraft(conversationID);
-  if (!editorHasContent(html)) return;
+  if (!editorCanSend(html, stateNow.draftAttachmentsByThread[conversationID]?.length ?? 0)) return;
   const conversation = stateNow.conversations.find((item) => item.id === conversationID);
   if (!conversation) return;
   const now = new Date().toISOString();

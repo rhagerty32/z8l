@@ -19,6 +19,8 @@ export type ActionToast = {
   undoable: boolean;
   /** A failure stays longer and offers Retry. A busy toast stays until it is dismissed. */
   tone?: "error" | "busy";
+  /** Indeterminate bar for work that has no byte count, such as fetching an attachment. */
+  progress?: "indeterminate";
   action?: ToastAction;
 };
 
@@ -46,7 +48,15 @@ export function toastAnnouncement(verb: string, count: number, undoable: boolean
 }
 
 function emit() {
-  snapshot = toasts.map(({ id, verb, count, undoable, tone, action }) => ({ id, verb, count, undoable, tone, action }));
+  snapshot = toasts.map(({ id, verb, count, undoable, tone, progress, action }) => ({
+    id,
+    verb,
+    count,
+    undoable,
+    tone,
+    progress,
+    action,
+  }));
   for (const listener of listeners) listener();
 }
 
@@ -115,6 +125,7 @@ export function pushActionToast(
     count?: number;
     undoable?: boolean;
     tone?: "error" | "busy";
+    progress?: "indeterminate";
     action?: ToastAction;
   },
   now = Date.now(),
@@ -128,6 +139,7 @@ export function pushActionToast(
     count,
     undoable: sticky ? false : input.undoable !== false,
     tone: input.tone,
+    progress: input.progress,
     action: sticky ? undefined : input.action,
     remainingMs: ms,
     expiresAt: sticky ? Number.POSITIVE_INFINITY : now + ms,
@@ -145,6 +157,7 @@ export function pushActionToast(
     count: toast.count,
     undoable: toast.undoable,
     tone: toast.tone,
+    progress: toast.progress,
     action: toast.action,
   };
 }

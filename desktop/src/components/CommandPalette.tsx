@@ -21,6 +21,7 @@ import {
   WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
 import { getShowTrafficLights, setShowTrafficLights } from "../chrome";
+import { currentVerticalOn, toggleVerticalFromShortcut, useVerticalLayout } from "../verticalSession";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime } from "../format";
 import { selfEmailSet } from "../person";
@@ -103,7 +104,7 @@ import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
 import { arriveAtNav } from "../mailboxLanding";
 import { requestSettingsNav } from "../settingsKeyboard";
-import { defaultInboxNav, shortcutNavLabel, Z8L_BUCKETS, z8lBucketFor, z8lBucketLabel } from "../inboxSort";
+import { defaultInboxNav, shortcutNavLabel } from "../inboxSort";
 import {
   actions,
   conversationWaitingStatus,
@@ -113,7 +114,7 @@ import {
   type AppState,
   type SettingsSection,
 } from "../store";
-import type { Conversation, InboxTab, Z8lBucket } from "../types";
+import type { Conversation, InboxTab } from "../types";
 
 type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "inspector" | "compose" | "view" | "settings" | "thread" | "labels" | "mail" | "files";
 
@@ -301,12 +302,6 @@ const TAB_SHORTCUT: Record<InboxTab, ShortcutId> = {
   forums: "navForums",
 };
 
-const Z8L_SHORTCUT: Record<Z8lBucket, ShortcutId> = {
-  imbox: "navPrimary",
-  feed: "navSocial",
-  paperTrail: "navUpdates",
-};
-
 const FOLDER_SHORTCUT: Record<(typeof FOLDERS)[number]["id"], ShortcutId> = {
   drafts: "navDrafts",
   archive: "navArchive",
@@ -406,11 +401,12 @@ function CommandPaletteView({
   const [preview, setPreview] = useState<FileHit | null>(null);
   const previewReturn = useRef<HTMLElement | null>(null);
   const hashes = useAttachmentHashes();
+  const vertical = useVerticalLayout();
   const rows = useMemo(
     () => buildRows(state, query, onShowKeyboardHelp, onOpenGo, multi.ids, filesExpanded),
-    // `hashes` re-dedupes files when a content hash arrives.
+    // `hashes` re-dedupes files when a content hash arrives. `vertical` refreshes the layout command.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, query, onShowKeyboardHelp, onOpenGo, multiKey, filesExpanded, hashes],
+    [state, query, onShowKeyboardHelp, onOpenGo, multiKey, filesExpanded, hashes, vertical],
   );
   const fileQuery = parseFileQuery(query);
   const remoteFiles = useRemoteFiles(query, state);
@@ -2140,6 +2136,7 @@ function paletteCommands(
 
   const settingsSections: { id: SettingsSection; title: string }[] = [
     { id: "accounts", title: "Accounts" },
+    { id: "stats", title: "Stats for nerds" },
     { id: "general", title: "General" },
     { id: "theme", title: "Appearance" },
     { id: "shortcuts", title: "Keyboard shortcuts" },
@@ -2353,29 +2350,27 @@ function paletteCommands(
       group: "navigate",
       run: () => onOpenGo(),
     },
-    ...(prefs.inboxSortMode === "z8l"
-      ? Z8L_BUCKETS.map((bucket) => ({
-          id: `nav-z8l-${bucket.id}`,
-          title: `Go to ${bucket.label}`,
-          subtitle: bucket.detail,
-          shortcut: Z8L_SHORTCUT[bucket.id],
-          icon: <Icon name={bucket.id} size={14} />,
-          home: true,
-          keepFocus: true,
-          group: "navigate" as const,
-          run: () => arriveAtNav({ kind: "z8l", bucket: bucket.id }),
-        }))
-      : TABS.map((tab) => ({
-          id: `nav-tab-${tab.id}`,
-          title: `Go to ${shortcutNavLabel(TAB_SHORTCUT[tab.id], "gmail") ?? tab.label}`,
-          subtitle: tab.label,
-          shortcut: TAB_SHORTCUT[tab.id],
-          icon: <Icon name={tab.id} size={14} />,
-          home: true,
-          keepFocus: true,
-          group: "navigate" as const,
-          run: () => arriveAtNav({ kind: "tab", tab: tab.id }),
-        }))),
+    ...TABS.map((tab) => ({
+      id: `nav-tab-${tab.id}`,
+      title: `Go to ${shortcutNavLabel(TAB_SHORTCUT[tab.id], "gmail") ?? tab.label}`,
+      subtitle: tab.id === "primary" ? "Inbox" : tab.label,
+      shortcut: TAB_SHORTCUT[tab.id],
+      icon: <Icon name={tab.id} size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "navigate" as const,
+      run: () => arriveAtNav({ kind: "tab", tab: tab.id }),
+    })),
+    {
+      id: "nav-all",
+      title: "Go to All Mail",
+      subtitle: "Every message except Spam and Trash",
+      icon: <Icon name="allMail" size={14} />,
+      home: true,
+      keepFocus: true,
+      group: "navigate" as const,
+      run: () => arriveAtNav({ kind: "all" }),
+    },
     ...(prefs.legacySentMailbox
       ? [
           {
@@ -2571,6 +2566,16 @@ function paletteCommands(
       run: () => toggleSidebar(),
     },
     {
+      id: "toggle-vertical",
+      title: currentVerticalOn() ? "Use horizontal layout" : "Use vertical layout",
+      subtitle: "Stack the list above the thread, and keep that choice",
+      shortcut: "toggleVerticalLayout",
+      icon: <Icon name="sidebar" size={14} />,
+      home: true,
+      group: "view",
+      run: () => toggleVerticalFromShortcut(),
+    },
+    {
       id: "focus-sidebar",
       title: "Focus sidebar",
       subtitle: "Move into the mailbox sidebar. Press again for the thread list",
@@ -2753,7 +2758,6 @@ function searchMail(
 ): { score: number; titleIndexes: number[]; item: PaletteMail }[] {
   const self = selfEmailSet(state.account, state.google?.email);
   const selfEmails = [...self];
-  const mode = getAppPrefs().inboxSortMode;
   return state.conversations
     .map((conversation) => {
       const messages = state.messages[conversation.id] ?? [];
@@ -2780,7 +2784,7 @@ function searchMail(
         item: {
           id: conversation.id,
           title,
-          subtitle: [names || "Just you", mailboxLabel(conversation, state.messages, mode)].join(" · "),
+          subtitle: [names || "Just you", mailboxLabel(conversation)].join(" · "),
           when: relativeListTime(conversation.lastMessageAt),
           conversation,
         } satisfies PaletteMail,
@@ -2794,15 +2798,10 @@ function searchMail(
     );
 }
 
-function mailboxLabel(
-  conversation: Conversation,
-  messages: AppState["messages"],
-  mode: ReturnType<typeof getAppPrefs>["inboxSortMode"],
-): string {
+function mailboxLabel(conversation: Conversation): string {
   if (conversation.mailbox === "inbox") {
-    if (mode === "z8l") return z8lBucketLabel(z8lBucketFor(conversation, messages[conversation.id] ?? []));
     const tab = conversation.inboxTab ?? "primary";
-    return tab[0].toUpperCase() + tab.slice(1);
+    return tab === "primary" ? "Inbox" : tab[0].toUpperCase() + tab.slice(1);
   }
   return conversation.mailbox[0].toUpperCase() + conversation.mailbox.slice(1);
 }

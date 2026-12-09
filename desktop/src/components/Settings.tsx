@@ -8,6 +8,7 @@ import { SettingsShortcuts } from "./SettingsShortcuts";
 import { SettingsSidebarPages } from "./SettingsSidebarPages";
 import { SettingsSlash } from "./SettingsSlash";
 import { SettingsSignature } from "./SettingsSignature";
+import { SettingsStats } from "./SettingsStats";
 import { SettingsTheme } from "./SettingsTheme";
 
 // Review Window settings are opened rarely; load them on first visit.
@@ -18,6 +19,7 @@ export function Settings({ state }: { state: AppState }) {
     <section className="settings-pane">
       {state.settingsSection === "general" ? <SettingsGeneral state={state} /> : null}
       {state.settingsSection === "accounts" ? <SettingsAccounts state={state} /> : null}
+      {state.settingsSection === "stats" ? <SettingsStats state={state} /> : null}
       {state.settingsSection === "theme" ? <SettingsTheme /> : null}
       {state.settingsSection === "sidebar" ? <SettingsSidebarPages state={state} /> : null}
       {state.settingsSection === "shortcuts" ? <SettingsShortcuts /> : null}

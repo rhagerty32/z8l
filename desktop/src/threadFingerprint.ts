@@ -48,6 +48,29 @@ export function typingKeySet(conversation: { gmailThreadID?: string }, messages:
   return new Set(typingKeysForThread(conversation, messages));
 }
 
+/**
+ * An RFC Message-ID two mailboxes both have. A Gmail thread id (`g:`) is per account, so it is not a room.
+ * Keep this in step with `isSharedTypingId` in supabase/functions/_shared/typingJoin.ts.
+ */
+export function isSharedTypingId(id: string): boolean {
+  if (id.length < 3 || id.length > 200) return false;
+  if (id.startsWith("g:")) return false;
+  if (/\s/.test(id)) return false;
+  return /^[\x21-\x7e]+$/.test(id);
+}
+
+/** The Message-IDs to join as typing rooms. At most `cap`, which is what one open thread sends. */
+export function sharedTypingIds(keys: string[], cap = 3): string[] {
+  const ids: string[] = [];
+  for (const key of keys) {
+    const id = key.trim().replace(/^<|>$/g, "").trim();
+    if (!isSharedTypingId(id) || ids.includes(id)) continue;
+    ids.push(id);
+    if (ids.length >= cap) break;
+  }
+  return ids;
+}
+
 export function idsOverlap(local: Set<string>, remote: string[]): boolean {
   if (local.size === 0 || remote.length === 0) return false;
   return remote.some((id) => local.has(id));

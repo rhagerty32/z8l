@@ -73,18 +73,15 @@ export function visibleGoTargets(ctx: GoContext): GoTarget[] {
   });
 }
 
-export function goTargetLabel(target: GoTarget, mode: InboxSortMode): string {
-  if (target.id === "inbox") return mode === "z8l" ? "Inbox" : "Primary";
-  if (target.id === "feed") return mode === "z8l" ? "Feed" : "Social";
-  if (target.id === "paper") return mode === "z8l" ? "Paper Trail" : "Updates";
+export function goTargetLabel(target: GoTarget, _mode: InboxSortMode): string {
+  if (target.id === "inbox") return "Inbox";
+  if (target.id === "feed") return "Social";
+  if (target.id === "paper") return "Updates";
   return FALLBACK_LABEL[target.id];
 }
 
-function inboxNav(id: "primary" | "social" | "updates", mode: InboxSortMode): Nav {
-  if (mode === "gmail") return { kind: "tab", tab: id };
-  if (id === "primary") return { kind: "z8l", bucket: "imbox" };
-  if (id === "updates") return { kind: "z8l", bucket: "paperTrail" };
-  return { kind: "z8l", bucket: "feed" };
+function inboxNav(id: "primary" | "social" | "updates", _mode: InboxSortMode): Nav {
+  return { kind: "tab", tab: id };
 }
 
 export function goTargetForShortcut(id: ShortcutId, ctx: GoContext): GoTarget | null {
@@ -171,6 +168,7 @@ function targetIdForNav(nav: Nav): GoTargetId | null {
       if (nav.mailbox === "trash") return "trash";
       return null;
     case "label":
+    case "all":
       return null;
   }
 }

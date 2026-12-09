@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { normalizeLabelCounts } from "./labelCounts.js";
+import { addCountedMessage, createStatsFacts, type StatsFacts } from "./statsFacts.js";
+import { normalizeAccountUnread } from "./unreadAccount.js";
 import type { Account, Conversation, GmailLabel, GmailLabelColor, MailCache, Message, Person } from "./types.js";
 
 /**
@@ -70,7 +73,10 @@ type Snap = {
   labelsJson: string;
   historyID: string;
   pageCursorsJson: string;
+  listPrefixesJson: string;
   lastSyncedAt: number | null;
+  accountUnread: number | null;
+  labelCountsJson: string;
 };
 
 const SOURCE = "source";
@@ -85,8 +91,21 @@ export function emptyMailCache(): MailCache {
     gmailLabels: [],
     historyID: "",
     pageCursors: {},
+    listPrefixes: {},
     lastSyncedAt: null,
+    accountUnread: null,
+    labelCounts: null,
   };
+}
+
+function readListPrefixes(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const prefixes: Record<string, string[]> = {};
+  for (const [key, ids] of Object.entries(raw)) {
+    if (!Array.isArray(ids)) continue;
+    prefixes[key] = ids.filter((id): id is string => typeof id === "string");
+  }
+  return prefixes;
 }
 
 function readCachedLabels(raw: unknown): GmailLabel[] {
@@ -144,7 +163,10 @@ export function normalizeMailCache(raw: unknown): MailCache {
     gmailLabels: readCachedLabels(value.gmailLabels),
     historyID: typeof value.historyID === "string" ? value.historyID : "",
     pageCursors,
+    listPrefixes: readListPrefixes(value.listPrefixes),
     lastSyncedAt: typeof value.lastSyncedAt === "number" && Number.isFinite(value.lastSyncedAt) ? value.lastSyncedAt : null,
+    accountUnread: normalizeAccountUnread(value.accountUnread),
+    labelCounts: normalizeLabelCounts(value.labelCounts),
   };
 }
 
@@ -164,7 +186,10 @@ function indexCache(cache: MailCache): Snap {
     labelsJson: JSON.stringify(cache.gmailLabels),
     historyID: cache.historyID,
     pageCursorsJson: JSON.stringify(cache.pageCursors),
+    listPrefixesJson: JSON.stringify(cache.listPrefixes ?? {}),
     lastSyncedAt: cache.lastSyncedAt,
+    accountUnread: normalizeAccountUnread(cache.accountUnread),
+    labelCountsJson: JSON.stringify(normalizeLabelCounts(cache.labelCounts)),
   };
 }
 
@@ -176,6 +201,18 @@ function restrict(file: string) {
     } catch {
       /* the wal files appear on the first write */
     }
+  }
+}
+
+function jsonEmails(value: unknown): string[] | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    const emails = parsed.filter((item): item is string => typeof item === "string");
+    return emails.length > 0 ? emails : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -223,7 +260,7 @@ export class MailDatabase {
     this.updateMessagePos = db.prepare(`UPDATE messages SET pos = ? WHERE conversation_id = ? AND id = ?`);
     this.deleteMessage = db.prepare(`DELETE FROM messages WHERE conversation_id = ? AND id = ?`);
     this.deleteMessagesFor = db.prepare(`DELETE FROM messages WHERE conversation_id = ?`);
-    this.snap = indexCache(this.readCache());
+    this.snap = indexCache(this.readCache(false));
   }
 
   static open(filePath: string): MailDatabase {
@@ -290,9 +327,254 @@ export class MailDatabase {
   }
 
   load(): MailCache {
-    const cache = this.readCache();
+    const cache = this.readCache(true);
     this.snap = indexCache(cache);
     return cache;
+  }
+
+  /** Stored threads, messages, and the size of the database files on disk. */
+  usage(): { threads: number; messages: number; bytes: number } {
+    const threads = this.db.prepare(`SELECT COUNT(*) AS n FROM conversations`).get() as { n: number | bigint };
+    const messages = this.db.prepare(`SELECT COUNT(*) AS n FROM messages`).get() as { n: number | bigint };
+    let bytes = 0;
+    for (const file of [this.filePath, `${this.filePath}-wal`, `${this.filePath}-shm`]) {
+      try {
+        bytes += fs.statSync(file).size;
+      } catch {
+        /* The WAL appears only while a write is pending. */
+      }
+    }
+    return { threads: Number(threads.n), messages: Number(messages.n), bytes };
+  }
+
+  /** Conversations and people only. Message bodies stay in SQLite until a thread is opened. */
+  loadHeads(): MailCache {
+    const cache = this.readCache(false);
+    this.snap = indexCache(cache);
+    return cache;
+  }
+
+  /**
+   * Header fields for every stored message. Bodies stay in the row; the stats page
+   * never needs them, and the window does not keep every thread loaded.
+   */
+  statsMessages(): Record<
+    string,
+    {
+      from: string;
+      sentAt: string;
+      recipientEmails?: string[];
+      bccEmails?: string[];
+      fromSelf?: boolean;
+      isDraft?: boolean;
+      reaction?: { emoji?: string };
+    }[]
+  > {
+    const rows = this.db
+      .prepare(
+        `SELECT conversation_id AS conversationID,
+                json_extract(json, '$.from') AS sender,
+                json_extract(json, '$.sentAt') AS sentAt,
+                json_extract(json, '$.recipientEmails') AS recipients,
+                json_extract(json, '$.bccEmails') AS bcc,
+                json_extract(json, '$.fromSelf') AS fromSelf,
+                json_extract(json, '$.isDraft') AS isDraft,
+                json_extract(json, '$.reaction.emoji') AS emoji
+         FROM messages`,
+      )
+      .all() as {
+      conversationID: string;
+      sender: unknown;
+      sentAt: unknown;
+      recipients: unknown;
+      bcc: unknown;
+      fromSelf: unknown;
+      isDraft: unknown;
+      emoji: unknown;
+    }[];
+    const messages: Record<
+      string,
+      {
+        from: string;
+        sentAt: string;
+        recipientEmails?: string[];
+        bccEmails?: string[];
+        fromSelf?: boolean;
+        isDraft?: boolean;
+        reaction?: { emoji?: string };
+      }[]
+    > = {};
+    for (const row of rows) {
+      if (typeof row.sender !== "string" || typeof row.sentAt !== "string") continue;
+      const message: {
+        from: string;
+        sentAt: string;
+        recipientEmails?: string[];
+        bccEmails?: string[];
+        fromSelf?: boolean;
+        isDraft?: boolean;
+        reaction?: { emoji?: string };
+      } = { from: row.sender, sentAt: row.sentAt };
+      const recipients = jsonEmails(row.recipients);
+      const bcc = jsonEmails(row.bcc);
+      if (recipients) message.recipientEmails = recipients;
+      if (bcc) message.bccEmails = bcc;
+      if (row.fromSelf === 1 || row.fromSelf === true) message.fromSelf = true;
+      if (row.isDraft === 1 || row.isDraft === true) message.isDraft = true;
+      if (typeof row.emoji === "string" && row.emoji) message.reaction = { emoji: row.emoji };
+      const list = messages[row.conversationID] ?? [];
+      list.push(message);
+      messages[row.conversationID] = list;
+    }
+    return messages;
+  }
+
+  /**
+   * Inbox counts for the stats page. One walk, in this process. Hours are the
+   * civil hour in `timeZone`, not UTC, so the hour chart matches the Mac clock.
+   */
+  statsFacts(timeZone: string): StatsFacts {
+    const account = parseJson<Account | null>(this.meta("account") ?? "null", null);
+    const self = new Set<string>();
+    const own = account?.email?.trim().toLowerCase() ?? "";
+    if (own) self.add(own);
+    for (const email of account?.selfEmails ?? []) {
+      const normalized = email.trim().toLowerCase();
+      if (normalized) self.add(normalized);
+    }
+    const facts = createStatsFacts(timeZone, new Date());
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(m.json, '$.from') AS sender,
+                json_extract(m.json, '$.sentAt') AS sentAt,
+                json_extract(m.json, '$.recipientEmails') AS recipients,
+                json_extract(m.json, '$.bccEmails') AS bcc,
+                json_extract(m.json, '$.fromSelf') AS fromSelf,
+                json_extract(m.json, '$.isDraft') AS isDraft,
+                json_extract(m.json, '$.reaction.emoji') AS emoji
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE json_extract(c.json, '$.mailbox') = 'inbox'
+           AND (
+             json_extract(c.json, '$.inboxTab') IS NULL
+             OR json_extract(c.json, '$.inboxTab') = 'primary'
+           )`,
+      )
+      .all() as {
+      sender: unknown;
+      sentAt: unknown;
+      recipients: unknown;
+      bcc: unknown;
+      fromSelf: unknown;
+      isDraft: unknown;
+      emoji: unknown;
+    }[];
+    for (const row of rows) {
+      if (typeof row.sender !== "string" || typeof row.sentAt !== "string") continue;
+      const emoji = typeof row.emoji === "string" ? row.emoji : "";
+      addCountedMessage(
+        facts,
+        {
+          from: row.sender,
+          sentAt: row.sentAt,
+          recipientEmails: jsonEmails(row.recipients),
+          bccEmails: jsonEmails(row.bcc),
+          fromSelf: row.fromSelf === 1 || row.fromSelf === true,
+          isDraft: row.isDraft === 1 || row.isDraft === true,
+          reactionEmoji: emoji || undefined,
+        },
+        self,
+      );
+    }
+    return facts;
+  }
+
+  readThread(conversationID: string): Message[] {
+    const rows = this.db
+      .prepare(`SELECT json FROM messages WHERE conversation_id = ? ORDER BY pos, id`)
+      .all(conversationID) as { json: string }[];
+    const messages: Message[] = [];
+    for (const row of rows) {
+      const message = parseJson<Message | null>(row.json, null);
+      if (message) messages.push(message);
+    }
+    return messages;
+  }
+
+  /** Write one thread's messages now and drop them from the diff baseline so they are not held in memory. */
+  writeThread(conversationID: string, messages: Message[]): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.db
+        .prepare(`SELECT id FROM messages WHERE conversation_id = ?`)
+        .all(conversationID) as { id: string }[];
+      const seen = new Set<string>();
+      messages.forEach((message, pos) => {
+        seen.add(message.id);
+        this.upsertMessage.run(conversationID, message.id, pos, JSON.stringify(message));
+      });
+      for (const row of existing) {
+        if (!seen.has(row.id)) this.deleteMessage.run(conversationID, row.id);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.snap.messages.delete(conversationID);
+  }
+
+  /** The in-memory list is the baseline, so a later edit diffs against it instead of rewriting every row. */
+  adoptThread(conversationID: string, messages: Message[]): void {
+    const inner = new Map<string, MsgSnap>();
+    messages.forEach((message, pos) => inner.set(message.id, { ref: message, pos }));
+    this.snap.messages.set(conversationID, inner);
+  }
+
+  threadIds(): string[] {
+    return (this.db.prepare(`SELECT id FROM conversations`).all() as { id: string }[]).map((row) => row.id);
+  }
+
+  hotThreadIds(): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT DISTINCT conversation_id AS id FROM messages
+           WHERE json_extract(json, '$.isDraft') = 1
+              OR IFNULL(json_extract(json, '$.scheduledAt'), '') != ''
+              OR IFNULL(json_extract(json, '$.scheduleId'), '') != ''`,
+        )
+        .all() as { id: string }[]
+    ).map((row) => row.id);
+  }
+
+  inlineImageThreadIds(): string[] {
+    return (
+      this.db
+        .prepare(`SELECT DISTINCT conversation_id AS id FROM messages WHERE instr(json, 'data:image') > 0`)
+        .all() as { id: string }[]
+    ).map((row) => row.id);
+  }
+
+  forEachThread(fn: (conversationID: string, messages: Message[]) => void): void {
+    const rows = this.db
+      .prepare(`SELECT conversation_id, json FROM messages ORDER BY conversation_id, pos, id`)
+      .all() as { conversation_id: string; json: string }[];
+    let current = "";
+    let list: Message[] = [];
+    const flush = () => {
+      if (current) fn(current, list);
+    };
+    for (const row of rows) {
+      if (row.conversation_id !== current) {
+        flush();
+        current = row.conversation_id;
+        list = [];
+      }
+      const message = parseJson<Message | null>(row.json, null);
+      if (message) list.push(message);
+    }
+    flush();
   }
 
   apply(cache: MailCache): MailWriteStats {
@@ -450,9 +732,9 @@ export class MailDatabase {
     }
     for (const conversationID of this.snap.messages.keys()) {
       if (seenConversations.has(conversationID)) continue;
-      if (this.snap.conversations.has(conversationID) && !cache.conversations.some((c) => c.id === conversationID)) {
-        continue;
-      }
+      // Messages for this thread were not loaded. Leave the rows on disk.
+      if (cache.conversations.some((c) => c.id === conversationID)) continue;
+      if (this.snap.conversations.has(conversationID)) continue;
       const prev = this.snap.messages.get(conversationID);
       this.deleteMessagesFor.run(conversationID);
       stats.deleted += prev?.size ?? 0;
@@ -481,20 +763,36 @@ export class MailDatabase {
       this.setMeta("pageCursors", pageCursorsJson);
       stats.written += 1;
     }
+    const listPrefixesJson = JSON.stringify(cache.listPrefixes ?? {});
+    if (listPrefixesJson !== this.snap.listPrefixesJson) {
+      this.setMeta("listPrefixes", listPrefixesJson);
+      stats.written += 1;
+    }
     const last = cache.lastSyncedAt === null ? "" : String(cache.lastSyncedAt);
     const prev = this.snap.lastSyncedAt === null ? "" : String(this.snap.lastSyncedAt);
     if (last !== prev) {
       this.setMeta("lastSyncedAt", last);
       stats.written += 1;
     }
+    const accountUnread = normalizeAccountUnread(cache.accountUnread);
+    if (accountUnread !== this.snap.accountUnread) {
+      this.setMeta("accountUnread", accountUnread === null ? "" : String(accountUnread));
+      stats.written += 1;
+    }
+    const labelCountsJson = JSON.stringify(normalizeLabelCounts(cache.labelCounts));
+    if (labelCountsJson !== this.snap.labelCountsJson) {
+      this.setMeta("labelCounts", labelCountsJson);
+      stats.written += 1;
+    }
   }
 
-  private readCache(): MailCache {
+  private readCache(includeMessages: boolean): MailCache {
     const account = parseJson<Account | null>(this.meta("account") ?? "null", null);
     const historyID = this.meta("historyID") ?? "";
     const lastRaw = this.meta("lastSyncedAt");
     const lastSyncedAt = lastRaw && lastRaw.length > 0 ? Number(lastRaw) : null;
     const pageCursors = parseJson<Record<string, string>>(this.meta("pageCursors") ?? "{}", {});
+    const listPrefixes = readListPrefixes(parseJson<unknown>(this.meta("listPrefixes") ?? "{}", {}));
     const order = parseJson<string[]>(this.meta("conversationOrder") ?? "[]", []);
 
     const people: MailCache["people"] = {};
@@ -518,14 +816,16 @@ export class MailDatabase {
     for (const conversation of byId.values()) conversations.push(conversation);
 
     const messages: MailCache["messages"] = {};
-    for (const row of this.db.prepare(
-      `SELECT conversation_id, json FROM messages ORDER BY conversation_id, pos, id`,
-    ).all() as { conversation_id: string; json: string }[]) {
-      const message = parseJson<Message | null>(row.json, null);
-      if (!message) continue;
-      const list = messages[row.conversation_id] ?? [];
-      list.push(message);
-      messages[row.conversation_id] = list;
+    if (includeMessages) {
+      for (const row of this.db.prepare(
+        `SELECT conversation_id, json FROM messages ORDER BY conversation_id, pos, id`,
+      ).all() as { conversation_id: string; json: string }[]) {
+        const message = parseJson<Message | null>(row.json, null);
+        if (!message) continue;
+        const list = messages[row.conversation_id] ?? [];
+        list.push(message);
+        messages[row.conversation_id] = list;
+      }
     }
 
     const gmailLabels = readCachedLabels(parseJson<unknown>(this.meta("gmailLabels") ?? "[]", []));
@@ -538,7 +838,10 @@ export class MailDatabase {
       gmailLabels,
       historyID,
       pageCursors,
+      listPrefixes,
       lastSyncedAt: lastSyncedAt !== null && Number.isFinite(lastSyncedAt) ? lastSyncedAt : null,
+      accountUnread: normalizeAccountUnread(this.meta("accountUnread") ? Number(this.meta("accountUnread")) : null),
+      labelCounts: normalizeLabelCounts(parseJson<unknown>(this.meta("labelCounts") ?? "null", null)),
     };
   }
 }

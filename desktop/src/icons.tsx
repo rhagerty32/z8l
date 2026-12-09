@@ -17,6 +17,7 @@ export function Icon({
     | "spam"
     | "trash"
     | "archive"
+    | "allMail"
     | "pin"
     | "compose"
     | "search"
@@ -143,6 +144,14 @@ export function Icon({
           <path d="M4 7h16" />
           <path d="M9 7V5h6v2" />
           <path d="M6 7l1 14h10l1-14" />
+        </svg>
+      );
+    case "allMail":
+      return (
+        <svg {...props}>
+          <path d="M3 7h18" />
+          <path d="M4 10h16v9H4z" />
+          <path d="m4 10 8 5 8-5" />
         </svg>
       );
     case "archive":

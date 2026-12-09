@@ -1,5 +1,5 @@
 import { Priority, type PriorityValue } from "./gmailQuota.js";
-import { listUntilNew, type OlderQuery } from "./olderMail.js";
+import { type OlderQuery } from "./olderMail.js";
 import { decodeBase64Url } from "./pkce.js";
 import { changedThreadIDs, type WriteEchoes } from "./historyEchoes.js";
 import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
@@ -109,12 +109,14 @@ export const GmailSync = {
     const orderedIDs: string[] = [];
     const seen = new Set<string>();
     const pageCursors: Record<string, string> = {};
+    const listPrefixes: Record<string, string[]> = {};
     const append = (page: { ids: string[]; nextPageToken?: string }, key: string) => {
       for (const id of page.ids) {
         if (seen.has(id)) continue;
         seen.add(id);
         orderedIDs.push(id);
       }
+      listPrefixes[key] = page.ids;
       pageCursors[key] = page.nextPageToken ?? "";
     };
 
@@ -192,6 +194,7 @@ export const GmailSync = {
       people: mapped.people,
       historyID: profile.historyId,
       pageCursors,
+      listPrefixes,
     };
   },
 
@@ -259,8 +262,10 @@ export const GmailSync = {
   },
 
   /**
-   * The next page of a mailbox, tab, or label. `cursor` is undefined when the
-   * page only partly loaded, so the caller keeps the previous token and retries.
+   * The next page of a mailbox, tab, or label, in Gmail's newest-first order.
+   * `ids` is the whole page. Only threads we do not already have are fetched.
+   * `onPage` runs before those fetches, so already-downloaded ids can be shown immediately.
+   * `onThread` runs as each new thread arrives, in whichever order Gmail answers.
    */
   async pullOlder(
     email: string,
@@ -268,59 +273,56 @@ export const GmailSync = {
     query: OlderQuery,
     knownThreadIDs: Set<string>,
     startToken: string | undefined,
-    onThread?: (mail: SyncedMail) => void,
-  ): Promise<{ mail: SyncedMail; cursor?: string; exhausted: boolean }> {
-    const client = new GmailAPIClient(accessToken, { priority: Priority.interactive });
-    const listed = await listUntilNew(knownThreadIDs, startToken, (pageToken) =>
-      client.threadPage({
-        labelIds: query.labelIds,
-        query: query.query,
-        maxResults: query.pageSize,
-        pageToken,
-      }),
-    );
-    if (listed.ids.length === 0) {
-      return {
-        mail: { conversations: [], messages: {}, people: [] },
-        cursor: listed.nextToken,
-        exhausted: listed.exhausted,
-      };
+    onThread?: (mail: SyncedMail, gmailThreadID: string) => void,
+    onPage?: (ids: string[]) => void,
+    priority: PriorityValue = Priority.interactive,
+  ): Promise<{ mail: SyncedMail; ids: string[]; cursor?: string; exhausted: boolean }> {
+    const client = new GmailAPIClient(accessToken, { priority });
+    const page = await client.threadPage({
+      labelIds: query.labelIds,
+      query: query.query,
+      maxResults: query.pageSize,
+      pageToken: startToken,
+    });
+    const fresh = page.ids.filter((id) => !knownThreadIDs.has(id));
+    const cursor = page.nextPageToken ?? "";
+    const exhausted = cursor === "";
+    onPage?.(page.ids);
+    if (fresh.length === 0) {
+      return { mail: { conversations: [], messages: {}, people: [] }, ids: page.ids, cursor, exhausted };
     }
     const emit = onThread
       ? (thread: GmailThread) => {
           const mapped = mapThreads([thread], email, true);
-          onThread({
-            conversations: mapped.conversations,
-            messages: mapped.messages,
-            people: mapped.people,
-          });
+          onThread(
+            {
+              conversations: mapped.conversations,
+              messages: mapped.messages,
+              people: mapped.people,
+            },
+            thread.id,
+          );
         }
       : undefined;
     let threads: GmailThread[];
     try {
-      threads = await fetchThreads(client, listed.ids, "metadata", undefined, emit);
+      threads = await fetchThreads(client, fresh, "metadata", undefined, emit);
     } catch (error) {
       threads = threadsOf(error);
       if (threads.length === 0) throw failureOf(error);
       const mapped = mapThreads(threads, email, true);
       return {
-        mail: {
-          conversations: mapped.conversations,
-          messages: mapped.messages,
-          people: mapped.people,
-        },
+        mail: { conversations: mapped.conversations, messages: mapped.messages, people: mapped.people },
+        ids: page.ids,
         exhausted: false,
       };
     }
     const mapped = mapThreads(threads, email, true);
     return {
-      mail: {
-        conversations: mapped.conversations,
-        messages: mapped.messages,
-        people: mapped.people,
-      },
-      cursor: listed.nextToken,
-      exhausted: listed.exhausted,
+      mail: { conversations: mapped.conversations, messages: mapped.messages, people: mapped.people },
+      ids: page.ids,
+      cursor,
+      exhausted,
     };
   },
 

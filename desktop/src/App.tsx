@@ -76,12 +76,14 @@ import { navForInboxShortcut } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
 import { popOutThread, popThreadQuery } from "./popThread";
+import { toggleVerticalFromShortcut, useVerticalLayout } from "./verticalSession";
+import { VERTICAL_LAYOUT } from "./verticalLayout";
+import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
 import { actions, getState, unreadCount, useAppPick } from "./store";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
-import { useTailscaleIdentitySync } from "./tailscaleStore";
 import {
   closeWorkspaceFind,
   getWorkspaceFind,
@@ -107,7 +109,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing", "selectedID", "electron", "google"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing", "selectedID", "electron", "google", "accountUnread"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -133,7 +135,6 @@ export function App() {
   const keysWasOpen = useRef(false);
   const suppressKeysRestore = useRef(false);
   const find = useWorkspaceFind();
-  useTailscaleIdentitySync(state.account?.email ?? "", state.account?.displayName ?? "");
   const popped = popThreadQuery();
 
   useEffect(() => {
@@ -270,7 +271,7 @@ export function App() {
 
   useEffect(() => {
     applyDockBadge(unreadCount(getState(), { kind: "unread" }));
-  }, [state.conversations, prefs.dockUnreadBadge]);
+  }, [state.conversations, state.accountUnread, prefs.dockUnreadBadge]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -559,6 +560,12 @@ export function App() {
         if (popped) return;
         e.preventDefault();
         toggleConversationList();
+        return;
+      }
+      if (eventMatchesShortcut(e, "toggleVerticalLayout")) {
+        if (popped || (typing && !fromMenu)) return;
+        e.preventDefault();
+        toggleVerticalFromShortcut();
         return;
       }
       if (eventMatchesShortcut(e, "popThread")) {
@@ -878,6 +885,17 @@ export function App() {
   const threadOpen = state.conversations.some((item) => item.id === state.selectedID);
   const inspectorOpen = prefs.inspectorOpen && !state.composing && threadOpen;
   const listOpen = prefs.conversationListOpen;
+  const vertical = useVerticalLayout() && !popped;
+  const [layoutSwitching, setLayoutSwitching] = useState(false);
+  const verticalSeen = useRef(vertical);
+  useEffect(() => {
+    if (verticalSeen.current === vertical) return;
+    verticalSeen.current = vertical;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setLayoutSwitching(true);
+    const timer = window.setTimeout(() => setLayoutSwitching(false), VERTICAL_LAYOUT.crossfadeMs);
+    return () => window.clearTimeout(timer);
+  }, [vertical]);
   const mailMainClass = [
     "mail-main",
     inspectorOpen ? "is-inspector-open" : "",
@@ -959,7 +977,11 @@ export function App() {
           UI preview — no Google sign-in or Gmail traffic.
         </div>
       ) : null}
-      <div className="shell">
+      <div
+        className={["shell", vertical ? "is-vertical" : "", vertical && inspectorOpen ? "is-inspector-open" : "", layoutSwitching ? "is-layout-switching" : ""]
+          .filter(Boolean)
+          .join(" ")}
+      >
         <ShellChrome />
         <SidebarProvider
           open={prefs.sidebarOpen}
@@ -968,8 +990,18 @@ export function App() {
         >
           <Sidebar />
           <SidebarInset className={mailMainClass}>
-            {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
-            {listOpen ? <ConversationList onSearch={openPalette} /> : null}
+            {vertical ? (
+              <div className="vertical-top-main">
+                {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
+                {listOpen ? <ConversationList onSearch={openPalette} /> : null}
+              </div>
+            ) : (
+              <>
+                {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
+                {listOpen ? <ConversationList onSearch={openPalette} /> : null}
+              </>
+            )}
+            {vertical ? <VerticalSplit /> : null}
             <ThreadWorkspace />
             <ThreadInspector open={inspectorOpen} />
           </SidebarInset>

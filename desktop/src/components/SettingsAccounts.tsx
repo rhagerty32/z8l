@@ -9,6 +9,7 @@ import { accountAvatarPerson } from "../format";
 import { Avatar } from "./Avatar";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
+import { SettingsBackfill } from "./SettingsBackfill";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -258,6 +259,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </p>
             ) : null}
         </section>
+        {google && !preview ? <SettingsBackfill state={state} /> : null}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withMessageFace } from "./conversationFace.js";
 import { decodeHtmlEntities } from "./htmlEntities.js";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
@@ -856,20 +857,23 @@ function mapThread(
   const latestLabels = new Set(gmailMessages.at(-1)?.labelIds ?? []);
   unread = threadUnreadWithoutReactions(mapped, unread);
   const lastVisible = [...mapped].reverse().find((message) => !isHiddenReaction(message, mapped)) ?? last;
-  const conversation: Conversation = {
-    id: conversationID,
-    accountID: accountEmail,
-    mailbox,
-    inboxTab: inboxTabFromLatest(latestLabels, mailbox),
-    subject,
-    participantEmails: [...participants],
-    lastMessageAt: lastVisible.sentAt,
-    unread,
-    localTitle: null,
-    pinnedAt: null,
-    gmailThreadID: thread.id,
-    userLabelIDs: userLabelIDs(allLabels),
-  };
+  const conversation: Conversation = withMessageFace(
+    {
+      id: conversationID,
+      accountID: accountEmail,
+      mailbox,
+      inboxTab: inboxTabFromLatest(latestLabels, mailbox),
+      subject,
+      participantEmails: [...participants],
+      lastMessageAt: lastVisible.sentAt,
+      unread,
+      localTitle: null,
+      pinnedAt: null,
+      gmailThreadID: thread.id,
+      userLabelIDs: userLabelIDs(allLabels),
+    },
+    mapped,
+  );
   return { conversation, messages: mapped };
 }
 

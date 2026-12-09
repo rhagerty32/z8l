@@ -16,8 +16,21 @@ import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
 import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 import { DEFAULT_ROW_QUICK, sanitizeRowQuick, type RowQuickSlots } from "./rowQuickActions";
+import {
+  DEFAULT_BACKFILL,
+  sanitizeBackfill,
+  type BackfillPref,
+} from "./backfillPlan";
+import {
+  clampLayoutBreakpoint,
+  readLayoutTrigger,
+  sanitizeVerticalRatio,
+  VERTICAL_LAYOUT,
+  type LayoutTrigger,
+} from "./verticalLayout";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
+export type { LayoutTrigger };
 export { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES };
 
 export type MessagePreviewLength = "small" | "medium" | "large" | "unlimited";
@@ -80,6 +93,16 @@ export type AppPrefs = {
   sidebarItems: Record<string, boolean>;
   /** The two hover buttons in a list row's left gutter. */
   rowQuickActions: RowQuickSlots;
+  /** What turns vertical layout on: the display, the window width, or the shortcut. */
+  layoutTrigger: LayoutTrigger;
+  /** Kept while the trigger is `manual`. Choosing Shortcut copies whatever is showing. */
+  layoutManualVertical: boolean;
+  /** Vertical while the window is this many pixels wide, or narrower. */
+  layoutWidthBreakpoint: number;
+  /** Top band's share of the vertical split. Pixel minimums are applied when it is drawn. */
+  verticalSplitRatio: number;
+  /** How far back the mailbox on screen keeps downloading. */
+  backfill: BackfillPref;
 };
 
 /** localStorage keys (Swift AppPreferences names, JSON-encoded where needed). */
@@ -118,6 +141,11 @@ export const PREF_KEYS = {
   sidebarLabelOrder: "z8l.sidebarLabelOrder",
   sidebarItems: "z8l.sidebarItems",
   rowQuickActions: "z8l.rowQuickActions",
+  layoutTrigger: "z8l.layoutTrigger",
+  layoutManualVertical: "z8l.layoutManualVertical",
+  layoutWidthBreakpoint: "z8l.layoutWidthBreakpoint",
+  verticalSplitRatio: "z8l.verticalSplitRatio",
+  backfill: "z8l.backfill",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -201,6 +229,11 @@ const DEFAULTS: AppPrefs = {
   sidebarLabelOrder: [],
   sidebarItems: {},
   rowQuickActions: DEFAULT_ROW_QUICK,
+  layoutTrigger: "display",
+  layoutManualVertical: false,
+  layoutWidthBreakpoint: VERTICAL_LAYOUT.breakpointDefault,
+  verticalSplitRatio: VERTICAL_LAYOUT.defaultRatio,
+  backfill: DEFAULT_BACKFILL,
 };
 
 const listeners = new Set<() => void>();
@@ -346,7 +379,40 @@ function loadPrefs(): AppPrefs {
     sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
     sidebarItems: sanitizeSidebarItems(readJSON(PREF_KEYS.sidebarItems, {})),
     rowQuickActions: sanitizeRowQuick(readJSON(PREF_KEYS.rowQuickActions, DEFAULT_ROW_QUICK)),
+    layoutTrigger: readLayoutTrigger(readStoredString(PREF_KEYS.layoutTrigger)),
+    layoutManualVertical: readBool(PREF_KEYS.layoutManualVertical, DEFAULTS.layoutManualVertical),
+    layoutWidthBreakpoint: readStoredBreakpoint(PREF_KEYS.layoutWidthBreakpoint),
+    verticalSplitRatio: readStoredVerticalRatio(PREF_KEYS.verticalSplitRatio),
+    backfill: sanitizeBackfill(readJSON(PREF_KEYS.backfill, DEFAULT_BACKFILL)),
   };
+}
+
+function readStoredString(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function readStoredBreakpoint(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null || raw === "") return DEFAULTS.layoutWidthBreakpoint;
+    return clampLayoutBreakpoint(Number(raw));
+  } catch {
+    return DEFAULTS.layoutWidthBreakpoint;
+  }
+}
+
+function readStoredVerticalRatio(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null || raw === "") return DEFAULTS.verticalSplitRatio;
+    return sanitizeVerticalRatio(Number(raw));
+  } catch {
+    return DEFAULTS.verticalSplitRatio;
+  }
 }
 
 function readStoredRatio(key: string, fallback: number): number {
@@ -447,6 +513,10 @@ function commit(next: AppPrefs) {
     sidebarLabelOrder: sanitizeSidebarIdOrder(next.sidebarLabelOrder),
     sidebarItems: sanitizeSidebarItems(next.sidebarItems),
     rowQuickActions: sanitizeRowQuick(next.rowQuickActions),
+    layoutTrigger: readLayoutTrigger(next.layoutTrigger),
+    layoutWidthBreakpoint: clampLayoutBreakpoint(next.layoutWidthBreakpoint),
+    verticalSplitRatio: sanitizeVerticalRatio(next.verticalSplitRatio),
+    backfill: sanitizeBackfill(next.backfill),
   };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
@@ -483,6 +553,11 @@ function commit(next: AppPrefs) {
   persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
   persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
   persistJSON(PREF_KEYS.rowQuickActions, next.rowQuickActions);
+  persistString(PREF_KEYS.layoutTrigger, next.layoutTrigger);
+  persistBool(PREF_KEYS.layoutManualVertical, next.layoutManualVertical);
+  persistNumber(PREF_KEYS.layoutWidthBreakpoint, next.layoutWidthBreakpoint);
+  persistFloat(PREF_KEYS.verticalSplitRatio, next.verticalSplitRatio);
+  persistJSON(PREF_KEYS.backfill, next.backfill);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

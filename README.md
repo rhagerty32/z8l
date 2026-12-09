@@ -102,7 +102,7 @@ People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs
 | **Copy links** | ⇧⌘C copies a link to the focused thread or message |
 | **Compose** | Slash commands, snippets, signatures, rich text and spellcheck |
 | **Grok Bot** | Send a thread to your own bot webhook |
-| **Teammates** | Presence and typing indicators over Tailscale |
+| **Typing** | “Is typing” in a thread, over the same relay as instant mail |
 | **Looks** | Light, dark or system, 8 sidebar themes, accent colors, a Dock unread badge |
 | **Updates** | **Settings → General → Updates → Check for updates**, on release builds. |
 
@@ -172,7 +172,6 @@ All of these are optional and off until you set them up.
 | **HubSpot** | Your HubSpot BCC address, plus a private app token (contacts, companies and deals read, emails write) in **Settings → Plugins** |
 | **Review Window and Send later** | Deploy `workers/scheduled-mail` with Wrangler (see its README), then set `SCHEDULE_WORKER_URL` and `SCHEDULE_INGEST_KEY` in `desktop/.env` |
 | **Grok Bot** | A routine webhook URL and its key in **Settings → Plugins** (z8l sends the key as `Authorization: Bearer`). The page has the setup message to copy and a **Send test** button |
-| **Teammates** | The Tailscale CLI, signed in to the same tailnet as your teammates |
 | **Jev tone chips** | A TypeSafe key in **Settings → Plugins** (or `TYPESAFE_API_KEY`). Without one, threads stay in plain time order |
 
 ## Build and checks

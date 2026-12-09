@@ -8,6 +8,7 @@ import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { healContactSignatures } from "./contactSignature.js";
+import { withMessageFace } from "./conversationFace.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
 import type { Conversation, MailCache, Message } from "./types.js";
 
@@ -19,6 +20,8 @@ export type Prefs = {
   appIcon: AppIconStyle;
   /** What was last put on the app bundle's own icon, as "<bundle path>|<app version>|<icon>". See appIcon.ts. */
   appIconWritten: string | null;
+  /** Absolute folder for attachment saves. Null uses the system Downloads folder. */
+  downloadDir: string | null;
 };
 
 export const emptyMail = (): MailCache => ({
@@ -29,7 +32,10 @@ export const emptyMail = (): MailCache => ({
   gmailLabels: [],
   historyID: "",
   pageCursors: {},
+  listPrefixes: {},
   lastSyncedAt: null,
+  accountUnread: null,
+  labelCounts: null,
 });
 
 export const prefsStore = {
@@ -39,9 +45,10 @@ export const prefsStore = {
       return {
         appIcon: parseAppIconStyle(raw.appIcon),
         appIconWritten: typeof raw.appIconWritten === "string" ? raw.appIconWritten : null,
+        downloadDir: typeof raw.downloadDir === "string" && raw.downloadDir.trim() ? raw.downloadDir : null,
       };
     } catch {
-      return { appIcon: "system", appIconWritten: null };
+      return { appIcon: "system", appIconWritten: null, downloadDir: null };
     }
   },
   save(patch: Partial<Prefs>): void {
@@ -186,7 +193,12 @@ function dropStaleTempFiles() {
 
 export const mailStore = {
   load(): MailCache {
-    return healLoadedCache(loadStoredCache());
+    const stored = loadStoredCache();
+    const stamped = stampMissingFaces(stored);
+    const cache = loadHotThreads(stamped);
+    const healed = healLoadedCache(cache);
+    if (healed !== stored) mailStore.schedule(healed);
+    return healed;
   },
 
   /** Queue the newest cache. Changed rows are written after a short quiet period. */
@@ -229,6 +241,38 @@ export const mailStore = {
     }
   },
 
+  readThread(conversationID: string): Message[] {
+    return databaseOrOpen().readThread(conversationID);
+  },
+
+  statsFacts(timeZone: string) {
+    return databaseOrOpen().statsFacts(timeZone);
+  },
+
+  usage() {
+    return databaseOrOpen().usage();
+  },
+
+  writeThread(conversationID: string, messages: Message[]): void {
+    databaseOrOpen().writeThread(conversationID, messages);
+  },
+
+  adoptThread(conversationID: string, messages: Message[]): void {
+    databaseOrOpen().adoptThread(conversationID, messages);
+  },
+
+  forEachThread(fn: (conversationID: string, messages: Message[]) => void): void {
+    databaseOrOpen().forEachThread(fn);
+  },
+
+  hotThreadIds(): string[] {
+    return databaseOrOpen().hotThreadIds();
+  },
+
+  inlineImageThreadIds(): string[] {
+    return databaseOrOpen().inlineImageThreadIds();
+  },
+
   /** Immediate write of this cache. Cancels a pending debounced write. */
   save(cache: MailCache): void {
     clearWriteTimer();
@@ -268,7 +312,7 @@ function loadStoredCache(): MailCache {
   const db = databaseOrOpen();
   if (db.isReady()) {
     db.retireLegacy(mailPath(), legacyJsonBackupPath());
-    return db.load();
+    return db.loadHeads();
   }
   if (db.isEmpty() && fs.existsSync(mailPath())) {
     try {
@@ -284,7 +328,37 @@ function loadStoredCache(): MailCache {
     }
   }
   db.markReady();
-  return db.load();
+  return db.loadHeads();
+}
+
+/** Fill list-row fields from SQLite once, without keeping the message bodies. */
+function stampMissingFaces(cache: MailCache): MailCache {
+  if (cache.conversations.every((conversation) => typeof conversation.messageCount === "number")) return cache;
+  const updates = new Map<string, Conversation>();
+  const byId = new Map(cache.conversations.map((conversation) => [conversation.id, conversation]));
+  mailStore.forEachThread((id, messages) => {
+    const prev = byId.get(id);
+    if (!prev || typeof prev.messageCount === "number") return;
+    updates.set(id, withMessageFace(prev, messages));
+  });
+  const conversations = cache.conversations.map((conversation) => {
+    return updates.get(conversation.id) ?? (typeof conversation.messageCount === "number" ? conversation : withMessageFace(conversation, []));
+  });
+  return { ...cache, conversations };
+}
+
+/** Drafts and queued sends stay loaded so compose can edit them without a round trip. */
+function loadHotThreads(cache: MailCache): MailCache {
+  const ids = mailStore.hotThreadIds();
+  if (ids.length === 0) return cache;
+  const messages = { ...cache.messages };
+  for (const id of ids) {
+    if (messages[id]) continue;
+    const list = mailStore.readThread(id);
+    messages[id] = list;
+    mailStore.adoptThread(id, list);
+  }
+  return { ...cache, messages };
 }
 
 /**

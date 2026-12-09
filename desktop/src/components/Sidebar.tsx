@@ -8,11 +8,21 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, draftCount, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion, waitingCount } from "../store";
+import { FOLDERS, TABS, actions, draftCount, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
 import { pushActionToast } from "../actionToast";
+import {
+  autoReadMenu,
+  autoReadOn,
+  optimisticAutoRead,
+  UNREAD_AUTO_READ,
+  type AutoReadStatus,
+  type AutoReadTarget,
+} from "../autoReadMenu";
+import { desktopAPI } from "../desktopApi";
 import { bulkMarkRead } from "../threadBulk";
-import type { InboxTab, Mailbox, Nav, Z8lBucket } from "../types";
+import type { InboxTab, Mailbox, Nav } from "../types";
 import { snoozedCount } from "../snooze";
+import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfillPlan";
 import { defaultInboxNav, resolveNav } from "../inboxSort";
 import {
   DEFAULT_SIDEBAR_MAILBOXES,
@@ -27,8 +37,10 @@ import {
   sidebarPage,
 } from "../sidebarOrder";
 import { sidebarPreview } from "../uiPreview";
+import { VERTICAL_LAYOUT } from "../verticalLayout";
+import { useVerticalLayout } from "../verticalSession";
 import { Avatar } from "./Avatar";
-import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
+import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, SurfaceHint } from "./EmptyState";
@@ -61,10 +73,6 @@ type ReorderVisual = {
   toIndex: number;
 };
 
-function isZ8lBucket(id: string): id is Z8lBucket {
-  return id === "imbox" || id === "feed" || id === "paperTrail";
-}
-
 function isInboxTab(id: string): id is InboxTab {
   return id === "primary" || id === "social" || id === "promotions" || id === "updates" || id === "forums";
 }
@@ -74,15 +82,15 @@ function isMailbox(id: string): id is Mailbox {
 }
 
 /** The list behind a sidebar row, so Mark all as read stays inside that row. */
-function navForSidebarStop(stopId: string, z8lMode: boolean): Nav | null {
+function navForSidebarStop(stopId: string): Nav | null {
   if (stopId === "view:unread") return { kind: "unread" };
   if (stopId === "view:waiting") return { kind: "waiting" };
   if (stopId.startsWith("view:")) {
     const id = stopId.slice("view:".length);
-    if (z8lMode && isZ8lBucket(id)) return { kind: "z8l", bucket: id };
-    if (!z8lMode && isInboxTab(id)) return { kind: "tab", tab: id };
+    if (isInboxTab(id)) return { kind: "tab", tab: id };
     return null;
   }
+  if (stopId === "box:all") return { kind: "all" };
   if (stopId === "box:snoozed") return { kind: "snoozed" };
   if (stopId === "box:scheduled") return { kind: "scheduled" };
   if (stopId.startsWith("box:")) {
@@ -159,6 +167,98 @@ function restoreMailFocus(restore: HTMLElement | null) {
   target.focus({ preventScroll: true });
 }
 
+/** One character of a changing number. Only the digit that changed blurs out and the new one blurs in. */
+function BlurDigit({ char }: { char: string }) {
+  const mounted = useRef(false);
+  const shown = useRef(char);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const [current, setCurrent] = useState(char);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      shown.current = char;
+      return;
+    }
+    if (shown.current === char) return;
+    const previous = shown.current;
+    shown.current = char;
+    setLeaving(previous);
+    setCurrent(char);
+    const timer = window.setTimeout(() => setLeaving(null), 460);
+    return () => window.clearTimeout(timer);
+  }, [char]);
+  const sep = char === "," || char === ".";
+  return (
+    <span className={sep ? "sidebar-sync-digit is-sep" : "sidebar-sync-digit"}>
+      {leaving != null ? <span className="sidebar-sync-digit-out">{leaving}</span> : null}
+      <span key={current} className="sidebar-sync-digit-in">
+        {current}
+      </span>
+    </span>
+  );
+}
+
+/** Digits stay in their places. A new place slides in on the left when the count gains a digit. */
+function BlurValue({ text }: { text: string }) {
+  const chars = [...text];
+  return (
+    <span className="sidebar-sync-value">
+      {chars.map((char, index) => (
+        <BlurDigit key={chars.length - index} char={char} />
+      ))}
+    </span>
+  );
+}
+
+function SidebarSync({ fill }: { fill: SyncFillTipInput }) {
+  const pct = syncFillPercent(fill);
+  const tip = syncFillTip(fill);
+  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
+  return (
+    <div
+      className="sidebar-sync"
+      role="progressbar"
+      aria-label="Syncing mail"
+      aria-valuemin={pct == null ? undefined : 0}
+      aria-valuemax={pct == null ? undefined : 100}
+      aria-valuenow={pct ?? undefined}
+      aria-valuetext={pct == null ? `${tip.title}. ${tip.detail}. ${tip.aim}.` : `${pct} percent. ${tip.title}. ${tip.detail}. ${tip.aim}.`}
+      onMouseEnter={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setAnchor({ left: rect.left, top: rect.top });
+      }}
+      onMouseLeave={() => setAnchor(null)}
+    >
+      <span className="sidebar-sync-row">
+        <span className="sidebar-sync-label">Syncing</span>
+        {pct != null ? (
+          <span className="sidebar-sync-stats">
+            <span className="sidebar-sync-pct">
+              <BlurValue text={String(pct)} />
+              <span className="sidebar-sync-digit is-unit" aria-hidden>
+                <span className="sidebar-sync-digit-in is-still">%</span>
+              </span>
+            </span>
+          </span>
+        ) : null}
+      </span>
+      <span className={pct == null ? "sidebar-sync-track is-open" : "sidebar-sync-track"}>
+        <span style={pct == null ? undefined : { width: `${pct}%` }} />
+      </span>
+      {anchor
+        ? createPortal(
+            <div className="sidebar-sync-tip" style={{ left: anchor.left, top: anchor.top }} role="tooltip">
+              <strong>{tip.title}</strong>
+              <span>{tip.detail}</span>
+              <span>{tip.aim}</span>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
 const SIDEBAR_KEYS = [
   "account",
   "google",
@@ -170,6 +270,9 @@ const SIDEBAR_KEYS = [
   "settingsOpen",
   "conversations",
   "messages",
+  "accountUnread",
+  "labelCounts",
+  "listFill",
 ] as const;
 
 export const Sidebar = memo(function Sidebar() {
@@ -179,7 +282,6 @@ export const Sidebar = memo(function Sidebar() {
   const { open, isMobile } = useSidebar();
   const prefs = useAppPrefs();
   const resolved = resolveNav(state.nav, prefs.inboxSortMode);
-  const z8lMode = prefs.inboxSortMode === "z8l";
   const self = accountAvatarPerson(account, state.google, state.people);
   const headerName = account?.displayName ?? (state.google?.displayName || "z8l");
   const headerEmail =
@@ -187,6 +289,7 @@ export const Sidebar = memo(function Sidebar() {
     account?.email ||
     (state.uiPreview ? "UI preview" : "Connect Google in Accounts");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [autoRead, setAutoRead] = useState<AutoReadStatus>({ categories: [], labelIds: [] });
   const [sideMenu, setSideMenu] = useState<{
     x: number;
     y: number;
@@ -206,6 +309,46 @@ export const Sidebar = memo(function Sidebar() {
   const typeBuffer = useRef("");
   const typeTimer = useRef(0);
   const [typed, setTyped] = useState("");
+  const accountEmail = account?.email ?? "";
+  useEffect(() => {
+    const api = desktopAPI();
+    if (!api?.autoReadFilters) return;
+    let live = true;
+    void api.autoReadFilters().then((status) => {
+      if (live && status) setAutoRead(status);
+    }).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [accountEmail]);
+
+  const toggleAutoRead = (target: AutoReadTarget, on: boolean, name: string) => {
+    const prev = autoRead;
+    setAutoRead(optimisticAutoRead(prev, target, on));
+    setSideMenu(null);
+    const api = desktopAPI();
+    if (!api?.setAutoRead) {
+      setAutoRead(prev);
+      return;
+    }
+    void api.setAutoRead(target, on).then((result) => {
+      if (!result) return;
+      if (!result.ok) {
+        setAutoRead(prev);
+        pushActionToast({ verb: result.error, undoable: false, tone: "error" });
+        return;
+      }
+      setAutoRead(result.status);
+      pushActionToast({
+        verb: on ? `New ${name} mail arrives read` : `New ${name} mail stays unread`,
+        undoable: false,
+      });
+    }).catch(() => {
+      setAutoRead(prev);
+      pushActionToast({ verb: "Couldn’t update the filter", undoable: false, tone: "error" });
+    });
+  };
+
   const peekLeave = useRef(0);
   const peekExit = useRef(0);
   const reorderRef = useRef<ReorderSession | null>(null);
@@ -369,7 +512,7 @@ export const Sidebar = memo(function Sidebar() {
     const kind = el.dataset.sidebarKind;
     const itemKind = kind === "header" ? kind : "item";
     if (kind === "account") return;
-    const nav = itemKind === "item" ? navForSidebarStop(el.dataset.sidebarStop ?? "", z8lMode) : null;
+    const nav = itemKind === "item" ? navForSidebarStop(el.dataset.sidebarStop ?? "") : null;
     if (itemKind === "item" && !nav) return;
     setSideMenu({
       x: x ?? Math.round(rect.right - 8),
@@ -702,54 +845,25 @@ export const Sidebar = memo(function Sidebar() {
   const shown = (id: string) => sidebarItemOn(prefs.sidebarItems, id);
   const mailboxItems = orderSidebarItems(
     [
-      ...(z8lMode
-        ? [
-            {
-              id: "view:imbox",
-              icon: "imbox" as const,
-              label: "Inbox",
-              count: unreadCount(state, { kind: "z8l", bucket: "imbox" }),
-              active: resolved.kind === "z8l" && resolved.bucket === "imbox",
-              onSelect: () => actions().selectNav({ kind: "z8l", bucket: "imbox" }),
-            },
-            {
-              id: "view:feed",
-              icon: "feed" as const,
-              label: "Feed",
-              count: unreadCount(state, { kind: "z8l", bucket: "feed" }),
-              active: resolved.kind === "z8l" && resolved.bucket === "feed",
-              onSelect: () => actions().selectNav({ kind: "z8l", bucket: "feed" }),
-            },
-            {
-              id: "view:paperTrail",
-              icon: "paperTrail" as const,
-              label: "Paper Trail",
-              count: unreadCount(state, { kind: "z8l", bucket: "paperTrail" }),
-              active: resolved.kind === "z8l" && resolved.bucket === "paperTrail",
-              onSelect: () => actions().selectNav({ kind: "z8l", bucket: "paperTrail" }),
-            },
-            {
-              id: "view:unread",
-              icon: "unread" as const,
-              label: "Unread",
-              count: unreadCount(state, { kind: "unread" }),
-              active: state.nav.kind === "unread",
-              onSelect: () => actions().selectNav({ kind: "unread" }),
-            },
-            ...(prefs.waitingEnabled
-              ? [
-                  {
-                    id: "view:waiting",
-                    icon: "waiting" as const,
-                    label: "Waiting",
-                    count: waitingCount(state),
-                    active: state.nav.kind === "waiting",
-                    onSelect: () => actions().selectNav({ kind: "waiting" }),
-                  },
-                ]
-              : []),
-          ]
-        : []),
+      {
+        id: "box:all",
+        icon: "allMail" as const,
+        label: "All Mail",
+        count: 0,
+        active: resolved.kind === "all",
+        onSelect: () => actions().selectNav({ kind: "all" }),
+      },
+      ...["primary", "updates", "social", "promotions", "forums"].map((id) => {
+        const tab = TABS.find((item) => item.id === id)!;
+        return {
+          id: `view:${tab.id}`,
+          icon: tab.id,
+          label: tab.id === "primary" ? "Inbox" : tab.label,
+          count: unreadCount(state, { kind: "tab", tab: tab.id }),
+          active: resolved.kind === "tab" && resolved.tab === tab.id,
+          onSelect: () => actions().selectNav({ kind: "tab", tab: tab.id }),
+        };
+      }),
       ...(prefs.legacySentMailbox
         ? [
             {
@@ -805,10 +919,23 @@ export const Sidebar = memo(function Sidebar() {
     });
   };
   const labelItems = orderSidebarItems(state.gmailLabels, prefs.sidebarLabelOrder, (label) => label.id);
+  const verticalLayout = useVerticalLayout();
+  const [shortNav, setShortNav] = useState(false);
+  useEffect(() => {
+    const slot = navRef.current?.closest<HTMLElement>('[data-slot="sidebar"]');
+    if (!slot) return;
+    const apply = () => {
+      setShortNav(verticalLayout && slot.clientHeight < VERTICAL_LAYOUT.sidebarFadeBelow);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [verticalLayout]);
 
   return (
     <>
-    <SidebarRoot collapsible="offcanvas">
+    <SidebarRoot collapsible="offcanvas" className={shortNav ? "is-short-nav" : undefined}>
       <div
         ref={navRef}
         className={reorder ? "sidebar-nav-shell is-reordering" : "sidebar-nav-shell"}
@@ -825,28 +952,6 @@ export const Sidebar = memo(function Sidebar() {
         <SidebarContent>
           <SidebarGroup className="sidebar-nav-group">
             <SidebarGroupContent className="sidebar-nav-groups">
-              {z8lMode ? null : (
-              <section className="sidebar-nav-well" data-sidebar-nav-group="views">
-                <GroupHeading id="views" label="Go to" collapsed={Boolean(collapsed.views)} interactive={interactive} onToggle={() => toggleGroup("views")} />
-                {collapsed.views ? null : (
-                <SidebarMenu>
-                  {TABS.filter((tab) => shown(`view:${tab.id}`)).map((tab) => (
-                    <NavRow
-                      key={tab.id}
-                      stopId={`view:${tab.id}`}
-                      group="views"
-                      active={resolved.kind === "tab" && resolved.tab === tab.id}
-                      icon={tab.id}
-                      label={tab.label}
-                      count={unreadCount(state, { kind: "tab", tab: tab.id })}
-                      interactive={interactive}
-                      onClick={() => actions().selectNav({ kind: "tab", tab: tab.id })}
-                    />
-                  ))}
-                </SidebarMenu>
-                )}
-              </section>
-              )}
               <section className="sidebar-nav-well" data-sidebar-nav-group="root">
                 <SidebarMenu>
                   {mailboxItems.map((item, index) => (
@@ -939,6 +1044,9 @@ export const Sidebar = memo(function Sidebar() {
               <span className="sidebar-typeahead-text">{typed.toUpperCase()}</span>
             </div>
           ) : null}
+          {state.listFill ? (
+            <SidebarSync fill={state.listFill} />
+          ) : null}
           <button
             className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
             type="button"
@@ -1000,6 +1108,12 @@ export const Sidebar = memo(function Sidebar() {
             >
               Mark all as read
             </MenuItem>
+            <AutoReadItems
+              nav={sideMenu.nav}
+              status={autoRead}
+              labelName={sidebarLabelName(sideMenu.nav, state.gmailLabels)}
+              onToggle={toggleAutoRead}
+            />
             {hideableStop(sideMenu.returnTo) ? (
               <>
                 <MenuDivider />
@@ -1048,6 +1162,46 @@ export const Sidebar = memo(function Sidebar() {
     </>
   );
 });
+
+function sidebarLabelName(nav: Nav, labels: { id: string; name: string }[]): string | undefined {
+  if (nav.kind !== "label") return undefined;
+  return labels.find((label) => label.id === nav.id)?.name;
+}
+
+function AutoReadItems({
+  nav,
+  status,
+  labelName,
+  onToggle,
+}: {
+  nav: Nav;
+  status: AutoReadStatus;
+  labelName?: string;
+  onToggle: (target: AutoReadTarget, on: boolean, name: string) => void;
+}) {
+  const menu = autoReadMenu(nav, labelName);
+  if (!menu) return null;
+  if (menu.kind === "categories") {
+    return (
+      <MenuSubmenu label="Mark new mail read" icon={<Icon name="mailOpen" size={14} />}>
+        {UNREAD_AUTO_READ.map((tab) => {
+          const on = status.categories.includes(tab.id);
+          return (
+            <MenuItem key={tab.id} checked={on} onClick={() => onToggle({ kind: "category", category: tab.id }, !on, tab.label)}>
+              {tab.label}
+            </MenuItem>
+          );
+        })}
+      </MenuSubmenu>
+    );
+  }
+  const on = autoReadOn(status, menu.target);
+  return (
+    <MenuItem icon={<Icon name="mailOpen" size={14} />} checked={on} onClick={() => onToggle(menu.target, !on, menu.toast)}>
+      Mark new mail read
+    </MenuItem>
+  );
+}
 
 function GroupHeading({
   id,

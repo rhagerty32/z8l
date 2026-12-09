@@ -116,6 +116,7 @@ export type ShortcutId =
   | "toggleSidebar"
   | "toggleConversationList"
   | "toggleInspector"
+  | "toggleVerticalLayout"
   | "focusPreviousSurface"
   | "focusNextSurface"
   | "openSettings"
@@ -694,21 +695,21 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "findInThread",
     section: "view",
     label: "Find in threads",
-    description: "Search every thread visible in the reading pane, including a split.",
+    description: "Search the attachment you're viewing. Otherwise search every thread in the reading pane, including a split.",
     default: { key: "f", meta: true },
   },
   {
     id: "findNext",
     section: "view",
     label: "Find next",
-    description: "Jump to the next match across visible threads.",
+    description: "Jump to the next match in the open attachment, or across visible threads.",
     default: { key: "g", meta: true },
   },
   {
     id: "findPrevious",
     section: "view",
     label: "Find previous",
-    description: "Jump to the previous match across visible threads.",
+    description: "Jump to the previous match in the open attachment, or across visible threads.",
     default: { key: "g", meta: true, shift: true },
   },
   {
@@ -735,36 +736,36 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   {
     id: "navPrimary",
     section: "go",
-    label: "Inbox / Primary",
-    description: "Show Inbox, or Primary when Gmail tabs (legacy) is on.",
+    label: "Inbox",
+    description: "Show Inbox.",
     default: { key: "2", meta: true },
   },
   {
     id: "navSocial",
     section: "go",
-    label: "Feed / Social",
-    description: "Show Feed, or Social when Gmail tabs (legacy) is on.",
+    label: "Social",
+    description: "Show Social.",
     default: { key: "3", meta: true, shift: true },
   },
   {
     id: "navPromotions",
     section: "go",
     label: "Promotions",
-    description: "Show Promotions, or Feed when z8l sort is on.",
+    description: "Show Promotions.",
     default: { key: "4", meta: true, shift: true },
   },
   {
     id: "navUpdates",
     section: "go",
-    label: "Paper Trail / Updates",
-    description: "Show Paper Trail, or Updates when Gmail tabs (legacy) is on.",
+    label: "Updates",
+    description: "Show Updates.",
     default: { key: "5", meta: true },
   },
   {
     id: "navForums",
     section: "go",
     label: "Forums",
-    description: "Show Forums, or Feed when z8l sort is on.",
+    description: "Show Forums.",
     default: { key: "6", meta: true },
   },
   {
@@ -916,6 +917,13 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     default: { key: "]" },
   },
   {
+    id: "toggleVerticalLayout",
+    section: "view",
+    label: "Vertical layout",
+    description: "Turn vertical layout on or off and keep it there. From Auto or window width, this switches the setting to Shortcut.",
+    default: { key: "v", meta: true, alt: true },
+  },
+  {
     id: "focusPreviousSurface",
     section: "navigation",
     label: "Previous surface",
@@ -981,11 +989,11 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
 ];
 
 const GO_KEYS: [ShortcutId, string, string, string][] = [
-  ["goKeyInbox", "Inbox", "i", "Inbox, or Primary in Gmail sorting"],
+  ["goKeyInbox", "Inbox", "i", "Inbox"],
   ["goKeyUnread", "Unread", "u", "Unread"],
   ["goKeyWaiting", "Waiting", "w", "Waiting on a reply"],
-  ["goKeyFeed", "Feed", "f", "Feed, or Social in Gmail sorting"],
-  ["goKeyPaper", "Paper Trail", "p", "Paper Trail, or Updates in Gmail sorting"],
+  ["goKeyFeed", "Social", "f", "Social"],
+  ["goKeyPaper", "Updates", "p", "Updates"],
   ["goKeySent", "Sent", "s", "Sent, when that mailbox is on"],
   ["goKeyDrafts", "Drafts", "d", "Drafts"],
   ["goKeyArchive", "Archive", "a", "Archive"],
@@ -1192,6 +1200,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   toggleSidebar: ["global"],
   toggleConversationList: ["global"],
   toggleInspector: ["global"],
+  toggleVerticalLayout: ["global"],
   focusPreviousSurface: ["global"],
   focusNextSurface: ["global"],
   openSettings: ["global"],

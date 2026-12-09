@@ -1,9 +1,10 @@
 import type { Clock } from "./gmailQuota.js";
 
 /**
- * A tiny Supabase Realtime (Phoenix, protocol 1.0.0, JSON text frames) client for exactly one private
- * Broadcast channel. Written by hand so the app does not ship supabase-js for one WebSocket. Only the parts
- * z8l needs: join with a JWT, heartbeat, receive "changed" pings, refresh the JWT in band, report closes.
+ * A tiny Supabase Realtime (Phoenix, protocol 1.0.0, JSON text frames) client. One socket carries the mailbox
+ * channel (receive-only "changed" pings) and, on the same connection, the typing rooms for the open thread.
+ * Written by hand so the app does not ship supabase-js. Join with a JWT, heartbeat, receive broadcasts,
+ * refresh a JWT in band, report closes.
  */
 
 export type SocketLike = {
@@ -40,9 +41,22 @@ export type RealtimeOptions = {
   onClosed(info: CloseInfo): void;
 };
 
+/** A second private channel on the mailbox socket. Used for typing rooms. */
+export type RealtimeRoom = {
+  /** Topic without the `realtime:` prefix, for example `type:<room id>`. */
+  topic: string;
+  jwt: string;
+  onJoined(): void;
+  /** The server rejected or closed this room. The mailbox socket stays up. */
+  onLeft(reason: string): void;
+  onBroadcast(event: string, payload: unknown): void;
+};
+
 export const HEARTBEAT_MS = 25_000;
 
 const AUTH_REASON = /jwt|token|unauthori[sz]ed|permission|expired|forbidden|not allowed/i;
+
+type RoomState = RealtimeRoom & { joinRef: string; joined: boolean };
 
 export class RealtimeChannel {
   private socket: SocketLike | null = null;
@@ -50,8 +64,10 @@ export class RealtimeChannel {
   private joinRef = "";
   private pendingHeartbeat: string | null = null;
   private joined = false;
+  private opened = false;
   private closed = false;
   private jwt: string;
+  private readonly rooms = new Map<string, RoomState>();
 
   constructor(private readonly options: RealtimeOptions) {
     this.jwt = options.jwt;
@@ -84,6 +100,46 @@ export class RealtimeChannel {
     this.send({ topic: this.fullTopic, event: "access_token", payload: { access_token: jwt }, ref: this.nextRef(), join_ref: this.joinRef });
   }
 
+  /**
+   * Join another private channel on this socket. A room that fails does not close the mailbox channel.
+   * Joining the mailbox topic itself is ignored.
+   */
+  joinRoom(room: RealtimeRoom): void {
+    if (this.closed || room.topic === this.options.topic) return;
+    const existing = this.rooms.get(room.topic);
+    if (existing) {
+      existing.jwt = room.jwt;
+      existing.onJoined = room.onJoined;
+      existing.onLeft = room.onLeft;
+      existing.onBroadcast = room.onBroadcast;
+      return;
+    }
+    const state: RoomState = { ...room, joinRef: "", joined: false };
+    this.rooms.set(room.topic, state);
+    if (this.opened) this.sendRoomJoin(state);
+  }
+
+  leaveRoom(topic: string): void {
+    const room = this.rooms.get(topic);
+    if (!room) return;
+    this.rooms.delete(topic);
+    if (!this.opened || !room.joinRef || this.closed || !this.socket) return;
+    this.send({ topic: `realtime:${topic}`, event: "phx_leave", payload: {}, ref: this.nextRef(), join_ref: room.joinRef });
+  }
+
+  /** Broadcast on a room that has finished joining. `self: false`, so the sender does not hear it back. */
+  broadcastRoom(topic: string, event: string, payload: Record<string, unknown>): void {
+    const room = this.rooms.get(topic);
+    if (!room?.joined || this.closed) return;
+    this.send({
+      topic: `realtime:${topic}`,
+      event: "broadcast",
+      payload: { type: "broadcast", event, payload },
+      ref: this.nextRef(),
+      join_ref: room.joinRef,
+    });
+  }
+
   close(): void {
     this.finish({ kind: "local", message: "closed" });
   }
@@ -105,19 +161,39 @@ export class RealtimeChannel {
     }
   }
 
+  private joinPayload(jwt: string): Record<string, unknown> {
+    return {
+      config: { broadcast: { ack: false, self: false }, presence: { enabled: false }, postgres_changes: [], private: true },
+      access_token: jwt,
+    };
+  }
+
   private join(): void {
+    this.opened = true;
     this.joinRef = this.nextRef();
     this.send({
       topic: this.fullTopic,
       event: "phx_join",
-      payload: {
-        config: { broadcast: { ack: false, self: false }, presence: { enabled: false }, postgres_changes: [], private: true },
-        access_token: this.jwt,
-      },
+      payload: this.joinPayload(this.jwt),
       ref: this.joinRef,
       join_ref: this.joinRef,
     });
+    for (const room of this.rooms.values()) {
+      if (!room.joinRef) this.sendRoomJoin(room);
+    }
     void this.heartbeatLoop();
+  }
+
+  private sendRoomJoin(room: RoomState): void {
+    room.joinRef = this.nextRef();
+    room.joined = false;
+    this.send({
+      topic: `realtime:${room.topic}`,
+      event: "phx_join",
+      payload: this.joinPayload(room.jwt),
+      ref: room.joinRef,
+      join_ref: room.joinRef,
+    });
   }
 
   private async heartbeatLoop(): Promise<void> {
@@ -146,6 +222,10 @@ export class RealtimeChannel {
     const { event, topic, payload, ref } = message;
     if (topic === "phoenix" && event === "phx_reply") {
       if (ref && ref === this.pendingHeartbeat) this.pendingHeartbeat = null;
+      return;
+    }
+    if (topic && topic !== this.fullTopic) {
+      this.receiveRoom(topic, event, payload, ref);
       return;
     }
     if (topic !== this.fullTopic) return;
@@ -186,10 +266,40 @@ export class RealtimeChannel {
     }
   }
 
+  /** A failed typing room must not tear down the mailbox socket. */
+  private receiveRoom(fullTopic: string, event: string | undefined, payload: any, ref: string | null | undefined): void {
+    const topic = fullTopic.startsWith("realtime:") ? fullTopic.slice("realtime:".length) : fullTopic;
+    const room = this.rooms.get(topic);
+    if (!room) return;
+    if (event === "phx_reply") {
+      if (ref !== room.joinRef) return;
+      if (payload?.status === "ok") {
+        room.joined = true;
+        room.onJoined();
+      } else {
+        this.rooms.delete(topic);
+        room.onLeft(replyReason(payload));
+      }
+      return;
+    }
+    if (event === "broadcast") {
+      if (!room.joined) return;
+      const inner = payload as { event?: unknown; payload?: unknown } | undefined;
+      if (typeof inner?.event !== "string") return;
+      room.onBroadcast(inner.event, inner.payload);
+      return;
+    }
+    if (event === "phx_error" || event === "phx_close" || (event === "system" && payload?.status === "error")) {
+      this.rooms.delete(topic);
+      room.onLeft(event === "system" ? replyReason(payload) : event);
+    }
+  }
+
   private finish(info: CloseInfo): void {
     if (this.closed) return;
     this.closed = true;
     this.joined = false;
+    this.rooms.clear();
     const socket = this.socket;
     this.socket = null;
     if (socket) {
@@ -209,6 +319,7 @@ function replyReason(payload: any): string {
   if (typeof response === "string") return response;
   if (typeof response?.reason === "string") return response.reason;
   if (typeof response?.error === "string") return response.error;
+  if (typeof payload?.message === "string") return payload.message;
   return "unknown";
 }
 

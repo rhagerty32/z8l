@@ -13,7 +13,7 @@ import {
   useWorkspaceFind,
 } from "../workspaceFind";
 
-const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google"] as const;
+const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google", "accountUnread"] as const;
 type ShellState = Pick<AppState, (typeof SHELL_KEYS)[number]>;
 
 export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: boolean }) {

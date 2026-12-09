@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -21,6 +22,9 @@ import {
   type MessagePreviewLength,
   type OutgoingAccent,
 } from "../appPrefs";
+import { formatShortcut, useShortcutBindings } from "../shortcuts";
+import { VERTICAL_LAYOUT, type LayoutTrigger } from "../verticalLayout";
+import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
 import {
   COLOR_PRESETS,
@@ -150,7 +154,7 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Color mode, sidebar theme, thread look, and window chrome on this device.</p>
+          <p>Color mode, layout, sidebar theme, thread look, and window chrome on this device.</p>
         </div>
       </header>
       <div className="settings-body settings-theme-body">
@@ -183,6 +187,8 @@ export function SettingsTheme() {
             })}
           </div>
         </AppearanceWell>
+
+        <LayoutWell />
 
         <AppearanceWell
           kicker="Color theme"
@@ -352,6 +358,102 @@ export function SettingsTheme() {
         </AppearanceWell>
       </div>
     </div>
+  );
+}
+
+const LAYOUT_OPTIONS: { id: LayoutTrigger; label: string; note: string }[] = [
+  { id: "display", label: "Auto", note: "Follows the display this window is on." },
+  { id: "width", label: "Window width", note: "On while the window is narrow enough." },
+  { id: "manual", label: "Shortcut", note: "Stays until you switch it." },
+];
+
+function LayoutWell() {
+  const prefs = useAppPrefs();
+  const bindings = useShortcutBindings();
+  const chord = formatShortcut(bindings.toggleVerticalLayout);
+  return (
+    <AppearanceWell
+      kicker="Layout"
+      note="Horizontal keeps the list beside the thread. Vertical stacks the sidebar and list above the thread."
+    >
+      <div className="layout-mode-picker" role="radiogroup" aria-label="Layout" data-theme-group="layout">
+        {LAYOUT_OPTIONS.map((option) => {
+          const active = prefs.layoutTrigger === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              data-theme-item=""
+              className={active ? "layout-mode-card is-active" : "layout-mode-card"}
+              onClick={() => {
+                if (option.id === "manual") {
+                  patchAppPrefs({ layoutTrigger: "manual", layoutManualVertical: currentVerticalOn() });
+                  return;
+                }
+                patchAppPrefs({ layoutTrigger: option.id });
+              }}
+            >
+              <LayoutDiagram trigger={option.id} />
+              <span className="layout-mode-copy">
+                <span className="layout-mode-label">
+                  {option.label}
+                  {active ? <Check size={12} strokeWidth={2.4} aria-hidden /> : null}
+                </span>
+                <span className="layout-mode-note">{option.note}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {prefs.layoutTrigger === "width" ? (
+        <BreakpointSlider value={prefs.layoutWidthBreakpoint} />
+      ) : null}
+      {prefs.layoutTrigger === "manual" ? (
+        <p className="layout-shortcut-note">
+          {chord ? <>Press {chord} to switch. </> : null}
+          Change the keys in Shortcuts. The View menu shows a check while vertical layout is on.
+        </p>
+      ) : null}
+    </AppearanceWell>
+  );
+}
+
+function BreakpointSlider({ value }: { value: number }) {
+  const min = VERTICAL_LAYOUT.breakpointMin;
+  const max = VERTICAL_LAYOUT.breakpointMax;
+  const fill = ((value - min) / (max - min)) * 100;
+  return (
+    <label className="layout-breakpoint">
+      <span className="layout-breakpoint-head">
+        <span>Vertical below</span>
+        <strong>{value.toLocaleString()} px</strong>
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={10}
+        value={value}
+        style={{ "--breakpoint-fill": `${fill}%` } as CSSProperties}
+        aria-valuetext={`${value} pixels`}
+        onChange={(event) => patchAppPrefs({ layoutWidthBreakpoint: Number(event.target.value) })}
+      />
+      <span className="layout-breakpoint-scale" aria-hidden>
+        <span>{min.toLocaleString()}</span>
+        <span>{max.toLocaleString()}</span>
+      </span>
+    </label>
+  );
+}
+
+function LayoutDiagram({ trigger }: { trigger: LayoutTrigger }) {
+  return (
+    <span className={`layout-diagram is-${trigger}`} aria-hidden>
+      <span />
+      <span />
+    </span>
   );
 }
 

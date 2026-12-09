@@ -149,6 +149,15 @@ export type Conversation = {
   userLabelIDs?: string[];
   forkParentID?: string;
   forkMessageIDs?: string[];
+  /** List row, so the window does not need this thread's messages loaded. */
+  preview?: string;
+  messageCount?: number;
+  attachmentCount?: number;
+  lastFrom?: string;
+  hasDraft?: boolean;
+  hasScheduled?: boolean;
+  /** Soonest queued send, when `hasScheduled`. */
+  scheduledAt?: string;
 };
 
 export type Nav =
@@ -156,6 +165,7 @@ export type Nav =
   | { kind: "waiting" }
   | { kind: "snoozed" }
   | { kind: "scheduled" }
+  | { kind: "all" }
   | { kind: "tab"; tab: InboxTab }
   | { kind: "z8l"; bucket: Z8lBucket }
   | { kind: "mailbox"; mailbox: Mailbox }

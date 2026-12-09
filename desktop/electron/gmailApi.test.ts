@@ -161,6 +161,31 @@ test("an empty Drafts list (200 with no body) is no drafts", async () => {
   assert.deepEqual((await client.draftIdsForMessages(["m1"])).size, 0);
 });
 
+test("account unread asks Gmail for UNREAD, SPAM, and TRASH thread counts", async () => {
+  const paths: string[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      paths.push(url.pathname);
+      assert.equal(url.searchParams.get("fields"), "threadsUnread,threadsTotal,messagesUnread");
+      const counts: Record<string, number> = {
+        "/gmail/v1/users/me/labels/UNREAD": 40,
+        "/gmail/v1/users/me/labels/SPAM": 6,
+        "/gmail/v1/users/me/labels/TRASH": 2,
+      };
+      return new Response(JSON.stringify({ threadsUnread: counts[url.pathname] ?? 0, messagesUnread: 0 }), {
+        status: 200,
+      });
+    },
+  });
+  assert.equal(await client.accountUnread(), 32);
+  assert.deepEqual(paths.sort(), [
+    "/gmail/v1/users/me/labels/SPAM",
+    "/gmail/v1/users/me/labels/TRASH",
+    "/gmail/v1/users/me/labels/UNREAD",
+  ]);
+});
+
 test("deleteDraft issues DELETE users/me/drafts/{id}", async () => {
   const seen: Seen[] = [];
   const client = new GmailAPIClient("token", { fetchImpl: draftsFake({}, seen) });
@@ -168,4 +193,37 @@ test("deleteDraft issues DELETE users/me/drafts/{id}", async () => {
   assert.equal(seen.length, 1);
   assert.equal(seen[0]!.method, "DELETE");
   assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/drafts/r-9");
+});
+
+test("mark-read filters list, create, and delete on settings/filters", async () => {
+  const seen: { method: string; url: URL; body?: string }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input, init) => {
+      const url = new URL(String(input));
+      seen.push({ method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? init.body : undefined });
+      if ((init?.method ?? "GET") === "GET") {
+        return new Response(
+          JSON.stringify({
+            filter: [{ id: "f1", criteria: { query: "category:promotions" }, action: { removeLabelIds: ["UNREAD"] } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (init?.method === "POST") return new Response(JSON.stringify({ id: "f2" }), { status: 200 });
+      return new Response(null, { status: 204 });
+    },
+  });
+  const listed = await client.listFilters();
+  assert.equal(listed[0]?.id, "f1");
+  await client.createFilter("category:social");
+  await client.deleteFilter("f 1");
+  assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/settings/filters");
+  assert.equal(seen[0]!.url.searchParams.get("fields"), "filter(id,criteria,action),nextPageToken");
+  assert.equal(seen[1]!.method, "POST");
+  assert.deepEqual(JSON.parse(seen[1]!.body!), {
+    criteria: { query: "category:social" },
+    action: { removeLabelIds: ["UNREAD"] },
+  });
+  assert.equal(seen[2]!.method, "DELETE");
+  assert.equal(seen[2]!.url.pathname, "/gmail/v1/users/me/settings/filters/f%201");
 });

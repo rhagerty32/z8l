@@ -1,3 +1,4 @@
+import type { StatsFacts } from "../electron/statsFacts.ts";
 import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
 import type { AttachmentDrag } from "./attachmentDrag.ts";
 import type { LoadOlderRequest, LoadOlderResult } from "./olderMail.ts";
@@ -23,6 +24,7 @@ export type SearchMailResult = {
   stale?: boolean;
   error?: string;
 };
+import type { AutoReadStatus, AutoReadTarget } from "./autoReadMenu.ts";
 import type { Account, Conversation, GmailLabel, Message, Person } from "./types.ts";
 
 export type StoredShortcutBinding = { key: string; meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean };
@@ -31,7 +33,14 @@ export type StoredShortcutPrefs = {
   bindings: Record<string, StoredShortcutBinding>;
   labels: Record<string, StoredShortcutBinding>;
 };
-export type MenuShortcutItem = { group: string; id: string; label: string; binding: StoredShortcutBinding | null };
+export type MenuShortcutItem = {
+  group: string;
+  id: string;
+  label: string;
+  binding: StoredShortcutBinding | null;
+  /** View menu checkbox. Omitted on ordinary rows. */
+  checked?: boolean;
+};
 
 export type AppIconStyle = "system" | "light" | "dark" | "clear";
 
@@ -84,6 +93,22 @@ export type Bootstrap = {
   syncLabel: string;
   /** A sync is running and the account has never finished one (see SyncProgress). */
   firstSync: boolean;
+  /** Unread threads outside spam and trash. Null before Gmail has answered. */
+  accountUnread: number | null;
+  /** Thread counts for inbox, categories, mailboxes, and user labels. Null before Gmail has answered. */
+  labelCounts: Record<string, { threadsUnread: number; threadsTotal: number }> | null;
+  /** Newest-first Gmail thread ids the thread list may show, per list. Missing until the walk has started. */
+  listPrefixes?: Record<string, string[]>;
+  /** Threads downloaded toward the local cap. Null when that fill is not running. */
+  listFill?: {
+    have: number;
+    goal: number;
+    saved?: number;
+    list?: string;
+    cap?: number | null;
+    until?: number | null;
+    oldest?: number | null;
+  } | null;
   account: Account | null;
   people: Record<string, Person>;
   conversations: Conversation[];
@@ -312,47 +337,15 @@ export type WebhookPostResult = {
   failure?: "invalid" | "auth" | "not-found" | "paused" | "rate-limit" | "server" | "timeout" | "network";
 };
 
-export type TailscalePeer = {
-  ip: string;
-  hostname: string;
-  online: boolean;
-  loginName: string;
-  displayName: string;
-  tagged: boolean;
-  z8l: boolean;
-  z8lEmail: string | null;
-  z8lName: string | null;
-  z8lSeenAt?: number | null;
-};
-
-export type TailscaleActiveUser = {
-  email: string;
-  name: string;
-  seenAt: number;
-  active: boolean;
-};
-
-export type TailscaleTyper = {
+/** Someone drafting in a thread you also have open. `ids` are the shared Message-IDs. */
+export type TypingPeer = {
   email: string;
   name: string;
   ids: string[];
 };
 
-export type TailscaleSnapshot = {
-  cliFound: boolean;
-  backendState: string;
-  connected: boolean;
-  listening: boolean;
-  help: string;
-  checked?: boolean;
-  statusError?: "timeout" | "exec" | "parse" | "gui" | "daemon" | null;
-  listenError?: string | null;
-  lastConnectedAt?: number | null;
-  tailnet: string | null;
-  self: { hostname: string; ip: string; loginName: string; displayName: string } | null;
-  peers: TailscalePeer[];
-  activeUsers?: TailscaleActiveUser[];
-  typers: TailscaleTyper[];
+export type TypingSnapshot = {
+  typers: TypingPeer[];
 };
 
 export type HubSpotKind = "contact" | "company" | "deal";
@@ -441,11 +434,17 @@ export type DesktopAPI = {
   resync: () => Promise<void>;
   /** Next page of the mailbox, tab, or label on screen. */
   loadOlder?: (request: LoadOlderRequest) => Promise<LoadOlderResult>;
+  /** Download later pages of that list while the user reads, up to the local cap. */
+  prefetchOlder?: (request: LoadOlderRequest) => Promise<void>;
   /** One page of Gmail search across the whole mailbox. */
   searchMail?: (request: SearchMailRequest) => Promise<SearchMailResult>;
   /** Command-bar Files: one page of Gmail mail with files, cached into the mailbox. */
   searchFiles?: (request: SearchFilesRequest) => Promise<SearchFilesResult>;
   hydrateThread: (id: string) => Promise<void>;
+  /** Threads, messages, and database bytes stored on this Mac. */
+  mailUsage?: () => Promise<{ threads: number; messages: number; bytes: number }>;
+  /** Daily totals and local-hour counts. The messages stay in SQLite. */
+  statsFacts?: (timeZone: string) => Promise<StatsFacts>;
   /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (ids: string[]) => Promise<void>;
   /** Message-ID header for a cached message: a cache read, or one metadata fetch when it was never stored. */
@@ -455,6 +454,10 @@ export type DesktopAPI = {
   /** Open this thread in a window with no sidebar or inbox list. */
   popThread?: (conversationID: string) => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
+  /** Where attachments are saved. `custom` is false when that is the system Downloads folder. */
+  downloadFolder?: () => Promise<{ path: string; custom: boolean }>;
+  chooseDownloadFolder?: () => Promise<{ path: string; custom: boolean }>;
+  resetDownloadFolder?: () => Promise<{ path: string; custom: boolean }>;
   /** Saved content hashes for these Gmail messages, keyed `gmailMessageID|partKey`. A local read, no Gmail call. */
   attachmentHashes?: (gmailMessageIDs: string[]) => Promise<Record<string, string>>;
   /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
@@ -472,6 +475,13 @@ export type DesktopAPI = {
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
   markRead: (id: string) => Promise<void>;
+  /** Gmail filters that mark new mail read, so the sidebar can show a check. */
+  autoReadFilters?: () => Promise<AutoReadStatus>;
+  /** Create or delete the mark-read filter for one sidebar stream. Existing mail is unchanged. */
+  setAutoRead?: (
+    target: AutoReadTarget,
+    on: boolean,
+  ) => Promise<{ ok: true; status: AutoReadStatus } | { ok: false; error: string }>;
   markUnread: (id: string) => Promise<void>;
   pin: (id: string, pinned: boolean) => Promise<void>;
   persistFork?: (payload: {
@@ -505,6 +515,9 @@ export type DesktopAPI = {
   slackListConversations?: (query: string) => Promise<SlackConversation[]>;
   slackSend?: (payload: SlackSendPayload) => Promise<void>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
+  /** True when the display under this window is taller than it is wide. */
+  displayPortrait?: () => Promise<boolean>;
+  onDisplayPortrait?: (callback: (portrait: boolean) => void) => () => void;
   /** Saved app icon at window creation, so Settings paints it without waiting on IPC. */
   initialAppIcon?: AppIconStyle | null;
   appIcon?: () => Promise<AppIconStyle>;
@@ -564,13 +577,10 @@ export type DesktopAPI = {
     threadId?: string;
     prompt?: string;
   }) => Promise<WebhookPostResult>;
-  tailscale?: () => Promise<TailscaleSnapshot>;
-  /** Open the Tailscale app (or its download page if it cannot be opened). */
-  openTailscale?: () => Promise<"opened" | "download">;
-  /** Rebind the teammate channel and recheck Tailscale right now. */
-  retryTailscale?: () => Promise<void>;
-  setTailscaleIdentity?: (identity: { email: string; name: string }) => Promise<void> | void;
-  setTailscaleTyping?: (payload: { ids: string[]; typing: boolean }) => Promise<void> | void;
+  /** Typers on threads this window has open. Empty until the relay socket is up. */
+  typing?: () => Promise<TypingSnapshot>;
+  setTyping?: (payload: { ids: string[]; typing: boolean; email: string; name: string }) => void;
+  onTyping?: (callback: (snapshot: TypingSnapshot) => void) => () => void;
   /** Write attachment bytes to a temp file so a later drag can leave the app. */
   stageAttachmentFile?: (payload: AttachmentFileStage) => Promise<boolean>;
   /** Drag the temp file. Sync, during dragstart. The receiver copies it; z8l deletes it later. */
@@ -591,7 +601,6 @@ export type DesktopAPI = {
   openedConversation?: (id: string) => void;
   /** ⌘W in the main window. Pop-out windows close themselves instead. */
   onCloseThread?: (callback: () => void) => () => void;
-  onTailscale?: (callback: (snapshot: TailscaleSnapshot) => void) => () => void;
 };
 
 export function desktopAPI(): DesktopAPI | null {

@@ -87,6 +87,7 @@ function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null
   if (root?.querySelector(".settings-theme.is-editing")) return true;
   if (root?.querySelector(".settings-accounts.is-signing")) return true;
   if (target instanceof HTMLElement && target.closest(".label-settings-edit")) return true;
+  if (target instanceof HTMLElement && target.closest(".stats-name-edit")) return true;
   return false;
 }
 

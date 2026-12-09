@@ -77,6 +77,56 @@ export async function signInWithGoogle(): Promise<GoogleSession> {
   return session;
 }
 
+/**
+ * Ask Google for scopes the current sign-in does not have yet. Keeps the refresh token when
+ * Google does not issue a new one. No-op when those scopes are already stored.
+ */
+export async function grantScopes(scopes: string[]): Promise<void> {
+  const session = tokenStore.load();
+  if (!session) throw new GoogleAuthError("Not signed in with Google.");
+  const missing = scopes.filter((scope) => !session.scopes.includes(scope));
+  if (missing.length === 0) return;
+  const clientID = googleConfig.clientID();
+  if (!clientID) throw new GoogleAuthError(googleMissingClientMessage());
+
+  cancelGoogleSignIn();
+  const pkce = makePKCE();
+  const state = randomURLSafe();
+  const { code, redirectUri } = await waitForCode({
+    state,
+    challenge: pkce.challenge,
+    clientID,
+    scopes: missing,
+    loginHint: session.email,
+  });
+  const tokens = await exchangeCode({
+    clientID,
+    code,
+    redirectUri,
+    verifier: pkce.verifier,
+  });
+  const granted = (tokens.scope ?? "").split(/\s+/).filter(Boolean);
+  const nextScopes = [...new Set([...session.scopes, ...granted])];
+  if (missing.some((scope) => !nextScopes.includes(scope))) {
+    throw new GoogleAuthError("Google did not grant filter access.");
+  }
+  const current = tokenStore.load() ?? session;
+  tokenStore.save({
+    ...current,
+    accessToken: tokens.access_token,
+    expiry: Date.now() + tokens.expires_in * 1000,
+    refreshToken: tokens.refresh_token || current.refreshToken,
+    scopes: nextScopes,
+  });
+}
+
+/** Forget one stored scope so the next grant asks Google again. The refresh token stays. */
+export function dropGrantedScope(scope: string): void {
+  const session = tokenStore.load();
+  if (!session || !session.scopes.includes(scope)) return;
+  tokenStore.save({ ...session, scopes: session.scopes.filter((item) => item !== scope) });
+}
+
 function waitForCode(args: {
   state: string;
   challenge: string;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fileSearchRequest, gmailFileSearchText, gmailSearchText, listUntilNew, olderQuery, searchCursorKey, searchQuery, type ThreadIdPage } from "./olderMail.js";
+import { admitToPrefixes, contiguousPrefix, extendPrefix, fileSearchRequest, forwardFill, gmailFileSearchText, gmailSearchText, listFillProgress, listUntilNew, olderPrefetchRoom, olderQuery, readyPrefixLength, searchCursorKey, searchQuery, OLDER_PREFETCH_THREADS, type ThreadIdPage } from "./olderMail.js";
 
 function pages(list: ThreadIdPage[]) {
   const seen: (string | undefined)[] = [];
@@ -15,6 +15,19 @@ function pages(list: ThreadIdPage[]) {
     },
   };
 }
+
+test("keeps reading until a full chunk of new threads is collected", async () => {
+  const source = pages([
+    { ids: ["a", "b"], nextPageToken: "1" },
+    { ids: ["b", "c", "d"], nextPageToken: "2" },
+    { ids: ["e", "f", "g"], nextPageToken: "3" },
+  ]);
+  const found = await listUntilNew(new Set(["a"]), undefined, source.list, 4, 4);
+  assert.deepEqual(found.ids, ["b", "c", "d", "e", "f", "g"]);
+  assert.equal(found.nextToken, "3");
+  assert.equal(found.exhausted, false);
+  assert.deepEqual(source.seen, [undefined, "1", "2"]);
+});
 
 test("stops on the first page that has a thread we do not have", async () => {
   const source = pages([
@@ -56,12 +69,101 @@ test("mailbox, tab, and label lists map to a cursor key", () => {
   assert.deepEqual(olderQuery({ kind: "mailbox", mailbox: "inbox" }), {
     key: "box:inbox",
     labelIds: ["INBOX"],
-    pageSize: 10,
+    pageSize: 50,
   });
   assert.equal(olderQuery({ kind: "z8l" })?.key, "box:inbox");
   assert.deepEqual(olderQuery({ kind: "tab", tab: "promotions" })?.labelIds, ["INBOX", "CATEGORY_PROMOTIONS"]);
   assert.equal(olderQuery({ kind: "label", id: "Label_42" })?.key, "label:Label_42");
   assert.equal(olderQuery({ kind: "mailbox", mailbox: "archive" })?.query, "-in:inbox -in:sent -in:draft -in:spam -in:trash");
+  assert.deepEqual(olderQuery({ kind: "unread" }), {
+    key: "q:unread",
+    query: "is:unread -in:spam -in:trash",
+    pageSize: 50,
+  });
+  assert.deepEqual(olderQuery({ kind: "all" }), {
+    key: "q:all",
+    query: "-in:spam -in:trash",
+    pageSize: 50,
+  });
+});
+
+test("a prefix stops at the first page that is not fully downloaded", async () => {
+  const source = pages([
+    { ids: ["a", "b"], nextPageToken: "1" },
+    { ids: ["c", "d"], nextPageToken: "2" },
+    { ids: ["e", "f"], nextPageToken: "3" },
+  ]);
+  const found = await contiguousPrefix(new Set(["a", "b", "c", "d"]), source.list);
+  assert.deepEqual(found.ids, ["a", "b", "c", "d"]);
+  assert.equal(found.nextToken, "2");
+  assert.equal(found.exhausted, false);
+  assert.deepEqual(source.seen, [undefined, "1", "2"]);
+});
+
+test("a finished list and a hole on the first page both have an obvious cursor", async () => {
+  const done = pages([{ ids: ["a"], nextPageToken: undefined }]);
+  const finished = await contiguousPrefix(new Set(["a"]), done.list);
+  assert.deepEqual(finished.ids, ["a"]);
+  assert.equal(finished.nextToken, "");
+  assert.equal(finished.exhausted, true);
+
+  const hole = pages([{ ids: ["a", "b"], nextPageToken: "1" }]);
+  const open = await contiguousPrefix(new Set(["a"]), hole.list);
+  assert.deepEqual(open.ids, []);
+  assert.equal(open.nextToken, undefined);
+});
+
+test("extending a prefix keeps Gmail's order and does not duplicate", () => {
+  assert.deepEqual(extendPrefix(["a", "b"], ["b", "c"]), ["a", "b", "c"]);
+});
+
+test("background fill stops at the cap and when Gmail has no more", () => {
+  assert.equal(OLDER_PREFETCH_THREADS, 5000);
+  assert.equal(olderPrefetchRoom(0, false), true);
+  assert.equal(olderPrefetchRoom(4999, false), true);
+  assert.equal(olderPrefetchRoom(5000, false), false);
+  assert.equal(olderPrefetchRoom(10, true), false);
+});
+
+test("the sidebar fill is the threads on hand against the cap", () => {
+  assert.deepEqual(listFillProgress(1200, false, true), { have: 1200, goal: 5000 });
+  assert.equal(listFillProgress(1200, false, false), null);
+  assert.equal(listFillProgress(1200, true, true), null);
+  assert.equal(listFillProgress(5000, false, true), null);
+});
+
+test("an open-ended fill never steps the percent backward", () => {
+  const at = (have: number) => {
+    const goal = Math.ceil(Math.max(have + 1, have / 0.75));
+    return { have, goal };
+  };
+  const earlier = at(4500);
+  const later = at(4501);
+  assert.equal(Math.floor((earlier.have / earlier.goal) * 100), 75);
+  assert.equal(Math.floor((later.have / later.goal) * 100), 74);
+  assert.deepEqual(forwardFill(earlier, later, true), earlier);
+  assert.deepEqual(forwardFill(later, at(4509), true), at(4509));
+  assert.deepEqual(forwardFill(earlier, { have: 100, goal: 5000 }, false), { have: 100, goal: 5000 });
+  assert.equal(forwardFill(earlier, null, true), null);
+});
+
+test("a page is shown only through the first thread that is not ready", () => {
+  const ready = new Set(["a", "c"]);
+  assert.equal(readyPrefixLength(["a", "b", "c"], ready), 1);
+  assert.equal(readyPrefixLength(["a", "c"], ready), 2);
+  assert.equal(readyPrefixLength(["b"], ready), 0);
+  assert.equal(readyPrefixLength([], ready), 0);
+});
+
+test("new mail is added at the front of lists that already have a prefix", () => {
+  const next = admitToPrefixes(
+    { "box:inbox": ["old"] },
+    [{ gmailThreadID: "new", mailbox: "inbox", inboxTab: "primary", unread: true }],
+  );
+  assert.deepEqual(next["box:inbox"], ["new", "old"]);
+  assert.deepEqual(next["box:tab:primary"], undefined);
+  const withTab = admitToPrefixes(next, [{ gmailThreadID: "new", mailbox: "inbox", inboxTab: "primary", unread: true }]);
+  assert.equal(withTab["box:tab:primary"], undefined);
 });
 
 test("a search query is Gmail q, unchanged, with a stable cursor key", () => {

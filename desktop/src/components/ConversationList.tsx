@@ -17,7 +17,9 @@ import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
 import { desktopAPI } from "../desktopApi";
-import { loadOlderRequest } from "../olderMail";
+import { backfillWire } from "../backfillPlan";
+import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
+import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
 import { actions, leaveThreadHover, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
 import { labelSwatch } from "../labelStorage";
@@ -36,6 +38,7 @@ import {
   clearRowSelection,
 } from "../threadBulk";
 import { pruneToVisible, registerListViewport, useThreadMultiSelect } from "../threadMultiSelect";
+import { VERTICAL_LAYOUT } from "../verticalLayout";
 import {
   CONV_ROW_HEIGHT,
   LIST_OVERSCAN_ROWS,
@@ -172,10 +175,6 @@ function handleRowChromeKeys(
   }
 }
 
-const OLDER_NEAR_PX = 480;
-/** Pages to keep fetching while this view's list is not growing (a z8l bucket hides most of Inbox). */
-const OLDER_MISS_CAP = 8;
-
 const LIST_KEYS = [
   "conversations",
   "messages",
@@ -193,6 +192,9 @@ const LIST_KEYS = [
   "syncFraction",
   "firstSync",
   "authError",
+  "accountUnread",
+  "labelCounts",
+  "listPrefixes",
 ] as const;
 
 /** What a row needs to name people. Changes only when the roster or the account does. */
@@ -209,6 +211,15 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const checkedIds = useMemo(() => new Set(multi.ids), [multi.ids]);
   const pinned = useMemo(() => listed.filter((c) => c.pinnedAt), [listed]);
   const rest = useMemo(() => listed.filter((c) => !c.pinnedAt), [listed]);
+  const olderKey = useMemo(() => {
+    const query = state.search.trim();
+    const remote =
+      state.remoteSearch && state.remoteSearch.query === query
+        ? { query: state.remoteSearch.query, exhausted: state.remoteSearch.exhausted }
+        : null;
+    const request = loadOlderRequest(state.nav, query, remote);
+    return request ? JSON.stringify(request) : "";
+  }, [state.nav, state.search, state.remoteSearch]);
   const restIndex = useMemo(() => indexById(rest.map((c) => c.id)), [rest]);
   const rowPeople = useMemo<RowPeople>(
     () => ({ account: state.account, google: state.google, people: state.people }),
@@ -258,40 +269,62 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   restCount.current = rest.length;
   const restRef = useRef(rest);
   restRef.current = rest;
-  /** Row to keep parked while an older page streams in. */
-  const scrollHold = useRef<{ id: string; viewportOffset: number } | null>(null);
-  const applyingScrollHold = useRef(false);
+  /** Row parked at the top of the viewport, so a page can sort in without moving what you're reading. */
+  const scrollAnchor = useRef<{ id: string; offset: number } | null>(null);
+  const rowHeightRef = useRef(CONV_ROW_HEIGHT);
+  const [wideRows, setWideRows] = useState(false);
 
   const measureWindow = useCallback(() => {
     const scroller = scrollRef.current;
     const rows = rowsRef.current;
     if (!scroller) return;
+    const rowHeight = rowHeightRef.current;
     const rowsTop = rows ? rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : 0;
     geometry.current = { offset: rowsTop, viewport: scroller.clientHeight };
     const next = rowWindow({
       scrollTop: scroller.scrollTop,
       viewportHeight: scroller.clientHeight,
       offset: rowsTop,
-      rowHeight: CONV_ROW_HEIGHT,
+      rowHeight,
       count: restCount.current,
     });
     setWin((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+    const list = restRef.current;
+    const index = Math.min(list.length - 1, Math.max(0, Math.floor((scroller.scrollTop - rowsTop) / rowHeight)));
+    const row = list[index];
+    if (!row) return;
+    scrollAnchor.current = { id: row.id, offset: rowsTop + index * rowHeight - scroller.scrollTop };
   }, []);
 
   useLayoutEffect(() => {
-    measureWindow();
     const scroller = scrollRef.current;
-    const frozen = scrollHold.current;
-    if (!scroller || !frozen) return;
-    const index = restIndex.get(frozen.id);
+    const anchor = scrollAnchor.current;
+    measureWindow();
+    if (!scroller || !anchor || scroller.scrollTop <= 0) return;
+    const index = restIndex.get(anchor.id);
     if (index === undefined) return;
-    const rowTop = geometry.current.offset + index * CONV_ROW_HEIGHT;
-    const next = Math.max(0, rowTop - frozen.viewportOffset);
+    const next = Math.max(0, geometry.current.offset + index * rowHeightRef.current - anchor.offset);
     if (Math.abs(scroller.scrollTop - next) <= 1) return;
-    applyingScrollHold.current = true;
     scroller.scrollTop = next;
-    applyingScrollHold.current = false;
-  }, [measureWindow, rest.length, pinned.length, listed.length === 0, restIndex]);
+    measureWindow();
+  }, [measureWindow, rest, pinned.length, listed.length === 0, restIndex]);
+
+  useEffect(() => {
+    const pane = listRef.current;
+    if (!pane) return;
+    const apply = () => {
+      const wide = pane.clientWidth >= VERTICAL_LAYOUT.wideListMin;
+      const next = wide ? VERTICAL_LAYOUT.wideRowHeight : CONV_ROW_HEIGHT;
+      const changed = rowHeightRef.current !== next;
+      rowHeightRef.current = next;
+      setWideRows(wide);
+      if (changed) measureWindow();
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [measureWindow, VERTICAL_LAYOUT.wideRowHeight]);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -312,7 +345,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const olderRequest = loadOlderRequest(state.nav, searchQuery, remoteForPage);
   const searchLoadingRef = useRef(false);
   searchLoadingRef.current = Boolean(state.remoteSearch?.loading);
-  const olderKey = olderRequest ? JSON.stringify(olderRequest) : "";
   const olderRequestRef = useRef(olderRequest);
   olderRequestRef.current = olderRequest;
   const showsMailRef = useRef(showsMail(state));
@@ -349,18 +381,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       request.kind === "search" ? actions().loadMoreSearch() : api?.loadOlder ? api.loadOlder(request) : null;
     if (!run) return;
     page.busy = true;
-    if (!scrollHold.current) {
-      const rows = restRef.current;
-      const index = Math.min(
-        rows.length - 1,
-        Math.max(0, Math.floor((scroller.scrollTop - geometry.current.offset) / CONV_ROW_HEIGHT)),
-      );
-      const anchor = rows[index];
-      if (anchor) {
-        const rowTop = geometry.current.offset + index * CONV_ROW_HEIGHT;
-        scrollHold.current = { id: anchor.id, viewportOffset: rowTop - scroller.scrollTop };
-      }
-    }
     const visibleBefore = listedCount.current;
     let failed = false;
     setLoadingOlder(true);
@@ -380,36 +400,51 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
         if (older.current.key !== key) return;
         older.current.busy = false;
         setLoadingOlder(false);
-        // Wait until the rows from this page have rendered, then see if this list grew.
-        window.setTimeout(() => {
-          if (older.current.key !== key || older.current.exhausted) {
-            scrollHold.current = null;
-            return;
-          }
-          const grew = !failed && listedCount.current > visibleBefore;
-          older.current.misses = grew ? 0 : older.current.misses + 1;
-          const el = scrollRef.current;
-          const gap = el ? el.scrollHeight - el.clientHeight - el.scrollTop : Infinity;
-          if (older.current.misses >= OLDER_MISS_CAP || gap > OLDER_NEAR_PX) scrollHold.current = null;
-          considerOlder();
-        }, 0);
+        // Wait until the new rows have been laid out, then see if this list grew.
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            if (older.current.key !== key || older.current.exhausted) return;
+            const el = scrollRef.current;
+            const gap = el ? el.scrollHeight - el.clientHeight - el.scrollTop : Infinity;
+            const step = olderFollowUp({
+              grew: !failed && listedCount.current > visibleBefore,
+              misses: older.current.misses,
+              gap,
+            });
+            older.current.misses = step.misses;
+            setOlderStalled(step.stalled);
+            if (step.again) considerOlder();
+          });
+        });
       });
   }, []);
 
   useEffect(() => {
     older.current = { key: olderKey, busy: false, exhausted: false, misses: 0, away: true };
-    scrollHold.current = null;
     setLoadingOlder(false);
     setOlderStalled(false);
     setOlderExhausted(false);
   }, [olderKey]);
 
+  const backfill = prefs.backfill;
+  const backfillKey = backfill.mode === "threads" ? `threads:${backfill.threads}` : `days:${backfill.days}`;
+  useEffect(() => {
+    if (!olderKey) return;
+    const request = olderRequestRef.current;
+    if (!request || request.kind === "search") return;
+    const prefixKey = listPrefixKey(state.nav);
+    const have = prefixKey ? (state.listPrefixes?.[prefixKey]?.length ?? 0) : 0;
+    const times = state.conversations.map((conversation) => Date.parse(conversation.lastMessageAt));
+    void desktopAPI()?.prefetchOlder?.({
+      ...request,
+      backfill: backfillWire(backfill, have, times, Date.now()),
+    });
+  }, [olderKey, backfillKey]);
+
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
     const onScroll = () => {
-      if (applyingScrollHold.current) return;
-      scrollHold.current = null;
       const gap = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
       const near = gap <= OLDER_NEAR_PX;
       if (near && older.current.away && !older.current.busy) {
@@ -437,7 +472,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
         if (!scroller || index === undefined) return;
         const target = revealScrollTop({
           index,
-          rowHeight: CONV_ROW_HEIGHT,
+          rowHeight: rowHeightRef.current,
           offset: geometry.current.offset,
           scrollTop: scroller.scrollTop,
           viewportHeight: scroller.clientHeight,
@@ -639,6 +674,16 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     }
   }, [listedKey, state.selectedID]);
 
+  const navResolved = resolveNav(state.nav, prefs.inboxSortMode);
+  const remoteHere = remoteNavCount(state.labelCounts, navResolved);
+  const listStillRemote =
+    listed.length === 0 &&
+    !olderExhausted &&
+    !state.authError &&
+    remoteHere !== null &&
+    remoteHere > 0 &&
+    Boolean(olderRequest);
+
   const rowCommon = {
     people: rowPeople,
     labels: state.gmailLabels,
@@ -650,7 +695,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   return (
     <section
       ref={listRef}
-      className={drag.zone?.type === "eject" ? "list-pane is-eject-target" : "list-pane"}
+      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", wideRows ? "is-wide" : ""].filter(Boolean).join(" ")}
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
@@ -667,8 +712,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             <div className="list-sync-label" title={state.syncLabel}>
               {state.syncLabel}
             </div>
-          ) : listed.length > 0 ? (
-            <div className="list-count">{listed.length}</div>
           ) : null}
         </div>
         <div className="list-header-actions">
@@ -719,8 +762,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       {multi.ids.length > 0 ? <SelectionBar ids={multi.ids} /> : null}
       <div className="list-scroll" ref={scrollRef}>
         {listed.length === 0 ? (
-          firstSyncFailed ? null : vacant.tone === "loading" ? (
-            <ListSkeleton label={vacant.title} />
+          firstSyncFailed ? null : listStillRemote || vacant.tone === "loading" ? (
+            <ListSkeleton label={listStillRemote ? (navResolved.kind === "unread" ? "Loading unread" : "Loading mail") : vacant.title} />
           ) : (
             <EmptyState
               tone={vacant.tone}
@@ -750,7 +793,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             <div
               ref={rowsRef}
               className="list-rows"
-              style={{ height: rowsHeight(rest.length, CONV_ROW_HEIGHT), "--conv-row-height": `${CONV_ROW_HEIGHT}px` } as CSSProperties}
+              style={{ height: rowsHeight(rest.length, rowHeightRef.current), "--conv-row-height": `${rowHeightRef.current}px` } as CSSProperties}
             >
               {shown.map((index) => {
                 const c = rest[index]!;
@@ -759,7 +802,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                     key={c.id}
                     conversation={c}
                     messages={state.messages[c.id] ?? NO_MESSAGES}
-                    top={index * CONV_ROW_HEIGHT}
+                    top={index * rowHeightRef.current}
                     selected={state.selectedID === c.id}
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
@@ -772,14 +815,14 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             {firstSyncing ? <ListSkeleton label={state.syncLabel} trailing /> : null}
           </>
         )}
-        {olderRequest && showsMail(state) && !firstSyncing && !firstSyncFailed && !olderExhausted && (loadingOlder || olderStalled) ? (
-          <div className="list-older">
-            {loadingOlder ? (
-              <span>{olderRequest.kind === "search" ? "Searching Gmail…" : "Loading older mail…"}</span>
-            ) : (
+        {olderRequest && showsMail(state) && !firstSyncing && !firstSyncFailed && !olderExhausted ? (
+          <div className="list-older" aria-live="polite">
+            {olderStalled && !loadingOlder ? (
               <button type="button" onClick={resumeOlder}>
                 {olderRequest.kind === "search" ? "Search further" : "Load older mail"}
               </button>
+            ) : (
+              <span>{olderRequest.kind === "search" ? "Searching Gmail…" : "Loading older mail…"}</span>
             )}
           </div>
         ) : null}
@@ -1072,13 +1115,18 @@ const ConversationRow = memo(function ConversationRow({
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
-  const preview = snippet(messages);
-  const last = visibleThreadMessages(messages).at(-1);
+  const loaded = messages.length > 0;
+  const preview = loaded ? snippet(messages) : (conversation.preview ?? "");
+  const last = loaded ? visibleThreadMessages(messages).at(-1) : undefined;
   const sender = listSenderName(state, conversation);
   const subject = (conversation.localTitle?.trim() || conversation.subject.trim());
   const detail = terms.length > 0 ? searchListLine(subject, preview, messages, terms) : subject || preview || "(no subject)";
-  const attachCount = messages.reduce((count, message) => count + message.attachments.length, 0);
-  const messageCount = visibleThreadMessages(messages).length;
+  const attachCount = loaded
+    ? messages.reduce((count, message) => count + message.attachments.length, 0)
+    : (conversation.attachmentCount ?? 0);
+  const messageCount = loaded ? visibleThreadMessages(messages).length : (conversation.messageCount ?? 0);
+  const faceScheduled = !loaded && Boolean(conversation.scheduledAt);
+  const faceDraft = !loaded && Boolean(conversation.hasDraft) && !conversation.scheduledAt;
   const rowLabels = userLabelsOn(conversation, labels);
   const open = () => actions().selectConversation(conversation.id);
   const openFromKeys = () => {
@@ -1123,6 +1171,7 @@ const ConversationRow = memo(function ConversationRow({
       <RowQuickActions conversation={conversation} />
       <div className="conv-copy">
             <div className="conv-top">
+              <span className="conv-who">
               {conversation.forkParentID ? (
                 <span className="conv-fork" title="Split from another thread">
                   <Icon name="fork" size={12} />
@@ -1136,25 +1185,26 @@ const ConversationRow = memo(function ConversationRow({
                   <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} />
                 </span>
               ) : null}
+              </span>
               <span className="conv-top-end">
                 <span className="conv-top-meta">
                   <span
-                    className={last?.scheduledAt || last?.isDraft ? "conv-time is-scheduled" : "conv-time"}
+                    className={last?.scheduledAt || last?.isDraft || faceScheduled || faceDraft ? "conv-time is-scheduled" : "conv-time"}
                     title={
-                      last?.scheduledAt
-                        ? `Scheduled to send ${new Date(last.scheduledAt).toLocaleString()}`
-                        : last?.isDraft
+                      last?.scheduledAt || faceScheduled
+                        ? `Scheduled to send ${new Date(last?.scheduledAt || conversation.scheduledAt || "").toLocaleString()}`
+                        : last?.isDraft || faceDraft
                           ? "Scheduled · not sent yet"
                           : undefined
                     }
                   >
                     {last ? <ReviewBadge messageId={last.id} /> : null}
-                    {last?.scheduledAt ? (
+                    {last?.scheduledAt || faceScheduled ? (
                       <>
                         <Icon name="snooze" size={11} />
-                        {messageTime(last.scheduledAt)}
+                        {messageTime(last?.scheduledAt || conversation.scheduledAt || conversation.lastMessageAt)}
                       </>
-                    ) : last?.isDraft ? (
+                    ) : last?.isDraft || faceDraft ? (
                       <>
                         <Icon name="snooze" size={11} />
                         Scheduled
@@ -1168,8 +1218,11 @@ const ConversationRow = memo(function ConversationRow({
               </span>
             </div>
             <div className="conv-detail">
+              <span className="conv-subject-line">
               <span className={detail && detail !== "(no subject)" ? "conv-title" : "conv-title is-empty"}>
                 <HighlightedText text={detail} terms={terms} />
+              </span>
+              {preview && preview !== detail ? <span className="conv-snippet">{preview}</span> : null}
               </span>
               {rowLabels.length > 0 || attachCount > 0 || messageCount > 1 ? (
                 <span className="conv-glyphs">
@@ -1266,8 +1319,9 @@ function listTitle(state: Pick<AppState, "nav" | "gmailLabels">, mode: InboxSort
   if (nav.kind === "waiting") return "Waiting";
   if (nav.kind === "snoozed") return "Snoozed";
   if (nav.kind === "scheduled") return "Scheduled";
+  if (nav.kind === "all") return "All Mail";
   if (nav.kind === "z8l") return z8lBucketLabel(nav.bucket);
-  if (nav.kind === "tab") return nav.tab[0].toUpperCase() + nav.tab.slice(1);
+  if (nav.kind === "tab") return nav.tab === "primary" ? "Inbox" : nav.tab[0].toUpperCase() + nav.tab.slice(1);
   if (nav.kind === "label") {
     return state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "Label";
   }
@@ -1396,6 +1450,7 @@ function emptyView(
   if (nav.kind === "waiting") return { title: "Nothing waiting", tone: "default", art: "waiting", action: "inbox" };
   if (nav.kind === "snoozed") return { title: "Nothing snoozed", tone: "default", art: "snoozed", action: "inbox" };
   if (nav.kind === "scheduled") return { title: "Nothing scheduled", tone: "default", art: "scheduled", action: "inbox" };
+  if (nav.kind === "all") return { title: "All Mail is empty", tone: "default", art: "inbox-empty", action: "compose" };
   if (nav.kind === "z8l") {
     if (nav.bucket === "imbox") {
       return {

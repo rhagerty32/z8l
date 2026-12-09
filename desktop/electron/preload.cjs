@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("z8l", {
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),
   resync: () => ipcRenderer.invoke("z8l:resync"),
   loadOlder: (request) => ipcRenderer.invoke("z8l:load-older", request),
+  prefetchOlder: (request) => ipcRenderer.invoke("z8l:prefetch-older", request),
   searchMail: (request) => ipcRenderer.invoke("z8l:search-mail", request),
   searchFiles: (request) => ipcRenderer.invoke("z8l:search-files", request),
   messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
@@ -32,8 +33,13 @@ contextBridge.exposeInMainWorld("z8l", {
   gmailPushStatus: () => ipcRenderer.invoke("z8l:gmail-push-status"),
   popThread: (id) => ipcRenderer.invoke("z8l:pop-thread", id),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
+  statsFacts: (timeZone) => ipcRenderer.invoke("z8l:stats-facts", timeZone),
+  mailUsage: () => ipcRenderer.invoke("z8l:mail-usage"),
   prefetchThreads: (ids) => ipcRenderer.invoke("z8l:prefetch-threads", ids),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
+  downloadFolder: () => ipcRenderer.invoke("z8l:download-folder"),
+  chooseDownloadFolder: () => ipcRenderer.invoke("z8l:choose-download-folder"),
+  resetDownloadFolder: () => ipcRenderer.invoke("z8l:reset-download-folder"),
   attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
   hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
@@ -48,6 +54,8 @@ contextBridge.exposeInMainWorld("z8l", {
   unarchive: (id) => ipcRenderer.invoke("z8l:unarchive", id),
   trash: (id) => ipcRenderer.invoke("z8l:trash", id),
   markRead: (id) => ipcRenderer.invoke("z8l:mark-read", id),
+  autoReadFilters: () => ipcRenderer.invoke("z8l:auto-read-filters"),
+  setAutoRead: (target, on) => ipcRenderer.invoke("z8l:set-auto-read", target, on),
   markUnread: (id) => ipcRenderer.invoke("z8l:mark-unread", id),
   pin: (id, pinned) => ipcRenderer.invoke("z8l:pin", id, pinned),
   persistFork: (payload) => ipcRenderer.invoke("z8l:persist-fork", payload),
@@ -73,6 +81,12 @@ contextBridge.exposeInMainWorld("z8l", {
   slackListConversations: (query) => ipcRenderer.invoke("z8l:slack-list-conversations", query),
   slackSend: (payload) => ipcRenderer.invoke("z8l:slack-send", payload),
   setTheme: (theme) => ipcRenderer.invoke("z8l:set-theme", theme),
+  displayPortrait: () => ipcRenderer.invoke("z8l:display-portrait"),
+  onDisplayPortrait: (callback) => {
+    const handler = (_event, portrait) => callback(portrait === true);
+    ipcRenderer.on("z8l:display-portrait", handler);
+    return () => ipcRenderer.removeListener("z8l:display-portrait", handler);
+  },
   initialAppIcon: initialAppIconFromArgv(process.argv),
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
@@ -107,11 +121,13 @@ contextBridge.exposeInMainWorld("z8l", {
   cancelSnoozeNotification: (id) => ipcRenderer.invoke("z8l:cancel-snooze-notification", id),
   cancelAllSnoozeNotifications: () => ipcRenderer.invoke("z8l:cancel-all-snooze-notifications"),
   postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
-  tailscale: () => ipcRenderer.invoke("z8l:tailscale"),
-  openTailscale: () => ipcRenderer.invoke("z8l:tailscale-open"),
-  retryTailscale: () => ipcRenderer.invoke("z8l:tailscale-retry"),
-  setTailscaleIdentity: (identity) => ipcRenderer.send("z8l:tailscale-identity", identity),
-  setTailscaleTyping: (payload) => ipcRenderer.send("z8l:tailscale-typing", payload),
+  typing: () => ipcRenderer.invoke("z8l:typing"),
+  setTyping: (payload) => ipcRenderer.send("z8l:typing-set", payload),
+  onTyping: (callback) => {
+    const handler = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("z8l:typing", handler);
+    return () => ipcRenderer.removeListener("z8l:typing", handler);
+  },
   stageAttachmentFile: (payload) => ipcRenderer.invoke("z8l:stage-attachment-file", payload),
   startAttachmentFileDrag: (payload) => ipcRenderer.sendSync("z8l:start-attachment-file-drag", payload),
   publishAttachmentDrag: (drag) => ipcRenderer.send("z8l:attachment-drag", drag),
@@ -157,11 +173,6 @@ contextBridge.exposeInMainWorld("z8l", {
     const handler = () => callback();
     ipcRenderer.on("z8l:close-thread", handler);
     return () => ipcRenderer.removeListener("z8l:close-thread", handler);
-  },
-  onTailscale: (callback) => {
-    const handler = (_event, snapshot) => callback(snapshot);
-    ipcRenderer.on("z8l:tailscale", handler);
-    return () => ipcRenderer.removeListener("z8l:tailscale", handler);
   },
 });
 

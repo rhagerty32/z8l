@@ -264,6 +264,13 @@ export function tintedFieldBackground(hex: string): string {
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`;
 }
 
+/** A selected color with almost no hue. Monochrome, graphite, and a gray custom theme. */
+export function accentIsGrayish(hex: string): boolean {
+  const hsl = hexToHsl(hex);
+  if (!hsl) return false;
+  return hsl.s < 16;
+}
+
 export function hexToHsl(hex: string): { h: number; s: number; l: number } | null {
   const rgb = hexToRgb(hex);
   if (!rgb) return null;

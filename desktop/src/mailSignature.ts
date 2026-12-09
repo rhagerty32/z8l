@@ -1,3 +1,4 @@
+import { preserveEditorBreaks } from "./editorSettings.ts";
 import type { Person } from "./types";
 
 export type SignatureEditorMode = "visual" | "html";
@@ -640,11 +641,12 @@ export function shouldInclude(signature: MailSignature, isReply: boolean) {
 }
 
 export function appendedTo(signature: MailSignature, body: string, isReply: boolean): string {
-  if (!shouldInclude(signature, isReply)) return body;
+  const normalized = preserveEditorBreaks(body);
+  if (!shouldInclude(signature, isReply)) return normalized;
   const signatureHTML = wrappedHTML(signature);
-  if (!signatureHTML) return body;
-  if (body.toLowerCase().includes(WRAPPER_ID)) return body;
-  const htmlBody = looksLikeHTML(body) ? body : wrapPlain(body);
+  if (!signatureHTML) return normalized;
+  if (normalized.toLowerCase().includes(WRAPPER_ID)) return normalized;
+  const htmlBody = looksLikeHTML(normalized) ? normalized : wrapPlain(normalized);
   return insertSignature(signatureHTML, htmlBody);
 }
 

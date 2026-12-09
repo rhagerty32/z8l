@@ -243,6 +243,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           ) : null}
         </GeneralSection>
 
+        <DownloadFolderSetting />
+
         <GeneralSection
           kicker="Muted threads"
           note="Mute a thread from the inspector or its context menu. Muted threads stay unread but never banner."
@@ -620,6 +622,38 @@ function UpdatesSection() {
           />
         </div>
       ) : null}
+    </GeneralSection>
+  );
+}
+
+function DownloadFolderSetting() {
+  const api = desktopAPI();
+  const [folder, setFolder] = useState<{ path: string; custom: boolean } | null>(null);
+  useEffect(() => {
+    if (!api?.downloadFolder) return;
+    void api.downloadFolder().then(setFolder);
+  }, [api]);
+  if (!api?.chooseDownloadFolder) return null;
+  return (
+    <GeneralSection
+      kicker="Downloads"
+      note="Attachments save with their own filename. No save dialog."
+      extra={
+        <>
+          {folder?.custom ? (
+            <button className="ghost-chip" type="button" onClick={() => void api.resetDownloadFolder?.().then(setFolder)}>
+              Use Downloads
+            </button>
+          ) : null}
+          <button className="ghost-chip" type="button" onClick={() => void api.chooseDownloadFolder?.().then(setFolder)}>
+            Choose folder
+          </button>
+        </>
+      }
+    >
+      <p className="general-download-path" title={folder?.path}>
+        {folder?.path ?? "Downloads"}
+      </p>
     </GeneralSection>
   );
 }

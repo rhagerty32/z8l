@@ -139,6 +139,15 @@ export type Conversation = {
   userLabelIDs?: string[];
   forkParentID?: string;
   forkMessageIDs?: string[];
+  /** List row, so the window does not need this thread's messages loaded. */
+  preview?: string;
+  messageCount?: number;
+  attachmentCount?: number;
+  lastFrom?: string;
+  hasDraft?: boolean;
+  hasScheduled?: boolean;
+  /** Soonest queued send, when `hasScheduled`. */
+  scheduledAt?: string;
 };
 
 export type GmailLabelColor = {
@@ -167,7 +176,20 @@ export type MailCache = {
   gmailLabels: GmailLabel[];
   historyID: string;
   pageCursors: Record<string, string>;
+  /**
+   * Gmail thread ids already walked, newest first, for each list key.
+   * The thread list shows this prefix and nothing past the first page it has not finished.
+   * Absent until the first full sync or older-mail walk after this field existed.
+   */
+  listPrefixes?: Record<string, string[]>;
   lastSyncedAt: number | null;
+  /**
+   * Unread threads in the whole account, excluding spam and trash.
+   * Null until `labels.get` has answered. Derived from `labelCounts`.
+   */
+  accountUnread?: number | null;
+  /** `labels.get` thread counts for the sidebar labels. Null until the first fetch. */
+  labelCounts?: Record<string, { threadsUnread: number; threadsTotal: number }> | null;
 };
 
 export type SyncedMail = {
@@ -176,6 +198,8 @@ export type SyncedMail = {
   people: Person[];
   historyID?: string;
   pageCursors?: Record<string, string>;
+  /** First page of each mailbox list from a full sync, in Gmail's order. */
+  listPrefixes?: Record<string, string[]>;
 };
 
 export type SyncedDelta = {
@@ -205,6 +229,22 @@ export type Bootstrap = {
   syncLabel: string;
   /** A sync is running and the account has never finished one (see SyncProgress). */
   firstSync: boolean;
+  /** Unread threads outside spam and trash. Null before Gmail has answered. */
+  accountUnread: number | null;
+  /** Thread counts for inbox, categories, mailboxes, and user labels. Null before Gmail has answered. */
+  labelCounts: Record<string, { threadsUnread: number; threadsTotal: number }> | null;
+  /** Newest-first Gmail thread ids the thread list is allowed to show, per list key. */
+  listPrefixes: Record<string, string[]>;
+  /** Threads downloaded toward the local cap. Null when that fill is not running. */
+  listFill?: {
+    have: number;
+    goal: number;
+    saved?: number;
+    list?: string;
+    cap?: number | null;
+    until?: number | null;
+    oldest?: number | null;
+  } | null;
   account: Account | null;
   people: Record<string, Person>;
   conversations: Conversation[];

@@ -59,9 +59,18 @@ const KEEP_TAGS = new Set([
   "SPAN",
   "STRIKE",
   "STRONG",
+  "TABLE",
+  "TBODY",
+  "TD",
+  "TFOOT",
+  "TH",
+  "THEAD",
+  "TR",
   "U",
   "UL",
 ]);
+
+const TABLE_STRUCTURE = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR", "TD", "TH"]);
 
 const VOID_KEEP = new Set(["BR", "HR", "IMG"]);
 
@@ -311,12 +320,17 @@ function isLegalNotice(text: string): boolean {
 }
 
 function flattenTables(doc: Document) {
+  // Deepest first, so a grid nested in a layout table is kept and the wrapper still unwraps.
   const tables = [...doc.querySelectorAll("table")].reverse();
   for (const table of tables) {
+    if (isDataTable(table)) {
+      markDataTable(table);
+      continue;
+    }
     const frag = doc.createDocumentFragment();
-    for (const row of Array.from(table.rows)) {
+    for (const row of ownRows(table)) {
       const block = doc.createElement("div");
-      const cells = Array.from(row.cells);
+      const cells = ownCells(row);
       cells.forEach((cell, i) => {
         while (cell.firstChild) block.appendChild(cell.firstChild);
         if (i < cells.length - 1) block.appendChild(doc.createTextNode(" "));
@@ -325,6 +339,59 @@ function flattenTables(doc: Document) {
     }
     table.replaceWith(frag);
   }
+}
+
+/** A grid of short cells, not the one-column tables mail clients use for layout. */
+function isDataTable(table: Element): boolean {
+  if (table.querySelector("table")) return false;
+  const rows = ownRows(table);
+  if (rows.length < 2) return false;
+  const widths = rows.map(colCount);
+  const widest = Math.max(...widths);
+  if (widest < 2) return false;
+  const gridRows = widths.filter((width) => width >= 2).length;
+  if (gridRows < 2 || gridRows / rows.length < 0.6) return false;
+  let textLen = 0;
+  let cells = 0;
+  for (const row of rows) {
+    for (const cell of ownCells(row)) {
+      cells += 1;
+      textLen += (cell.textContent ?? "").replace(/\s+/g, " ").trim().length;
+    }
+  }
+  if (cells < 4) return false;
+  return textLen / cells <= 280;
+}
+
+function markDataTable(table: Element) {
+  table.classList.add("z8l-grid");
+  if (table.querySelector("th")) return;
+  ownRows(table)[0]?.classList.add("z8l-grid-head");
+}
+
+function ownRows(table: Element): Element[] {
+  const rows: Element[] = [];
+  for (const child of table.children) {
+    const tag = child.tagName;
+    if (tag === "TR") rows.push(child);
+    else if (tag === "THEAD" || tag === "TBODY" || tag === "TFOOT") {
+      for (const row of child.children) if (row.tagName === "TR") rows.push(row);
+    }
+  }
+  return rows;
+}
+
+function ownCells(row: Element): Element[] {
+  return [...row.children].filter((el) => el.tagName === "TD" || el.tagName === "TH");
+}
+
+function colCount(row: Element): number {
+  let count = 0;
+  for (const cell of ownCells(row)) {
+    const span = Number(cell.getAttribute("colspan") || "1");
+    count += Number.isFinite(span) && span > 0 ? Math.min(span, 20) : 1;
+  }
+  return count;
 }
 
 function copySafe(from: Node, into: Element, sourceDoc: Document) {
@@ -356,9 +423,28 @@ function copySafe(from: Node, into: Element, sourceDoc: Document) {
       if (href) next.setAttribute("href", href);
       next.setAttribute("target", "_blank");
       next.setAttribute("rel", "noreferrer noopener");
+    } else if (tag === "TABLE") {
+      next.className = "z8l-grid";
+    } else if (tag === "TR" && child.classList.contains("z8l-grid-head")) {
+      next.className = "z8l-grid-head";
+    } else if (tag === "TD" || tag === "TH") {
+      copySpan(child, next, "colspan");
+      copySpan(child, next, "rowspan");
     }
     copySafe(child, next, sourceDoc);
-    into.appendChild(next);
+    if (tag === "DIV" || tag === "P") markBlockGap(child, next);
+    if (tag === "TABLE") {
+      const scroll = doc.createElement("div");
+      scroll.className = "z8l-grid-scroll";
+      scroll.appendChild(next);
+      const frame = doc.createElement("div");
+      frame.className = "z8l-grid-frame";
+      frame.appendChild(gridFullButton(doc));
+      frame.appendChild(scroll);
+      into.appendChild(frame);
+    } else {
+      into.appendChild(next);
+    }
   }
 }
 
@@ -508,6 +594,37 @@ function styleValue(el: HTMLElement, prop: string): string | null {
   return match?.[1]?.trim() ?? null;
 }
 
+/** A paragraph gap the author set with margin. Chat bubbles drop other styles, so this one is kept as a class. */
+function markBlockGap(source: HTMLElement, next: HTMLElement) {
+  if (gapSide(source, "top")) next.classList.add("z8l-gap-before");
+  if (gapSide(source, "bottom")) next.classList.add("z8l-gap-after");
+}
+
+function gapSide(el: HTMLElement, side: "top" | "bottom"): boolean {
+  const direct = styleValue(el, side === "top" ? "margin-top" : "margin-bottom");
+  if (direct != null) return lengthIsGap(direct);
+  const margin = styleValue(el, "margin");
+  if (!margin) return false;
+  return lengthIsGap(marginBox(margin, side));
+}
+
+function marginBox(margin: string, side: "top" | "bottom"): string {
+  const parts = margin.trim().split(/\s+/);
+  if (parts.length <= 2) return parts[0] ?? "0";
+  return side === "top" ? parts[0] : parts[2];
+}
+
+function lengthIsGap(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (!v || v === "auto") return false;
+  const n = Number.parseFloat(v);
+  if (!Number.isFinite(n) || n <= 0) return false;
+  if (v.endsWith("em") || v.endsWith("rem")) return n >= 0.5;
+  if (v.endsWith("pt")) return n >= 6;
+  if (v.endsWith("%")) return false;
+  return n >= 8;
+}
+
 function safeHref(raw: string | null): string | null {
   if (!raw) return null;
   const href = raw.trim();
@@ -627,10 +744,45 @@ function sanitizeStyleAttr(value: string): string {
     .replace(/-moz-binding\s*:[^;]*/gi, "");
 }
 
+function gridFullButton(doc: Document): HTMLButtonElement {
+  const button = doc.createElement("button");
+  button.type = "button";
+  button.className = "z8l-grid-full";
+  button.setAttribute("aria-label", "View full screen");
+  button.setAttribute("data-z8l-grid-full", "");
+  const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of Object.entries({
+    width: "14",
+    height: "14",
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.75",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  })) {
+    svg.setAttribute(name, value);
+  }
+  for (const d of ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"]) {
+    const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  }
+  button.appendChild(svg);
+  return button;
+}
+
+function copySpan(from: HTMLElement, to: HTMLElement, name: "colspan" | "rowspan") {
+  const span = Number(from.getAttribute(name) || "");
+  if (Number.isFinite(span) && span > 1 && span <= 20) to.setAttribute(name, String(span));
+}
+
 function pruneEmpty(root: Element) {
   const visit = (el: Element) => {
+    if (el.tagName === "BUTTON" || el.hasAttribute("data-z8l-grid-full")) return;
     for (const child of [...el.children]) visit(child);
-    if (VOID_KEEP.has(el.tagName) || el === root) return;
+    if (VOID_KEEP.has(el.tagName) || el === root || TABLE_STRUCTURE.has(el.tagName)) return;
     if (el.querySelector("img, hr")) return;
     const text = (el.textContent ?? "").replace(/\u00a0/g, " ").trim();
     if (text) return;

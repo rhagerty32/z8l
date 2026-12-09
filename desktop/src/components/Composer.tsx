@@ -89,6 +89,7 @@ import {
   type TypingPaint,
 } from "../composerInlineFormat";
 import {
+  editorCanSend,
   editorHasContent,
   editorPlainText,
   getEditorSettings,
@@ -96,6 +97,7 @@ import {
   type HeadingTag,
 } from "../editorSettings";
 import { clipboardOffersFile, filesFromClipboard, isPlainPaste, pastedImageTag, plainToHtml, sanitizePastedHtml } from "../composerPaste";
+import { attachmentsFromLocalFiles, GMAIL_ATTACHMENT_LIMIT, readFileAsDataURL } from "../localFileDrop";
 import { desktopAPI } from "../desktopApi";
 import {
   eventMatchesShortcut,
@@ -315,6 +317,21 @@ function normalizeHtml(html: string) {
   return html;
 }
 
+/** Headings, quotes, and code keep the browser's Enter so a new block can start. Lists are handled first. */
+function caretKeepsBrowserBreak(root: HTMLElement): boolean {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return false;
+  let node: Node | null = selection.getRangeAt(0).startContainer;
+  while (node && node !== root) {
+    if (node instanceof HTMLElement) {
+      const tag = node.tagName;
+      if (tag === "PRE" || tag === "BLOCKQUOTE" || /^H[1-6]$/.test(tag)) return true;
+    }
+    node = node.parentNode;
+  }
+  return false;
+}
+
 function placeCaretAtStart(root: HTMLElement) {
   const selection = window.getSelection();
   if (!selection) return;
@@ -492,6 +509,13 @@ export function Composer({
   const pendingMarkdown = useRef<string | null>(null);
   const [attachWarn, setAttachWarn] = useState(false);
   const attachOverride = useRef(false);
+
+  const attachmentCount = pendingAttachments.length;
+  const seenAttachmentCount = useRef(attachmentCount);
+  useEffect(() => {
+    if (attachmentCount > seenAttachmentCount.current) setParked(false);
+    seenAttachmentCount.current = attachmentCount;
+  }, [attachmentCount]);
 
   useEffect(() => {
     refreshHubSpotApi();
@@ -1118,17 +1142,8 @@ export function Composer({
 
   const addFiles = async (fileList: FileList | File[] | null) => {
     if (!fileList || !onPendingAttachmentsChange) return;
-    const added: Attachment[] = [];
-    for (const file of Array.from(fileList)) {
-      const dataURL = await readFileAsDataURL(file);
-      added.push({
-        id: crypto.randomUUID(),
-        filename: file.name,
-        byteCount: file.size,
-        kind: file.type.startsWith("image/") ? "image" : "file",
-        dataURL,
-      });
-    }
+    const added = await attachmentsFromLocalFiles(Array.from(fileList));
+    if (!added.length) return;
     onPendingAttachmentsChange([...pendingAttachments, ...added]);
     setAttachWarn(false);
     attachOverride.current = false;
@@ -1191,7 +1206,7 @@ export function Composer({
       if (eventMatchesShortcut(event, "sendWithReview")) {
         event.preventDefault();
         event.stopPropagation();
-        if (isEmptyHtml(value) || !hasRecipient(addressing)) return;
+        if (!editorCanSend(value, pendingAttachments.length) || !hasRecipient(addressing)) return;
         const current = composerReview(reviewKey, accountId);
         if (!reviewReady(accountId, current)) return;
         if (!current.enabled) setComposerReview(reviewKey, accountId, { enabled: true });
@@ -1200,9 +1215,9 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [reviewKey, accountId, onSendReviewed, value, addressing]);
+  }, [reviewKey, accountId, onSendReviewed, value, addressing, pendingAttachments.length]);
 
-  const sendReady = !isEmptyHtml(value) && hasRecipient(addressing);
+  const sendReady = editorCanSend(value, pendingAttachments.length) && hasRecipient(addressing);
 
   const deliver = () => {
     if (!sendReady) return;
@@ -1452,14 +1467,18 @@ export function Composer({
             ) : null}
             {pendingAttachments.length > 0 ? (
               <div className="composer-pending-files">
-                {pendingAttachments.map((file) => (
-                  <ComposerAttachmentChip
-                    key={file.id}
-                    file={file}
-                    onRemove={() =>
-                      onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
-                    }
-                  />
+                {pendingAttachments.map((file, index) => (
+                  <div key={file.id} className="composer-file-slot" style={{ animationDelay: `${index * 40}ms` }}>
+                    <ComposerAttachmentChip
+                      file={file}
+                      onRemove={() =>
+                        onPendingAttachmentsChange?.(pendingAttachments.filter((item) => item.id !== file.id))
+                      }
+                    />
+                    {file.byteCount > GMAIL_ATTACHMENT_LIMIT ? (
+                      <p className="composer-file-warn">Too large for Gmail. Share as a Drive link.</p>
+                    ) : null}
+                  </div>
                 ))}
               </div>
             ) : null}
@@ -2071,6 +2090,12 @@ export function Composer({
                 return;
               }
               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                if (e.nativeEvent.isComposing || slashOpen || markdownPasteOpen || attachWarn) return;
+                const editor = ref.current;
+                if (!editor || caretKeepsBrowserBreak(editor)) return;
+                e.preventDefault();
+                if (!document.execCommand("insertLineBreak")) document.execCommand("insertHTML", false, "<br>");
+                emitChange();
                 return;
               }
               if (eventMatchesShortcut(e, "newLine")) {
@@ -2345,11 +2370,3 @@ function dataUrlByteCount(dataURL: string): number {
   return Math.max(0, Math.floor((body.length * 3) / 4) - padding);
 }
 
-function readFileAsDataURL(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}

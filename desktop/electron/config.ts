@@ -32,6 +32,9 @@ export function bundledAppIcon(name: string): string {
   ]);
 }
 
+/** Creating a filter (mark new mail read) needs this. Asked the first time, not on every sign-in. */
+export const GMAIL_SETTINGS_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic";
+
 const GMAIL_SCOPES = [
   "openid",
   "email",

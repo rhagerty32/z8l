@@ -18,6 +18,7 @@ Nothing in this folder creates anything by itself. `supabase link`, `db push`, `
 | --- | --- |
 | `functions/gmail-push` | Pub/Sub push endpoint. Verifies Google's OIDC token (signature against Google's certs, audience, service-account email, expiry), decodes `{emailAddress, historyId}`, broadcasts `changed` + `historyId` to that user's private channel. 204 acks, 401/403 on bad auth, 502 (Pub/Sub retries) if Realtime is down. |
 | `functions/gmail-register` | The app sends its Google token. The function verifies it with Google (tokeninfo for an access token, JWKS for an ID token), requires it was issued to one of **our** OAuth client ids and the email is verified, then returns `{channel, topic, jwt, expiresAt, watchTopic}`. |
+| `functions/typing-join` | The app sends its Google token and the open thread's Message-IDs. Returns a one-hour JWT that can send and receive typing broadcasts on the opaque rooms for those ids. |
 | `functions/_shared` | The logic both functions use, plus the tests (`relay.test.ts`, `node:test`, Google and Supabase mocked). |
 | `migrations/20261128000000_gmail_push_channels.sql` | The RLS policy on `realtime.messages` that decides who may join which channel. |
 | `config.toml` | `verify_jwt = false` for both functions (neither takes a Supabase JWT; each verifies a Google token itself). |
@@ -25,7 +26,8 @@ Nothing in this folder creates anything by itself. `supabase link`, `db push`, `
 ## Security model
 
 - **Channel id** = first 128 bits of `HMAC-SHA256(RELAY_HMAC_SECRET, lowercase email)`, hex. The topic is `gmail:<id>`. Without the secret an address cannot be turned into a channel name, and a channel name cannot be turned back into an address. Nothing is keyed by plain email.
-- **Join rule.** `gmail-register` mints an HS256 JWT (`iss=z8l-relay`, `role=authenticated`, `chan=<id>`, 1 hour). The policy lets a JWT *receive broadcasts* on exactly the topic `gmail:` + its own `chan` claim. There is no insert policy, so a client can never broadcast, and presence is not allowed.
+- **Join rule.** `gmail-register` mints an HS256 JWT (`iss=z8l-relay`, `role=authenticated`, `chan=<id>`, 1 hour). The policy lets a JWT *receive broadcasts* on exactly the topic `gmail:` + its own `chan` claim. There is no insert policy on that topic, so a client can never broadcast a mail ping, and presence is not allowed.
+- **Typing.** `typing-join` mints a different JWT whose `rooms` claim lists opaque ids (HMAC of an RFC Message-ID, not of an email, and not a Gmail thread id). A second pair of policies lets that JWT send and receive broadcasts on `type:<id>` only. Two people who both have the message join the same room from any network. The typing token has no `chan` claim, so it cannot hear mail pings.
 - **Payloads** are `{"historyId":"123"}`. No address, no subject, no mail content.
 - **Secrets** live only in Supabase function secrets: the HMAC secret, the JWT secret, the service key (injected by Supabase). The app ships three public values: the Supabase URL, the anon (publishable) key, and nothing else. The app learns the Pub/Sub topic name from `gmail-register`, so it needs no Google Cloud value.
 - A token minted for another app (different OAuth client id) cannot register. A forged or expired Google OIDC token cannot broadcast.
@@ -89,6 +91,7 @@ supabase secrets set \
 
 supabase functions deploy gmail-push --no-verify-jwt
 supabase functions deploy gmail-register --no-verify-jwt
+supabase functions deploy typing-join --no-verify-jwt
 supabase functions deploy apns-register --no-verify-jwt
 ```
 

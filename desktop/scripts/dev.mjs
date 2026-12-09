@@ -87,7 +87,11 @@ function restartElectron() {
     startElectron();
     return;
   }
+  const timer = setTimeout(() => {
+    if (restarting && proc.exitCode == null && proc.signalCode == null) proc.kill("SIGKILL");
+  }, 1500);
   proc.once("exit", () => {
+    clearTimeout(timer);
     restarting = false;
     if (stopping) return;
     startElectron();

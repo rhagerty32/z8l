@@ -87,6 +87,7 @@ export function settingsQueryMatches(query: string, label: string, keywords = ""
 export type SettingsFindSection =
   | "general"
   | "accounts"
+  | "stats"
   | "theme"
   | "shortcuts"
   | "labels"
@@ -114,6 +115,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Sent mailbox", keywords: "legacy sent folder" },
   { section: "general", label: "Team members", keywords: "teammates domain" },
   { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
+  { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "theme", label: "Color mode", keywords: "light dark system appearance" },
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
@@ -129,7 +131,6 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "review", label: "Default delay", keywords: "15 min 1 hr 3 hr until approved" },
   { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
   { section: "review", label: "Quiet hours", keywords: "window weekdays timezone send" },
-  { section: "integrations", label: "Tailscale", keywords: "tailnet" },
   { section: "integrations", label: "Grok Bot", keywords: "grok summarize" },
   { section: "integrations", label: "HubSpot", keywords: "crm" },
   { section: "integrations", label: "Slack", keywords: "slack channel" },

@@ -550,6 +550,7 @@ export type SettingsPreviewMode = "off" | "home" | "focus" | "return";
 export type SettingsPreviewSection =
   | "general"
   | "accounts"
+  | "stats"
   | "theme"
   | "shortcuts"
   | "labels"
@@ -574,6 +575,7 @@ const SETTINGS_PREVIEW_MODES: SettingsPreviewMode[] = ["home", "focus", "return"
 const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
   "general",
   "accounts",
+  "stats",
   "theme",
   "shortcuts",
   "labels",

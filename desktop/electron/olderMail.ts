@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Conversation, InboxTab, Mailbox, Message } from "./types.js";
 
-/** How many already-cached list pages to skip before returning, per scroll. */
-export const OLDER_LIST_CAP = 4;
+/** How many Gmail pages one scroll may walk while gathering a full chunk of new threads. */
+export const OLDER_LIST_CAP = 12;
 
 export type OlderQuery = {
   /** Key in `MailCache.pageCursors`. `""` means this list is exhausted. */
@@ -17,7 +17,65 @@ export type ThreadIdPage = {
   nextPageToken?: string;
 };
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 50;
+
+/**
+ * Threads of one list to download before the user scrolls there. This is metadata
+ * only (headers and a snippet). Full bodies stay on open. At about 1KB a message,
+ * 5,000 threads is a few megabytes in SQLite and fine to keep in memory with the
+ * rest of the mailbox. Scrolling past the cap still loads a page on demand.
+ */
+export const OLDER_PREFETCH_THREADS = 5000;
+
+/** Background fill keeps going while this list is short of the cap and Gmail has more. */
+export function olderPrefetchRoom(
+  prefixLength: number,
+  exhausted: boolean,
+  cap = OLDER_PREFETCH_THREADS,
+): boolean {
+  if (exhausted || !Number.isFinite(prefixLength) || prefixLength < 0) return false;
+  return prefixLength < cap;
+}
+
+/** Progress for the sidebar while a list is filling. Hidden once the cap is met or Gmail runs out. */
+export type ListFill = {
+  have: number;
+  goal: number;
+  /** Threads actually saved. The bar's have can lag so the percent never steps back. */
+  saved?: number;
+  /** The list on screen: Inbox, Primary, a label name. */
+  list?: string;
+  /** Chosen thread cap. Null when the fill runs to a date or until Gmail runs out. */
+  cap?: number | null;
+  /** Oldest message to reach, epoch ms. Null for a count or all-time fill. */
+  until?: number | null;
+  /** Oldest saved thread in this fill, epoch ms. A date fill measures from here. */
+  oldest?: number | null;
+};
+
+export function listFillProgress(
+  have: number,
+  exhausted: boolean,
+  active: boolean,
+  cap = OLDER_PREFETCH_THREADS,
+): ListFill | null {
+  if (!active || exhausted || !Number.isFinite(have) || have >= cap) return null;
+  return { have: Math.max(0, Math.floor(have)), goal: cap };
+}
+
+/**
+ * The open-ended goal is `ceil(have / 0.75)`, which makes the shown percent tick
+ * 75, 74, 75 as each thread arrives. A fill only moves forward until it ends.
+ * A new target (a different cap or date) may start lower.
+ */
+export function forwardFill(prev: ListFill | null, next: ListFill | null, sameTarget: boolean): ListFill | null {
+  if (!next) return null;
+  if (!prev || !sameTarget || prev.goal <= 0 || next.goal <= 0) return next;
+  const prevPct = Math.floor((prev.have / prev.goal) * 100);
+  const nextPct = Math.floor((next.have / next.goal) * 100);
+  if (nextPct < prevPct) return { ...next, have: prev.have, goal: prev.goal };
+  return next;
+}
 
 /** One Gmail search page. Each new thread is a metadata `threads.get` (40 units). */
 export const SEARCH_PAGE_SIZE = 30;
@@ -41,36 +99,139 @@ const MAILBOX_LABEL: Record<Exclude<Mailbox, "archive">, string> = {
 };
 
 /**
- * Walk `threads.list` until a page contains ids we do not already have, or the
- * list ends, or `cap` pages have been skipped. The returned token is the page
- * after the one we stopped on; store it so the next scroll does not repeat.
+ * Walk `threads.list` until `target` new ids are collected, the list ends, or
+ * `cap` pages have been read. The returned token is the page after the one we
+ * stopped on; store it so the next scroll does not repeat.
  */
 export async function listUntilNew(
   known: Set<string>,
   startToken: string | undefined,
   list: (pageToken: string | undefined) => Promise<ThreadIdPage>,
   cap = OLDER_LIST_CAP,
+  target = 1,
 ): Promise<{ ids: string[]; nextToken: string; exhausted: boolean }> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
   let token = startToken;
-  let skipped = 0;
-  while (true) {
+  let pages = 0;
+  let nextToken = "";
+  while (pages < cap) {
     const page = await list(token);
-    const fresh = page.ids.filter((id) => !known.has(id));
-    const nextToken = page.nextPageToken ?? "";
-    if (fresh.length > 0 || nextToken === "" || skipped + 1 >= cap) {
-      return { ids: fresh, nextToken, exhausted: nextToken === "" };
+    pages += 1;
+    nextToken = page.nextPageToken ?? "";
+    for (const id of page.ids) {
+      if (known.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
     }
+    if (nextToken === "" || ids.length >= target) break;
     token = nextToken;
-    skipped += 1;
   }
+  return { ids, nextToken, exhausted: nextToken === "" };
+}
+
+/**
+ * The pages of a newest-first Gmail list that are already fully downloaded, in that order.
+ * Stops at the first page that is missing a thread. `nextToken` is what fetches that page
+ * (`undefined` is the first page, `""` means the list ended).
+ */
+export async function contiguousPrefix(
+  known: Set<string>,
+  list: (pageToken: string | undefined) => Promise<ThreadIdPage>,
+  cap = 40,
+  onPage?: (ids: string[]) => void,
+): Promise<{ ids: string[]; nextToken: string | undefined; exhausted: boolean }> {
+  const ids: string[] = [];
+  let token: string | undefined;
+  for (let pages = 0; pages < cap; pages += 1) {
+    const page = await list(token);
+    if (page.ids.some((id) => !known.has(id))) return { ids, nextToken: token, exhausted: false };
+    ids.push(...page.ids);
+    onPage?.(ids.slice());
+    if (!page.nextPageToken) return { ids, nextToken: "", exhausted: true };
+    token = page.nextPageToken;
+  }
+  return { ids, nextToken: token, exhausted: false };
+}
+
+/** Add thread ids to the end of a newest-first prefix. Ids already in it stay where they are. */
+export function extendPrefix(prefix: readonly string[], ids: readonly string[]): string[] {
+  if (ids.length === 0) return prefix.slice();
+  const seen = new Set(prefix);
+  const extra = ids.filter((id) => !seen.has(id));
+  return extra.length === 0 ? prefix.slice() : [...prefix, ...extra];
+}
+
+/**
+ * How many ids from the start of a page are safe to show. Stops at the first id that is
+ * not downloaded yet, so a later thread on the page cannot appear before an earlier one.
+ */
+export function readyPrefixLength(ids: readonly string[], ready: ReadonlySet<string>): number {
+  let end = 0;
+  while (end < ids.length && ready.has(ids[end]!)) end += 1;
+  return end;
+}
+
+type ListedThread = {
+  gmailThreadID?: string;
+  mailbox: string;
+  inboxTab?: string | null;
+  unread?: boolean;
+  userLabelIDs?: string[];
+};
+
+/**
+ * A thread that just arrived (history, peek) belongs at the top of every list it is on.
+ * Lists that have no prefix yet are left alone; the next scroll builds those from Gmail's order.
+ */
+export function admitToPrefixes(
+  prefixes: Record<string, string[]>,
+  conversations: readonly ListedThread[],
+): Record<string, string[]> {
+  let next = prefixes;
+  const add = (key: string, id: string) => {
+    const list = next[key];
+    if (!list || list.includes(id)) return;
+    if (next === prefixes) next = { ...prefixes };
+    next[key] = [id, ...list];
+  };
+  for (const conversation of conversations) {
+    const id = conversation.gmailThreadID;
+    if (!id) continue;
+    if (
+      conversation.mailbox === "inbox" ||
+      conversation.mailbox === "sent" ||
+      conversation.mailbox === "drafts" ||
+      conversation.mailbox === "trash" ||
+      conversation.mailbox === "spam" ||
+      conversation.mailbox === "archive"
+    ) {
+      add(`box:${conversation.mailbox}`, id);
+    }
+    if (conversation.mailbox === "inbox" && conversation.inboxTab) add(`box:tab:${conversation.inboxTab}`, id);
+    if (conversation.mailbox !== "spam" && conversation.mailbox !== "trash" && conversation.mailbox !== "drafts") {
+      add("q:all", id);
+    }
+    if (conversation.unread && conversation.mailbox !== "spam" && conversation.mailbox !== "trash") add("q:unread", id);
+    for (const label of conversation.userLabelIDs ?? []) {
+      if (/^Label_[A-Za-z0-9_-]{1,80}$/.test(label)) add(`label:${label}`, id);
+    }
+  }
+  return next;
 }
 
 /** Which Gmail list backs the sidebar the user is scrolling. `null` is a local view. */
 export function olderQuery(request: unknown): OlderQuery | null {
+  return olderQueryFor(request);
+}
+
+function olderQueryFor(request: unknown): OlderQuery | null {
   if (!request || typeof request !== "object") return null;
   const kind = (request as { kind?: unknown }).kind;
   if (kind === "z8l") return box("box:inbox", ["INBOX"]);
+  // Every unread thread in the account. Spam and trash stay on their own lists.
   if (kind === "unread") return { key: "q:unread", query: "is:unread -in:spam -in:trash", pageSize: PAGE_SIZE };
+  if (kind === "all") return { key: "q:all", query: "-in:spam -in:trash", pageSize: PAGE_SIZE };
   if (kind === "mailbox") {
     const mailbox = (request as { mailbox?: unknown }).mailbox;
     if (mailbox === "archive") {

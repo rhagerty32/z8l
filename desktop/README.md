@@ -91,6 +91,8 @@ The Swift app uses an **iOS** OAuth client (`Config/Google.xcconfig`). Electron 
 
    Sign-in asks for exactly these, for every user. Gmail push uses the same `gmail.modify` scope; it does not ask for Pub/Sub.
 
+   The first time you turn on **Mark new mail read**, z8l asks for one more scope so it can create a Gmail filter: `https://www.googleapis.com/auth/gmail.settings.basic`. Add that on the consent screen too. Sign-in itself does not ask for it.
+
    These are the narrowest scopes that cover every feature. `gmail.modify` is the smallest Gmail scope that can archive, label, trash, draft, and send; the two contacts scopes feed name and photo lookup; `profile` is the account name and picture.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**
    - Application type: **Desktop app** (not iOS, not Web)
@@ -119,6 +121,7 @@ Gmail --users.watch--> Pub/Sub topic --push--> Supabase Edge Function --> privat
 A notification only says "mailbox changed, newest historyId is N". z8l answers with one `history.list` (2 quota units) from the historyId it already holds, and skips even that when N is not newer than what it has. `users.watch` is renewed every 24 hours (and at startup when the saved watch is older than a day, expired, for another topic, or has under 2 days left). Notifications can be late or lost, so the slow poll stays on and drops to every 2 minutes while push is connected. A stale or invalid historyId (404) triggers one full resync, at most once per 10 minutes, doubling up to 2 hours; a change set bigger than a full sync (more than 120 threads) is handled the same way.
 
 - The app calls `gmail-register` with its Google token and gets a one-hour JWT plus an opaque channel id (an HMAC of the address with a server secret). It joins `gmail:<id>` as a **private** Realtime channel; the RLS policy lets that JWT receive only its own channel.
+- Typing bubbles use that same socket. Opening a thread calls `typing-join` with the thread's Message-IDs and joins `type:<opaque id>` rooms. While a reply has text, the app broadcasts "typing" there. Anyone with the message sees it, on any network. No extra env vars. Gmail thread ids are not used: they differ per mailbox.
 - Gmail publishes, Pub/Sub pushes to `gmail-push`, which verifies Google's OIDC token and broadcasts `changed` plus the historyId. No mail content is ever in a ping.
 - The app then runs `history.list` and batched gets with the user's own OAuth through the Gmail limiter. After any reconnect the app does one catch-up check.
 - No extra Google scope: `users.watch` works with `gmail.modify`, which sign-in already asks for.

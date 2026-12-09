@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { EmptyState } from "./EmptyState";
+import { EmptyState, PreviewLoading } from "./EmptyState";
 import { eventMatchesShortcut } from "../shortcuts";
 import {
   HEADER_HEIGHT,
@@ -39,6 +39,21 @@ const OVERSCAN_COLS = 2;
 
 export function SheetPreview({ src, filename, mime }: { src: string; filename: string; mime: string | null }) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [findTick, setFindTick] = useState(0);
+
+  // ⌘F opens find even when the grid isn't focused (the viewer focuses a chip first). Registered for
+  // the whole preview, including while the file is still loading.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!eventMatchesShortcut(event, "findInThread")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setFindTick((tick) => tick + 1);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,7 +83,7 @@ export function SheetPreview({ src, filename, mime }: { src: string; filename: s
   if (state.status === "loading") {
     return (
       <div className="sheet-preview is-message">
-        <EmptyState compact icon="paperclip" tone="loading" title="Loading preview" detail="Reading this spreadsheet…" />
+        <PreviewLoading title="Loading preview" detail="Reading this spreadsheet…" />
       </div>
     );
   }
@@ -79,15 +94,23 @@ export function SheetPreview({ src, filename, mime }: { src: string; filename: s
       </div>
     );
   }
-  return <WorkbookView workbook={state.workbook} />;
+  return <WorkbookView workbook={state.workbook} findTick={findTick} />;
 }
 
-function WorkbookView({ workbook }: { workbook: Workbook }) {
+function WorkbookView({ workbook, findTick }: { workbook: Workbook; findTick: number }) {
   const [sheetIndex, setSheetIndex] = useState(0);
+  const seenFind = useRef(0);
+  const [findToken, setFindToken] = useState(0);
+  // A new ⌘F opens find. Switching sheets remounts the grid but must not reopen a find the user closed.
+  useEffect(() => {
+    if (!findTick || seenFind.current === findTick) return;
+    seenFind.current = findTick;
+    setFindToken(findTick);
+  }, [findTick]);
   const sheet = workbook.sheets[Math.min(sheetIndex, workbook.sheets.length - 1)];
   return (
     <div className="sheet-preview" data-sheet-kind={workbook.kind}>
-      <SheetGrid key={sheetIndex} sheet={sheet} />
+      <SheetGrid key={sheetIndex} sheet={sheet} findToken={findToken} />
       {workbook.sheets.length > 1 ? (
         <div className="sheet-tabs" role="tablist" aria-label="Sheets">
           {workbook.sheets.map((s, i) => (
@@ -110,7 +133,7 @@ function WorkbookView({ workbook }: { workbook: Workbook }) {
 
 type Selection = { anchor: CellPos; focus: CellPos };
 
-function SheetGrid({ sheet }: { sheet: SheetData }) {
+function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
@@ -137,15 +160,36 @@ function SheetGrid({ sheet }: { sheet: SheetData }) {
   // find first, so catch it before that listener (window capture runs ahead of React's root).
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
+  const stepFindRef = useRef<(delta: number) => void>(() => {});
+  const seenFind = useRef(findToken);
+  useEffect(() => {
+    if (!findToken || seenFind.current === findToken) return;
+    seenFind.current = findToken;
+    setFindOpen(true);
+    window.requestAnimationFrame(() => {
+      findRef.current?.focus();
+      findRef.current?.select();
+    });
+  }, [findToken]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !findOpenRef.current) return;
+      if (!findOpenRef.current) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        setFindOpen(false);
+        setQuery("");
+        gridRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      const next = eventMatchesShortcut(event, "findNext");
+      const prev = eventMatchesShortcut(event, "findPrevious");
+      if (!next && !prev) return;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      setFindOpen(false);
-      setQuery("");
-      gridRef.current?.focus({ preventScroll: true });
+      stepFindRef.current(prev ? -1 : 1);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -205,6 +249,7 @@ function SheetGrid({ sheet }: { sheet: SheetData }) {
     },
     [hits, select],
   );
+  stepFindRef.current = (delta) => goToHit(hitIndex + delta);
 
   useEffect(() => {
     setHitIndex(0);

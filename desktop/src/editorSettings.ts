@@ -81,10 +81,74 @@ export function setEditorSettings(patch: Partial<EditorSettings>) {
 
 const plainTextCache = new BoundedCache<string, string>(64);
 
+const BLOCK_TAGS = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "DIV",
+  "FIGCAPTION",
+  "FIGURE",
+  "FOOTER",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HEADER",
+  "LI",
+  "MAIN",
+  "NAV",
+  "OL",
+  "P",
+  "PRE",
+  "SECTION",
+  "TABLE",
+  "TR",
+  "UL",
+]);
+
 /** Text, or an image pasted into the draft. An image-only body is still a body. */
 export function editorHasContent(html: string): boolean {
   if (editorPlainText(html).length > 0) return true;
   return /<img\b/i.test(html);
+}
+
+/** A send needs writing or at least one file. Either one is enough. */
+export function editorCanSend(html: string, attachmentCount = 0): boolean {
+  return editorHasContent(html) || attachmentCount > 0;
+}
+
+/**
+ * The composer shows newline characters because its text wraps with pre-wrap.
+ * A sent message does not, so those characters vanish and a blank line disappears.
+ * Turn each one into a `<br>` while leaving code blocks alone.
+ */
+export function preserveEditorBreaks(html: string): string {
+  if (!html || !/[\n\r]/.test(html)) return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const skip = new Set(["PRE", "CODE", "TEXTAREA", "SCRIPT", "STYLE"]);
+  const walk = (el: Node) => {
+    if (el instanceof HTMLElement && skip.has(el.tagName)) return;
+    for (const child of [...el.childNodes]) {
+      if (child.nodeType !== Node.TEXT_NODE) {
+        walk(child);
+        continue;
+      }
+      const text = (child.textContent ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      if (!text.includes("\n")) continue;
+      const parts = text.split("\n");
+      const frag = doc.createDocumentFragment();
+      parts.forEach((part, index) => {
+        if (part) frag.appendChild(doc.createTextNode(part));
+        if (index < parts.length - 1) frag.appendChild(doc.createElement("br"));
+      });
+      child.replaceWith(frag);
+    }
+  };
+  walk(doc.body);
+  return doc.body.innerHTML;
 }
 
 export function editorPlainText(html: string) {
@@ -92,7 +156,48 @@ export function editorPlainText(html: string) {
   const cached = html.length <= 20_000 ? plainTextCache.get(html) : undefined;
   if (cached !== undefined) return cached;
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const text = (doc.body.textContent ?? "").replace(/\u00a0/g, " ").trim();
+  const text = plainFrom(doc.body).replace(/\u00a0/g, " ").trim();
   if (html.length <= 20_000) plainTextCache.set(html, text);
   return text;
+}
+
+/** Line breaks from `<br>`, paragraphs, and newline characters. `textContent` drops the first two. */
+function plainFrom(node: Node): string {
+  let out = "";
+  for (const child of node.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      out += child.textContent ?? "";
+      continue;
+    }
+    if (!(child instanceof HTMLElement)) continue;
+    if (child.tagName === "BR") {
+      out += "\n";
+      continue;
+    }
+    if (!BLOCK_TAGS.has(child.tagName)) {
+      out += plainFrom(child);
+      continue;
+    }
+    const inner = plainFrom(child);
+    if (out && !out.endsWith("\n")) out += "\n";
+    out += inner;
+    const meaningful = (child.textContent ?? "").replace(/\u00a0/g, " ").trim().length > 0;
+    if (!out.endsWith("\n")) out += "\n";
+    else if (meaningful && endsWithBreak(child)) out += "\n";
+  }
+  return out;
+}
+
+function endsWithBreak(el: HTMLElement): boolean {
+  for (let i = el.childNodes.length - 1; i >= 0; i--) {
+    const child = el.childNodes[i];
+    if (child.nodeType === Node.TEXT_NODE) {
+      const text = child.textContent ?? "";
+      if (!text) continue;
+      return text.endsWith("\n");
+    }
+    if (child instanceof HTMLElement && child.tagName === "BR") return true;
+    return false;
+  }
+  return false;
 }

@@ -2,14 +2,12 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type ReactNode,
 } from "react";
 import { Check, CircleHelp, Copy } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
-import tailscaleIcon from "../assets/tailscale.png";
 import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import {
@@ -29,49 +27,19 @@ import {
   type GrokBotConfig,
 } from "../integrations";
 import { grokTestPreview, isUiPreviewEnv } from "../uiPreview";
-import { stepPersonItem } from "../personPopoverNav";
-import { formatLastSeen, tailscaleReceived, tailscaleWasConnected, useTailscale } from "../tailscaleStore";
-import { tailscaleCard, type StatusRow } from "../tailscaleStatus";
-import { EmptyIllustration } from "./empty-art/EmptyArt";
-import { EmptyState } from "./EmptyState";
 import { SlackCard } from "./SlackSend";
-
-function userKey(email: string) {
-  return email.trim().toLowerCase();
-}
 
 export function SettingsIntegrations() {
   const { grokBot: storedGrok } = useIntegrations();
   const grokBot = previewGrokBot(storedGrok);
-  const tailscale = useTailscale();
   const paneRef = useRef<HTMLDivElement>(null);
-  const rowRefs = useRef(new Map<string, HTMLLIElement>());
   const grokBase = useRef<GrokBotConfig>(grokBot);
   const revertHubSpot = useRef<(() => void) | null>(null);
-  const [now, setNow] = useState(Date.now());
   const [showKey, setShowKey] = useState(false);
   const [grokDirty, setGrokDirty] = useState(false);
   const [hubspotEditing, setHubspotEditing] = useState(false);
-  const [focusedUser, setFocusedUser] = useState<string | null>(null);
   const ready = grokBotConfigured(grokBot);
-  const users = tailscale.activeUsers ?? [];
-  const userIds = users.map((user) => userKey(user.email));
-  const card = tailscaleCard(tailscale, tailscaleWasConnected(), !tailscaleReceived() && Boolean(desktopAPI()?.tailscale));
   const editing = grokDirty || hubspotEditing;
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const focusUser = (id: string | undefined) => {
-    if (!id) return;
-    setFocusedUser(id);
-    const row = rowRefs.current.get(id);
-    const target = row?.querySelector<HTMLElement>("[data-plugin-control='user']");
-    target?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "nearest" });
-  };
 
   const rememberGrok = () => {
     grokBase.current = { ...grokBot };
@@ -106,106 +74,18 @@ export function SettingsIntegrations() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [editing, grokDirty, hubspotEditing]);
 
-  const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.nativeEvent.isComposing || event.key === "Process") return;
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") {
-      return;
-    }
-
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (!target) return;
-    const inRow = target.closest<HTMLElement>("[data-plugin-user]");
-    if (!inRow || !userIds.length) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    const currentId = inRow.dataset.pluginUser ?? focusedUser;
-    const current = currentId ? userIds.indexOf(currentId) : -1;
-    focusUser(userIds[stepPersonItem(userIds.length, current, event.key)]);
-  };
-
   return (
     <div
       ref={paneRef}
       className={editing ? "settings-plugins is-editing" : "settings-plugins"}
-      onKeyDown={onPaneKeyDown}
-      onBlur={(event) => {
-        const next = event.relatedTarget;
-        if (next instanceof Node && event.currentTarget.contains(next)) return;
-        setFocusedUser(null);
-      }}
     >
       <header className="settings-header">
         <div>
           <h2>Plugins</h2>
-          <p>Grok Bot, Tailscale teammates, HubSpot, and Slack.</p>
+          <p>Grok Bot, HubSpot, and Slack.</p>
         </div>
       </header>
       <div className="settings-body settings-integrations-body">
-        <PluginSection
-          icon={tailscaleIcon}
-          kicker="Tailscale"
-          note="See which teammates have z8l open."
-          trailing={
-            <div className="ts-status" role="status" aria-live="polite">
-              <TsChip row={card.network} />
-              <TsChip row={card.teammates} />
-            </div>
-          }
-        >
-          <dl className="ts-rows">
-            <TsRow label="Tailscale" row={card.network} />
-            <TsRow label="Teammates" row={card.teammates} />
-          </dl>
-          {tailscale.connected && tailscale.listening ? (
-          <div className="plugin-people" data-plugin-people="">
-            <h4 className="plugin-settings-kicker is-sub">Active users</h4>
-            {users.length === 0 ? (
-              <EmptyState title={card.empty.title} detail={card.empty.detail} art={<EmptyIllustration name="teammates" />} />
-            ) : (
-              <ul className="plugin-people-list" aria-label="Active users">
-                {users.map((user) => {
-                  const id = userKey(user.email);
-                  const selected = focusedUser === id;
-                  return (
-                    <li
-                      key={id}
-                      className={selected ? "plugin-people-row is-selected" : "plugin-people-row"}
-                      data-plugin-user={id}
-                      ref={(el) => {
-                        if (el) rowRefs.current.set(id, el);
-                        else rowRefs.current.delete(id);
-                      }}
-                    >
-                      <button
-                        type="button"
-                        data-plugin-control="user"
-                        aria-label={`${user.name}${user.active ? ", active" : ", away"}`}
-                        onFocus={() => setFocusedUser(id)}
-                      >
-                        <span
-                          className={user.active ? "presence-dot is-on" : "presence-dot"}
-                          title={user.active ? "Active" : "Away"}
-                          aria-hidden
-                        />
-                        <span className="plugin-person-meta">
-                          <strong>{user.name}</strong>
-                          <span>
-                            {formatLastSeen(user.seenAt, now)}
-                            {user.email ? ` · ${user.email}` : ""}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-          ) : null}
-        </PluginSection>
-
         <PluginSection
           icon={grokBotIcon}
           kicker="Grok Bot"
@@ -445,47 +325,6 @@ function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }:
       <p className="plugin-note">
         z8l sends your key as <code>Authorization: Bearer</code> for you. Paste only the key.
       </p>
-    </div>
-  );
-}
-
-function TsChip({ row }: { row: StatusRow }) {
-  return (
-    <span className={`ts-chip is-${row.tone}`}>
-      <i aria-hidden />
-      {row.chip}
-    </span>
-  );
-}
-
-function TsRow({ label, row }: { label: string; row: StatusRow }) {
-  const action = row.action;
-  return (
-    <div className={`ts-row is-${row.tone}`}>
-      <dt>{label}</dt>
-      <dd>
-        <strong>{row.value}</strong>
-        {row.detail ? <span>{row.detail}</span> : null}
-      </dd>
-      {action ? (
-        action.href ? (
-          <a className={action.primary ? "primary-chip ts-action" : "settings-save ts-action"} href={action.href} target="_blank" rel="noreferrer">
-            {action.label}
-          </a>
-        ) : (
-          <button
-            className={action.primary ? "primary-chip ts-action" : "settings-save ts-action"}
-            type="button"
-            onClick={() => {
-              const api = desktopAPI();
-              if (action.ipc === "openTailscale") void api?.openTailscale?.();
-              if (action.ipc === "retryPresence") void api?.retryTailscale?.();
-            }}
-          >
-            {action.label}
-          </button>
-        )
-      ) : null}
     </div>
   );
 }

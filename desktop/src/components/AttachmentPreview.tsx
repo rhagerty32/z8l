@@ -49,10 +49,16 @@ import {
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { lazyView } from "./lazyView";
 import { isSheetAttachment } from "../sheet/detect";
-import { EmptyState } from "./EmptyState";
+import { isDocxAttachment } from "../docx/detect";
+import { clearFind, pageHits, paintFind, type PageHit } from "../attachmentFind";
+import { EmptyState, PreviewLoading } from "./EmptyState";
+import { AttachmentFindBar } from "./AttachmentFindBar";
 
 /** Spreadsheet viewer (CSV/TSV/Excel). Its own chunk, loaded only when a spreadsheet opens. */
 const SheetPreview = lazyView(() => import("./SheetPreview"), "SheetPreview");
+
+/** Word viewer (.docx). Its own chunk, loaded only when a document opens. */
+const DocxPreview = lazyView(() => import("./DocxPreview"), "DocxPreview");
 
 /** The attachment viewer modal. Loaded on first open, so it stays out of the startup chunk. */
 
@@ -67,11 +73,15 @@ function attachActionChips(root: HTMLElement | null): HTMLElement[] {
 
 function attachFocusables(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
+  const find = Array.from(root.querySelectorAll<HTMLElement>(".attach-find input, .attach-find button")).filter((el) => {
+    if ("disabled" in el && (el as HTMLButtonElement).disabled) return false;
+    return el.offsetParent !== null;
+  });
   const chips = attachActionChips(root);
   const extras = Array.from(root.querySelectorAll<HTMLElement>(".attach-preview-body iframe, .attach-preview-body a")).filter(
     (el) => !chips.includes(el),
   );
-  return [...chips, ...extras];
+  return [...find, ...chips, ...extras];
 }
 /** Inline-image mode: the viewer opened from a picture in a message body instead of an attachment chip. */
 export type InlinePreviewMode = {
@@ -251,6 +261,7 @@ function PdfPageView({
   scrollRoot,
   register,
   onImageLoad,
+  onTextReady,
 }: {
   page: PdfPageImage;
   number: number;
@@ -258,11 +269,14 @@ function PdfPageView({
   scrollRoot: HTMLElement | null;
   register: (number: number, ensure: (() => Promise<void>) | null) => void;
   onImageLoad: () => void;
+  onTextReady?: () => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const startedRef = useRef<Promise<void> | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
+  const onTextReadyRef = useRef(onTextReady);
+  onTextReadyRef.current = onTextReady;
 
   // CSS px per PDF point, from the page's laid-out width. Measured in layout pixels, which CSS zoom
   // doesn't change, so zooming never re-runs this. Only a resize of the viewer does.
@@ -287,7 +301,7 @@ function PdfPageView({
       const started = loadTextLayer().then((mod) => {
         const handle = mod.renderPdfTextLayer(src, number, layer);
         cancelRef.current = handle.cancel;
-        return handle.done;
+        return handle.done.then(() => onTextReadyRef.current?.());
       });
       startedRef.current = started.catch(() => {
         // A page whose text can't be read (or a scanned page) just stays an image.
@@ -371,6 +385,7 @@ export function AttachmentPreview({
   const hiddenSourceRef = useRef<HTMLElement | null>(null);
   const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null; size: { width: number; height: number } | null } | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [downloadState, setDownloadState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -399,7 +414,9 @@ export function AttachmentPreview({
   const [pdfFailed, setPdfFailed] = useState(false);
   const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
   const sheet = Boolean(previewSrc) && isSheetAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
-  const textFile = Boolean(previewSrc) && !pdf && !image && !sheet && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
+  const docx = Boolean(previewSrc) && !pdf && !image && !sheet && isDocxAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
+  const textFile = Boolean(previewSrc) && !pdf && !image && !sheet && !docx && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
+  const canFind = !inline && (pdf || docx || textFile);
   const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const textEnsurers = useRef(new Map<number, () => Promise<void>>());
@@ -409,9 +426,50 @@ export function AttachmentPreview({
   }).current;
   const pagesRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLPreElement>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIndex, setFindIndex] = useState(0);
+  const [findTotal, setFindTotal] = useState(0);
+  const [textEpoch, setTextEpoch] = useState(0);
+  const [docxEpoch, setDocxEpoch] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const findOpenRef = useRef(false);
+  findOpenRef.current = findOpen;
+  const findTotalRef = useRef(0);
+  findTotalRef.current = findTotal;
+  const canFindRef = useRef(canFind);
+  canFindRef.current = canFind;
+  const sheetRef = useRef(sheet);
+  sheetRef.current = sheet;
+  const stepFindRef = useRef<(delta: number) => void>(() => {});
+  stepFindRef.current = (delta) => {
+    setFindIndex((current) => {
+      const total = findTotalRef.current;
+      if (!total) return 0;
+      return (current + delta + total) % total;
+    });
+  };
+  const closeFindRef = useRef(() => {});
+  closeFindRef.current = () => {
+    setFindOpen(false);
+    setFindQuery("");
+    setFindIndex(0);
+    setFindTotal(0);
+    const roots = [pagesRef.current, textRef.current, bodyRef.current?.querySelector<HTMLElement>(".docx-preview")];
+    for (const root of roots) if (root) clearFind(root);
+    dialogRef.current?.focus({ preventScroll: true });
+  };
   const downOnBackdropRef = useRef(false);
   const canZoom = image || (pdf && pdfPages.length > 0);
   const canDownload = Boolean(previewSrc);
+
+  const wantScrollRef = useRef(false);
+  const findTokenRef = useRef("");
+  const findToken = `${findOpen}\0${findQuery}\0${findIndex}`;
+  if (findTokenRef.current !== findToken) {
+    findTokenRef.current = findToken;
+    wantScrollRef.current = true;
+  }
 
   useEffect(() => {
     zoomAnchorRef.current = null;
@@ -419,6 +477,12 @@ export function AttachmentPreview({
     zoomTargetRef.current = 1;
     setZoom(1);
     setFrame(null);
+    setFindOpen(false);
+    setFindQuery("");
+    setFindIndex(0);
+    setFindTotal(0);
+    setDocxEpoch(0);
+    setTextEpoch(0);
   }, [attachment.id]);
 
   useLayoutEffect(() => {
@@ -734,6 +798,56 @@ export function AttachmentPreview({
     setTextPreview(textFile && previewSrc ? decodeTextPreview(previewSrc) : null);
   }, [textFile, previewSrc]);
 
+  // Highlight matches in the open file. PDFs are searched from their text (every page), then painted
+  // onto the text layer once that page has been built. Layout, not passive: a render replaces the
+  // document text and would otherwise wipe the marks before the browser paints.
+  useLayoutEffect(() => {
+    const docxRoot = bodyRef.current?.querySelector<HTMLElement>(".docx-preview[data-docx-ready]");
+    const root = pdf ? pagesRef.current : docx ? docxRoot : textFile ? textRef.current : null;
+    if (!findOpen || !canFind || !root) {
+      if (pagesRef.current) clearFind(pagesRef.current);
+      if (textRef.current) clearFind(textRef.current);
+      docxRoot && clearFind(docxRoot);
+      return;
+    }
+    let cancelled = false;
+    const wantScroll = wantScrollRef.current;
+    void (async () => {
+      if (pdf && previewSrc) {
+        let hits: PageHit[] = [];
+        try {
+          const mod = await loadTextLayer();
+          hits = pageHits(await mod.pdfPagePlainText(previewSrc), findQuery);
+        } catch {
+          hits = [];
+        }
+        if (cancelled) return;
+        setFindTotal((current) => (current === hits.length ? current : hits.length));
+        const hit = hits.length ? hits[((findIndex % hits.length) + hits.length) % hits.length] : null;
+        if (wantScroll && hit) {
+          root.querySelector<HTMLElement>(`[data-page-number="${hit.page}"]`)?.scrollIntoView({ block: "nearest" });
+          await textEnsurers.current.get(hit.page)?.();
+        }
+        if (cancelled) return;
+        for (const layer of root.querySelectorAll<HTMLElement>(".textLayer")) {
+          if (layer.dataset.textReady !== "true") continue;
+          const page = Number(layer.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber);
+          paintFind(layer, findQuery, hit && hit.page === page ? hit.occurrence : -1);
+        }
+      } else {
+        const total = paintFind(root, findQuery, findIndex);
+        if (cancelled) return;
+        setFindTotal((current) => (current === total ? current : total));
+      }
+      if (!wantScroll || cancelled) return;
+      root.querySelector("mark.attach-find-hit.is-current")?.scrollIntoView({ block: "center", inline: "nearest" });
+      wantScrollRef.current = false;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [findOpen, findQuery, findIndex, findTotal, canFind, pdf, docx, textFile, previewSrc, textPreview, pdfPages, textEpoch, docxEpoch]);
+
   // The text layer keeps the PDF open while the viewer shows it. Let it go when the viewer closes.
   useEffect(() => {
     if (!pdf || !previewSrc) return;
@@ -759,9 +873,53 @@ export function AttachmentPreview({
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (event.key === "Escape") {
+        if (findOpenRef.current) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          closeFindRef.current();
+          return;
+        }
+        // Sheet find is closed by its own listener, which is registered later. Leave the viewer up.
+        if (document.querySelector(".sheet-find")) {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         close(true);
+        return;
+      }
+      const findKey = eventMatchesShortcut(event, "findInThread");
+      const nextKey = eventMatchesShortcut(event, "findNext");
+      const prevKey = eventMatchesShortcut(event, "findPrevious");
+      if (findKey || nextKey || prevKey) {
+        // Spreadsheet find lives in the sheet. stopPropagation keeps the thread finder closed, and
+        // leaves a later listener on this window (the sheet) able to open its own field.
+        if (sheetRef.current && findKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if ((nextKey || prevKey) && document.querySelector(".sheet-find")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!canFindRef.current) return;
+        if (findKey) {
+          setFindOpen(true);
+          window.requestAnimationFrame(() => {
+            findInputRef.current?.focus();
+            findInputRef.current?.select();
+          });
+          return;
+        }
+        if (findOpenRef.current) stepFindRef.current(prevKey ? -1 : 1);
+        return;
+      }
+      const inFind = event.target instanceof HTMLElement && event.target === findInputRef.current;
+      if (findOpenRef.current && inFind && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        stepFindRef.current(event.shiftKey ? -1 : 1);
         return;
       }
       // Inline mode with 2+ pictures: ←/→ page wherever focus sits in the viewer. ↑/↓/Home/End keep moving chips.
@@ -814,12 +972,18 @@ export function AttachmentPreview({
   }, [attachment, message, src]);
 
   const download = () => {
-    if (!previewSrc) return;
-    if (inline) {
-      void downloadImage(previewSrc, attachment.filename);
+    if (!previewSrc || downloadState === "saving") return;
+    const local = previewSrc.startsWith("data:") || previewSrc.startsWith("blob:");
+    if (!inline || local) {
+      downloadLocal(previewSrc, attachment.filename);
+      setDownloadState("saved");
       return;
     }
-    downloadLocal(previewSrc, attachment.filename);
+    setDownloadState("saving");
+    void downloadImage(previewSrc, attachment.filename).then(
+      () => setDownloadState("saved"),
+      () => setDownloadState("failed"),
+    );
   };
 
   const copyImage = () => {
@@ -835,6 +999,12 @@ export function AttachmentPreview({
     const id = window.setTimeout(() => setCopyState("idle"), 1600);
     return () => window.clearTimeout(id);
   }, [copyState]);
+
+  useEffect(() => {
+    if (downloadState !== "saved" && downloadState !== "failed") return;
+    const id = window.setTimeout(() => setDownloadState("idle"), 1600);
+    return () => window.clearTimeout(id);
+  }, [downloadState]);
 
   const page = (delta: number) => {
     const mode = inlineRef.current;
@@ -897,6 +1067,7 @@ export function AttachmentPreview({
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.tagName === "IFRAME" || target?.closest("iframe")) return;
+    if (target?.closest(".attach-find, .sheet-find")) return;
 
     const chips = attachActionChips(dialogRef.current);
     const activeChip = target ? chips.indexOf(target) : -1;
@@ -912,8 +1083,9 @@ export function AttachmentPreview({
         void Promise.all(Array.from(textEnsurers.current.values(), (ensure) => ensure())).then(() => {
           if (pagesRef.current === pages) selectDocumentText(pages);
         });
-      } else if (textRef.current) {
-        selectDocumentText(textRef.current);
+      } else {
+        const doc = bodyRef.current?.querySelector<HTMLElement>(".docx-preview[data-docx-ready]") ?? textRef.current;
+        if (doc) selectDocumentText(doc);
       }
       return;
     }
@@ -953,7 +1125,9 @@ export function AttachmentPreview({
     ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   const actionClass = (key: string) =>
-    ["ghost-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
+    ["ghost-chip", selectedKey === key ? "is-selected" : "", key === "download" && downloadState === "saving" ? "is-download-busy" : ""].filter(Boolean).join(" ");
+  const downloadLabel =
+    downloadState === "saving" ? "Downloading" : downloadState === "saved" ? "Downloaded" : downloadState === "failed" ? "Couldn't download" : "Download";
 
   const meta = attachmentMetaLine(attachment);
   const pagerInfo = inline ? pagerState(inline.index, inline.count) : null;
@@ -1007,6 +1181,9 @@ export function AttachmentPreview({
             src={previewSrc}
             scrollRoot={scrollRoot}
             register={registerTextLayer}
+            onTextReady={() => {
+              if (findOpenRef.current) setTextEpoch((epoch) => epoch + 1);
+            }}
             onImageLoad={() => setFitTick((tick) => tick + 1)}
           />
         ))}
@@ -1014,6 +1191,8 @@ export function AttachmentPreview({
     );
   } else if (sheet && previewSrc) {
     body = <SheetPreview src={previewSrc} filename={attachment.filename} mime={attachment.mimeType ?? mimeFromSrc(previewSrc)} />;
+  } else if (docx && previewSrc) {
+    body = <DocxPreview src={previewSrc} onReady={() => setDocxEpoch((epoch) => epoch + 1)} />;
   } else if (textFile && textPreview) {
     body = (
       <div className="attach-preview-text-wrap">
@@ -1026,25 +1205,9 @@ export function AttachmentPreview({
       </div>
     );
   } else if (pdf && previewSrc && !pdfFailed) {
-    body = (
-      <EmptyState
-        compact
-        icon="paperclip"
-        tone="loading"
-        title="Loading preview"
-        detail="Preparing this page…"
-      />
-    );
+    body = <PreviewLoading title="Loading preview" detail="Preparing this page…" />;
   } else if (status === "loading") {
-    body = (
-      <EmptyState
-        compact
-        icon="paperclip"
-        tone="loading"
-        title="Loading preview"
-        detail="Fetching this file from Gmail…"
-      />
-    );
+    body = <PreviewLoading title="Loading preview" detail="Fetching this file from Gmail…" />;
   } else if (!previewSrc) {
     body = (
       <EmptyState
@@ -1088,7 +1251,7 @@ export function AttachmentPreview({
       {inline ? <div ref={scrimRef} className="inline-zoom-scrim" aria-hidden="true" /> : null}
       <div
         ref={dialogRef}
-        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
+        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : "", docx ? "has-docx" : ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal="true"
         aria-labelledby="attach-preview-title"
@@ -1121,8 +1284,23 @@ export function AttachmentPreview({
             ×
           </button>
         </header>
+        {findOpen && canFind ? (
+          <AttachmentFindBar
+            query={findQuery}
+            index={findTotal ? findIndex % findTotal : 0}
+            total={findTotal}
+            onQuery={(value) => {
+              setFindQuery(value);
+              setFindIndex(0);
+            }}
+            onNext={() => stepFindRef.current(1)}
+            onPrevious={() => stepFindRef.current(-1)}
+            onClose={() => closeFindRef.current()}
+            inputRef={findInputRef}
+          />
+        ) : null}
         <div
-          className={["attach-preview-body", heldFrame || frame ? "is-locked" : "", textFile && textPreview ? "has-text" : "", sheet ? "has-sheet" : ""].filter(Boolean).join(" ")}
+          className={["attach-preview-body", heldFrame || frame ? "is-locked" : "", textFile && textPreview ? "has-text" : "", sheet ? "has-sheet" : "", docx ? "has-docx" : ""].filter(Boolean).join(" ")}
           ref={(el) => {
             bodyRef.current = el;
             setScrollRoot(el);
@@ -1210,12 +1388,17 @@ export function AttachmentPreview({
                 type="button"
                 data-attach-item=""
                 data-attach-key="download"
-                disabled={!canDownload}
+                disabled={!canDownload || downloadState === "saving"}
                 onClick={download}
                 onFocus={() => canDownload && setSelectedKey("download")}
                 onPointerEnter={() => canDownload && setSelectedKey("download")}
               >
-                Download
+                <span className="inline-zoom-copy-label">{downloadLabel}</span>
+                {downloadState === "saving" ? (
+                  <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
+                    <span />
+                  </span>
+                ) : null}
               </button>
               <button
                 className={actionClass("copy")}
@@ -1239,13 +1422,18 @@ export function AttachmentPreview({
                 type="button"
                 data-attach-item=""
                 data-attach-key="download"
-                disabled={!canDownload}
-                title={canDownload ? "Download" : missingLabel}
+                disabled={!canDownload || downloadState === "saving"}
+                title={canDownload ? downloadLabel : missingLabel}
                 onClick={download}
                 onFocus={() => canDownload && setSelectedKey("download")}
                 onPointerEnter={() => canDownload && setSelectedKey("download")}
               >
-                Download
+                <span className="inline-zoom-copy-label">{downloadLabel}</span>
+                {downloadState === "saving" ? (
+                  <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
+                    <span />
+                  </span>
+                ) : null}
               </button>
               <button
                 className={actionClass("forward")}

@@ -9,7 +9,15 @@ import {
   shouldRetry,
   type PriorityValue,
 } from "./gmailQuota.js";
+import { accountUnreadThreads } from "./unreadAccount.js";
 import type { GmailLabel } from "./types.js";
+
+/** A Gmail settings filter. Criteria and action stay open so we can tell ours from the user's. */
+export type GmailSettingsFilter = {
+  id?: string;
+  criteria?: Record<string, unknown>;
+  action?: Record<string, unknown>;
+};
 
 const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
 const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit/i;
@@ -490,6 +498,100 @@ export class GmailAPIClient {
     return [...new Set(emails)].sort();
   }
 
+  /** Thread totals for one label. `labels.get` is 1 quota unit. A missing label is null. */
+  async labelCounts(id: string): Promise<{ threadsUnread: number; threadsTotal: number; messagesUnread: number }> {
+    const safe = id.trim();
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(safe)) {
+      throw new GmailAPIError(0, "Invalid label id");
+    }
+    const label = await this.get<{ threadsUnread?: number; threadsTotal?: number; messagesUnread?: number }>(
+      `users/me/labels/${encodeURIComponent(safe)}`,
+      fields("threadsUnread,threadsTotal,messagesUnread"),
+      gmailUnits("labels.get"),
+    );
+    return {
+      threadsUnread: nonNegativeInt(label.threadsUnread),
+      threadsTotal: nonNegativeInt(label.threadsTotal),
+      messagesUnread: nonNegativeInt(label.messagesUnread),
+    };
+  }
+
+  /**
+   * Thread counts for many labels. One missing label is skipped. Any other failure
+   * rejects the whole call so the caller can keep the counts it already has.
+   */
+  async labelThreadCounts(ids: string[]): Promise<Record<string, { threadsUnread: number; threadsTotal: number }>> {
+    const unique = [...new Set(ids.map((id) => id.trim()).filter((id) => /^[A-Za-z0-9_-]{1,80}$/.test(id)))];
+    const rows = await Promise.all(
+      unique.map(async (id) => {
+        try {
+          const label = await this.labelCounts(id);
+          return [id, { threadsUnread: label.threadsUnread, threadsTotal: label.threadsTotal }] as const;
+        } catch (error) {
+          if (error instanceof GmailAPIError && error.isNotFound) return null;
+          throw error;
+        }
+      }),
+    );
+    const counts: Record<string, { threadsUnread: number; threadsTotal: number }> = {};
+    for (const row of rows) {
+      if (row) counts[row[0]] = row[1];
+    }
+    return counts;
+  }
+
+  /**
+   * Unread threads in the whole account, excluding spam and trash.
+   * Matches the Unread list query `is:unread -in:spam -in:trash`.
+   */
+  async accountUnread(): Promise<number> {
+    const [unread, spam, trash] = await Promise.all([
+      this.labelCounts("UNREAD"),
+      this.labelCounts("SPAM"),
+      this.labelCounts("TRASH"),
+    ]);
+    return accountUnreadThreads({
+      unread: unread.threadsUnread,
+      spam: spam.threadsUnread,
+      trash: trash.threadsUnread,
+    });
+  }
+
+  /** Every filter on the account. Pages until Gmail runs out, capped so a bad token cannot loop. */
+  async listFilters(): Promise<GmailSettingsFilter[]> {
+    const filters: GmailSettingsFilter[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      const items = new URLSearchParams();
+      items.set("fields", "filter(id,criteria,action),nextPageToken");
+      if (pageToken) items.set("pageToken", pageToken);
+      const body = await this.get<{ filter?: GmailSettingsFilter[]; nextPageToken?: string }>(
+        "users/me/settings/filters",
+        items,
+        gmailUnits("settings.filters.list"),
+      );
+      for (const filter of body.filter ?? []) {
+        if (filter.id) filters.push(filter);
+      }
+      pageToken = body.nextPageToken || undefined;
+      if (!pageToken) break;
+    }
+    return filters;
+  }
+
+  /** New mail matching `query` arrives without the unread label. Does not change mail already here. */
+  createFilter(query: string): Promise<{ id?: string }> {
+    return this.post(
+      "users/me/settings/filters",
+      { criteria: { query }, action: { removeLabelIds: ["UNREAD"] } },
+      gmailUnits("settings.filters.create"),
+    );
+  }
+
+  deleteFilter(id: string): Promise<void> {
+    return this.del(`users/me/settings/filters/${encodeURIComponent(id)}`, gmailUnits("settings.filters.delete"));
+  }
+
   async listUserLabels(): Promise<GmailLabel[]> {
     const page = await this.get<{
       labels?: {
@@ -675,6 +777,10 @@ export class GmailAPIClient {
 
 function fields(value: string): URLSearchParams {
   return new URLSearchParams({ fields: value });
+}
+
+function nonNegativeInt(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
 function encodeBase64Url(buffer: Buffer): string {

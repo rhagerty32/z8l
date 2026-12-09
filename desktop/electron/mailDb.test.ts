@@ -57,6 +57,7 @@ function cache(): MailCache {
     historyID: "50",
     pageCursors: { "box:inbox": "cursor" },
     lastSyncedAt: 100,
+    accountUnread: 12,
   };
 }
 
@@ -67,6 +68,11 @@ test("sqlite stores the mailbox and rewrites only changed rows", { skip: sqliteO
   try {
     const original = cache();
     const first = db.apply(original);
+    const stats = db.statsMessages();
+    assert.equal(stats.t1?.length, 2);
+    assert.equal(stats.t2?.length, 1);
+    assert.ok(stats.t1?.every((item) => item.from === "a@x.com" && item.recipientEmails?.[0] === "b@x.com"));
+    assert.equal("body" in (stats.t1?.[0] ?? {}), false);
     assert.ok(first.written > 1);
     assert.equal(first.deleted, 0);
     assert.equal(db.apply(original).written, 0);
@@ -87,6 +93,7 @@ test("sqlite stores the mailbox and rewrites only changed rows", { skip: sqliteO
     assert.equal(loaded.gmailLabels[0]?.name, "Clients");
     assert.equal(loaded.pageCursors["box:inbox"], "cursor");
     assert.equal(loaded.account?.email, "me@x.com");
+    assert.equal(loaded.accountUnread, 12);
 
     const removed = {
       ...patched,
@@ -131,6 +138,43 @@ test("a mail.json import becomes sqlite and the backup is removed on the next op
     assert.equal(again.load().messages.t1?.length, 2);
     again.close();
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("stats facts keep the local hour, and leave other mailboxes out", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-stats-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const stored = cache();
+    stored.conversations = [
+      conversation("eve"),
+      conversation("noon"),
+      conversation("sent"),
+      { ...conversation("promo"), inboxTab: "promotions" },
+      conversation("draft"),
+    ];
+    stored.messages = {
+      eve: [{ ...message("m-eve", "eve"), from: "eve@x.com", sentAt: "2026-01-01T06:30:00.000Z" }],
+      noon: [{ ...message("m-noon", "noon"), from: "noon@x.com", sentAt: "2026-06-01T18:00:00.000Z" }],
+      sent: [{ ...message("m-sent", "sent"), from: "me@x.com", sentAt: "2026-06-01T18:00:00.000Z", recipientEmails: ["beau@x.com"] }],
+      promo: [{ ...message("m-promo", "promo"), from: "promo@x.com", sentAt: "2026-06-01T18:00:00.000Z" }],
+      draft: [{ ...message("m-draft", "draft"), from: "draft@x.com", sentAt: "2026-06-01T18:00:00.000Z", isDraft: true }],
+    };
+    db.apply(stored);
+    const facts = db.statsFacts("America/Denver");
+    assert.equal(facts.days["2025-12-31"]?.received, 1);
+    assert.equal(facts.hours["2025"]?.received[23], 1);
+    assert.equal(facts.hours["2026"]?.received[12], 1);
+    assert.equal(facts.hours["2026"]?.sent[12], 1);
+    assert.equal(facts.hours["2026"]?.received[23] ?? 0, 0);
+    assert.equal(facts.received["2026"]?.["noon@x.com"], 1);
+    assert.equal(facts.received["2026"]?.["promo@x.com"], undefined);
+    assert.equal(facts.received["2026"]?.["draft@x.com"], undefined);
+    assert.equal(facts.sent["2026"]?.["beau@x.com"], 1);
+  } finally {
+    db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

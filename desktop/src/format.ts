@@ -116,7 +116,12 @@ export function relativeListTime(iso: string): string {
   if (date >= startOfWeek) {
     return date.toLocaleDateString(undefined, { weekday: "short" });
   }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }
 
 export function dateSeparator(iso: string): string {

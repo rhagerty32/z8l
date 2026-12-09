@@ -7,6 +7,7 @@ import {
 } from "./emailLayout";
 import { extractFromText, looksLikeFilingSlip, messageExtractText } from "./emailExtract";
 import { looksAutomatedEmail } from "./waiting";
+import { faceMessages } from "./conversationFace";
 import type { Conversation, InboxSortMode, InboxTab, Message, Nav, Z8lBucket } from "./types";
 
 export const INBOX_SORT_MODES: { id: InboxSortMode; title: string; detail: string }[] = [
@@ -30,8 +31,8 @@ const CALENDAR = /\b(invitation|accepted:|declined:|tentative:|canceled event|ca
 type CacheEntry = { key: string; bucket: Z8lBucket };
 const cache = new WeakMap<Conversation, CacheEntry>();
 
-export function defaultInboxNav(mode: InboxSortMode): Nav {
-  return mode === "z8l" ? { kind: "z8l", bucket: "imbox" } : { kind: "tab", tab: "primary" };
+export function defaultInboxNav(_mode: InboxSortMode): Nav {
+  return { kind: "tab", tab: "primary" };
 }
 
 export function gmailTabToBucket(tab: InboxTab): Z8lBucket {
@@ -46,37 +47,31 @@ export function z8lBucketToGmailTab(bucket: Z8lBucket): InboxTab {
   return "promotions";
 }
 
-export function resolveNav(nav: Nav, mode: InboxSortMode): Nav {
-  if (mode === "z8l" && nav.kind === "tab") {
-    return { kind: "z8l", bucket: gmailTabToBucket(nav.tab) };
-  }
-  if (mode === "gmail" && nav.kind === "z8l") {
-    return { kind: "tab", tab: z8lBucketToGmailTab(nav.bucket) };
-  }
+/** Sidebar lists are Gmail categories. A leftover z8l bucket opens the matching category. */
+export function resolveNav(nav: Nav, _mode: InboxSortMode): Nav {
+  if (nav.kind === "z8l") return { kind: "tab", tab: z8lBucketToGmailTab(nav.bucket) };
   return nav;
 }
 
-export function navForInboxShortcut(id: "primary" | "social" | "promotions" | "updates" | "forums", mode: InboxSortMode): Nav {
-  if (mode === "gmail") return { kind: "tab", tab: id };
-  if (id === "primary") return { kind: "z8l", bucket: "imbox" };
-  if (id === "updates") return { kind: "z8l", bucket: "paperTrail" };
-  return { kind: "z8l", bucket: "feed" };
+export function navForInboxShortcut(id: "primary" | "social" | "promotions" | "updates" | "forums", _mode: InboxSortMode): Nav {
+  return { kind: "tab", tab: id };
 }
 
 export function z8lBucketLabel(bucket: Z8lBucket): string {
   return Z8L_BUCKETS.find((item) => item.id === bucket)?.label ?? bucket;
 }
 
-export function shortcutNavLabel(id: string, mode: InboxSortMode): string | null {
-  if (id === "navPrimary") return mode === "z8l" ? "Inbox" : "Primary";
-  if (id === "navSocial") return mode === "z8l" ? "Feed" : "Social";
-  if (id === "navUpdates") return mode === "z8l" ? "Paper Trail" : "Updates";
-  if (id === "navPromotions") return mode === "z8l" ? "Feed (Promotions)" : "Promotions";
-  if (id === "navForums") return mode === "z8l" ? "Feed (Forums)" : "Forums";
+export function shortcutNavLabel(id: string, _mode: InboxSortMode): string | null {
+  if (id === "navPrimary") return "Inbox";
+  if (id === "navSocial") return "Social";
+  if (id === "navUpdates") return "Updates";
+  if (id === "navPromotions") return "Promotions";
+  if (id === "navForums") return "Forums";
   return null;
 }
 
 export function z8lBucketFor(conversation: Conversation, messages: Message[] = []): Z8lBucket {
+  if (messages.length === 0) messages = faceMessages(conversation);
   const last = messages.at(-1);
   const key = `${conversation.inboxTab ?? ""}|${conversation.subject}|${conversation.lastMessageAt}|${messages.length}|${last?.id ?? ""}`;
   const hit = cache.get(conversation);

@@ -8,6 +8,7 @@ import {
   paletteFromHue,
   hexToHsl,
   hslToHex,
+  accentIsGrayish,
   parseHex,
   parseThemeExport,
   relativeLuminance,
@@ -83,6 +84,17 @@ test("hex and hsl round-trip through the color dial", () => {
   }
   assert.equal(hslToHex(200, 0, 100), "#FFFFFF");
   assert.equal(hslToHex(20, 80, 0), "#000000");
+});
+
+test("a gray accent asks the charts for their own blue", () => {
+  assert.equal(accentIsGrayish("#2A2C31"), true);
+  assert.equal(accentIsGrayish("#E4E5EA"), true);
+  assert.equal(accentIsGrayish("#2C2C2C"), true);
+  assert.equal(accentIsGrayish("#6B7280"), true);
+  assert.equal(accentIsGrayish("#8DBE9F"), false);
+  assert.equal(accentIsGrayish("#1E3D32"), false);
+  assert.equal(accentIsGrayish("#1E3A5F"), false);
+  assert.equal(accentIsGrayish("#E879F9"), false);
 });
 
 test("monochrome is a Linear-like gray preset", () => {

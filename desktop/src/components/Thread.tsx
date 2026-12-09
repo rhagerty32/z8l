@@ -1,6 +1,7 @@
 import { partialSnippetText } from "../partialSnippet";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
+import { AttachDropOverlay } from "./AttachDropOverlay";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
 import { UnsubscribeBar } from "./UnsubscribeBar";
@@ -17,8 +18,8 @@ import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, replyToTarget, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
 import { richPreviewBodyCap } from "../htmlFrameSize";
-import { reportTailscaleTyping, typerLabel, useThreadTypers } from "../tailscaleStore";
-import { typingKeysForThread } from "../threadFingerprint";
+import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
+import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
@@ -179,7 +180,17 @@ export function Thread({
   const prefs = useAppPrefs();
   useShortcutBindings();
   const splitDrag = useSplitDrag();
-  const attachDrop = useAttachmentDrop(conversation.id);
+  const [attachLanded, setAttachLanded] = useState(false);
+  const landedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(landedTimer.current), []);
+  const attachDrop = useAttachmentDrop(conversation.id, {
+    files: true,
+    onLanded: () => {
+      setAttachLanded(true);
+      window.clearTimeout(landedTimer.current);
+      landedTimer.current = window.setTimeout(() => setAttachLanded(false), 320);
+    },
+  });
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = selfEmailSet(state.account);
   const title = conversationTitle(conversation, state.people, selfEmails);
@@ -489,17 +500,18 @@ export function Thread({
   }, [conversation.id]);
 
   useEffect(() => {
-    if (!active) {
-      reportTailscaleTyping([], false);
-      return;
-    }
-    const typing = draftHasText && typingKeys.length > 0;
-    reportTailscaleTyping(typingKeys, typing);
-  }, [active, conversation.id, draftHasText, typingKeys]);
+    if (!active) return;
+    const ids = sharedTypingIds(typingKeys);
+    reportTyping(ids, draftHasText && ids.length > 0, {
+      email: state.account?.email ?? "",
+      name: state.account?.displayName ?? "",
+    });
+  }, [active, conversation.id, draftHasText, typingKeys, state.account?.email, state.account?.displayName]);
 
   useEffect(() => {
-    return () => reportTailscaleTyping([], false);
-  }, [conversation.id]);
+    if (!active) return;
+    return () => reportTyping([], false, { email: state.account?.email ?? "", name: state.account?.displayName ?? "" });
+  }, [active, conversation.id, state.account?.email, state.account?.displayName]);
 
   useEffect(() => {
     setSuggestedHTML(null);
@@ -761,6 +773,7 @@ export function Thread({
         active ? "thread-pane" : "thread-pane is-inactive",
         splitSource ? "is-split-source" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        attachLanded ? "is-attach-landed" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -1040,6 +1053,15 @@ export function Thread({
           returnFocus={threadRaw.returnTo}
           onSection={(section) => setThreadRaw((prev) => (prev ? { ...prev, section } : prev))}
           onClose={() => setThreadRaw(null)}
+        />
+      ) : null}
+      {attachDrop.file ? (
+        <AttachDropOverlay
+          toName={personForEmail(state.people, addressing.to[0] ?? "")?.name}
+          preview={attachDrop.preview}
+          invalid={attachDrop.invalid}
+          settling={attachDrop.settling}
+          leaving={attachDrop.leaving}
         />
       ) : null}
     </section>
@@ -2272,6 +2294,42 @@ function LinkedParts({
   });
 }
 
+function GridFullScreen({ html, onClose }: { html: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    dialogRef.current?.focus();
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return createPortal(
+    <div className="z8l-grid-overlay" role="presentation" onMouseDown={onClose}>
+      <div
+        ref={dialogRef}
+        className="z8l-grid-stage"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Table"
+        tabIndex={-1}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="z8l-grid-stage-bar">
+          <button type="button" className="z8l-grid-full" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <div className="z8l-grid-stage-scroll" dangerouslySetInnerHTML={{ __html: html }} />
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function HtmlBody({
   html,
   findQuery,
@@ -2290,6 +2348,7 @@ function HtmlBody({
   sentAt?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [fullTable, setFullTable] = useState<string | null>(null);
   const viewer = useInlineImageZoom(ref, html, senderName, sentAt);
   // A stable object: React resets innerHTML when this prop changes identity, which would drop the
   // inline image wrappers (and find marks) on every unrelated re-render, even mid-click.
@@ -2306,8 +2365,24 @@ function HtmlBody({
   }, [html, findQuery, findHit, messageID, terms]);
   return (
     <>
-      <div ref={ref} className="bubble-body is-html" dangerouslySetInnerHTML={markup} />
+      <div
+        ref={ref}
+        className="bubble-body is-html"
+        dangerouslySetInnerHTML={markup}
+        onClick={(event) => {
+          const target = event.target;
+          if (!(target instanceof Element)) return;
+          const button = target.closest("[data-z8l-grid-full]");
+          if (!button || !ref.current?.contains(button)) return;
+          const table = button.parentElement?.querySelector("table.z8l-grid");
+          if (!table) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setFullTable(table.outerHTML);
+        }}
+      />
       {viewer}
+      {fullTable ? <GridFullScreen html={fullTable} onClose={() => setFullTable(null)} /> : null}
     </>
   );
 }

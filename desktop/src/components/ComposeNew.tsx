@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
-import { editorHasContent } from "../editorSettings";
+import { editorCanSend, editorHasContent } from "../editorSettings";
 import { actions, useAppState } from "../store";
 import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
+import { useComposeFileDrop } from "../attachmentDrop";
+import { AttachDropOverlay } from "./AttachDropOverlay";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
 
@@ -73,7 +75,7 @@ export function ComposeNew() {
   );
   const cc = uniquedEmails(state.compose.cc ?? []);
   const bcc = uniquedEmails(state.compose.bcc ?? []);
-  const canSend = Boolean(to.length && editorHasContent(state.compose.body));
+  const canSend = Boolean(to.length && editorCanSend(state.compose.body, state.compose.attachments?.length ?? 0));
   const canDiscard = Boolean(
     to.length ||
       cc.length ||
@@ -85,6 +87,14 @@ export function ComposeNew() {
   );
   const hasRecipientRef = useRef(to.length > 0);
   hasRecipientRef.current = to.length > 0;
+  const [attachLanded, setAttachLanded] = useState(false);
+  const landedTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(landedTimer.current), []);
+  const attachDrop = useComposeFileDrop(() => {
+    setAttachLanded(true);
+    window.clearTimeout(landedTimer.current);
+    landedTimer.current = window.setTimeout(() => setAttachLanded(false), 320);
+  });
 
   useLayoutEffect(() => {
     if (isUiPreviewEnv() && recipientPreview().mode !== "off") return;
@@ -104,7 +114,13 @@ export function ComposeNew() {
   };
 
   return (
-    <section className="thread-pane compose-new">
+    <section
+      className={["thread-pane compose-new", attachLanded ? "is-attach-landed" : ""].filter(Boolean).join(" ")}
+      onDragEnter={attachDrop.onDragEnter}
+      onDragOver={attachDrop.onDragOver}
+      onDragLeave={attachDrop.onDragLeave}
+      onDrop={attachDrop.onDrop}
+    >
       <header className="thread-header compose-new-header">
         <div className="thread-heading">
           <span className="thread-kicker">Compose</span>
@@ -205,6 +221,16 @@ export function ComposeNew() {
           />
         </div>
       </div>
+      {attachDrop.file ? (
+        <AttachDropOverlay
+          title="Drop to attach to this message"
+          toName={people.find((person) => person.email.toLowerCase() === (to[0] ?? "").toLowerCase())?.name}
+          preview={attachDrop.preview}
+          invalid={attachDrop.invalid}
+          settling={attachDrop.settling}
+          leaving={attachDrop.leaving}
+        />
+      ) : null}
     </section>
   );
 }

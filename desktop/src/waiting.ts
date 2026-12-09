@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { faceMessages } from "./conversationFace";
 import { isSenderMuted, isThreadMuted } from "./appPrefs";
 import { stripQuotedHistory } from "./emailLayout";
 import { normalizeEmail } from "./teamAlignment";
@@ -94,8 +95,8 @@ function isWaitingCandidate(conversation: Conversation, ctx: WaitingContext): Me
   if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent") return null;
   if (isThreadMuted(conversation.id)) return null;
 
-  const messages = ctx.messages[conversation.id] ?? [];
-  const last = messages.at(-1);
+  const stored = ctx.messages[conversation.id] ?? [];
+  const last = stored.at(-1) ?? faceMessages(conversation)[0];
   if (!last) return null;
 
   const selves = selfEmailSet(ctx);

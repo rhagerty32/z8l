@@ -49,11 +49,11 @@ test("G then I opens Inbox, G then S opens Sent, G then comma opens Settings", (
   assert.equal(inbox?.id, "inbox");
   assert.equal(sent?.id, "sent");
   assert.equal(settings?.id, "settings");
-  assert.deepEqual(goAction(inbox!, z8l), { kind: "nav", nav: { kind: "z8l", bucket: "imbox" } });
+  assert.deepEqual(goAction(inbox!, z8l), { kind: "nav", nav: { kind: "tab", tab: "primary" } });
   assert.deepEqual(goAction(sent!, z8l), { kind: "nav", nav: { kind: "mailbox", mailbox: "sent" } });
   assert.deepEqual(goAction(settings!, z8l), { kind: "settings" });
   assert.equal(goTargetLabel(inbox!, "z8l"), "Inbox");
-  assert.equal(goTargetLabel(inbox!, "gmail"), "Primary");
+  assert.equal(goTargetLabel(inbox!, "gmail"), "Inbox");
 });
 
 test("Sent and Waiting drop out of the list when those mailboxes are hidden", () => {

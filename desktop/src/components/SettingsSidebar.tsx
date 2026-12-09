@@ -1,9 +1,10 @@
-import { CircleUser, Keyboard, PanelLeft, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
+import { ChartColumn, CircleUser, Keyboard, PanelLeft, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
 import { settingsFindsMatching, settingsQueryMatches } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
-  { id: "accounts", label: "Accounts", keywords: "google sign-in sign out mailbox sync", icon: CircleUser },
+  { id: "accounts", label: "Accounts", keywords: "google sign-in sign out mailbox sync backfill download history storage", icon: CircleUser },
+  { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
   { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent team badges double-click rename pop out", icon: SlidersHorizontal },
   { id: "theme", label: "Appearance", keywords: "theme color density window gradient icon", icon: SunMoon },
   { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder", icon: PanelLeft },
@@ -12,7 +13,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "slash", label: "Slash commands", keywords: "snippets commands quote", icon: Slash },
   { id: "signature", label: "Signature", keywords: "sign-off html template", icon: PenLine },
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
-  { id: "integrations", label: "Plugins", keywords: "slack hubspot grok tailscale", icon: Plug },
+  { id: "integrations", label: "Plugins", keywords: "slack hubspot grok", icon: Plug },
 ];
 
 export function settingsSectionLabel(id: SettingsSection): string {

@@ -38,9 +38,43 @@ function openDoc(src: string): Promise<PDFDocumentProxy> {
   return entry.doc;
 }
 
+const pageTextCache = new Map<string, Promise<string[]>>();
+
+/** Plain text of every page, in order. Same strings the text layer paints, so find can run before a page is on screen. */
+export function pdfPagePlainText(src: string): Promise<string[]> {
+  const cached = pageTextCache.get(src);
+  if (cached) return cached;
+  const pending = openDoc(src)
+    .then(async (doc) => {
+      const pages: string[] = [];
+      for (let number = 1; number <= doc.numPages; number++) {
+        const page = await doc.getPage(number);
+        const content = await page.getTextContent();
+        let text = "";
+        for (const item of content.items) {
+          if ("str" in item && typeof item.str === "string") text += item.str;
+        }
+        pages.push(text);
+      }
+      return pages;
+    })
+    .catch((error: unknown) => {
+      pageTextCache.delete(src);
+      throw error;
+    });
+  pageTextCache.set(src, pending);
+  while (pageTextCache.size > MAX_OPEN_DOCS) {
+    const oldest = pageTextCache.keys().next().value;
+    if (oldest === undefined || oldest === src) break;
+    pageTextCache.delete(oldest);
+  }
+  return pending;
+}
+
 /** Close the document the text layer opened for `src`, once its viewer is gone. */
 export function closePdfTextDocument(src: string): void {
   const entry = docs.get(src);
+  pageTextCache.delete(src);
   if (!entry) return;
   docs.delete(src);
   void entry.doc.then(() => entry.task?.destroy(), () => undefined);

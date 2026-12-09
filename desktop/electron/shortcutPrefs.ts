@@ -125,6 +125,7 @@ export type MenuShortcutItem = {
   id: string;
   label: string;
   binding: StoredBinding | null;
+  checked?: boolean;
 };
 
 export function sanitizeMenuItems(value: unknown): MenuShortcutItem[] {
@@ -135,14 +136,20 @@ export function sanitizeMenuItems(value: unknown): MenuShortcutItem[] {
     const raw = entry as Record<string, unknown>;
     if (typeof raw.group !== "string" || typeof raw.id !== "string" || typeof raw.label !== "string") continue;
     if (!raw.group || raw.group.length > 40 || !raw.id || raw.id.length > 80 || !raw.label || raw.label.length > 80) continue;
-    out.push({ group: raw.group, id: raw.id, label: raw.label, binding: sanitizeBinding(raw.binding) });
+    out.push({
+      group: raw.group,
+      id: raw.id,
+      label: raw.label,
+      binding: sanitizeBinding(raw.binding),
+      ...(typeof raw.checked === "boolean" ? { checked: raw.checked } : {}),
+    });
   }
   return out;
 }
 
 export type MenuGroup = {
   label: string;
-  items: { id: string; label: string; accelerator: string | null; hint: string | null }[];
+  items: { id: string; label: string; accelerator: string | null; hint: string | null; checked?: boolean }[];
 };
 
 const GLYPH_KEYS: Record<string, string> = {
@@ -196,7 +203,13 @@ export function groupMenuItems(items: MenuShortcutItem[], platform: NodeJS.Platf
       groups.push(group);
     }
     const { accelerator, hint } = menuAccelerator(item.binding, platform);
-    group.items.push({ id: item.id, label: item.label, accelerator, hint });
+    group.items.push({
+      id: item.id,
+      label: item.label,
+      accelerator,
+      hint,
+      ...(typeof item.checked === "boolean" ? { checked: item.checked } : {}),
+    });
   }
   return groups;
 }

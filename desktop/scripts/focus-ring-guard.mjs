@@ -40,7 +40,7 @@ const THEMES = (args.get("themes") ?? "dark,light").split(",");
 
 /** A screen is a URL query plus optional keyboard / pointer steps. */
 const S = (name, query = "", steps = []) => ({ name, query, steps });
-const SECTIONS = ["general", "accounts", "theme", "shortcuts", "labels", "signature", "slash", "integrations", "review"];
+const SECTIONS = ["general", "accounts", "stats", "theme", "shortcuts", "labels", "signature", "slash", "integrations", "review"];
 const SCREENS = [
   S("inbox"),
   S("inbox-thread-selected", "", [["click", ".conv-row >> 1"]]),

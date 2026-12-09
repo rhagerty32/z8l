@@ -6,6 +6,7 @@ import { validAccessToken } from "./oauth.js";
 import { gmailPushPath } from "./paths.js";
 import { relayConfig } from "./config.js";
 import { RelayPush } from "./relayPush.js";
+import { bindTypingChannel } from "./typingBridge.js";
 import type { SocketLike } from "./relayRealtime.js";
 import { tokenStore } from "./tokenStore.js";
 
@@ -69,6 +70,7 @@ export function createGmailPush(onNotify: (historyId: string) => void, onCatchUp
     store: { load: watchStore.load, save: watchStore.save },
     onNotify,
     onCatchUp,
+    onRealtime: (channel) => bindTypingChannel(channel),
     clock: realClock,
     log: (message) => console.log(message),
   });

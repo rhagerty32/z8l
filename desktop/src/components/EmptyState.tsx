@@ -74,6 +74,18 @@ export function EmptyState({
   );
 }
 
+/** Attachment preview while bytes are downloading or a page is being drawn. Indeterminate bar: we don't get a byte count. */
+export function PreviewLoading({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="preview-loading">
+      <EmptyState compact icon="paperclip" tone="loading" title={title} detail={detail} />
+      <div className="preview-loading-bar" role="progressbar" aria-label={title} aria-valuetext={detail}>
+        <span />
+      </div>
+    </div>
+  );
+}
+
 /** Focusable next step. */
 export function SurfaceHint({
   label,

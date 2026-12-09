@@ -39,13 +39,14 @@ test("moving a row uses the slot in the list that still contains it", () => {
 });
 
 test("a hidden mailbox stays beside its old neighbor", () => {
-  const visible = ["view:imbox", "box:trash", "box:drafts", "box:archive", "box:spam", "box:snoozed", "box:scheduled"];
+  const visible = ["view:primary", "box:trash", "box:drafts", "box:archive", "box:spam", "box:snoozed", "box:scheduled"];
   assert.deepEqual(mergeSidebarOrder([], DEFAULT_SIDEBAR_MAILBOXES, visible), [
-    "view:imbox",
-    "view:feed",
-    "view:paperTrail",
-    "view:unread",
-    "view:waiting",
+    "box:all",
+    "view:primary",
+    "view:updates",
+    "view:social",
+    "view:promotions",
+    "view:forums",
     "box:sent",
     "box:trash",
     "box:drafts",
@@ -56,13 +57,14 @@ test("a hidden mailbox stays beside its old neighbor", () => {
   ]);
 });
 
-test("the built-in order puts the four new pages right after Inbox", () => {
+test("the built-in order matches the sidebar before anyone drags it", () => {
   assert.deepEqual([...DEFAULT_SIDEBAR_MAILBOXES], [
-    "view:imbox",
-    "view:feed",
-    "view:paperTrail",
-    "view:unread",
-    "view:waiting",
+    "box:all",
+    "view:primary",
+    "view:updates",
+    "view:social",
+    "view:promotions",
+    "view:forums",
     "box:sent",
     "box:drafts",
     "box:archive",
@@ -73,36 +75,34 @@ test("the built-in order puts the four new pages right after Inbox", () => {
   ]);
 });
 
-test("new pages land at the end of an order someone already dragged", () => {
+test("rows missing from a dragged order land at the end", () => {
   const ids = [...DEFAULT_SIDEBAR_MAILBOXES];
-  const saved = ["box:trash", "view:imbox", "box:drafts", "box:archive", "box:spam", "box:snoozed", "box:scheduled", "box:sent"];
+  const saved = ["box:trash", "view:primary", "box:drafts", "box:archive", "box:spam", "box:snoozed", "box:scheduled", "box:sent"];
   const ordered = orderSidebarItems(ids, saved, (id) => id);
   assert.deepEqual(ordered.slice(0, 8), saved);
-  assert.deepEqual(ordered.slice(8), ["view:feed", "view:paperTrail", "view:unread", "view:waiting"]);
+  assert.deepEqual(ordered.slice(8), ["box:all", "view:updates", "view:social", "view:promotions", "view:forums"]);
 });
 
-test("defaults match today's sidebar: only the four new pages and Sent start off", () => {
+test("defaults match today's sidebar: Sent starts off", () => {
   const off = SIDEBAR_PAGES.filter((page) => !page.defaultOn).map((page) => page.id);
-  assert.deepEqual(off, ["view:feed", "view:paperTrail", "view:unread", "view:waiting", "box:sent"]);
+  assert.deepEqual(off, ["box:sent"]);
   for (const page of SIDEBAR_PAGES) assert.equal(sidebarItemOn({}, page.id), page.defaultOn);
   assert.equal(sidebarItemOn({}, "label:unknown"), true);
 });
 
-test("Inbox and Primary can never be turned off", () => {
-  assert.equal(sidebarPage("view:imbox")?.lock, "Inbox can't be hidden.");
-  assert.equal(sidebarPage("view:primary")?.lock, "Primary can't be hidden.");
-  assert.equal(sidebarItemOn({ "view:imbox": false, "view:primary": false }, "view:imbox"), true);
-  assert.equal(sidebarItemOn({ "view:imbox": false, "view:primary": false }, "view:primary"), true);
-  assert.deepEqual(setSidebarItem({}, "view:imbox", false), {});
-  assert.deepEqual(sanitizeSidebarItems({ "view:imbox": false, "view:primary": false }), {});
+test("Inbox can never be turned off", () => {
+  assert.equal(sidebarPage("view:primary")?.lock, "Inbox can't be hidden.");
+  assert.equal(sidebarItemOn({ "view:primary": false }, "view:primary"), true);
+  assert.deepEqual(setSidebarItem({}, "view:primary", false), {});
+  assert.deepEqual(sanitizeSidebarItems({ "view:primary": false }), {});
 });
 
 test("sidebarItems only stores what differs from default", () => {
-  assert.deepEqual(setSidebarItem({}, "view:feed", true), { "view:feed": true });
+  assert.deepEqual(setSidebarItem({}, "view:social", false), { "view:social": false });
   assert.deepEqual(setSidebarItem({}, "box:trash", false), { "box:trash": false });
   assert.deepEqual(setSidebarItem({}, "box:trash", true), {});
-  assert.deepEqual(setSidebarItem({ "view:feed": true }, "view:feed", false), {});
-  assert.deepEqual(setSidebarItem({ "view:feed": true }, "box:spam", false), { "view:feed": true, "box:spam": false });
+  assert.deepEqual(setSidebarItem({ "view:social": false }, "view:social", true), {});
+  assert.deepEqual(setSidebarItem({ "view:social": false }, "box:spam", false), { "view:social": false, "box:spam": false });
 });
 
 test("a bad saved sidebarItems value is cleaned up", () => {
@@ -110,19 +110,19 @@ test("a bad saved sidebarItems value is cleaned up", () => {
   assert.deepEqual(sanitizeSidebarItems([]), {});
   assert.deepEqual(sanitizeSidebarItems("feed"), {});
   assert.deepEqual(
-    sanitizeSidebarItems({ "view:feed": true, "view:unread": "yes", "nope": false, "box:spam": true, "box:drafts": false }),
-    { "view:feed": true, "box:drafts": false },
+    sanitizeSidebarItems({ "view:social": false, "view:unread": "yes", "nope": false, "box:spam": true, "box:drafts": false }),
+    { "view:social": false, "box:drafts": false },
   );
 });
 
 test("Hide then Undo puts the sidebar back exactly", () => {
-  let items: Record<string, boolean> = { "view:feed": true };
-  const hide = sidebarItemPatch(items, "view:feed", false);
-  assert.deepEqual(hide, { sidebarItems: {} });
+  let items: Record<string, boolean> = {};
+  const hide = sidebarItemPatch(items, "view:social", false);
+  assert.deepEqual(hide, { sidebarItems: { "view:social": false } });
   items = "sidebarItems" in hide ? hide.sidebarItems : items;
-  assert.equal(sidebarItemOn(items, "view:feed"), false);
-  const undo = sidebarItemPatch(items, "view:feed", true);
-  assert.deepEqual(undo, { sidebarItems: { "view:feed": true } });
+  assert.equal(sidebarItemOn(items, "view:social"), false);
+  const undo = sidebarItemPatch(items, "view:social", true);
+  assert.deepEqual(undo, { sidebarItems: {} });
   const drafts = sidebarItemPatch({}, "box:drafts", false);
   assert.deepEqual(drafts, { sidebarItems: { "box:drafts": false } });
   assert.deepEqual(sidebarItemPatch({ "box:drafts": false }, "box:drafts", true), { sidebarItems: {} });
@@ -134,16 +134,17 @@ test("Sent uses the General switch, so the two can't disagree", () => {
 });
 
 test("hiding the page you are on sends you to the inbox, hiding another leaves you alone", () => {
-  const home = { kind: "z8l", bucket: "imbox" } as const;
-  assert.deepEqual(navAfterHiding({ kind: "z8l", bucket: "feed" }, "view:feed", home), home);
-  assert.deepEqual(navAfterHiding({ kind: "unread" }, "view:unread", home), home);
+  const home = { kind: "tab", tab: "primary" } as const;
+  assert.deepEqual(navAfterHiding({ kind: "tab", tab: "social" }, "view:social", home), home);
+  assert.deepEqual(navAfterHiding({ kind: "all" }, "box:all", home), home);
   assert.deepEqual(navAfterHiding({ kind: "label", id: "x" }, "group:labels", home), home);
-  assert.equal(navAfterHiding({ kind: "z8l", bucket: "feed" }, "box:drafts", home), null);
-  assert.equal(navAfterHiding({ kind: "mailbox", mailbox: "drafts" }, "view:feed", home), null);
+  assert.equal(navAfterHiding({ kind: "tab", tab: "social" }, "box:drafts", home), null);
+  assert.equal(navAfterHiding({ kind: "mailbox", mailbox: "drafts" }, "view:social", home), null);
 });
 
 test("every nav a sidebar row opens maps back to that row", () => {
   assert.equal(sidebarStopForNav({ kind: "waiting" }), "view:waiting");
+  assert.equal(sidebarStopForNav({ kind: "all" }), "box:all");
   assert.equal(sidebarStopForNav({ kind: "snoozed" }), "box:snoozed");
   assert.equal(sidebarStopForNav({ kind: "scheduled" }), "box:scheduled");
   assert.equal(sidebarStopForNav({ kind: "tab", tab: "social" }), "view:social");

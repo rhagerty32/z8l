@@ -45,8 +45,18 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: min(560px, calc(100vw - 80px));
-  min-height: 240px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 0;
+  margin-inline: auto;
+  border: 0;
+  background: none;
+}
+
+.file-preview-card > .attach-preview-body.has-sheet:has(.preview-loading) {
+  align-items: center;
+  justify-content: center;
+  min-height: min(42vh, 320px);
 }
 
 .sheet-preview.is-message .empty-state,

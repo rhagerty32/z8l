@@ -69,6 +69,8 @@ export type RelayDeps = {
   clock: Clock;
   log?: (message: string) => void;
   random?: () => number;
+  /** The live mailbox socket, so typing rooms can share it. Null when that socket is gone. */
+  onRealtime?(channel: RealtimeChannel | null): void;
 };
 
 export async function registerWithRelay(deps: Pick<RelayDeps, "config" | "accessToken" | "fetch">): Promise<RegisterResult> {
@@ -254,11 +256,15 @@ export class RelayPush {
           if (this.alive(run)) this.ping(historyId);
         },
         onClosed: (info) => {
-          if (this.channel === channel) this.channel = null;
+          if (this.channel === channel) {
+            this.channel = null;
+            this.deps.onRealtime?.(null);
+          }
           resolve(info);
         },
       });
       this.channel = channel;
+      this.deps.onRealtime?.(channel);
       channel.connect();
       void this.maintain(run, channel, () => token, (next) => (token = next), first.watchTopic);
     });

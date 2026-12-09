@@ -4,7 +4,7 @@ import { GmailAPIError } from "./gmailApi.js";
 import type { WatchState } from "./gmailPush.js";
 import { parseRelayConfig } from "./relayConfig.js";
 import { RelayError, RelayPush, registerWithRelay, RENEW_CHECK_MS, TOKEN_REFRESH_LEAD_MS, type RegisterResult } from "./relayPush.js";
-import { HEARTBEAT_MS, type SocketLike } from "./relayRealtime.js";
+import { HEARTBEAT_MS, type RealtimeChannel, type SocketLike } from "./relayRealtime.js";
 import { FakeClock, jsonResponse, tick } from "./testSupport.js";
 
 const CONFIG = parseRelayConfig("https://abc.supabase.co", "anon-public-key")!;
@@ -70,7 +70,7 @@ function registerBody(n: number, nowMs: number, over: Partial<RegisterResult> = 
 
 type Harness = ReturnType<typeof harness>;
 
-function harness(options: { healthy?: boolean; registerStatus?: () => number; watch?: () => Promise<{ historyId?: string; expiration?: string }>; saved?: WatchState | null } = {}) {
+function harness(options: { healthy?: boolean; registerStatus?: () => number; watch?: () => Promise<{ historyId?: string; expiration?: string }>; saved?: WatchState | null; onRealtime?: (channel: RealtimeChannel | null) => void } = {}) {
   const clock = new FakeClock(START);
   const sockets: FakeSocket[] = [];
   const registerCalls: Array<{ url: string; headers: Record<string, string> }> = [];
@@ -111,6 +111,7 @@ function harness(options: { healthy?: boolean; registerStatus?: () => number; wa
     clock,
     log: (m) => logs.push(m),
     random: () => 0,
+    onRealtime: options.onRealtime,
   });
   return { clock, sockets, registerCalls, tokenCalls, notes, logs, push, watchCalls, get catchUps() { return catchUps; }, get saved() { return saved; } };
 }
@@ -186,6 +187,19 @@ test("start: registers, watches the relay's topic once, joins a PRIVATE channel 
   h.push.stop();
   assert.equal(h.push.status.state, "off");
   assert.equal(socket.closed, true);
+});
+
+test("the live socket is handed to typing while it is up, and taken back when it drops", async () => {
+  const events: Array<"up" | "down"> = [];
+  const h = harness({ onRealtime: (channel) => events.push(channel ? "up" : "down") });
+  h.push.start();
+  const socket = await connect(h);
+  assert.deepEqual(events, ["up"]);
+  socket.serverDrops();
+  await tick();
+  assert.deepEqual(events, ["up", "down"]);
+  h.push.stop();
+  assert.deepEqual(events, ["up", "down"], "close of an already dropped socket does not report twice");
 });
 
 test("a ping becomes one nudge with the historyId, a burst folds into one trailing nudge, junk is ignored", async () => {

@@ -8,13 +8,18 @@ enabled = true
 [realtime]
 enabled = true
 
-# Neither function takes a Supabase JWT. gmail-push is called by Pub/Sub with a Google OIDC token and
-# gmail-register is called with the user's Google token. Both verify those tokens themselves.
+# These functions do not take a Supabase JWT. gmail-push is called by Pub/Sub with a Google OIDC token.
+# gmail-register and typing-join are called with the user's Google token. Each verifies that token itself.
 [functions.gmail-push]
 enabled = true
 verify_jwt = false
 
 [functions.gmail-register]
+enabled = true
+verify_jwt = false
+
+# Typing bubbles. The app sends its Google token and the thread's Message-IDs.
+[functions.typing-join]
 enabled = true
 verify_jwt = false
 

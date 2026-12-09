@@ -2,11 +2,12 @@ import type { Nav } from "./types";
 
 /** Sidebar mailbox rows, in the order they ship before anyone drags them. */
 export const DEFAULT_SIDEBAR_MAILBOXES = [
-  "view:imbox",
-  "view:feed",
-  "view:paperTrail",
-  "view:unread",
-  "view:waiting",
+  "box:all",
+  "view:primary",
+  "view:updates",
+  "view:social",
+  "view:promotions",
+  "view:forums",
   "box:sent",
   "box:drafts",
   "box:archive",
@@ -145,7 +146,7 @@ export type SidebarPageGroup = "inbox" | "tabs" | "mailboxes" | "other";
 export type SidebarPage = {
   id: string;
   label: string;
-  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag";
+  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag" | "allMail";
   detail: string;
   group: SidebarPageGroup;
   defaultOn: boolean;
@@ -154,16 +155,12 @@ export type SidebarPage = {
 };
 
 export const SIDEBAR_PAGES: SidebarPage[] = [
-  { id: "view:imbox", label: "Inbox", icon: "imbox", detail: "Always on. New mail lands here.", group: "inbox", defaultOn: true, lock: "Inbox can't be hidden." },
-  { id: "view:feed", label: "Feed", icon: "feed", detail: "Newsletters and social, as a scroll.", group: "inbox", defaultOn: false },
-  { id: "view:paperTrail", label: "Paper Trail", icon: "paperTrail", detail: "Receipts, codes, tickets, shipping.", group: "inbox", defaultOn: false },
-  { id: "view:unread", label: "Unread", icon: "unread", detail: "", group: "inbox", defaultOn: false },
-  { id: "view:waiting", label: "Waiting", icon: "waiting", detail: "You sent last and a reply would help.", group: "inbox", defaultOn: false },
-  { id: "view:primary", label: "Primary", icon: "primary", detail: "Always on. New mail lands here.", group: "tabs", defaultOn: true, lock: "Primary can't be hidden." },
+  { id: "view:primary", label: "Inbox", icon: "primary", detail: "Always on. Gmail’s Primary category.", group: "tabs", defaultOn: true, lock: "Inbox can't be hidden." },
   { id: "view:social", label: "Social", icon: "social", detail: "", group: "tabs", defaultOn: true },
   { id: "view:promotions", label: "Promotions", icon: "promotions", detail: "", group: "tabs", defaultOn: true },
   { id: "view:updates", label: "Updates", icon: "updates", detail: "", group: "tabs", defaultOn: true },
   { id: "view:forums", label: "Forums", icon: "forums", detail: "", group: "tabs", defaultOn: true },
+  { id: "box:all", label: "All Mail", icon: "allMail", detail: "Every message except Spam and Trash.", group: "mailboxes", defaultOn: true },
   { id: "box:sent", label: "Sent", icon: "sent", detail: "Off keeps sent mail in your Inbox.", group: "mailboxes", defaultOn: false },
   { id: "box:drafts", label: "Drafts", icon: "drafts", detail: "", group: "mailboxes", defaultOn: true },
   { id: "box:archive", label: "Archive", icon: "archive", detail: "", group: "mailboxes", defaultOn: true },
@@ -211,6 +208,8 @@ export function sidebarStopForNav(nav: Nav): string | null {
       return "view:unread";
     case "waiting":
       return "view:waiting";
+    case "all":
+      return "box:all";
     case "snoozed":
       return "box:snoozed";
     case "scheduled":

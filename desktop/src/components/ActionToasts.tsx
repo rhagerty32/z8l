@@ -175,7 +175,7 @@ export function ActionToasts() {
               }}
             >
               <p className="action-toast-copy">
-                {toast.tone === "busy" ? <ToastSpinner /> : null}
+                {toast.tone === "busy" && toast.progress !== "indeterminate" ? <ToastSpinner /> : null}
                 {toastCopy(toast.verb, toast.count)}
               </p>
               {toast.action ? (
@@ -203,6 +203,11 @@ export function ActionToasts() {
                 >
                   Undo
                 </button>
+              ) : null}
+              {toast.progress === "indeterminate" ? (
+                <div className="action-toast-bar" role="progressbar" aria-label={toastCopy(toast.verb, toast.count)}>
+                  <span />
+                </div>
               ) : null}
             </div>
           ))}

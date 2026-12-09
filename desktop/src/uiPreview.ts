@@ -926,3 +926,31 @@ export function updatePreview(): AppUpdateStatus | null {
       return null;
   }
 }
+
+export type SignaturePreviewAccount = {
+  email: string;
+  displayName: string;
+  name: string;
+  color: "green" | "purple" | "orange";
+  title?: string;
+  company?: string;
+  phone?: string;
+  website?: string;
+};
+
+const SIGNATURE_PREVIEW_ACCOUNTS: SignaturePreviewAccount[] = [
+  { email: "jordan@ellisdesign.co", displayName: "Ellis Design", name: "Jordan Ellis", color: "green", title: "Founder", company: "Ellis Design", phone: "8015550142", website: "https://ellisdesign.co" },
+  { email: "hello@ellisdesign.co", displayName: "Shared studio inbox", name: "Ellis Design", color: "purple" },
+  { email: "jordan.ellis@gmail.com", displayName: "Personal", name: "Jordan Ellis", color: "orange" },
+];
+
+/**
+ * Settings → Signature accounts in UI preview. `?sigAccounts=1|3` stands in for that many Gmail
+ * accounts (Jordan Ellis sample data). Null outside UI preview or without the param.
+ */
+export function signaturePreviewAccounts(): SignaturePreviewAccount[] | null {
+  if (!UI_PREVIEW || typeof window === "undefined") return null;
+  const raw = Number(new URLSearchParams(window.location.search).get("sigAccounts") ?? "");
+  if (!Number.isFinite(raw) || raw < 1) return null;
+  return SIGNATURE_PREVIEW_ACCOUNTS.slice(0, Math.min(3, Math.round(raw)));
+}

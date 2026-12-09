@@ -95,8 +95,7 @@ import { initialsFrom, selfEmailSet } from "./person";
 import { applyContactOverrides, subscribeContactOverrides, syncContactOverridesWithDisk } from "./contactOverrides";
 import { cutAtQuote } from "./signatureQuote";
 import { applyingProfile, parseProfile } from "./personProfile";
-import { appendedTo } from "./mailSignature";
-import { getSignature } from "./signatureStore";
+import { signForSend } from "./signatureStore";
 import { mergeHubSpotBcc } from "./hubspotStore";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { noteComposerSendFailure } from "./composerNotice";
@@ -2071,7 +2070,7 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
-      const signed = appendedTo(getSignature(), html, true);
+      const signed = signForSend(state.account.email, html, true);
       const toEmails = recipientsForSend({
         participantEmails: conversation.participantEmails,
         selfEmail: state.account.email,
@@ -2344,7 +2343,7 @@ export function actions() {
         pinnedAt: null,
         userLabelIDs,
       };
-      const signed = appendedTo(getSignature(), html, false);
+      const signed = signForSend(state.account.email, html, false);
       const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
       const attachments = (state.compose.attachments ?? []).map(copyAttachment);
       const message: Message = {
@@ -2442,7 +2441,7 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === conversationID);
       if (!conversation) return;
       const now = new Date().toISOString();
-      const signed = appendedTo(getSignature(), html, true);
+      const signed = signForSend(state.account.email, html, true);
       const toEmails = recipientsForSend({
         participantEmails: conversation.participantEmails,
         selfEmail: state.account.email,
@@ -2615,7 +2614,7 @@ export function actions() {
         pinnedAt: null,
         userLabelIDs,
       };
-      const signed = appendedTo(getSignature(), html, false);
+      const signed = signForSend(state.account.email, html, false);
       const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
       const attachments = (state.compose.attachments ?? []).map(copyAttachment);
       const message: Message = {
@@ -3634,7 +3633,7 @@ function commitReviewedNew() {
   if (!to || !editorHasContent(html)) return;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  const signed = appendedTo(getSignature(), html, false);
+  const signed = signForSend(stateNow.account.email, html, false);
   const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
   const attachments = (stateNow.compose.attachments ?? []).map(copyAttachment);
   const message: Message = {
@@ -3735,7 +3734,7 @@ function commitReviewedReply(conversationID: string) {
   const conversation = stateNow.conversations.find((item) => item.id === conversationID);
   if (!conversation) return;
   const now = new Date().toISOString();
-  const signed = appendedTo(getSignature(), html, true);
+  const signed = signForSend(stateNow.account.email, html, true);
   const toEmails = recipientsForSend({
     participantEmails: conversation.participantEmails,
     selfEmail: stateNow.account.email,

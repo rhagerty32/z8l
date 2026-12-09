@@ -532,11 +532,11 @@ function escapeHtml(value: string) {
     .replace(/"/g, "&quot;");
 }
 
-function looksLikeHTML(body: string) {
+export function looksLikeHTML(body: string) {
   return /<\/?[a-z][\s\S]*>/i.test(body);
 }
 
-function wrapPlain(text: string) {
+export function wrapPlain(text: string) {
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const paragraphs = normalized
     .split("\n\n")
@@ -648,7 +648,7 @@ export function appendedTo(signature: MailSignature, body: string, isReply: bool
   return insertSignature(signatureHTML, htmlBody);
 }
 
-function quoteStart(html: string): number {
+export function quoteStart(html: string): number {
   const patterns = [
     /class\s*=\s*["'][^"']*gmail_quote/i,
     /class\s*=\s*["'][^"']*gmail_attr/i,
@@ -671,7 +671,7 @@ function insertSignature(signature: string, html: string) {
   return html + wrapped;
 }
 
-function compileBlock(block: SignatureBlock, theme: MailSignature): string {
+export function compileBlock(block: SignatureBlock, theme: MailSignature): string {
   let inner = "";
   switch (block.kind) {
     case "text": {

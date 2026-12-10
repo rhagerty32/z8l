@@ -28,6 +28,8 @@ export function metaMessage(message: Message): Message {
     ...(message.isDraft ? { isDraft: true } : {}),
     ...(message.scheduledAt ? { scheduledAt: message.scheduledAt } : {}),
     ...(message.gmailMessageID ? { gmailMessageID: message.gmailMessageID } : {}),
+    // The parsed invite (title, times, UID, join link): Spaces matches it to Calendar by iCalUID.
+    ...(message.invite ? { invite: { ...message.invite, ...(message.invite.guests ? { guests: { ...message.invite.guests } } : {}) } } : {}),
     attachments: (message.attachments ?? []).map((a) => ({
       id: a.id,
       filename: a.filename,

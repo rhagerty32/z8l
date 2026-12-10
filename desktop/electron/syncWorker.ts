@@ -72,13 +72,18 @@ import { SPACE_BACKFILL_DETAIL, SPACE_BACKFILL_PAGE, spaceBackfillRequest, type 
 import {
   CALENDAR_SCOPE,
   CalendarScopeError,
+  CALENDAR_READ_SCOPE,
+  calendarAccess,
   calendarGranted,
+  calendarUpgradeScopes,
   calendarWindow,
   fetchCalendarEvents,
   type CalendarEventRow,
   type CalendarStatus,
 } from "./calendarApi.js";
 import { withMessageFace } from "./conversationFace.js";
+import { InviteSync, type InviteDayResult, type InviteRsvpResult } from "./inviteSync.js";
+import type { ConversationInvite } from "./types.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
 import { Priority, realClock, type PriorityValue } from "./gmailQuota.js";
@@ -329,6 +334,8 @@ class SyncWorker {
   private syncChain: Promise<void> = Promise.resolve();
   /** Called after every push that changed the mailbox, so a waiting banner click can open. */
   private mailboxListeners = new Set<() => void>();
+  /** Calendar invites: detection at sync, the background scanner, Calendar RSVP state. */
+  private inviteSyncInstance: InviteSync | null = null;
 
   private get uiPreview(): boolean {
     return uiPreviewConfig.isEnabled();
@@ -839,6 +846,11 @@ class SyncWorker {
     this.touchMemory(conversationID);
     const existing = this.messagesOf(conversationID);
     this.push();
+    try {
+      this.invites.noteOpen(conversationID);
+    } catch (error) {
+      console.log("[z8l] invite open check failed:", messageOf(error));
+    }
     const unresolvedCid = existing.some(
       (m) => htmlHasUnresolvedCid(m.htmlBody) || htmlHasUnresolvedCid(m.rawHtmlBody),
     );
@@ -892,7 +904,7 @@ class SyncWorker {
     if (current && incoming && current.mailbox !== incoming.mailbox) {
       hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
     }
-    this.ingest({ ...hydrated, replaceMessages: true });
+    this.ingest({ ...hydrated, replaceMessages: true }, "eager");
     this.persist();
     this.push();
   }
@@ -1239,17 +1251,23 @@ class SyncWorker {
     }
   }
 
-  /** Read-only Calendar grant state for the one signed-in account. */
+  /** Calendar grant state for the one signed-in account: none, read (day view, RSVP state) or events (also RSVP). */
   calendarStatus(): CalendarStatus {
-    if (this.uiPreview) return { granted: false };
-    return { granted: calendarGranted(tokenStore.load()?.scopes) };
+    if (this.uiPreview) return { granted: false, access: "none" };
+    const scopes = tokenStore.load()?.scopes;
+    return { granted: calendarGranted(scopes), access: calendarAccess(scopes) };
   }
 
-  /** Incremental consent for calendar.readonly on the same account. Mail, tokens and mail.sqlite stay as they are. */
+  /**
+   * Incremental consent for calendar.events on the same account (Connect Calendar, or the upgrade
+   * for someone who only has Gmail or calendar.readonly). Mail, tokens and mail.sqlite stay as they are.
+   */
   async grantCalendar(): Promise<{ ok: true } | { ok: false; error: string }> {
     if (this.uiPreview) return { ok: false, error: "UI preview mode — Google sign-in is disabled." };
     try {
-      await grantScopes([CALENDAR_SCOPE]);
+      const missing = calendarUpgradeScopes(tokenStore.load()?.scopes);
+      if (missing.length) await grantScopes(missing);
+      void this.invites.refreshRsvps(true).then((n) => (n ? this.push() : undefined));
       return { ok: true };
     } catch (error) {
       return { ok: false, error: messageOf(error) };
@@ -1271,6 +1289,7 @@ class SyncWorker {
           if (!(again instanceof CalendarScopeError)) return { error: messageOf(again) };
           console.log("[z8l] calendar: token has no calendar scope after refresh");
           dropGrantedScope(CALENDAR_SCOPE);
+          dropGrantedScope(CALENDAR_READ_SCOPE);
           return { error: again.message, revoked: true };
         }
       }
@@ -2199,6 +2218,7 @@ class SyncWorker {
     this.push();
     console.log(`[z8l] synced ${mail.conversations.length} threads for ${email}`);
     this.warmNewestBodies();
+    this.inviteBackground();
     await this.refreshPhotos();
   }
 
@@ -2215,6 +2235,7 @@ class SyncWorker {
         this.cache = { ...this.cache, historyID: delta.historyID };
         this.persist();
       }
+      this.inviteBackground();
       return;
     }
     this.ingest({
@@ -2233,6 +2254,7 @@ class SyncWorker {
       this.warmNewestBodies(delta.conversations.map((c) => c.id));
       await this.refreshPhotos();
     }
+    this.inviteBackground();
   }
 
   private async runPeekNew(email: string, token: string): Promise<void> {
@@ -2424,11 +2446,90 @@ class SyncWorker {
   }
 
   /** Merge Gmail mail into the cache, keeping any full body already stored for that thread. */
-  private ingest(incoming: Parameters<typeof upsertCache>[1]): void {
+  private ingest(incoming: Parameters<typeof upsertCache>[1], invitePriority?: "eager"): void {
     for (const id of Object.keys(incoming.messages)) {
       if (!this.cache.messages[id]) this.messagesOf(id);
     }
     this.cache = upsertCache(this.cache, incoming);
+    try {
+      this.invites.noteIngest(Object.keys(incoming.messages), invitePriority);
+    } catch (error) {
+      console.log("[z8l] invite detection failed:", messageOf(error));
+    }
+  }
+
+  private get invites(): InviteSync {
+    this.inviteSyncInstance ??= new InviteSync({
+      live: () => this.live,
+      blocked: () => this.inQuotaBackoff(),
+      conversations: () => this.cache.conversations,
+      messagesOf: (id) => this.messagesOf(id),
+      replaceMessages: (id, list) => {
+        this.cache = { ...this.cache, messages: { ...this.cache.messages, [id]: list } };
+        this.stampFace(id, list);
+      },
+      patchInvite: (id, invite) => this.patchInviteFace(id, invite),
+      commit: () => {
+        this.persist();
+        this.push();
+      },
+      selfEmails: () => {
+        const account = this.cache.account;
+        const email = account?.email ?? tokenStore.load()?.email ?? "";
+        return [...new Set([email, ...(account?.selfEmails ?? [])].map((e) => e.trim().toLowerCase()).filter(Boolean))];
+      },
+      scopes: () => tokenStore.load()?.scopes ?? [],
+      token: (force) => validAccessToken(force),
+      store: () => {
+        try {
+          return mailStore.invites();
+        } catch {
+          return null;
+        }
+      },
+      gmail: {
+        messageParts: async (id) => new GmailAPIClient(await validAccessToken(), { priority: Priority.background }).messageParts(id),
+        attachment: async (messageId, attachmentId) =>
+          new GmailAPIClient(await validAccessToken(), { priority: Priority.background }).attachment(messageId, attachmentId),
+        messageIdPage: async (args) => new GmailAPIClient(await validAccessToken(), { priority: Priority.background }).messageIdPage(args),
+      },
+      isRetryable: (error) => isGmailQuotaError(error) || (error instanceof TypeError && /fetch/i.test(error.message)),
+      noteError: (error) => {
+        if (isGmailQuotaError(error)) this.noteQuota(error);
+      },
+      now: () => Date.now(),
+      log: (message) => console.log(`[z8l] ${message}`),
+    });
+    return this.inviteSyncInstance;
+  }
+
+  private patchInviteFace(id: string, invite: ConversationInvite | undefined): void {
+    const index = this.cache.conversations.findIndex((conversation) => conversation.id === id);
+    if (index < 0) return;
+    const conversations = this.cache.conversations.slice();
+    conversations[index] = { ...conversations[index]!, invite };
+    this.cache = { ...this.cache, conversations };
+  }
+
+  /** Sweep for invites and refresh RSVP state from Calendar. Never blocks sync; errors only log. */
+  private inviteBackground(): void {
+    if (!this.live) return;
+    void this.invites
+      .sweep()
+      .then(() => this.invites.refreshRsvps())
+      .catch((error) => console.log("[z8l] invite background failed:", messageOf(error)));
+  }
+
+  /** The user's own events around an invite, for the card's day view. */
+  inviteDay(request: unknown): Promise<InviteDayResult> {
+    if (this.uiPreview) return Promise.resolve({ access: "none" });
+    return this.invites.dayView(request);
+  }
+
+  /** Yes / Maybe / No on an invite, through Google Calendar. */
+  inviteRsvp(request: unknown): Promise<InviteRsvpResult> {
+    if (this.uiPreview) return Promise.resolve({ ok: false, error: "UI preview mode — Google sign-in is disabled." });
+    return this.invites.rsvp(request);
   }
 
   /** Load one thread from SQLite the first time this session needs it. */
@@ -2790,7 +2891,8 @@ class SyncWorker {
       const token = await validAccessToken();
       const mail = await GmailSync.hydrate(email, token, wanted, "metadata", Priority.interactive);
       if (mail.conversations.length === 0) return [];
-      this.ingest({ ...mail, replaceMessages: true });
+      // Search hits for old mail: their invites are parsed now, not on scroll.
+      this.ingest({ ...mail, replaceMessages: true }, "eager");
       this.persist();
       this.push();
       return mail.conversations.map((c) => c.id);
@@ -2826,7 +2928,7 @@ class SyncWorker {
         void this.queueSync("automatic", false);
         return;
       }
-      this.ingest({ ...mail, replaceMessages: true });
+      this.ingest({ ...mail, replaceMessages: true }, "eager");
       this.persist();
       this.push();
     } catch (error) {

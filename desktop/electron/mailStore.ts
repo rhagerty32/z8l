@@ -1,3 +1,4 @@
+import type { InviteStore } from "./inviteStore.js";
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./atomicFile.js";
@@ -239,6 +240,11 @@ export const mailStore = {
       console.log("[z8l] attachment hashes not read:", error instanceof Error ? error.message : error);
       return [];
     }
+  },
+
+  /** Calendar invite tables in mail.sqlite. */
+  invites(): InviteStore {
+    return databaseOrOpen().invites;
   },
 
   readThread(conversationID: string): Message[] {

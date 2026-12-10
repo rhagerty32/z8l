@@ -42,6 +42,10 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/contacts.readonly",
   "https://www.googleapis.com/auth/contacts.other.readonly",
+  // Calendar invites: the day view around an invite and Yes / Maybe / No (calendarApi.CALENDAR_EVENTS_SCOPE).
+  // Google's consent screen lets people untick it; then z8l reads the stored grant and offers it again
+  // from the invite card. Accounts that signed in before this get the same incremental ask.
+  "https://www.googleapis.com/auth/calendar.events",
 ];
 
 function envFiles(): string[] {

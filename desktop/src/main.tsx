@@ -7,6 +7,7 @@ import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { boot } from "./store";
+import { startInviteAccess } from "./invites/inviteAccess";
 import { startShortcutBridge } from "./shortcutBridge";
 import { startDisplayPortrait } from "./verticalSession";
 import { preloadLazyViews } from "./components/lazyViews";
@@ -14,6 +15,7 @@ import "./theme";
 import "./chrome";
 import "./appPrefs";
 import "./index.css";
+import "./invites/invites.css";
 import { initScrollFade } from "./scrollFade";
 import { installOsFileDragGuard } from "./localFileDrop";
 
@@ -21,6 +23,7 @@ initScrollFade();
 installOsFileDragGuard();
 
 void boot();
+startInviteAccess();
 startShortcutBridge();
 startDisplayPortrait();
 

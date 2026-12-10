@@ -47,7 +47,7 @@ import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches } from "./mailSearch";
-import { filesPreview, isUiPreviewEnv, mailSearchPreview, spacesPreview } from "./uiPreview";
+import { filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, spacesPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -1805,12 +1805,28 @@ export async function boot() {
       applySnapshot(filesPreviewSnapshot(), true);
       if (filesPreview().rail) actions().openConversation("pv-c1");
     }
+    // UI preview only: calendar invites shaped like Brynn's mockups.
+    const invitesSeed = invitesPreview();
+    if (invitesSeed) {
+      const fixtures = await import("./uiPreviewInvites");
+      const access = await import("./invites/inviteAccess");
+      access.setInviteAccessForPreview(invitesSeed.access);
+      if (invitesSeed.access !== "none") access.setInvitePreviewDays(fixtures.invitesPreviewDays());
+      if (invitesSeed.mode !== "spaces") {
+        const snapshot = fixtures.invitesPreviewSnapshot(invitesSeed.mode);
+        applySnapshot(snapshot, true);
+        set({ messages: snapshot.messages });
+        const open = fixtures.invitesPreviewOpen(invitesSeed.mode);
+        if (open) actions().openConversation(open);
+      }
+    }
     // UI preview only: Spaces shaped like the Figma frames.
     const spacesSeed = spacesPreview();
     if (spacesSeed) {
       const fixtures = await import("./uiPreviewSpaces");
       const { seedSpacesPreview } = await import("./spaces/spacesStore");
       const snapshot = fixtures.spacesPreviewSnapshot();
+      if (invitesSeed) (await import("./uiPreviewInvites")).stampSpacesInvites(snapshot);
       applySnapshot(snapshot, true);
       // No main-process thread fetch in preview: keep every fixture thread loaded so the reader opens.
       set({ messages: snapshot.messages });

@@ -13,15 +13,18 @@ import { SpacesDb } from "./spacesDb.js";
 import { discoverDomainIcons, iconUrlsFromHtml, localDomainIcon } from "./spaceIcon.js";
 import type { Message } from "./types.js";
 
-test("calendar: read-only scope, primary calendar URL, paging and field mask", () => {
-  assert.equal(CALENDAR_SCOPE, "https://www.googleapis.com/auth/calendar.readonly");
+test("calendar: events scope (RSVP), primary calendar URL, paging and field mask", () => {
+  assert.equal(CALENDAR_SCOPE, "https://www.googleapis.com/auth/calendar.events");
   assert.equal(calendarGranted(["https://www.googleapis.com/auth/gmail.modify"]), false);
   assert.equal(calendarGranted(["https://www.googleapis.com/auth/gmail.modify", CALENDAR_SCOPE]), true);
+  // An older calendar.readonly grant still counts for reading events.
+  assert.equal(calendarGranted(["https://www.googleapis.com/auth/calendar.readonly"]), true);
   const url = new URL(calendarEventsURL({ timeMin: "a", timeMax: "b", pageToken: "p" }));
   assert.equal(url.pathname, "/calendar/v3/calendars/primary/events");
   assert.equal(url.searchParams.get("singleEvents"), "true");
   assert.equal(url.searchParams.get("pageToken"), "p");
-  assert.match(url.searchParams.get("fields")!, /attendees\(email,responseStatus\)/);
+  assert.match(url.searchParams.get("fields")!, /attendees\(email,(self,)?responseStatus\)/);
+  assert.match(url.searchParams.get("fields")!, /iCalUID/);
 });
 
 test("calendar: events map to the trimmed row; declined and room attendees are dropped", () => {

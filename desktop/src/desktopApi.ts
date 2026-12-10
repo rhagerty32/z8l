@@ -491,11 +491,18 @@ export type DesktopAPI = {
   spacesBytes?: () => Promise<number>;
   /** One background-priority Gmail page for a Space's history pass. */
   spacesBackfill?: (request: { query: string; pageToken?: string }) => Promise<SpaceBackfillPageWire>;
-  /** Read-only Google Calendar on the one signed-in account (incremental consent). */
-  calendarStatus?: () => Promise<{ granted: boolean }>;
+  /**
+   * Google Calendar on the one signed-in account. `access`: none, read (calendar.readonly, from
+   * Spaces) or events (calendar.events: also RSVP). `calendarGrant` asks for calendar.events.
+   */
+  calendarStatus?: () => Promise<{ granted: boolean; access?: CalendarAccessWire }>;
   calendarGrant?: () => Promise<{ ok: true } | { ok: false; error: string }>;
   calendarDismiss?: (dismissed: boolean) => Promise<void>;
   calendarEvents?: () => Promise<{ events: CalendarEventWire[] } | { error: string; revoked?: boolean }>;
+  /** The user's events two hours either side of an invite, for its card's day view. */
+  inviteDay?: (request: { uid: string; startMs: number; endMs: number }) => Promise<InviteDayWire>;
+  /** Yes / Maybe / No through Google Calendar. `needsGrant` asks the window to run calendarGrant first. */
+  inviteRsvp?: (request: { uid: string; response: "accepted" | "declined" | "tentative" }) => Promise<{ ok: true } | { ok: false; needsGrant?: boolean; error?: string }>;
   /** Spaces sync with Supabase, as the Supabase user linked to the signed-in Google account. */
   /** Header-only copies (sender, recipients, files, short excerpt) of the given threads from the local cache. */
   spacesThreadMeta?: (ids: string[]) => Promise<Record<string, Message[]>>;
@@ -647,6 +654,17 @@ export function desktopAPI(): DesktopAPI | null {
   return window.z8l ?? null;
 }
 
+export type CalendarAccessWire = "none" | "read" | "events";
+
+export type DayViewBlockWire = { id: string; title: string; startMs: number; endMs: number; self?: boolean; conflict?: boolean };
+
+export type InviteDayWire = {
+  access: CalendarAccessWire;
+  view?: { windowStartMs: number; windowEndMs: number; blocks: DayViewBlockWire[] };
+  error?: string;
+  revoked?: boolean;
+};
+
 export type CalendarEventWire = {
   id: string;
   title: string;
@@ -659,6 +677,9 @@ export type CalendarEventWire = {
   location?: string;
   description?: string;
   status?: "confirmed" | "tentative" | "cancelled";
+  iCalUID?: string;
+  responseStatus?: "accepted" | "declined" | "tentative" | "needsAction";
+  transparent?: boolean;
 };
 
 export type SpacesCloudResult<T> = ({ ok: true } & T) | { ok: false; error: string; offline?: boolean; unconfigured?: boolean };

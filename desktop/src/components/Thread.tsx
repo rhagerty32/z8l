@@ -1,3 +1,4 @@
+import { inviteRowTitle } from "../invites/inviteFormat";
 import { partialSnippetText } from "../partialSnippet";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
@@ -83,6 +84,7 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
+import { HiddenInviteFileNote, MessageInviteCard } from "../invites/MessageInviteCard";
 import {
   attachPreview,
   attachPreviewOpener,
@@ -192,7 +194,8 @@ export function Thread({
   });
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = selfEmailSet(state.account);
-  const title = conversationTitle(conversation, state.people, selfEmails);
+  // Invite threads read like the event ("Fees & Revenue Share · follow-up"), not "Invitation: … @ Thu …".
+  const title = conversation.invite ? inviteRowTitle(conversation) : conversationTitle(conversation, state.people, selfEmails);
   const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
   const renaming = rename?.id === conversation.id && rename.surface === "thread";
   const others = conversation.participantEmails
@@ -780,7 +783,7 @@ export function Thread({
         }}
       >
         <div className="thread-heading">
-          <span className="thread-kicker">Conversation</span>
+          <span className="thread-kicker">{conversation.invite && conversation.invite.state !== "reply" ? "Invitation" : "Conversation"}</span>
           <h2>
             {conversation.forkParentID ? <Icon name="fork" size={14} /> : null}
             {renaming ? (
@@ -1938,6 +1941,7 @@ function Bubble({
             <HiddenRepeatsButton message={message} />
           </div>
         ) : null}
+        {message.invite ? <MessageInviteCard message={message} threadMessages={threadMessages} /> : null}
         <div
           ref={bubbleRef}
           tabIndex={-1}
@@ -2034,6 +2038,7 @@ function Bubble({
             </button>
           ) : null}
           <AttachmentList message={message} />
+          <HiddenInviteFileNote message={message} />
         </div>
         <MessageReactionChips
           chips={reactionChips}

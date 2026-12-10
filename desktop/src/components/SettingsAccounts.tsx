@@ -247,7 +247,8 @@ function syncedLabel(state: AppState): string {
 
 /**
  * Settings › Account (Figma S7b). Strictly one Google account: the identity row, Gmail, and an
- * incremental "Add Google Calendar" row that asks for calendar.readonly on that same account.
+ * incremental "Add Google Calendar" row that asks for calendar.events on that same account (or
+ * upgrades a calendar.readonly grant so invite RSVPs work).
  */
 function GoogleAccountCard({
   state,
@@ -314,10 +315,14 @@ function GoogleAccountCard({
           <div className="sp-acc-copy">
             <span className="sp-t-settings-row">Google Calendar</span>
             <span className="sp-t-hint sp-c2">
-              {calendar.granted ? "Read-only (calendar.readonly) · granted" : "Read-only (calendar.readonly) · not granted yet"}
+              {calendar.granted && calendar.rsvp
+                ? "Events and RSVP (calendar.events) · granted"
+                : calendar.granted
+                  ? "Read-only (calendar.readonly) · RSVP needs calendar.events"
+                  : "Events and RSVP (calendar.events) · not granted yet"}
             </span>
           </div>
-          {calendar.granted ? (
+          {calendar.granted && calendar.rsvp ? (
             <span className="sp-acc-chip">
               <Check aria-hidden />
               <span className="sp-t-chip-meta">Connected</span>
@@ -325,7 +330,7 @@ function GoogleAccountCard({
           ) : (
             <button className="sp-btn is-primary" type="button" disabled={calendar.pending} onClick={() => void spacesActions.grantCalendar()}>
               <Calendar aria-hidden />
-              {calendar.pending ? "Waiting on Google…" : "Add Google Calendar"}
+              {calendar.pending ? "Waiting on Google…" : calendar.granted ? "Allow RSVP" : "Add Google Calendar"}
             </button>
           )}
         </div>
@@ -338,7 +343,7 @@ function GoogleAccountCard({
       <div className="sp-acc-notice">
         <Info aria-hidden />
         <span className="sp-t-hint">
-          Google asks once for read-only calendar access on this same account. Your Gmail sync and local mail stay as they are; nothing downloads again.
+          Google asks once for calendar.events on this same account: z8l reads your events and sends Yes / Maybe / No on invites, nothing else. Your Gmail sync and local mail stay as they are; nothing downloads again.
         </span>
       </div>
     </>
@@ -349,6 +354,7 @@ const CALENDAR_ADDS = [
   { icon: Layers, title: "Meetings in every Space timeline", hint: "Past and upcoming events matched to the Space’s people and domains." },
   { icon: Clock, title: "Next-call countdown", hint: "The Space top bar and rail show when you meet next." },
   { icon: Sparkles, title: "Notes matched to meetings", hint: "Read.ai and Gemini recaps attach to the right event." },
+  { icon: Check, title: "RSVP and conflicts on invites", hint: "Invite cards show your day around the meeting and answer Yes / Maybe / No." },
 ];
 
 function CalendarAdds() {

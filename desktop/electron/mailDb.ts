@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { INVITE_SCHEMA, InviteStore } from "./inviteStore.js";
 import { normalizeLabelCounts } from "./labelCounts.js";
 import { addCountedMessage, createStatsFacts, type StatsFacts } from "./statsFacts.js";
 import { normalizeAccountUnread } from "./unreadAccount.js";
@@ -236,6 +237,8 @@ export class MailDatabase {
   private readonly updateMessagePos;
   private readonly deleteMessage;
   private readonly deleteMessagesFor;
+  /** Calendar invite tables (calendar_invites, invite_scan, invite_rsvp). */
+  readonly invites: InviteStore;
 
   private constructor(
     private readonly filePath: string,
@@ -260,6 +263,7 @@ export class MailDatabase {
     this.updateMessagePos = db.prepare(`UPDATE messages SET pos = ? WHERE conversation_id = ? AND id = ?`);
     this.deleteMessage = db.prepare(`DELETE FROM messages WHERE conversation_id = ? AND id = ?`);
     this.deleteMessagesFor = db.prepare(`DELETE FROM messages WHERE conversation_id = ?`);
+    this.invites = new InviteStore(db);
     this.snap = indexCache(this.readCache(false));
   }
 
@@ -268,6 +272,7 @@ export class MailDatabase {
     const db = new DatabaseSync(filePath);
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
     db.exec(SCHEMA);
+    db.exec(INVITE_SCHEMA);
     restrict(filePath);
     return new MailDatabase(filePath, db);
   }
@@ -645,7 +650,7 @@ export class MailDatabase {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.exec(
-        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta;",
+        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta; DELETE FROM calendar_invites; DELETE FROM invite_scan; DELETE FROM invite_rsvp;",
       );
       this.setMeta(SOURCE, "sqlite");
       this.setMeta(CONFIRM_LEGACY, "0");
@@ -690,6 +695,7 @@ export class MailDatabase {
       const messages = this.snap.messages.get(id);
       this.deleteMessagesFor.run(id);
       this.deleteConversation.run(id);
+      this.invites.dropConversation(id);
       stats.deleted += 1 + (messages?.size ?? 0);
     }
     const orderKey = cache.conversations.map((conversation) => conversation.id).join("\0");

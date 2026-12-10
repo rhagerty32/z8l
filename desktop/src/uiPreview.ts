@@ -969,3 +969,16 @@ export function spacesPreview(): { mode: string } | null {
   if (!raw || raw === "0" || raw === "off") return null;
   return { mode: raw };
 }
+
+/**
+ * Calendar invite fixtures in UI preview: `?invites=list|meet|teams|zoom|webex|canceled|spaces`.
+ * `?cal=none|read|events` sets Calendar access (default events) so the connect prompt can be shot.
+ */
+export function invitesPreview(): { mode: string; access: "none" | "read" | "events" } | null {
+  if (!UI_PREVIEW || typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("invites") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return null;
+  const cal = (params.get("cal") ?? "").trim().toLowerCase();
+  return { mode: raw, access: cal === "none" || cal === "read" ? cal : "events" };
+}

@@ -1,3 +1,4 @@
+import { isCalendarAttachment, visibleAttachments } from "../invites/inviteAttachments";
 import { ChevronDown, Download, Eye, Forward, ArrowUpToLine, X } from "lucide-react";
 import { Icon } from "../icons";
 import { railMatches } from "../fileSearch.ts";
@@ -60,6 +61,8 @@ export function isOutlookInlineImageName(filename: string): boolean {
 
 export function isHiddenAttachmentChip(file: Attachment, message?: Message): boolean {
   if (isJunkAttachmentFilename(file.filename)) return true;
+  // An invite's .ics is shown as the invite card, so it leaves file chips, the rail and dedupe.
+  if (message?.invite && isCalendarAttachment(file)) return true;
   if (!message || !isOutlookInlineImageName(file.filename)) return false;
   const html = `${message.htmlBody ?? ""}\n${message.rawHtmlBody ?? ""}`;
   if (/\bcid:/i.test(html)) return false;
@@ -713,7 +716,8 @@ function HiddenRepeatsPopover({ repeats, anchor, onClose }: { repeats: HiddenRep
 
 export function AttachmentList({ message }: { message: Message }) {
   const { index } = useDedupe();
-  const files = message.attachments.filter((file) => !isHiddenAttachmentChip(file, message));
+  // An invite's .ics is the card above the body, not a file chip.
+  const files = visibleAttachments(message).filter((file) => !isHiddenAttachmentChip(file, message));
   if (files.length === 0) return null;
   // Confirmed repeats leave the bubble entirely; the "(hidden)" button in the header lists them.
   const shown = files.filter((file) => !isHiddenInBubble(index.get(file.id)));

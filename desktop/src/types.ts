@@ -124,6 +124,72 @@ export type Message = {
     /** Distinct addresses in To and Cc. */
     sentTo?: number;
   };
+  /** Parsed calendar invite (.ics) in this message. */
+  invite?: MessageInvite;
+  /** Sync saw signs of a calendar part (headers or part tree) that is not parsed yet. */
+  inviteHint?: { via: "headers" | "part"; attachmentId?: string };
+};
+
+/** Where a meeting happens, read from the invite's join link or location. */
+export type InviteProvider = "meet" | "zoom" | "teams" | "webex" | "inPerson" | "other";
+/** iCalendar PARTSTAT, lower-cased. */
+export type InvitePartstat = "accepted" | "declined" | "tentative" | "needsAction";
+/** iTIP METHOD of the .ics part. */
+export type InviteMethod = "request" | "cancel" | "reply" | "publish" | "counter" | "other";
+
+/**
+ * Parsed `text/calendar` part of one message. Kept on the message (not only in mail.sqlite's
+ * calendar_invites table), so a metadata re-sync and the 7-day body cull both carry it.
+ */
+export type MessageInvite = {
+  uid: string;
+  recurrenceId?: string;
+  sequence: number;
+  method: InviteMethod;
+  /** SUMMARY, unescaped. Never the email subject with its "Invitation:" prefix. */
+  title: string;
+  startMs: number;
+  endMs: number;
+  /** VALUE=DATE: `startMs`/`endMs` are UTC midnights of the calendar days. */
+  allDay?: boolean;
+  /** IANA zone the organizer wrote the times in. */
+  tzid?: string;
+  rrule?: string;
+  provider: InviteProvider;
+  /** https only, and only Meet, Zoom, Teams or Webex hosts. */
+  joinUrl?: string;
+  location?: string;
+  organizer?: string;
+  organizerName?: string;
+  /** The signed-in user's PARTSTAT in the file. Stale once they answer elsewhere. */
+  selfPartstat?: InvitePartstat;
+  /** METHOD:REPLY: who answered and how. */
+  replyFrom?: string;
+  replyPartstat?: InvitePartstat;
+  status?: "confirmed" | "tentative" | "cancelled";
+  dtstampMs?: number;
+  guests?: { total: number; yes: number; no: number; maybe: number; pending: number };
+};
+
+/** Row state of a thread's newest invite. "past" is decided at render time. */
+export type InviteRowState = "request" | "updated" | "canceled" | "reply";
+/** The user's answer, from Google Calendar or an RSVP sent from z8l. */
+export type InviteRsvp = "accepted" | "declined" | "tentative";
+
+/** The invite chip a thread row shows in place of its preview line. */
+export type ConversationInvite = {
+  uid: string;
+  title: string;
+  provider: InviteProvider;
+  startMs: number;
+  endMs: number;
+  allDay?: boolean;
+  state: InviteRowState;
+  /** When an update moved the event: the start it moved from, for "9:00 → 11:00 AM". */
+  prevStartMs?: number;
+  rsvp?: InviteRsvp;
+  replyFrom?: string;
+  replyPartstat?: InvitePartstat;
 };
 
 export type UnsubscribeInfo = {
@@ -158,6 +224,8 @@ export type Conversation = {
   hasScheduled?: boolean;
   /** Soonest queued send, when `hasScheduled`. */
   scheduledAt?: string;
+  /** Newest calendar invite in the thread, for the row chip. */
+  invite?: ConversationInvite;
 };
 
 export type Nav =

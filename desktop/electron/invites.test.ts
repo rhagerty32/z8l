@@ -500,6 +500,20 @@ test("sync: day view needs a Calendar scope and validates the request", async ()
   assert.deepEqual(result.view?.blocks, []);
 });
 
+test("sync: opening a thread puts a stored invite back on a message that lost it", () => {
+  const { host, store, convs, msgs, commits } = fakeHost();
+  const parsed = invite();
+  store.put({ gmailMessageID: "g-a", conversationID: "c1", gmailThreadID: "t-c1", invite: parsed }, NOW);
+  store.markScanned([{ gmailMessageID: "g-a", conversationID: "c1" }], "invite", NOW);
+  convs[0] = { ...convs[0], invite: { uid: parsed.uid, title: parsed.title, provider: parsed.provider, startMs: parsed.startMs, endMs: parsed.endMs, state: "request" } };
+  msgs.c1 = [message("a", { attachments: [{ id: "f", filename: "invite.ics", mimeType: "text/calendar", byteCount: 1 }] as unknown as Message["attachments"] })];
+  const sync = new InviteSync(host);
+  sync.noteOpen("c1");
+  assert.equal(msgs.c1[0].invite?.uid, "uid-1");
+  assert.equal(commits(), 1);
+  assert.equal(sync.scanner.pending, 0);
+});
+
 test("sync: opening a thread that reads like an invite scans it right away", async () => {
   const { host, convs, msgs } = fakeHost();
   msgs.c1 = [message("a", { attachments: [{ id: "f", filename: "invite.ics", mimeType: "text/calendar", byteCount: 1 }] as unknown as Message["attachments"] })];

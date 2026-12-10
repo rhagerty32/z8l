@@ -2470,8 +2470,10 @@ class SyncWorker {
       },
       patchInvite: (id, invite) => this.patchInviteFace(id, invite),
       commit: () => {
-        this.persist();
+        // Push first. persist() drops message bodies the window is not reading, and the
+        // diff has to see the invite that was just attached or the open thread keeps the raw .ics.
         this.push();
+        this.persist();
       },
       selfEmails: () => {
         const account = this.cache.account;
@@ -2949,10 +2951,13 @@ class SyncWorker {
 
   /** Send what changed since the last push. Sends nothing when nothing did. */
   private push(focus?: string): void {
-    this.spillColdMessages();
     const flags = this.flags();
     const live = flags.google !== null;
+    // Diff before spilling. A parsed invite often lands on a thread this window already
+    // has open but that is not one of the four bodies kept in memory. Spilling first
+    // drops that body, and the reader keeps showing the .ics file.
     const diff = this.mirror.advance(live ? this.cache : EMPTY_CACHE);
+    this.spillColdMessages();
     const flagsKey = JSON.stringify(flags);
     if (!focus && isEmptyDiff(diff) && flagsKey === this.lastFlagsKey) return;
     this.lastFlagsKey = flagsKey;

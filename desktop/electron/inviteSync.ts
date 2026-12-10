@@ -161,16 +161,42 @@ export class InviteSync {
   noteOpen(conversationID: string): void {
     const store = this.host.store();
     const conversation = this.host.conversations().find((c) => c.id === conversationID);
-    if (!store || !conversation || conversation.invite || !this.host.live()) return;
+    if (!store || !conversation || !this.host.live()) return;
     const list = this.host.messagesOf(conversationID);
+    // The scan can write the invite and the row face while this window still has the
+    // body it loaded before the parse. Put the stored invite back on those messages.
+    this.attachStored(conversationID, list, store);
+    const current = this.host.messagesOf(conversationID);
     const looks =
       INVITE_SUBJECT.test(conversation.subject.trim()) ||
-      list.some((m) => m.inviteHint || m.attachments.some((a) => /\.(ics|vcs)$/i.test(a.filename) || /calendar|ics/i.test(a.mimeType ?? "")));
+      current.some((m) => m.inviteHint || m.attachments.some((a) => /\.(ics|vcs)$/i.test(a.filename) || /calendar|ics/i.test(a.mimeType ?? "")));
     if (!looks) return;
-    const candidates = list
-      .filter((m) => m.gmailMessageID && !m.invite && !m.isDraft)
+    const scanned = store.scanned(current.map((m) => m.gmailMessageID).filter((id): id is string => Boolean(id)));
+    const candidates = current
+      .filter((m) => m.gmailMessageID && !m.invite && !m.isDraft && !scanned.has(m.gmailMessageID))
       .map((m) => ({ gmailMessageID: m.gmailMessageID!, gmailThreadID: conversation.gmailThreadID ?? "", conversationID, priority: "eager" as const }));
     if (candidates.length && this.scanner.enqueue(candidates) > 0) void this.scanner.run();
+  }
+
+  /** Copy invites the table already parsed onto messages that came back without them. */
+  private attachStored(conversationID: string, list: Message[], store: InviteStore): void {
+    const ids = list.map((m) => m.gmailMessageID).filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return;
+    const known = store.forMessages(ids);
+    let next: Message[] | null = null;
+    list.forEach((message, index) => {
+      const gid = message.gmailMessageID;
+      if (!gid || message.invite) return;
+      const stored = known.get(gid);
+      if (!stored) return;
+      next ??= list.slice();
+      const { inviteHint: _hint, ...rest } = message;
+      next[index] = { ...rest, invite: stored.invite };
+    });
+    if (!next) return;
+    this.host.replaceMessages(conversationID, next);
+    this.restamp(new Set([conversationID]));
+    this.host.commit();
   }
 
   /** Scanner results: put each invite on its message (when the thread is cached) and restamp rows for the event. */

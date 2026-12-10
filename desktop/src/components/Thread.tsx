@@ -84,6 +84,7 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
+import { noteBesideInvite } from "../invites/inviteBody";
 import { HiddenInviteFileNote, MessageInviteCard } from "../invites/MessageInviteCard";
 import {
   attachPreview,
@@ -1594,7 +1595,14 @@ function Bubble({
   const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
   const fullHtml = fullHtmlBody(message);
   const htmlAvailable = Boolean(fullHtml);
-  const richLayout = useMemo(() => messageUsesRichPreview(message, subject), [message, subject]);
+  // The invite card already says when, where, and who. Google and Teams then repeat that as the
+  // message body. Keep a note written above the template; drop the template itself.
+  const inviteNote = message.invite ? noteBesideInvite(visibleBody, message.invite.title) : undefined;
+  const inviteCoversBody = Boolean(message.invite) && inviteNote == null;
+  const richLayout = useMemo(
+    () => !message.invite && messageUsesRichPreview(message, subject),
+    [message, subject],
+  );
   const [htmlPending, setHtmlPending] = useState(false);
   const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
   const showName = !grouped;
@@ -2003,17 +2011,24 @@ function Bubble({
               </button>
             </div>
           ) : null}
-          <MessageBody
-            message={{ ...message, body: message.isPartial ? partialSnippetText(visibleBody) : visibleBody }}
-            findQuery={findQuery}
-            findHit={findHit}
-            hideSignature={!isSigHit}
-            richLayout={richLayout}
-            senderName={who.name}
-            knownSignature={who.signatureText}
-            clamped={clamped}
-            onHtmlPending={setHtmlPending}
-          />
+          {inviteCoversBody ? null : (
+            <MessageBody
+              message={{
+                ...message,
+                body: message.isPartial ? partialSnippetText(visibleBody) : (inviteNote ?? visibleBody),
+                htmlBody: message.invite ? undefined : message.htmlBody,
+                rawHtmlBody: message.invite ? undefined : message.rawHtmlBody,
+              }}
+              findQuery={findQuery}
+              findHit={findHit}
+              hideSignature={!isSigHit}
+              richLayout={richLayout}
+              senderName={who.name}
+              knownSignature={who.signatureText}
+              clamped={clamped}
+              onHtmlPending={setHtmlPending}
+            />
+          )}
           {filling ? (
             <div className="bubble-loading" role="status">
               <span className="imessage-dots" aria-hidden>

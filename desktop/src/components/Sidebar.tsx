@@ -1,3 +1,5 @@
+import { loadSpaces, useSpaces } from "../spaces/spacesStore";
+import { liveSpaces } from "../spaces/spaceCloud";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { EyeOff } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -268,6 +270,7 @@ const SIDEBAR_KEYS = [
   "uiPreview",
   "gmailLabels",
   "settingsOpen",
+  "spacesOpen",
   "conversations",
   "messages",
   "accountUnread",
@@ -843,6 +846,10 @@ export const Sidebar = memo(function Sidebar() {
   };
 
   const shown = (id: string) => sidebarItemOn(prefs.sidebarItems, id);
+  const spacesCount = useSpaces((s) => liveSpaces(s.spaces).length);
+  useEffect(() => {
+    void loadSpaces();
+  }, []);
   const mailboxItems = orderSidebarItems(
     [
       {
@@ -885,6 +892,14 @@ export const Sidebar = memo(function Sidebar() {
         onSelect: () => actions().selectNav({ kind: "mailbox", mailbox: folder.id }),
       })),
       {
+        id: "box:spaces",
+        icon: "spaces" as const,
+        label: "Spaces",
+        count: spacesCount,
+        active: state.spacesOpen,
+        onSelect: () => actions().openSpaces(),
+      },
+      {
         id: "box:snoozed",
         icon: "snooze" as const,
         label: "Snoozed",
@@ -903,7 +918,10 @@ export const Sidebar = memo(function Sidebar() {
     ],
     prefs.sidebarMailboxOrder,
     (item) => item.id,
-  ).filter((item) => item.id === "box:sent" || shown(item.id));
+  )
+    .filter((item) => item.id === "box:sent" || shown(item.id))
+    // While Spaces is open it is the only active row.
+    .map((item) => (state.spacesOpen && item.id !== "box:spaces" ? { ...item, active: false } : item));
   /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
   const hideRow = (stopId: string) => {
     const page = sidebarPage(stopId);

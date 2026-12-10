@@ -23358,6 +23358,9 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   display: flex;
   flex-direction: column;
   gap: 1px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .grok-bot-preset {
@@ -23423,9 +23426,9 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 }
 
 .grok-bot-field {
-  margin-top: 4px;
-  padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .grok-bot-field textarea:focus,

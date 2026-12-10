@@ -213,7 +213,7 @@ function GrokBotSendModal({
       ? modalRef.current?.querySelector<HTMLElement>(`[data-grok-key="${CSS.escape(focusKey)}"]`)
       : null;
     const seededOk = seeded && !(seeded instanceof HTMLButtonElement && seeded.disabled) ? seeded : null;
-    const el = seededOk ?? presetButtons(listRef.current)[0];
+    const el = seededOk ?? field.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     setSelectedKey(el.dataset.grokKey ?? null);
@@ -324,10 +324,10 @@ function GrokBotSendModal({
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const el = event.currentTarget;
-    if (event.key === "ArrowUp" && el.selectionStart === 0 && el.selectionEnd === 0) {
+    const atEnd = el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
+    if (event.key === "ArrowDown" && atEnd) {
       event.preventDefault();
-      const rows = presetButtons(listRef.current);
-      rows[rows.length - 1]?.focus();
+      presetButtons(listRef.current)[0]?.focus();
     }
   };
 
@@ -338,11 +338,11 @@ function GrokBotSendModal({
     if (active < 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (active === rows.length - 1) field.current?.focus();
-      else rows[active + 1]?.focus();
+      rows[active + 1]?.focus();
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      rows[(active - 1 + rows.length) % rows.length]?.focus();
+      if (active === 0) field.current?.focus();
+      else rows[active - 1]?.focus();
     } else if (event.key === "Home") {
       event.preventDefault();
       rows[0]?.focus();
@@ -387,6 +387,20 @@ function GrokBotSendModal({
         ) : null}
         {canCompose ? (
           <>
+            <label className="grok-bot-field">
+              <span>Message</span>
+              <textarea
+                ref={field}
+                value={prompt}
+                readOnly={busy}
+                rows={2}
+                placeholder="Tell Grok Bot what to do with this thread"
+                aria-keyshortcuts="Meta+Enter"
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={onPromptKeyDown}
+                onFocus={() => markKey(null)}
+              />
+            </label>
             <div
               ref={listRef}
               className="grok-bot-presets"
@@ -428,20 +442,6 @@ function GrokBotSendModal({
                 );
               })}
             </div>
-            <label className="grok-bot-field">
-              <span>Or write your own</span>
-              <textarea
-                ref={field}
-                value={prompt}
-                readOnly={busy}
-                rows={2}
-                placeholder="Tell Grok Bot what to do with this thread"
-                aria-keyshortcuts="Meta+Enter"
-                onChange={(e) => setPrompt(e.target.value)}
-                onKeyDown={onPromptKeyDown}
-                onFocus={() => markKey(null)}
-              />
-            </label>
           </>
         ) : null}
         {state.phase === "sending" ? (

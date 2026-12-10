@@ -1,3 +1,6 @@
+import type { ConversationInvite } from "../types";
+import { inviteRowTitle } from "../invites/inviteFormat";
+import { visibleAttachments } from "../invites/inviteAttachments";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { patchThreadListPrefs, resetThreadListPrefs, setThreadListPreset, useAppPrefs } from "../appPrefs";
 import { accountPerson, personForEmail, relativeListTime, snippet } from "../format";
@@ -33,7 +36,17 @@ export type PreviewThread = {
   unread: boolean;
   attachCount: number;
   messageCount: number;
+  /** Calendar invite chip in place of the preview. */
+  invite?: ConversationInvite;
 };
+
+/** 9 AM three days out, so the sample chip reads like a real upcoming invite. */
+function sampleInviteStart(): number {
+  const d = new Date();
+  d.setDate(d.getDate() + 3);
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
 
 const FIXTURE_COLORS: PersonColor[] = ["green", "purple", "orange"];
 
@@ -74,6 +87,15 @@ export const PREVIEW_FIXTURES: PreviewThread[] = [
     unread: false,
     attachCount: 0,
     messageCount: 6,
+    invite: {
+      uid: "fx-3-invite",
+      title: "Hotel parking rollout",
+      provider: "teams",
+      startMs: sampleInviteStart(),
+      endMs: sampleInviteStart() + 30 * 60_000,
+      state: "request",
+      rsvp: "accepted",
+    },
   },
 ];
 
@@ -105,12 +127,13 @@ export function newestPreviewThreads(state: Pick<AppState, "conversations" | "me
       id: c.id,
       sender,
       person: others[0] ?? me,
-      subject: c.localTitle?.trim() || c.subject.trim() || "(no subject)",
+      subject: (c.invite ? inviteRowTitle(c) : c.localTitle?.trim() || c.subject.trim()) || "(no subject)",
       preview: messages.length > 0 ? snippet(messages) : (c.preview ?? ""),
       time: relativeListTime(c.lastMessageAt),
       unread: c.unread,
-      attachCount: messages.length > 0 ? messages.reduce((n, m) => n + m.attachments.length, 0) : (c.attachmentCount ?? 0),
+      attachCount: messages.length > 0 ? messages.reduce((n, m) => n + visibleAttachments(m).length, 0) : (c.attachmentCount ?? 0),
       messageCount: messages.length > 0 ? messages.length : (c.messageCount ?? 0),
+      invite: c.invite,
     };
   });
 }
@@ -136,6 +159,7 @@ export function StaticThreadRow({ tl, wide = false, thread }: { tl: ThreadListRo
         subjectEmpty={thread.subject === "(no subject)"}
         preview={thread.preview}
         hasPreview={Boolean(thread.preview)}
+        invite={thread.invite}
         time={thread.time}
         attachCount={thread.attachCount}
         messageCount={thread.messageCount}

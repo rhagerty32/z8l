@@ -98,11 +98,17 @@ export type CalendarEvent = {
   location?: string;
   description?: string;
   status?: "confirmed" | "tentative" | "cancelled";
+  /** iCalendar UID: the same event as an invite email's .ics (`Message.invite.uid`). */
+  iCalUID?: string;
+  /** The signed-in user's own answer on Google Calendar. */
+  responseStatus?: "accepted" | "declined" | "tentative" | "needsAction";
 };
 
 export type CalendarAccess = {
-  /** `calendar.readonly` is on the stored Google grant. */
+  /** `calendar.readonly` or `calendar.events` is on the stored Google grant. */
   granted: boolean;
+  /** `calendar.events` is granted too, so RSVP works. */
+  rsvp?: boolean;
   /** The Timeline banner was dismissed. Settings › Account still offers the button. */
   dismissed: boolean;
   /** A grant is waiting on the browser. */

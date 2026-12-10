@@ -1,3 +1,4 @@
+import { accessFromStatus, refreshInviteAccess } from "../invites/inviteAccess";
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import { desktopAPI } from "../desktopApi";
 import { getState as getAppState } from "../store";
@@ -225,7 +226,9 @@ export async function loadSpaces(): Promise<void> {
     }
   }
   if (state.loaded) return;
-  const granted = (await api?.calendarStatus?.().catch(() => ({ granted: false })))?.granted ?? false;
+  const status = await api?.calendarStatus?.().catch(() => ({ granted: false }));
+  const granted = status?.granted ?? false;
+  const rsvp = accessFromStatus(status) === "events";
   spaces = spaces.map((space) => ({ ...space, backfill: resumeStatus(space.backfill) }));
   set({
     loaded: true,
@@ -233,7 +236,7 @@ export async function loadSpaces(): Promise<void> {
     selectedId: liveSpaces(spaces)[0]?.id ?? null,
     events,
     eventsFetchedAt: fetchedAt,
-    calendar: { ...state.calendar, granted, dismissed },
+    calendar: { ...state.calendar, granted, rsvp, dismissed },
   });
   void api?.spacesBytes?.().then((dbBytes) => set({ dbBytes }), () => {});
   for (const domain of new Set(spaces.flatMap((space) => space.rules.domains))) ensureDomainIcon(domain);
@@ -465,7 +468,9 @@ export const spacesActions = {
       set({ calendar: { ...state.calendar, pending: false, error: result.error } });
       return;
     }
-    set({ calendar: { ...state.calendar, pending: false, granted: true, error: null } });
+    set({ calendar: { ...state.calendar, pending: false, granted: true, rsvp: true, error: null } });
+    // Invite chips and cards share the grant: RSVP? and the day view light up together.
+    void refreshInviteAccess();
     await refreshCalendar();
   },
 

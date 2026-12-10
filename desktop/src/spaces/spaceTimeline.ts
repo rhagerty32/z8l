@@ -1,4 +1,4 @@
-import type { Conversation, Message, Person } from "../types";
+import type { Conversation, Message, MessageInvite, Person } from "../types";
 import type { CalendarEvent } from "./spaceTypes";
 import { domainOf, normalizeAddress } from "./spaceRules.ts";
 import { displayName } from "./spacePeople.ts";
@@ -55,8 +55,32 @@ export function parseInviteSubject(subject: string): { title: string; start: str
   return { title: head[1], start: start.toISOString(), end: end ? end.toISOString() : null };
 }
 
-function hasIcs(messages: Message[]): boolean {
-  return messages.some((m) => m.attachments.some((a) => /\.ics$/i.test(a.filename) || a.mimeType === "text/calendar"));
+/**
+ * The thread's parsed calendar invite (the .ics, read at sync): the newest request or cancel, not a
+ * guest's reply. Falls back to the Google subject only for mail the invite scan has not reached.
+ */
+export function threadInvite(thread: Conversation, messages: Message[]): MessageInvite | null {
+  let best: MessageInvite | null = null;
+  for (const message of messages) {
+    const invite = message.invite;
+    if (!invite || invite.method === "reply") continue;
+    if (!best || invite.sequence > best.sequence || (invite.sequence === best.sequence && (invite.dtstampMs ?? 0) >= (best.dtstampMs ?? 0))) best = invite;
+  }
+  if (best) return best;
+  const face = thread.invite;
+  if (face && face.state !== "reply") {
+    return {
+      uid: face.uid,
+      sequence: 0,
+      method: face.state === "canceled" ? "cancel" : "request",
+      title: face.title,
+      startMs: face.startMs,
+      endMs: face.endMs,
+      allDay: face.allDay,
+      provider: face.provider,
+    };
+  }
+  return null;
 }
 
 function countFiles(messages: Message[], conversation: Conversation): number {
@@ -130,9 +154,12 @@ export function buildTimeline(args: {
   const { people, now } = args;
   const items: TimelineItem[] = [];
   const meetingKeys = new Set<string>();
+  // Calendar events by iCalUID: an invite email for an event already on the calendar is the same meeting.
+  const meetingUIDs = new Set<string>();
   const keyOf = (title: string, iso: string) => `${title.trim().toLowerCase()}|${new Date(iso).toDateString()}`;
   for (const event of args.meetings) {
     meetingKeys.add(keyOf(event.title, event.start));
+    if (event.iCalUID) meetingUIDs.add(event.iCalUID);
     const upcoming = Date.parse(event.start) > now;
     const guests = event.attendees.filter((e) => !args.self.has(e));
     const where = event.meetLink ? "Google Meet" : event.location || "";
@@ -156,24 +183,31 @@ export function buildTimeline(args: {
     const from = normalizeAddress(last?.from ?? thread.lastFrom ?? "");
     const subject = thread.localTitle || thread.subject;
     const recap = recapSource(from, subject);
-    const invite = parseInviteSubject(thread.subject);
+    const real = threadInvite(thread, list);
+    const fromSubject = real ? null : parseInviteSubject(thread.subject);
     const snippet = (thread.preview ?? last?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
-    if (invite || hasIcs(list)) {
-      const start = invite?.start ?? thread.lastMessageAt;
-      const title = invite?.title ?? subject.replace(/^(updated )?invitation:\s*/i, "");
+    if (real || fromSubject) {
+      if (real && meetingUIDs.has(real.uid)) continue;
+      const start = real ? new Date(real.startMs).toISOString() : fromSubject!.start;
+      const end = real ? new Date(real.endMs).toISOString() : fromSubject!.end;
+      const title = real?.title ?? fromSubject!.title;
       if (meetingKeys.has(keyOf(title, start))) continue;
       meetingKeys.add(keyOf(title, start));
-      const upcoming = Date.parse(start) > now;
+      if (real) meetingUIDs.add(real.uid);
+      const canceled = real?.method === "cancel" || real?.status === "cancelled";
+      const upcoming = !canceled && Date.parse(start) > now;
       const guests = (last?.recipientEmails ?? thread.participantEmails).map(normalizeAddress).filter((e) => !args.self.has(e));
+      const guestCount = real?.guests?.total || guests.length || 1;
+      const when = real?.allDay ? `${dayLabel(start)} · All day` : `${dayLabel(start)} · ${timeRange(start, end)}`;
       items.push({
         id: `invite:${thread.id}`,
         kind: upcoming ? "upcoming" : "meeting",
         source: "invite",
         title,
-        meta: [`${dayLabel(start)} · ${timeRange(start, invite?.end ?? null)}`, upcoming ? `${guests.length || 1} guests` : firstNames(guests.slice(0, 4), people), "from the invite email"].filter(Boolean).join(" · "),
+        meta: [when, canceled ? "Canceled" : upcoming ? `${guestCount} guests` : firstNames(guests.slice(0, 4), people), "from the invite email"].filter(Boolean).join(" · "),
         snippet,
         at: start,
-        tag: upcoming ? untilLabel(start, now) : durationLabel(start, invite?.end ?? null),
+        tag: canceled ? "Canceled" : upcoming ? untilLabel(start, now) : durationLabel(start, end),
         conversationID: thread.id,
       });
       continue;

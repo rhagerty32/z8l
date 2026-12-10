@@ -190,6 +190,8 @@ export function historyThreadIDs(record: GmailHistoryRecord): string[] {
 /** Gmail rejects a batchModify with more ids than this. */
 export const MAX_BATCH_MODIFY_IDS = 1000;
 
+import { INVITE_HEADERS } from "./inviteDetect.js";
+
 const UA = "z8l/0.1";
 
 const BASE = "https://gmail.googleapis.com/gmail/v1/";
@@ -202,6 +204,9 @@ const FIELDS = {
   threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
   /** Four levels of parts covers mixed > alternative > related and a forwarded message. No body data. */
   threadFiles: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size),parts(partId,mimeType,filename,headers,body(attachmentId,size)))))))",
+  /** One message with its part tree and inline part data (the .ics). Six levels of parts. */
+  messageParts:
+    "id,threadId,labelIds,snippet,internalDate,payload(partId,mimeType,filename,headers,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data)))))))",
   history:
     "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
 } as const;
@@ -220,6 +225,8 @@ const METADATA_HEADERS = [
   "In-Reply-To",
   "List-Unsubscribe",
   "List-Unsubscribe-Post",
+  // Free calendar-invite signals (inviteDetect.ts): a single-part invite or Outlook's Content-Class.
+  ...INVITE_HEADERS,
 ];
 
 export class GmailHistoryTooLargeError extends Error {
@@ -387,6 +394,38 @@ export class GmailAPIClient {
       items,
       gmailUnits("messages.get", "metadata"),
     );
+  }
+
+  /**
+   * One message with its part tree and the inline part bodies, for reading a calendar invite.
+   * messages.get format=full: 60 units, whatever the field mask trims.
+   */
+  messageParts(gmailMessageID: string): Promise<GmailMessage> {
+    const items = new URLSearchParams();
+    items.set("format", "full");
+    items.set("fields", FIELDS.messageParts);
+    return this.get(`users/me/messages/${encodeURIComponent(gmailMessageID)}`, items, gmailUnits("messages.get", "full"));
+  }
+
+  /**
+   * Message ids (not threads) matching `q`, one page. The invite sweep uses it with
+   * `filename:ics OR filename:vcs`. messages.list: 5 units per page of up to 100.
+   */
+  async messageIdPage(args: { query: string; maxResults?: number; pageToken?: string }): Promise<{ messages: { id: string; threadId: string }[]; nextPageToken?: string }> {
+    const items = new URLSearchParams();
+    items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 100))));
+    items.set("q", args.query);
+    if (args.pageToken) items.set("pageToken", args.pageToken);
+    items.set("fields", "messages(id,threadId),nextPageToken");
+    const page = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
+      "users/me/messages",
+      items,
+      gmailUnits("messages.list"),
+    );
+    return {
+      messages: (page.messages ?? []).filter((m) => m.id).map((m) => ({ id: m.id, threadId: m.threadId || m.id })),
+      nextPageToken: page.nextPageToken,
+    };
   }
 
   async threadIfExists(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread | null> {

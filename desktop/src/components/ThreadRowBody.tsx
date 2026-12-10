@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { MessageSquare } from "lucide-react";
 import { Icon } from "../icons";
 import { rowShape, type ThreadListRow } from "../threadListSettings";
+import { LiveInviteChip } from "../invites/InviteChip";
+import type { ConversationInvite } from "../types";
 
 export type ThreadRowBodyProps = {
   tl: ThreadListRow;
@@ -22,14 +24,28 @@ export type ThreadRowBodyProps = {
   labels?: ReactNode;
   avatar?: ReactNode;
   more?: ReactNode;
+  /**
+   * The thread's calendar invite. Its time line (mark + "Thu, Dec 10 · 2:00 PM") takes the preview
+   * slot and its status pill sits with the counts, so row heights never change. With previews off
+   * the time line moves next to the pill.
+   */
+  invite?: ConversationInvite;
 };
 
-function renderCounts({ tl, attachCount, messageCount, labels }: Pick<ThreadRowBodyProps, "tl" | "attachCount" | "messageCount" | "labels">): ReactNode {
+function renderCounts({
+  tl,
+  attachCount,
+  messageCount,
+  labels,
+  invite,
+  pill,
+}: Pick<ThreadRowBodyProps, "tl" | "attachCount" | "messageCount" | "labels"> & { invite?: ReactNode; pill?: ReactNode }): ReactNode {
   const attach = tl.attachmentCount && attachCount > 0;
   const replies = tl.replyCount && messageCount > 1;
-  if (!attach && !replies && !labels) return null;
+  if (!attach && !replies && !labels && !invite && !pill) return null;
   return (
     <span className="tl-counts conv-glyphs">
+      {invite}
       {labels}
       {attach ? (
         <span
@@ -47,6 +63,7 @@ function renderCounts({ tl, attachCount, messageCount, labels }: Pick<ThreadRowB
           {messageCount}
         </span>
       ) : null}
+      {pill}
     </span>
   );
 }
@@ -61,7 +78,10 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
   const shape = rowShape(tl);
   const senderTop = tl.topLine === "sender";
   const other = tl.secondary === "hidden" ? null : senderTop ? "subject" : "sender";
-  const previewOn = tl.preview > 0 && props.hasPreview;
+  const face = props.invite;
+  const invite = face ? <LiveInviteChip invite={face} part="when" wide={wide && senderTop} /> : null;
+  const invitePill = face ? <LiveInviteChip invite={face} part="pill" /> : null;
+  const previewOn = tl.preview > 0 && (props.hasPreview || Boolean(invite));
 
   const senderEl = (
     <span className="tl-sender" key="sender">
@@ -87,13 +107,24 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
     </span>
   );
   const previewEl = (lines: number) =>
-    previewOn ? (
+    invite && previewOn ? (
+      <span key="preview" className="tl-preview is-invite">
+        {invite}
+      </span>
+    ) : previewOn ? (
       <span key="preview" className={lines === 2 ? "tl-preview is-two" : "tl-preview"}>
         <span className="tl-preview-text conv-snippet">{props.preview}</span>
       </span>
     ) : null;
   const field = (which: "sender" | "subject", top: boolean) => (which === "sender" ? senderEl : subjectEl(top));
-  const counts = renderCounts({ tl, attachCount: props.attachCount, messageCount: props.messageCount, labels: props.labels });
+  const counts = renderCounts({
+    tl,
+    attachCount: props.attachCount,
+    messageCount: props.messageCount,
+    labels: props.labels,
+    invite: tl.preview === 0 ? invite : undefined,
+    pill: invitePill,
+  });
   const end = (withTime: boolean) => (
     <span className="tl-end conv-top-end" key="end">
       {props.more}
@@ -104,7 +135,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
 
   if (wide && senderTop) {
     // One row: sender column, then the other field and the preview, counts, and the time column.
-    const twoLine = tl.preview === 2 && previewOn;
+    const twoLine = tl.preview === 2 && previewOn && !invite;
     const inner =
       other === "subject" && twoLine ? (
         <span className="tl-preview is-two">
@@ -119,7 +150,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
         </>
       );
     return (
-      <div className="tl-body is-wide is-one-line" data-tl-shape="wide-columns">
+      <div className={`tl-body is-wide is-one-line${face?.state === "canceled" ? " is-invite-canceled" : ""}`} data-tl-shape="wide-columns">
         {avatar}
         <div className="tl-wide-grid">
           <span className="tl-col-sender">{senderEl}</span>
@@ -134,7 +165,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
   if (wide) {
     // Subject on top, then sender (· time) and a one-line preview.
     return (
-      <div className="tl-body is-wide" data-tl-shape="wide-subject">
+      <div className={`tl-body is-wide${face?.state === "canceled" ? " is-invite-canceled" : ""}`} data-tl-shape="wide-subject">
         {avatar}
         <div className="tl-lines">
           <div className="tl-line is-top">
@@ -178,7 +209,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
     );
   }
   if (tl.secondary === "withPreview" && other) {
-    if (tl.preview === 2 && previewOn) {
+    if (tl.preview === 2 && previewOn && !invite) {
       blocks.push(
         <div className="tl-line is-preview-two" key="pv">
           <span className="tl-preview is-two">
@@ -193,14 +224,14 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
       blocks.push(
         <div className="tl-line" key="pv">
           {withTime(field(other, false), other === "sender")}
-          {tl.preview === 1 ? previewEl(1) : null}
+          {tl.preview === 1 || invite ? previewEl(1) : null}
           {!countsOnTop ? counts : null}
         </div>,
       );
     }
   } else if (tl.preview > 0 && !previewOnTop) {
     blocks.push(
-      <div className={tl.preview === 2 ? "tl-line is-preview-two" : "tl-line"} key="pv">
+      <div className={tl.preview === 2 && !invite ? "tl-line is-preview-two" : "tl-line"} key="pv">
         {previewEl(tl.preview)}
         {!countsOnTop && blocks.length === 0 ? counts : null}
       </div>,
@@ -209,7 +240,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
 
   return (
     <div
-      className={shape.oneLine ? "tl-body is-one-line" : "tl-body"}
+      className={[shape.oneLine ? "tl-body is-one-line" : "tl-body", face?.state === "canceled" ? "is-invite-canceled" : ""].filter(Boolean).join(" ")}
       data-tl-shape={shape.oneLine ? "one-line" : `${shape.lines}-lines`}
     >
       {avatar}

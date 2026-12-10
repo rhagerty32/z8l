@@ -1,3 +1,5 @@
+import { inviteRowTitle } from "../../invites/inviteFormat";
+import { visibleAttachments } from "../../invites/inviteAttachments";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -401,13 +403,13 @@ function SpaceMailRow({
   const messages = data.messages[conv.id] ?? [];
   const loaded = messages.length > 0;
   const preview = loaded ? snippet(messages) : (conv.preview ?? "");
-  const subject = conv.localTitle?.trim() || conv.subject.trim();
+  const subject = conv.invite ? inviteRowTitle(conv) : conv.localTitle?.trim() || conv.subject.trim();
   const detail = subject || preview || "(no subject)";
   const faces = loopFaces(conv, data.people, mail.account, mail.google?.email);
   const geo = threadRowGeometry(tl, false);
   const avatarSize = ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   const face = tl.avatars ? (faces[0] ?? null) : null;
-  const attachCount = loaded ? messages.reduce((count, message) => count + message.attachments.length, 0) : (conv.attachmentCount ?? 0);
+  const attachCount = loaded ? messages.reduce((count, message) => count + visibleAttachments(message).length, 0) : (conv.attachmentCount ?? 0);
   const messageCount = loaded ? visibleThreadMessages(messages).length : (conv.messageCount ?? 0);
   const labels = userLabelsOn(conv, mail.gmailLabels);
   return (
@@ -431,6 +433,7 @@ function SpaceMailRow({
         subjectEmpty={!detail || detail === "(no subject)"}
         preview={preview}
         hasPreview={Boolean(preview) && preview !== detail}
+        invite={conv.invite}
         time={relativeListTime(conv.lastMessageAt)}
         attachCount={attachCount}
         messageCount={messageCount}
@@ -896,7 +899,7 @@ function SpaceTimeline({ data }: { space: Space; data: SpaceData }) {
               </span>
               <span className="sp-banner-copy">
                 <span className="sp-t-notice-strong">{calendar.error ? "Calendar access needs another look" : "Connect Google Calendar to show past & upcoming meetings here"}</span>
-                <span className={calendar.error ? "sp-t-notice sp-error" : "sp-t-notice sp-c2"}>{calendar.error ?? "Read-only (calendar.readonly). Gmail sync and local mail stay as they are."}</span>
+                <span className={calendar.error ? "sp-t-notice sp-error" : "sp-t-notice sp-c2"}>{calendar.error ?? "Adds calendar.events: your events, plus RSVP on invites. Gmail sync and local mail stay as they are."}</span>
               </span>
               <button type="button" className="sp-btn is-primary" disabled={calendar.pending} onClick={() => void spacesActions.grantCalendar()}>
                 {calendar.pending ? "Waiting on Google…" : calendar.error ? "Try again" : "Grant Calendar access"}

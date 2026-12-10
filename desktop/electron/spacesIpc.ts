@@ -72,6 +72,8 @@ export function registerSpacesIpc(ipcMain: IpcMain, worker: typeof SyncWorkerIns
   ipcMain.handle("z8l:spaces-backfill", (_event, request: unknown) => worker.backfillSpace(request));
   ipcMain.handle("z8l:calendar-status", () => worker.calendarStatus());
   ipcMain.handle("z8l:calendar-grant", () => worker.grantCalendar());
+  ipcMain.handle("z8l:invite-day", (_event, request: unknown) => worker.inviteDay(request));
+  ipcMain.handle("z8l:invite-rsvp", (_event, request: unknown) => worker.inviteRsvp(request));
   ipcMain.handle("z8l:calendar-dismiss", (_event, dismissed: unknown) => {
     spacesDb().setCalendarDismissed(dismissed === true);
   });

@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { withMessageFace } from "./conversationFace.js";
 import { decodeHtmlEntities } from "./htmlEntities.js";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
+import { calendarParts, looksLikeInvite } from "./inviteDetect.js";
+import { parseIcs } from "./inviteParse.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
-import type { GmailPayload, GmailThread } from "./gmailApi.js";
+import type { GmailMessage, GmailPayload, GmailThread } from "./gmailApi.js";
 import { parseList, parseSender, withoutVia } from "./mailAddress.js";
 import type { MailboxAddr } from "./mailAddress.js";
 import {
@@ -691,6 +693,44 @@ function collectAttachments(
   return result;
 }
 
+/**
+ * Calendar invite on one Gmail message. A part with inline data (full fetches) is parsed right
+ * here, so opening a thread or warming its body costs nothing extra. A part seen without data
+ * ("files" fetches, named-only .ics) or headers that look like a calendar message only leave a
+ * hint for the invite scanner. Unnamed inline `text/calendar` parts count: Outlook and Teams send
+ * their invite that way and nothing else in the message names it.
+ */
+export function inviteFields(
+  gmail: GmailMessage,
+  headers: Record<string, string>,
+  accountEmail: string,
+): Pick<Message, "invite" | "inviteHint"> {
+  const parts = calendarParts(gmail.payload);
+  for (const part of parts) {
+    if (!part.data) continue;
+    const invite = parseIcs(decodeBase64UrlText(part.data), { selfEmails: [accountEmail] });
+    if (invite) return { invite };
+  }
+  const named = parts.find((part) => part.attachmentId);
+  if (parts.length) return { inviteHint: { via: "part", ...(named?.attachmentId ? { attachmentId: named.attachmentId } : {}) } };
+  // Bare-header guesses only matter when the part tree is unknown (metadata sync).
+  const hasTree = Boolean(gmail.payload?.parts?.length);
+  if (
+    !hasTree &&
+    looksLikeInvite({
+      from: headers.from,
+      subject: headers.subject,
+      contentType: headers["content-type"],
+      contentClass: headers["content-class"],
+      topMimeType: gmail.payload?.mimeType,
+      snippet: gmail.snippet,
+    })
+  ) {
+    return { inviteHint: { via: "headers" } };
+  }
+  return {};
+}
+
 export type MappedMail = {
   conversations: Conversation[];
   messages: Record<string, Message[]>;
@@ -798,6 +838,7 @@ function mapThread(
         unread: labels.has("UNREAD"),
         unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
         ...reaction,
+        ...inviteFields(gmail, headers, accountEmail),
       });
       continue;
     }
@@ -831,6 +872,7 @@ function mapThread(
       unread: labels.has("UNREAD"),
       unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
       ...reaction,
+      ...inviteFields(gmail, headers, accountEmail),
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);

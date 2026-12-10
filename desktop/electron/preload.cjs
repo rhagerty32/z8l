@@ -121,6 +121,8 @@ contextBridge.exposeInMainWorld("z8l", {
   calendarGrant: () => ipcRenderer.invoke("z8l:calendar-grant"),
   calendarDismiss: (dismissed) => ipcRenderer.invoke("z8l:calendar-dismiss", dismissed),
   calendarEvents: () => ipcRenderer.invoke("z8l:calendar-events"),
+  inviteDay: (request) => ipcRenderer.invoke("z8l:invite-day", request),
+  inviteRsvp: (request) => ipcRenderer.invoke("z8l:invite-rsvp", request),
   spacesThreadMeta: (ids) => ipcRenderer.invoke("z8l:spaces-thread-meta", ids),
   spacesDomainIcon: (domain) => ipcRenderer.invoke("z8l:spaces-domain-icon", domain),
   spacesCloudStatus: () => ipcRenderer.invoke("z8l:spaces-cloud-status"),

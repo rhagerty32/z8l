@@ -1,0 +1,920 @@
+/* Calendar invites: row chips and the invite card (Brynn's mockups). Uniform 1px borders, no accent bars. */
+
+:root {
+  --inv-meet-bg: #fdf4dc;
+  --inv-meet-line: #efcd7c;
+  --inv-meet-ink: #b26a00;
+  --inv-meet-head: #fbf2df;
+  --inv-meet-btn: #f5a300;
+  --inv-meet-btn-ink: #1f1500;
+  --inv-zoom-bg: #edf3ff;
+  --inv-zoom-line: #a8c0f6;
+  --inv-zoom-ink: #1f5fd6;
+  --inv-zoom-head: #e9effb;
+  --inv-zoom-btn: #0b5cff;
+  --inv-teams-bg: #f0f0fb;
+  --inv-teams-line: #b8baec;
+  --inv-teams-ink: #5458c2;
+  --inv-teams-head: #ececf8;
+  --inv-teams-btn: #5b5fc7;
+  --inv-webex-bg: #e7f7f7;
+  --inv-webex-line: #92d5d5;
+  --inv-webex-ink: #07818f;
+  --inv-webex-head: #e4f4f4;
+  --inv-webex-btn: #07818f;
+  --inv-plain-bg: rgba(31, 33, 36, 0.04);
+  --inv-plain-line: rgba(31, 33, 36, 0.14);
+  --inv-plain-head: rgba(31, 33, 36, 0.035);
+  --inv-canceled-bg: #ecebe7;
+  --inv-canceled-ink: #8a8e86;
+  --inv-going: #2f7a52;
+  --inv-going-soft: #e2f1e7;
+  --inv-conflict: #c62828;
+  --inv-conflict-soft: #fdeaea;
+  --inv-conflict-line: #e36a6a;
+  --inv-block-bg: #efeee9;
+  --inv-block-line: #d4d2cb;
+  --inv-well: rgba(31, 33, 36, 0.025);
+  --inv-pill-bg: rgba(31, 33, 36, 0.06);
+  --inv-when-ink: #62665f;
+  --inv-when-soft: #8a8e86;
+  --inv-pill-base: #fbfaf7;
+  --inv-tone-meet-bg: rgba(246, 161, 0, 0.1);
+  --inv-tone-meet-line: rgba(224, 146, 0, 0.5);
+  --inv-tone-meet-ink: #8f4d00;
+  --inv-tone-teams-bg: rgba(91, 95, 199, 0.08);
+  --inv-tone-teams-line: rgba(91, 95, 199, 0.4);
+  --inv-tone-teams-ink: #4f52b2;
+  --inv-tone-zoom-bg: rgba(11, 92, 255, 0.07);
+  --inv-tone-zoom-line: rgba(11, 92, 255, 0.4);
+  --inv-tone-zoom-ink: #0b4fdb;
+  --inv-tone-webex-bg: rgba(7, 193, 228, 0.08);
+  --inv-tone-webex-line: rgba(0, 163, 191, 0.4);
+  --inv-tone-webex-ink: #006e7e;
+  --inv-tone-place-bg: rgba(168, 145, 111, 0.1);
+  --inv-tone-place-line: rgba(168, 145, 111, 0.5);
+  --inv-tone-place-ink: #6b5e4e;
+  --inv-tone-conflict-bg: rgba(229, 72, 77, 0.07);
+  --inv-tone-conflict-line: #e5484d;
+  --inv-tone-conflict-ink: #c2322f;
+  --inv-tone-going-bg: rgba(61, 122, 89, 0.1);
+  --inv-tone-going-ink: #3d7a59;
+  --inv-tone-muted-bg: rgba(31, 33, 36, 0.07);
+  --inv-tone-muted-ink: #62665f;
+}
+
+:root[data-theme="dark"] {
+  --inv-meet-bg: #2a2210;
+  --inv-meet-line: #6d5420;
+  --inv-meet-ink: #f2b94d;
+  --inv-meet-head: #221c10;
+  --inv-zoom-bg: #0f1c38;
+  --inv-zoom-line: #2b53a6;
+  --inv-zoom-ink: #82a8ff;
+  --inv-zoom-head: #121a2c;
+  --inv-teams-bg: #1e1f39;
+  --inv-teams-line: #4a4d98;
+  --inv-teams-ink: #a9acf2;
+  --inv-teams-head: #1d1e33;
+  --inv-webex-bg: #0b2829;
+  --inv-webex-line: #1e6c71;
+  --inv-webex-ink: #57d3da;
+  --inv-webex-head: #0f2223;
+  --inv-plain-bg: rgba(244, 242, 237, 0.05);
+  --inv-plain-line: rgba(244, 242, 237, 0.16);
+  --inv-plain-head: rgba(244, 242, 237, 0.04);
+  --inv-canceled-bg: #232324;
+  --inv-canceled-ink: #8b8e84;
+  --inv-going: #8dcaa5;
+  --inv-going-soft: rgba(141, 202, 165, 0.16);
+  --inv-conflict: #ff8a80;
+  --inv-conflict-soft: rgba(229, 83, 83, 0.16);
+  --inv-conflict-line: #c25656;
+  --inv-block-bg: #1d1d1f;
+  --inv-block-line: rgba(244, 242, 237, 0.22);
+  --inv-well: rgba(244, 242, 237, 0.03);
+  --inv-pill-bg: rgba(244, 242, 237, 0.08);
+  --inv-when-ink: #b7b9b0;
+  --inv-when-soft: #8b8e84;
+  --inv-pill-base: #121213;
+  --inv-tone-meet-bg: rgba(246, 161, 0, 0.14);
+  --inv-tone-meet-line: rgba(246, 161, 0, 0.5);
+  --inv-tone-meet-ink: #ffc24d;
+  --inv-tone-teams-bg: rgba(127, 133, 245, 0.18);
+  --inv-tone-teams-line: rgba(127, 133, 245, 0.5);
+  --inv-tone-teams-ink: #a9acff;
+  --inv-tone-zoom-bg: rgba(11, 92, 255, 0.18);
+  --inv-tone-zoom-line: rgba(77, 139, 255, 0.5);
+  --inv-tone-zoom-ink: #8ab4ff;
+  --inv-tone-webex-bg: rgba(7, 193, 228, 0.15);
+  --inv-tone-webex-line: rgba(7, 193, 228, 0.5);
+  --inv-tone-webex-ink: #5fd4e8;
+  --inv-tone-place-bg: rgba(214, 199, 174, 0.12);
+  --inv-tone-place-line: rgba(214, 199, 174, 0.4);
+  --inv-tone-place-ink: #d6c7ae;
+  --inv-tone-conflict-bg: rgba(255, 107, 107, 0.12);
+  --inv-tone-conflict-line: #ff8a80;
+  --inv-tone-conflict-ink: #ff9b95;
+  --inv-tone-going-bg: rgba(141, 190, 159, 0.14);
+  --inv-tone-going-ink: #8dbe9f;
+  --inv-tone-muted-bg: rgba(244, 242, 237, 0.07);
+  --inv-tone-muted-ink: #b7b9b0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --inv-meet-bg: #2a2210;
+    --inv-meet-line: #6d5420;
+    --inv-meet-ink: #f2b94d;
+    --inv-meet-head: #221c10;
+    --inv-zoom-bg: #0f1c38;
+    --inv-zoom-line: #2b53a6;
+    --inv-zoom-ink: #82a8ff;
+    --inv-zoom-head: #121a2c;
+    --inv-teams-bg: #1e1f39;
+    --inv-teams-line: #4a4d98;
+    --inv-teams-ink: #a9acf2;
+    --inv-teams-head: #1d1e33;
+    --inv-webex-bg: #0b2829;
+    --inv-webex-line: #1e6c71;
+    --inv-webex-ink: #57d3da;
+    --inv-webex-head: #0f2223;
+    --inv-plain-bg: rgba(244, 242, 237, 0.05);
+    --inv-plain-line: rgba(244, 242, 237, 0.16);
+    --inv-plain-head: rgba(244, 242, 237, 0.04);
+    --inv-canceled-bg: #232324;
+    --inv-canceled-ink: #8b8e84;
+    --inv-going: #8dcaa5;
+    --inv-going-soft: rgba(141, 202, 165, 0.16);
+    --inv-conflict: #ff8a80;
+    --inv-conflict-soft: rgba(229, 83, 83, 0.16);
+    --inv-conflict-line: #c25656;
+    --inv-block-bg: #1d1d1f;
+    --inv-block-line: rgba(244, 242, 237, 0.22);
+    --inv-well: rgba(244, 242, 237, 0.03);
+    --inv-pill-bg: rgba(244, 242, 237, 0.08);
+    --inv-when-ink: #b7b9b0;
+    --inv-when-soft: #8b8e84;
+    --inv-pill-base: #121213;
+    --inv-tone-meet-bg: rgba(246, 161, 0, 0.14);
+    --inv-tone-meet-line: rgba(246, 161, 0, 0.5);
+    --inv-tone-meet-ink: #ffc24d;
+    --inv-tone-teams-bg: rgba(127, 133, 245, 0.18);
+    --inv-tone-teams-line: rgba(127, 133, 245, 0.5);
+    --inv-tone-teams-ink: #a9acff;
+    --inv-tone-zoom-bg: rgba(11, 92, 255, 0.18);
+    --inv-tone-zoom-line: rgba(77, 139, 255, 0.5);
+    --inv-tone-zoom-ink: #8ab4ff;
+    --inv-tone-webex-bg: rgba(7, 193, 228, 0.15);
+    --inv-tone-webex-line: rgba(7, 193, 228, 0.5);
+    --inv-tone-webex-ink: #5fd4e8;
+    --inv-tone-place-bg: rgba(214, 199, 174, 0.12);
+    --inv-tone-place-line: rgba(214, 199, 174, 0.4);
+    --inv-tone-place-ink: #d6c7ae;
+    --inv-tone-conflict-bg: rgba(255, 107, 107, 0.12);
+    --inv-tone-conflict-line: #ff8a80;
+    --inv-tone-conflict-ink: #ff9b95;
+    --inv-tone-going-bg: rgba(141, 190, 159, 0.14);
+    --inv-tone-going-ink: #8dbe9f;
+    --inv-tone-muted-bg: rgba(244, 242, 237, 0.07);
+    --inv-tone-muted-ink: #b7b9b0;
+  }
+}
+
+/* Provider tones shared by chip and card. */
+.inv-card.is-meet {
+  --inv-bg: var(--inv-meet-bg);
+  --inv-line: var(--inv-meet-line);
+  --inv-ink: var(--inv-meet-ink);
+  --inv-head: var(--inv-meet-head);
+  --inv-btn: var(--inv-meet-btn);
+  --inv-btn-ink: var(--inv-meet-btn-ink);
+}
+.inv-card.is-zoom {
+  --inv-bg: var(--inv-zoom-bg);
+  --inv-line: var(--inv-zoom-line);
+  --inv-ink: var(--inv-zoom-ink);
+  --inv-head: var(--inv-zoom-head);
+  --inv-btn: var(--inv-zoom-btn);
+  --inv-btn-ink: #ffffff;
+}
+.inv-card.is-teams {
+  --inv-bg: var(--inv-teams-bg);
+  --inv-line: var(--inv-teams-line);
+  --inv-ink: var(--inv-teams-ink);
+  --inv-head: var(--inv-teams-head);
+  --inv-btn: var(--inv-teams-btn);
+  --inv-btn-ink: #ffffff;
+}
+.inv-card.is-webex {
+  --inv-bg: var(--inv-webex-bg);
+  --inv-line: var(--inv-webex-line);
+  --inv-ink: var(--inv-webex-ink);
+  --inv-head: var(--inv-webex-head);
+  --inv-btn: var(--inv-webex-btn);
+  --inv-btn-ink: #ffffff;
+}
+.inv-card.is-inPerson,
+.inv-card.is-other {
+  --inv-bg: var(--inv-plain-bg);
+  --inv-line: var(--inv-plain-line);
+  --inv-ink: var(--accent);
+  --inv-head: var(--inv-plain-head);
+  --inv-btn: #3a3b3d;
+  --inv-btn-ink: #ffffff;
+}
+
+/* ---------- Row: time line + status pill (Figma "Invite/List Row") ---------- */
+
+/* The time line keeps its natural width; the subject beside it gives way first. */
+.conv-row.tl-row .tl-preview.is-invite {
+  container-type: normal;
+  display: flex;
+  align-items: center;
+  flex: 0 0.05 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.conv-row.tl-row .tl-line:has(> .tl-preview.is-invite) > .tl-subject.conv-title {
+  flex-shrink: 1;
+  /* Subject and time share one line in two-line rows: the subject keeps room to be read, the time
+     line gives way next, and the pill never moves. */
+  min-width: min(32%, 120px);
+}
+
+.inv-rw {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--inv-when-ink);
+  font-size: var(--tl-line-size, 12px);
+  line-height: var(--tl-line-lh, 16px);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.inv-rw > .inv-mark {
+  flex: none;
+}
+.inv-rw-text,
+.inv-rw-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inv-rw-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.conv-row.tl-row .tl-preview.is-invite > .inv-rw {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.inv-rw-short {
+  display: none;
+  flex-shrink: 0;
+  overflow: visible;
+}
+/* Two-line rows in a narrow list: "Thu 2 PM" instead of "Thu, Dec 10 · 2:00 PM". */
+.conv-row.tl-row .tl-line:has(> .tl-preview.is-invite) {
+  container-type: inline-size;
+}
+@container (max-width: 330px) {
+  .inv-rw .inv-rw-short {
+    display: inline;
+  }
+  .inv-rw .inv-rw-full {
+    display: none;
+  }
+}
+.inv-rw-where {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.inv-rw-dot,
+.inv-rw-where {
+  color: var(--inv-when-soft);
+}
+.inv-rw-old {
+  color: var(--inv-when-soft);
+  text-decoration-thickness: 1px;
+}
+.inv-rw-arrow {
+  margin: 0 4px;
+  color: var(--inv-when-soft);
+}
+.inv-rw-new {
+  color: var(--text);
+}
+.inv-rw.is-canceled {
+  color: var(--inv-when-soft);
+}
+.inv-rw.is-canceled .inv-rw-text {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.inv-rw.is-canceled > .inv-mark {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+/* Selected rows: full-strength text, as in the Figma selected variants. */
+.conv-row.is-selected .inv-rw,
+.conv-row.is-selected .inv-rw-new {
+  color: inherit;
+}
+/* A canceled invite's subject is struck through too. */
+.tl-body.is-invite-canceled .tl-subject.conv-title {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  color: var(--inv-when-soft);
+}
+
+/* Status pill: Geist Medium 11/14, radius 10, 2/7/2/6 padding, 11px icon. */
+.inv-pill {
+  box-sizing: border-box;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(var(--tl-line-lh, 16px) + 2px);
+  margin-block: -1px;
+  padding: 0 7px 0 6px;
+  border: 1px solid var(--pill-line, transparent);
+  border-radius: 10px;
+  background: linear-gradient(var(--pill-bg), var(--pill-bg)), var(--pill-base, transparent);
+  color: var(--pill-ink);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.inv-pill > svg {
+  flex: none;
+}
+.inv-pill.is-rsvp:not(:has(svg)),
+.inv-pill.is-updated {
+  padding-left: 7px;
+}
+.conv-row.is-selected .inv-pill {
+  --pill-base: var(--inv-pill-base);
+}
+.inv-pill.is-rsvp.is-meet,
+.inv-pill.is-updated.is-meet {
+  --pill-bg: var(--inv-tone-meet-bg);
+  --pill-line: var(--inv-tone-meet-line);
+  --pill-ink: var(--inv-tone-meet-ink);
+}
+.inv-pill.is-rsvp.is-teams,
+.inv-pill.is-updated.is-teams {
+  --pill-bg: var(--inv-tone-teams-bg);
+  --pill-line: var(--inv-tone-teams-line);
+  --pill-ink: var(--inv-tone-teams-ink);
+}
+.inv-pill.is-rsvp.is-zoom,
+.inv-pill.is-updated.is-zoom {
+  --pill-bg: var(--inv-tone-zoom-bg);
+  --pill-line: var(--inv-tone-zoom-line);
+  --pill-ink: var(--inv-tone-zoom-ink);
+}
+.inv-pill.is-rsvp.is-webex,
+.inv-pill.is-updated.is-webex {
+  --pill-bg: var(--inv-tone-webex-bg);
+  --pill-line: var(--inv-tone-webex-line);
+  --pill-ink: var(--inv-tone-webex-ink);
+}
+.inv-pill.is-rsvp.is-inPerson,
+.inv-pill.is-rsvp.is-other,
+.inv-pill.is-updated.is-inPerson,
+.inv-pill.is-updated.is-other {
+  --pill-bg: var(--inv-tone-place-bg);
+  --pill-line: var(--inv-tone-place-line);
+  --pill-ink: var(--inv-tone-place-ink);
+}
+.inv-pill.is-conflict {
+  --pill-bg: var(--inv-tone-conflict-bg);
+  --pill-line: var(--inv-tone-conflict-line);
+  --pill-ink: var(--inv-tone-conflict-ink);
+  --pill-base: var(--inv-pill-base);
+}
+.inv-pill.is-going,
+.inv-pill.is-replied {
+  --pill-bg: var(--inv-tone-going-bg);
+  --pill-ink: var(--inv-tone-going-ink);
+}
+.inv-pill.is-maybe,
+.inv-pill.is-declined,
+.inv-pill.is-canceled {
+  --pill-bg: var(--inv-tone-muted-bg);
+  --pill-ink: var(--inv-tone-muted-ink);
+}
+
+.inv-mark {
+  flex: none;
+  display: block;
+  object-fit: contain;
+}
+.inv-mark.is-icon {
+  color: currentColor;
+}
+
+/* ---------- Card ---------- */
+
+.inv-card {
+  container-type: inline-size;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 620px;
+  margin: 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--text);
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.inv-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  background: var(--inv-head);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.inv-card-provider {
+  color: var(--inv-ink);
+  font-weight: 500;
+}
+.inv-card.is-meet .inv-card-provider {
+  color: var(--inv-meet-ink);
+}
+.inv-card-kind {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-3);
+}
+.inv-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--inv-pill-bg);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.inv-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+.inv-status.is-going {
+  background: var(--inv-going-soft);
+  color: var(--inv-going);
+}
+.inv-status.is-conflict {
+  background: var(--inv-conflict-soft);
+  color: var(--inv-conflict);
+}
+.inv-status.is-updated {
+  background: var(--inv-bg);
+  color: var(--inv-ink);
+}
+.inv-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px 14px;
+}
+.inv-card-title {
+  margin: 0 0 5px;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.inv-card.is-canceled .inv-card-title {
+  text-decoration: line-through;
+  color: var(--text-2);
+}
+.inv-card.is-canceled .inv-card-body > .inv-line {
+  color: var(--text-3);
+}
+.inv-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text);
+}
+.inv-line-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  stroke-width: 1.8;
+}
+.inv-when {
+  font-weight: 500;
+}
+.inv-when-old {
+  color: var(--text-3);
+  font-weight: 400;
+}
+.inv-when-new {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--inv-going-soft);
+  color: var(--inv-going);
+}
+.inv-muted {
+  color: var(--text-3);
+}
+.inv-strong {
+  font-weight: 500;
+}
+.inv-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.inv-yes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--inv-going);
+  font-weight: 500;
+}
+.inv-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.inv-avatar {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--action-ink, #fff);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* Day view */
+.inv-day {
+  margin-top: 6px;
+  padding: 10px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--inv-well);
+}
+.inv-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.inv-day-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+}
+.inv-day-status {
+  padding: 18px 0;
+  text-align: center;
+  font-size: 12px;
+}
+.inv-day-grid {
+  position: relative;
+  margin: 4px 0 6px;
+}
+.inv-day-hour {
+  position: absolute;
+  left: 40px;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--border);
+}
+.inv-day-hour-label {
+  position: absolute;
+  left: -40px;
+  top: -7px;
+  width: 34px;
+  text-align: right;
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--text-3);
+}
+.inv-day-lane {
+  position: absolute;
+  inset: 0 0 0 40px;
+}
+.inv-day-lane::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-left: 1px solid var(--border);
+}
+.inv-block {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 1px 7px;
+  border: 1px solid var(--inv-block-line);
+  border-radius: 4px;
+  background: var(--inv-block-bg);
+  color: var(--text-2);
+  font-size: 10.5px;
+  line-height: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.inv-block-title {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inv-block-time {
+  color: var(--text-3);
+}
+.inv-block.is-self {
+  border: 1px dashed var(--inv-ink);
+  background: var(--inv-bg);
+}
+.inv-block.is-self .inv-block-title,
+.inv-block.is-self .inv-block-time {
+  color: var(--inv-ink);
+}
+.inv-block.is-self.is-going {
+  border-style: solid;
+  border-color: var(--inv-btn);
+  background: var(--inv-btn);
+}
+.inv-block.is-self.is-going .inv-block-title,
+.inv-block.is-self.is-going .inv-block-time {
+  color: var(--inv-btn-ink);
+}
+.inv-block.is-conflict {
+  border-color: var(--inv-conflict-line);
+  background: var(--inv-conflict-soft);
+}
+.inv-block.is-conflict .inv-block-title,
+.inv-block.is-conflict .inv-block-time {
+  color: var(--inv-conflict);
+}
+.inv-day-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.inv-day-foot svg {
+  color: var(--inv-going);
+}
+.inv-day-foot.is-conflict,
+.inv-day-foot.is-conflict svg {
+  color: var(--inv-conflict);
+}
+
+/* Connect prompt and notes */
+.inv-connect {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--inv-well);
+}
+.inv-connect-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-elev);
+  color: var(--accent);
+}
+.inv-connect-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+.inv-connect-copy .inv-muted {
+  font-size: 12px;
+}
+.inv-grant {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--action);
+  color: var(--action-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.inv-grant:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.inv-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--inv-well);
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.inv-error {
+  color: var(--inv-conflict);
+  font-size: 12px;
+}
+.inv-card-error {
+  padding: 0 16px 10px;
+}
+.inv-hidden-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* Footer */
+.inv-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 10px 16px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.inv-foot-spacer {
+  flex: 1;
+}
+.inv-foot-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.inv-rsvp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.inv-rsvp-label {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.inv-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--inv-pill-bg);
+}
+.inv-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.inv-seg-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+.inv-seg-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.inv-seg-btn.is-on {
+  opacity: 1;
+}
+.inv-seg-btn.is-accepted.is-on {
+  border-color: var(--inv-going);
+  background: var(--inv-going-soft);
+  color: var(--inv-going);
+}
+.inv-seg-btn.is-tentative.is-on {
+  border-color: var(--text-3);
+  background: var(--inv-pill-bg);
+}
+.inv-seg-btn.is-declined.is-on {
+  border-color: var(--inv-conflict-line);
+  background: var(--inv-conflict-soft);
+  color: var(--inv-conflict);
+}
+.inv-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.inv-link:hover {
+  color: var(--text);
+}
+.inv-join {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  background: var(--inv-btn);
+  color: var(--inv-btn-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.inv-join:hover {
+  filter: brightness(1.05);
+}
+
+/* Tighter cards first trim padding, then Open in Calendar becomes its icon, so Join stays on the RSVP row. */
+@container (max-width: 600px) {
+  .inv-seg-btn {
+    padding: 0 8px;
+  }
+  .inv-join {
+    padding: 0 10px;
+  }
+  .inv-card-foot {
+    gap: 6px;
+  }
+}
+@container (max-width: 520px) {
+  .inv-link-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .inv-seg-btn {
+    padding: 0 8px;
+  }
+  .inv-card-foot {
+    gap: 8px;
+  }
+}
+.inv-superseded {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* Wide rows: the body column clips the time line so it never runs under the pill. */
+.conv-row.tl-row .tl-col-body:has(> .tl-preview.is-invite) {
+  min-width: 0;
+  overflow: hidden;
+}

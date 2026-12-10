@@ -1,3 +1,5 @@
+import { inviteRowTitle } from "../invites/inviteFormat";
+import { visibleAttachments } from "../invites/inviteAttachments";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { useAttachmentDrop } from "../attachmentDrop";
@@ -1173,10 +1175,10 @@ const ConversationRow = memo(function ConversationRow({
   const preview = loaded ? snippet(messages) : (conversation.preview ?? "");
   const last = loaded ? visibleThreadMessages(messages).at(-1) : undefined;
   const sender = listSenderName(state, conversation);
-  const subject = (conversation.localTitle?.trim() || conversation.subject.trim());
+  const subject = conversation.invite ? inviteRowTitle(conversation) : conversation.localTitle?.trim() || conversation.subject.trim();
   const detail = terms.length > 0 ? searchListLine(subject, preview, messages, terms) : subject || preview || "(no subject)";
   const attachCount = loaded
-    ? messages.reduce((count, message) => count + message.attachments.length, 0)
+    ? messages.reduce((count, message) => count + visibleAttachments(message).length, 0)
     : (conversation.attachmentCount ?? 0);
   const messageCount = loaded ? visibleThreadMessages(messages).length : (conversation.messageCount ?? 0);
   const faceScheduled = !loaded && Boolean(conversation.scheduledAt);
@@ -1263,6 +1265,7 @@ const ConversationRow = memo(function ConversationRow({
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
         preview={preview}
         hasPreview={Boolean(preview) && preview !== detail}
+        invite={conversation.invite}
         timeClassName={last?.scheduledAt || faceScheduled ? "is-scheduled" : last?.isDraft || faceDraft ? "is-draft" : undefined}
         timeTitle={
           last?.scheduledAt || faceScheduled

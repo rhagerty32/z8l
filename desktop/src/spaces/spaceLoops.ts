@@ -78,9 +78,12 @@ function hasCalendarFile(message: Message): boolean {
  * A calendar invite, RSVP, or bare meeting card. A question written next to the card still counts,
  * so only the boilerplate (join link, "Need help?", .ics) is ignored.
  */
-export function isCalendarInvite(args: { subject: string; message: Message | null; text: string }): boolean {
+export function isCalendarInvite(args: { subject: string; message: Message | null; text: string; invite?: boolean }): boolean {
   const stripped = stripInviteBoilerplate(args.text);
   if (ASK.test(stripped) || PROMISE.test(stripped)) return false;
+  // The parsed .ics is the real answer; the subject and card patterns below only cover mail the
+  // invite scan has not reached yet.
+  if (args.invite || args.message?.invite) return true;
   const bare = args.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, "").trim();
   if (CALENDAR_SUBJECT.test(bare)) return true;
   if (args.message && hasCalendarFile(args.message)) return true;
@@ -110,7 +113,7 @@ export function openLoops(args: {
     const from = normalizeAddress(last?.from ?? thread.lastFrom ?? "");
     if (!from) continue;
     const text = last ? bodyText(last) : (thread.preview ?? "");
-    if (isCalendarInvite({ subject: thread.subject, message: last, text })) continue;
+    if (isCalendarInvite({ subject: thread.subject, message: last, text, invite: Boolean(thread.invite) })) continue;
     const since = last?.sentAt ?? thread.lastMessageAt;
     const days = Math.max(0, Math.floor((args.now - Date.parse(since)) / DAY_MS));
     const fromSelf = args.self.has(from) || Boolean(last?.fromSelf);

@@ -1,13 +1,42 @@
 /**
- * Read-only Google Calendar for Spaces. Asked for with incremental consent on the one signed-in
- * Google account (`include_granted_scopes`), never at launch and never as a second account.
+ * Google Calendar on the one signed-in Google account (never a second account).
+ *
+ * New sign-ins ask for `calendar.events` with the Gmail scopes, all at once. People who signed in
+ * before (Gmail only, or Spaces' `calendar.readonly`) keep working: either scope turns on the read
+ * features (Spaces timeline, the invite card's day view, the RSVP state on rows), and RSVP or
+ * "Connect Calendar" asks for the `calendar.events` upgrade with incremental consent.
  */
 
-export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+/** Read-only, what Spaces asked for before invites. Still accepted for read features. */
+export const CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
+/** Read and RSVP. What new sign-ins and every upgrade ask for. */
+export const CALENDAR_EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events";
+/** The scope z8l requests for Calendar. */
+export const CALENDAR_SCOPE = CALENDAR_EVENTS_SCOPE;
+
+/** none: no Calendar. read: day view and RSVP state. events: also RSVP. */
+export type CalendarAccess = "none" | "read" | "events";
+
+export function calendarAccess(scopes: readonly string[] | null | undefined): CalendarAccess {
+  if (scopes?.includes(CALENDAR_EVENTS_SCOPE) || scopes?.includes("https://www.googleapis.com/auth/calendar")) return "events";
+  if (scopes?.includes(CALENDAR_READ_SCOPE)) return "read";
+  return "none";
+}
+
+/** The scopes to ask Google for so RSVP works. Empty when the stored grant already covers it. */
+export function calendarUpgradeScopes(scopes: readonly string[] | null | undefined): string[] {
+  return calendarAccess(scopes) === "events" ? [] : [CALENDAR_EVENTS_SCOPE];
+}
 
 /** What z8l keeps from an event. Mirrors src/spaces/spaceTypes.ts CalendarEvent. */
 export type CalendarEventRow = {
   id: string;
+  /** iCalendar UID, the same as the invite email's .ics UID. Matches invites to events. */
+  iCalUID?: string;
+  /** The signed-in user's own answer. */
+  responseStatus?: "accepted" | "declined" | "tentative" | "needsAction";
+  /** "transparent" events (free) never conflict. */
+  transparent?: boolean;
   title: string;
   start: string;
   end: string;
@@ -20,10 +49,11 @@ export type CalendarEventRow = {
   status?: "confirmed" | "tentative" | "cancelled";
 };
 
-export type CalendarStatus = { granted: boolean };
+export type CalendarStatus = { granted: boolean; access: CalendarAccess };
 
+/** Read features are on with either Calendar scope. */
 export function calendarGranted(scopes: readonly string[] | null | undefined): boolean {
-  return Boolean(scopes?.includes(CALENDAR_SCOPE));
+  return calendarAccess(scopes) !== "none";
 }
 
 /** How far a Space looks: a year back and two months ahead. */
@@ -42,7 +72,7 @@ export function calendarEventsURL(args: { timeMin: string; timeMax: string; page
   url.searchParams.set("maxResults", String(CALENDAR_PAGE_SIZE));
   url.searchParams.set(
     "fields",
-    "nextPageToken,items(id,status,summary,description,location,hangoutLink,start,end,organizer(email),attendees(email,responseStatus))",
+    "nextPageToken,items(id,iCalUID,status,transparency,summary,description,location,hangoutLink,start,end,organizer(email),attendees(email,self,responseStatus))",
   );
   if (args.pageToken) url.searchParams.set("pageToken", args.pageToken);
   return url.toString();
@@ -51,6 +81,8 @@ export function calendarEventsURL(args: { timeMin: string; timeMax: string; page
 type RawWhen = { dateTime?: string; date?: string };
 type RawEvent = {
   id?: unknown;
+  iCalUID?: unknown;
+  transparency?: unknown;
   status?: unknown;
   summary?: unknown;
   description?: unknown;
@@ -59,7 +91,7 @@ type RawEvent = {
   start?: RawWhen;
   end?: RawWhen;
   organizer?: { email?: unknown };
-  attendees?: { email?: unknown; responseStatus?: unknown }[];
+  attendees?: { email?: unknown; self?: unknown; responseStatus?: unknown }[];
 };
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -119,6 +151,12 @@ export function mapCalendarEvent(raw: unknown): CalendarEventRow | null {
   const description = plainDescription(str(event.description));
   if (description) row.description = description;
   if (status === "confirmed" || status === "tentative" || status === "cancelled") row.status = status;
+  const uid = str(event.iCalUID).trim();
+  if (uid) row.iCalUID = uid;
+  const me = (Array.isArray(event.attendees) ? event.attendees : []).find((a) => a?.self === true);
+  const answer = str(me?.responseStatus);
+  if (answer === "accepted" || answer === "declined" || answer === "tentative" || answer === "needsAction") row.responseStatus = answer;
+  if (str(event.transparency) === "transparent") row.transparent = true;
   return row;
 }
 
@@ -131,7 +169,7 @@ export class CalendarScopeError extends Error {
 
 const SCOPE_REASONS = new Set(["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"]);
 
-/** A 401, or a 403 that says the token lacks calendar.readonly. Other 403s (API disabled) are ordinary errors. */
+/** A 401, or a 403 that says the token lacks the Calendar scope. Other 403s (API disabled) are ordinary errors. */
 export function calendarAuthFailure(status: number, body: string): CalendarScopeError | Error | null {
   if (status === 401) return new CalendarScopeError();
   if (status !== 403) return null;

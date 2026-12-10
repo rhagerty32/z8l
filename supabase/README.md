@@ -191,6 +191,31 @@ supabase functions deploy scheduled-mail --no-verify-jwt
 
 A daily GitHub Action (`.github/workflows/supabase-keepalive.yml`) runs three reads of `_keepalive` so the free project is not paused for inactivity. That ping does not send mail. Repository secrets for that workflow are `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 
+## Spaces sync (your account)
+
+Spaces config is stored in Supabase and tied to the Google account you sign in to z8l with. There is no separate sign-up: signing in with Google is the account.
+
+**How the account works.** The app sends its existing Google access token to the `spaces-session` Edge Function. The function checks the token with Google: it must be issued to our OAuth client id and carry a verified email and Google's stable account id (`sub`). It then finds or creates a confirmed Supabase Auth user for that Google account, links them in `z8l_google_accounts` (keyed by `sub`, so a renamed Gmail address keeps its Spaces), and returns a one-hour PostgREST JWT (`role: authenticated`, `sub: <auth user id>`). This uses the same PKCE loopback login z8l already has. No Supabase Google provider and no new redirect URLs are needed, and nobody signs in twice.
+
+**What syncs.** Each Space's name, description, thumbnail choice, rules (domains, emails, exclusions, keyword and label rules), muted people, pins, the Space note, the offline-attachments toggle, timestamps and delete tombstones. Also a small `space_settings` row (for example, whether the Calendar banner was dismissed). The newer edit wins per Space, and the server enforces that inside `z8l_spaces_upsert`.
+
+**What never leaves the Mac.** Mail (headers, bodies, attachments), the 7-day body rule, Calendar events, topic indexes, and each Mac's backfill progress. The app keeps a local `spaces.sqlite` cache, so Spaces work offline and sync when the network is back.
+
+**Security.** RLS is on for every table, and every policy is `user_id = (select auth.uid())`. `anon` has no grants. `z8l_google_accounts` and the account functions are service-role only. The service key stays in the Edge Function, and the app ships only the public URL and anon key.
+
+Deploy (not done yet: the PR only ships the code):
+
+```bash
+supabase link --project-ref $REF
+supabase db push                                         # adds 20261209230000_spaces.sql
+supabase functions deploy spaces-session --no-verify-jwt
+# Reuses GOOGLE_OAUTH_CLIENT_IDS and RELAY_JWT_SECRET (legacy JWT secret). SUPABASE_URL and
+# SUPABASE_SERVICE_ROLE_KEY are injected by Supabase. Keep the legacy JWT secret enabled: PostgREST
+# verifies the Spaces token with it.
+```
+
+If the function is not deployed, or `Z8L_SUPABASE_URL` / `Z8L_SUPABASE_ANON_KEY` are missing, Spaces work locally only and the note says "Only on this Mac".
+
 ## Free tier
 
 - **Supabase Free:** 500,000 Edge Function invocations / month, 2 million Realtime messages / month, 200 concurrent Realtime connections, 100 messages / second. Each mailbox change is one Pub/Sub push (one invocation) and one broadcast (one message, plus one delivery per connected app). Each app holds one connection, registers about once an hour (one invocation). A busy mailbox of 200 changes a day is about 6,000 invocations and 6,000 messages a month, so the 200-connection cap is the real ceiling: about 200 signed-in apps online at once.

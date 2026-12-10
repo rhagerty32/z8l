@@ -66,13 +66,35 @@ export async function verifyGoogleUser(
   deps: { fetch: FetchLike; certs: CertSource },
   options: UserTokenOptions,
 ): Promise<{ email: string }> {
+  const { email } = await checkGoogleToken(token, deps, options);
+  return { email };
+}
+
+/**
+ * Same checks as verifyGoogleUser, plus Google's stable account id (`sub`). Spaces keys the Supabase
+ * account by `sub`, so a renamed Gmail address keeps the same Spaces.
+ */
+export async function verifyGoogleIdentity(
+  token: string,
+  deps: { fetch: FetchLike; certs: CertSource },
+  options: UserTokenOptions,
+): Promise<{ email: string; sub: string }> {
+  const { email, sub } = await checkGoogleToken(token, deps, options);
+  return { email, sub: requireSub(sub) };
+}
+
+async function checkGoogleToken(
+  token: string,
+  deps: { fetch: FetchLike; certs: CertSource },
+  options: UserTokenOptions,
+): Promise<{ email: string; sub: unknown }> {
   if (looksLikeJwt(token)) {
     const claims = await verifyGoogleJwt(token, deps.certs, {
       issuers: GOOGLE_ISSUERS,
       audiences: options.allowedClientIds,
       now: options.nowSec,
     });
-    return { email: requireEmail(claims.email, claims.email_verified) };
+    return { email: requireEmail(claims.email, claims.email_verified), sub: claims.sub };
   }
 
   let response: Response;
@@ -95,7 +117,12 @@ export async function verifyGoogleUser(
   }
   const expiresIn = Number(info.expires_in);
   if (!Number.isFinite(expiresIn) || expiresIn <= 0) throw new RelayError(401, "token expired");
-  return { email: requireEmail(info.email, info.email_verified) };
+  return { email: requireEmail(info.email, info.email_verified), sub: info.sub };
+}
+
+function requireSub(sub: unknown): string {
+  if (typeof sub !== "string" || !/^[0-9A-Za-z_-]{1,255}$/.test(sub)) throw new RelayError(401, "token has no account id");
+  return sub;
 }
 
 function requireEmail(email: unknown, verified: unknown): string {

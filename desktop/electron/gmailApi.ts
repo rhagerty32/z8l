@@ -114,6 +114,8 @@ export type GmailThreadDetail = "metadata" | "files" | "full";
 export type GmailThreadPage = {
   ids: string[];
   nextPageToken?: string;
+  /** Gmail's estimate for this query. Rough, and only meaningful on the first page. */
+  resultSizeEstimate?: number;
 };
 
 export type GmailProfile = {
@@ -195,7 +197,7 @@ const BASE = "https://gmail.googleapis.com/gmail/v1/";
 /** Every field list trims the response only. Quota units are charged per method, not per byte. */
 const FIELDS = {
   profile: "emailAddress,historyId",
-  threadPage: "threads/id,nextPageToken",
+  threadPage: "threads/id,nextPageToken,resultSizeEstimate",
   draftPage: "drafts(id,message(id,threadId)),nextPageToken",
   threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
   /** Four levels of parts covers mixed > alternative > related and a forwarded message. No body data. */
@@ -286,7 +288,7 @@ export class GmailAPIClient {
     for (const label of args.labelIds ?? []) items.append("labelIds", label);
     if (args.pageToken) items.set("pageToken", args.pageToken);
     items.set("fields", FIELDS.threadPage);
-    const page = await this.get<{ threads?: { id: string }[]; nextPageToken?: string }>(
+    const page = await this.get<{ threads?: { id: string }[]; nextPageToken?: string; resultSizeEstimate?: number }>(
       "users/me/threads",
       items,
       gmailUnits("threads.list"),
@@ -294,6 +296,7 @@ export class GmailAPIClient {
     return {
       ids: page.threads?.map((t) => t.id) ?? [],
       nextPageToken: page.nextPageToken,
+      resultSizeEstimate: typeof page.resultSizeEstimate === "number" && page.resultSizeEstimate > 0 ? page.resultSizeEstimate : undefined,
     };
   }
 

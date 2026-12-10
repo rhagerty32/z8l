@@ -83,6 +83,8 @@ contextBridge.exposeInMainWorld("z8l", {
       return () => localSearchListeners.delete(callback);
     },
     cacheThreads: (ids) => ipcRenderer.invoke("z8l:local-search-cache-threads", Array.isArray(ids) ? ids.slice(0, 10).map(String) : []),
+    status: () => ipcRenderer.invoke("z8l:local-search-enabled"),
+    setEnabled: (on) => ipcRenderer.invoke("z8l:set-local-search-enabled", on === true),
   },
   messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
   unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),
@@ -120,6 +122,7 @@ contextBridge.exposeInMainWorld("z8l", {
   calendarDismiss: (dismissed) => ipcRenderer.invoke("z8l:calendar-dismiss", dismissed),
   calendarEvents: () => ipcRenderer.invoke("z8l:calendar-events"),
   spacesThreadMeta: (ids) => ipcRenderer.invoke("z8l:spaces-thread-meta", ids),
+  spacesDomainIcon: (domain) => ipcRenderer.invoke("z8l:spaces-domain-icon", domain),
   spacesCloudStatus: () => ipcRenderer.invoke("z8l:spaces-cloud-status"),
   spacesCloudPull: () => ipcRenderer.invoke("z8l:spaces-cloud-pull"),
   spacesCloudPush: (rows) => ipcRenderer.invoke("z8l:spaces-cloud-push", rows),

@@ -4,7 +4,7 @@ import { useAppPick } from "../../store";
 import type { Space } from "../../spaces/spaceTypes";
 import { matchSpace, selfSet } from "../../spaces/spaceMatch";
 import { splitRoster } from "../../spaces/spacePeople";
-import { openLoops } from "../../spaces/spaceLoops";
+import { openLoops, withoutClosed } from "../../spaces/spaceLoops";
 import { buildTimeline } from "../../spaces/spaceTimeline";
 import { collectFiles } from "../../spaces/spaceFiles";
 import { extractTopics } from "../../spaces/spaceTopics";
@@ -51,7 +51,7 @@ export function useSpaceData(space: Space | null) {
     if (!space || !match || !rules || !muted) return null;
     const now = Date.now();
     const roster = splitRoster({ rules, muted, threads: match.threads, messages, people: app.people, self });
-    const loops = openLoops({ threads: match.threads, messages: messages, people: app.people, self, now });
+    const loops = withoutClosed(openLoops({ threads: match.threads, messages: messages, people: app.people, self, now }), space.closedLoops ?? []);
     const timeline = buildTimeline({ threads: match.threads, messages: messages, people: app.people, meetings: match.meetings, self, now });
     const files = collectFiles({ threads: match.threads, messages: messages, people: app.people, self });
     const topics = extractTopics(match.threads, 6, [space.name]);

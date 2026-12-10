@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
+  Check,
   AtSign,
   BellOff,
   Calendar,
+  ChevronDown,
   ChevronRight,
   Clock,
   Cloud,
@@ -24,26 +28,41 @@ import {
   Sparkles,
   Video,
 } from "lucide-react";
-import { actions, useAppSelector } from "../../store";
+import type { Conversation, Message, Person } from "../../types";
+import { actions, useAppPick, useAppSelector, userLabelsOn, type AppState } from "../../store";
+import { useAppPrefs } from "../../appPrefs";
+import { ThreadRowBody } from "../ThreadRowBody";
+import { Avatar } from "../Avatar";
+import { accountPerson, personForEmail, relativeListTime, snippet } from "../../format";
+import { threadRowGeometry, type ThreadListSettings } from "../../threadListSettings";
+import { selfEmailSet } from "../../person";
+import { visibleThreadMessages } from "../../reactionRules";
+import { labelSwatch } from "../../labelStorage";
+import { useTilePreview } from "../AttachmentViews";
+import { ThumbBody } from "../ThumbBody";
+import { useSeen } from "../useSeen";
 import { ThreadWorkspace } from "../ThreadWorkspace";
-import type { Space } from "../../spaces/spaceTypes";
+import type { Space, SpaceRules } from "../../spaces/spaceTypes";
 import { SPACE_TABS } from "../../spaces/spaceTypes";
 import { getSpacesState, loadSpaces, spacesActions, useSpaces } from "../../spaces/spacesStore";
 import { liveSpaces } from "../../spaces/spaceCloud";
 import { matchSpace, selfSet } from "../../spaces/spaceMatch";
 import { selfAddresses, spaceSource } from "../../spaces/spacesStore";
-import { rulesSummary } from "../../spaces/spaceRules";
+import { isValidDomain, rulesSummary } from "../../spaces/spaceRules";
+import { placeAnchoredPopover } from "../ContextMenu";
 import { buildStages, isBuilding } from "../../spaces/spaceBackfill";
-import { daysLabel } from "../../spaces/spaceLoops";
 import { groupTimeline, itemTime, jumpBuckets, type TimelineItem } from "../../spaces/spaceTimeline";
 import { FILE_FILTERS, filterCounts, filterFiles, groupFilesByMonth, metadataBytes, typeLabel, type FileFilter, type SpaceFile } from "../../spaces/spaceFiles";
 import { lastContactLabel } from "../../spaces/spacePeople";
 import { GroupHead, PersonAvatar, Prop, RailSec, SpaceThumbView, Spinner, formatBytes, shortDay } from "./spaceUi";
 import { useSpaceData, type SpaceData } from "./useSpaceData";
 import { SpaceConfigure } from "./SpaceConfigure";
+import { lazyView } from "../lazyView";
 import "./spaces.css";
 
-/** Spaces: the list pane and one Space's pane, in place of the thread list and reader. */
+const AttachmentPreview = lazyView(() => import("../AttachmentPreview"), "AttachmentPreview");
+
+/** One Space, in place of the thread list and reader. The spaces themselves live in the sidebar. */
 export function SpacesView() {
   const all = useSpaces((s) => s.spaces);
   const spaces = useMemo(() => liveSpaces(all), [all]);
@@ -54,14 +73,17 @@ export function SpacesView() {
   const space = spaces.find((s) => s.id === selectedId) ?? null;
   const data = useSpaceData(space);
   const [threadQuery, setThreadQuery] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     void loadSpaces();
   }, []);
-  useEffect(() => setThreadQuery(""), [selectedId]);
+  useEffect(() => {
+    setThreadQuery("");
+    setPicked(new Set());
+  }, [selectedId]);
 
   return (
     <div className="spaces-root">
-      <SpacesList spaces={spaces} selectedId={space?.id ?? null} />
       <section className="sp-well sp-pane" aria-label={space ? space.name : "Spaces"}>
         {!loaded ? null : !space || !data ? (
           <NoSpace hasSpaces={spaces.length > 0} />
@@ -69,9 +91,19 @@ export function SpacesView() {
           <SpaceConfigure space={space} data={data} />
         ) : (
           <>
-            <SpaceTopBar space={space} data={data} />
+            <SpaceTopBar
+              space={space}
+              data={data}
+              selected={tab === "overview" ? picked.size : 0}
+              onClear={() => setPicked(new Set())}
+              onDone={() => {
+                const chosen = [...data.loops.youOwe, ...data.loops.theyOwe].filter((loop) => picked.has(loop.conversationID));
+                spacesActions.closeLoops(space.id, chosen.map((loop) => ({ id: loop.conversationID, at: loop.since })));
+                setPicked(new Set());
+              }}
+            />
             {tab === "overview" ? (
-              <SpaceOverview space={space} data={data} onTopic={(t) => { setThreadQuery(t); spacesActions.setTab("threads"); }} />
+              <SpaceOverview space={space} data={data} picked={picked} setPicked={setPicked} onTopic={(t) => { setThreadQuery(t); spacesActions.setTab("threads"); }} />
             ) : tab === "threads" ? (
               <SpaceThreads space={space} data={data} query={threadQuery} onQuery={setThreadQuery} />
             ) : tab === "timeline" ? (
@@ -105,111 +137,10 @@ function NoSpace({ hasSpaces }: { hasSpaces: boolean }) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// List
-// ---------------------------------------------------------------------------------------------------
-
-function SpacesList({ spaces, selectedId }: { spaces: Space[]; selectedId: string | null }) {
-  const query = useSpaces((s) => s.listQuery);
-  const searchOpen = useSpaces((s) => s.listSearchOpen);
-  const conversations = useAppSelector((s) => s.conversations);
-  const messages = useAppSelector((s) => s.messages);
-  // One cheap pass per Space for the badge and the last-activity line.
-  const meta = useMemo(() => {
-    const source = spaceSource();
-    const out = new Map<string, { unread: number; last: number | null }>();
-    for (const space of spaces) {
-      const match = matchSpace(space, source);
-      out.set(space.id, {
-        unread: match.threads.filter((t) => t.unread).length,
-        last: match.threads[0] ? Date.parse(match.threads[0].lastMessageAt) : null,
-      });
-    }
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spaces, conversations, messages]);
-  const q = query.trim().toLowerCase();
-  const shown = q ? spaces.filter((s) => s.name.toLowerCase().includes(q) || s.rules.domains.some((d) => d.includes(q))) : spaces;
-  const now = Date.now();
-  return (
-    <aside className="sp-well sp-list" aria-label="Spaces">
-      <div className="sp-list-head">
-        <span className="sp-t-list-title">Spaces</span>
-        <span className="sp-t-list-count">{spaces.length}</span>
-        <span className="sp-grow" />
-        <button type="button" className={searchOpen ? "sp-iconbtn is-on" : "sp-iconbtn"} aria-label="Search Spaces" title="Search Spaces" onClick={() => spacesActions.toggleListSearch()}>
-          <Search aria-hidden />
-        </button>
-        <button type="button" className="sp-iconbtn" aria-label="New Space" title="New Space" onClick={() => spacesActions.create()}>
-          <Plus aria-hidden />
-        </button>
-      </div>
-      {searchOpen ? (
-        <input
-          className="sp-list-search"
-          autoFocus
-          placeholder="Find a Space"
-          value={query}
-          onChange={(e) => spacesActions.setListQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") spacesActions.toggleListSearch(false);
-          }}
-        />
-      ) : null}
-      <div className="sp-list-rows" role="listbox" aria-label="Spaces">
-        {shown.map((space) => {
-          const m = meta.get(space.id);
-          const building = isBuilding(space.backfill);
-          const selected = space.id === selectedId;
-          const unread = m?.unread ?? 0;
-          return (
-            <button
-              key={space.id}
-              type="button"
-              role="option"
-              aria-selected={selected}
-              className={selected ? "sp-list-row is-selected" : "sp-list-row"}
-              onClick={() => spacesActions.select(space.id)}
-            >
-              <SpaceThumbView space={space} thumb={space.thumb} />
-              <span className={`sp-grow sp-trunc ${unread || selected ? "sp-t-sidebar-row-active" : "sp-t-sidebar-row"}`}>{space.name}</span>
-              {building ? (
-                <span className="sp-building-tag sp-t-row-time">
-                  <Spinner />
-                  Building
-                </span>
-              ) : unread ? (
-                <span className="sp-badge sp-t-sidebar-count">{unread}</span>
-              ) : m?.last ? (
-                <span className="sp-meta sp-t-row-time">{listTime(m.last, now)}</span>
-              ) : null}
-            </button>
-          );
-        })}
-        {shown.length === 0 && spaces.length > 0 ? <div className="sp-list-empty sp-t-hint">No Space matches “{query}”.</div> : null}
-      </div>
-      <div className="sp-list-foot">
-        <button type="button" className="sp-btn is-neutral is-block" onClick={() => spacesActions.create()}>
-          <Plus aria-hidden />
-          New Space
-        </button>
-        <span className="sp-t-count">Group mail by people and domains</span>
-      </div>
-    </aside>
-  );
-}
-
-function listTime(ms: number, now: number): string {
-  const d = new Date(ms);
-  if (d.toDateString() === new Date(now).toDateString()) return "Today";
-  if (now - ms < 6 * 86_400_000) return d.toLocaleDateString("en-US", { weekday: "short" });
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-// ---------------------------------------------------------------------------------------------------
 // Top bar
 // ---------------------------------------------------------------------------------------------------
 
-function SpaceTopBar({ space, data }: { space: Space; data: SpaceData }) {
+function SpaceTopBar({ space, data, selected, onClear, onDone }: { space: Space; data: SpaceData; selected: number; onClear: () => void; onDone: () => void }) {
   const tab = useSpaces((s) => s.tab);
   const counts: Record<string, number | null> = {
     overview: null,
@@ -242,13 +173,27 @@ function SpaceTopBar({ space, data }: { space: Space; data: SpaceData }) {
         ))}
       </div>
       <span className="sp-grow" />
-      <button type="button" className="sp-btn is-neutral" onClick={() => spacesActions.configure(true)}>
-        <SlidersHorizontal aria-hidden />
-        Configure
-      </button>
-      <button type="button" className="sp-iconbtn" aria-label="Space actions" title="Configure" onClick={() => spacesActions.configure(true)}>
-        <Ellipsis aria-hidden />
-      </button>
+      {selected ? (
+        <>
+          <span className="sp-t-notice">{selected} selected</span>
+          <button type="button" className="sp-btn is-ghost" onClick={onClear}>
+            Clear
+          </button>
+          <button type="button" className="sp-btn is-primary" onClick={onDone}>
+            Mark done
+          </button>
+        </>
+      ) : (
+        <>
+          <button type="button" className="sp-btn is-neutral" onClick={() => spacesActions.configure(true)}>
+            <SlidersHorizontal aria-hidden />
+            Configure
+          </button>
+          <button type="button" className="sp-iconbtn" aria-label="Space actions" title="Configure" onClick={() => spacesActions.configure(true)}>
+            <Ellipsis aria-hidden />
+          </button>
+        </>
+      )}
     </header>
   );
 }
@@ -290,13 +235,41 @@ function SpaceIntro({ space, detail, compact }: { space: Space; detail?: string;
 // Overview (S1/S2) and the building state (S7a)
 // ---------------------------------------------------------------------------------------------------
 
-function openThread(id: string) {
-  spacesActions.setTab("threads");
+function openThread(id: string, fromLoops = false) {
   actions().selectConversation(id);
+  if (fromLoops) spacesActions.openLoop();
+  else spacesActions.setTab("threads");
 }
 
-function SpaceOverview({ space, data, onTopic }: { space: Space; data: SpaceData; onTopic: (topic: string) => void }) {
+function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Space; data: SpaceData; picked: Set<string>; setPicked: (next: Set<string>) => void; onTopic: (topic: string) => void }) {
   const building = isBuilding(space.backfill);
+  const anchor = useRef<string | null>(null);
+  useEffect(() => {
+    anchor.current = null;
+  }, [space.id]);
+  const order = useMemo(() => [...data.loops.youOwe, ...data.loops.theyOwe].map((loop) => loop.conversationID), [data.loops]);
+  const tl = useAppPrefs().threadList;
+  const mail = useAppPick(["account", "google", "gmailLabels"] as const);
+  const pick = (id: string, shift: boolean) => {
+    const next = new Set(picked);
+    const from = anchor.current;
+    if (shift && from) {
+      const a = order.indexOf(from);
+      const b = order.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        const start = Math.min(a, b);
+        const end = Math.max(a, b);
+        for (let i = start; i <= end; i++) next.add(order[i]);
+        anchor.current = id;
+        setPicked(next);
+        return;
+      }
+    }
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    anchor.current = id;
+    setPicked(next);
+  };
   const recent = useMemo(() => {
     const upcoming = data.timeline.filter((i) => i.kind === "upcoming").sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(0, 1);
     const past = data.timeline.filter((i) => i.kind !== "upcoming").slice(0, upcoming.length ? 4 : 5);
@@ -315,14 +288,6 @@ function SpaceOverview({ space, data, onTopic }: { space: Space; data: SpaceData
         ) : (
           <>
             <div className="sp-group">
-              <GroupHead icon={<ArrowUpRight aria-hidden />} warn title="You owe them" count={data.loops.youOwe.length} hint="Oldest first" />
-              {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} you />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
-            </div>
-            <div className="sp-group">
-              <GroupHead icon={<ArrowDownLeft aria-hidden />} title="They owe you" count={data.loops.theyOwe.length} />
-              {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
-            </div>
-            <div className="sp-group">
               <GroupHead
                 icon={<Clock aria-hidden />}
                 title="Recent activity"
@@ -331,8 +296,19 @@ function SpaceOverview({ space, data, onTopic }: { space: Space; data: SpaceData
                     Open timeline
                   </button>
                 }
-              />
-              {recent.length ? recent.map((item) => <TimelineRow key={item.id} item={item} now={data.now} />) : <div className="sp-group-empty sp-t-hint">No mail matches this Space yet. Add a domain or email in Configure.</div>}
+              >
+                {recent.length ? recent.map((item) => <TimelineRow key={item.id} item={item} now={data.now} />) : <div className="sp-group-empty sp-t-hint">No mail matches this Space yet. Add a domain or email in Configure.</div>}
+              </GroupHead>
+            </div>
+            <div className="sp-group">
+              <GroupHead icon={<ArrowUpRight aria-hidden />} warn title="You owe them" count={data.loops.youOwe.length} hint="Oldest first">
+                {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} onPick={(shift) => pick(loop.conversationID, shift)} />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
+              </GroupHead>
+            </div>
+            <div className="sp-group">
+              <GroupHead icon={<ArrowDownLeft aria-hidden />} title="They owe you" count={data.loops.theyOwe.length}>
+                {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} onPick={(shift) => pick(loop.conversationID, shift)} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
+              </GroupHead>
             </div>
           </>
         )}
@@ -349,17 +325,154 @@ function rulesSummaryShort(space: Space): string {
   return first ?? rulesSummary(space.rules);
 }
 
-function LoopRow({ loop, data, you }: { loop: SpaceData["loops"]["youOwe"][number]; data: SpaceData; you?: boolean }) {
+function LoopRow({
+  loop,
+  data,
+  tl,
+  mail,
+  picked,
+  onPick,
+}: {
+  loop: SpaceData["loops"]["youOwe"][number];
+  data: SpaceData;
+  tl: ThreadListSettings;
+  mail: Pick<AppState, "account" | "google" | "gmailLabels">;
+  picked: boolean;
+  onPick: (shift: boolean) => void;
+}) {
+  const conv = data.match.threads.find((thread) => thread.id === loop.conversationID);
+  if (!conv) return null;
   return (
-    <button type="button" className="sp-loop" onClick={() => openThread(loop.conversationID)}>
-      <PersonAvatar email={loop.personEmail} people={data.people} size={20} />
-      <span className="sp-t-row-sender sp-trunc sp-grow">{loop.title}</span>
-      <span className="sp-t-row-subject sp-c3 sp-trunc" style={{ flex: "0 1 auto", maxWidth: "45%" }}>{loop.detail}</span>
-      <span className={you ? "sp-wait is-you sp-t-row-time" : "sp-wait sp-t-row-time"}>
-        {you ? <ArrowUpRight aria-hidden /> : <ArrowDownLeft aria-hidden />}
-        {daysLabel(loop.days)}
-      </span>
-    </button>
+    <SpaceMailRow
+      conv={conv}
+      data={data}
+      tl={tl}
+      mail={mail}
+      picked={picked}
+      onClick={(e) => {
+        if (e.shiftKey) {
+          e.preventDefault();
+          onPick(true);
+          return;
+        }
+        openThread(loop.conversationID, true);
+      }}
+      onKeyDown={(e) => { if (e.key === "Enter") openThread(loop.conversationID, true); }}
+      check={
+        <button
+          type="button"
+          className={picked ? "sp-check is-on" : "sp-check"}
+          role="checkbox"
+          aria-checked={picked}
+          aria-label={picked ? "Deselect" : "Select"}
+          onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+          onClick={(e) => { e.stopPropagation(); onPick(e.shiftKey); }}
+        >
+          {picked ? <Check strokeWidth={2.5} /> : null}
+        </button>
+      }
+    />
+  );
+}
+
+function SpaceMailRow({
+  conv,
+  data,
+  tl,
+  mail,
+  picked,
+  selected,
+  check,
+  more,
+  onClick,
+  onKeyDown,
+}: {
+  conv: Conversation;
+  data: SpaceData;
+  tl: ThreadListSettings;
+  mail: Pick<AppState, "account" | "google" | "gmailLabels">;
+  picked?: boolean;
+  selected?: boolean;
+  check?: ReactNode;
+  more?: ReactNode;
+  onClick: (e: ReactMouseEvent) => void;
+  onKeyDown?: (e: ReactKeyboardEvent) => void;
+}) {
+  const messages = data.messages[conv.id] ?? [];
+  const loaded = messages.length > 0;
+  const preview = loaded ? snippet(messages) : (conv.preview ?? "");
+  const subject = conv.localTitle?.trim() || conv.subject.trim();
+  const detail = subject || preview || "(no subject)";
+  const faces = loopFaces(conv, data.people, mail.account, mail.google?.email);
+  const geo = threadRowGeometry(tl, false);
+  const avatarSize = ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
+  const face = tl.avatars ? (faces[0] ?? null) : null;
+  const attachCount = loaded ? messages.reduce((count, message) => count + message.attachments.length, 0) : (conv.attachmentCount ?? 0);
+  const messageCount = loaded ? visibleThreadMessages(messages).length : (conv.messageCount ?? 0);
+  const labels = userLabelsOn(conv, mail.gmailLabels);
+  return (
+    <div
+      className={["conv-row", "tl-row", check ? "sp-loop-row" : "", picked ? "is-checked" : "", selected ? "is-selected" : "", conv.unread ? "is-unread" : ""].filter(Boolean).join(" ")}
+      data-tl-density={tl.density}
+      data-tl-unread={tl.unread}
+      style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
+      role="button"
+      tabIndex={0}
+      onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+    >
+      {check ?? (conv.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />)}
+      <ThreadRowBody
+        tl={tl}
+        wide={false}
+        sender={loopSender(faces)}
+        subject={detail}
+        subjectEmpty={!detail || detail === "(no subject)"}
+        preview={preview}
+        hasPreview={Boolean(preview) && preview !== detail}
+        time={relativeListTime(conv.lastMessageAt)}
+        attachCount={attachCount}
+        messageCount={messageCount}
+        labels={labels.length ? <LoopLabels labels={labels} /> : undefined}
+        avatar={face ? <Avatar person={face} size={avatarSize} /> : null}
+        more={more}
+      />
+    </div>
+  );
+}
+
+function loopFaces(conv: Conversation, people: Record<string, Person>, account: AppState["account"], googleEmail: string | undefined): Person[] {
+  const self = selfEmailSet(account, googleEmail);
+  const others = conv.participantEmails
+    .filter((email) => !self.has(email.toLowerCase()))
+    .map((email) => personForEmail(people, email))
+    .filter((person): person is Person => Boolean(person));
+  if (others.length) return others;
+  if (!account) return [];
+  return [personForEmail(people, account.email, accountPerson(account)) ?? accountPerson(account)];
+}
+
+function loopSender(people: Person[]): string {
+  if (!people.length) return "You";
+  const first = (person: Person) => person.name.split(/\s+/)[0] || person.name;
+  if (people.length === 1) return people[0].name;
+  if (people.length === 2) return `${first(people[0])}, ${first(people[1])}`;
+  return `${first(people[0])}, ${first(people[1])} +${people.length - 2}`;
+}
+
+function LoopLabels({ labels }: { labels: ReturnType<typeof userLabelsOn> }) {
+  const shown = labels.slice(0, 3);
+  const extra = labels.length - shown.length;
+  return (
+    <span className="conv-labels" aria-label={labels.map((label) => label.name).join(", ")}>
+      {shown.map((label) => (
+        <span key={label.id} className="conv-label" title={label.name}>
+          <span className="conv-label-dot" style={{ background: labelSwatch(label) }} />
+        </span>
+      ))}
+      {extra > 0 ? <span className="conv-count">+{extra}</span> : null}
+    </span>
   );
 }
 
@@ -396,13 +509,102 @@ function nextMeeting(data: SpaceData): string | null {
   return `${d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
 
+function domainSite(domain: string): string | null {
+  return isValidDomain(domain) ? `https://${domain}` : null;
+}
+
+function MatchedBy({ rules }: { rules: SpaceRules }) {
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const summary = rulesSummary(rules);
+  if (!rules.domains.length) return <>{summary}</>;
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={open ? "sp-prop-link is-on" : "sp-prop-link"}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="sp-trunc">{summary}</span>
+        <ChevronDown size={12} strokeWidth={1.75} aria-hidden />
+      </button>
+      {open ? <DomainPopover domains={rules.domains} anchor={btnRef.current} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+function DomainPopover({ domains, anchor, onClose }: { domains: string[]; anchor: HTMLElement | null; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const [placed, setPlaced] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !anchor) return;
+    const source = anchor.closest(".spaces-root");
+    if (source) {
+      const style = getComputedStyle(source);
+      for (const name of ["--sp-bg-elev", "--sp-text", "--sp-text-2", "--sp-border", "--sp-hover", "--sp-logo-border"]) {
+        el.style.setProperty(name, style.getPropertyValue(name));
+      }
+    }
+    const box = el.getBoundingClientRect();
+    setPos(placeAnchoredPopover(anchor.getBoundingClientRect(), box.width, box.height, "start"));
+    setPlaced(true);
+  }, [anchor, domains]);
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      const node = event.target as Node | null;
+      if (node && (ref.current?.contains(node) || anchor?.contains(node))) return;
+      onClose();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [anchor, onClose]);
+  return createPortal(
+    <div
+      ref={ref}
+      className="sp-domain-pop"
+      role="dialog"
+      aria-label="Domains"
+      style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
+    >
+      {domains.map((domain) => {
+        const href = domainSite(domain);
+        const mark = <SpaceThumbView space={{ name: domain }} thumb={{ kind: "domain", domain }} />;
+        return href ? (
+          <a key={domain} className="sp-domain-row" href={href} target="_blank" rel="noreferrer noopener" onClick={onClose}>
+            {mark}
+            <span className="sp-trunc sp-grow">{domain}</span>
+          </a>
+        ) : (
+          <span key={domain} className="sp-domain-row">
+            {mark}
+            <span className="sp-trunc sp-grow">{domain}</span>
+          </span>
+        );
+      })}
+    </div>,
+    document.body,
+  );
+}
+
 function OverviewRail({ space, data, onTopic }: { space: Space; data: SpaceData; onTopic: (topic: string) => void }) {
   const calendar = useSpaces((s) => s.calendar);
   const cloud = useSpaces((s) => s.cloud);
   const conversations = useAppSelector((s) => s.conversations);
   const loops = data.loops.youOwe.length + data.loops.theyOwe.length;
   const meeting = nextMeeting(data);
-  const last = data.match.threads[0] ? Date.parse(data.match.threads[0].lastMessageAt) : null;
+  const latest = data.match.threads[0] ?? null;
   const members = data.roster.members;
   const [note, setNote] = useState(space.note);
   useEffect(() => setNote(space.note), [space.id, space.note]);
@@ -417,8 +619,23 @@ function OverviewRail({ space, data, onTopic }: { space: Space; data: SpaceData;
         <Prop k="Open loops" icon={<Clock aria-hidden />} tone={data.loops.youOwe.length ? "warn" : undefined}>
           {loops ? `${loops} · ${data.loops.youOwe.length} on you` : "None"}
         </Prop>
-        <Prop k="Matched by" icon={<Globe aria-hidden />}>{rulesSummary(space.rules)}</Prop>
-        <Prop k="Last activity" icon={<Mail aria-hidden />}>{last ? shortDay(last, data.now) : "—"}</Prop>
+        <Prop k="Matched by" icon={<Globe aria-hidden />}>
+          <MatchedBy rules={space.rules} />
+        </Prop>
+        <Prop k="Last activity" icon={<Mail aria-hidden />}>
+          {latest ? (
+            <button
+              type="button"
+              className="sp-prop-link"
+              title={latest.localTitle || latest.subject || "Open thread"}
+              onClick={() => openThread(latest.id)}
+            >
+              {shortDay(Date.parse(latest.lastMessageAt), data.now)}
+            </button>
+          ) : (
+            "—"
+          )}
+        </Prop>
         <Prop k="On this Mac" icon={<HardDrive aria-hidden />}>{formatBytes(metadataBytes(data.match.threads.length, data.files.length))}</Prop>
       </RailSec>
       <RailSec title="Members" hint={members.length}>
@@ -501,11 +718,12 @@ function BuildingMain({ space, data }: { space: Space; data: SpaceData }) {
         </span>
       </div>
       <div className="sp-group">
-        <GroupHead icon={<HardDrive aria-hidden />} title="Already on this Mac" count={data.match.threads.length} hint={ms !== undefined ? `Shown in ${(Math.max(ms, 100) / 1000).toFixed(1)} s` : undefined} />
-        {local.length ? local.map((item) => <TimelineRow key={item.id} item={item} now={data.now} />) : <div className="sp-group-empty sp-t-hint">Nothing in the local cache yet.</div>}
+        <GroupHead icon={<HardDrive aria-hidden />} title="Already on this Mac" count={data.match.threads.length} hint={ms !== undefined ? `Shown in ${(Math.max(ms, 100) / 1000).toFixed(1)} s` : undefined}>
+          {local.length ? local.map((item) => <TimelineRow key={item.id} item={item} now={data.now} />) : <div className="sp-group-empty sp-t-hint">Nothing in the local cache yet.</div>}
+        </GroupHead>
       </div>
       <div className="sp-group">
-        <GroupHead icon={<Cloud aria-hidden />} title="Older history" hint={`Streaming in from Gmail · ${space.backfill.historyFound} found so far`} />
+        <GroupHead icon={<Cloud aria-hidden />} title="Older history" hint={`Streaming in from Gmail · ${space.backfill.historyFound} found so far`}>
         {[0, 1, 2].map((i) => (
           <div key={i} className="sp-skel" aria-hidden>
             <i className="sp-skel-tile" />
@@ -516,6 +734,7 @@ function BuildingMain({ space, data }: { space: Space; data: SpaceData }) {
             <i style={{ width: 40, height: 8 }} />
           </div>
         ))}
+        </GroupHead>
       </div>
     </>
   );
@@ -579,6 +798,9 @@ function CheckMark() {
 
 function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: SpaceData; query: string; onQuery: (q: string) => void }) {
   const selectedID = useAppSelector((s) => s.selectedID);
+  const loopReturn = useSpaces((s) => s.loopReturn);
+  const tl = useAppPrefs().threadList;
+  const mail = useAppPick(["account", "google", "gmailLabels"] as const);
   const q = query.trim().toLowerCase();
   const threads = q ? data.match.threads.filter((t) => `${t.localTitle ?? ""} ${t.subject} ${t.preview ?? ""}`.toLowerCase().includes(q)) : data.match.threads;
   const inSpace = selectedID ? data.match.threadIds.has(selectedID) : false;
@@ -592,38 +814,44 @@ function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: Spa
           </label>
         </div>
         {threads.map((t) => {
-          const from = (t.lastFrom ?? t.participantEmails[0] ?? "").toLowerCase();
           const pinned = space.pins.some((p) => p.kind === "thread" && p.id === t.id);
           return (
-            <div key={t.id} className={`sp-threadrow${t.id === selectedID ? " is-selected" : ""}${t.unread ? " is-unread" : ""}`} role="button" tabIndex={0} onClick={() => actions().selectConversation(t.id)} onKeyDown={(e) => e.key === "Enter" && actions().selectConversation(t.id)}>
-              {from ? <PersonAvatar email={from} people={data.people} size={24} /> : null}
-              <span className="sp-tl-body">
-                <span className="sp-tl-top">
-                  <span className="sp-t-row-sender sp-trunc sp-grow">{t.localTitle || t.subject || "(no subject)"}</span>
-                  <span className="sp-t-row-time sp-c3">{listTime(Date.parse(t.lastMessageAt), data.now)}</span>
-                </span>
-                <span className="sp-t-row-subject sp-c3 sp-trunc">{t.preview ?? ""}</span>
-              </span>
-              <button
-                type="button"
-                className={pinned ? "sp-iconbtn is-on" : "sp-iconbtn"}
-                style={{ width: 22, height: 22 }}
-                aria-label={pinned ? "Unpin from Space" : "Pin to Space"}
-                title={pinned ? "Unpin from Space" : "Pin to Space"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (pinned) spacesActions.unpin(space.id, t.id);
-                  else spacesActions.pin(space.id, { kind: "thread", id: t.id });
-                }}
-              >
-                <Pin aria-hidden />
-              </button>
-            </div>
+            <SpaceMailRow
+              key={t.id}
+              conv={t}
+              data={data}
+              tl={tl}
+              mail={mail}
+              selected={t.id === selectedID}
+              onClick={() => actions().selectConversation(t.id)}
+              onKeyDown={(e) => { if (e.key === "Enter") actions().selectConversation(t.id); }}
+              more={
+                <button
+                  type="button"
+                  className={pinned ? "conv-more is-on" : "conv-more"}
+                  aria-label={pinned ? "Unpin from Space" : "Pin to Space"}
+                  title={pinned ? "Unpin from Space" : "Pin to Space"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (pinned) spacesActions.unpin(space.id, t.id);
+                    else spacesActions.pin(space.id, { kind: "thread", id: t.id });
+                  }}
+                >
+                  <Pin size={12} aria-hidden />
+                </button>
+              }
+            />
           );
         })}
         {threads.length === 0 ? <div className="sp-group-empty sp-t-hint">{q ? `No thread matches “${query}”.` : "No threads match this Space yet."}</div> : null}
       </div>
       <div className="sp-threads-reader">
+        {loopReturn ? (
+          <button type="button" className="sp-back" onClick={() => spacesActions.backToLoops()}>
+            <ArrowLeft aria-hidden />
+            Open loops
+          </button>
+        ) : null}
         {inSpace ? (
           <ThreadWorkspace />
         ) : (
@@ -701,11 +929,12 @@ function SpaceTimeline({ data }: { space: Space; data: SpaceData }) {
         </div>
         {groups.map((group) => (
           <div key={group.key} className="sp-group">
-            <GroupHead icon={group.key === "upcoming" ? <Calendar aria-hidden /> : <Clock aria-hidden />} title={group.label} count={group.items.length} hint={group.hint || undefined} />
-            {group.items.map((item) => (
-              // Day groups already say the date, so rows show the time.
-              <TimelineRow key={item.id} item={item} now={data.now} clock={group.key !== "upcoming"} />
-            ))}
+            <GroupHead icon={group.key === "upcoming" ? <Calendar aria-hidden /> : <Clock aria-hidden />} title={group.label} count={group.items.length} hint={group.hint || undefined}>
+              {group.items.map((item) => (
+                // Day groups already say the date, so rows show the time.
+                <TimelineRow key={item.id} item={item} now={data.now} clock={group.key !== "upcoming"} />
+              ))}
+            </GroupHead>
           </div>
         ))}
         {groups.length === 0 ? <div className="sp-group-empty sp-t-hint">Nothing here yet.</div> : null}
@@ -758,7 +987,7 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
     <div className="sp-content">
       <div className="sp-main">
         <div className="sp-group" style={{ marginTop: 0 }}>
-          <GroupHead icon={<Layers aria-hidden />} title="In this Space" count={members.length} hint={matchedBy ? `Matched by ${matchedBy}` : undefined} />
+          <GroupHead icon={<Layers aria-hidden />} title="In this Space" count={members.length} hint={matchedBy ? `Matched by ${matchedBy}` : undefined}>
           <div className="sp-cols sp-t-count">
             <span className="sp-grow">Name</span>
             <span className="sp-col-rule">Matched by</span>
@@ -783,9 +1012,10 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
             </div>
           ))}
           {members.length === 0 ? <div className="sp-group-empty sp-t-hint">Add a domain or email in Configure.</div> : null}
+          </GroupHead>
         </div>
         <div className="sp-group">
-          <GroupHead icon={<AtSign aria-hidden />} title="Also in threads" count={outsiders.length} hint="CC’d or looped in. Not part of the Space until you add them." />
+          <GroupHead icon={<AtSign aria-hidden />} title="Also in threads" count={outsiders.length} hint="CC’d or looped in. Not part of the Space until you add them.">
           {outsiders.map((o) => (
             <div key={o.email} className="sp-person">
               <PersonAvatar email={o.email} name={o.name} people={data.people} size={24} />
@@ -808,6 +1038,7 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
             </div>
           ))}
           {outsiders.length === 0 ? <div className="sp-group-empty sp-t-hint">No one else is on these threads.</div> : null}
+          </GroupHead>
         </div>
         <div className="sp-foot-note">
           <Info aria-hidden />
@@ -864,24 +1095,24 @@ function SpaceFiles({ space, data }: { space: Space; data: SpaceData }) {
         </div>
         {months.map((month) => (
           <div key={month.label} className="sp-group">
-            <GroupHead icon={<File aria-hidden />} title={month.label} count={month.files.length} />
+            <GroupHead icon={<File aria-hidden />} title={month.label} count={month.files.length}>
             {view === "grid" ? (
               <div className="sp-grid">
                 {month.files.map((file) => (
-                  <FileTile key={file.key} file={file} space={space} now={data.now} people={data.people} />
+                  <FileTile key={file.key} file={file} message={fileMessage(file, data.messages)} space={space} now={data.now} people={data.people} />
                 ))}
               </div>
             ) : (
               <div className="sp-filelist">
                 {month.files.map((file) => (
-                  <button key={file.key} type="button" className="sp-filerow" onClick={() => openThread(file.conversationID)}>
-                    <FileThumb file={file} />
+                  <FileButton key={file.key} file={file} message={fileMessage(file, data.messages)} layout="row" className="sp-filerow">
                     <span className="sp-t-tile-name sp-trunc sp-grow">{file.name}</span>
                     <span className="sp-t-tile-meta">{fileMeta(file, data.people, data.now)}</span>
-                  </button>
+                  </FileButton>
                 ))}
               </div>
             )}
+            </GroupHead>
           </div>
         ))}
         {files.length === 0 ? <div className="sp-group-empty sp-t-hint">{data.files.length ? "No file matches." : "No attachments in this Space yet."}</div> : null}
@@ -897,47 +1128,83 @@ function fileMeta(file: SpaceFile, _people: SpaceData["people"], now: number): s
   return `${typeLabel(file)} · ${formatBytes(file.bytes)} · ${who} · ${when}`;
 }
 
-function FileThumb({ file }: { file: SpaceFile }) {
-  const src = file.kind === "image" ? (file.attachment.dataURL ?? file.attachment.fileURL) : undefined;
-  if (src) {
-    return (
-      <span className="sp-filethumb">
-        <img src={src} alt="" draggable={false} />
-      </span>
-    );
-  }
-  if (file.kind === "pdf") {
-    return (
-      <span className="sp-filethumb is-pdf" aria-hidden>
-        <i />
-      </span>
-    );
-  }
-  return <span className="sp-filethumb" aria-hidden>{typeLabel(file)}</span>;
+function fileMessage(file: SpaceFile, messages: SpaceData["messages"]) {
+  return messages[file.conversationID]?.find((message) => message.id === file.messageID);
 }
 
-function FileTile({ file, space, now, people }: { file: SpaceFile; space: Space; now: number; people: SpaceData["people"] }) {
+function FileThumb({ file, src, pdfWidth }: { file: SpaceFile; src: string | null; pdfWidth: number }) {
+  const [ready, setReady] = useState(false);
+  return (
+    <span className={["sp-filethumb", ready ? "is-live" : "", !ready && file.kind === "pdf" ? "is-pdf" : ""].filter(Boolean).join(" ")} aria-hidden>
+      <ThumbBody
+        file={file.attachment}
+        src={src}
+        pdfWidth={pdfWidth}
+        onReady={setReady}
+        fallback={file.kind === "pdf" ? <i /> : <span>{typeLabel(file)}</span>}
+      />
+    </span>
+  );
+}
+
+/** Click opens the file. The Space stays where it is. */
+function FileButton({
+  file,
+  message,
+  layout,
+  className,
+  onContextMenu,
+  children,
+}: {
+  file: SpaceFile;
+  message?: Message;
+  layout: "tile" | "row";
+  className: string;
+  onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [ref, seen] = useSeen<HTMLButtonElement>();
+  const { src } = useTilePreview(file.attachment, message, seen, 120);
+  const thumb = <FileThumb file={file} src={src} pdfWidth={layout === "tile" ? 220 : 64} />;
+  return (
+    <>
+      <button ref={ref} type="button" className={className} title={file.name} onClick={() => setOpen(true)} onContextMenu={onContextMenu}>
+        {layout === "tile" ? <span className="sp-filetile-prev">{thumb}</span> : thumb}
+        {children}
+      </button>
+      {open ? (
+        <AttachmentPreview
+          attachment={file.attachment}
+          message={message}
+          src={src}
+          returnFocus={ref.current}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function FileTile({ file, message, space, now, people }: { file: SpaceFile; message?: Message; space: Space; now: number; people: SpaceData["people"] }) {
   const pinned = space.pins.some((p) => p.kind === "file" && p.id === file.key);
   return (
-    <button
-      type="button"
+    <FileButton
+      file={file}
+      message={message}
+      layout="tile"
       className="sp-filetile"
-      title={file.name}
-      onClick={() => openThread(file.conversationID)}
       onContextMenu={(e) => {
         e.preventDefault();
         if (pinned) spacesActions.unpin(space.id, file.key);
         else spacesActions.pin(space.id, { kind: "file", id: file.key, name: file.name });
       }}
     >
-      <span className="sp-filetile-prev">
-        <FileThumb file={file} />
-      </span>
       <span className="sp-filetile-body">
         <span className="sp-t-tile-name sp-trunc">{file.name}</span>
         <span className="sp-t-tile-meta sp-trunc">{fileMeta(file, people, now)}</span>
       </span>
-    </button>
+    </FileButton>
   );
 }
 

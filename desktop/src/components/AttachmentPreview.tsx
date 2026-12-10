@@ -48,6 +48,7 @@ import {
 } from "../previewZoom";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { lazyView } from "./lazyView";
+import { thumbKind } from "../attachmentThumb";
 import { isSheetAttachment } from "../sheet/detect";
 import { isDocxAttachment } from "../docx/detect";
 import { clearFind, pageHits, paintFind, type PageHit } from "../attachmentFind";
@@ -412,7 +413,7 @@ export function AttachmentPreview({
   const pdf = Boolean(previewSrc) && isPdfAttachment(attachment, previewSrc);
   const [pdfPages, setPdfPages] = useState<PdfPageImage[]>([]);
   const [pdfFailed, setPdfFailed] = useState(false);
-  const image = Boolean(previewSrc) && (attachment.kind === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/")));
+  const image = Boolean(previewSrc) && (thumbKind(attachment) === "image" || Boolean(mimeFromSrc(previewSrc)?.startsWith("image/") && mimeFromSrc(previewSrc) !== "image/svg+xml"));
   const sheet = Boolean(previewSrc) && isSheetAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
   const docx = Boolean(previewSrc) && !pdf && !image && !sheet && isDocxAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
   const textFile = Boolean(previewSrc) && !pdf && !image && !sheet && !docx && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));

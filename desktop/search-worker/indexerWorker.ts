@@ -8,7 +8,7 @@ import type { GmailThread, GmailHistoryRecord } from "../electron/gmailApi.ts";
 import type { AttachmentNeed, HostMsg, IndexStateValues, PowerMode, WorkerMsg } from "./protocol.ts";
 import { openWriteDb } from "./db/open.ts";
 import { IndexStore, type WriteResult } from "./index/store.ts";
-import { threadToDocs, type LabelNames } from "./index/emailChunks.ts";
+import { storedThreadToDocs, threadToDocs, type LabelNames } from "./index/emailChunks.ts";
 import { applyHistory } from "./index/history.ts";
 import { reconcileThreads } from "./index/reconcile.ts";
 import { extractAttachment } from "./extract/index.ts";
@@ -24,7 +24,7 @@ export type IndexerIn =
 export type IndexerOut =
   | { type: "ready"; state: Partial<IndexStateValues> }
   | { type: "to-main"; msg: WorkerMsg }
-  | { type: "counts"; threadsIndexed: number; chunksTotal: number; chunksEmbedded: number; recentPassComplete: boolean }
+  | { type: "counts"; threadsIndexed: number; chunksTotal: number; chunksEmbedded: number; recentPassComplete: boolean; backfillDone: boolean; threadsGoal: number }
   | { type: "vectors-updated"; ids: number[] }
   | { type: "vectors-removed"; ids: number[] }
   | { type: "index-changed" }
@@ -57,6 +57,7 @@ function readStateValues(): Partial<IndexStateValues> {
     "recent_pass_complete",
     "history_id",
     "last_reconcile_at",
+    "threads_goal",
   ];
   const out: Partial<IndexStateValues> = {};
   for (const key of keys) {
@@ -72,8 +73,15 @@ function scheduleCounts(): void {
   countsTimer = setTimeout(() => {
     countsTimer = null;
     const counts = store.counts();
-    post({ type: "counts", ...counts, recentPassComplete: store.state("recent_pass_complete") === "1" });
-  }, 250);
+    const goal = Number(store.state("threads_goal"));
+    post({
+      type: "counts",
+      ...counts,
+      recentPassComplete: store.state("recent_pass_complete") === "1",
+      backfillDone: store.state("backfill_phase") === "done",
+      threadsGoal: Number.isFinite(goal) && goal > 0 ? Math.floor(goal) : 0,
+    });
+  }, 80);
 }
 
 function afterWrite(result: WriteResult | null): void {
@@ -117,6 +125,19 @@ async function handle(msg: IndexerIn): Promise<void> {
       for (const raw of msg.threads as GmailThread[]) {
         if (!raw?.id) continue;
         const docs = threadToDocs(raw, init.accountEmail, labelNames);
+        afterWrite(store.upsertThread(docs));
+        for (const item of docs.attachments) {
+          if (!store.attachmentDocExists(item.gmailMessageId, item.partId)) needs.push(item);
+        }
+      }
+      if (needs.length) toMain({ type: "need-attachments", items: needs });
+      return;
+    }
+    case "index-stored": {
+      const needs: AttachmentNeed[] = [];
+      for (const thread of msg.threads) {
+        if (!thread?.gmailThreadId) continue;
+        const docs = storedThreadToDocs(thread, labelNames);
         afterWrite(store.upsertThread(docs));
         for (const item of docs.attachments) {
           if (!store.attachmentDocExists(item.gmailMessageId, item.partId)) needs.push(item);

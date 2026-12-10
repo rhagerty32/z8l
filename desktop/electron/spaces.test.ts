@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { CALENDAR_SCOPE, CalendarScopeError, calendarEventsURL, calendarGranted, fetchCalendarEvents, mapCalendarEvent } from "./calendarApi.js";
+import { CALENDAR_SCOPE, CalendarScopeError, calendarAuthFailure, calendarEventsURL, calendarGranted, fetchCalendarEvents, mapCalendarEvent } from "./calendarApi.js";
 import { SPACE_BACKFILL_DETAIL, spaceBackfillRequest, MAX_SPACE_QUERY } from "./spaceBackfillPolicy.js";
 import { BODY_KEEP_MS, cullStaleBodies } from "./bodyCull.js";
 import { buildAuthorizationURL } from "./oauthUrl.js";
 import { metaMessage, threadMeta, SPACE_META_BODY_CHARS, SPACE_META_MAX_IDS } from "./spaceMeta.js";
 import { SpacesCloud, restUrlFor, type FetchLike } from "./spacesCloud.js";
 import { SpacesDb } from "./spacesDb.js";
+import { discoverDomainIcons, iconUrlsFromHtml, localDomainIcon } from "./spaceIcon.js";
 import type { Message } from "./types.js";
 
 test("calendar: read-only scope, primary calendar URL, paging and field mask", () => {
@@ -54,7 +55,7 @@ test("calendar: events map to the trimmed row; declined and room attendees are d
   assert.equal(mapCalendarEvent({ id: "x", start: { date: "2026-12-24" } })!.allDay, true);
 });
 
-test("calendar: follows pages and treats 401/403 as a revoked grant", async () => {
+test("calendar: follows pages; a missing scope is revoked, a disabled API is not", async () => {
   const pages = [
     { items: [{ id: "a", start: { dateTime: "2026-12-01T00:00:00Z" } }], nextPageToken: "n2" },
     { items: [{ id: "b", start: { dateTime: "2026-12-02T00:00:00Z" } }] },
@@ -67,8 +68,70 @@ test("calendar: follows pages and treats 401/403 as a revoked grant", async () =
   const rows = await fetchCalendarEvents("tok", { timeMin: "a", timeMax: "b" }, ok);
   assert.deepEqual(rows.map((r) => r.id), ["a", "b"]);
   assert.match(seen[1], /pageToken=n2/);
-  const revoked = (async () => new Response("{}", { status: 403 })) as typeof fetch;
+  const revoked = (async () =>
+    new Response(JSON.stringify({ error: { message: "Request had insufficient authentication scopes.", errors: [{ reason: "insufficientPermissions" }] } }), { status: 403 })) as typeof fetch;
   await assert.rejects(fetchCalendarEvents("tok", { timeMin: "a", timeMax: "b" }, revoked), CalendarScopeError);
+  const disabled = calendarAuthFailure(403, JSON.stringify({ error: { message: "Calendar API has not been used in project 1 before or it is disabled.", errors: [{ reason: "accessNotConfigured" }] } }));
+  assert.ok(!(disabled instanceof CalendarScopeError));
+  assert.match(disabled?.message ?? "", /disabled/);
+  assert.ok(calendarAuthFailure(401, "") instanceof CalendarScopeError);
+});
+
+test("domain icon: the homepage's own link, never an off-site favicon service", async () => {
+  const html = `<html><head><link rel="icon" type="image/png" href="https://evolutionpgs.com/wp-content/themes/evolution/img/favicon.png"><link rel="icon" href="https://icons.duckduckgo.com/ip3/evolutionpgs.com.ico"></head></html>`;
+  assert.deepEqual(iconUrlsFromHtml(html, "https://evolutionpgs.com/", "evolutionpgs.com"), ["https://evolutionpgs.com/wp-content/themes/evolution/img/favicon.png"]);
+  assert.deepEqual(iconUrlsFromHtml(`<link rel="icon" href="/img/favicon.png">`, "https://evolutionpgs.com/about", "evolutionpgs.com"), ["https://evolutionpgs.com/img/favicon.png"]);
+  const fetchImpl = (async (input: string | URL | Request) => {
+    assert.equal(String(input), "https://pine.example/");
+    return new Response(html.replaceAll("evolutionpgs.com", "pine.example"), { status: 200 });
+  }) as typeof fetch;
+  assert.deepEqual(await discoverDomainIcons("pine.example", fetchImpl), ["https://pine.example/wp-content/themes/evolution/img/favicon.png"]);
+  assert.deepEqual(await discoverDomainIcons("not a domain", fetchImpl), []);
+});
+
+test("domain icon: downloaded once, then read from disk", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-icon-"));
+  const png = Buffer.alloc(32);
+  png[0] = 0x89;
+  png[1] = 0x50;
+  png[2] = 0x4e;
+  png[3] = 0x47;
+  let fetches = 0;
+  const fetchImpl = (async (input: string | URL | Request) => {
+    fetches += 1;
+    const url = String(input);
+    if (url === "https://saved.example/" || url === "https://www.saved.example/") {
+      return new Response(`<link rel="icon" type="image/png" href="https://saved.example/logo.png">`, { status: 200 });
+    }
+    if (url === "https://saved.example/logo.png") return new Response(png, { status: 200, headers: { "content-type": "image/png" } });
+    return new Response("missing", { status: 404 });
+  }) as typeof fetch;
+  try {
+    const first = await localDomainIcon("saved.example", { dir, fetchImpl });
+    assert.ok(first?.startsWith("data:image/png;base64,"));
+    assert.ok(fs.existsSync(path.join(dir, "saved.example.png")));
+    const calls = fetches;
+    const second = await localDomainIcon("saved.example", { dir, fetchImpl });
+    assert.equal(second, first);
+    assert.equal(fetches, calls);
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-icon-"));
+    try {
+      fs.copyFileSync(path.join(dir, "saved.example.png"), path.join(dir2, "saved.example.png"));
+      fs.copyFileSync(path.join(dir, "index.json"), path.join(dir2, "index.json"));
+      let network = false;
+      const offline = (async () => {
+        network = true;
+        throw new Error("offline");
+      }) as typeof fetch;
+      const fromDisk = await localDomainIcon("saved.example", { dir: dir2, fetchImpl: offline });
+      assert.equal(network, false);
+      assert.equal(fromDisk, first);
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("calendar grant is incremental consent on the same account, not a new sign-in", () => {

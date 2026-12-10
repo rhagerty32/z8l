@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Conversation } from "../types.ts";
-import type { Hit } from "./port.ts";
+import { localIndexActivity, type Hit } from "./port.ts";
 import { localFirstIds, mergeAfter } from "./remoteMerge.ts";
 import { stableMerge, toLocalMail } from "./toPaletteMail.ts";
 
@@ -41,6 +41,29 @@ test("stableMerge keeps the row under the cursor where it was when final results
 test("mergeAfter puts local ids first and appends Gmail's without duplicates", () => {
   assert.deepEqual(mergeAfter(["a", "b"], ["b", "c", "a", "d"]), ["a", "b", "c", "d"]);
   assert.deepEqual(mergeAfter([], ["x"]), ["x"]);
+});
+
+test("the sidebar index bar is a percentage of the mailbox, and stays hidden for a small catch-up", () => {
+  const base = {
+    type: "capabilities" as const,
+    fts: true,
+    semantic: false,
+    recentPassComplete: false,
+    backfillDone: false,
+    threadsIndexed: 158,
+    threadsGoal: 4200,
+    chunksEmbedded: 209,
+    chunksTotal: 209,
+  };
+  assert.equal(localIndexActivity({ ...base, fts: false }), null);
+  assert.equal(localIndexActivity(base)?.percent, 3);
+  assert.equal(localIndexActivity({ ...base, threadsIndexed: 4100, threadsGoal: 4200 }), null, "100 threads left is background work");
+  assert.equal(localIndexActivity({ ...base, threadsIndexed: 4099, threadsGoal: 4200 })?.percent, 97);
+  assert.equal(localIndexActivity({ ...base, threadsIndexed: 14673, threadsGoal: 14674, backfillDone: false }), null, "one new email does not show the bar");
+  assert.equal(localIndexActivity({ ...base, backfillDone: true, recentPassComplete: true }), null);
+  const embedding = localIndexActivity({ ...base, backfillDone: true, recentPassComplete: true, threadsIndexed: 4200, chunksEmbedded: 50, chunksTotal: 200 });
+  assert.equal(embedding?.percent, 25);
+  assert.equal(localIndexActivity({ ...base, backfillDone: true, recentPassComplete: true, threadsIndexed: 4200, chunksEmbedded: 150, chunksTotal: 200 }), null);
 });
 
 test("localFirstIds is a no-op when the local index isn't connected (Gmail search unchanged)", async () => {

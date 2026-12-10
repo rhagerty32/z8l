@@ -42,7 +42,11 @@ export type Capabilities = {
   fts: boolean;
   semantic: boolean;
   recentPassComplete: boolean;
+  /** Backfill has walked the whole mailbox. */
+  backfillDone: boolean;
   threadsIndexed: number;
+  /** Gmail's estimate of every thread. 0 until that answer arrives. */
+  threadsGoal: number;
   chunksEmbedded: number;
   chunksTotal: number;
 };
@@ -62,11 +66,39 @@ export type AttachmentNeed = {
   fetchBytes?: boolean;
 };
 
+/** A thread already stored in mail.sqlite. The indexer reads this instead of a raw Gmail payload. */
+export type StoredSearchThread = {
+  gmailThreadId: string;
+  conversationId: string;
+  subject: string;
+  labelIds: string[];
+  messages: StoredSearchMessage[];
+};
+
+export type StoredSearchMessage = {
+  gmailMessageId: string;
+  from: string;
+  fromName: string;
+  sentAt: string;
+  body: string;
+  quotedBody: string;
+  recipients: string[];
+  draft: boolean;
+  scheduled: boolean;
+  unread: boolean;
+  automated: boolean;
+  rfcMessageId: string;
+  /** Set when this message is an emoji reaction pointing at another message in the thread. */
+  reactionTo: string;
+  attachments: { filename: string; byteCount: number; mimeType: string; attachmentId: string; partId: string }[];
+};
+
 // main → search (parentPort)
 export type HostMsg =
   | { type: "init"; dbDir: string; modelDir: string; accountEmail: string; labels: { id: string; name: string }[]; power?: PowerMode }
   | { type: "attach-port" }
   | { type: "index-threads"; threads: unknown[] }
+  | { type: "index-stored"; threads: StoredSearchThread[] }
   | { type: "index-attachment"; gmailMessageId: string; partId: string; filename: string; mimeType: string; dataB64url: string }
   | { type: "attachment-known-sha"; item: AttachmentNeed; sha256: string }
   | { type: "attachment-failed"; gmailMessageId: string; partId: string }
@@ -88,6 +120,7 @@ export type IndexStateValues = {
   recent_pass_complete: "0" | "1";
   history_id: string;
   last_reconcile_at: string;
+  threads_goal: string;
 };
 
 // search → main

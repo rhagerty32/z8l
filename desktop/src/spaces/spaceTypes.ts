@@ -65,6 +65,11 @@ export type Space = {
   /** Addresses hidden from "Also in threads". Does not change membership. */
   muted: string[];
   pins: SpacePin[];
+  /**
+   * Loops the user marked done, keyed by thread and the message they dismissed.
+   * A newer message on that thread opens the loop again. Kept on this Mac.
+   */
+  closedLoops: { id: string; at: string }[];
   /** Private scratchpad. Syncs to your own Supabase row (RLS: only your account can read it). */
   note: string;
   noteEditedAt?: number;

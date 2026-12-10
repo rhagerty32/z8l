@@ -53,11 +53,18 @@ const caps: Capabilities = {
   fts: false,
   semantic: false,
   recentPassComplete: false,
+  backfillDone: false,
   threadsIndexed: 0,
+  threadsGoal: 0,
   chunksEmbedded: 0,
   chunksTotal: 0,
 };
 let lastCapsJson = "";
+
+function positiveGoal(value: string | undefined): number {
+  const goal = Number(value);
+  return Number.isFinite(goal) && goal > 0 ? Math.floor(goal) : 0;
+}
 
 function broadcastCaps(force = false): void {
   caps.semantic = Boolean(engine?.semanticReady);
@@ -191,6 +198,8 @@ function startIndexer(init: IndexerInit): void {
           engine = new QueryEngine(readDb, [init.accountEmail]);
           caps.fts = true;
           caps.recentPassComplete = msg.state.recent_pass_complete === "1";
+          caps.backfillDone = msg.state.backfill_phase === "done";
+          caps.threadsGoal = positiveGoal(msg.state.threads_goal);
           broadcastCaps(true);
           toMain({ type: "state", values: msg.state });
           toMain({ type: "ready" });
@@ -208,6 +217,8 @@ function startIndexer(init: IndexerInit): void {
         caps.chunksTotal = msg.chunksTotal;
         caps.chunksEmbedded = msg.chunksEmbedded;
         caps.recentPassComplete = msg.recentPassComplete;
+        caps.backfillDone = msg.backfillDone;
+        caps.threadsGoal = msg.threadsGoal;
         broadcastCaps();
         return;
       case "vectors-updated":

@@ -13,7 +13,9 @@ export const OFFLINE: Capabilities = {
   fts: false,
   semantic: false,
   recentPassComplete: false,
+  backfillDone: false,
   threadsIndexed: 0,
+  threadsGoal: 0,
   chunksEmbedded: 0,
   chunksTotal: 0,
 };
@@ -62,6 +64,37 @@ export function subscribeCapabilities(listener: () => void): () => void {
 /** Local results replace the in-memory scan only once the recent 90 days are indexed (plan §6.2). */
 export function localSearchReady(caps: Capabilities = localCapabilities()): boolean {
   return caps.fts && caps.recentPassComplete && Boolean(api()?.connected());
+}
+
+export type IndexActivity = {
+  threads: number;
+  goal: number;
+  percent: number;
+};
+
+/** A new message is a few threads. The sidebar bar is for a real backlog, not that. */
+const INDEX_BAR_MIN = 100;
+
+/**
+ * Sidebar progress while a backlog is being indexed.
+ * Percent is threads indexed over the threads already stored on this Mac.
+ * Null when the remaining work is a small catch-up, so one new email stays quiet.
+ */
+export function localIndexActivity(caps: Capabilities): IndexActivity | null {
+  if (!caps.fts) return null;
+  const threads = Math.max(0, Math.floor(caps.threadsIndexed));
+  const goal = Math.max(0, Math.floor(caps.threadsGoal));
+  const threadsLeft = goal > 0 ? Math.max(0, goal - threads) : 0;
+  const chunksLeft = Math.max(0, Math.floor(caps.chunksTotal) - Math.floor(caps.chunksEmbedded));
+  // Once the pass is finished, only a large embedding backlog is worth a bar.
+  if (caps.backfillDone) {
+    if (chunksLeft <= INDEX_BAR_MIN) return null;
+    const percent = caps.chunksTotal > 0 ? Math.min(99, Math.floor((caps.chunksEmbedded / caps.chunksTotal) * 100)) : 0;
+    return { threads, goal, percent };
+  }
+  if (threadsLeft <= INDEX_BAR_MIN) return null;
+  const percent = goal > 0 ? Math.min(99, Math.floor((threads / goal) * 100)) : 0;
+  return { threads, goal, percent };
 }
 
 export function onLocalResults(listener: (message: ResultsMsg) => void): () => void {

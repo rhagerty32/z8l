@@ -16,6 +16,8 @@ export type PumpState = {
   recent_pass_complete?: "0" | "1";
   history_id?: string;
   last_reconcile_at?: string;
+  /** Threads already stored on this Mac. The sidebar percentage is indexed / this. */
+  threads_goal?: string;
 };
 
 export type AttachmentNeed = {
@@ -31,6 +33,7 @@ export type AttachmentNeed = {
 /** Messages the pump sends to the search process (a structural subset of search-worker/protocol.ts HostMsg). */
 export type PumpOut =
   | { type: "index-threads"; threads: GmailThread[] }
+  | { type: "index-stored"; threads: StoredSearchThread[] }
   | { type: "thread-gone"; gmailThreadIds: string[] }
   | { type: "backfill-page"; ids: string[] }
   | { type: "history"; records: GmailHistoryRecord[]; historyId: string }
@@ -56,11 +59,40 @@ export type PumpGmail = {
   listUserLabels(): Promise<{ id: string; name: string }[]>;
 };
 
+/** One thread read out of mail.sqlite. Same shape the search process indexes. */
+export type StoredSearchThread = {
+  gmailThreadId: string;
+  conversationId: string;
+  subject: string;
+  labelIds: string[];
+  messages: {
+    gmailMessageId: string;
+    from: string;
+    fromName: string;
+    sentAt: string;
+    body: string;
+    quotedBody: string;
+    recipients: string[];
+    draft: boolean;
+    scheduled: boolean;
+    unread: boolean;
+    automated: boolean;
+    rfcMessageId: string;
+    reactionTo: string;
+    attachments: { filename: string; byteCount: number; mimeType: string; attachmentId: string; partId: string }[];
+  }[];
+};
+
+export type LocalCorpus = { total: number; ids: string[] };
+
 export type PumpDeps = {
   gmail: () => Promise<PumpGmail>;
   post: (msg: PumpOut) => void;
   /** Read-only lookup in mail.sqlite `attachment_hashes`. */
   knownSha?: (gmailMessageId: string, partKey: string) => string | null;
+  /** Threads already on disk. When set, backfill walks these instead of listing Gmail. Null means the mailbox could not be read yet. */
+  localCorpus?: () => LocalCorpus | null;
+  loadStored?: (gmailThreadIds: string[]) => StoredSearchThread[];
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
@@ -116,8 +148,11 @@ export class TokenBucket {
   }
 }
 
+const LOCAL_PAGE = 40;
+
 export class LocalSearchPump {
-  private readonly deps: Required<Omit<PumpDeps, "knownSha" | "backfillRate">> & Pick<PumpDeps, "knownSha">;
+  private readonly deps: Required<Omit<PumpDeps, "knownSha" | "backfillRate" | "localCorpus" | "loadStored">> &
+    Pick<PumpDeps, "knownSha" | "localCorpus" | "loadStored">;
   private readonly bucket: TokenBucket;
   private readonly fullRate: number;
   private running = false;
@@ -142,6 +177,8 @@ export class LocalSearchPump {
       gmail: deps.gmail,
       post: deps.post,
       knownSha: deps.knownSha,
+      localCorpus: deps.localCorpus,
+      loadStored: deps.loadStored,
       now: deps.now ?? Date.now,
       sleep: deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
       log: deps.log ?? (() => {}),
@@ -156,6 +193,30 @@ export class LocalSearchPump {
 
   get snapshot() {
     return { state: { ...this.state }, urgent: this.urgent.length, threads: this.threads.length, attachments: this.attachments.length, power: this.power };
+  }
+
+  /**
+   * The on-device thread count changed. While a pass is running, only the denominator updates.
+   * Once the pass has finished, a new pass picks up threads sync just stored.
+   */
+  noteLocalCount(total: number): void {
+    if (!this.deps.localCorpus) return;
+    const goal = String(Math.max(0, Math.floor(total)));
+    if (this.state.threads_goal === goal) return;
+    const previous = Number(this.state.threads_goal ?? "0");
+    const grew = Number(goal) - (Number.isFinite(previous) ? previous : 0);
+    if ((this.state.backfill_phase ?? "recent90") === "done") {
+      // A few new threads stay in the background. Restarting the pass flashes the sidebar bar.
+      if (grew > 100) {
+        this.setState({ threads_goal: goal, backfill_phase: "recent90", backfill_page_token: "" });
+        this.kick();
+      } else {
+        this.setState({ threads_goal: goal });
+        void this.reconcile();
+      }
+      return;
+    }
+    this.setState({ threads_goal: goal });
   }
 
   setPower(mode: PowerMode): void {
@@ -192,7 +253,9 @@ export class LocalSearchPump {
 
   onWorkerMessage(msg: PumpIn): void {
     if (msg.type === "state") {
-      this.state = { ...this.state, ...msg.values };
+      // The worker echoes the whole saved state after every write. The pump has already moved
+      // on, and applying the echo rewinds the cursor so the same threads get read forever.
+      if (!this.running) this.state = { ...this.state, ...msg.values };
       return;
     }
     if (msg.type === "need-threads") {
@@ -237,6 +300,23 @@ export class LocalSearchPump {
   }
 
   private async fetchThread(id: string, urgent: boolean): Promise<void> {
+    if (this.deps.loadStored) {
+      try {
+        const stored = this.deps.loadStored([id]);
+        if (stored.length) {
+          this.deps.post({ type: "index-stored", threads: stored });
+          return;
+        }
+        // History can name a thread sync has not written yet. Fetch that one from Gmail.
+        if (!urgent) {
+          this.deps.post({ type: "thread-gone", gmailThreadIds: [id] });
+          return;
+        }
+      } finally {
+        if (!urgent) this.queued.delete(id);
+      }
+      if (!urgent) return;
+    }
     await this.spend(gmailUnits("threads.get", "full"), urgent);
     try {
       const gmail = await this.deps.gmail();
@@ -296,6 +376,10 @@ export class LocalSearchPump {
         return;
       }
     }
+    if (this.deps.localCorpus) {
+      await this.backfillLocal();
+      return;
+    }
     const token = this.state.backfill_page_token || undefined;
     await this.spend(gmailUnits("threads.list"));
     let page: GmailThreadPage;
@@ -325,6 +409,41 @@ export class LocalSearchPump {
     }
     if (phase === "recent90") this.setState({ backfill_phase: "older", backfill_page_token: "", recent_pass_complete: "1" });
     else this.setState({ backfill_phase: "done", backfill_page_token: "" });
+  }
+
+  /** Walk gmail thread ids already in mail.sqlite. No Gmail list call. */
+  private async backfillLocal(): Promise<void> {
+    const corpus = this.deps.localCorpus!();
+    if (!corpus) return;
+    const goal = String(corpus.total);
+    if (this.state.threads_goal !== goal) this.setState({ threads_goal: goal });
+    // A short all-digit token is an offset from the old pass. Thread ids are longer, and some are all digits.
+    const raw = this.state.backfill_page_token ?? "";
+    const cursor = raw !== "" && !/^\d{1,6}$/.test(raw) ? raw : "";
+    const pending = cursor ? corpus.ids.filter((id) => id > cursor) : corpus.ids;
+    const ids = pending.slice(0, LOCAL_PAGE);
+    if (ids.length === 0) {
+      this.finishLocal(corpus.ids);
+      return;
+    }
+    const answered = new Promise<void>((resolve) => {
+      this.pageWaiter = resolve;
+    });
+    this.deps.post({ type: "backfill-page", ids });
+    await answered;
+    if (!this.running) return;
+    while (this.running && (this.threads.length || this.urgent.length)) await this.step(false);
+    if (!this.running) return;
+    const last = ids[ids.length - 1]!;
+    const more = corpus.ids.some((id) => id > last);
+    if (!more) this.finishLocal(corpus.ids);
+    else this.setState({ backfill_page_token: last });
+  }
+
+  /** The on-device pass is finished. Drop index rows for threads that are not stored locally. */
+  private finishLocal(ids: string[]): void {
+    this.setState({ backfill_phase: "done", backfill_page_token: "", recent_pass_complete: "1", last_reconcile_at: String(this.deps.now()) });
+    this.deps.post({ type: "reconcile-ids", liveThreadIds: ids, complete: true });
   }
 
   /** One unit of work. Returns false when there was nothing to do. */
@@ -407,8 +526,15 @@ export class LocalSearchPump {
     }
   }
 
-  /** List every live thread id (in:anywhere), then let the worker drop the rest and queue the missing. */
+  /** Drop index rows for threads that are no longer on this Mac, and queue the ones still missing. */
   async reconcile(): Promise<void> {
+    if (this.deps.localCorpus) {
+      const corpus = this.deps.localCorpus();
+      if (!corpus) return;
+      this.deps.post({ type: "reconcile-ids", liveThreadIds: corpus.ids, complete: true });
+      this.setState({ last_reconcile_at: String(this.deps.now()) });
+      return;
+    }
     try {
       await this.spend(gmailUnits("getProfile"), true);
       const gmail = await this.deps.gmail();

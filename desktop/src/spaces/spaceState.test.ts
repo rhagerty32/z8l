@@ -15,7 +15,7 @@ import {
   TERMS_PER_QUERY,
   gmailLabelTerm,
 } from "./spaceBackfill.ts";
-import { defaultThumb, monogramLetter, nextThumbSource, reconcileThumb, swatchFor, thumbCandidates, thumbOptions } from "./spaceThumb.ts";
+import { defaultThumb, monogramLetter, nextThumbSource, reconcileThumb, sameSiteIcon, swatchFor, thumbCandidates, thumbOptions } from "./spaceThumb.ts";
 import { sanitizeSpace } from "./spaceSanitize.ts";
 import { canSync, liveSpaces, mergeCloud, rowToSpace, spaceToRow, TOMBSTONE_KEEP_MS } from "./spaceCloud.ts";
 import { rules, space } from "./spaceTestKit.ts";
@@ -77,10 +77,17 @@ test("re-run backfill resets coverage and cursors", () => {
 test("thumbnail: only the domain's own site, then the monogram", () => {
   assert.deepEqual(thumbCandidates("evolutionpgs.com"), [
     "https://evolutionpgs.com/apple-touch-icon.png",
+    "https://evolutionpgs.com/apple-touch-icon-precomposed.png",
     "https://www.evolutionpgs.com/apple-touch-icon.png",
     "https://evolutionpgs.com/favicon.ico",
+    "https://evolutionpgs.com/favicon.png",
+    "https://evolutionpgs.com/favicon.svg",
   ]);
   assert.ok(thumbCandidates("evolutionpgs.com").every((url) => new URL(url).hostname.endsWith("evolutionpgs.com")));
+  const declared = "https://evolutionpgs.com/wp-content/themes/evolution/img/favicon.png";
+  assert.equal(sameSiteIcon("evolutionpgs.com", declared), true);
+  assert.equal(sameSiteIcon("evolutionpgs.com", "https://icons.duckduckgo.com/ip3/evolutionpgs.com.ico"), false);
+  assert.equal(nextThumbSource("evolutionpgs.com", new Set(thumbCandidates("evolutionpgs.com")), [declared]), declared);
   const failed = new Set(thumbCandidates("evolutionpgs.com"));
   assert.equal(nextThumbSource("evolutionpgs.com", failed), null);
   assert.deepEqual(thumbCandidates("localhost"), []);
@@ -120,11 +127,12 @@ test("cloud rows round-trip; backfill never leaves the Mac", () => {
 test("merge: newer edit wins each way, equal timestamps converge, remote-only Spaces arrive", () => {
   const base = space({ updatedAt: 1000 });
   const localBackfill = { ...emptyBackfill(), status: "done" as const, coveredKey: ["d:evolutionpgs.com"] };
-  const local = [{ ...base, backfill: localBackfill }];
+  const local = [{ ...base, backfill: localBackfill, closedLoops: [{ id: "t", at: "2026-01-01T00:00:00.000Z" }] }];
   const remoteNewer = spaceToRow({ ...base, name: "EPGS (renamed)", rules: rules({ domains: ["evolutionpgs.com", "parkrevpass.com"] }), updatedAt: 2000 });
   const a = mergeCloud(local, [remoteNewer as unknown as Record<string, unknown>], 5000);
   assert.equal(a.spaces[0].name, "EPGS (renamed)");
   assert.deepEqual(a.spaces[0].backfill, localBackfill, "keeps this Mac's backfill");
+  assert.deepEqual(a.spaces[0].closedLoops, [{ id: "t", at: "2026-01-01T00:00:00.000Z" }]);
   assert.deepEqual(a.rebuild, [base.id]);
   assert.deepEqual(a.push, []);
 

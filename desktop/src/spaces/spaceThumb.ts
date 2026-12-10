@@ -8,12 +8,33 @@ import { isValidDomain } from "./spaceRules.ts";
 export function thumbCandidates(domain: string): string[] {
   const host = domain.trim().toLowerCase();
   if (!isValidDomain(host)) return [];
-  return [`https://${host}/apple-touch-icon.png`, `https://www.${host}/apple-touch-icon.png`, `https://${host}/favicon.ico`];
+  return [
+    `https://${host}/apple-touch-icon.png`,
+    `https://${host}/apple-touch-icon-precomposed.png`,
+    `https://www.${host}/apple-touch-icon.png`,
+    `https://${host}/favicon.ico`,
+    `https://${host}/favicon.png`,
+    `https://${host}/favicon.svg`,
+  ];
 }
 
-/** Next URL to try after `failed` ones, or null to fall back to the monogram. */
-export function nextThumbSource(domain: string, failed: ReadonlySet<string>): string | null {
-  return thumbCandidates(domain).find((url) => !failed.has(url)) ?? null;
+/** True when `url` is an http(s) image on this domain or one of its subdomains. */
+export function sameSiteIcon(domain: string, url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const root = domain.trim().toLowerCase();
+    return host === root || host.endsWith(`.${root}`);
+  } catch {
+    return false;
+  }
+}
+
+/** Next URL to try after `failed` ones, or null to fall back to the monogram. `discovered` comes from the site's own `<link rel="icon">`. */
+export function nextThumbSource(domain: string, failed: ReadonlySet<string>, discovered: readonly string[] = []): string | null {
+  const extras = discovered.filter((url) => sameSiteIcon(domain, url) && !thumbCandidates(domain).includes(url));
+  return [...thumbCandidates(domain), ...extras].find((url) => !failed.has(url)) ?? null;
 }
 
 export function monogramLetter(name: string, letter?: string): string {

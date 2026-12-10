@@ -99,7 +99,7 @@ test("a restart resumes from the saved page token; a stale token restarts the pa
   h.pump.start({ backfill_phase: "recent90", backfill_page_token: "p7", backfill_started_at: "1" });
   await until(() => h.calls.threads.includes("x"));
   h.pump.stop();
-  assert.equal(h.calls.pages[0]!.pageToken, "p7");
+  assert.equal(h.calls.pages.find((page) => page.pageToken === "p7")?.pageToken, "p7");
 
   const stale = harness({}, {
     async threadPage(args) {
@@ -116,7 +116,7 @@ test("backfill spends at most ~40 units/s (10 on battery)", async () => {
   const ids = Array.from({ length: 30 }, (_, i) => `t${i}`);
   const h = harness({ "newer_than:90d in:anywhere|": { ids } });
   const t0 = h.clock.now();
-  h.pump.start({ backfill_started_at: "1" });
+  h.pump.start({ backfill_started_at: "1", threads_goal: "1000" });
   await until(() => h.calls.threads.length === 30);
   const seconds = (h.clock.now() - t0) / 1000;
   const rate = h.pump.unitsSpent / seconds;
@@ -127,7 +127,7 @@ test("backfill spends at most ~40 units/s (10 on battery)", async () => {
   const slow = harness({ "newer_than:90d in:anywhere|": { ids: ids.slice(0, 10) } });
   slow.pump.setPower("slow");
   const s0 = slow.clock.now();
-  slow.pump.start({ backfill_started_at: "1" });
+  slow.pump.start({ backfill_started_at: "1", threads_goal: "1000" });
   await until(() => slow.calls.threads.length === 10);
   const slowRate = slow.pump.unitsSpent / ((slow.clock.now() - s0) / 1000);
   slow.pump.stop();
@@ -202,6 +202,122 @@ test("a Gmail quota error backs the pump off instead of hammering", async () => 
   await until(() => h.posted.some((m) => m.type === "index-threads"));
   h.pump.stop();
   assert.ok(h.clock.now() - t0 >= 60_000);
+});
+
+test("with a local mailbox, backfill indexes those threads and the goal is the on-device count", async () => {
+  const clock = fakeClock();
+  const posted: PumpOut[] = [];
+  const loaded: string[][] = [];
+  let pump: LocalSearchPump;
+  // eslint-disable-next-line prefer-const
+  pump = new LocalSearchPump({
+    gmail: async () => fakeGmail({}).gmail,
+    post: (msg) => {
+      posted.push(msg);
+      if (msg.type === "backfill-page") queueMicrotask(() => pump.onWorkerMessage({ type: "need-threads", gmailThreadIds: msg.ids, forPage: true }));
+    },
+    localCorpus: () => ({ total: 3, ids: ["a", "b"] }),
+    loadStored: (ids) => {
+      loaded.push(ids);
+      return ids.map((id) => ({
+        gmailThreadId: id,
+        conversationId: `c-${id}`,
+        subject: id,
+        labelIds: ["INBOX"],
+        messages: [],
+      }));
+    },
+    now: clock.now,
+    sleep: clock.sleep,
+  });
+  pump.start({});
+  await until(() => posted.some((m) => m.type === "set-state" && m.values.backfill_phase === "done"));
+  pump.stop();
+  assert.deepEqual(loaded, [["a"], ["b"]]);
+  assert.ok(posted.some((m) => m.type === "index-stored" && m.threads[0]?.gmailThreadId === "a"));
+  assert.ok(posted.some((m) => m.type === "set-state" && m.values.threads_goal === "3"));
+  assert.ok(posted.some((m) => m.type === "reconcile-ids" && m.liveThreadIds.join() === "a,b"));
+  assert.equal(posted.filter((m) => m.type === "index-threads").length, 0);
+});
+
+test("a stale state echo does not rewind the local cursor", async () => {
+  const clock = fakeClock();
+  const posted: PumpOut[] = [];
+  const pages: string[][] = [];
+  let pump: LocalSearchPump;
+  const ids = Array.from({ length: 41 }, (_, i) => `t${String(i).padStart(2, "0")}`);
+  // eslint-disable-next-line prefer-const
+  pump = new LocalSearchPump({
+    gmail: async () => fakeGmail({}).gmail,
+    post: (msg) => {
+      posted.push(msg);
+      if (msg.type === "backfill-page") {
+        pages.push(msg.ids);
+        queueMicrotask(() => pump.onWorkerMessage({ type: "need-threads", gmailThreadIds: [], forPage: true }));
+      }
+      if (msg.type === "set-state" && msg.values.backfill_page_token) {
+        queueMicrotask(() => pump.onWorkerMessage({ type: "state", values: { backfill_page_token: "" } }));
+      }
+    },
+    localCorpus: () => ({ total: ids.length, ids }),
+    loadStored: () => [],
+    now: clock.now,
+    sleep: clock.sleep,
+  });
+  pump.start({ backfill_started_at: "1" });
+  await until(() => posted.some((m) => m.type === "set-state" && m.values.backfill_phase === "done"));
+  pump.stop();
+  assert.deepEqual(pages.map((page) => page[0]), ["t00", "t40"]);
+});
+
+test("a few new threads after the pass do not restart the sidebar bar", () => {
+  const posted: PumpOut[] = [];
+  const pump = new LocalSearchPump({
+    gmail: async () => fakeGmail({}).gmail,
+    post: (msg) => posted.push(msg),
+    localCorpus: () => ({ total: 11, ids: ["a", "b"] }),
+    now: () => 1,
+    sleep: async () => {},
+  });
+  pump.start({ backfill_phase: "done", backfill_started_at: "1", threads_goal: "10" });
+  pump.stop();
+  posted.length = 0;
+  pump.noteLocalCount(11);
+  assert.ok(posted.some((m) => m.type === "set-state" && m.values.threads_goal === "11" && m.values.backfill_phase == null));
+  assert.ok(posted.some((m) => m.type === "reconcile-ids"));
+  assert.equal(posted.some((m) => m.type === "set-state" && m.values.backfill_phase === "recent90"), false);
+});
+
+test("a large batch after the pass starts the bar again", () => {
+  const posted: PumpOut[] = [];
+  const pump = new LocalSearchPump({
+    gmail: async () => fakeGmail({}).gmail,
+    post: (msg) => posted.push(msg),
+    localCorpus: () => ({ total: 200, ids: ["a"] }),
+    now: () => 1,
+    sleep: async () => {},
+  });
+  pump.start({ backfill_phase: "done", backfill_started_at: "1", threads_goal: "10" });
+  pump.stop();
+  posted.length = 0;
+  pump.noteLocalCount(200);
+  assert.ok(posted.some((m) => m.type === "set-state" && m.values.backfill_phase === "recent90" && m.values.threads_goal === "200"));
+});
+
+test("the on-device count updates the goal while a pass is still running", () => {
+  const posted: PumpOut[] = [];
+  const pump = new LocalSearchPump({
+    gmail: async () => fakeGmail({}).gmail,
+    post: (msg) => posted.push(msg),
+    localCorpus: () => ({ total: 2, ids: ["a"] }),
+    now: () => 1,
+    sleep: async () => {},
+  });
+  pump.start({ backfill_phase: "recent90", backfill_started_at: "1", threads_goal: "2" });
+  pump.stop();
+  posted.length = 0;
+  pump.noteLocalCount(5);
+  assert.ok(posted.some((m) => m.type === "set-state" && m.values.threads_goal === "5" && m.values.backfill_phase == null));
 });
 
 test("token bucket never lets more than its rate through over time", async () => {

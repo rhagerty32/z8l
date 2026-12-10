@@ -62,3 +62,10 @@ export function blobsDir(): string {
 export function spacesDbPath(): string {
   return path.join(userDataDir(), "spaces.sqlite");
 }
+
+/** Domain icons saved once, so a Space thumbnail does not fetch the site again. */
+export function spaceIconsDir(): string {
+  const dir = path.join(userDataDir(), "space-icons");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}

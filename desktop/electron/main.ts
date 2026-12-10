@@ -73,7 +73,7 @@ import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
-import { startLocalSearch } from "./localSearchHost.js";
+import { applyLocalSearchEnabled, currentLocalSearchPref, startLocalSearch } from "./localSearchHost.js";
 import { startTypingBench } from "./localSearchBench.js";
 import { syncMailWatchAgent } from "./mailWatchInstall.js";
 import {
@@ -501,6 +501,8 @@ function registerIpc() {
     syncWorker.prefetchOlder(request);
   });
   ipcMain.handle("z8l:search-mail", (_event, request: unknown) => syncWorker.searchMail(request));
+  ipcMain.handle("z8l:local-search-enabled", () => currentLocalSearchPref());
+  ipcMain.handle("z8l:set-local-search-enabled", (_event, on: unknown) => applyLocalSearchEnabled(on === true));
   ipcMain.handle("z8l:local-search-cache-threads", (_event, ids: unknown) =>
     syncWorker.cacheGmailThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").slice(0, 10) : []),
   );

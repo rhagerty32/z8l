@@ -165,9 +165,12 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
           </RailSec>
           <RailSec title="People" hint={people} gap={0}>
             {data.roster.members.slice(0, 12).map((m) => (
-              <div key={m.email} className="sp-match">
+              <div key={m.email} className="sp-match is-person">
                 <PersonAvatar email={m.email} name={m.name} people={data.people} size={20} />
-                <span className="sp-t-chip-name sp-trunc sp-grow">{m.email}</span>
+                <span className="sp-person-who">
+                  <span className="sp-t-chip-name sp-trunc">{m.name}</span>
+                  {m.name.toLowerCase() !== m.email.toLowerCase() ? <span className="sp-t-count sp-c3 sp-trunc">{m.email}</span> : null}
+                </span>
                 {m.matchedBy.kind === "email" ? <AtSign aria-hidden /> : <Globe aria-hidden />}
               </div>
             ))}

@@ -8,7 +8,6 @@ export const DEFAULT_SIDEBAR_MAILBOXES = [
   "view:social",
   "view:promotions",
   "view:forums",
-  "box:spaces",
   "box:sent",
   "box:drafts",
   "box:archive",
@@ -161,7 +160,6 @@ export const SIDEBAR_PAGES: SidebarPage[] = [
   { id: "view:promotions", label: "Promotions", icon: "promotions", detail: "", group: "tabs", defaultOn: true },
   { id: "view:updates", label: "Updates", icon: "updates", detail: "", group: "tabs", defaultOn: true },
   { id: "view:forums", label: "Forums", icon: "forums", detail: "", group: "tabs", defaultOn: true },
-  { id: "box:spaces", label: "Spaces", icon: "spaces", detail: "Mail grouped by people and domains.", group: "mailboxes", defaultOn: true },
   { id: "box:all", label: "All Mail", icon: "allMail", detail: "Every message except Spam and Trash.", group: "mailboxes", defaultOn: true },
   { id: "box:sent", label: "Sent", icon: "sent", detail: "Off keeps sent mail in your Inbox.", group: "mailboxes", defaultOn: false },
   { id: "box:drafts", label: "Drafts", icon: "drafts", detail: "", group: "mailboxes", defaultOn: true },
@@ -171,6 +169,7 @@ export const SIDEBAR_PAGES: SidebarPage[] = [
   { id: "box:snoozed", label: "Snoozed", icon: "snooze", detail: "", group: "mailboxes", defaultOn: true },
   { id: "box:scheduled", label: "Scheduled", icon: "schedule", detail: "", group: "mailboxes", defaultOn: true },
   { id: "group:labels", label: "Labels", icon: "tag", detail: "", group: "other", defaultOn: true },
+  { id: "group:spaces", label: "Spaces", icon: "spaces", detail: "Mail grouped by people and domains.", group: "other", defaultOn: true },
 ];
 
 const PAGE_BY_ID = new Map(SIDEBAR_PAGES.map((page) => [page.id, page]));
@@ -183,7 +182,8 @@ export function sidebarPage(id: string): SidebarPage | undefined {
 export function sanitizeSidebarItems(value: unknown): Record<string, boolean> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const out: Record<string, boolean> = {};
-  for (const [id, on] of Object.entries(value as Record<string, unknown>)) {
+  for (const [rawId, on] of Object.entries(value as Record<string, unknown>)) {
+    const id = rawId === "box:spaces" ? "group:spaces" : rawId;
     const page = PAGE_BY_ID.get(id);
     if (!page || page.lock || typeof on !== "boolean" || on === page.defaultOn) continue;
     out[id] = on;

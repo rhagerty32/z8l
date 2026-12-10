@@ -252,6 +252,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <DownloadFolderSetting />
 
+        <LocalSearchSetting />
+
         <GeneralSection
           kicker="Muted threads"
           note="Mute a thread from the inspector or its context menu. Muted threads stay unread but never banner."
@@ -630,6 +632,28 @@ function UpdatesSection() {
         </div>
       ) : null}
     </GeneralSection>
+  );
+}
+
+function LocalSearchSetting() {
+  const api = desktopAPI();
+  const [pref, setPref] = useState<{ enabled: boolean; locked: boolean } | null>(null);
+  useEffect(() => {
+    if (!api?.localSearch?.status) return;
+    void api.localSearch.status().then(setPref);
+  }, [api]);
+  if (!api?.localSearch?.setEnabled) return null;
+  const enabled = pref?.enabled ?? true;
+  return (
+    <GeneralSection
+      kicker="Search"
+      note={
+        pref?.locked
+          ? "Z8L_LOCAL_SEARCH is set, so this switch cannot change it."
+          : "Search the mail already on this Mac, including by meaning. Turn this off to use Gmail search only."
+      }
+      extra={<PrefSwitch label="Local search" on={enabled} disabled={pref?.locked} onChange={(on) => void api.localSearch?.setEnabled?.(on).then(setPref)} />}
+    />
   );
 }
 

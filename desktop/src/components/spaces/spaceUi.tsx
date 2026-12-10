@@ -1,16 +1,20 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 import { initialsFrom } from "../../person";
 import type { Person } from "../../types";
 import { Avatar } from "../Avatar";
 import type { Space, SpaceThumb } from "../../spaces/spaceTypes";
-import { SWATCH_FILL, monogramLetter, nextThumbSource, swatchFor as swatchForName } from "../../spaces/spaceThumb";
+import { SWATCH_FILL, monogramLetter, swatchFor as swatchForName } from "../../spaces/spaceThumb";
 import { displayName } from "../../spaces/spacePeople";
-import { useSpaces } from "../../spaces/spacesStore";
+import { ensureDomainIcon, useSpaces } from "../../spaces/spacesStore";
 
 /** Space thumbnail: the domain's own icon, a custom upload, or a monogram when neither loads. */
 export function SpaceThumbView({ space, thumb, size = "sm" }: { space: Pick<Space, "name">; thumb: SpaceThumb; size?: "sm" | "md" | "lg" }) {
-  const [failed, setFailed] = useState<Set<string>>(() => new Set());
-  const bundled = useSpaces((s) => (thumb.kind === "domain" ? s.domainIcons[thumb.domain] : undefined));
+  const domain = thumb.kind === "domain" ? thumb.domain : "";
+  useEffect(() => {
+    if (domain) ensureDomainIcon(domain);
+  }, [domain]);
+  const bundled = useSpaces((s) => (domain ? s.domainIcons[domain] : undefined));
   const cls = `sp-thumb${size === "sm" ? "" : ` is-${size}`}`;
   if (thumb.kind === "custom") {
     return (
@@ -20,11 +24,10 @@ export function SpaceThumbView({ space, thumb, size = "sm" }: { space: Pick<Spac
     );
   }
   if (thumb.kind === "domain") {
-    const src = bundled ?? nextThumbSource(thumb.domain, failed);
-    if (src) {
+    if (bundled) {
       return (
         <span className={`${cls} is-logo`} aria-hidden>
-          <img src={src} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed((prev) => new Set(prev).add(src))} />
+          <img src={bundled} alt="" draggable={false} />
         </span>
       );
     }
@@ -89,15 +92,23 @@ export function Prop({ k, icon, children, tone }: { k: string; icon?: ReactNode;
   );
 }
 
-export function GroupHead({ icon, title, count, hint, warn }: { icon: ReactNode; title: string; count?: number | null; hint?: ReactNode; warn?: boolean }) {
+export function GroupHead({ icon, title, count, hint, warn, children }: { icon: ReactNode; title: string; count?: number | null; hint?: ReactNode; warn?: boolean; children?: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  const hintNode = typeof hint === "string" ? <span className="sp-t-count sp-c3">{hint}</span> : hint;
   return (
-    <div className={warn ? "sp-group-head is-warn" : "sp-group-head"}>
-      {icon}
-      <span className="sp-t-label">{title}</span>
-      {count !== undefined && count !== null ? <span className="sp-t-list-count">{count}</span> : null}
-      <span className="sp-grow" />
-      {typeof hint === "string" ? <span className="sp-t-count sp-c3">{hint}</span> : hint}
-    </div>
+    <>
+      <div className={warn ? "sp-group-head is-warn" : "sp-group-head"}>
+        <button type="button" className="sp-group-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          <ChevronDown className={open ? "sp-group-chevron" : "sp-group-chevron is-shut"} aria-hidden />
+          {icon}
+          <span className="sp-t-label">{title}</span>
+          {count !== undefined && count !== null ? <span className="sp-t-list-count">{count}</span> : null}
+          <span className="sp-grow" />
+        </button>
+        {hintNode}
+      </div>
+      {open ? children : null}
+    </>
   );
 }
 

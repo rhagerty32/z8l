@@ -51,10 +51,46 @@ function bodyText(message: Message): string {
   return message.body.replace(/<[^>]+>/g, " ");
 }
 
+const CALENDAR_SUBJECT =
+  /^(?:updated invitation|invitation|accepted|declined|tentatively accepted|tentative|canceled|cancelled|proposed new time)(?: with note)?:.+\s@\s+/i;
+const MEETING_CARD = /\b(microsoft teams meeting|zoom meeting|google meet|webex|join (?:your |the )?(?:teams )?meeting|meeting id:)\b/i;
+
+/** Drop the join card, its URL (the `?` is not a question), and the underscore rules around it. */
+function stripInviteBoilerplate(text: string): string {
+  return text
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/_{5,}|-{5,}|—{3,}/g, " ")
+    .replace(/\b(microsoft teams meeting|google meet|zoom meeting|webex meeting)\b/gi, " ")
+    .replace(/\bjoin(?: your| the)?(?: teams)? meeting:?\s*/gi, " ")
+    .replace(/\bjoin:\s*/gi, " ")
+    .replace(/\bmeeting id:\s*[\d\s]+/gi, " ")
+    .replace(/\bpasscode:\s*\S+/gi, " ")
+    .replace(/\bneed help\??(?:\s*\|?\s*system reference)?/gi, " ")
+    .replace(/\bfor organizers:\s*meeting options/gi, " ")
+    .replace(/\b(you(?:'|’)re invited|you are invited|has invited you|rsvp)\b/gi, " ");
+}
+
+function hasCalendarFile(message: Message): boolean {
+  return message.attachments.some((a) => /\.ics$/i.test(a.filename) || a.mimeType === "text/calendar" || a.mimeType === "application/ics");
+}
+
+/**
+ * A calendar invite, RSVP, or bare meeting card. A question written next to the card still counts,
+ * so only the boilerplate (join link, "Need help?", .ics) is ignored.
+ */
+export function isCalendarInvite(args: { subject: string; message: Message | null; text: string }): boolean {
+  const stripped = stripInviteBoilerplate(args.text);
+  if (ASK.test(stripped) || PROMISE.test(stripped)) return false;
+  const bare = args.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, "").trim();
+  if (CALENDAR_SUBJECT.test(bare)) return true;
+  if (args.message && hasCalendarFile(args.message)) return true;
+  return MEETING_CARD.test(args.text);
+}
+
 /**
  * Who owes the next reply on each thread, from the last real message. Their question -> you owe
- * them. Your question, or their promise with a deadline -> they owe you. Drafts, scheduled sends
- * and automated senders never open a loop. Oldest first, like the mockup.
+ * them. Your question, or their promise with a deadline -> they owe you. Drafts, scheduled sends,
+ * automated senders, and calendar invites never open a loop. Oldest first, like the mockup.
  */
 export function openLoops(args: {
   threads: Conversation[];
@@ -74,6 +110,7 @@ export function openLoops(args: {
     const from = normalizeAddress(last?.from ?? thread.lastFrom ?? "");
     if (!from) continue;
     const text = last ? bodyText(last) : (thread.preview ?? "");
+    if (isCalendarInvite({ subject: thread.subject, message: last, text })) continue;
     const since = last?.sentAt ?? thread.lastMessageAt;
     const days = Math.max(0, Math.floor((args.now - Date.parse(since)) / DAY_MS));
     const fromSelf = args.self.has(from) || Boolean(last?.fromSelf);
@@ -124,6 +161,16 @@ export function openLoops(args: {
   }
   const oldestFirst = (a: OpenLoop, b: OpenLoop) => Date.parse(a.since) - Date.parse(b.since);
   return { youOwe: youOwe.sort(oldestFirst), theyOwe: theyOwe.sort(oldestFirst) };
+}
+
+/** Drop loops the user already marked done, unless a newer message has arrived since. */
+export function withoutClosed(loops: { youOwe: OpenLoop[]; theyOwe: OpenLoop[] }, closed: readonly { id: string; at: string }[]): { youOwe: OpenLoop[]; theyOwe: OpenLoop[] } {
+  const at = new Map(closed.map((item) => [item.id, Date.parse(item.at)]));
+  const open = (loop: OpenLoop) => {
+    const closedAt = at.get(loop.conversationID);
+    return closedAt === undefined || Date.parse(loop.since) > closedAt;
+  };
+  return { youOwe: loops.youOwe.filter(open), theyOwe: loops.theyOwe.filter(open) };
 }
 
 export function daysLabel(days: number): string {

@@ -92,11 +92,14 @@ export async function grantScopes(scopes: string[]): Promise<void> {
   cancelGoogleSignIn();
   const pkce = makePKCE();
   const state = randomURLSafe();
+  // Ask for the scopes already stored plus the new one. prompt=consent issues a new refresh
+  // token, and that token only covers the scopes in this request.
+  const requested = [...new Set([...session.scopes, ...missing])];
   const { code, redirectUri } = await waitForCode({
     state,
     challenge: pkce.challenge,
     clientID,
-    scopes: missing,
+    scopes: requested,
     loginHint: session.email,
   });
   const tokens = await exchangeCode({
@@ -108,7 +111,7 @@ export async function grantScopes(scopes: string[]): Promise<void> {
   const granted = (tokens.scope ?? "").split(/\s+/).filter(Boolean);
   const nextScopes = [...new Set([...session.scopes, ...granted])];
   if (missing.some((scope) => !nextScopes.includes(scope))) {
-    throw new GoogleAuthError("Google did not grant filter access.");
+    throw new GoogleAuthError("Google did not grant the extra access.");
   }
   const current = tokenStore.load() ?? session;
   tokenStore.save({
@@ -264,11 +267,19 @@ export async function refreshAccessToken(session: GoogleSession): Promise<Google
   const secret = googleConfig.clientSecret();
   if (secret) body.set("client_secret", secret);
   const payload = await postToken(body);
+  const latest = tokenStore.load() ?? session;
+  // A grant can replace the refresh token while this refresh is in flight. Saving the old
+  // result would wipe the new scopes and put back an access token that lacks them.
+  if (latest.refreshToken && session.refreshToken && latest.refreshToken !== session.refreshToken) {
+    return refreshAccessToken(latest);
+  }
+  const fromRefresh = (payload.scope ?? "").split(/\s+/).filter(Boolean);
   const next: GoogleSession = {
-    ...session,
+    ...latest,
     accessToken: payload.access_token,
     expiry: Date.now() + payload.expires_in * 1000,
-    refreshToken: payload.refresh_token || session.refreshToken,
+    refreshToken: payload.refresh_token || latest.refreshToken,
+    scopes: fromRefresh.length ? [...new Set([...latest.scopes, ...fromRefresh])] : latest.scopes,
   };
   tokenStore.save(next);
   return next;

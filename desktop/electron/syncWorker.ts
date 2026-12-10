@@ -1256,18 +1256,25 @@ class SyncWorker {
     }
   }
 
-  /** Events for Spaces: a year back, two months ahead. A revoked grant drops the scope so the banner comes back. */
+  /** Events for Spaces: a year back, two months ahead. A missing scope drops the grant. Any other failure stays visible. */
   async calendarEvents(): Promise<{ events: CalendarEventRow[] } | { error: string; revoked?: boolean }> {
     if (!this.live) return { events: [] };
     if (!calendarGranted(tokenStore.load()?.scopes)) return { error: "Calendar is not connected.", revoked: true };
+    const load = async (forceRefresh: boolean) => fetchCalendarEvents(await validAccessToken(forceRefresh), calendarWindow(Date.now()));
     try {
-      const token = await validAccessToken();
-      return { events: await fetchCalendarEvents(token, calendarWindow(Date.now())) };
+      return { events: await load(false) };
     } catch (error) {
       if (error instanceof CalendarScopeError) {
-        dropGrantedScope(CALENDAR_SCOPE);
-        return { error: error.message, revoked: true };
+        try {
+          return { events: await load(true) };
+        } catch (again) {
+          if (!(again instanceof CalendarScopeError)) return { error: messageOf(again) };
+          console.log("[z8l] calendar: token has no calendar scope after refresh");
+          dropGrantedScope(CALENDAR_SCOPE);
+          return { error: again.message, revoked: true };
+        }
       }
+      console.log("[z8l] calendar:", messageOf(error));
       return { error: messageOf(error) };
     }
   }
@@ -2943,8 +2950,8 @@ function sniffAttachmentMime(bytes: Buffer, filename: string): string {
   if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
     return "application/pdf";
   }
-  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) return "application/zip";
-  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return "application/gzip";
+  // .xlsx and .docx are zip files. The name has to win, or a spreadsheet is fetched as application/zip
+  // and the preview treats it as a generic archive.
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
   const byExt: Record<string, string> = {
     png: "image/png",
@@ -2955,10 +2962,20 @@ function sniffAttachmentMime(bytes: Buffer, filename: string): string {
     bmp: "image/bmp",
     pdf: "application/pdf",
     txt: "text/plain",
+    csv: "text/csv",
+    tsv: "text/tab-separated-values",
+    xls: "application/vnd.ms-excel",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    xlsm: "application/vnd.ms-excel.sheet.macroenabled.12",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     zip: "application/zip",
     gz: "application/gzip",
   };
-  return byExt[ext] ?? "application/octet-stream";
+  if (byExt[ext]) return byExt[ext];
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) return "application/zip";
+  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return "application/gzip";
+  return "application/octet-stream";
 }
 
 export const syncWorker = new SyncWorker();

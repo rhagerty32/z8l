@@ -1,5 +1,5 @@
 import type { IpcMain } from "electron";
-import { spacesDbPath } from "./paths.js";
+import { spaceIconsDir, spacesDbPath } from "./paths.js";
 import { SpacesDb, type SpacesSnapshot } from "./spacesDb.js";
 import type { syncWorker as SyncWorkerInstance } from "./syncWorker.js";
 import { relayConfig, uiPreviewConfig } from "./config.js";
@@ -7,6 +7,7 @@ import { validAccessToken } from "./oauth.js";
 import { tokenStore } from "./tokenStore.js";
 import { SpacesCloud } from "./spacesCloud.js";
 import { threadMeta } from "./spaceMeta.js";
+import { localDomainIcon } from "./spaceIcon.js";
 import { mailStore } from "./mailStore.js";
 
 let cloud: SpacesCloud | null = null;
@@ -55,6 +56,10 @@ export function registerSpacesIpc(ipcMain: IpcMain, worker: typeof SyncWorkerIns
     } catch {
       return 0;
     }
+  });
+  ipcMain.handle("z8l:spaces-domain-icon", (_event, domain: unknown) => {
+    if (uiPreviewConfig.isEnabled() || typeof domain !== "string") return null;
+    return localDomainIcon(domain, { dir: spaceIconsDir() });
   });
   ipcMain.handle("z8l:spaces-thread-meta", (_event, ids: unknown) => {
     if (uiPreviewConfig.isEnabled()) return {};

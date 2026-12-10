@@ -129,7 +129,27 @@ export class CalendarScopeError extends Error {
   }
 }
 
-/** Every event in the window, a page at a time. A 401/403 means the grant is gone. */
+const SCOPE_REASONS = new Set(["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"]);
+
+/** A 401, or a 403 that says the token lacks calendar.readonly. Other 403s (API disabled) are ordinary errors. */
+export function calendarAuthFailure(status: number, body: string): CalendarScopeError | Error | null {
+  if (status === 401) return new CalendarScopeError();
+  if (status !== 403) return null;
+  let reason = "";
+  let message = "";
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown; status?: unknown; errors?: { reason?: unknown }[] } };
+    message = typeof parsed.error?.message === "string" ? parsed.error.message : "";
+    reason = typeof parsed.error?.errors?.[0]?.reason === "string" ? parsed.error.errors[0].reason : "";
+    if (!reason && typeof parsed.error?.status === "string") reason = parsed.error.status;
+  } catch {
+    message = body.trim();
+  }
+  if (SCOPE_REASONS.has(reason) || /insufficient authentication scopes/i.test(message)) return new CalendarScopeError();
+  return new Error(message || `Google Calendar returned ${status}`);
+}
+
+/** Every event in the window, a page at a time. A missing scope throws CalendarScopeError. */
 export async function fetchCalendarEvents(
   token: string,
   window: { timeMin: string; timeMax: string },
@@ -141,8 +161,10 @@ export async function fetchCalendarEvents(
     const response = await fetchImpl(calendarEventsURL({ ...window, pageToken }), {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (response.status === 401 || response.status === 403) throw new CalendarScopeError();
-    if (!response.ok) throw new Error(`Google Calendar returned ${response.status}`);
+    if (!response.ok) {
+      const failure = calendarAuthFailure(response.status, await response.text());
+      throw failure ?? new Error(`Google Calendar returned ${response.status}`);
+    }
     const body = (await response.json()) as { items?: unknown[]; nextPageToken?: unknown };
     for (const item of body.items ?? []) {
       const row = mapCalendarEvent(item);

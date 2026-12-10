@@ -124,7 +124,7 @@ export function mergeCloud(local: Space[], remoteRows: Record<string, unknown>[]
       continue;
     }
     if (theirs.updatedAt > mine.updatedAt) {
-      const adopted: Space = { ...theirs, backfill: mine.backfill };
+      const adopted: Space = { ...theirs, backfill: mine.backfill, closedLoops: mine.closedLoops };
       if (JSON.stringify(theirs.rules) !== JSON.stringify(mine.rules) && !theirs.deletedAt) rebuild.push(mine.id);
       spaces.push(adopted);
     } else if (mine.updatedAt > theirs.updatedAt) {

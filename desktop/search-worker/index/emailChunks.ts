@@ -4,7 +4,7 @@ import type { GmailThread } from "../../electron/gmailApi.ts";
 import { stripLegalAndBanners } from "../../src/emailPeel.ts";
 import { chunkText, cleanText } from "./chunker.ts";
 import { fileTypesField, isExtractable, MAX_ATTACHMENT_BYTES } from "./fileTypes.ts";
-import type { AttachmentNeed } from "../protocol.ts";
+import type { AttachmentNeed, StoredSearchThread } from "../protocol.ts";
 
 // Inline images become a short placeholder instead of big base64 data URLs nobody indexes.
 setInlineImageSink(() => "about:blank");
@@ -166,6 +166,73 @@ export function threadToDocs(raw: GmailThread, accountEmail: string, labelNames:
       out.attachments.push({
         gmailMessageId,
         attachmentId: file.gmailAttachmentID,
+        partId: file.partId,
+        filename: file.filename,
+        mimeType: file.mimeType ?? "",
+        size: file.byteCount,
+      });
+    }
+  }
+  return out;
+}
+
+/** Mail already on disk → the same index docs, without downloading the thread from Gmail again. */
+export function storedThreadToDocs(thread: StoredSearchThread, labelNames: LabelNames): ThreadDocs {
+  const out: ThreadDocs = {
+    gmailThreadId: thread.gmailThreadId,
+    messageIds: thread.messages.map((message) => message.gmailMessageId),
+    docs: [],
+    attachments: [],
+  };
+  const labelIds = thread.labelIds;
+  if (labelIds.includes("DRAFT")) return out;
+  for (const message of thread.messages) {
+    if (!message.gmailMessageId || message.draft || message.scheduled) continue;
+    if (message.reactionTo && thread.messages.some((other) => other !== message && other.rfcMessageId === message.reactionTo && !other.reactionTo)) continue;
+    const fromAddr = message.from.toLowerCase();
+    const fromName = message.fromName;
+    const recipients = message.recipients.map((email) => email.toLowerCase());
+    const sentAt = Date.parse(message.sentAt) || 0;
+    let body = stripLegalAndBanners(message.body ?? "");
+    const forward = forwardedText(body, message.quotedBody);
+    let forwardFrom = "";
+    if (forward) {
+      body = stripLegalAndBanners(forward.text);
+      forwardFrom = forward.forwardFrom;
+    }
+    const text = cleanText(body);
+    const participants = [fromName, fromAddr, ...recipients, forwardFrom].filter(Boolean).join(" ");
+    const files = message.attachments.filter((file) => file.filename);
+    const filenames = files.map((file) => file.filename).join(" ");
+    const labels = labelFields(labelIds, labelNames);
+    const automated = message.automated || AUTOMATED_LABELS.some((label) => labelIds.includes(label));
+    const embedHeader = [thread.subject, fromName || fromAddr, isoDay(sentAt)].filter(Boolean).join(" · ");
+    const chunks = chunkText(text).map((chunk) => ({ text: chunk, header: embedHeader }));
+    out.docs.push({
+      gmailThreadId: thread.gmailThreadId,
+      gmailMessageId: message.gmailMessageId,
+      conversationId: thread.conversationId,
+      fromAddr,
+      fromName,
+      toAddrs: padded(recipients),
+      participants,
+      subject: thread.subject,
+      sentAt,
+      ...labels,
+      hasAttachment: files.length > 0,
+      fileTypes: fileTypesField(files),
+      filenames,
+      automated,
+      contentSha: sha256(JSON.stringify([thread.subject, participants, filenames, text])),
+      chunks,
+    });
+    for (const file of files) {
+      if (!file.attachmentId || !file.partId) continue;
+      if (file.byteCount > MAX_ATTACHMENT_BYTES) continue;
+      if (!isExtractable(file.filename, file.mimeType)) continue;
+      out.attachments.push({
+        gmailMessageId: message.gmailMessageId,
+        attachmentId: file.attachmentId,
         partId: file.partId,
         filename: file.filename,
         mimeType: file.mimeType ?? "",

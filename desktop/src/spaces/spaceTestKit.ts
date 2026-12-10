@@ -38,6 +38,7 @@ export function space(over: Partial<Space> = {}): Space {
     rules: rules({ domains: ["evolutionpgs.com"] }),
     muted: [],
     pins: [],
+    closedLoops: [],
     note: "",
     offlineAttachments: false,
     createdAt: 1_000,

@@ -28,6 +28,18 @@ function keywordRules(v: unknown): SpaceKeywordRule[] {
     .map((r) => ({ kind: r.kind!, value: r.value!.trim().slice(0, 120) }));
 }
 
+function closedLoops(v: unknown): { id: string; at: string }[] {
+  if (!Array.isArray(v)) return [];
+  const out: { id: string; at: string }[] = [];
+  for (const raw of v) {
+    const item = raw as Partial<{ id: string; at: string }>;
+    if (typeof item.id !== "string" || !item.id || item.id.length > 200) continue;
+    if (typeof item.at !== "string" || !Number.isFinite(Date.parse(item.at))) continue;
+    out.push({ id: item.id, at: item.at });
+  }
+  return out.slice(-500);
+}
+
 function pins(v: unknown): SpacePin[] {
   if (!Array.isArray(v)) return [];
   const out: SpacePin[] = [];
@@ -80,6 +92,7 @@ export function sanitizeSpace(raw: unknown): Space | null {
     rules,
     muted: strs(r.muted).map((e) => e.toLowerCase()),
     pins: pins(r.pins),
+    closedLoops: closedLoops(r.closedLoops),
     note: str(r.note, 4000),
     noteEditedAt: num(r.noteEditedAt),
     offlineAttachments: r.offlineAttachments === true,

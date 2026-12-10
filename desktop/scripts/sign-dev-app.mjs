@@ -1,6 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { signApp } from "@electron/osx-sign";
+import { sign as signApp } from "@electron/osx-sign";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const [app, identity, profile] = process.argv.slice(2);

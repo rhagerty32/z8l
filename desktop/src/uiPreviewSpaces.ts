@@ -223,6 +223,7 @@ function space(id: string, name: string, extra: Partial<Space>): Space {
     rules: { domains: [], emails: [], exclusions: [], keywordRules: [] },
     muted: [],
     pins: [],
+    closedLoops: [],
     note: "",
     offlineAttachments: false,
     createdAt: now - 40 * 86_400_000,

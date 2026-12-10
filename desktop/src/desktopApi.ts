@@ -438,12 +438,15 @@ export type DesktopAPI = {
   prefetchOlder?: (request: LoadOlderRequest) => Promise<void>;
   /** One page of Gmail search across the whole mailbox. */
   searchMail?: (request: SearchMailRequest) => Promise<SearchMailResult>;
-  /** Local hybrid search over a MessagePort to the search process. Absent or disconnected when the flag is off. */
+  /** Local hybrid search over a MessagePort to the search process. Disconnected when the setting is off. */
   localSearch?: {
     connected(): boolean;
     query(message: import("../search-worker/protocol.ts").RendererToSearch): boolean;
     onMessage(callback: (message: import("../search-worker/protocol.ts").SearchToRenderer) => void): () => void;
     cacheThreads(gmailThreadIDs: string[]): Promise<string[]>;
+    /** Saved choice. `locked` means `Z8L_LOCAL_SEARCH` is forcing the value. */
+    status(): Promise<{ enabled: boolean; locked: boolean }>;
+    setEnabled(on: boolean): Promise<{ enabled: boolean; locked: boolean }>;
   };
   /** Command-bar Files: one page of Gmail mail with files, cached into the mailbox. */
   searchFiles?: (request: SearchFilesRequest) => Promise<SearchFilesResult>;
@@ -496,6 +499,8 @@ export type DesktopAPI = {
   /** Spaces sync with Supabase, as the Supabase user linked to the signed-in Google account. */
   /** Header-only copies (sender, recipients, files, short excerpt) of the given threads from the local cache. */
   spacesThreadMeta?: (ids: string[]) => Promise<Record<string, Message[]>>;
+  /** The domain icon saved on this Mac, as a data URL. Null when the site has none. */
+  spacesDomainIcon?: (domain: string) => Promise<string | null>;
   spacesCloudStatus?: () => Promise<{ configured: boolean; signedIn: boolean; userId: string | null }>;
   spacesCloudPull?: () => Promise<SpacesCloudResult<{ rows: Record<string, unknown>[]; settings: Record<string, unknown> | null; userId: string }>>;
   spacesCloudPush?: (rows: Record<string, unknown>[]) => Promise<SpacesCloudResult<{ written: number }>>;

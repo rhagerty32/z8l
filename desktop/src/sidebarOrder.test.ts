@@ -47,7 +47,6 @@ test("a hidden mailbox stays beside its old neighbor", () => {
     "view:social",
     "view:promotions",
     "view:forums",
-    "box:spaces",
     "box:sent",
     "box:trash",
     "box:drafts",
@@ -66,7 +65,6 @@ test("the built-in order matches the sidebar before anyone drags it", () => {
     "view:social",
     "view:promotions",
     "view:forums",
-    "box:spaces",
     "box:sent",
     "box:drafts",
     "box:archive",
@@ -82,7 +80,7 @@ test("rows missing from a dragged order land at the end", () => {
   const saved = ["box:trash", "view:primary", "box:drafts", "box:archive", "box:spam", "box:snoozed", "box:scheduled", "box:sent"];
   const ordered = orderSidebarItems(ids, saved, (id) => id);
   assert.deepEqual(ordered.slice(0, 8), saved);
-  assert.deepEqual(ordered.slice(8), ["box:all", "view:updates", "view:social", "view:promotions", "view:forums", "box:spaces"]);
+  assert.deepEqual(ordered.slice(8), ["box:all", "view:updates", "view:social", "view:promotions", "view:forums"]);
 });
 
 test("defaults match today's sidebar: Sent starts off", () => {
@@ -115,6 +113,7 @@ test("a bad saved sidebarItems value is cleaned up", () => {
     sanitizeSidebarItems({ "view:social": false, "view:unread": "yes", "nope": false, "box:spam": true, "box:drafts": false }),
     { "view:social": false, "box:drafts": false },
   );
+  assert.deepEqual(sanitizeSidebarItems({ "box:spaces": false }), { "group:spaces": false });
 });
 
 test("Hide then Undo puts the sidebar back exactly", () => {

@@ -17,6 +17,8 @@ export type SpacesState = {
   selectedId: string | null;
   tab: SpaceTab;
   configuring: boolean;
+  /** The open thread was chosen from Open loops, so the reader offers a way back. */
+  loopReturn: boolean;
   listQuery: string;
   listSearchOpen: boolean;
   calendar: CalendarAccess;
@@ -43,6 +45,49 @@ export type SpacesCloudState = {
 };
 
 const LOCAL_KEY = "z8l.spaces.v1";
+const ICON_KEY = "z8l.spaceIcons.v1";
+
+function readStoredIcons(): Record<string, string> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = JSON.parse(localStorage.getItem(ICON_KEY) ?? "{}") as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [domain, src] of Object.entries(raw)) {
+      if (typeof src === "string" && src.startsWith("data:image/") && src.length < 200_000) out[domain] = src;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredIcons(icons: Record<string, string>): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(ICON_KEY, JSON.stringify(icons));
+  } catch {
+    /* a full disk cache still serves the next launch through the main process */
+  }
+}
+
+const iconJobs = new Map<string, Promise<void>>();
+
+/** Fetch a domain icon once. A saved copy is reused and shown on the next launch with no network. */
+export function ensureDomainIcon(domain: string): void {
+  if (!domain || state.preview || state.domainIcons[domain] || iconJobs.has(domain)) return;
+  const api = desktopAPI();
+  if (!api?.spacesDomainIcon) return;
+  const job = api
+    .spacesDomainIcon(domain)
+    .then((src) => {
+      if (!src || !src.startsWith("data:image/") || state.preview) return;
+      const domainIcons = { ...state.domainIcons, [domain]: src };
+      set({ domainIcons });
+      writeStoredIcons(domainIcons);
+    })
+    .catch(() => {});
+  iconJobs.set(domain, job);
+}
 
 let state: SpacesState = {
   loaded: false,
@@ -50,6 +95,7 @@ let state: SpacesState = {
   selectedId: null,
   tab: "overview",
   configuring: false,
+  loopReturn: false,
   listQuery: "",
   listSearchOpen: false,
   calendar: { granted: false, dismissed: false, pending: false, error: null },
@@ -58,7 +104,7 @@ let state: SpacesState = {
   preview: false,
   dbBytes: 0,
   cloud: { status: "off", lastSyncedAt: null, error: null },
-  domainIcons: {},
+  domainIcons: readStoredIcons(),
   meta: {},
   metaStamp: {},
 };
@@ -190,6 +236,7 @@ export async function loadSpaces(): Promise<void> {
     calendar: { ...state.calendar, granted, dismissed },
   });
   void api?.spacesBytes?.().then((dbBytes) => set({ dbBytes }), () => {});
+  for (const domain of new Set(spaces.flatMap((space) => space.rules.domains))) ensureDomainIcon(domain);
   void syncCloud();
   // Edits on another Mac show up within minutes, and right away when this window comes back.
   if (typeof window !== "undefined" && api?.spacesCloudPull) {
@@ -253,8 +300,35 @@ export const spacesActions = {
   select(id: string) {
     set({ selectedId: id, configuring: false, tab: state.selectedId === id ? state.tab : "overview" });
   },
+  /** Sidebar drag order. Tombstones stay after the live list. This Mac only. */
+  reorder(ids: string[]) {
+    set((prev) => {
+      const byId = new Map(prev.spaces.map((space) => [space.id, space]));
+      const seen = new Set<string>();
+      const next: Space[] = [];
+      for (const id of ids) {
+        const space = byId.get(id);
+        if (!space || seen.has(id)) continue;
+        seen.add(id);
+        next.push(space);
+      }
+      for (const space of prev.spaces) {
+        if (seen.has(space.id)) continue;
+        next.push(space);
+      }
+      return { spaces: next };
+    });
+    persist();
+  },
   setTab(tab: SpaceTab) {
-    set({ tab, configuring: false });
+    set({ tab, configuring: false, loopReturn: false });
+  },
+  /** Open a thread from the Open loops list. The reader shows a way back. */
+  openLoop() {
+    set({ tab: "threads", configuring: false, loopReturn: true });
+  },
+  backToLoops() {
+    set({ tab: "overview", configuring: false, loopReturn: false });
   },
   configure(open: boolean) {
     set({ configuring: open });
@@ -279,6 +353,7 @@ export const spacesActions = {
       rules: clean,
       muted: [],
       pins: [],
+      closedLoops: [],
       note: "",
       offlineAttachments: false,
       createdAt: now,
@@ -336,6 +411,20 @@ export const spacesActions = {
 
   unpin(id: string, pinId: string) {
     editSpace(id, (s) => ({ ...s, pins: s.pins.filter((p) => p.id !== pinId) }));
+  },
+
+  /** Hide these loops until a newer message arrives on the thread. */
+  closeLoops(id: string, items: { id: string; at: string }[]) {
+    if (!items.length) return;
+    editSpace(id, (s) => {
+      const map = new Map((s.closedLoops ?? []).map((item) => [item.id, item.at]));
+      for (const item of items) {
+        const prev = map.get(item.id);
+        if (!prev || Date.parse(item.at) >= Date.parse(prev)) map.set(item.id, item.at);
+      }
+      const closedLoops = [...map].slice(-500).map(([loopId, at]) => ({ id: loopId, at }));
+      return { ...s, closedLoops };
+    });
   },
 
   setNote(id: string, note: string) {
@@ -469,7 +558,7 @@ export async function refreshCalendar(): Promise<void> {
   if ("events" in result) {
     set({ events: sanitizeEvents(result.events), eventsFetchedAt: Date.now() });
   } else if (result.revoked) {
-    set({ events: [], calendar: { ...state.calendar, granted: false, error: null } });
+    set({ events: [], calendar: { ...state.calendar, granted: false, error: result.error } });
   } else {
     set({ calendar: { ...state.calendar, error: result.error } });
   }

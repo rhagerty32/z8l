@@ -199,7 +199,7 @@ export type AppState = {
   replyBccByThread: Record<string, string[]>;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
-  /** Spaces is selected in the sidebar: the Spaces list and a Space replace the thread list and reader. */
+  /** A Space is open: it replaces the thread list and reader. The spaces themselves are a sidebar folder. */
   spacesOpen: boolean;
   uiPreview: boolean;
   oauthConfigured: boolean;
@@ -1424,6 +1424,8 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       selectedID = null;
       readingClosed = true;
     }
+  } else if (state.spacesOpen && state.selectedID && conversations.some((item) => item.id === state.selectedID)) {
+    selectedID = state.selectedID;
   } else {
     selectedID = pickSelected(conversations, state.nav, state.selectedID);
   }
@@ -1629,7 +1631,10 @@ function applyDelta(delta: MailDelta) {
 
   const next = { ...state, conversations, messages: incomingMessages };
   const current = state.selectedID ? conversations.find((c) => c.id === state.selectedID) : undefined;
-  const keepSelected = Boolean(current) && !state.search.trim() && inNav(current!, state.nav, next);
+  // A Space thread often lives outside the mailbox the sidebar last had open. Keep it open
+  // while Spaces is showing, or the next sync snaps the reader back to that mailbox.
+  const keepSelected =
+    Boolean(current) && !state.search.trim() && (state.spacesOpen || inNav(current!, state.nav, next));
   const popped = popThreadQuery();
   const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
   const selectedID = locked
@@ -2018,7 +2023,7 @@ export function actions() {
         fromID: state.selectedID,
         toID: id,
       });
-      runWithForkTransition(from, to, () => {
+      const applySelection = () => {
         set((prev) => ({
           ...prev,
           selectedID: id,
@@ -2026,7 +2031,12 @@ export function actions() {
           conversations: conversationsMarkingRead(prev.conversations, clearID ? [clearID] : []),
           messages: prev.messages,
         }));
-      });
+      };
+      // The fork animation snapshots the page after this click returns. A Space tab change in
+      // the same click mutates the page first, and the browser then drops the update callback,
+      // so the thread never becomes selected. Apply it now while Spaces is open.
+      if (state.spacesOpen) applySelection();
+      else runWithForkTransition(from, to, applySelection);
       if (clearID) markReadNow([clearID]);
       if (showsMail(state)) {
         void desktopAPI()?.hydrateThread(id);

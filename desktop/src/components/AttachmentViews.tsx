@@ -1,7 +1,10 @@
 import { ChevronDown, Download, Eye, Forward, ArrowUpToLine, X } from "lucide-react";
 import { Icon } from "../icons";
 import { railMatches } from "../fileSearch.ts";
+import { thumbKind, wantsThumbDownload } from "../attachmentThumb";
 import { highlightName } from "./FileSearchViews";
+import { ThumbBody } from "./ThumbBody";
+import { useSeen } from "./useSeen";
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { stepPersonItem } from "../personPopoverNav";
 import { eventMatchesShortcut } from "../shortcuts";
@@ -213,8 +216,9 @@ export function isPdfFile(file: Attachment, src: string | null): boolean {
 }
 
 export function isImageFile(file: Attachment, src: string | null): boolean {
-  if (file.kind === "image") return true;
-  return Boolean(mimeFromSrc(src)?.startsWith("image/"));
+  if (thumbKind(file) === "image") return true;
+  const mime = mimeFromSrc(src);
+  return Boolean(mime?.startsWith("image/") && mime !== "image/svg+xml");
 }
 
 export function usePdfPages(src: string | null): { pages: string[]; failed: boolean } {
@@ -244,8 +248,11 @@ export function usePdfPages(src: string | null): { pages: string[]; failed: bool
   return { pages, failed };
 }
 
-/** Local bytes, or a Gmail fetch for images and PDFs so the tile can show a page. */
-export function useTilePreview(file: Attachment, message?: Message) {
+/**
+ * Local bytes, or a Gmail fetch so a thumbnail can draw a picture, a PDF page, or a spreadsheet.
+ * `enabled` is false until the tile is on screen. `settleMs` waits out typing before a download.
+ */
+export function useTilePreview(file: Attachment, message?: Message, enabled = true, settleMs = 0) {
   const local = attachmentPreviewSrc(file, message);
   const [src, setSrc] = useState<string | null>(local);
   const [loading, setLoading] = useState(false);
@@ -261,25 +268,34 @@ export function useTilePreview(file: Attachment, message?: Message) {
       return;
     }
     setSrc(null);
-    const wantsPreview = file.kind === "image" || file.filename.toLowerCase().endsWith(".pdf");
-    if (!wantsPreview || !isGmailRemoteAttachment(file)) {
+    if (!enabled || !wantsThumbDownload(file) || !isGmailRemoteAttachment(file)) {
       setLoading(false);
       return;
     }
     let cancelled = false;
     setLoading(true);
-    void fetchGmailAttachment(file, message).then((result) => {
+    const finish = (result: FetchAttachmentResult | null) => {
       if (cancelled) return;
       setSrc(result?.dataURL ?? null);
       setLoading(false);
       if (result?.dataURL) {
         primeAttachmentFileDrag({ id: file.id, filename: file.filename, dataURL: result.dataURL });
       }
-    });
+    };
+    if (settleMs > 0) {
+      const timer = window.setTimeout(() => {
+        void fetchGmailAttachment(file, message).then(finish);
+      }, settleMs);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
+    }
+    void fetchGmailAttachment(file, message).then(finish);
     return () => {
       cancelled = true;
     };
-  }, [file, message]);
+  }, [file, message, enabled, settleMs]);
 
   return { src, loading };
 }
@@ -389,12 +405,10 @@ function AttachmentTile({
   const { label } = useDedupe();
   const [sendsOpen, setSendsOpen] = useState(false);
   const [open, setOpen] = useState(false);
-  const openerRef = useRef<HTMLDivElement>(null);
+  const [openerRef, seen] = useSeen<HTMLDivElement>();
+  const [drawing, setDrawing] = useState(false);
   const { menu, openMenu, closeMenu } = useAttachmentMenu();
-  const { src, loading } = useTilePreview(file, message);
-  const image = Boolean(src) && isImageFile(file, src);
-  const pdf = Boolean(src) && isPdfFile(file, src);
-  const { pages, failed } = usePdfPages(pdf ? src : null);
+  const { src, loading } = useTilePreview(file, message, seen);
   const type = attachmentTypeLabel(file);
   const meta = compact
     ? attachmentMetaLine(file, [inMessage > 1 ? `×${inMessage}` : null])
@@ -414,7 +428,7 @@ function AttachmentTile({
       <div
         ref={openerRef}
         data-attach-id={file.id}
-        className={["attach-tile", compact ? "is-compact" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || (pdf && !pages[0] && !failed) ? "is-loading" : ""].filter(Boolean).join(" ")}
+        className={["attach-tile", compact ? "is-compact" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || drawing ? "is-loading" : ""].filter(Boolean).join(" ")}
         role="button"
         tabIndex={0}
         data-ext={type.toLowerCase()}
@@ -429,15 +443,17 @@ function AttachmentTile({
         onDragEnd={() => endAttachmentDrag()}
       >
         <div className="attach-tile-preview">
-          {image && src ? (
-            <img src={src} alt="" draggable={false} />
-          ) : pages[0] ? (
-            <img src={pages[0]} alt="" draggable={false} />
-          ) : (
-            <div className="attach-tile-sheet" aria-hidden>
-              <span>{type}</span>
-            </div>
-          )}
+          <ThumbBody
+            file={file}
+            src={src}
+            pdfWidth={compact ? 296 : 360}
+            onPending={setDrawing}
+            fallback={
+              <div className="attach-tile-sheet" aria-hidden>
+                <span>{type}</span>
+              </div>
+            }
+          />
         </div>
         <div className="attach-tile-copy">
           <strong>{highlightName(file.filename, nameIndexes, "file-name-hit")}</strong>
@@ -490,22 +506,31 @@ function AttachmentTile({
 
 function AttachmentThumb({
   file,
-  src,
+  message,
   compact = false,
+  onSrc,
 }: {
   file: Attachment;
-  src: string | null;
+  message?: Message;
   compact?: boolean;
+  onSrc?: (src: string | null) => void;
 }) {
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  const { src } = useTilePreview(file, message, seen);
+  const onSrcRef = useRef(onSrc);
+  onSrcRef.current = onSrc;
+  useEffect(() => {
+    onSrcRef.current?.(src);
+  }, [src]);
   const type = attachmentTypeLabel(file);
-  const image = Boolean(src) && (file.kind === "image" || Boolean(mimeFromSrc(src)?.startsWith("image/")));
   return (
-    <div className={compact ? "attach-card-thumb is-compact" : "attach-card-thumb"} data-ext={type.toLowerCase()}>
-      {image && src ? (
-        <img src={src} alt="" draggable={false} />
-      ) : (
-        <span className="attach-card-type" aria-hidden>{type}</span>
-      )}
+    <div ref={ref} className={compact ? "attach-card-thumb is-compact" : "attach-card-thumb"} data-ext={type.toLowerCase()}>
+      <ThumbBody
+        file={file}
+        src={src}
+        pdfWidth={64}
+        fallback={<span className="attach-card-type" aria-hidden>{type}</span>}
+      />
     </div>
   );
 }
@@ -534,10 +559,9 @@ export function ComposerAttachmentChip({
   file: Attachment;
   onRemove: () => void;
 }) {
-  const src = attachmentPreviewSrc(file);
   return (
     <div className="attach-card is-mini" data-ext={attachmentTypeLabel(file).toLowerCase()}>
-      <AttachmentThumb file={file} src={src} compact />
+      <AttachmentThumb file={file} compact />
       <AttachmentCardBody file={file} meta={attachmentMetaLine(file)} compact />
       <button
         type="button"
@@ -655,7 +679,7 @@ function HiddenRepeatsPopover({ repeats, anchor, onClose }: { repeats: HiddenRep
             return (
               <li key={row.key} className="hidden-popover-row">
                 <button type="button" className="hidden-popover-main" data-hidden-item="" onClick={show} title="Show original in conversation">
-                  <AttachmentThumb file={originalFile} src={attachmentPreviewSrc(originalFile, originalMessage)} />
+                  <AttachmentThumb file={originalFile} message={originalMessage} />
                   <span className="hidden-popover-copy">
                     <strong>{row.name}</strong>
                     <span>{attachmentMetaLine(originalFile, [row.times])}</span>
@@ -730,7 +754,8 @@ export function AttachmentView({
   const [open, setOpen] = useState(false);
   const openerRef = useRef<HTMLButtonElement>(null);
   const { menu, openMenu, closeMenu } = useAttachmentMenu();
-  const src = attachmentPreviewSrc(attachment, message);
+  const [liveSrc, setLiveSrc] = useState<string | null>(() => attachmentPreviewSrc(attachment, message));
+  const src = liveSrc ?? attachmentPreviewSrc(attachment, message);
   const meta =
     layout === "rail" && copies > 1
       ? attachmentMetaLine(attachment, [sentTimesLabel(copies)])
@@ -764,7 +789,7 @@ export function AttachmentView({
         onDragEnd={() => endAttachmentDrag()}
         title={attachment.filename}
       >
-        <AttachmentThumb file={attachment} src={src} />
+        <AttachmentThumb file={attachment} message={message} onSrc={setLiveSrc} />
         <AttachmentCardBody file={attachment} meta={meta} />
       </button>
       {open ? (

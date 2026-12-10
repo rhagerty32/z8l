@@ -1750,6 +1750,41 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
   background: var(--theme-presence, var(--unread-accent, var(--text)));
   transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* Search indexing uses the same bar as sync, in blue, so the two can sit together. */
+.sidebar-sync.is-indexing .sidebar-sync-track:not(.is-open) > span {
+  background: #6ea8ff;
+}
+.sidebar-index-check {
+  display: inline-flex;
+  color: #6ea8ff;
+}
+.sidebar-index-check path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  animation: sidebar-index-check 520ms cubic-bezier(0.22, 1, 0.36, 1) 80ms forwards;
+}
+.sidebar-sync.is-index-done {
+  animation: sidebar-index-leave 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.sidebar-sync.is-index-done .sidebar-sync-label {
+  color: var(--text-2);
+}
+.sidebar-sync.is-index-done .sidebar-sync-track > span {
+  width: 100%;
+}
+@keyframes sidebar-index-check {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes sidebar-index-leave {
+  0% { opacity: 1; transform: translateY(0); }
+  72% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(3px); }
+}
 /* All time has no finish. The mark eases in dim, brightens through the middle, and eases
    out. Both ends sit off the track at the same opacity, so the repeat does not jump. */
 .sidebar-sync-track.is-open > span {
@@ -1770,6 +1805,9 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
     transparent 100%
   );
   animation: sidebar-sync-slide 1.6s infinite;
+}
+.sidebar-sync.is-indexing .sidebar-sync-track.is-open > span {
+  --sync-slide: #6ea8ff;
 }
 @keyframes sidebar-sync-slide {
   0% {
@@ -1829,6 +1867,13 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
     transform: none;
     opacity: 0.45;
     background: var(--theme-presence, var(--unread-accent, var(--text)));
+  }
+  .sidebar-sync.is-indexing .sidebar-sync-track.is-open > span {
+    background: #6ea8ff;
+  }
+  .sidebar-index-check path,
+  .sidebar-sync.is-index-done {
+    animation: none;
   }
 }
 
@@ -2041,7 +2086,8 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 
 [data-collapsible="icon"] .sidebar-nav-kicker,
 [data-collapsible="icon"] .sidebar-nav-section,
-[data-collapsible="icon"] .sidebar-group-toggle {
+[data-collapsible="icon"] .sidebar-group-toggle,
+[data-collapsible="icon"] .sidebar-group-add {
   display: none;
 }
 
@@ -2178,6 +2224,60 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   width: 10px;
   height: 10px;
   opacity: 0.7;
+}
+
+.sidebar-group-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sidebar-group-head .sidebar-group-toggle {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.sidebar-group-add {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: color-mix(in srgb, var(--theme-nav-fg, var(--text-3)) 72%, transparent);
+  flex: none;
+  cursor: pointer;
+}
+
+.sidebar-group-add:hover,
+.sidebar-group-add:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+
+.sidebar-space-mark {
+  display: grid;
+  width: 1rem;
+  height: 1rem;
+  place-items: center;
+}
+
+.sidebar-space-mark .sp-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  font-size: 8px;
+  line-height: 8px;
+}
+
+.sidebar-space-mark .sp-thumb.is-logo {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent);
 }
 
 .sidebar-nav-label {
@@ -8563,12 +8663,67 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
 }
 
+.attach-tile-preview > img,
+.attach-tile-preview > .attach-sheet-thumb,
+.attach-card-thumb > img,
+.attach-card-thumb > .attach-sheet-thumb,
+.file-hit-thumb > .attach-sheet-thumb,
+.sp-filethumb > .attach-sheet-thumb {
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 .attach-tile-preview img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+}
+
+.attach-tile-preview img.is-page {
+  object-position: top center;
+}
+
+.attach-sheet-thumb {
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  overflow: hidden;
+  container-type: size;
+}
+
+.attach-sheet-thumb table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: 600 7.5px/1.15 ui-sans-serif, system-ui, sans-serif;
+  color: #1f2124;
+  background: #fff;
+}
+
+.attach-sheet-thumb td {
+  border: 1px solid #e3e1db;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.attach-sheet-thumb td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-height: 40px) {
+  .attach-sheet-thumb table { font-size: 4px; }
+  .attach-sheet-thumb tr:nth-child(n + 4) { display: none; }
+  .attach-sheet-thumb td:nth-child(n + 4) { display: none; }
 }
 
 .attach-tile-preview::after {
@@ -22733,7 +22888,8 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   position: relative;
 }
 .file-hit-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.file-hit-thumb.is-page { background: #fff; }
+.file-hit-thumb.is-page,
+.file-hit-thumb.is-sheet { background: #fff; }
 .file-hit-thumb.is-page img { object-fit: cover; object-position: 50% 0; transform: scale(1.0); }
 .file-hit-thumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent); pointer-events: none; }
 .file-hit-thumb.is-type span {
@@ -22854,7 +23010,8 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .attach-tile-copy strong .file-name-hit { color: inherit; font: inherit; letter-spacing: inherit; display: inline; }
 /* Thumb well: one solid step off the surface in both themes. */
 .file-hit-thumb, .file-hit-thumb.is-type { background: color-mix(in srgb, var(--text) 6%, var(--bg-elev)); }
-.file-hit-thumb.is-page { background: #fff; }
+.file-hit-thumb.is-page,
+.file-hit-thumb.is-sheet { background: #fff; }
 /* New empty-state copy has to pass AA (the shared detail and hint greys are 3.0–3.3:1 on white). */
 .command-palette-empty .empty-state-detail,
 .thread-files-empty.is-filtered .empty-state-detail { color: color-mix(in srgb, var(--text-2) 75%, var(--text-3)); }

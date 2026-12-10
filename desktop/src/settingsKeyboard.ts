@@ -106,6 +106,7 @@ export type SettingsFind = {
 
 /** Settings blocks the filter can scroll to. `id` matches `data-settings-find` on the block. */
 export const SETTINGS_FINDS: SettingsFind[] = [
+  { section: "general", label: "Search", keywords: "local hybrid semantic gmail index" },
   { section: "general", label: "Notifications", keywords: "desktop dock banner unread count" },
   { section: "general", label: "Muted threads", keywords: "mute banner" },
   { section: "general", label: "Waiting", keywords: "reply sent last done" },

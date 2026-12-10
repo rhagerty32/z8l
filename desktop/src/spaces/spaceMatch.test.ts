@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { judgeThread, matchSpace, selfSet, eventInSpace } from "./spaceMatch.ts";
 import { splitRoster } from "./spacePeople.ts";
-import { openLoops, askToTask, DAY_MS } from "./spaceLoops.ts";
+import { openLoops, askToTask, isCalendarInvite, withoutClosed, DAY_MS } from "./spaceLoops.ts";
 import { buildTimeline, parseInviteSubject, recapSource, groupTimeline } from "./spaceTimeline.ts";
 import { collectFiles, filterCounts, fileKind } from "./spaceFiles.ts";
 import { extractTopics } from "./spaceTopics.ts";
@@ -119,6 +119,50 @@ test("open loops: their question -> you owe; your question or their dated promis
   assert.match(loops.youOwe[0].detail, /^Carly Ruiz asked /);
   assert.deepEqual(loops.theyOwe.map((l) => l.conversationID), ["mine", "promise"]);
   assert.match(loops.theyOwe[1].detail, /said “by Friday”/);
+});
+
+test("open loops: calendar invites are not something you owe", () => {
+  const teams = [
+    "________________________________________________________________________________",
+    "Microsoft Teams meeting",
+    "Join: https://teams.microsoft.com/meet/257316280358015?p=Q6BfDfZmRPhtEr9ZIT",
+    "Meeting ID: 257 316 280 358 015",
+    "Passcode: Hy255g9J",
+    "Need help? | System reference",
+    "For organizers: Meeting options",
+    "________________________________________________________________________________",
+  ].join("\n");
+  const threads = [
+    conv("teams", { participantEmails: ["brooks@example.com"], subject: "Spot Parking - EPGS" }),
+    conv("gcal", { participantEmails: ["carly@evolutionpgs.com"], subject: "Invitation: EPGS weekly sync @ Thu Dec 10, 2026 2pm - 2:45pm (MST) (me@gmail.com)" }),
+    conv("real", { participantEmails: ["carly@evolutionpgs.com"], subject: "Re: Invitation: EPGS weekly sync @ Thu Dec 10, 2026 2pm - 2:45pm (MST) (me@gmail.com)" }),
+  ];
+  const messages = {
+    teams: [msg("1", "teams", "brooks@example.com", [ME], new Date(NOW - 126 * DAY_MS).toISOString(), teams, { fromName: "Brooks Ellis", attachments: [{ id: "ics", filename: "invite.ics", byteCount: 4096, kind: "file", mimeType: "text/calendar" }] })],
+    gcal: [msg("2", "gcal", "carly@evolutionpgs.com", [ME], new Date(NOW - 3 * DAY_MS).toISOString(), "When: Thu Dec 10, 2026 2pm – 2:45pm", { fromName: "Carly Ruiz" })],
+    real: [msg("3", "real", "carly@evolutionpgs.com", [ME], new Date(NOW - DAY_MS).toISOString(), "Can you send the deck before the sync?", { fromName: "Carly Ruiz" })],
+  };
+  const loops = openLoops({ threads, messages, people: {}, self, now: NOW });
+  assert.deepEqual(loops.youOwe.map((l) => l.conversationID), ["real"]);
+  assert.equal(isCalendarInvite({ subject: "Spot Parking - EPGS", message: messages.teams[0], text: teams }), true);
+  assert.equal(isCalendarInvite({ subject: "Lunch", message: null, text: "Can you send the model?" }), false);
+});
+
+test("closed loops stay hidden until a newer message arrives", () => {
+  const threads = [conv("ask", { participantEmails: ["carly@evolutionpgs.com"], subject: "Rev-share model" })];
+  const since = new Date(NOW - 4 * DAY_MS).toISOString();
+  const messages = { ask: [msg("1", "ask", "carly@evolutionpgs.com", [ME], since, "Can you send the model?", { fromName: "Carly Ruiz" })] };
+  const loops = openLoops({ threads, messages, people: {}, self, now: NOW });
+  assert.equal(withoutClosed(loops, [{ id: "ask", at: since }]).youOwe.length, 0);
+  const later = new Date(NOW - DAY_MS).toISOString();
+  const again = openLoops({
+    threads,
+    messages: { ask: [...messages.ask, msg("2", "ask", "carly@evolutionpgs.com", [ME], later, "Any update?", { fromName: "Carly Ruiz" })] },
+    people: {},
+    self,
+    now: NOW,
+  });
+  assert.equal(withoutClosed(again, [{ id: "ask", at: since }]).youOwe.length, 1);
 });
 
 test("askToTask turns a question into a task line", () => {

@@ -1,7 +1,9 @@
-import { loadSpaces, useSpaces } from "../spaces/spacesStore";
+import { loadSpaces, spaceSource, spacesActions, useSpaces } from "../spaces/spacesStore";
 import { liveSpaces } from "../spaces/spaceCloud";
-import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { EyeOff } from "lucide-react";
+import { matchSpace } from "../spaces/spaceMatch";
+import { SpaceThumbView } from "./spaces/spaceUi";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { EyeOff, Plus } from "lucide-react";
 import { createPortal } from "react-dom";
 import { accountAvatarPerson } from "../format";
 import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
@@ -23,6 +25,7 @@ import {
 import { desktopAPI } from "../desktopApi";
 import { bulkMarkRead } from "../threadBulk";
 import type { InboxTab, Mailbox, Nav } from "../types";
+import { localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
 import { snoozedCount } from "../snooze";
 import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfillPlan";
 import { defaultInboxNav, resolveNav } from "../inboxSort";
@@ -58,7 +61,7 @@ import {
   useSidebar,
 } from "./ui/sidebar";
 
-type ReorderGroup = "root" | "labels";
+type ReorderGroup = "root" | "labels" | "spaces";
 
 type ReorderSession = {
   id: string;
@@ -212,6 +215,132 @@ function BlurValue({ text }: { text: string }) {
   );
 }
 
+const INDEX_DONE_HOLD_MS = 700;
+const INDEX_DONE_SHOW_MS = 3200;
+
+/** Keeps the bar up through a brief finish/restart, then plays the completion state once it stays finished. */
+function useIndexChrome(activity: IndexActivity | null): { kind: "progress"; activity: IndexActivity } | { kind: "done" } | { kind: "off" } {
+  const last = useRef<IndexActivity | null>(null);
+  const [phase, setPhase] = useState<"off" | "settling" | "done">("off");
+  if (activity) last.current = activity;
+  useLayoutEffect(() => {
+    if (activity) {
+      setPhase("off");
+      return;
+    }
+    if (!last.current) return;
+    setPhase("settling");
+    const toDone = window.setTimeout(() => setPhase("done"), INDEX_DONE_HOLD_MS);
+    const toOff = window.setTimeout(() => {
+      last.current = null;
+      setPhase("off");
+    }, INDEX_DONE_HOLD_MS + INDEX_DONE_SHOW_MS);
+    return () => {
+      window.clearTimeout(toDone);
+      window.clearTimeout(toOff);
+    };
+  }, [activity]);
+  if (activity) return { kind: "progress", activity };
+  if (phase === "settling" && last.current) return { kind: "progress", activity: last.current };
+  if (phase === "done") return { kind: "done" };
+  return { kind: "off" };
+}
+
+function SidebarIndexSlot({ activity }: { activity: IndexActivity | null }) {
+  const chrome = useIndexChrome(activity);
+  if (chrome.kind === "progress") return <SidebarIndex activity={chrome.activity} />;
+  if (chrome.kind === "done") return <SidebarIndexDone />;
+  return null;
+}
+
+function SidebarIndex({ activity }: { activity: IndexActivity }) {
+  const pct = activity.percent;
+  const count = activity.threads.toLocaleString("en-US");
+  const goal = activity.goal > 0 ? activity.goal.toLocaleString("en-US") : "";
+  const detail = goal ? `${count} of ${goal} threads` : `${count} ${activity.threads === 1 ? "thread" : "threads"} indexed`;
+  const aim = goal ? "stored on this Mac" : "Counting what’s on this Mac";
+  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
+  return (
+    <div
+      className="sidebar-sync is-indexing"
+      role="progressbar"
+      aria-label="Indexing mail"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      aria-valuetext={goal ? `${pct} percent. Indexing mail. ${detail} ${aim}.` : `${pct} percent. Indexing mail. ${detail}. ${aim}.`}
+      onMouseEnter={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setAnchor({ left: rect.left, top: rect.top });
+      }}
+      onMouseLeave={() => setAnchor(null)}
+    >
+      <span className="sidebar-sync-row">
+        <span className="sidebar-sync-label">Indexing</span>
+        <span className="sidebar-sync-stats">
+          <span className="sidebar-sync-pct">
+            <BlurValue text={String(pct)} />
+            <span className="sidebar-sync-digit is-unit" aria-hidden>
+              <span className="sidebar-sync-digit-in is-still">%</span>
+            </span>
+          </span>
+        </span>
+      </span>
+      <span className="sidebar-sync-track">
+        <span style={{ width: `${Math.max(pct, 2)}%` }} />
+      </span>
+      {anchor
+        ? createPortal(
+            <div className="sidebar-sync-tip" style={{ left: anchor.left, top: anchor.top }} role="tooltip">
+              <strong>Indexing mail for search</strong>
+              <span>{detail}</span>
+              <span>{aim}</span>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
+function SidebarIndexDone() {
+  const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
+  return (
+    <div
+      className="sidebar-sync is-indexing is-index-done"
+      role="status"
+      aria-live="polite"
+      onMouseEnter={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setAnchor({ left: rect.left, top: rect.top });
+      }}
+      onMouseLeave={() => setAnchor(null)}
+    >
+      <span className="sidebar-sync-row">
+        <span className="sidebar-sync-label">Indexing complete</span>
+        <span className="sidebar-index-check" aria-hidden>
+          <svg viewBox="0 0 16 16" width="12" height="12">
+            <path d="M3.5 8.4 6.4 11.3 12.5 4.7" />
+          </svg>
+        </span>
+      </span>
+      <span className="sidebar-sync-track">
+        <span style={{ width: "100%" }} />
+      </span>
+      {anchor
+        ? createPortal(
+            <div className="sidebar-sync-tip" style={{ left: anchor.left, top: anchor.top }} role="tooltip">
+              <strong>Indexing complete</strong>
+              <span>Search is up to date</span>
+              <span>Everything stored on this Mac</span>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
 function SidebarSync({ fill }: { fill: SyncFillTipInput }) {
   const pct = syncFillPercent(fill);
   const tip = syncFillTip(fill);
@@ -287,6 +416,8 @@ export const Sidebar = memo(function Sidebar() {
   const resolved = resolveNav(state.nav, prefs.inboxSortMode);
   const self = accountAvatarPerson(account, state.google, state.people);
   const headerName = account?.displayName ?? (state.google?.displayName || "z8l");
+  const indexCaps = useSyncExternalStore(subscribeCapabilities, localCapabilities, localCapabilities);
+  const indexActivity = state.uiPreview ? null : localIndexActivity(indexCaps);
   const headerEmail =
     state.syncLabel ||
     account?.email ||
@@ -750,6 +881,10 @@ export const Sidebar = memo(function Sidebar() {
       });
       return;
     }
+    if (session.group === "spaces") {
+      spacesActions.reorder(moved);
+      return;
+    }
     patchAppPrefs({ sidebarLabelOrder: moved });
   };
 
@@ -846,10 +981,28 @@ export const Sidebar = memo(function Sidebar() {
   };
 
   const shown = (id: string) => sidebarItemOn(prefs.sidebarItems, id);
-  const spacesCount = useSpaces((s) => liveSpaces(s.spaces).length);
+  const liveSpaceList = useSpaces((s) => s.spaces);
+  const selectedSpaceId = useSpaces((s) => s.selectedId);
+  const spaces = useMemo(() => liveSpaces(liveSpaceList), [liveSpaceList]);
+  const spaceUnread = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!spaces.length) return counts;
+    const source = spaceSource();
+    for (const space of spaces) {
+      let unread = 0;
+      for (const thread of matchSpace(space, source).threads) if (thread.unread) unread += 1;
+      if (unread) counts.set(space.id, unread);
+    }
+    return counts;
+  }, [spaces, state.conversations, state.messages, state.gmailLabels, state.account]);
   useEffect(() => {
     void loadSpaces();
   }, []);
+  const addSpace = () => {
+    spacesActions.create();
+    actions().openSpaces();
+    if (collapsed.spaces) setCollapsed((prev) => ({ ...prev, spaces: false }));
+  };
   const mailboxItems = orderSidebarItems(
     [
       {
@@ -892,14 +1045,6 @@ export const Sidebar = memo(function Sidebar() {
         onSelect: () => actions().selectNav({ kind: "mailbox", mailbox: folder.id }),
       })),
       {
-        id: "box:spaces",
-        icon: "spaces" as const,
-        label: "Spaces",
-        count: spacesCount,
-        active: state.spacesOpen,
-        onSelect: () => actions().openSpaces(),
-      },
-      {
         id: "box:snoozed",
         icon: "snooze" as const,
         label: "Snoozed",
@@ -920,8 +1065,7 @@ export const Sidebar = memo(function Sidebar() {
     (item) => item.id,
   )
     .filter((item) => item.id === "box:sent" || shown(item.id))
-    // While Spaces is open it is the only active row.
-    .map((item) => (state.spacesOpen && item.id !== "box:spaces" ? { ...item, active: false } : item));
+    .map((item) => (state.spacesOpen ? { ...item, active: false } : item));
   /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
   const hideRow = (stopId: string) => {
     const page = sidebarPage(stopId);
@@ -929,6 +1073,7 @@ export const Sidebar = memo(function Sidebar() {
     const set = (on: boolean) => patchAppPrefs(sidebarItemPatch(getAppPrefs().sidebarItems, stopId, on));
     set(false);
     const home = navAfterHiding(resolved, stopId, defaultInboxNav(prefs.inboxSortMode));
+    if (stopId === "group:spaces") actions().closeSpaces();
     if (home) actions().selectNav(home);
     pushActionToast({
       verb: `${page.label} hidden from sidebar`,
@@ -999,6 +1144,57 @@ export const Sidebar = memo(function Sidebar() {
                   ))}
                 </SidebarMenu>
               </section>
+              {shown("group:spaces") ? (
+              <section className="sidebar-nav-well" data-sidebar-nav-group="spaces">
+                <GroupHeading
+                  id="spaces"
+                  label="Spaces"
+                  collapsed={Boolean(collapsed.spaces)}
+                  interactive={interactive}
+                  onToggle={() => toggleGroup("spaces")}
+                  action={{ label: "New Space", onClick: addSpace }}
+                />
+                {collapsed.spaces ? null : spaces.length > 0 ? (
+                  <SidebarMenu>
+                    {spaces.map((space, index) => (
+                      <NavRow
+                        key={space.id}
+                        stopId={`space:${space.id}`}
+                        group="spaces"
+                        active={state.spacesOpen && selectedSpaceId === space.id}
+                        icon="spaces"
+                        label={space.name}
+                        count={spaceUnread.get(space.id) ?? 0}
+                        interactive={interactive}
+                        onClick={() => {
+                          spacesActions.select(space.id);
+                          actions().openSpaces();
+                        }}
+                        mark={
+                          <span className="sidebar-space-mark">
+                            <SpaceThumbView space={space} thumb={space.thumb} />
+                          </span>
+                        }
+                        reorder={{
+                          id: space.id,
+                          group: "spaces",
+                          dragging: reorder?.group === "spaces" && reorder.id === space.id,
+                          dropEdge: reorder?.group === "spaces" ? sidebarDropEdge(index, spaces.length, reorder.toIndex) : null,
+                          onPointerDown: onReorderPointerDown,
+                          consumeClick: () => {
+                            if (!suppressNavClick.current) return false;
+                            suppressNavClick.current = false;
+                            return true;
+                          },
+                        }}
+                      />
+                    ))}
+                  </SidebarMenu>
+                ) : (
+                  <EmptyState className="sidebar-section-empty" title="No spaces" />
+                )}
+              </section>
+              ) : null}
               {shown("group:labels") ? (
               <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
                 <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
@@ -1009,7 +1205,7 @@ export const Sidebar = memo(function Sidebar() {
                         key={label.id}
                         stopId={`label:${label.id}`}
                         group="labels"
-                        active={state.nav.kind === "label" && state.nav.id === label.id}
+                        active={!state.spacesOpen && state.nav.kind === "label" && state.nav.id === label.id}
                         icon="tag"
                         label={label.name}
                         count={unreadCount(state, { kind: "label", id: label.id })}
@@ -1062,6 +1258,7 @@ export const Sidebar = memo(function Sidebar() {
               <span className="sidebar-typeahead-text">{typed.toUpperCase()}</span>
             </div>
           ) : null}
+          <SidebarIndexSlot activity={indexActivity} />
           {state.listFill ? (
             <SidebarSync fill={state.listFill} />
           ) : null}
@@ -1159,14 +1356,15 @@ export const Sidebar = memo(function Sidebar() {
             >
               {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
             </MenuItem>
-            {sideMenu.groupId === "labels" ? (
+            {sideMenu.groupId === "labels" || sideMenu.groupId === "spaces" ? (
               <>
                 <MenuDivider />
                 <MenuItem
                   icon={<EyeOff size={14} strokeWidth={1.75} aria-hidden />}
                   onClick={() => {
+                    const group = sideMenu.groupId;
                     setSideMenu(null);
-                    hideRow("group:labels");
+                    if (group) hideRow(`group:${group}`);
                   }}
                 >
                   Hide from sidebar
@@ -1227,14 +1425,16 @@ function GroupHeading({
   collapsed,
   interactive,
   onToggle,
+  action,
 }: {
   id: string;
   label: string;
   collapsed: boolean;
   interactive: boolean;
   onToggle: () => void;
+  action?: { label: string; onClick: () => void };
 }) {
-  return (
+  const toggle = (
     <button
       type="button"
       className="sidebar-group-toggle"
@@ -1251,6 +1451,22 @@ function GroupHeading({
       </span>
       {label}
     </button>
+  );
+  if (!action) return toggle;
+  return (
+    <div className="sidebar-group-head">
+      {toggle}
+      <button
+        type="button"
+        className="sidebar-group-add"
+        aria-label={action.label}
+        title={action.label}
+        tabIndex={interactive ? 0 : -1}
+        onClick={action.onClick}
+      >
+        <Plus size={12} strokeWidth={1.75} aria-hidden />
+      </button>
+    </div>
   );
 }
 

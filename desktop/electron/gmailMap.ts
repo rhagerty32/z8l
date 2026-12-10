@@ -809,6 +809,7 @@ function mapThread(
       ...(isOutgoing && fromEmail !== account ? { fromSelf: true } : {}),
       ...(replyTo.length ? { replyTo } : {}),
       ...(bccEmails.length ? { bccEmails } : {}),
+      ...(singleInReplyTo(headers["in-reply-to"]) ? { rfcInReplyTo: singleInReplyTo(headers["in-reply-to"]) } : {}),
     };
     for (const label of labels) allLabels.add(label);
     if (labels.has("UNREAD")) unread = true;

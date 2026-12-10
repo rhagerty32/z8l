@@ -120,7 +120,7 @@ test("commit: HEAD-verifies pending uploads; missing body refuses the row, missi
   const sent = commit.args.p_rows as { msg_key: string; attachments: { blob_id: string | null; skipped_reason?: string }[] }[];
   assert.equal(sent.length, 1);
   assert.equal(sent[0].attachments[0].blob_id, null);
-  assert.equal(sent[0].attachments[0].skipped_reason, "upload_failed");
+  assert.equal(sent[0].attachments[0].skipped_reason, "error");
   assert.deepEqual((r.body.rows as unknown[]).at(-1), { msg_key: "9".repeat(64), status: "refused", reason: "upload_missing" });
 });
 

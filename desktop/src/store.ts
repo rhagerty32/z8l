@@ -1837,6 +1837,20 @@ export async function boot() {
         meta: snapshot.messages,
         ...fixtures.previewSelection(spacesSeed.mode),
       });
+      // Collaborative Spaces frames (Figma 311:295172): `?spaces=shared-*`.
+      if (spacesSeed.mode.startsWith("shared-")) {
+        const shared = await import("./uiPreviewShared");
+        const { seedSharedPreview } = await import("./spaces/sharedStore");
+        const seed = shared.sharedPreviewSeed(spacesSeed.mode);
+        set({ people: { ...getState().people, ...shared.previewPeople() } });
+        if (seed.linkEpgs) {
+          const { getSpacesState } = await import("./spaces/spacesStore");
+          seedSpacesPreview({ spaces: getSpacesState().spaces.map((sp) => (sp.id === fixtures.PREVIEW_SPACE_IDS.epgs ? shared.linkPreviewSpace(sp) : sp)) });
+        }
+        (window as unknown as { __z8lSharedPlans?: unknown; __z8lLeavePreview?: unknown }).__z8lSharedPlans = seed.plans;
+        (window as unknown as { __z8lLeavePreview?: unknown }).__z8lLeavePreview = seed.leave;
+        seedSharedPreview(seed.state);
+      }
       // Keep a seeded settings modal open over Spaces.
       const settingsWasOpen = state.settingsOpen;
       actions().openSpaces();

@@ -124,7 +124,7 @@ export function mergeCloud(local: Space[], remoteRows: Record<string, unknown>[]
       continue;
     }
     if (theirs.updatedAt > mine.updatedAt) {
-      const adopted: Space = { ...theirs, backfill: mine.backfill, closedLoops: mine.closedLoops };
+      const adopted: Space = { ...theirs, backfill: mine.backfill, closedLoops: mine.closedLoops, ...localOnly(mine) };
       if (JSON.stringify(theirs.rules) !== JSON.stringify(mine.rules) && !theirs.deletedAt) rebuild.push(mine.id);
       spaces.push(adopted);
     } else if (mine.updatedAt > theirs.updatedAt) {
@@ -149,4 +149,13 @@ export function mergeCloud(local: Space[], remoteRows: Record<string, unknown>[]
 /** The live Spaces (no tombstones). */
 export function liveSpaces(spaces: Space[]): Space[] {
   return spaces.filter((space) => !space.deletedAt);
+}
+
+/** Machine-local Collaborative Space fields a cloud row never carries. */
+function localOnly(space: Space): Pick<Space, "shared" | "manualThreads" | "excludedThreads"> {
+  return {
+    ...(space.shared ? { shared: space.shared } : {}),
+    ...(space.manualThreads ? { manualThreads: space.manualThreads } : {}),
+    ...(space.excludedThreads ? { excludedThreads: space.excludedThreads } : {}),
+  };
 }

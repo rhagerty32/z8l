@@ -32,10 +32,12 @@ export function useSpaceData(space: Space | null) {
   }, [meta, app.messages]);
   const rules = space?.rules;
   const muted = space?.muted;
+  const manualThreads = space?.manualThreads;
+  const excludedThreads = space?.excludedThreads;
   const match = useMemo(() => {
     if (!rules) return null;
     return matchSpace(
-      { rules },
+      { rules, manualThreads, excludedThreads },
       {
         conversations: app.conversations,
         messages,
@@ -45,7 +47,7 @@ export function useSpaceData(space: Space | null) {
         events: calendarOn ? events : [],
       },
     );
-  }, [rules, app.conversations, messages, app.people, app.gmailLabels, self, events, calendarOn]);
+  }, [rules, manualThreads, excludedThreads, app.conversations, messages, app.people, app.gmailLabels, self, events, calendarOn]);
   // Fetch headers for matched threads (and refetch when a thread gets a new message).
   useEffect(() => {
     if (match?.threads.length) void loadThreadMeta(match.threads);

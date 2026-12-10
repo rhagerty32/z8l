@@ -82,6 +82,22 @@ export type Space = {
   deletedAt?: number;
   /** Machine-local: never synced. */
   backfill: SpaceBackfill;
+  /**
+   * Collaborative Space link: this Space is (or mirrors) the shared Space `spaceId` on the server. Absent on
+   * solo Spaces. A Space I joined is mirrored here as `shared:<spaceId>` and never syncs to my own rows.
+   */
+  shared?: SpaceShared;
+  /** Collaborative Spaces: threads I added by hand (Add to Space). Exact threads only; exclusions still win. */
+  manualThreads?: string[];
+  /** Collaborative Spaces: threads kept out of this Space (excluded by any member). */
+  excludedThreads?: string[];
+};
+
+export type SpaceShared = {
+  spaceId: string;
+  role: "owner" | "member";
+  /** The owner's Google Workspace domain. */
+  orgDomain: string;
 };
 
 /** A Google Calendar event, read-only, trimmed to what a Space shows. */

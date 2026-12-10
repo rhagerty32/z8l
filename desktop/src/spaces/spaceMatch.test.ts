@@ -301,3 +301,20 @@ test("topics: phrases across subjects, '&' joins, stop words and the Space name 
   assert.ok(!topics.some((t) => /^epgs$/i.test(t.label)));
   assert.ok(!topics.some((t) => t.label === "Revenue Share"));
 });
+
+test("Collaborative Spaces: an excluded thread is out whatever the rules say; a hand-added one is in (never from Trash)", () => {
+  const r = rules({ domains: ["evolutionpgs.com"] });
+  const res = matchSpace({ rules: r, excludedThreads: ["fees"], manualThreads: ["personal", "binned"] }, {
+    conversations: [
+      conv("fees", { participantEmails: ["carly@evolutionpgs.com"] }),
+      conv("ops", { participantEmails: ["lorenzo@evolutionpgs.com"] }),
+      conv("personal", { participantEmails: ["pat@gmail.com"] }),
+      conv("binned", { participantEmails: ["pat@gmail.com"], mailbox: "trash" }),
+    ],
+    messages: {},
+    people: {},
+    gmailLabels: [],
+    self: [ME],
+  });
+  assert.deepEqual(new Set(res.threads.map((t) => t.id)), new Set(["ops", "personal"]));
+});

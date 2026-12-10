@@ -143,7 +143,7 @@ async function verifyUploads(rows: Json[], userId: string, spaceId: string, db: 
       continue;
     }
     const atts = ((r.attachments as Json[] | undefined) ?? []).map((a) =>
-      typeof a.blob_id === "string" && bad.has(a.blob_id) ? { ...a, blob_id: null, skipped_reason: "upload_failed" } : a,
+      typeof a.blob_id === "string" && bad.has(a.blob_id) ? { ...a, blob_id: null, skipped_reason: "error" } : a,
     );
     kept.push({ ...r, attachments: atts });
   }

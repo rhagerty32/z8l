@@ -1658,6 +1658,29 @@ class SyncWorker {
     }
   }
 
+  /** Raw bytes of one attachment for a Collaborative Space upload. Null when offline, missing or over `maxBytes`. */
+  async sharedAttachmentBytes(gmailMessageID: string, gmailAttachmentID: string, maxBytes: number): Promise<Buffer | null> {
+    if (!this.live || !tokenStore.load() || !gmailMessageID.trim() || !gmailAttachmentID.trim()) return null;
+    try {
+      return await this.withSendClient(async (client) => {
+        const att = await client.attachment(gmailMessageID.trim(), gmailAttachmentID.trim());
+        if (!att?.data) return null;
+        const bytes = decodeBase64Url(att.data);
+        return bytes.length === 0 || bytes.length > maxBytes ? null : bytes;
+      });
+    } catch (error) {
+      console.log("[z8l] shared attachment fetch failed:", messageOf(error));
+      return null;
+    }
+  }
+
+  /** The signed-in address and its send-as aliases, lowercase. */
+  ownAddresses(): string[] {
+    const account = this.cache.account;
+    const email = account?.email ?? tokenStore.load()?.email ?? "";
+    return [...new Set([email, ...(account?.selfEmails ?? [])].map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  }
+
   /** Content hashes already saved for these messages, keyed `gmailMessageID|partKey`. No Gmail call. */
   attachmentHashes(gmailMessageIDs: string[]): Record<string, string> {
     const out: Record<string, string> = {};

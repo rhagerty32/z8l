@@ -1,3 +1,4 @@
+import { SharedThreadBadge } from "./spaces/SharedLite";
 import { inviteRowTitle } from "../invites/inviteFormat";
 import { partialSnippetText } from "../partialSnippet";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -821,6 +822,7 @@ export function Thread({
               <HighlightedText text={title} terms={searchTerms} />
             </span>
             )}
+            <SharedThreadBadge conversationId={conversation.id} />
           </h2>
         </div>
         <div className="thread-people">

@@ -62,6 +62,7 @@ import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
 import { SettingsModal, SpacesView } from "./components/lazyViews";
+import { SharedModalGate } from "./components/spaces/SharedLite";
 import { rememberSettingsReturn } from "./settingsKeyboard";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
@@ -1016,6 +1017,7 @@ export function App() {
         </SidebarProvider>
       </div>
       {state.settingsOpen ? <SettingsModal /> : null}
+      <SharedModalGate />
       {paletteOpen ? (
         <CommandPalette
           initialQuery={paletteSeed.query}

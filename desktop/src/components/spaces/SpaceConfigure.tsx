@@ -7,6 +7,9 @@ import { sameThumb, thumbOptions } from "../../spaces/spaceThumb";
 import { metadataBytes } from "../../spaces/spaceFiles";
 import { PersonAvatar, RailSec, SpaceThumbView, formatBytes, shortDay } from "./spaceUi";
 import type { SpaceData } from "./useSpaceData";
+import { SharedConfigureRail, SharedConfigureSections } from "./SharedParts";
+import { sharedActions, useSharedView } from "../../spaces/sharedStore";
+import { useAppSelector } from "../../store";
 
 /** Configure (Figma S6). Every change applies right away and only backfills what is new. */
 export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData }) {
@@ -16,7 +19,18 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
     if (name.trim() && name !== space.name) spacesActions.rename(space.id, name);
     else setName(space.name);
   };
-  const setRules = (fn: (rules: SpaceRules) => SpaceRules) => spacesActions.setRules(space.id, fn);
+  const shared = useSharedView(space);
+  const peopleBook = useAppSelector((s) => s.people);
+  const isOwner = !shared || shared.me?.role === "owner";
+  const setRules = (fn: (rules: SpaceRules) => SpaceRules) => {
+    if (!isOwner) return;
+    spacesActions.setRules(space.id, fn);
+    // A shared Space's people and domains live on the server; the owner's edits go there too.
+    if (shared) {
+      const next = fn(space.rules);
+      void sharedActions.setRules(shared.spaceId, { domains: next.domains, emails: next.emails, exclusions: next.exclusions });
+    }
+  };
   const people = data.roster.members.length;
   const threads = data.match.threads.length;
   const bytes = metadataBytes(threads, data.files.length);
@@ -60,8 +74,12 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
                   }}
                 />
               </h1>
-              <span className="sp-t-settings-row sp-c2">Changes apply right away and only backfill what’s new.</span>
+              <span className="sp-t-settings-row sp-c2">
+                {shared && !isOwner ? "Only the owner can change who’s in this Space." : "Changes apply right away and only backfill what’s new."}
+              </span>
             </div>
+
+            {shared ? <SharedConfigureSections space={space} view={shared} people={peopleBook} /> : null}
 
             <CfgSection title="Thumbnail" hint="Auto-fetched from the Space’s domains">
               <ThumbPicker space={space} />
@@ -86,6 +104,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
                 ))}
                 <RuleAdder label="Exclude" placeholder="noreply@ or billing@x.com" parse={parseExclusionInput} onAdd={(e) => setRules((r) => ({ ...r, exclusions: [...r.exclusions, e] }))} />
               </CfgRow>
+              {shared ? null : (
               <CfgRow label="Keyword & label rules" hint="Optional · for personal addresses" last>
                 {space.rules.keywordRules.map((k, i) => (
                   <RulePill key={`${k.kind}:${k.value}`} kind="keyword" label={keywordRuleLabel(k)} onRemove={() => setRules((r) => ({ ...r, keywordRules: r.keywordRules.filter((_, j) => j !== i) }))} />
@@ -97,6 +116,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
                   onAdd={(k) => setRules((r) => ({ ...r, keywordRules: [...r.keywordRules, k] }))}
                 />
               </CfgRow>
+              )}
             </CfgSection>
 
             <CfgSection title="Local storage & backfill" hint={`${formatBytes(bytes)} on this Mac`}>
@@ -135,6 +155,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
               </CfgRow>
             </CfgSection>
 
+            {shared ? null : (
             <button
               type="button"
               className="sp-danger-link sp-t-hint"
@@ -144,8 +165,10 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
             >
               Delete this Space
             </button>
+            )}
           </div>
         </div>
+        {shared ? <SharedConfigureRail space={space} view={shared} people={peopleBook} /> : (
         <aside className="sp-rail" aria-label="Matched now">
           <RailSec title="Matched now" hint="Live" hintIcon={<RefreshCw aria-hidden />} gap={10}>
             <div className="sp-stats">
@@ -189,6 +212,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
             {data.match.excluded.length === 0 ? <span className="sp-t-hint sp-c3">Nothing excluded.</span> : null}
           </RailSec>
         </aside>
+        )}
       </div>
     </>
   );
@@ -202,7 +226,7 @@ function SyncLine() {
       : cloud.status === "syncing"
         ? "Syncing rules, thumbnail, pins and note to your account…"
         : cloud.status === "synced"
-          ? `Rules, thumbnail, pins and note are synced to your Google-linked account${cloud.lastSyncedAt ? ` · ${new Date(cloud.lastSyncedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}. Mail stays on this Mac.`
+          ? `Rules, thumbnail, pins and note are synced to your Google-linked account${cloud.lastSyncedAt ? ` · ${new Date(cloud.lastSyncedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : ""}. Mail stays on this Mac unless this Space is shared.`
           : cloud.status === "offline"
             ? "Offline. Changes are saved here and sync when you are back online."
             : `Sync paused: ${cloud.error ?? "unknown error"}`;

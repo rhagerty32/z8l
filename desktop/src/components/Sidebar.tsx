@@ -2,6 +2,7 @@ import { loadSpaces, spaceSource, spacesActions, useSpaces } from "../spaces/spa
 import { liveSpaces } from "../spaces/spaceCloud";
 import { matchSpace } from "../spaces/spaceMatch";
 import { SpaceThumbView } from "./spaces/spaceUi";
+import { PendingInviteCards, SharedSidebarGlyph } from "./spaces/SharedLite";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { EyeOff, Plus } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -1175,6 +1176,7 @@ export const Sidebar = memo(function Sidebar() {
                             <SpaceThumbView space={space} thumb={space.thumb} />
                           </span>
                         }
+                        trail={space.shared ? <SharedSidebarGlyph /> : undefined}
                         reorder={{
                           id: space.id,
                           group: "spaces",
@@ -1193,6 +1195,7 @@ export const Sidebar = memo(function Sidebar() {
                 ) : (
                   <EmptyState className="sidebar-section-empty" title="No spaces" />
                 )}
+                {collapsed.spaces ? null : <PendingInviteCards />}
               </section>
               ) : null}
               {shown("group:labels") ? (
@@ -1481,6 +1484,7 @@ function NavRow({
   interactive,
   onClick,
   mark,
+  trail,
   reorder,
 }: {
   stopId: string;
@@ -1493,6 +1497,8 @@ function NavRow({
   interactive: boolean;
   onClick: () => void;
   mark?: ReactNode;
+  /** Shown in the count slot when there is no count (the shared-Space glyph). */
+  trail?: ReactNode;
   reorder?: {
     id: string;
     group: ReorderGroup;
@@ -1536,7 +1542,7 @@ function NavRow({
         {mark ?? <Icon name={icon} />}
         <span className="sidebar-nav-label">{label}</span>
         <span className={countKind === "quiet" ? "sidebar-nav-count is-quiet" : "sidebar-nav-count"}>
-          {count > 0 ? (countKind === "quiet" ? "new" : count) : ""}
+          {trail ?? (count > 0 ? (countKind === "quiet" ? "new" : count) : "")}
         </span>
       </SidebarMenuButton>
     </SidebarMenuItem>

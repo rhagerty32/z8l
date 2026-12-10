@@ -176,11 +176,12 @@ select t.ok('exclusion rule beats include (noreply@evolutionpgs.com)', t.commit1
 select t.ok('older than 90 days is refused', t.commit1(:A, 'old', 'carly@evolutionpgs.com', array['ryan@spotparking.com'], 'rule', '91 days') ->> 'reason' = 'window');
 select t.ok('Bcc never uploads (a row carrying bcc is refused)', t.commit1(:A, 'bcc1', 'carly@evolutionpgs.com', array['ryan@spotparking.com'], 'rule', '1 day', '{"bcc_addrs":["x@y.com"]}') ->> 'reason' = 'bcc');
 select t.ok('specific gmail.com person in rules matches', t.commit1(:A, 'marcus', 'marcus.hale.ops@gmail.com', array['ryan@spotparking.com']) ->> 'status' = 'committed');
-select t.ok('manual share without a manual_add row is refused', t.commit1(:A, 'int2', 'tanner@spotparking.com', array['ryan@spotparking.com'], 'manual') ->> 'reason' = 'not_added');
-select public.z8l_override_manual_add_as(:A, t.id('S1'), array[t.k('int2')]);
-select t.ok('manual add works only by exact msg_key (internal-only allowed when added by hand)', t.commit1(:A, 'int2', 'tanner@spotparking.com', array['ryan@spotparking.com'], 'manual') ->> 'status' = 'committed');
-select t.ok('another member cannot ride on someone else''s manual_add', t.commit1(:B, 'int2b', 'tanner@spotparking.com', array['ryan@spotparking.com'], 'manual') ->> 'reason' = 'not_added');
-select t.ok('manual add is audited (reason manual + activity)', (select reason from public.message_sources where msg_key = t.k('int2')) = 'manual'
+select t.ok('manual share without a manual_add row is refused', t.commit1(:A, 'man1', 'pat@otherco.com', array['ryan@spotparking.com'], 'manual') ->> 'reason' = 'not_added');
+select public.z8l_override_manual_add_as(:A, t.id('S1'), array[t.k('man1'), t.k('int2')]);
+select t.ok('manual add works only by exact msg_key (outside the rules)', t.commit1(:A, 'man1', 'pat@otherco.com', array['ryan@spotparking.com'], 'manual') ->> 'status' = 'committed');
+select t.ok('internal-only mail is refused even when added by hand', t.commit1(:A, 'int2', 'tanner@spotparking.com', array['ryan@spotparking.com'], 'manual') ->> 'reason' = 'internal_only');
+select t.ok('another member cannot ride on someone else''s manual_add', t.commit1(:B, 'man1b', 'pat@otherco.com', array['ryan@spotparking.com'], 'manual') ->> 'reason' = 'not_added');
+select t.ok('manual add is audited (reason manual + activity)', (select reason from public.message_sources where msg_key = t.k('man1')) = 'manual'
   and exists (select 1 from public.space_activity where space_id = t.id('S1') and kind = 'manual_add'));
 select t.ok('second contributor: plan says have (dedupe by Message-ID)', (public.z8l_share_plan_as(:B, t.id('S1'), jsonb_build_array(jsonb_build_object('msg_key', t.k('m1')))) -> 0 ->> 'status') = 'have');
 select t.ok('second contributor adds a source, first writer wins', t.commit1(:B, 'm1', 'carly@evolutionpgs.com', array['tanner@spotparking.com']) ->> 'status' = 'committed'

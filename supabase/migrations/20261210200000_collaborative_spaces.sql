@@ -9,7 +9,7 @@
 --   * authenticated gets SELECT only on shared tables; every write goes through an RPC.
 --   * Sharing is per message. People and domain rules only (never keyword, label or subject rules), never Bcc,
 --     never a public mail domain rule. Manual add is enforced by the exact msg_key the contributor set.
---   * Precedence: excluded (any row) > hard refusals (older than 90 days, internal-only for rule-based)
+--   * Precedence: excluded (any row) > hard refusals (older than 90 days, internal-only)
 --     > manual_add > rule match. One person's Restore never lifts another person's veto.
 --   * Invites expire after 7 days and are redeemed against the JWT's email (Gmail dot/plus variants
 --     normalized). Roster invites also need the caller's verified Google Workspace hd.
@@ -1462,9 +1462,9 @@ end;
 $$;
 
 -- Commit rows after the Edge Function has HEAD-verified each uploaded key. Re-checks membership, contribute,
--- exclusions, the 90-day window, per-message eligibility (rule: a From/To/Cc address matches the Space's
--- people rules and the message is not internal-only; manual: this contributor's manual_add row for the
--- exact msg_key). First writer wins on the message row; later contributors only add a source.
+-- exclusions, the 90-day window, internal-only (never shared, even by hand), then per-message eligibility
+-- (rule: a From/To/Cc address matches the Space's people rules; manual: this contributor's manual_add row
+-- for the exact msg_key). First writer wins on the message row; later contributors only add a source.
 -- p_rows: [{msg_key, in_reply_to_key, root_key, subject, from_addr, from_name, to_addrs[], cc_addrs[], sent_at,
 --           snippet, reason, body_blob, attachments:[{idx, filename, mime, size, blob_id, skipped_reason}]}]
 create or replace function public.z8l_share_commit_as(p_user uuid, p_space uuid, p_rows jsonb)
@@ -1516,6 +1516,11 @@ begin
     addrs := array_remove(array[lower(r ->> 'from_addr')]
       || coalesce((select array_agg(lower(x)) from jsonb_array_elements_text(coalesce(r -> 'to_addrs', '[]')) x), '{}')
       || coalesce((select array_agg(lower(x)) from jsonb_array_elements_text(coalesce(r -> 'cc_addrs', '[]')) x), '{}'), null);
+    -- Internal team mail is a hard refusal for rule matches and manual adds alike.
+    if not exists (select 1 from unnest(addrs) x where not public.z8l_in_domain(x, s.org_domain)) then
+      out := out || jsonb_build_object('msg_key', r ->> 'msg_key', 'status', 'refused', 'reason', 'internal_only');
+      continue;
+    end if;
     if reason = 'manual' then
       ok := exists (select 1 from public.shared_overrides o where o.space_id = p_space and o.key_type = 'message'
                      and o.key = r ->> 'msg_key' and o.mode = 'manual_add' and o.set_by = p_user);
@@ -1527,10 +1532,6 @@ begin
       ok := exists (select 1 from unnest(addrs) x where public.z8l_addr_included(s.rules, x) and not public.z8l_addr_excluded(s.rules, x));
       if not ok then
         out := out || jsonb_build_object('msg_key', r ->> 'msg_key', 'status', 'refused', 'reason', 'no_rule_match');
-        continue;
-      end if;
-      if not exists (select 1 from unnest(addrs) x where not public.z8l_in_domain(x, s.org_domain)) then
-        out := out || jsonb_build_object('msg_key', r ->> 'msg_key', 'status', 'refused', 'reason', 'internal_only');
         continue;
       end if;
     end if;

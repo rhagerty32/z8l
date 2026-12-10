@@ -100,7 +100,24 @@ export function sanitizeSpace(raw: unknown): Space | null {
     updatedAt: num(r.updatedAt) ?? Date.now(),
     ...(num(r.deletedAt) ? { deletedAt: num(r.deletedAt) } : {}),
     backfill: backfill(r.backfill),
+    ...sharedFields(r),
   };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Collaborative Space link and the hand-added / excluded thread lists. Malformed values are dropped. */
+function sharedFields(r: Record<string, unknown>): Pick<Space, "shared" | "manualThreads" | "excludedThreads"> {
+  const out: Pick<Space, "shared" | "manualThreads" | "excludedThreads"> = {};
+  const sh = r.shared as Record<string, unknown> | undefined;
+  if (sh && typeof sh === "object" && typeof sh.spaceId === "string" && UUID.test(sh.spaceId)) {
+    out.shared = { spaceId: sh.spaceId.toLowerCase(), role: sh.role === "owner" ? "owner" : "member", orgDomain: str(sh.orgDomain, 253).toLowerCase() };
+  }
+  const manual = strs(r.manualThreads).slice(0, 2000);
+  if (manual.length) out.manualThreads = manual;
+  const excluded = strs(r.excludedThreads).slice(0, 5000);
+  if (excluded.length) out.excludedThreads = excluded;
+  return out;
 }
 
 export function sanitizeEvents(raw: unknown): CalendarEvent[] {

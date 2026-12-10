@@ -425,6 +425,37 @@ export type GmailPushStatus = {
   lastNotificationAt?: number;
 };
 
+/** Collaborative Spaces rows as PostgREST returns them; the renderer sanitizes (sharedSpaceModel.ts). */
+export type SharedRowWire = Record<string, unknown>;
+export type SharedSpaceWire = {
+  space: SharedRowWire;
+  me: SharedRowWire | null;
+  members: SharedRowWire[];
+  invites: SharedRowWire[];
+  messages: SharedRowWire[];
+  attachments: SharedRowWire[];
+  sources: SharedRowWire[];
+  pins: SharedRowWire[];
+  blobs: SharedRowWire[];
+  activity: SharedRowWire[];
+  overrides: SharedRowWire[];
+  labels: SharedRowWire[];
+};
+export type SharedSnapshotWire = { userId: string | null; hd: string | null | undefined; spaces: SharedSpaceWire[]; invites: SharedRowWire[] };
+export type SharedSyncReportWire = {
+  committed: number;
+  have: number;
+  refused: Record<string, number>;
+  unshared: number;
+  roots: Record<string, string>;
+  excluded: string[];
+  error?: string;
+};
+export type SharedThreadPlanWire = {
+  rootKey: string;
+  messages: { key: string; from: string; fromName: string; sentAt: string; snippet: string; refusal: string | null }[];
+};
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -512,6 +543,18 @@ export type DesktopAPI = {
   spacesCloudPull?: () => Promise<SpacesCloudResult<{ rows: Record<string, unknown>[]; settings: Record<string, unknown> | null; userId: string }>>;
   spacesCloudPush?: (rows: Record<string, unknown>[]) => Promise<SpacesCloudResult<{ written: number }>>;
   spacesCloudSettings?: (settings: Record<string, unknown>) => Promise<SpacesCloudResult<{ saved: true }>>;
+  /** Collaborative Spaces (shared-spaces.sqlite cache; Postgres through RLS; R2 through spaces-share). */
+  sharedSnapshot?: () => Promise<SharedSnapshotWire | null>;
+  sharedPull?: () => Promise<SpacesCloudResult<{ snapshot: SharedSnapshotWire }>>;
+  sharedRpc?: (name: string, args: Record<string, unknown>) => Promise<SpacesCloudResult<{ data: unknown }>>;
+  sharedAction?: (route: string, body: Record<string, unknown>) => Promise<SpacesCloudResult<{ data: unknown }>>;
+  sharedSync?: (
+    spaceId: string,
+    threads: { threadId: string; subject: string; mailbox?: string; reason: "rule" | "manual" }[],
+  ) => Promise<SharedSyncReportWire | SpacesCloudResult<Record<string, never>>>;
+  sharedThread?: (spaceId: string, threadId: string, subject: string) => Promise<SharedThreadPlanWire | null>;
+  sharedBody?: (spaceId: string, blobId: string) => Promise<SpacesCloudResult<{ body?: { text: string; html?: string }; archived?: string }>>;
+  sharedFile?: (spaceId: string, blobId: string) => Promise<SpacesCloudResult<{ dataURL?: string; byteCount?: number; archived?: string }>>;
   /** Gmail filters that mark new mail read, so the sidebar can show a check. */
   autoReadFilters?: () => Promise<AutoReadStatus>;
   /** Create or delete the mark-read filter for one sidebar stream. Existing mail is unchanged. */

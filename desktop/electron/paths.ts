@@ -63,6 +63,11 @@ export function spacesDbPath(): string {
   return path.join(userDataDir(), "spaces.sqlite");
 }
 
+/** Collaborative Spaces cache (what teammates shared, my share state). Separate from mail.sqlite and spaces.sqlite. */
+export function sharedSpacesDbPath(): string {
+  return path.join(userDataDir(), "shared-spaces.sqlite");
+}
+
 /** Domain icons saved once, so a Space thumbnail does not fetch the site again. */
 export function spaceIconsDir(): string {
   const dir = path.join(userDataDir(), "space-icons");

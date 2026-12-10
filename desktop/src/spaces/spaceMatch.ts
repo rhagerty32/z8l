@@ -109,12 +109,23 @@ export function selfSet(self: string[]): Set<string> {
   return new Set(self.map(normalizeAddress).filter(Boolean));
 }
 
-export function matchSpace(space: Pick<Space, "rules">, source: SpaceSource): SpaceMatch {
+export function matchSpace(space: Pick<Space, "rules" | "manualThreads" | "excludedThreads">, source: SpaceSource): SpaceMatch {
   const self = selfSet(source.self);
   const threads: Conversation[] = [];
   const excludedCounts = new Map<string, number>();
   let excludedThreads = 0;
+  // Collaborative Spaces: an excluded thread is out whatever the rules say; a hand-added one is in.
+  const out = new Set(space.excludedThreads ?? []);
+  const manual = new Set(space.manualThreads ?? []);
   for (const conversation of source.conversations) {
+    if (out.has(conversation.id)) {
+      excludedThreads += 1;
+      continue;
+    }
+    if (manual.has(conversation.id) && !HIDDEN_BOXES.has(conversation.mailbox)) {
+      threads.push(conversation);
+      continue;
+    }
     const verdict = judgeThread(conversation, source.messages[conversation.id], space.rules, source.gmailLabels, self);
     if (verdict.kind === "in") threads.push(conversation);
     else if (verdict.kind === "excluded") {

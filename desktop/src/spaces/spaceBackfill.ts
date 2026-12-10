@@ -39,7 +39,7 @@ export const TERMS_PER_QUERY = 6;
  * Gmail queries for the given rule keys (all keys when omitted). People rules go in groups as
  * `{from:x to:x cc:x}`; keyword rules get their own queries. Exclusions ride along as `-from:`.
  */
-export function historyQueries(rules: SpaceRules, keys?: string[]): string[] {
+export function historyQueries(rules: SpaceRules, keys?: string[], opts?: { newerThanDays?: number }): string[] {
   const want = new Set(keys ?? rulesKey(rules));
   const people: string[] = [];
   for (const d of rules.domains) if (want.has(`d:${d}`)) people.push(d);
@@ -48,22 +48,25 @@ export function historyQueries(rules: SpaceRules, keys?: string[]): string[] {
     .map((x) => (x.startsWith("@") ? `-from:${x.slice(1)}` : x.endsWith("@") ? "" : `-from:${x}`))
     .filter(Boolean)
     .join(" ");
+  // Collaborative Spaces only share the last 90 days, so their history pass never asks Gmail for older mail.
+  const days = opts?.newerThanDays;
+  const window = days && Number.isInteger(days) && days > 0 ? `newer_than:${days}d` : "";
   const queries: string[] = [];
   for (let i = 0; i < people.length; i += TERMS_PER_QUERY) {
     const group = people.slice(i, i + TERMS_PER_QUERY).flatMap((p) => [`from:${p}`, `to:${p}`, `cc:${p}`]);
-    queries.push([`{${group.join(" ")}}`, minus].filter(Boolean).join(" "));
+    queries.push([`{${group.join(" ")}}`, minus, window].filter(Boolean).join(" "));
   }
   for (const rule of rules.keywordRules) {
     if (!want.has(`${rule.kind[0]}:${rule.value.toLowerCase()}`)) continue;
     const term = rule.kind === "label" ? gmailLabelTerm(rule.value) : rule.kind === "subject" ? `subject:${quote(rule.value)}` : quote(rule.value);
-    queries.push([term, minus].filter(Boolean).join(" "));
+    queries.push([term, minus, window].filter(Boolean).join(" "));
   }
   return queries;
 }
 
 /** Queries still to run: new rules not yet started, plus any with a saved page token. */
-export function pendingQueries(space: Pick<Space, "rules" | "backfill">): string[] {
-  const fresh = historyQueries(space.rules, newRuleKeys(space));
+export function pendingQueries(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }): string[] {
+  const fresh = historyQueries(space.rules, newRuleKeys(space), space.shared ? { newerThanDays: 90 } : undefined);
   const cursors = space.backfill.cursors;
   return fresh.filter((q) => cursors[q] !== "");
 }

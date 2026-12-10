@@ -26,6 +26,7 @@ import { formatShortcut, getBinding } from "../shortcuts";
 import { selfEmailSet } from "../person";
 import { sortLabels } from "../labelStorage";
 import { LabelTagIcon } from "./LabelTag";
+import { SpaceMenuItems } from "./spaces/SharedLite";
 
 const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [
   { id: "inbox", label: "Inbox", icon: "primary" },
@@ -164,6 +165,7 @@ export function ConversationActionsMenu({
           );
         })}
       </MenuSubmenu>
+      <SpaceMenuItems conversation={conversation} onClose={onClose} />
       {conversation.localTitle?.trim() ? (
         <MenuItem
           icon={<RotateCcw size={14} strokeWidth={1.75} />}

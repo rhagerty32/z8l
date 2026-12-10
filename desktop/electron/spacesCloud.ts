@@ -3,10 +3,12 @@ import type { RelayConfig } from "./relayConfig.js";
 /**
  * Spaces sync with Supabase. The app holds only public values (project URL, anon key). Signing in with
  * Google is the account: `spaces-session` turns the Google token into a one-hour JWT for the linked
- * Supabase Auth user, and every table is RLS `user_id = auth.uid()`.
+ * Supabase Auth user. The solo Space tables are RLS `user_id = auth.uid()`; the Collaborative Spaces
+ * tables are readable by active members of each shared Space (see sharedSpaces.ts).
  *
- * Only Space config travels (rules, thumbnail choice, pins, note, settings). Mail, Calendar events,
- * topic indexes and backfill progress never leave this Mac.
+ * For solo Spaces only Space config travels (rules, thumbnail choice, pins, note, settings). Mail leaves
+ * this Mac only for a Collaborative Space the user joined with consent, one checked message at a time,
+ * through sharedSpaces.ts. Calendar events, topic indexes and backfill progress never leave this Mac.
  */
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -21,7 +23,7 @@ export type SpacesCloudDeps = {
   nowSec(): number;
 };
 
-export type SpacesCloudSession = { userId: string; email: string; jwt: string; expiresAt: number };
+export type SpacesCloudSession = { userId: string; email: string; jwt: string; expiresAt: number; hd?: string | null };
 
 export type CloudResult<T> = ({ ok: true } & T) | { ok: false; error: string; offline?: boolean; unconfigured?: boolean };
 
@@ -88,7 +90,8 @@ export class SpacesCloud {
           throw new CloudError("Spaces session response was malformed", 502);
         }
         if (body.email.toLowerCase() !== account) throw new CloudError("Spaces session is for another account", 409);
-        const session = { userId: body.userId, email: body.email.toLowerCase(), jwt: body.jwt, expiresAt: body.expiresAt };
+        const hd = typeof body.hd === "string" ? body.hd.toLowerCase() : body.hd === null ? null : undefined;
+        const session = { userId: body.userId, email: body.email.toLowerCase(), jwt: body.jwt, expiresAt: body.expiresAt, ...(hd !== undefined ? { hd } : {}) };
         this.session = session;
         return session;
       } finally {
@@ -141,6 +144,39 @@ export class SpacesCloud {
         throw error;
       }
     }
+  }
+
+  /** Collaborative Spaces: one PostgREST call as the signed-in user (RLS applies), JSON back. */
+  json(path: string, init: RequestInit = {}): Promise<CloudResult<{ data: unknown; userId: string; hd: string | null | undefined }>> {
+    return this.run(async () => {
+      const response = await this.rest(path, init);
+      const text = await response.text();
+      return { data: text ? (JSON.parse(text) as unknown) : null, userId: this.session?.userId ?? "", hd: this.session?.hd };
+    });
+  }
+
+  /** Collaborative Spaces: one spaces-share route with the per-user Spaces JWT. */
+  share(route: string, body: unknown): Promise<CloudResult<{ data: unknown }>> {
+    return this.run(async () => {
+      const config = this.deps.config!;
+      for (let attempt = 0; ; attempt += 1) {
+        const session = await this.ensureSession();
+        try {
+          const response = await this.send(`${config.functionsUrl}/spaces-share/${route}`, {
+            method: "POST",
+            headers: { apikey: config.anonKey, Authorization: `Bearer ${session.jwt}`, "Content-Type": "application/json" },
+            body: JSON.stringify(body ?? {}),
+          });
+          return { data: (await response.json()) as unknown };
+        } catch (error) {
+          if (attempt === 0 && error instanceof CloudError && error.status === 401) {
+            this.reset();
+            continue;
+          }
+          throw error;
+        }
+      }
+    });
   }
 
   private async run<T>(work: () => Promise<T>): Promise<CloudResult<T>> {

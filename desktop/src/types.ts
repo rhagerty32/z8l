@@ -95,6 +95,8 @@ export type Message = {
   gmailMessageID?: string;
   /** RFC 5322 Message-ID, used to match the same thread across mailboxes. */
   rfcMessageID?: string;
+  /** Normalized single Message-ID from In-Reply-To. Collaborative Spaces use it to honour thread exclusions. */
+  rfcInReplyTo?: string;
   quotedBody?: string;
   signatureBody?: string;
   isPartial?: boolean;

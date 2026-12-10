@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { createPortal } from "react-dom";
 import { Globe, MapPin, Pencil, Phone, Plus, X } from "lucide-react";
 import {
+  applyContactOverride,
   getContactOverrides,
   hasContactOverride,
   setContactOverride,
@@ -201,6 +202,8 @@ export function PersonProfilePopover({
   onCloseRef.current = onClose;
   const overrides = useContactOverrides();
   const edited = hasContactOverride(person.email, overrides);
+  // The opener's person is a snapshot. Saved edits live in the override store, so the open card reads them here.
+  const shown = applyContactOverride(detectedPerson(person.email) ?? person, overrides[person.email.toLowerCase()]);
   const [draft, setDraft] = useState<ContactEditDraft | null>(null);
   const editing = draft !== null;
   const editingRef = useRef(editing);
@@ -278,18 +281,18 @@ export function PersonProfilePopover({
   }, []);
 
   const rows: { key: string; icon: ReactNode; text: string; href?: string }[] = [];
-  for (const [index, phone] of [person.phone, ...(person.extraPhones ?? [])].entries()) {
+  for (const [index, phone] of [shown.phone, ...(shown.extraPhones ?? [])].entries()) {
     if (phone) rows.push({ key: `phone:${index}`, icon: <Phone size={13} strokeWidth={1.75} />, text: phone });
   }
-  for (const [index, website] of [person.website, ...(person.extraWebsites ?? [])].entries()) {
+  for (const [index, website] of [shown.website, ...(shown.extraWebsites ?? [])].entries()) {
     if (!website) continue;
     const href = website.includes("://") ? website : `https://${website}`;
     rows.push({ key: `website:${index}`, icon: <Globe size={13} strokeWidth={1.75} />, text: website, href });
   }
-  for (const [index, address] of [person.address, ...(person.extraAddresses ?? [])].entries()) {
+  for (const [index, address] of [shown.address, ...(shown.extraAddresses ?? [])].entries()) {
     if (address) rows.push({ key: `address:${index}`, icon: <MapPin size={13} strokeWidth={1.75} />, text: address });
   }
-  const role = [person.title, person.company].filter(Boolean).join(" · ");
+  const role = [shown.title, shown.company].filter(Boolean).join(" · ");
 
   const toggleMute = () => {
     const key = normalizeEmail(person.email);
@@ -298,7 +301,7 @@ export function PersonProfilePopover({
   };
 
   const startEdit = () => {
-    setDraft(draftFromPerson(person));
+    setDraft(draftFromPerson(shown));
     window.requestAnimationFrame(() => firstFieldRef.current?.focus({ preventScroll: true }));
   };
 
@@ -378,25 +381,25 @@ export function PersonProfilePopover({
       className={["person-popover", editing ? "is-editing" : ""].filter(Boolean).join(" ")}
       role="dialog"
       aria-modal="true"
-      aria-label={isSelf ? "You" : person.name}
+      aria-label={isSelf ? "You" : shown.name}
       tabIndex={-1}
       style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
       onKeyDown={onPopoverKeyDown}
     >
       <div className="person-popover-head">
-        <Avatar person={person} size={40} />
+        <Avatar person={shown} size={40} />
         <div className="person-popover-meta">
-          <strong>{isSelf ? "You" : person.name}</strong>
+          <strong>{isSelf ? "You" : shown.name}</strong>
           <a
             className={["person-popover-email", selectedKey === "email" ? "is-selected" : ""].filter(Boolean).join(" ")}
-            href={`mailto:${person.displayEmail ?? person.email}`}
+            href={`mailto:${shown.displayEmail ?? shown.email}`}
             data-person-item=""
             data-person-key="email"
             onClick={(event) => event.stopPropagation()}
             onFocus={() => setSelectedKey("email")}
             onPointerEnter={() => setSelectedKey("email")}
           >
-            {person.displayEmail ?? person.email}
+            {shown.displayEmail ?? shown.email}
           </a>
           {role ? <span className="person-popover-role">{role}</span> : null}
         </div>
@@ -404,7 +407,7 @@ export function PersonProfilePopover({
           <button
             type="button"
             className={["person-popover-edit", selectedKey === "edit" ? "is-selected" : ""].filter(Boolean).join(" ")}
-            aria-label={`Edit ${isSelf ? "your contact details" : person.name}`}
+            aria-label={`Edit ${isSelf ? "your contact details" : shown.name}`}
             title="Edit contact"
             data-person-item=""
             data-person-key="edit"

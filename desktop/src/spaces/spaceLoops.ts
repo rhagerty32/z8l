@@ -1,4 +1,5 @@
 import type { Conversation, Message, Person } from "../types";
+import { looksLikeInviteTemplate, noteBesideInvite } from "../invites/inviteBody.ts";
 import { isAutomatedAddress, normalizeAddress } from "./spaceRules.ts";
 import { displayName } from "./spacePeople.ts";
 
@@ -53,41 +54,36 @@ function bodyText(message: Message): string {
 
 const CALENDAR_SUBJECT =
   /^(?:updated invitation|invitation|accepted|declined|tentatively accepted|tentative|canceled|cancelled|proposed new time)(?: with note)?:.+\s@\s+/i;
+/** Outlook and Apple leave off Google's " @ Thu …" tail: "Accepted: Weekly Checkin", "Canceled: Sync". */
+const CALENDAR_SUBJECT_LOOSE =
+  /^(?:updated invitation|new invitation|invitation|accepted|declined|tentatively accepted|tentative|canceled event|cancelled event|canceled|cancelled|proposed new time)(?: with note)?:/i;
+const REPLY_SUBJECT = /^(?:(?:re|fwd?|fw)\s*:\s*)+/i;
 const MEETING_CARD = /\b(microsoft teams meeting|zoom meeting|google meet|webex|join (?:your |the )?(?:teams )?meeting|meeting id:)\b/i;
-
-/** Drop the join card, its URL (the `?` is not a question), and the underscore rules around it. */
-function stripInviteBoilerplate(text: string): string {
-  return text
-    .replace(/https?:\/\/\S+/gi, " ")
-    .replace(/_{5,}|-{5,}|—{3,}/g, " ")
-    .replace(/\b(microsoft teams meeting|google meet|zoom meeting|webex meeting)\b/gi, " ")
-    .replace(/\bjoin(?: your| the)?(?: teams)? meeting:?\s*/gi, " ")
-    .replace(/\bjoin:\s*/gi, " ")
-    .replace(/\bmeeting id:\s*[\d\s]+/gi, " ")
-    .replace(/\bpasscode:\s*\S+/gi, " ")
-    .replace(/\bneed help\??(?:\s*\|?\s*system reference)?/gi, " ")
-    .replace(/\bfor organizers:\s*meeting options/gi, " ")
-    .replace(/\b(you(?:'|’)re invited|you are invited|has invited you|rsvp)\b/gi, " ");
-}
 
 function hasCalendarFile(message: Message): boolean {
   return message.attachments.some((a) => /\.ics$/i.test(a.filename) || a.mimeType === "text/calendar" || a.mimeType === "application/ics");
 }
 
 /**
- * A calendar invite, RSVP, or bare meeting card. A question written next to the card still counts,
- * so only the boilerplate (join link, "Need help?", .ics) is ignored.
+ * A calendar invite, RSVP, or cancellation. Those never open a loop, even when the description
+ * asks a question ("Can you join?" is the event, not a task). A later reply on that thread still
+ * counts: its subject starts with Re:/Fwd: and the message itself is not the invite.
  */
 export function isCalendarInvite(args: { subject: string; message: Message | null; text: string; invite?: boolean }): boolean {
-  const stripped = stripInviteBoilerplate(args.text);
-  if (ASK.test(stripped) || PROMISE.test(stripped)) return false;
-  // The parsed .ics is the real answer; the subject and card patterns below only cover mail the
-  // invite scan has not reached yet.
-  if (args.invite || args.message?.invite) return true;
-  const bare = args.subject.replace(/^((re|fwd?|fw)\s*:\s*)+/i, "").trim();
-  if (CALENDAR_SUBJECT.test(bare)) return true;
+  if (args.invite || args.message?.invite || args.message?.inviteHint) return true;
   if (args.message && hasCalendarFile(args.message)) return true;
-  return MEETING_CARD.test(args.text);
+  const subject = args.subject.trim();
+  const replied = REPLY_SUBJECT.test(subject);
+  const bare = subject.replace(REPLY_SUBJECT, "").trim();
+  // "Invitation: … @ …" and "Accepted: …" are the calendar's own mail. A Re: of that subject is a person.
+  if (!replied && (CALENDAR_SUBJECT.test(bare) || CALENDAR_SUBJECT_LOOSE.test(bare))) return true;
+  const text = args.text ?? "";
+  if (!looksLikeInviteTemplate(text) && !MEETING_CARD.test(text)) return false;
+  const note = noteBesideInvite(text, "");
+  if (!note) return true;
+  // Someone replied and wrote a real ask above a quoted join card.
+  if (replied && (ASK.test(note) || PROMISE.test(note))) return false;
+  return true;
 }
 
 /**
@@ -100,10 +96,13 @@ export function openLoops(args: {
   messages: Record<string, Message[]>;
   people: Record<string, Person>;
   self: ReadonlySet<string>;
+  /** Settings › General teammates. A reply from one of them counts as our side. */
+  team?: ReadonlySet<string>;
   now: number;
 }): { youOwe: OpenLoop[]; theyOwe: OpenLoop[] } {
   const youOwe: OpenLoop[] = [];
   const theyOwe: OpenLoop[] = [];
+  const ours = new Set([...args.self, ...(args.team ?? [])]);
   for (const thread of args.threads) {
     if (thread.mailbox === "trash" || thread.mailbox === "spam" || thread.mailbox === "drafts") continue;
     const list = (args.messages[thread.id] ?? []).filter((m) => !m.isDraft && !m.scheduledAt && !m.reaction?.emoji);
@@ -113,20 +112,21 @@ export function openLoops(args: {
     const from = normalizeAddress(last?.from ?? thread.lastFrom ?? "");
     if (!from) continue;
     const text = last ? bodyText(last) : (thread.preview ?? "");
-    if (isCalendarInvite({ subject: thread.subject, message: last, text, invite: Boolean(thread.invite) })) continue;
+    if (isCalendarInvite({ subject: thread.subject, message: last, text, invite: Boolean(!last && thread.invite) })) continue;
     const since = last?.sentAt ?? thread.lastMessageAt;
     const days = Math.max(0, Math.floor((args.now - Date.parse(since)) / DAY_MS));
-    const fromSelf = args.self.has(from) || Boolean(last?.fromSelf);
-    if (fromSelf) {
+    const fromUs = ours.has(from) || Boolean(last?.fromSelf);
+    if (fromUs) {
       const ask = firstSentenceMatching(text, ASK);
       if (!ask) continue;
-      const to = last?.recipientEmails.map(normalizeAddress).find((e) => !args.self.has(e)) ?? thread.participantEmails.map(normalizeAddress).find((e) => !args.self.has(e));
+      const to = last?.recipientEmails.map(normalizeAddress).find((e) => !ours.has(e)) ?? thread.participantEmails.map(normalizeAddress).find((e) => !ours.has(e));
       if (!to) continue;
+      const who = args.self.has(from) || last?.fromSelf ? "You" : displayName(from, args.people, list);
       theyOwe.push({
         conversationID: thread.id,
         direction: "they-owe",
         title: cleanSubject(thread.localTitle || thread.subject),
-        detail: `You asked ${shortDate(since)}`,
+        detail: `${who} asked ${shortDate(since)}`,
         personEmail: to,
         days,
         since,

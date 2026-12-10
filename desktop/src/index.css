@@ -24159,8 +24159,17 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .person-edit-save {
   border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-contrast, #fff);
+  background: var(--action);
+  color: var(--action-ink);
+  cursor: pointer;
+}
+
+.person-edit-save:hover {
+  background: var(--action-hover);
+}
+
+.person-edit-save:active {
+  background: var(--action-press);
 }
 
 .person-edit-cancel:hover,

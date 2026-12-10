@@ -70,7 +70,8 @@ test("spaces: an invite never opens a reply loop, even when its description asks
   assert.equal(isCalendarInvite({ subject: "Spot Parking - EPGS", message: messages.inv[0], text: messages.inv[0].body }), true);
   assert.equal(isCalendarInvite({ subject: "x", message: null, text: "Notes", invite: true }), true);
   // A real question in the body still wins.
-  assert.equal(isCalendarInvite({ subject: "x", message: messages.inv[0], text: "Can you send the deck before the sync?" }), false);
+  // The question lives in the invite itself, so the mail is still the calendar's, not a task.
+  assert.equal(isCalendarInvite({ subject: "x", message: messages.inv[0], text: "Can you send the deck before the sync?" }), true);
   const loops = openLoops({ threads, messages, people: {}, self, now: NOW });
   assert.equal(loops.youOwe.length, 0);
 });

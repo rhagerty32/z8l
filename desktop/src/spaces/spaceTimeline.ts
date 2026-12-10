@@ -1,4 +1,5 @@
 import type { Conversation, Message, MessageInvite, Person } from "../types";
+import { noteBesideInvite } from "../invites/inviteBody.ts";
 import type { CalendarEvent } from "./spaceTypes";
 import { domainOf, normalizeAddress } from "./spaceRules.ts";
 import { displayName } from "./spacePeople.ts";
@@ -18,6 +19,16 @@ export type TimelineItem = {
   tag: string | null;
   conversationID?: string;
   eventID?: string;
+  /** Present for a meeting, so the row can open the event instead of only the thread. */
+  meeting?: {
+    end: string | null;
+    allDay?: boolean;
+    location?: string;
+    joinUrl?: string;
+    attendees: string[];
+    description?: string;
+    canceled?: boolean;
+  };
 };
 
 const READ_AI = /(^|\.)read\.ai$/;
@@ -107,6 +118,26 @@ function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
+function firstJoin(text: string): string | undefined {
+  const hit = text.match(/https:\/\/(?:teams\.microsoft\.com|meet\.google\.com|[\w.-]*zoom\.us|[\w.-]*webex\.com)\S*/i);
+  return hit ? hit[0].replace(/[>,.)]+$/, "") : undefined;
+}
+
+/** "Microsoft Teams Meeting" is the product, not a place. A street or room name is. */
+const VENUE_LABEL = /^(?:microsoft teams(?: meeting)?|google meet|zoom(?: meeting)?|webex(?: meeting)?|skype(?: meeting)?)$/i;
+
+export function meetingPlace(location: string | undefined): string | undefined {
+  const text = location?.replace(/\s+/g, " ").trim();
+  if (!text || VENUE_LABEL.test(text) || /^https?:/i.test(text)) return undefined;
+  return text;
+}
+
+/** Agenda someone wrote. The vendor's Teams, Meet, or Zoom card is not a note. */
+function meetingNote(text: string, title: string): string | undefined {
+  const note = noteBesideInvite(text, title)?.replace(/\n{3,}/g, "\n\n").trim();
+  return note || undefined;
+}
+
 function firstNames(emails: string[], people: Record<string, Person>): string {
   return emails.map((e) => displayName(e, people).split(" ")[0]).join(", ");
 }
@@ -163,6 +194,8 @@ export function buildTimeline(args: {
     const upcoming = Date.parse(event.start) > now;
     const guests = event.attendees.filter((e) => !args.self.has(e));
     const where = event.meetLink ? "Google Meet" : event.location || "";
+    const raw = event.description ?? "";
+    const note = meetingNote(raw, event.title);
     items.push({
       id: `event:${event.id}`,
       kind: upcoming ? "upcoming" : "meeting",
@@ -171,10 +204,19 @@ export function buildTimeline(args: {
       meta: upcoming
         ? [`${dayLabel(event.start)} · ${timeRange(event.start, event.end)}`, where, guests.length ? `${guests.length} guests` : ""].filter(Boolean).join(" · ")
         : [`${dayLabel(event.start)} · ${timeRange(event.start, null)}`, firstNames(guests.slice(0, 4), people)].filter(Boolean).join(" · "),
-      snippet: (event.description ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+      snippet: (note ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
       at: event.start,
       tag: upcoming ? untilLabel(event.start, now) : durationLabel(event.start, event.end),
       eventID: event.id,
+      meeting: {
+        end: event.end,
+        allDay: event.allDay,
+        location: meetingPlace(event.location),
+        joinUrl: event.meetLink || firstJoin(raw),
+        attendees: guests,
+        description: note,
+        canceled: event.status === "cancelled",
+      },
     });
   }
   for (const thread of args.threads) {
@@ -185,7 +227,8 @@ export function buildTimeline(args: {
     const recap = recapSource(from, subject);
     const real = threadInvite(thread, list);
     const fromSubject = real ? null : parseInviteSubject(thread.subject);
-    const snippet = (thread.preview ?? last?.body ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+    const body = thread.preview ?? last?.body ?? "";
+    const mailSnippet = body.replace(/\s+/g, " ").trim().slice(0, 160);
     if (real || fromSubject) {
       if (real && meetingUIDs.has(real.uid)) continue;
       const start = real ? new Date(real.startMs).toISOString() : fromSubject!.start;
@@ -199,16 +242,26 @@ export function buildTimeline(args: {
       const guests = (last?.recipientEmails ?? thread.participantEmails).map(normalizeAddress).filter((e) => !args.self.has(e));
       const guestCount = real?.guests?.total || guests.length || 1;
       const when = real?.allDay ? `${dayLabel(start)} · All day` : `${dayLabel(start)} · ${timeRange(start, end)}`;
+      const note = meetingNote(body, title);
       items.push({
         id: `invite:${thread.id}`,
         kind: upcoming ? "upcoming" : "meeting",
         source: "invite",
         title,
         meta: [when, canceled ? "Canceled" : upcoming ? `${guestCount} guests` : firstNames(guests.slice(0, 4), people), "from the invite email"].filter(Boolean).join(" · "),
-        snippet,
+        snippet: (note ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
         at: start,
         tag: canceled ? "Canceled" : upcoming ? untilLabel(start, now) : durationLabel(start, end),
         conversationID: thread.id,
+        meeting: {
+          end,
+          allDay: real?.allDay,
+          location: meetingPlace(real?.location),
+          joinUrl: real?.joinUrl || firstJoin(body),
+          attendees: guests,
+          description: note,
+          canceled,
+        },
       });
       continue;
     }
@@ -219,7 +272,7 @@ export function buildTimeline(args: {
         source: recap,
         title: recap === "read.ai" ? subject.replace(/^(read\.ai )?(recap|meeting report)( for)?:?\s*/i, "Recap · ") : subject.replace(/^notes:\s*/i, "Notes by Gemini · "),
         meta: recap === "read.ai" ? "Read.ai" : "Gemini in Meet",
-        snippet,
+        snippet: mailSnippet,
         at: thread.lastMessageAt,
         tag: recap === "read.ai" ? "Read.ai" : "Gemini",
         conversationID: thread.id,
@@ -235,7 +288,7 @@ export function buildTimeline(args: {
       source: "mail",
       title: subject || "(no subject)",
       meta: toNames.length ? `${fromName} to ${toNames.slice(0, 3).join(", ")}` : fromName,
-      snippet,
+      snippet: mailSnippet,
       at: thread.lastMessageAt,
       tag: files ? `${files} ${files === 1 ? "file" : "files"}` : null,
       conversationID: thread.id,

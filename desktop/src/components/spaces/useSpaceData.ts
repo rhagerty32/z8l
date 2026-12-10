@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { Message } from "../../types";
+import { useAppPrefs } from "../../appPrefs";
 import { useAppPick } from "../../store";
 import type { Space } from "../../spaces/spaceTypes";
 import { matchSpace, selfSet } from "../../spaces/spaceMatch";
@@ -19,6 +20,8 @@ export function useSpaceData(space: Space | null) {
   const calendarOn = useSpaces((s) => s.calendar.granted || s.preview);
   // selfAddresses reads the store; recompute when the account changes.
   const self = useMemo(() => selfSet(selfAddresses()), [app.account, app.google]);
+  const teamEmails = useAppPrefs().teamEmails;
+  const team = useMemo(() => new Set(teamEmails.map((email) => email.toLowerCase())), [teamEmails]);
   const meta = useSpaces((s) => s.meta);
   // The mail store keeps full messages only for the open thread; Spaces reads header-only copies
   // of every thread from the local cache and lets the open thread's live copy win.
@@ -51,12 +54,12 @@ export function useSpaceData(space: Space | null) {
     if (!space || !match || !rules || !muted) return null;
     const now = Date.now();
     const roster = splitRoster({ rules, muted, threads: match.threads, messages, people: app.people, self });
-    const loops = withoutClosed(openLoops({ threads: match.threads, messages: messages, people: app.people, self, now }), space.closedLoops ?? []);
+    const loops = withoutClosed(openLoops({ threads: match.threads, messages: messages, people: app.people, self, team, now }), space.closedLoops ?? []);
     const timeline = buildTimeline({ threads: match.threads, messages: messages, people: app.people, meetings: match.meetings, self, now });
     const files = collectFiles({ threads: match.threads, messages: messages, people: app.people, self });
     const topics = extractTopics(match.threads, 6, [space.name]);
     return { match, roster, loops, timeline, files, topics, now, people: app.people, messages: messages, calendarOn };
-  }, [space, match, rules, muted, messages, app.people, self, calendarOn]);
+  }, [space, match, rules, muted, messages, app.people, self, team, calendarOn]);
 }
 
 export type SpaceData = NonNullable<ReturnType<typeof useSpaceData>>;

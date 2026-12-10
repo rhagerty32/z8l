@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { judgeThread, matchSpace, selfSet, eventInSpace } from "./spaceMatch.ts";
 import { splitRoster } from "./spacePeople.ts";
 import { openLoops, askToTask, isCalendarInvite, withoutClosed, DAY_MS } from "./spaceLoops.ts";
-import { buildTimeline, parseInviteSubject, recapSource, groupTimeline } from "./spaceTimeline.ts";
+import { buildTimeline, meetingPlace, parseInviteSubject, recapSource, groupTimeline } from "./spaceTimeline.ts";
 import { collectFiles, filterCounts, fileKind } from "./spaceFiles.ts";
 import { extractTopics } from "./spaceTopics.ts";
 import { ME, conv, msg, rules } from "./spaceTestKit.ts";
@@ -146,6 +146,19 @@ test("open loops: calendar invites are not something you owe", () => {
   assert.deepEqual(loops.youOwe.map((l) => l.conversationID), ["real"]);
   assert.equal(isCalendarInvite({ subject: "Spot Parking - EPGS", message: messages.teams[0], text: teams }), true);
   assert.equal(isCalendarInvite({ subject: "Lunch", message: null, text: "Can you send the model?" }), false);
+  // The invite's own description can ask something. It is still not a loop. A reply that asks is.
+  const described = [
+    conv("desc", { participantEmails: ["carly@evolutionpgs.com"], subject: "Invitation: Weekly Checkin @ Wed Dec 16, 2026 11am - 11:45am (MST) (me@gmail.com)" }),
+    conv("rsvp", { participantEmails: ["dean@spotparking.com"], subject: "Accepted: Weekly Checkin" }),
+    conv("reply", { participantEmails: ["carly@evolutionpgs.com"], subject: "Re: Invitation: Weekly Checkin @ Wed Dec 16, 2026 11am - 11:45am (MST) (me@gmail.com)" }),
+  ];
+  const describedMessages = {
+    desc: [msg("d", "desc", "carly@evolutionpgs.com", [ME], new Date(NOW - DAY_MS).toISOString(), "Can you bring the fee schedule?", { fromName: "Carly Ruiz" })],
+    rsvp: [msg("s", "rsvp", "dean@spotparking.com", [ME], new Date(NOW - DAY_MS).toISOString(), "Dean Smith has accepted this invitation.", { fromName: "Dean Smith" })],
+    reply: [msg("r", "reply", "carly@evolutionpgs.com", [ME], new Date(NOW - DAY_MS).toISOString(), "Can you send the deck before the sync?", { fromName: "Carly Ruiz" })],
+  };
+  const describedLoops = openLoops({ threads: described, messages: describedMessages, people: {}, self, now: NOW });
+  assert.deepEqual(describedLoops.youOwe.map((l) => l.conversationID), ["reply"]);
 });
 
 test("closed loops stay hidden until a newer message arrives", () => {
@@ -163,6 +176,25 @@ test("closed loops stay hidden until a newer message arrives", () => {
     now: NOW,
   });
   assert.equal(withoutClosed(again, [{ id: "ask", at: since }]).youOwe.length, 1);
+});
+
+test("open loops: a teammate's reply counts as ours", () => {
+  const team = new Set(["cooper@spotparking.com"]);
+  const threads = [
+    conv("answered", { participantEmails: ["carly@evolutionpgs.com", "cooper@spotparking.com"], subject: "Rev-share" }),
+    conv("asked", { participantEmails: ["carly@evolutionpgs.com", "cooper@spotparking.com"], subject: "Fee schedule" }),
+  ];
+  const messages = {
+    answered: [
+      msg("1", "answered", "carly@evolutionpgs.com", [ME, "cooper@spotparking.com"], new Date(NOW - 5 * DAY_MS).toISOString(), "Can you send the model?", { fromName: "Carly Ruiz" }),
+      msg("2", "answered", "cooper@spotparking.com", ["carly@evolutionpgs.com"], new Date(NOW - DAY_MS).toISOString(), "Sent it over.", { fromName: "Cooper Young" }),
+    ],
+    asked: [msg("3", "asked", "cooper@spotparking.com", ["carly@evolutionpgs.com"], new Date(NOW - 2 * DAY_MS).toISOString(), "Could you sign the fee schedule?", { fromName: "Cooper Young" })],
+  };
+  const loops = openLoops({ threads, messages, people: {}, self, team, now: NOW });
+  assert.equal(loops.youOwe.length, 0);
+  assert.deepEqual(loops.theyOwe.map((l) => l.conversationID), ["asked"]);
+  assert.match(loops.theyOwe[0].detail, /^Cooper Young asked /);
 });
 
 test("askToTask turns a question into a task line", () => {
@@ -196,6 +228,42 @@ test("timeline: emails, invite meetings, recaps, and Calendar beats the invite c
   const groups = groupTimeline(items, NOW, false);
   assert.equal(groups[0].key, "upcoming");
   assert.equal(groups[0].hint, "From the invite email");
+});
+
+test("timeline: a Teams card is not the event description", () => {
+  const teams = [
+    "Microsoft Teams meeting",
+    "Join: https://teams.microsoft.com/meet/272254479570904?p=EzXzgEsyPC3vWKICaC",
+    "Meeting ID: 272 254 479 570 904",
+    "Passcode: xQ9k7pJ3",
+    "________________________________",
+    "Need help? | System reference",
+    "For organizers: Meeting options",
+  ].join("\n");
+  const start = "2026-12-16T18:00:00.000Z";
+  const card = buildTimeline({
+    threads: [],
+    messages: {},
+    people: {},
+    meetings: [{ id: "c1", title: "Weekly Checkin", start, end: "2026-12-16T18:45:00.000Z", attendees: ["dean@spotparking.com"], location: "Microsoft Teams Meeting", description: teams }],
+    self,
+    now: NOW,
+  });
+  assert.equal(card[0].snippet, "");
+  assert.equal(card[0].meeting?.description, undefined);
+  assert.equal(card[0].meeting?.location, undefined);
+  assert.equal(card[0].meeting?.joinUrl, "https://teams.microsoft.com/meet/272254479570904?p=EzXzgEsyPC3vWKICaC");
+  const noted = buildTimeline({
+    threads: [],
+    messages: {},
+    people: {},
+    meetings: [{ id: "c2", title: "Weekly Checkin", start, end: start, attendees: [], location: "Hotel Alba, lobby", description: `Bring the fee schedule.\n\n${teams}` }],
+    self,
+    now: NOW,
+  });
+  assert.equal(noted[0].meeting?.description, "Bring the fee schedule.");
+  assert.equal(noted[0].meeting?.location, "Hotel Alba, lobby");
+  assert.equal(meetingPlace("Google Meet"), undefined);
 });
 
 test("invite subject parsing and recap detection", () => {

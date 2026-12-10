@@ -1,6 +1,6 @@
-import { inviteRowTitle } from "../../invites/inviteFormat";
+import { calendarDayUrl, inviteRowTitle, joinDisplay } from "../../invites/inviteFormat";
 import { visibleAttachments } from "../../invites/inviteAttachments";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDownLeft,
@@ -15,6 +15,7 @@ import {
   Clock,
   Cloud,
   Ellipsis,
+  ExternalLink,
   File,
   FileText,
   Globe,
@@ -22,12 +23,14 @@ import {
   Info,
   Layers,
   Mail,
+  MapPin,
   MessageSquare,
   Pin,
   Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Users,
   Video,
 } from "lucide-react";
 import type { Conversation, Message, Person } from "../../types";
@@ -51,12 +54,19 @@ import { liveSpaces } from "../../spaces/spaceCloud";
 import { matchSpace, selfSet } from "../../spaces/spaceMatch";
 import { selfAddresses, spaceSource } from "../../spaces/spacesStore";
 import { isValidDomain, rulesSummary } from "../../spaces/spaceRules";
-import { placeAnchoredPopover } from "../ContextMenu";
+import { ContextMenu, MenuDivider, MenuItem, contextMenuReturnTarget, placeAnchoredPopover } from "../ContextMenu";
+import { ConversationActionsMenu } from "../ConversationActionsMenu";
+import { RawMessageSheet, type RawSection } from "../Thread";
+import { ThreadRenameField } from "../ThreadRenameField";
+import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../../renameDialog";
+import { openThreadPicker } from "../../threadPicker";
+import { eventMatchesShortcut } from "../../shortcuts";
 import { buildStages, isBuilding } from "../../spaces/spaceBackfill";
 import { groupTimeline, itemTime, jumpBuckets, type TimelineItem } from "../../spaces/spaceTimeline";
 import { FILE_FILTERS, filterCounts, filterFiles, groupFilesByMonth, metadataBytes, typeLabel, type FileFilter, type SpaceFile } from "../../spaces/spaceFiles";
-import { lastContactLabel } from "../../spaces/spacePeople";
-import { GroupHead, PersonAvatar, Prop, RailSec, SpaceThumbView, Spinner, formatBytes, shortDay } from "./spaceUi";
+import { displayName, lastContactLabel } from "../../spaces/spacePeople";
+import { PersonProfilePopover, profileAnchorRect } from "../PersonProfilePopover";
+import { GroupHead, PersonAvatar, Prop, RailSec, SpaceThumbView, Spinner, formatBytes, personFor, shortDay } from "./spaceUi";
 import { useSpaceData, type SpaceData } from "./useSpaceData";
 import { SpaceConfigure } from "./SpaceConfigure";
 import { lazyView } from "../lazyView";
@@ -272,12 +282,33 @@ function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Spa
     anchor.current = id;
     setPicked(next);
   };
+  const menuState = useAppPick(["conversations", "messages", "account", "google"] as const);
+  const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
+  const renamingId = rename?.surface === "list" ? rename.id : null;
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; returnTo: HTMLElement | null } | null>(null);
+  const [threadRaw, setThreadRaw] = useState<{ id: string; section: RawSection; returnTo: HTMLElement | null } | null>(null);
+  const openRowMenu = (id: string, x: number, y: number, returnTo: HTMLElement | null) => {
+    setMenu({ id, x, y, returnTo });
+  };
   const recent = useMemo(() => {
     const upcoming = data.timeline.filter((i) => i.kind === "upcoming").sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(0, 1);
     const past = data.timeline.filter((i) => i.kind !== "upcoming").slice(0, upcoming.length ? 4 : 5);
     return [...upcoming, ...past];
   }, [data.timeline]);
+  const menuConversation = menu ? data.match.threads.find((thread) => thread.id === menu.id) ?? null : null;
+  const markDone = () => {
+    if (!menu) return;
+    const ids = picked.has(menu.id) ? [...picked] : [menu.id];
+    const items = [...data.loops.youOwe, ...data.loops.theyOwe]
+      .filter((loop) => ids.includes(loop.conversationID))
+      .map((loop) => ({ id: loop.conversationID, at: loop.since }));
+    if (items.length) spacesActions.closeLoops(space.id, items);
+    if (picked.has(menu.id)) setPicked(new Set([...picked].filter((id) => !ids.includes(id))));
+    setMenu(null);
+  };
+  const rawConversation = threadRaw ? data.match.threads.find((thread) => thread.id === threadRaw.id) ?? null : null;
   return (
+    <>
     <div className="sp-content">
       <div className="sp-main">
         <SpaceIntro
@@ -299,17 +330,17 @@ function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Spa
                   </button>
                 }
               >
-                {recent.length ? recent.map((item) => <TimelineRow key={item.id} item={item} now={data.now} />) : <div className="sp-group-empty sp-t-hint">No mail matches this Space yet. Add a domain or email in Configure.</div>}
+                {recent.length ? recent.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} />) : <div className="sp-group-empty sp-t-hint">No mail matches this Space yet. Add a domain or email in Configure.</div>}
               </GroupHead>
             </div>
             <div className="sp-group">
               <GroupHead icon={<ArrowUpRight aria-hidden />} warn title="You owe them" count={data.loops.youOwe.length} hint="Oldest first">
-                {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} onPick={(shift) => pick(loop.conversationID, shift)} />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
+                {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
               </GroupHead>
             </div>
             <div className="sp-group">
               <GroupHead icon={<ArrowDownLeft aria-hidden />} title="They owe you" count={data.loops.theyOwe.length}>
-                {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} onPick={(shift) => pick(loop.conversationID, shift)} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
+                {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
               </GroupHead>
             </div>
           </>
@@ -319,6 +350,40 @@ function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Spa
         {building ? <BuildingRail space={space} data={data} /> : <OverviewRail space={space} data={data} onTopic={onTopic} />}
       </aside>
     </div>
+    {menu && menuConversation ? (
+      <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={() => setMenu(null)}>
+        <MenuItem icon={<Mail size={14} strokeWidth={1.75} />} onClick={() => { setMenu(null); openThread(menu.id, true); }}>
+          Open thread
+        </MenuItem>
+        <MenuItem icon={<Check size={14} strokeWidth={2} />} onClick={markDone}>
+          Mark as done
+        </MenuItem>
+        <MenuDivider />
+        <ConversationActionsMenu
+          state={menuState}
+          conversation={menuConversation}
+          onClose={() => setMenu(null)}
+          onRename={() => openRenameDialog(menu.id, menu.returnTo)}
+          onOpenPicker={(kind) => {
+            if (menu.returnTo) openThreadPicker(kind, menu.id, menu.returnTo);
+          }}
+          onViewRaw={(section) => setThreadRaw({ id: menu.id, section, returnTo: menu.returnTo })}
+        />
+      </ContextMenu>
+    ) : null}
+    {threadRaw && rawConversation ? (
+      <RawMessageSheet
+        state={{ people: data.people }}
+        conversation={rawConversation}
+        messages={data.messages[threadRaw.id] ?? []}
+        section={threadRaw.section}
+        focusKey={threadRaw.section}
+        returnFocus={threadRaw.returnTo}
+        onSection={(section) => setThreadRaw((prev) => (prev ? { ...prev, section } : prev))}
+        onClose={() => setThreadRaw(null)}
+      />
+    ) : null}
+    </>
   );
 }
 
@@ -333,17 +398,24 @@ function LoopRow({
   tl,
   mail,
   picked,
+  renaming,
+  menuOpen,
   onPick,
+  onMenu,
 }: {
   loop: SpaceData["loops"]["youOwe"][number];
   data: SpaceData;
   tl: ThreadListSettings;
   mail: Pick<AppState, "account" | "google" | "gmailLabels">;
   picked: boolean;
+  renaming: boolean;
+  menuOpen: boolean;
   onPick: (shift: boolean) => void;
+  onMenu: (id: string, x: number, y: number, returnTo: HTMLElement | null) => void;
 }) {
   const conv = data.match.threads.find((thread) => thread.id === loop.conversationID);
   if (!conv) return null;
+  const openMenu = (x: number, y: number, returnTo: HTMLElement | null) => onMenu(loop.conversationID, x, y, returnTo);
   return (
     <SpaceMailRow
       conv={conv}
@@ -351,6 +423,8 @@ function LoopRow({
       tl={tl}
       mail={mail}
       picked={picked}
+      menuOpen={menuOpen}
+      renaming={renaming}
       onClick={(e) => {
         if (e.shiftKey) {
           e.preventDefault();
@@ -359,7 +433,18 @@ function LoopRow({
         }
         openThread(loop.conversationID, true);
       }}
-      onKeyDown={(e) => { if (e.key === "Enter") openThread(loop.conversationID, true); }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openMenu(e.clientX, e.clientY, contextMenuReturnTarget(e.currentTarget));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") openThread(loop.conversationID, true);
+        if (e.key === "ContextMenu" || eventMatchesShortcut(e, "openContextMenu")) {
+          e.preventDefault();
+          const box = e.currentTarget.getBoundingClientRect();
+          openMenu(box.left + 16, box.bottom - 8, e.currentTarget instanceof HTMLElement ? e.currentTarget : null);
+        }
+      }}
       check={
         <button
           type="button"
@@ -384,10 +469,13 @@ function SpaceMailRow({
   mail,
   picked,
   selected,
+  menuOpen,
+  renaming,
   check,
   more,
   onClick,
   onKeyDown,
+  onContextMenu,
 }: {
   conv: Conversation;
   data: SpaceData;
@@ -395,10 +483,13 @@ function SpaceMailRow({
   mail: Pick<AppState, "account" | "google" | "gmailLabels">;
   picked?: boolean;
   selected?: boolean;
+  menuOpen?: boolean;
+  renaming?: boolean;
   check?: ReactNode;
   more?: ReactNode;
   onClick: (e: ReactMouseEvent) => void;
   onKeyDown?: (e: ReactKeyboardEvent) => void;
+  onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void;
 }) {
   const messages = data.messages[conv.id] ?? [];
   const loaded = messages.length > 0;
@@ -414,7 +505,8 @@ function SpaceMailRow({
   const labels = userLabelsOn(conv, mail.gmailLabels);
   return (
     <div
-      className={["conv-row", "tl-row", check ? "sp-loop-row" : "", picked ? "is-checked" : "", selected ? "is-selected" : "", conv.unread ? "is-unread" : ""].filter(Boolean).join(" ")}
+      className={["conv-row", "tl-row", check ? "sp-loop-row" : "", picked ? "is-checked" : "", selected ? "is-selected" : "", menuOpen ? "is-actions-open" : "", conv.unread ? "is-unread" : ""].filter(Boolean).join(" ")}
+      data-conversation-id={conv.id}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
       style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
@@ -423,14 +515,15 @@ function SpaceMailRow({
       onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
       onClick={onClick}
       onKeyDown={onKeyDown}
+      onContextMenu={onContextMenu}
     >
       {check ?? (conv.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />)}
       <ThreadRowBody
         tl={tl}
         wide={false}
         sender={loopSender(faces)}
-        subject={detail}
-        subjectEmpty={!detail || detail === "(no subject)"}
+        subject={renaming ? <ThreadRenameField id={conv.id} value={conv.localTitle?.trim() || conv.subject.trim() || detail} wellClassName="conv-rename-well" /> : detail}
+        subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
         preview={preview}
         hasPreview={Boolean(preview) && preview !== detail}
         invite={conv.invite}
@@ -481,25 +574,163 @@ function LoopLabels({ labels }: { labels: ReturnType<typeof userLabelsOn> }) {
 
 const KIND_ICON = { email: Mail, meeting: Video, upcoming: Video, note: Sparkles } as const;
 
-function TimelineRow({ item, now, clock }: { item: TimelineItem; now: number; clock?: boolean }) {
+function TimelineRow({ item, now, people, clock }: { item: TimelineItem; now: number; people: Record<string, Person>; clock?: boolean }) {
   const Icon = KIND_ICON[item.kind];
   const tagKind = item.kind === "note" ? "is-note" : item.kind === "email" ? "" : `is-${item.kind}`;
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const meeting = item.meeting;
   return (
-    <button type="button" className="sp-tl" onClick={() => item.conversationID && openThread(item.conversationID)}>
-      <span className={`sp-tile is-${item.kind}`} aria-hidden>
-        <Icon />
-      </span>
-      <span className="sp-tl-body">
-        <span className="sp-tl-top">
-          <span className="sp-t-row-title sp-trunc">{item.title}</span>
-          <span className="sp-grow" />
-          {item.tag ? <span className={`sp-tag sp-t-palette-chip ${tagKind}`}>{item.tag}</span> : null}
-          <span className="sp-t-row-time sp-c3">{clock && item.kind !== "upcoming" ? new Date(item.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : itemTime(item.at, now, item.kind)}</span>
+    <>
+      <button
+        type="button"
+        className="sp-tl"
+        ref={btnRef}
+        aria-expanded={meeting ? open : undefined}
+        aria-haspopup={meeting ? "dialog" : undefined}
+        onClick={() => {
+          if (meeting) setOpen((value) => !value);
+          else if (item.conversationID) openThread(item.conversationID);
+        }}
+      >
+        <span className={`sp-tile is-${item.kind}`} aria-hidden>
+          <Icon />
         </span>
-        {item.meta ? <span className="sp-t-row-subject sp-c2 sp-trunc">{item.meta}</span> : null}
-        {item.snippet ? <span className="sp-t-row-subject sp-c3 sp-trunc">{item.snippet}</span> : null}
-      </span>
-    </button>
+        <span className="sp-tl-body">
+          <span className="sp-tl-top">
+            <span className="sp-t-row-title sp-trunc">{item.title}</span>
+            <span className="sp-grow" />
+            {item.tag ? <span className={`sp-tag sp-t-palette-chip ${tagKind}`}>{item.tag}</span> : null}
+            <span className="sp-t-row-time sp-c3">{clock && item.kind !== "upcoming" ? new Date(item.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : itemTime(item.at, now, item.kind)}</span>
+          </span>
+          {item.meta ? <span className="sp-t-row-subject sp-c2 sp-trunc">{item.meta}</span> : null}
+          {item.snippet ? <span className="sp-t-row-subject sp-c3 sp-trunc">{item.snippet}</span> : null}
+        </span>
+      </button>
+      {open && meeting ? (
+        <EventPopover
+          item={item}
+          people={people}
+          anchor={btnRef.current}
+          onClose={() => setOpen(false)}
+          onOpenThread={
+            item.conversationID
+              ? () => {
+                  setOpen(false);
+                  openThread(item.conversationID!);
+                }
+              : undefined
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+function eventWhen(item: TimelineItem): string {
+  const start = new Date(item.at);
+  const day = start.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+  if (item.meeting?.allDay) return `${day} · All day`;
+  const clock = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (!item.meeting?.end) return `${day} · ${clock(start)}`;
+  return `${day} · ${clock(start)} – ${clock(new Date(item.meeting.end))}`;
+}
+
+function EventPopover({
+  item,
+  people,
+  anchor,
+  onClose,
+  onOpenThread,
+}: {
+  item: TimelineItem;
+  people: Record<string, Person>;
+  anchor: HTMLElement | null;
+  onClose: () => void;
+  onOpenThread?: () => void;
+}) {
+  const meeting = item.meeting!;
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const [placed, setPlaced] = useState(false);
+  const guests = meeting.attendees.map((email) => displayName(email, people));
+  const shown = guests.slice(0, 8);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !anchor) return;
+    const source = anchor.closest(".spaces-root");
+    if (source) {
+      const style = getComputedStyle(source);
+      for (const name of ["--sp-bg-elev", "--sp-text", "--sp-text-2", "--sp-text-3", "--sp-border", "--sp-hover", "--sp-accent"]) {
+        el.style.setProperty(name, style.getPropertyValue(name));
+      }
+    }
+    const box = el.getBoundingClientRect();
+    setPos(placeAnchoredPopover(anchor.getBoundingClientRect(), box.width, box.height, "start"));
+    setPlaced(true);
+  }, [anchor, item]);
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      const node = event.target as Node | null;
+      if (node && (ref.current?.contains(node) || anchor?.contains(node))) return;
+      onClose();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [anchor, onClose]);
+  const where = meeting.location;
+  return createPortal(
+    <div
+      ref={ref}
+      className="sp-event-pop"
+      role="dialog"
+      aria-label={item.title}
+      style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
+    >
+      <div className="sp-event-title">{item.title}</div>
+      <div className="sp-event-line">
+        <Clock aria-hidden />
+        <span>{eventWhen(item)}{meeting.canceled ? " · Canceled" : ""}</span>
+      </div>
+      {where ? (
+        <div className="sp-event-line">
+          <MapPin aria-hidden />
+          <span>{where}</span>
+        </div>
+      ) : null}
+      {meeting.joinUrl ? (
+        <a className="sp-event-line" href={meeting.joinUrl} target="_blank" rel="noreferrer noopener">
+          <Video aria-hidden />
+          <span className="sp-trunc">{joinDisplay(meeting.joinUrl)}</span>
+        </a>
+      ) : null}
+      {shown.length ? (
+        <div className="sp-event-line">
+          <Users aria-hidden />
+          <span>{shown.join(", ")}{guests.length > shown.length ? ` +${guests.length - shown.length}` : ""}</span>
+        </div>
+      ) : null}
+      {meeting.description ? <p className="sp-event-note">{meeting.description}</p> : null}
+      <div className="sp-event-actions">
+        {onOpenThread ? (
+          <button type="button" className="sp-event-action" onClick={onOpenThread}>
+            Open the thread
+          </button>
+        ) : null}
+        <a className="sp-event-action" href={calendarDayUrl(Date.parse(item.at))} target="_blank" rel="noreferrer noopener">
+          Open in Calendar
+          <ExternalLink aria-hidden />
+        </a>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -642,15 +873,18 @@ function OverviewRail({ space, data, onTopic }: { space: Space; data: SpaceData;
         <Prop k="On this Mac" icon={<HardDrive aria-hidden />}>{formatBytes(metadataBytes(data.match.threads.length, data.files.length))}</Prop>
       </RailSec>
       <RailSec title="Members" hint={members.length}>
-        <div className="sp-members">
-          <div className="sp-avstack">
-            {members.slice(0, 5).map((m) => (
-              <PersonAvatar key={m.email} email={m.email} name={m.name} people={data.people} size={22} />
-            ))}
-          </div>
-          {members.length > 5 ? <span className="sp-t-count sp-c3">+{members.length - 5} more</span> : null}
-          {members.length === 0 ? <span className="sp-t-hint sp-c3">No one yet</span> : null}
-        </div>
+        {members.length ? (
+          <button type="button" className="sp-members" title="People" onClick={() => spacesActions.setTab("people")}>
+            <span className="sp-avstack">
+              {members.slice(0, 5).map((m) => (
+                <PersonAvatar key={m.email} email={m.email} name={m.name} people={data.people} size={22} />
+              ))}
+            </span>
+            {members.length > 5 ? <span className="sp-t-count sp-c3">+{members.length - 5} more</span> : null}
+          </button>
+        ) : (
+          <span className="sp-t-hint sp-c3">No one yet</span>
+        )}
       </RailSec>
       <RailSec title="Topics" hint="Found on this Mac" hintIcon={<HardDrive aria-hidden />}>
         {data.topics.length ? (
@@ -722,7 +956,7 @@ function BuildingMain({ space, data }: { space: Space; data: SpaceData }) {
       </div>
       <div className="sp-group">
         <GroupHead icon={<HardDrive aria-hidden />} title="Already on this Mac" count={data.match.threads.length} hint={ms !== undefined ? `Shown in ${(Math.max(ms, 100) / 1000).toFixed(1)} s` : undefined}>
-          {local.length ? local.map((item) => <TimelineRow key={item.id} item={item} now={data.now} />) : <div className="sp-group-empty sp-t-hint">Nothing in the local cache yet.</div>}
+          {local.length ? local.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} />) : <div className="sp-group-empty sp-t-hint">Nothing in the local cache yet.</div>}
         </GroupHead>
       </div>
       <div className="sp-group">
@@ -935,7 +1169,7 @@ function SpaceTimeline({ data }: { space: Space; data: SpaceData }) {
             <GroupHead icon={group.key === "upcoming" ? <Calendar aria-hidden /> : <Clock aria-hidden />} title={group.label} count={group.items.length} hint={group.hint || undefined}>
               {group.items.map((item) => (
                 // Day groups already say the date, so rows show the time.
-                <TimelineRow key={item.id} item={item} now={data.now} clock={group.key !== "upcoming"} />
+                <TimelineRow key={item.id} item={item} now={data.now} people={data.people} clock={group.key !== "upcoming"} />
               ))}
             </GroupHead>
           </div>
@@ -986,7 +1220,17 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
   const domains = space.rules.domains.map((d) => `@${d}`);
   const emails = space.rules.emails.length;
   const matchedBy = [domains.join(", ").replace(/, ([^,]*)$/, " and $1"), emails ? `${emails} email${emails === 1 ? "" : "s"}` : ""].filter(Boolean).join(domains.length > 1 && emails ? " and " : domains.length && emails ? " and " : "");
+  const [profile, setProfile] = useState<{ person: Person; isSelf: boolean; anchor: DOMRect; returnFocus: HTMLElement | null } | null>(null);
+  const openProfile = (email: string, name: string, opener: HTMLElement) => {
+    setProfile({
+      person: personFor(email, data.people, name),
+      isSelf: selfAddresses().includes(email.toLowerCase()),
+      anchor: profileAnchorRect(opener) ?? opener.getBoundingClientRect(),
+      returnFocus: opener,
+    });
+  };
   return (
+    <>
     <div className="sp-content">
       <div className="sp-main">
         <div className="sp-group" style={{ marginTop: 0 }}>
@@ -998,7 +1242,7 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
             <span className="sp-col-threads">Threads</span>
           </div>
           {members.map((m) => (
-            <div key={m.email} className="sp-person">
+            <button key={m.email} type="button" className="sp-person" onClick={(e) => openProfile(m.email, m.name, e.currentTarget)}>
               <PersonAvatar email={m.email} name={m.name} people={data.people} size={24} />
               <span className="sp-person-who">
                 <span className="sp-t-row-sender sp-trunc">{m.name}</span>
@@ -1012,7 +1256,7 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
               </span>
               <span className="sp-col-last sp-t-row-subject sp-c2">{lastContactLabel(m.lastContact, data.now)}</span>
               <span className="sp-col-threads sp-t-row-subject sp-c2">{m.threads} {m.threads === 1 ? "thread" : "threads"}</span>
-            </div>
+            </button>
           ))}
           {members.length === 0 ? <div className="sp-group-empty sp-t-hint">Add a domain or email in Configure.</div> : null}
           </GroupHead>
@@ -1021,11 +1265,13 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
           <GroupHead icon={<AtSign aria-hidden />} title="Also in threads" count={outsiders.length} hint="CC’d or looped in. Not part of the Space until you add them.">
           {outsiders.map((o) => (
             <div key={o.email} className="sp-person">
-              <PersonAvatar email={o.email} name={o.name} people={data.people} size={24} />
-              <span className="sp-person-who">
-                <span className="sp-t-row-sender sp-trunc">{o.name}</span>
-                <span className="sp-t-row-subject sp-c3 sp-trunc">{o.email}</span>
-              </span>
+              <button type="button" className="sp-person-open" onClick={(e) => openProfile(o.email, o.name, e.currentTarget)}>
+                <PersonAvatar email={o.email} name={o.name} people={data.people} size={24} />
+                <span className="sp-person-who">
+                  <span className="sp-t-row-sender sp-trunc">{o.name}</span>
+                  <span className="sp-t-row-subject sp-c3 sp-trunc">{o.email}</span>
+                </span>
+              </button>
               <span className="sp-col-ctx sp-t-row-subject sp-c2 sp-trunc">
                 In {o.threads} {o.threads === 1 ? "thread" : "threads"}
                 {o.loopedInBy ? ` · CC’d by ${data.people[o.loopedInBy]?.name ?? o.loopedInBy}` : ""}
@@ -1049,6 +1295,16 @@ function SpacePeople({ space, data }: { space: Space; data: SpaceData }) {
         </div>
       </div>
     </div>
+    {profile ? (
+      <PersonProfilePopover
+        person={profile.person}
+        isSelf={profile.isSelf}
+        anchor={profile.anchor}
+        returnFocus={profile.returnFocus}
+        onClose={() => setProfile(null)}
+      />
+    ) : null}
+    </>
   );
 }
 

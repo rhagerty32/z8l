@@ -23,9 +23,15 @@ export function lazyView<M extends Record<string, unknown>, K extends keyof M & 
   let ready: ComponentType<P> | null = null;
   let pending: Promise<unknown> | null = null;
   const preload = () => {
-    pending ??= load().then((module) => {
-      ready = module[name] as unknown as ComponentType<P>;
-    });
+    pending ??= load()
+      .then((module) => {
+        ready = module[name] as unknown as ComponentType<P>;
+      })
+      .catch((error: unknown) => {
+        // A failed fetch must not stick. The next render, or Try again, loads it fresh.
+        pending = null;
+        throw error;
+      });
     return pending;
   };
   // The tree stays Suspense + lazy so a parent re-render never remounts the view. When

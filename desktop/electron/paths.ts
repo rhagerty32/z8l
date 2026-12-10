@@ -57,3 +57,8 @@ export function avatarsDir(): string {
 export function blobsDir(): string {
   return path.join(userDataDir(), "blobs");
 }
+
+/** Space rules, notes and matched Calendar events. Separate from mail.sqlite. */
+export function spacesDbPath(): string {
+  return path.join(userDataDir(), "spaces.sqlite");
+}

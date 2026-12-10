@@ -918,3 +918,43 @@
   min-width: 0;
   overflow: hidden;
 }
+
+/* ---------- Pending card (scan in flight) ---------- */
+
+.inv-card-pending .inv-card-head {
+  color: var(--text-muted, var(--inv-ink));
+}
+.inv-pending-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+}
+.inv-pending-line {
+  display: block;
+  height: 10px;
+  width: 62%;
+  border-radius: 5px;
+  background: var(--border);
+  animation: inv-pending-pulse 1.2s ease-in-out infinite;
+}
+.inv-pending-line.is-wide {
+  width: 84%;
+}
+.inv-pending-line.is-short {
+  width: 38%;
+}
+@keyframes inv-pending-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inv-pending-line {
+    animation: none;
+  }
+}

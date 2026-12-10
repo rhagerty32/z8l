@@ -39,6 +39,16 @@ export class MailMirror {
     this.labels = cache.gmailLabels;
   }
 
+  /**
+   * True when the renderer holds an older copy of this thread's messages than `list`. Spilling such
+   * a thread before the next push would drop the update (the diff only sees threads in memory), so
+   * the open thread would keep showing a body without its parsed invite.
+   */
+  unsent(conversationID: string, list: Message[] | undefined): boolean {
+    const sent = this.messages.get(conversationID);
+    return sent !== undefined && list !== undefined && sent !== list;
+  }
+
   /** Compute the change from the mirror to `cache` and advance the mirror. */
   advance(cache: MailCache): CacheDiff {
     const upserted: Conversation[] = [];

@@ -83,6 +83,7 @@ import {
 } from "./calendarApi.js";
 import { withMessageFace } from "./conversationFace.js";
 import { InviteSync, type InviteDayResult, type InviteRsvpResult } from "./inviteSync.js";
+import { BackgroundSyncs, combineSyncIndicator, type BackgroundSync } from "./syncActivity.js";
 import type { ConversationInvite } from "./types.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
@@ -170,6 +171,8 @@ const QUOTA_BACKOFF_MAX_MS = 15 * 60_000;
 
 /** The renderer is sent this (always the same object) while nobody is signed in, so a delta is flags only. */
 const EMPTY_CACHE: MailCache = emptyMail();
+/** How long the first-sync pipeline's Calendar fetch stays good for the first Spaces read. */
+const CALENDAR_WARM_MS = 2 * 60_000;
 
 setInlineImageSink((mime, bytes) => blobStore.put(bytes, mime));
 
@@ -270,6 +273,10 @@ class SyncWorker {
   private authError: string | null = null;
   private syncFraction = 0;
   private syncLabel = "";
+  /** Calendar fetch and invite backfill, shown under the same syncing indicator once Gmail's pull is done. */
+  private readonly backgroundSyncs = new BackgroundSyncs();
+  /** Calendar events fetched by the first-sync pipeline, handed to the first Spaces read. */
+  private calendarWarm: { at: number; result: Promise<{ events: CalendarEventRow[] } | { error: string; revoked?: boolean }> } | null = null;
   private syncing = false;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private gmailPush: PushLike | null = null;
@@ -420,8 +427,8 @@ class SyncWorker {
         : null,
       signingIn: uiPreview ? false : this.signingIn,
       authError: uiPreview ? null : this.authError,
-      syncFraction: uiPreview ? 0 : this.syncFraction,
-      syncLabel: uiPreview ? "" : this.syncLabel,
+      syncFraction: uiPreview ? 0 : this.indicator().fraction,
+      syncLabel: uiPreview ? "" : this.indicator().label,
       firstSync: uiPreview ? false : this.firstSync,
       accountUnread: uiPreview ? null : (this.cache.accountUnread ?? null),
       labelCounts: uiPreview ? null : (this.cache.labelCounts ?? null),
@@ -454,7 +461,7 @@ class SyncWorker {
       this.push();
       this.pushProgress();
       void this.refreshPhotos();
-      const synced = await this.queueSync("full", true);
+      const synced = await this.firstSyncPipeline();
       // Live updates (relay push, or the fallback poll) run even when the first sync failed,
       // so mail arrives on its own once Gmail answers again.
       this.startLive();
@@ -474,6 +481,53 @@ class SyncWorker {
     return this.bootstrap();
   }
 
+  /**
+   * A brand-new Google connection: Gmail's full pull, the Calendar fetch, local search indexing and
+   * invite detection all start now, side by side, instead of one after another. Gmail's pull is
+   * awaited (sign-in returns when the mail is there); the Calendar fetch and the invite backfill
+   * keep the shared syncing indicator up until they settle. SQLite stays consistent because every
+   * write goes through this worker's single connection (the search process only reads, in WAL).
+   */
+  private async firstSyncPipeline(): Promise<boolean> {
+    // Indexing: the search process starts for this account on the mailbox signal, before any mail lands.
+    this.notifyMailbox();
+    const calendar = this.warmCalendar();
+    // Invites: the backfill's sweep and scans run while Gmail pulls; hits land on threads as they arrive.
+    const invites = this.invites.needsBackfill() ? this.invites.backfill() : this.invites.sweep(true);
+    const background = Promise.allSettled([calendar, invites]).then((results) => {
+      for (const r of results) if (r.status === "rejected") console.log("[z8l] first sync task failed:", messageOf(r.reason));
+    });
+    const synced = await this.queueSync("full", true);
+    // After the pull, threads that arrived meanwhile get any invite the scans stored (and RSVP state).
+    void background.then(() => this.invites.refreshRsvps(true)).catch(() => undefined);
+    return synced;
+  }
+
+  /** Fetch Calendar events in the background (when granted) under the shared indicator; Spaces reads them first. */
+  private warmCalendar(): Promise<void> {
+    if (!this.live || !calendarGranted(tokenStore.load()?.scopes)) return Promise.resolve();
+    this.setBackgroundSync("calendar", { label: "Syncing calendar…", done: 0, total: 1 });
+    const result = this.loadCalendarEvents().catch((error: unknown) => ({ error: messageOf(error) }));
+    this.calendarWarm = { at: Date.now(), result };
+    return result.then(
+      (r) => {
+        if ("error" in r) this.calendarWarm = null;
+        this.setBackgroundSync("calendar", null);
+      },
+      () => this.setBackgroundSync("calendar", null),
+    );
+  }
+
+  private notifyMailbox(): void {
+    for (const listener of this.mailboxListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.log("[z8l] mailbox listener failed:", messageOf(error));
+      }
+    }
+  }
+
   cancelSignIn(): void {
     cancelGoogleSignIn();
   }
@@ -489,6 +543,8 @@ class SyncWorker {
     this.clearQuotaBackoff();
     this.syncFraction = 0;
     this.syncLabel = "";
+    this.backgroundSyncs.clear();
+    this.calendarWarm = null;
     this.push();
     return this.bootstrap();
   }
@@ -844,13 +900,15 @@ class SyncWorker {
     const email = conversation?.accountID;
     if (!conversation || !threadID || !email) return;
     this.touchMemory(conversationID);
-    const existing = this.messagesOf(conversationID);
-    this.push();
+    // Invites first, push second: the open thread's first frame already carries every parsed
+    // invite (and the hint that holds a vendor template behind the loading card), never raw .ics mail.
     try {
       this.invites.noteOpen(conversationID);
     } catch (error) {
       console.log("[z8l] invite open check failed:", messageOf(error));
     }
+    const existing = this.messagesOf(conversationID);
+    this.push();
     const unresolvedCid = existing.some(
       (m) => htmlHasUnresolvedCid(m.htmlBody) || htmlHasUnresolvedCid(m.rawHtmlBody),
     );
@@ -1268,6 +1326,10 @@ class SyncWorker {
       const missing = calendarUpgradeScopes(tokenStore.load()?.scopes);
       if (missing.length) await grantScopes(missing);
       void this.invites.refreshRsvps(true).then((n) => (n ? this.push() : undefined));
+      // Calendar just turned on (or gained RSVP): look through the mailbox for invites once more.
+      if (missing.length) {
+        void this.invites.requestBackfill("calendar-connected").catch((error) => console.log("[z8l] invite backfill failed:", messageOf(error)));
+      }
       return { ok: true };
     } catch (error) {
       return { ok: false, error: messageOf(error) };
@@ -1276,6 +1338,19 @@ class SyncWorker {
 
   /** Events for Spaces: a year back, two months ahead. A missing scope drops the grant. Any other failure stays visible. */
   async calendarEvents(): Promise<{ events: CalendarEventRow[] } | { error: string; revoked?: boolean }> {
+    if (!this.live) return { events: [] };
+    if (!calendarGranted(tokenStore.load()?.scopes)) return { error: "Calendar is not connected.", revoked: true };
+    // The first-sync pipeline already fetched these (or is fetching them): hand that over once.
+    const warm = this.calendarWarm;
+    if (warm && Date.now() - warm.at < CALENDAR_WARM_MS) {
+      this.calendarWarm = null;
+      const result = await warm.result;
+      if ("events" in result) return result;
+    }
+    return this.loadCalendarEvents();
+  }
+
+  private async loadCalendarEvents(): Promise<{ events: CalendarEventRow[] } | { error: string; revoked?: boolean }> {
     if (!this.live) return { events: [] };
     if (!calendarGranted(tokenStore.load()?.scopes)) return { error: "Calendar is not connected.", revoked: true };
     const load = async (forceRefresh: boolean) => fetchCalendarEvents(await validAccessToken(forceRefresh), calendarWindow(Date.now()));
@@ -2452,6 +2527,8 @@ class SyncWorker {
     }
     this.cache = upsertCache(this.cache, incoming);
     try {
+      const removed = incoming.removedIDs;
+      if (removed?.length) this.invites.forget(removed);
       this.invites.noteIngest(Object.keys(incoming.messages), invitePriority);
     } catch (error) {
       console.log("[z8l] invite detection failed:", messageOf(error));
@@ -2501,6 +2578,11 @@ class SyncWorker {
       },
       now: () => Date.now(),
       log: (message) => console.log(`[z8l] ${message}`),
+      peekMessages: (id) => this.cache.messages[id] ?? this.readThreadQuiet(id),
+      residentMessages: (id) => this.cache.messages[id],
+      progress: (progress) =>
+        this.setBackgroundSync("invites", progress ? { label: progress.label, done: progress.done, total: progress.total } : null),
+      yieldNow: () => new Promise((resolve) => setImmediate(resolve)),
     });
     return this.inviteSyncInstance;
   }
@@ -2518,6 +2600,8 @@ class SyncWorker {
     if (!this.live) return;
     void this.invites
       .sweep()
+      // Existing users upgrading to this build with Calendar connected, or a backfill a quit cut short.
+      .then(() => this.invites.ensureBackfill())
       .then(() => this.invites.refreshRsvps())
       .catch((error) => console.log("[z8l] invite background failed:", messageOf(error)));
   }
@@ -2538,10 +2622,35 @@ class SyncWorker {
   private messagesOf(id: string): Message[] {
     const have = this.cache.messages[id];
     if (have) return have;
-    const list = mailStore.readThread(id);
+    const stored = mailStore.readThread(id);
+    // Parsed invites live in their own table. Fold them in at load, synchronously, so no push (and
+    // no reader frame) ever sees a message from SQLite without the invite the tables already have.
+    const list = this.hydrateInvites(id, stored);
     this.cache = { ...this.cache, messages: { ...this.cache.messages, [id]: list } };
-    mailStore.adoptThread(id, list);
+    // Baseline is what is on disk, so a hydrated message is written back on the next spill.
+    mailStore.adoptThread(id, stored);
+    if (list !== stored) this.stampFace(id, list);
     return list;
+  }
+
+  private hydrateInvites(id: string, list: Message[]): Message[] {
+    if (!this.live || list.length === 0) return list;
+    try {
+      const threadID = this.cache.conversations.find((c) => c.id === id)?.gmailThreadID ?? "";
+      return this.invites.hydrate(id, list, threadID);
+    } catch (error) {
+      console.log("[z8l] invite hydrate failed:", messageOf(error));
+      return list;
+    }
+  }
+
+  /** A thread from SQLite for reading only (not adopted into the heap). */
+  private readThreadQuiet(id: string): Message[] {
+    try {
+      return mailStore.readThread(id);
+    } catch {
+      return [];
+    }
   }
 
   /** Remember the thread the window is reading, and forget the ones it left. */
@@ -2587,7 +2696,11 @@ class SyncWorker {
         }
       }
       const keep =
-        this.memoryHot.has(id) || list.some((message) => message.isDraft || Boolean(message.scheduledAt) || Boolean(message.scheduleId));
+        this.memoryHot.has(id) ||
+        // The window holds an older copy (e.g. an invite just attached to an open thread that fell out
+        // of the hot set): keep it until the next push sends it, whatever order persist and push run in.
+        this.mirror.unsent(id, list) ||
+        list.some((message) => message.isDraft || Boolean(message.scheduledAt) || Boolean(message.scheduleId));
       if (keep) {
         next[id] = list;
         continue;
@@ -2970,18 +3083,27 @@ class SyncWorker {
       baseSeq,
       ...(focus ? { focusConversationID: focus } : {}),
     });
-    for (const listener of this.mailboxListeners) {
-      try {
-        listener();
-      } catch (error) {
-        console.log("[z8l] mailbox listener failed:", messageOf(error));
-      }
-    }
+    this.notifyMailbox();
   }
 
   private pushProgress(): void {
-    const payload: SyncProgress = { fraction: this.syncFraction, label: this.syncLabel, firstSync: this.firstSync };
+    const { fraction, label } = this.indicator();
+    const payload: SyncProgress = { fraction, label, firstSync: this.firstSync };
     broadcastToWindows("z8l:sync-progress", payload);
+  }
+
+  /** What the syncing indicator shows: Gmail's pull while it runs, else the background sync tasks. */
+  private indicator(): { label: string; fraction: number } {
+    return combineSyncIndicator({ label: this.syncLabel, fraction: this.syncFraction }, this.backgroundSyncs.values());
+  }
+
+  /** Start, update or end one background sync task under the shared indicator. */
+  private setBackgroundSync(name: string, task: BackgroundSync | null): void {
+    if (this.uiPreview) return;
+    const edge = this.backgroundSyncs.set(name, task);
+    this.pushProgress();
+    // Flags carry the label too (sidebar header, "Syncing…" pulse); push them when a task starts or ends.
+    if (edge) this.push();
   }
 }
 

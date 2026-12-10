@@ -44,6 +44,7 @@ export function inviteFaceOf(invite: MessageInvite): ConversationInvite {
     state,
   };
   if (invite.allDay) face.allDay = true;
+  if (invite.recurrenceId) face.recurrenceId = invite.recurrenceId;
   const rsvp = rsvpFromPartstat(invite);
   if (rsvp && state !== "reply") face.rsvp = rsvp;
   if (invite.replyFrom) face.replyFrom = invite.replyFrom;
@@ -90,16 +91,25 @@ export function resolveInviteFace(
   rsvp: InviteRsvp | undefined,
 ): ConversationInvite {
   let next = face;
-  if (latest && latest.uid === face.uid && face.state !== "reply") {
+  const sameOccurrence = (latest?.recurrenceId ?? "") === (face.recurrenceId ?? "");
+  if (latest && latest.uid === face.uid && sameOccurrence && face.state !== "reply") {
     const resolved = inviteFaceOf(latest);
     if (resolved.state !== "reply") {
+      // `latest` is the newest copy mailbox-wide (this thread's own copies included), so it decides
+      // canceled-or-not. A cancel followed by a re-invite with a higher SEQUENCE is live again.
+      const state: ConversationInvite["state"] =
+        resolved.state === "canceled"
+          ? "canceled"
+          : resolved.state === "updated" || next.state === "updated" || next.state === "canceled"
+            ? "updated"
+            : next.state;
       next = {
         ...next,
         title: resolved.title,
         startMs: resolved.startMs,
         endMs: resolved.endMs,
         provider: resolved.provider,
-        state: resolved.state === "canceled" ? "canceled" : next.state === "canceled" ? "canceled" : resolved.state === "updated" || next.state === "updated" ? "updated" : next.state,
+        state,
       };
       if (resolved.allDay) next.allDay = true;
       if (resolved.startMs !== face.startMs && next.state === "updated") next.prevStartMs = face.startMs;
@@ -123,6 +133,7 @@ export function sameInviteFace(a: ConversationInvite | undefined, b: Conversatio
     a.prevStartMs === b.prevStartMs &&
     a.rsvp === b.rsvp &&
     a.replyFrom === b.replyFrom &&
-    a.replyPartstat === b.replyPartstat
+    a.replyPartstat === b.replyPartstat &&
+    (a.recurrenceId ?? "") === (b.recurrenceId ?? "")
   );
 }

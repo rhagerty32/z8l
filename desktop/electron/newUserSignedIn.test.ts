@@ -30,6 +30,18 @@ type Result = {
   prefsAfter?: Record<string, unknown> | null;
   progress: string[];
   progressFirstSync: boolean[];
+  signInReturnedAt?: number;
+  t1Invite?: { uid: string; title: string } | null;
+  t1MessageInvite?: boolean;
+  net?: { kind: string; start: number; end: number }[];
+  firstMailboxSignal?: number | null;
+  labels?: string[];
+  strippedRows?: number;
+  storedInvites?: number;
+  t1InMemoryAtLaunch?: boolean;
+  deltasWithT1?: number;
+  firstDeltaHasInvite?: boolean | null;
+  anyBareDelta?: boolean;
 };
 
 function run(scenario: string, home: string, extraEnv: Record<string, string> = {}): Result {
@@ -106,4 +118,50 @@ test("UI preview stays signed out and never touches Gmail", () => {
   const r = run("fresh-signin", home, { Z8L_UI_PREVIEW: "1" });
   assert.equal(r.steps.signInReturned.google, null);
   assert.equal(r.steps.signInReturned.conversations, 0);
+});
+
+const CALENDAR_ENV = {
+  Z8L_TEST_GMAIL_DELAY_MS: "120",
+  Z8L_TEST_CALENDAR_DELAY_MS: "200",
+  Z8L_TEST_INVITES: "1",
+  Z8L_TEST_SCOPE: "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events",
+};
+
+test("brand-new Google sign-in with Calendar: Gmail, Calendar and invite detection run side by side in one pipeline", () => {
+  const home = profile();
+  const r = run("fresh-signin-calendar", home, {
+    Z8L_TEST_GMAIL_DELAY_MS: "120",
+    Z8L_TEST_CALENDAR_DELAY_MS: "200",
+    Z8L_TEST_INVITES: "1",
+    Z8L_TEST_SCOPE: "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events",
+  });
+  const net = r.net ?? [];
+  const threads = net.filter((e) => e.kind === "threads");
+  const sweep = net.find((e) => e.kind === "invite-sweep");
+  const calendar = net.find((e) => e.kind === "calendar");
+  assert.ok(threads.length > 0, "Gmail pull ran");
+  assert.ok(sweep, "invite sweep ran");
+  assert.ok(calendar, "Calendar fetch ran");
+  const lastThreadEnd = Math.max(...threads.map((e) => e.end));
+  assert.ok(sweep!.start < lastThreadEnd, `invite sweep started (${sweep!.start}ms) before the Gmail pull ended (${lastThreadEnd}ms)`);
+  assert.ok(calendar!.start < lastThreadEnd, `Calendar fetch started (${calendar!.start}ms) before the Gmail pull ended (${lastThreadEnd}ms)`);
+  assert.ok(r.firstMailboxSignal !== null && r.firstMailboxSignal! <= threads[0]!.end, "indexing is signalled before the first Gmail page lands");
+  assert.equal(r.steps.signInReturned.conversations, 3, "real mail after sign-in");
+  assert.equal(r.steps.settled.syncLabel, "", "the shared indicator clears once every first-sync task settles");
+  assert.equal(r.t1Invite?.uid, "pipeline-1@google.com", "the sweep's invite landed on its thread row");
+  assert.equal(r.t1MessageInvite, true, "and on its message");
+  assert.ok((r.labels ?? []).some((label) => label.startsWith("Syncing")), "progress came through the one syncing indicator");
+});
+
+test("opening a thread whose SQLite copy lost its invite never pushes the bare message (no raw-email flash)", () => {
+  const home = profile();
+  const first = run("fresh-signin-calendar", home, CALENDAR_ENV);
+  assert.equal(first.t1MessageInvite, true);
+  const r = run("relaunch-open-stripped", home, { ...CALENDAR_ENV, Z8L_TEST_GMAIL_DELAY_MS: "0" });
+  assert.ok((r.strippedRows ?? 0) >= 1, "the message JSON really lost its invite");
+  assert.ok((r.storedInvites ?? 0) >= 1, "the invite table still has it");
+  assert.equal(r.t1InMemoryAtLaunch, false, "thread body was cold (in SQLite) at launch");
+  assert.ok((r.deltasWithT1 ?? 0) >= 1, "opening pushed the thread");
+  assert.equal(r.firstDeltaHasInvite, true, "the first frame already has the parsed invite");
+  assert.equal(r.anyBareDelta, false, "no frame ever shows the message without it");
 });

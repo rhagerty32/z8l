@@ -45,7 +45,13 @@ CREATE TABLE IF NOT EXISTS invite_rsvp (
 );
 `;
 
-export type InviteScanResult = "invite" | "none";
+/**
+ * - invite: parsed and stored in calendar_invites.
+ * - none: fetched and read, no usable VEVENT. Never fetched again.
+ * - error: the fetch or parse failed in a way a retry will not fix right away (404, bad part).
+ *   Normal scans skip it like `none`; the activation backfill gives it one more look.
+ */
+export type InviteScanResult = "invite" | "none" | "error";
 export type RsvpSource = "calendar" | "z8l";
 
 export type StoredInvite = {
@@ -178,10 +184,49 @@ export class InviteStore {
     return out;
   }
 
+  /** Ledger result per Gmail message id (missing ids were never scanned). */
+  scanResults(gmailMessageIDs: readonly string[]): Map<string, InviteScanResult> {
+    const out = new Map<string, InviteScanResult>();
+    for (const chunk of chunks([...new Set(gmailMessageIDs)].filter(Boolean))) {
+      const rows = this.db
+        .prepare(`SELECT gmail_message_id, result FROM invite_scan WHERE gmail_message_id IN (${chunk.map(() => "?").join(",")})`)
+        .all(...chunk) as { gmail_message_id: string; result: string }[];
+      for (const r of rows) out.set(r.gmail_message_id, r.result === "invite" ? "invite" : r.result === "error" ? "error" : "none");
+    }
+    return out;
+  }
+
+  /** Messages whose scan failed for a non-retryable reason, oldest first, for the backfill's second look. */
+  errored(limit: number): { gmailMessageID: string; conversationID: string }[] {
+    return (
+      this.db
+        .prepare(`SELECT gmail_message_id, conversation_id FROM invite_scan WHERE result = 'error' ORDER BY scanned_at LIMIT ?`)
+        .all(Math.max(0, Math.floor(limit))) as { gmail_message_id: string; conversation_id: string }[]
+    ).map((r) => ({ gmailMessageID: r.gmail_message_id, conversationID: r.conversation_id }));
+  }
+
+  /**
+   * A sweep hit parsed before its thread was cached has an empty conversation id. Once the thread
+   * arrives, claim the row so restamps by UID and `dropConversation` find it.
+   */
+  claim(gmailMessageID: string, conversationID: string, gmailThreadID: string): void {
+    if (!gmailMessageID || !conversationID) return;
+    this.db
+      .prepare(
+        `UPDATE calendar_invites SET conversation_id = ?, gmail_thread_id = CASE WHEN ? != '' THEN ? ELSE gmail_thread_id END
+         WHERE gmail_message_id = ? AND conversation_id = ''`,
+      )
+      .run(conversationID, gmailThreadID, gmailThreadID, gmailMessageID);
+    this.db.prepare(`UPDATE invite_scan SET conversation_id = ? WHERE gmail_message_id = ? AND conversation_id = ''`).run(conversationID, gmailMessageID);
+  }
+
   markScanned(rows: readonly { gmailMessageID: string; conversationID?: string }[], result: InviteScanResult, now: number): void {
     const stmt = this.db.prepare(
       `INSERT INTO invite_scan (gmail_message_id, conversation_id, result, scanned_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(gmail_message_id) DO UPDATE SET result = excluded.result, scanned_at = excluded.scanned_at,
+       ON CONFLICT(gmail_message_id) DO UPDATE SET
+         -- A scan that lost a race with an inline parse never downgrades a stored invite.
+         result = CASE WHEN invite_scan.result = 'invite' AND excluded.result != 'invite' THEN 'invite' ELSE excluded.result END,
+         scanned_at = excluded.scanned_at,
          conversation_id = CASE WHEN excluded.conversation_id != '' THEN excluded.conversation_id ELSE invite_scan.conversation_id END`,
     );
     for (const row of rows) stmt.run(row.gmailMessageID, row.conversationID ?? "", result, now);

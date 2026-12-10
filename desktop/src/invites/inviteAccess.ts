@@ -44,22 +44,36 @@ export function accessFromStatus(status: { granted: boolean; access?: CalendarAc
 
 let loading: Promise<void> | null = null;
 let previewLocked = false;
+/** Bumped by every forced read; an older answer that lands later is dropped. */
+let generation = 0;
 
-export function refreshInviteAccess(): Promise<void> {
+/**
+ * Read the grant from the main process. Calls while one is in flight share it, except `force`
+ * (right after Connect Calendar): that one always asks again, and a slower pre-grant answer that
+ * lands after it cannot put the rows back to "Connect Calendar".
+ */
+export function refreshInviteAccess(force = false): Promise<void> {
   const api = desktopAPI();
   if (previewLocked) return Promise.resolve();
   if (!api?.calendarStatus) {
     set({ loaded: true });
     return Promise.resolve();
   }
-  loading ??= api
+  if (loading && !force) return loading;
+  const mine = ++generation;
+  const run = api
     .calendarStatus()
-    .then((status) => set({ access: accessFromStatus(status), loaded: true }))
-    .catch(() => set({ loaded: true }))
+    .then((status) => {
+      if (mine === generation) set({ access: accessFromStatus(status), loaded: true });
+    })
+    .catch(() => {
+      if (mine === generation) set({ loaded: true });
+    })
     .finally(() => {
-      loading = null;
+      if (loading === run) loading = null;
     });
-  return loading;
+  loading = run;
+  return run;
 }
 
 /** For UI preview fixtures and tests. */
@@ -86,7 +100,7 @@ export async function grantInviteCalendar(): Promise<boolean> {
       return false;
     }
     set({ pending: false });
-    await refreshInviteAccess();
+    await refreshInviteAccess(true);
     return true;
   } catch (error) {
     set({ pending: false, error: error instanceof Error ? error.message : String(error) });

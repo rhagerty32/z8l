@@ -14,7 +14,8 @@ type Component = { type: string; props: Prop[]; children: Component[] };
 
 /** RFC 5545 §3.1: a line starting with a space or tab continues the previous one. */
 export function unfoldLines(text: string): string[] {
-  return text.replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, "").split("\n").filter((line) => line.trim() !== "");
+  // A UTF-8 BOM (Outlook exports, some CRMs) would otherwise glue itself onto "BEGIN".
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, "").split("\n").filter((line) => line.trim() !== "");
 }
 
 /** `NAME;P1=a;P2="b:c":value` -> name, params, value. Quoted params may hold `:` and `;`. */
@@ -82,14 +83,67 @@ const first = (comp: Component, name: string): Prop | undefined => comp.props.fi
 const all = (comp: Component, name: string): Prop[] => comp.props.filter((p) => p.name === name);
 
 /** Fixed offsets read from a VTIMEZONE, used only when the TZID is not a zone the runtime knows. */
-function vtimezoneOffsets(calendar: Component, tzid: string): { standard: number | null; daylight: number | null } {
-  const tz = calendar.children.find((c) => c.type === "VTIMEZONE" && (first(c, "TZID")?.value ?? "").trim() === tzid.trim());
-  if (!tz) return { standard: null, daylight: null };
-  const read = (type: string) => {
-    const part = tz.children.find((c) => c.type === type);
-    return part ? parseUtcOffset(first(part, "TZOFFSETTO")?.value) : null;
+type TzRule = { offset: number; month: number | null; byDay: string | null; startHour: number; startMinute: number };
+
+function tzRule(part: Component): TzRule | null {
+  const offset = parseUtcOffset(first(part, "TZOFFSETTO")?.value);
+  if (offset == null) return null;
+  const start = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/.exec((first(part, "DTSTART")?.value ?? "").trim());
+  const rrule = (first(part, "RRULE")?.value ?? "").toUpperCase();
+  const month = /BYMONTH=(\d{1,2})/.exec(rrule)?.[1] ?? start?.[2] ?? null;
+  return {
+    offset,
+    month: month ? Number(month) : null,
+    byDay: /BYDAY=([+-]?\d?SU|[+-]?\d?MO|[+-]?\d?TU|[+-]?\d?WE|[+-]?\d?TH|[+-]?\d?FR|[+-]?\d?SA)/.exec(rrule)?.[1] ?? null,
+    startHour: start ? Number(start[4]) : 2,
+    startMinute: start ? Number(start[5]) : 0,
   };
-  return { standard: read("STANDARD"), daylight: read("DAYLIGHT") };
+}
+
+const WEEKDAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/** Day of month for `BYDAY=2SU` / `-1SU` in a year and month (1-based month). */
+function nthWeekday(year: number, month: number, byDay: string): number | null {
+  const m = /^([+-]?\d)?(SU|MO|TU|WE|TH|FR|SA)$/.exec(byDay);
+  if (!m) return null;
+  const n = Number(m[1] ?? "1") || 1;
+  const want = WEEKDAYS.indexOf(m[2]);
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (n > 0) {
+    const firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const day = 1 + ((want - firstDow + 7) % 7) + (n - 1) * 7;
+    return day <= days ? day : null;
+  }
+  const lastDow = new Date(Date.UTC(year, month - 1, days)).getUTCDay();
+  const day = days - ((lastDow - want + 7) % 7) + (n + 1) * 7;
+  return day >= 1 ? day : null;
+}
+
+/** Wall-clock ms (as if UTC) when a STANDARD/DAYLIGHT rule starts in `year`. */
+function ruleStart(rule: TzRule, year: number): number | null {
+  if (rule.month == null || !rule.byDay) return null;
+  const day = nthWeekday(year, rule.month, rule.byDay);
+  return day == null ? null : Date.UTC(year, rule.month - 1, day, rule.startHour, rule.startMinute);
+}
+
+/**
+ * Offset for a wall time from the VTIMEZONE in the file, used only when the TZID is not a zone the
+ * runtime knows. With yearly STANDARD/DAYLIGHT rules the right one is picked for that date (a July
+ * meeting in a custom zone is not an hour off); without rules it is the standard offset.
+ */
+function vtimezoneOffset(calendar: Component, tzid: string, wallMs: number): number | null {
+  const tz = calendar.children.find((c) => c.type === "VTIMEZONE" && (first(c, "TZID")?.value ?? "").trim() === tzid.trim());
+  if (!tz) return null;
+  const standard = tz.children.filter((c) => c.type === "STANDARD").map(tzRule).find((r): r is TzRule => Boolean(r)) ?? null;
+  const daylight = tz.children.filter((c) => c.type === "DAYLIGHT").map(tzRule).find((r): r is TzRule => Boolean(r)) ?? null;
+  if (!standard || !daylight) return (standard ?? daylight)?.offset ?? null;
+  const year = new Date(wallMs).getUTCFullYear();
+  const dstStart = ruleStart(daylight, year);
+  const stdStart = ruleStart(standard, year);
+  if (dstStart == null || stdStart == null) return standard.offset;
+  // Northern rules start DST before standard in the year; southern ones the other way round.
+  const inDst = dstStart < stdStart ? wallMs >= dstStart && wallMs < stdStart : wallMs >= dstStart || wallMs < stdStart;
+  return inDst ? daylight.offset : standard.offset;
 }
 
 export type IcsTime = { ms: number; allDay: boolean; tzid?: string };
@@ -123,8 +177,7 @@ export function parseIcsTime(prop: Prop | undefined, calendar: Component | null,
   if (rawTz) {
     const zone = resolveTzid(rawTz);
     if (zone) return { ms: wallTimeToUtc(wall, zone), allDay: false, tzid: zone };
-    const offsets = calendar ? vtimezoneOffsets(calendar, rawTz) : { standard: null, daylight: null };
-    const offset = offsets.standard ?? offsets.daylight;
+    const offset = calendar ? vtimezoneOffset(calendar, rawTz, asUtc) : null;
     if (offset != null) return { ms: asUtc - offset, allDay: false };
   }
   if (floatingZone) return { ms: wallTimeToUtc(wall, floatingZone), allDay: false, tzid: floatingZone };
@@ -223,6 +276,20 @@ function pickEvent(events: Component[]): Component | null {
   return events.find((event) => !first(event, "RECURRENCE-ID")) ?? events[0];
 }
 
+/**
+ * RECURRENCE-ID as one comparable key. Google writes `TZID=America/Denver:20261210T090000`, Outlook
+ * writes `20261210T160000Z` for the same occurrence, so the raw text would never match across
+ * copies. Timed values become the UTC instant (`20261210T160000Z`), all-day ones stay `20261210`.
+ */
+export function recurrenceKey(prop: Prop | undefined, calendar: Component | null, floatingZone?: string): string | undefined {
+  const raw = prop?.value.trim();
+  if (!prop || !raw) return undefined;
+  const time = parseIcsTime(prop, calendar, floatingZone);
+  if (!time) return raw.slice(0, 64);
+  if (time.allDay) return new Date(time.ms).toISOString().slice(0, 10).replace(/-/g, "");
+  return `${new Date(time.ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`;
+}
+
 export type ParseOptions = {
   /** The user's own addresses, lower-case, for their PARTSTAT. */
   selfEmails?: readonly string[];
@@ -290,7 +357,7 @@ export function parseIcs(text: string, options: ParseOptions = {}): MessageInvit
     endMs: Math.max(endMs, start.ms),
     provider,
   };
-  const recurrence = first(event, "RECURRENCE-ID")?.value.trim();
+  const recurrence = recurrenceKey(first(event, "RECURRENCE-ID"), calendar, floating);
   if (recurrence) invite.recurrenceId = recurrence;
   if (start.allDay) invite.allDay = true;
   if (start.tzid) invite.tzid = start.tzid;

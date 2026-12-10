@@ -180,6 +180,8 @@ export type ConversationInvite = {
   rsvp?: InviteRsvp;
   replyFrom?: string;
   replyPartstat?: InvitePartstat;
+  /** Set when the row is about one occurrence of a series (normalized RECURRENCE-ID). */
+  recurrenceId?: string;
 };
 
 export type UnsubscribeInfo = {

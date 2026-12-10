@@ -155,10 +155,15 @@ export type WallTime = { year: number; month: number; day: number; hour: number;
 /** UTC instant of a wall-clock time in an IANA zone. A time skipped by a DST jump lands after the jump. */
 export function wallTimeToUtc(wall: WallTime, zone: string): number {
   const guess = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
-  let utc = guess - zoneOffsetMs(guess, zone);
+  const first = zoneOffsetMs(guess, zone);
+  const utc = guess - first;
   const second = zoneOffsetMs(utc, zone);
-  if (guess - second !== utc) utc = guess - second;
-  return utc;
+  if (second === first) return utc;
+  // The offset changed between the guess and the answer. Use the other offset only when it
+  // round-trips; otherwise the wall time sits in a spring-forward gap (2:30 AM that never
+  // happened), and the first answer is already the instant just after the jump.
+  const alt = guess - second;
+  return zoneOffsetMs(alt, zone) === second ? alt : utc;
 }
 
 /** "-0700" / "+0530" -> milliseconds. */

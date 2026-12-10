@@ -84,8 +84,9 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import type { Conversation, Message, Person } from "../types";
-import { noteBesideInvite } from "../invites/inviteBody";
-import { HiddenInviteFileNote, MessageInviteCard } from "../invites/MessageInviteCard";
+import { inviteBodyPlan } from "../invites/inviteBody";
+import { isCalendarAttachment } from "../invites/inviteAttachments";
+import { HiddenInviteFileNote, MessageInviteCard, PendingInviteCard } from "../invites/MessageInviteCard";
 import {
   attachPreview,
   attachPreviewOpener,
@@ -1483,6 +1484,23 @@ function BubbleCopyLinks({
 }
 
 const MESSAGE_LOADING_DELAY_MS = 400;
+/** Longest the reader holds a message's body for an invite scan before showing the plain email. */
+export const INVITE_HOLD_MS = 6_000;
+
+/**
+ * True while a message's invite is still being read (it has a hint, no parsed invite yet). True on
+ * the very first render, so the raw vendor template never paints; false after INVITE_HOLD_MS (quota,
+ * offline) so the email is never hidden for good.
+ */
+function useInviteHold(pending: boolean, messageID: string): boolean {
+  const [expired, setExpired] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pending) return;
+    const id = window.setTimeout(() => setExpired(messageID), INVITE_HOLD_MS);
+    return () => window.clearTimeout(id);
+  }, [pending, messageID]);
+  return pending && expired !== messageID;
+}
 
 /** Skip the note when the rest of the message arrives immediately. */
 function useShowAfter(active: boolean, delay = MESSAGE_LOADING_DELAY_MS): boolean {
@@ -1595,13 +1613,30 @@ function Bubble({
   const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
   const fullHtml = fullHtmlBody(message);
   const htmlAvailable = Boolean(fullHtml);
-  // The invite card already says when, where, and who. Google and Teams then repeat that as the
-  // message body. Keep a note written above the template; drop the template itself.
-  const inviteNote = message.invite ? noteBesideInvite(visibleBody, message.invite.title) : undefined;
-  const inviteCoversBody = Boolean(message.invite) && inviteNote == null;
+  // The invite card already says when, where, and who. Google, Teams, Zoom and the rest then repeat
+  // that as the message body. Keep a note written above the template; drop the template itself.
+  // While the scan for this message's invite is still running, hold the body behind a pending card
+  // (showing only a note we can already separate) so the template never flashes before the card.
+  const invitePending = !message.invite && Boolean(message.inviteHint) && !message.isDraft;
+  const holdForInvite = useInviteHold(invitePending, message.id);
+  const inviteTitle = message.invite ? message.invite.title : undefined;
+  const invitePlan = useMemo(
+    () => inviteBodyPlan({ inviteTitle, holding: holdForInvite, isPartial: message.isPartial, body: visibleBody }),
+    [inviteTitle, holdForInvite, message.isPartial, visibleBody],
+  );
+  const inviteNote = invitePlan.note;
+  const inviteLike = invitePlan.card !== "none";
+  const inviteCoversBody = inviteLike && inviteNote == null;
   const richLayout = useMemo(
-    () => !message.invite && messageUsesRichPreview(message, subject),
-    [message, subject],
+    () => !message.invite && !holdForInvite && messageUsesRichPreview(message, subject),
+    [message, subject, holdForInvite],
+  );
+  const shownFiles = useMemo(
+    () =>
+      invitePlan.hideCalendarFiles && !message.invite
+        ? { ...message, attachments: message.attachments.filter((file) => !isCalendarAttachment(file)) }
+        : message,
+    [message, invitePlan.hideCalendarFiles],
   );
   const [htmlPending, setHtmlPending] = useState(false);
   const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
@@ -1949,7 +1984,11 @@ function Bubble({
             <HiddenRepeatsButton message={message} />
           </div>
         ) : null}
-        {message.invite ? <MessageInviteCard message={message} threadMessages={threadMessages} /> : null}
+        {message.invite ? (
+          <MessageInviteCard message={message} threadMessages={threadMessages} />
+        ) : invitePlan.card === "pending" ? (
+          <PendingInviteCard />
+        ) : null}
         <div
           ref={bubbleRef}
           tabIndex={-1}
@@ -2016,8 +2055,8 @@ function Bubble({
               message={{
                 ...message,
                 body: message.isPartial ? partialSnippetText(visibleBody) : (inviteNote ?? visibleBody),
-                htmlBody: message.invite ? undefined : message.htmlBody,
-                rawHtmlBody: message.invite ? undefined : message.rawHtmlBody,
+                htmlBody: invitePlan.plainOnly ? undefined : message.htmlBody,
+                rawHtmlBody: invitePlan.plainOnly ? undefined : message.rawHtmlBody,
               }}
               findQuery={findQuery}
               findHit={findHit}
@@ -2052,7 +2091,7 @@ function Bubble({
               {bodyOpen ? "Show less" : richLayout ? "Show full email" : "Show more"}
             </button>
           ) : null}
-          <AttachmentList message={message} />
+          <AttachmentList message={shownFiles} />
           <HiddenInviteFileNote message={message} />
         </div>
         <MessageReactionChips

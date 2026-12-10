@@ -74,3 +74,24 @@ export function HiddenInviteFileNote({ message }: { message: Message }) {
     </div>
   );
 }
+
+/**
+ * Stand-in while the invite on this message is still being read (an eager scan is in flight). It
+ * holds the space the card will take, so the vendor's raw template never flashes and nothing jumps
+ * when the parsed card lands. The reader falls back to the plain email if the scan takes too long.
+ */
+export function PendingInviteCard() {
+  return (
+    <div className="inv-card inv-card-pending" role="status" aria-live="polite" aria-busy="true">
+      <div className="inv-card-head">
+        <CalendarClock width={12} height={12} strokeWidth={1.8} aria-hidden />
+        <span className="inv-card-provider">Reading invite…</span>
+      </div>
+      <div className="inv-pending-body" aria-hidden>
+        <span className="inv-pending-line is-wide" />
+        <span className="inv-pending-line" />
+        <span className="inv-pending-line is-short" />
+      </div>
+    </div>
+  );
+}

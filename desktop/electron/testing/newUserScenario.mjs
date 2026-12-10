@@ -51,6 +51,47 @@ if (scenario === "stuck-setup") {
   out.steps.settled = view(b1);
   dump(`${scenario}-2-settled`, b1);
   out.prefsAfter = readPrefs();
+} else if (scenario === "fresh-signin-calendar") {
+  // A brand-new Google connection with calendar.events: Gmail, Calendar and invite detection side by side.
+  w.restore();
+  const t0 = Date.now();
+  const mailboxSignals = [];
+  w.onMailboxChange(() => mailboxSignals.push(Date.now() - t0));
+  const br = await w.signIn();
+  out.signInReturnedAt = Date.now() - t0;
+  out.steps.signInReturned = view(br);
+  // Let the background tasks (calendar fetch, invite backfill) settle.
+  for (let i = 0; i < 50; i += 1) {
+    await wait(100);
+    if (!w.bootstrap().syncLabel) break;
+  }
+  const bs = w.bootstrap();
+  out.steps.settled = view(bs);
+  const t1 = bs.conversations.find((c) => c.gmailThreadID === "t1");
+  out.t1Invite = t1?.invite ?? null;
+  out.t1MessageInvite = (bs.messages[t1?.id] ?? []).some((m) => Boolean(m.invite));
+  out.net = (globalThis.__z8lNet || []).map((e) => ({ kind: e.kind, start: e.start - t0, end: e.end - t0 }));
+  out.firstMailboxSignal = mailboxSignals[0] ?? null;
+  out.labels = [...new Set(events.filter((e) => e.channel === "z8l:sync-progress").map((e) => e.payload.label))];
+} else if (scenario === "relaunch-open-stripped") {
+  // An older build's SQLite copy of the message has no invite (the tables do). Opening the thread
+  // must never push that bare message: the first delta for it already carries the parsed invite.
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path.join(userData, "mail.sqlite"));
+  const stripped = db.prepare(`UPDATE messages SET json = json_remove(json, '$.invite') WHERE json LIKE '%"invite"%'`).run();
+  out.strippedRows = Number(stripped.changes);
+  out.storedInvites = Number(db.prepare("SELECT COUNT(*) AS n FROM calendar_invites").get().n);
+  db.close();
+  w.restore();
+  const b0 = w.bootstrap();
+  const t1 = b0.conversations.find((c) => c.gmailThreadID === "t1");
+  out.t1InMemoryAtLaunch = Boolean(b0.messages[t1.id]);
+  const mark = events.length;
+  await w.hydrateThread(t1.id);
+  const deltas = events.slice(mark).filter((e) => e.channel === "z8l:delta" && e.payload?.messages?.[t1.id]);
+  out.deltasWithT1 = deltas.length;
+  out.firstDeltaHasInvite = deltas.length ? deltas[0].payload.messages[t1.id].some((m) => Boolean(m.invite)) : null;
+  out.anyBareDelta = deltas.some((d) => !d.payload.messages[t1.id].some((m) => Boolean(m.invite)));
 } else if (scenario === "fresh-signin" || scenario === "signin-fail") {
   w.restore();
   const b0 = w.bootstrap();

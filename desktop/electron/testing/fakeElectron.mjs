@@ -44,6 +44,13 @@ registerHooks({
 // ---- fake Google ----
 const realFetch = globalThis.fetch;
 export const netLog = [];
+// Timed request log (start/end per request) so pipeline tests can see what ran side by side.
+const timed = [];
+globalThis.__z8lNet = timed;
+const ICS = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:pipeline-1@google.com", "SEQUENCE:0", "DTSTAMP:20261209T170000Z",
+  "DTSTART:20261211T170000Z", "DTEND:20261211T173000Z", "SUMMARY:Pipeline sync", "ORGANIZER;CN=Sender 1:mailto:sender1@example.com",
+  "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:cooper@example.com", "LOCATION:https://meet.google.com/abc-defg-hij", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+const b64url = (text) => Buffer.from(text, "utf8").toString("base64url");
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 const ids = ["t1", "t2", "t3"];
 function thread(id) {
@@ -54,15 +61,33 @@ function thread(id) {
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 globalThis.fetch = async (input, init) => {
   const url = String(input && typeof input === "object" && !(input instanceof URL) && input.url ? input.url : input);
-  if (url.startsWith("https://oauth2.googleapis.com/token")) { netLog.push("token"); return json({ access_token: "at", refresh_token: "rt", expires_in: 3600, token_type: "Bearer", scope: "https://www.googleapis.com/auth/gmail.modify" }); }
+  if (url.startsWith("https://oauth2.googleapis.com/token")) { netLog.push("token"); return json({ access_token: "at", refresh_token: "rt", expires_in: 3600, token_type: "Bearer", scope: process.env.Z8L_TEST_SCOPE || "https://www.googleapis.com/auth/gmail.modify" }); }
+  if (url.startsWith("https://www.googleapis.com/calendar/")) {
+    const entry = { kind: "calendar", start: Date.now(), end: 0 };
+    timed.push(entry);
+    await delay(Number(process.env.Z8L_TEST_CALENDAR_DELAY_MS || 0));
+    entry.end = Date.now();
+    return json({ items: [] });
+  }
   if (url.startsWith("https://openidconnect.googleapis.com/v1/userinfo")) { netLog.push("userinfo"); return json({ email: "cooper@example.com", name: "Cooper" }); }
   if (url.startsWith("https://gmail.googleapis.com/")) {
     const u = new URL(url);
     const p = u.pathname.replace(/^\/gmail\/v1\//, "");
     netLog.push(p + (u.search ? "?" + u.searchParams.toString().slice(0, 60) : ""));
     if (process.env.Z8L_TEST_GMAIL_FAIL === "1") return json({ error: { code: 400, message: "Bad Request" } }, 400);
+    const entry = { kind: /\/messages$/.test(p) && /filename:ics/.test(u.searchParams.get("q") || "") ? "invite-sweep" : /\/threads/.test(p) ? "threads" : /\/messages\//.test(p) ? "message" : "gmail", start: Date.now(), end: 0 };
+    timed.push(entry);
     const d = Number(process.env.Z8L_TEST_GMAIL_DELAY_MS || 0);
     if (d) await delay(d);
+    entry.end = Date.now();
+    if (process.env.Z8L_TEST_INVITES === "1") {
+      if (entry.kind === "invite-sweep") return json({ messages: [{ id: "t1m", threadId: "t1" }] });
+      const mm = p.match(/^users\/[^/]+\/messages\/([^/]+)$/);
+      if (mm) return json({ id: mm[1], threadId: mm[1].replace(/m$/, ""), payload: { mimeType: "multipart/alternative", parts: [
+        { partId: "0", mimeType: "text/plain", body: { size: 5, data: b64url("hello") } },
+        { partId: "1", mimeType: "text/calendar", filename: "", body: { size: ICS.length, data: b64url(ICS) } },
+      ] } });
+    }
     if (/^users\/[^/]+\/profile$/.test(p)) return json({ emailAddress: "cooper@example.com", historyId: "1000" });
     if (/^users\/[^/]+\/threads$/.test(p)) {
       const labels = u.searchParams.getAll("labelIds");

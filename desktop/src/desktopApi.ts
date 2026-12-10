@@ -482,6 +482,24 @@ export type DesktopAPI = {
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
   markRead: (id: string) => Promise<void>;
+  /** Spaces: local metadata in spaces.sqlite. */
+  spacesLoad?: () => Promise<SpacesSnapshotWire>;
+  spacesSave?: (spaces: unknown[]) => Promise<{ ok: true; saved: number } | { ok: false; error: string }>;
+  spacesBytes?: () => Promise<number>;
+  /** One background-priority Gmail page for a Space's history pass. */
+  spacesBackfill?: (request: { query: string; pageToken?: string }) => Promise<SpaceBackfillPageWire>;
+  /** Read-only Google Calendar on the one signed-in account (incremental consent). */
+  calendarStatus?: () => Promise<{ granted: boolean }>;
+  calendarGrant?: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  calendarDismiss?: (dismissed: boolean) => Promise<void>;
+  calendarEvents?: () => Promise<{ events: CalendarEventWire[] } | { error: string; revoked?: boolean }>;
+  /** Spaces sync with Supabase, as the Supabase user linked to the signed-in Google account. */
+  /** Header-only copies (sender, recipients, files, short excerpt) of the given threads from the local cache. */
+  spacesThreadMeta?: (ids: string[]) => Promise<Record<string, Message[]>>;
+  spacesCloudStatus?: () => Promise<{ configured: boolean; signedIn: boolean; userId: string | null }>;
+  spacesCloudPull?: () => Promise<SpacesCloudResult<{ rows: Record<string, unknown>[]; settings: Record<string, unknown> | null; userId: string }>>;
+  spacesCloudPush?: (rows: Record<string, unknown>[]) => Promise<SpacesCloudResult<{ written: number }>>;
+  spacesCloudSettings?: (settings: Record<string, unknown>) => Promise<SpacesCloudResult<{ saved: true }>>;
   /** Gmail filters that mark new mail read, so the sidebar can show a check. */
   autoReadFilters?: () => Promise<AutoReadStatus>;
   /** Create or delete the mark-read filter for one sidebar stream. Existing mail is unchanged. */
@@ -623,3 +641,35 @@ export type DesktopAPI = {
 export function desktopAPI(): DesktopAPI | null {
   return window.z8l ?? null;
 }
+
+export type CalendarEventWire = {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay?: boolean;
+  attendees: string[];
+  organizer?: string;
+  meetLink?: string;
+  location?: string;
+  description?: string;
+  status?: "confirmed" | "tentative" | "cancelled";
+};
+
+export type SpacesCloudResult<T> = ({ ok: true } & T) | { ok: false; error: string; offline?: boolean; unconfigured?: boolean };
+
+export type SpacesSnapshotWire = {
+  spaces: unknown[];
+  events: CalendarEventWire[];
+  calendarDismissed: boolean;
+  eventsFetchedAt: number | null;
+};
+
+export type SpaceBackfillPageWire = {
+  ids: string[];
+  next: string;
+  added: number;
+  error?: string;
+  retry?: boolean;
+  skipped?: boolean;
+};

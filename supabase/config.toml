@@ -37,3 +37,9 @@ verify_jwt = false
 [functions.slack-oauth]
 enabled = true
 verify_jwt = false
+
+# Spaces. The app sends its Google token; the function links a Supabase Auth user and returns a
+# per-user PostgREST JWT. Spaces tables are RLS `user_id = auth.uid()`.
+[functions.spaces-session]
+enabled = true
+verify_jwt = false

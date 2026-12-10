@@ -8,6 +8,7 @@ export const DEFAULT_SIDEBAR_MAILBOXES = [
   "view:social",
   "view:promotions",
   "view:forums",
+  "box:spaces",
   "box:sent",
   "box:drafts",
   "box:archive",
@@ -146,7 +147,7 @@ export type SidebarPageGroup = "inbox" | "tabs" | "mailboxes" | "other";
 export type SidebarPage = {
   id: string;
   label: string;
-  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag" | "allMail";
+  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag" | "allMail" | "spaces";
   detail: string;
   group: SidebarPageGroup;
   defaultOn: boolean;
@@ -160,6 +161,7 @@ export const SIDEBAR_PAGES: SidebarPage[] = [
   { id: "view:promotions", label: "Promotions", icon: "promotions", detail: "", group: "tabs", defaultOn: true },
   { id: "view:updates", label: "Updates", icon: "updates", detail: "", group: "tabs", defaultOn: true },
   { id: "view:forums", label: "Forums", icon: "forums", detail: "", group: "tabs", defaultOn: true },
+  { id: "box:spaces", label: "Spaces", icon: "spaces", detail: "Mail grouped by people and domains.", group: "mailboxes", defaultOn: true },
   { id: "box:all", label: "All Mail", icon: "allMail", detail: "Every message except Spam and Trash.", group: "mailboxes", defaultOn: true },
   { id: "box:sent", label: "Sent", icon: "sent", detail: "Off keeps sent mail in your Inbox.", group: "mailboxes", defaultOn: false },
   { id: "box:drafts", label: "Drafts", icon: "drafts", detail: "", group: "mailboxes", defaultOn: true },

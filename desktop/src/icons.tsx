@@ -12,6 +12,7 @@ export function Icon({
     | "promotions"
     | "updates"
     | "forums"
+    | "spaces"
     | "sent"
     | "drafts"
     | "spam"
@@ -116,6 +117,14 @@ export function Icon({
         <svg {...props}>
           <path d="M5 6h9v7H8l-3 3z" />
           <path d="M10 11h9v7l-3-3H10z" />
+        </svg>
+      );
+    case "spaces":
+      return (
+        <svg {...props}>
+          <path d="m12 3 9 5-9 5-9-5z" />
+          <path d="m3 12 9 5 9-5" />
+          <path d="m3 16 9 5 9-5" />
         </svg>
       );
     case "sent":

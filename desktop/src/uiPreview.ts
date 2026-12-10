@@ -958,3 +958,14 @@ export function signaturePreviewAccounts(): SignaturePreviewAccount[] | null {
   if (!Number.isFinite(raw) || raw < 1) return null;
   return SIGNATURE_PREVIEW_ACCOUNTS.slice(0, Math.min(3, Math.round(raw)));
 }
+
+/**
+ * Spaces fixtures in UI preview. `?spaces=overview|threads|timeline|people|files|configure|building`
+ * loads a mailbox shaped like the Figma frames and opens Spaces on that screen.
+ */
+export function spacesPreview(): { mode: string } | null {
+  if (!UI_PREVIEW || typeof window === "undefined") return null;
+  const raw = (new URLSearchParams(window.location.search).get("spaces") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return null;
+  return { mode: raw };
+}

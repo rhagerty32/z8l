@@ -3,7 +3,7 @@ import { settingsFindsMatching, settingsQueryMatches } from "../settingsKeyboard
 import { actions, type AppState, type SettingsSection } from "../store";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
-  { id: "accounts", label: "Accounts", keywords: "google sign-in sign out mailbox sync backfill download history storage", icon: CircleUser },
+  { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download history storage", icon: CircleUser },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
   { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent team badges double-click rename pop out", icon: SlidersHorizontal },
   { id: "theme", label: "Appearance", keywords: "theme color window gradient icon thread studio bubbles", icon: SunMoon },

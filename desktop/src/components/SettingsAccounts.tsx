@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { CircleUser } from "lucide-react";
+import { Calendar, Check, CircleUser, Clock, Info, Layers, Mail, Sparkles } from "lucide-react";
+import { spacesActions, useSpaces } from "../spaces/spacesStore";
+import "./spaces/spaces.css";
 import { stepPersonItem } from "../personPopoverNav";
 import { desktopAPI, type GmailPushStatus } from "../desktopApi";
 import { missingGoogleClientMessage, missingGoogleClientNote } from "../oauthSetupCopy";
@@ -153,62 +155,22 @@ export function SettingsAccounts({ state }: { state: AppState }) {
     >
       <header className="settings-header">
         <div>
-          <h2>Accounts</h2>
-          <p>
-            {preview
-              ? "Sample mail on this machine. Google sign-in stays off."
-              : "One Google account."}
-          </p>
+          <h2>Account</h2>
+          <p>The Google account z8l is signed in with.</p>
         </div>
       </header>
       <div className="settings-body settings-accounts-body">
-        <section className="account-settings-well" data-settings-find={settingsFindId("Google")}>
-            <div className="account-settings-section-head is-split">
+        <section className={preview || google ? "account-settings-well sp-account" : "account-settings-well"} data-settings-find={settingsFindId("Google")}>
+            {preview || google ? null : <div className="account-settings-section-head is-split">
               <div>
                 <h3 className="account-settings-kicker">Google</h3>
                 <p className="account-settings-note">{note}</p>
               </div>
               <span className={`account-status-chip is-${tone}`}>{statusLabel}</span>
-            </div>
+            </div>}
 
-            {preview ? (
-              <div className="account-identity">
-                <span className="account-mark" aria-hidden>
-                  <CircleUser size={18} strokeWidth={1.6} />
-                </span>
-                <div className="account-identity-copy">
-                  <strong>UI preview</strong>
-                  <span>Inbox, thread, compose, and empty states. Nothing leaves this machine.</span>
-                </div>
-              </div>
-            ) : google ? (
-              <div className={focused === "disconnect" ? "account-identity is-selected" : "account-identity"}>
-                <Avatar person={googleAccountPerson(state, google)} size={28} />
-                <div className="account-identity-copy">
-                  <strong>{google.displayName}</strong>
-                  <span>{google.email}</span>
-                </div>
-                <div className="account-identity-actions">
-                  <button
-                    className="ghost-chip"
-                    type="button"
-                    {...bindAction("resync")}
-                    disabled={Boolean(state.syncLabel)}
-                    title={state.syncLabel || "Pull new mail from Gmail"}
-                    onClick={() => void actions().resync()}
-                  >
-                    {state.syncLabel ? "Syncing" : "Resync"}
-                  </button>
-                  <button
-                    className="ghost-chip"
-                    type="button"
-                    {...bindAction("disconnect")}
-                    onClick={() => void actions().disconnectGoogle()}
-                  >
-                    Disconnect
-                  </button>
-                </div>
-              </div>
+            {preview || google ? (
+              <GoogleAccountCard state={state} focused={focused} bindAction={bindAction} />
             ) : signing ? (
               <div className={focused === "cancel" ? "account-identity is-selected" : "account-identity"}>
                 <span className="account-mark" aria-hidden>
@@ -259,8 +221,156 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </p>
             ) : null}
         </section>
+        {preview || google ? <CalendarAdds /> : null}
         {google && !preview ? <SettingsBackfill state={state} /> : null}
       </div>
     </div>
+  );
+}
+
+type BindAction = (id: AccountAction) => {
+  "data-account-action": AccountAction;
+  ref: (el: HTMLButtonElement | null) => void;
+  onFocus: () => void;
+};
+
+/** "Nov 12" from the sign-in time, when we have it. */
+function signedInLabel(state: AppState): string {
+  const name = state.google?.displayName || state.account?.displayName || "";
+  return [name, "signed in with Google"].filter(Boolean).join(" · ");
+}
+
+function syncedLabel(state: AppState): string {
+  if (state.syncLabel) return `Read, send and sync mail · ${state.syncLabel.toLowerCase()}`;
+  return "Read, send and sync mail";
+}
+
+/**
+ * Settings › Account (Figma S7b). Strictly one Google account: the identity row, Gmail, and an
+ * incremental "Add Google Calendar" row that asks for calendar.readonly on that same account.
+ */
+function GoogleAccountCard({
+  state,
+  focused,
+  bindAction,
+}: {
+  state: AppState;
+  focused: AccountAction | null;
+  bindAction: BindAction;
+}) {
+  const preview = state.uiPreview;
+  const calendar = useSpaces((s) => s.calendar);
+  const google = state.google;
+  const person = google
+    ? googleAccountPerson(state, google)
+    : { name: "Preview account", email: "preview@z8l.local", initials: "PA", color: "green" as const };
+  const email = google?.email ?? person.email;
+  return (
+    <>
+      <div className="sp-acc-head">
+        <span className="sp-t-section sp-grow">Google account</span>
+        <span className="sp-t-hint sp-c2">One account per z8l</span>
+      </div>
+      <div className="sp-acc-card">
+        <div className={focused === "disconnect" ? "sp-acc-id is-selected" : "sp-acc-id"}>
+          <Avatar person={person} size={32} />
+          <div className="sp-acc-copy">
+            <span className="sp-t-settings-row sp-trunc">{email}</span>
+            <span className="sp-t-hint sp-c2 sp-trunc">{preview ? "UI preview · sample mail on this machine · sign-in off" : signedInLabel(state)}</span>
+          </div>
+          {google && !preview ? (
+            <>
+              <button
+                className="sp-btn is-ghost"
+                type="button"
+                {...bindAction("resync")}
+                disabled={Boolean(state.syncLabel)}
+                title={state.syncLabel || "Pull new mail from Gmail"}
+                onClick={() => void actions().resync()}
+              >
+                {state.syncLabel ? "Syncing" : "Resync"}
+              </button>
+              <button className="sp-btn is-ghost" type="button" {...bindAction("disconnect")} onClick={() => void actions().disconnectGoogle()}>
+                Sign out
+              </button>
+            </>
+          ) : null}
+        </div>
+        <div className="sp-acc-sep" />
+        <div className="sp-acc-perm">
+          <Mail aria-hidden />
+          <div className="sp-acc-copy">
+            <span className="sp-t-settings-row">Gmail</span>
+            <span className="sp-t-hint sp-c2">{syncedLabel(state)}</span>
+          </div>
+          <span className="sp-acc-chip">
+            <Check aria-hidden />
+            <span className="sp-t-chip-meta">Connected</span>
+          </span>
+        </div>
+        <div className="sp-acc-sep" />
+        <div className="sp-acc-perm">
+          <Calendar aria-hidden />
+          <div className="sp-acc-copy">
+            <span className="sp-t-settings-row">Google Calendar</span>
+            <span className="sp-t-hint sp-c2">
+              {calendar.granted ? "Read-only (calendar.readonly) · granted" : "Read-only (calendar.readonly) · not granted yet"}
+            </span>
+          </div>
+          {calendar.granted ? (
+            <span className="sp-acc-chip">
+              <Check aria-hidden />
+              <span className="sp-t-chip-meta">Connected</span>
+            </span>
+          ) : (
+            <button className="sp-btn is-primary" type="button" disabled={calendar.pending} onClick={() => void spacesActions.grantCalendar()}>
+              <Calendar aria-hidden />
+              {calendar.pending ? "Waiting on Google…" : "Add Google Calendar"}
+            </button>
+          )}
+        </div>
+      </div>
+      {calendar.error ? (
+        <p className="status-callout is-danger" role="alert">
+          {calendar.error}
+        </p>
+      ) : null}
+      <div className="sp-acc-notice">
+        <Info aria-hidden />
+        <span className="sp-t-hint">
+          Google asks once for read-only calendar access on this same account. Your Gmail sync and local mail stay as they are; nothing downloads again.
+        </span>
+      </div>
+    </>
+  );
+}
+
+const CALENDAR_ADDS = [
+  { icon: Layers, title: "Meetings in every Space timeline", hint: "Past and upcoming events matched to the Space’s people and domains." },
+  { icon: Clock, title: "Next-call countdown", hint: "The Space top bar and rail show when you meet next." },
+  { icon: Sparkles, title: "Notes matched to meetings", hint: "Read.ai and Gemini recaps attach to the right event." },
+];
+
+function CalendarAdds() {
+  return (
+    <section className="account-settings-well sp-account sp-acc-sec">
+      <div className="sp-acc-head">
+        <span className="sp-t-section">What Calendar adds</span>
+      </div>
+      <div className="sp-acc-card">
+        {CALENDAR_ADDS.map(({ icon: Icon, title, hint }, index) => (
+          <div key={title}>
+            {index ? <div className="sp-acc-sep" /> : null}
+            <div className="sp-acc-add">
+              <Icon aria-hidden />
+              <div className="sp-acc-copy">
+                <span className="sp-t-settings-row">{title}</span>
+                <span className="sp-t-hint sp-c2">{hint}</span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

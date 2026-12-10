@@ -68,6 +68,24 @@ export function registerEnv(env: EnvReader) {
   };
 }
 
+/**
+ * Spaces sessions: verify the Google token, find or create the user's Supabase account, mint a one-hour
+ * PostgREST JWT for that account. Needs the service key (account lookup) and the legacy JWT secret.
+ */
+export function spacesEnv(env: EnvReader) {
+  const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const jwtSecret = value(env, "RELAY_JWT_SECRET");
+  const supabaseUrl = value(env, "SUPABASE_URL");
+  const serviceKey = serviceKeyFrom(env);
+  return {
+    allowedClientIds,
+    config: allowedClientIds.length > 0 && jwtSecret && supabaseUrl && serviceKey ? { jwtSecret, supabaseUrl, serviceKey } : null,
+  };
+}
+
 /** The legacy service_role key if present, else the default secret key. Either bypasses RLS. */
 export function serviceRoleKey(env: EnvReader): string | null {
   return serviceKeyFrom(env);

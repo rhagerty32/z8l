@@ -61,7 +61,7 @@ import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts"
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
-import { SettingsModal } from "./components/lazyViews";
+import { SettingsModal, SpacesView } from "./components/lazyViews";
 import { rememberSettingsReturn } from "./settingsKeyboard";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
@@ -108,7 +108,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "conversations", "messages", "composing", "selectedID", "electron", "google", "accountUnread"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "conversations", "messages", "composing", "selectedID", "electron", "google", "accountUnread"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -995,8 +995,10 @@ export function App() {
           style={{ "--sidebar-width": `${prefs.sidebarWidth}px` } as CSSProperties}
         >
           <Sidebar />
-          <SidebarInset className={mailMainClass}>
-            {vertical ? (
+          <SidebarInset className={state.spacesOpen ? "mail-main is-spaces" : mailMainClass}>
+            {state.spacesOpen ? (
+              <SpacesView />
+            ) : vertical ? (
               <div className="vertical-top-main">
                 {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
                 {listOpen ? <ConversationList onSearch={openPalette} /> : null}
@@ -1007,9 +1009,9 @@ export function App() {
                 {listOpen ? <ConversationList onSearch={openPalette} /> : null}
               </>
             )}
-            {vertical ? <VerticalSplit /> : null}
-            <ThreadWorkspace />
-            <ThreadInspector open={inspectorOpen} />
+            {vertical && !state.spacesOpen ? <VerticalSplit /> : null}
+            {state.spacesOpen ? null : <ThreadWorkspace />}
+            {state.spacesOpen ? null : <ThreadInspector open={inspectorOpen} />}
           </SidebarInset>
         </SidebarProvider>
       </div>

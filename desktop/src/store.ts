@@ -47,7 +47,7 @@ import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches } from "./mailSearch";
-import { filesPreview, isUiPreviewEnv, mailSearchPreview } from "./uiPreview";
+import { filesPreview, isUiPreviewEnv, mailSearchPreview, spacesPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -199,6 +199,8 @@ export type AppState = {
   replyBccByThread: Record<string, string[]>;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
+  /** Spaces is selected in the sidebar: the Spaces list and a Space replace the thread list and reader. */
+  spacesOpen: boolean;
   uiPreview: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
@@ -260,6 +262,7 @@ type VolatileKey =
   | "firstSync"
   | "listFill"
   | "settingsSection"
+  | "spacesOpen"
   | "threadLayout";
 
 export type StableState = Omit<AppState, VolatileKey>;
@@ -277,6 +280,7 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "firstSync",
   "listFill",
   "settingsSection",
+  "spacesOpen",
   "threadLayout",
 ]);
 
@@ -324,6 +328,7 @@ let state: AppState = {
   replyBccByThread: {},
   settingsOpen: false,
   settingsSection: "general",
+  spacesOpen: false,
   uiPreview: false,
   oauthConfigured: false,
   scheduleConfigured: false,
@@ -1795,6 +1800,27 @@ export async function boot() {
       applySnapshot(filesPreviewSnapshot(), true);
       if (filesPreview().rail) actions().openConversation("pv-c1");
     }
+    // UI preview only: Spaces shaped like the Figma frames.
+    const spacesSeed = spacesPreview();
+    if (spacesSeed) {
+      const fixtures = await import("./uiPreviewSpaces");
+      const { seedSpacesPreview } = await import("./spaces/spacesStore");
+      const snapshot = fixtures.spacesPreviewSnapshot();
+      applySnapshot(snapshot, true);
+      // No main-process thread fetch in preview: keep every fixture thread loaded so the reader opens.
+      set({ messages: snapshot.messages });
+      seedSpacesPreview({
+        spaces: fixtures.previewSpaces(),
+        domainIcons: fixtures.PREVIEW_DOMAIN_ICONS,
+        // The mail store prunes to the open thread; the preview stands in for the main-process header read.
+        meta: snapshot.messages,
+        ...fixtures.previewSelection(spacesSeed.mode),
+      });
+      // Keep a seeded settings modal open over Spaces.
+      const settingsWasOpen = state.settingsOpen;
+      actions().openSpaces();
+      if (settingsWasOpen) set({ settingsOpen: true });
+    }
     const status = await api.draftStatus?.();
     if (status) {
       set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
@@ -1968,6 +1994,7 @@ export function actions() {
       set({
         nav,
         composing: false,
+        spacesOpen: false,
         selectedID,
         conversations: conversationsMarkingRead(state.conversations, clearIDs),
         messages: state.messages,
@@ -2084,8 +2111,18 @@ export function actions() {
         nav: navForConversation(conversation),
         composing: false,
         settingsOpen: false,
+        spacesOpen: false,
       });
       actions().selectConversation(id);
+    },
+
+    /** Show Spaces in place of the thread list and reader. The mail view comes back on the next nav. */
+    openSpaces() {
+      set({ spacesOpen: true, composing: false, settingsOpen: false });
+    },
+
+    closeSpaces() {
+      if (state.spacesOpen) set({ spacesOpen: false });
     },
 
     setSearch(search: string) {

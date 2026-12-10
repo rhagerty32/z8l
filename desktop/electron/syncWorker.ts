@@ -68,6 +68,16 @@ import {
   threadsNeedingFiles,
 } from "./olderMail.js";
 import { BODY_CULL_EVERY_MS, cullStaleBodies } from "./bodyCull.js";
+import { SPACE_BACKFILL_DETAIL, SPACE_BACKFILL_PAGE, spaceBackfillRequest, type SpaceBackfillPage } from "./spaceBackfillPolicy.js";
+import {
+  CALENDAR_SCOPE,
+  CalendarScopeError,
+  calendarGranted,
+  calendarWindow,
+  fetchCalendarEvents,
+  type CalendarEventRow,
+  type CalendarStatus,
+} from "./calendarApi.js";
 import { withMessageFace } from "./conversationFace.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
@@ -1184,6 +1194,81 @@ class SyncWorker {
       if (isGmailQuotaError(root)) this.noteQuota(root);
       else console.log("[z8l] gmail search failed:", messageOf(root));
       return { conversationIDs: [], exhausted: false, added: 0, error: messageOf(root) };
+    }
+  }
+
+  /**
+   * One page of a Space's quiet history backfill. Background priority, so live mail and anything the
+   * user clicks go first; it backs off with the rest of Gmail work under quota pressure. Threads come
+   * in as headers, snippets and attachment names ("files" detail): no bodies are stored, so the 7-day
+   * body rule in bodyCull.ts applies unchanged. The page token is the caller's to keep, which is how a
+   * pass resumes after a quit.
+   */
+  async backfillSpace(request: unknown): Promise<SpaceBackfillPage> {
+    const parsed = spaceBackfillRequest(request);
+    if (!parsed) return { ids: [], next: "", added: 0, error: "Bad backfill request" };
+    if (!this.live) return { ids: [], next: "", added: 0, skipped: true };
+    const email = this.cache.account?.email;
+    if (!email || !tokenStore.load()) return { ids: [], next: parsed.pageToken ?? "", added: 0, error: "Connect Google first" };
+    if (this.inQuotaBackoff()) return { ids: [], next: parsed.pageToken ?? "", added: 0, error: "Gmail is rate limited. Try again in a moment.", retry: true };
+    try {
+      const token = await validAccessToken();
+      const client = new GmailAPIClient(token, { priority: Priority.background });
+      const page = await client.messageThreadPage({ query: parsed.query, maxResults: SPACE_BACKFILL_PAGE, pageToken: parsed.pageToken });
+      const known = new Set(this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)));
+      const fresh = page.ids.filter((id) => !known.has(id));
+      let added = 0;
+      if (fresh.length > 0) {
+        const mail = await GmailSync.hydrate(email, token, fresh, SPACE_BACKFILL_DETAIL, Priority.background);
+        added = mail.conversations.length;
+        if (added > 0) {
+          this.ingest({ ...mail, replaceMessages: true });
+          this.persist();
+          this.push();
+        }
+      }
+      return { ids: page.ids.map((id) => stableUuid("thread", email, id)), next: page.nextPageToken ?? "", added };
+    } catch (error) {
+      const root = error instanceof GmailPartialFetchError ? error.failure : error;
+      if (isGmailQuotaError(root)) {
+        this.noteQuota(root);
+        return { ids: [], next: parsed.pageToken ?? "", added: 0, error: messageOf(root), retry: true };
+      }
+      console.log("[z8l] space backfill failed:", messageOf(root));
+      return { ids: [], next: parsed.pageToken ?? "", added: 0, error: messageOf(root), retry: true };
+    }
+  }
+
+  /** Read-only Calendar grant state for the one signed-in account. */
+  calendarStatus(): CalendarStatus {
+    if (this.uiPreview) return { granted: false };
+    return { granted: calendarGranted(tokenStore.load()?.scopes) };
+  }
+
+  /** Incremental consent for calendar.readonly on the same account. Mail, tokens and mail.sqlite stay as they are. */
+  async grantCalendar(): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (this.uiPreview) return { ok: false, error: "UI preview mode — Google sign-in is disabled." };
+    try {
+      await grantScopes([CALENDAR_SCOPE]);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  /** Events for Spaces: a year back, two months ahead. A revoked grant drops the scope so the banner comes back. */
+  async calendarEvents(): Promise<{ events: CalendarEventRow[] } | { error: string; revoked?: boolean }> {
+    if (!this.live) return { events: [] };
+    if (!calendarGranted(tokenStore.load()?.scopes)) return { error: "Calendar is not connected.", revoked: true };
+    try {
+      const token = await validAccessToken();
+      return { events: await fetchCalendarEvents(token, calendarWindow(Date.now())) };
+    } catch (error) {
+      if (error instanceof CalendarScopeError) {
+        dropGrantedScope(CALENDAR_SCOPE);
+        return { error: error.message, revoked: true };
+      }
+      return { error: messageOf(error) };
     }
   }
 

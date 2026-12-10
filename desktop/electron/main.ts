@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, ne
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
+import { registerSpacesIpc } from "./spacesIpc.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
 import { readClipboardFiles } from "./clipboardRead.js";
 import path from "node:path";
@@ -504,6 +505,7 @@ function registerIpc() {
     syncWorker.cacheGmailThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").slice(0, 10) : []),
   );
   ipcMain.handle("z8l:search-files", (_event, request: unknown) => syncWorker.searchFiles(request));
+  registerSpacesIpc(ipcMain, syncWorker);
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
       ? syncWorker.resolveMessageID(conversationID, messageID)

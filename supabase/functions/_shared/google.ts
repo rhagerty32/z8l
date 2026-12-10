@@ -136,3 +136,23 @@ export function bearer(header: string | null): string {
   if (!match) throw new RelayError(401, "missing bearer token");
   return match[1];
 }
+
+export const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
+
+/**
+ * The Google Workspace domain (`hd`) of an access token's account: a lowercase domain, null for a personal
+ * Gmail account, undefined when Google could not be asked (keep whatever was stored). Collaborative Spaces
+ * use it for "same organization" checks; the email domain alone is never trusted for that.
+ */
+export async function fetchGoogleHd(token: string, fetchFn: FetchLike): Promise<string | null | undefined> {
+  if (looksLikeJwt(token)) return undefined;
+  try {
+    const response = await fetchFn(GOOGLE_USERINFO_URL, { headers: { authorization: `Bearer ${token}` } });
+    if (!response.ok) return undefined;
+    const info = (await response.json()) as Record<string, unknown>;
+    const hd = typeof info.hd === "string" ? info.hd.trim().toLowerCase() : "";
+    return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(hd) ? hd : null;
+  } catch {
+    return undefined;
+  }
+}

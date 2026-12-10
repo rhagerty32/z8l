@@ -10,10 +10,14 @@ export const SPACES_TOKEN_TTL_SEC = 60 * 60;
 export type SpacesAccounts = {
   /** Find or create the Supabase Auth user linked to this Google account. Returns its auth.users id. */
   ensure(identity: { sub: string; email: string }): Promise<string>;
+  /** Store the verified Workspace domain (null = personal Gmail) for Collaborative Spaces. */
+  setHd?(sub: string, hd: string | null): Promise<void>;
 };
 
 export type SpacesSessionDeps = {
   verifyIdentity(token: string): Promise<{ email: string; sub: string }>;
+  /** Google Workspace domain for the token's account (null personal, undefined unknown). */
+  lookupHd?(token: string): Promise<string | null | undefined>;
   accounts: SpacesAccounts | null;
   jwtSecret: string | null;
   nowSec(): number;
@@ -26,6 +30,8 @@ export type SpacesSessionResult = {
   jwt: string;
   /** Epoch seconds. */
   expiresAt: number;
+  /** Verified Workspace domain; null for personal Gmail; absent when unknown. */
+  hd?: string | null;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,12 +64,26 @@ export async function handleSpacesSession(request: Request, deps: SpacesSessionD
     if (!deps.accounts || !deps.jwtSecret) throw new RelayError(500, "spaces sync is not configured");
     const identity = await deps.verifyIdentity(token);
     const userId = await deps.accounts.ensure({ sub: identity.sub, email: identity.email.toLowerCase() });
+    let hd: string | null | undefined;
+    if (deps.lookupHd && deps.accounts.setHd) {
+      hd = await deps.lookupHd(token).catch(() => undefined);
+      // Never blocks the session (solo Spaces work without it); a failed write just leaves hd unknown.
+      if (hd !== undefined) {
+        try {
+          await deps.accounts.setHd(identity.sub, hd);
+        } catch {
+          deps.log?.("hd write failed");
+          hd = undefined;
+        }
+      }
+    }
     const claims = spacesClaims(userId, identity.email, deps.nowSec());
     const result: SpacesSessionResult = {
       userId: claims.sub as string,
       email: claims.email as string,
       jwt: await signHs256(claims, deps.jwtSecret),
       expiresAt: claims.exp as number,
+      ...(hd !== undefined ? { hd } : {}),
     };
     return jsonResponse(200, result);
   } catch (error) {
@@ -134,6 +154,9 @@ export function supabaseSpacesAccounts(supabaseUrl: string, serviceKey: string, 
       const final = asId(await rpc("z8l_spaces_link", { p_sub: sub, p_email: email, p_user: userId }));
       if (!final) throw new RelayError(502, "could not link the account");
       return final;
+    },
+    async setHd(sub, hd) {
+      await rpc("z8l_spaces_set_hd", { p_sub: sub, p_hd: hd });
     },
   };
 }

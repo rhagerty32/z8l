@@ -43,3 +43,9 @@ verify_jwt = false
 [functions.spaces-session]
 enabled = true
 verify_jwt = false
+
+# Collaborative Spaces. The app sends its Spaces JWT (from spaces-session, checked in the function);
+# the function presigns R2 URLs. Cron posts /gc with SPACES_SHARE_INGEST_KEY.
+[functions.spaces-share]
+enabled = true
+verify_jwt = false

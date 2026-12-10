@@ -72,6 +72,8 @@ import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
+import { startLocalSearch } from "./localSearchHost.js";
+import { startTypingBench } from "./localSearchBench.js";
 import { syncMailWatchAgent } from "./mailWatchInstall.js";
 import {
   clearAppPresence,
@@ -498,6 +500,9 @@ function registerIpc() {
     syncWorker.prefetchOlder(request);
   });
   ipcMain.handle("z8l:search-mail", (_event, request: unknown) => syncWorker.searchMail(request));
+  ipcMain.handle("z8l:local-search-cache-threads", (_event, ids: unknown) =>
+    syncWorker.cacheGmailThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").slice(0, 10) : []),
+  );
   ipcMain.handle("z8l:search-files", (_event, request: unknown) => syncWorker.searchFiles(request));
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
@@ -925,6 +930,8 @@ app.whenReady().then(() => {
   });
   typing.start();
   syncWorker.restore();
+  startTypingBench();
+  startLocalSearch({ onMailboxChange: (fn) => syncWorker.onMailboxChange(fn), signedInAccount: () => syncWorker.signedInAccount() });
   syncWorker.onMailboxChange(() => notificationOpens.mailboxChanged());
   createWindow();
   // Wired after the first window exists, so a click that launched z8l never opens a second one.

@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCacheUncached, useLocalSearch } from "../localSearch/useLocalSearch.ts";
+import { toLocalMail, type LocalMail } from "../localSearch/toPaletteMail.ts";
 import { createPortal } from "react-dom";
 import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { attachmentPreviewSrc, filesInMessages, uniqueFilesNow } from "./AttachmentViews";
@@ -65,6 +67,7 @@ import {
   readRecentSearches,
   rememberRecentSearch,
   replaceActiveToken,
+  tokenizeMailQuery,
   type MailSuggestion,
 } from "../mailSearch";
 import { recentSearchPreview } from "../uiPreview";
@@ -408,11 +411,20 @@ function CommandPaletteView({
   const previewReturn = useRef<HTMLElement | null>(null);
   const hashes = useAttachmentHashes();
   const vertical = useVerticalLayout();
+  // The input binds to `query`; everything derived reads the deferred value so a keystroke paints first.
+  const deferredQuery = useDeferredValue(query);
+  const local = useLocalSearch(deferredQuery);
+  const localHits = local.finalHits ?? local.exactHits;
+  const localMail = useMemo(
+    () => (local.ready ? toLocalMail(state.conversations, localHits ?? [], local.postFilters, isSnoozed) : null),
+    [local.ready, localHits, local.postFilters, state.conversations],
+  );
+  useCacheUncached(localMail?.uncached ?? []);
   const rows = useMemo(
-    () => buildRows(state, query, onShowKeyboardHelp, onOpenGo, multi.ids, filesExpanded),
+    () => buildRows(state, deferredQuery, onShowKeyboardHelp, onOpenGo, multi.ids, filesExpanded, localMail),
     // `hashes` re-dedupes files when a content hash arrives. `vertical` refreshes the layout command.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, query, onShowKeyboardHelp, onOpenGo, multiKey, filesExpanded, hashes, vertical],
+    [state, deferredQuery, onShowKeyboardHelp, onOpenGo, multiKey, filesExpanded, hashes, vertical, localMail],
   );
   const fileQuery = parseFileQuery(query);
   const remoteFiles = useRemoteFiles(query, state);
@@ -445,6 +457,12 @@ function CommandPaletteView({
   useLayoutEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, rows]);
+
+  // Once the user moves to a mail row, a late `final` stage keeps that row where it is.
+  useEffect(() => {
+    const row = rows[activeIndex];
+    local.anchor.current = activeIndex > 0 && row?.kind === "mail" ? row.item.id : null;
+  }, [activeIndex, rows, local.anchor]);
 
   const focusQuery = (next: string) => {
     setQuery(next);
@@ -1641,6 +1659,7 @@ function buildRows(
   onOpenGo: () => void,
   multiIds: string[],
   filesExpanded = false,
+  local: LocalMail | null = null,
 ): PaletteRow[] {
   const query = rawQuery.trim();
   const fileQuery = parseFileQuery(query);
@@ -1663,8 +1682,9 @@ function buildRows(
       }).map((item) => ({ kind: "suggestion", item }))
     : [];
 
+  // Local search ready: rows come from the index (same row kind and limit); the in-memory scan is skipped.
   const mail = query
-    ? searchMail(state, query)
+    ? (local ? localMailRows(state, local, query) : searchMail(state, query))
         .slice(0, MAIL_LIMIT)
         .map((entry) => ({
           kind: "mail" as const,
@@ -2791,6 +2811,40 @@ function paletteCommands(
     },
     ...settingsPaletteCommands(state),
   ];
+}
+
+function paletteMailItem(state: AppState, conversation: Conversation, self: Set<string>): PaletteMail {
+  const title = conversationTitle(conversation, state.people, self);
+  const names = conversation.participantEmails
+    .filter((email) => !self.has(email))
+    .map((email) => state.people[email]?.name ?? email)
+    .join(", ");
+  return {
+    id: conversation.id,
+    title,
+    subtitle: [names || "Just you", mailboxLabel(conversation)].join(" · "),
+    when: relativeListTime(conversation.lastMessageAt),
+    conversation,
+  };
+}
+
+/**
+ * Local-index hits as palette rows, in the index's rank order. Title highlights use the same matcher
+ * as before; scores only decrease so the existing sort keeps the index's order.
+ */
+function localMailRows(state: AppState, local: LocalMail, query: string): { score: number; titleIndexes: number[]; item: PaletteMail }[] {
+  const self = selfEmailSet(state.account, state.google?.email);
+  const words = tokenizeMailQuery(query.replace(/"/g, " "))
+    .filter((token) => token.kind === "text" && !token.value.startsWith("-"))
+    .map((token) => token.value)
+    .join(" ");
+  const rows = local.conversations.slice(0, MAIL_LIMIT).map(({ conversation }) => {
+    const item = paletteMailItem(state, conversation, self);
+    const hit = words ? scoreFields([{ text: item.title, weight: 1, highlight: true }], words) : null;
+    return { item, titleScore: hit?.score ?? 0, titleIndexes: hit?.indexes ?? [] };
+  });
+  const base = Math.max(40, ...rows.map((row) => row.titleScore));
+  return rows.map((row, index) => ({ score: base - index * 0.001, titleIndexes: row.titleIndexes, item: row.item }));
 }
 
 function searchMail(

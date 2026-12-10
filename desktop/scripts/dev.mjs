@@ -21,6 +21,11 @@ function compileElectron() {
     cwd: root,
     stdio: "inherit",
   });
+  // Local search worker bundle (utility process + indexer thread) → electron-dist/search/.
+  execFileSync(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "build", "--config", "vite.search-worker.config.ts"], {
+    cwd: root,
+    stdio: "inherit",
+  });
 }
 
 compileElectron();

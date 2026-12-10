@@ -1,0 +1,437 @@
+/**
+ * Gmail → search index pump (plan §5.1), main-process side. Fetches raw threads at background
+ * priority through the shared limiter, under its own token bucket (~40 units/s, 10 on battery), so
+ * sending and opening mail always go first. No Electron imports: unit-tested in plain Node.
+ */
+import { GmailAPIError, GmailHistoryTooLargeError, isGmailQuotaError, type GmailHistoryRecord, type GmailThread, type GmailThreadPage } from "./gmailApi.js";
+import { gmailUnits } from "./gmailQuota.js";
+
+export type PowerMode = "full" | "slow" | "paused";
+export type BackfillPhase = "recent90" | "older" | "done";
+
+export type PumpState = {
+  backfill_phase?: BackfillPhase;
+  backfill_page_token?: string;
+  backfill_started_at?: string;
+  recent_pass_complete?: "0" | "1";
+  history_id?: string;
+  last_reconcile_at?: string;
+};
+
+export type AttachmentNeed = {
+  gmailMessageId: string;
+  attachmentId: string;
+  partId: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  fetchBytes?: boolean;
+};
+
+/** Messages the pump sends to the search process (a structural subset of search-worker/protocol.ts HostMsg). */
+export type PumpOut =
+  | { type: "index-threads"; threads: GmailThread[] }
+  | { type: "thread-gone"; gmailThreadIds: string[] }
+  | { type: "backfill-page"; ids: string[] }
+  | { type: "history"; records: GmailHistoryRecord[]; historyId: string }
+  | { type: "reconcile-ids"; liveThreadIds: string[]; complete: boolean }
+  | { type: "index-attachment"; gmailMessageId: string; partId: string; filename: string; mimeType: string; dataB64url: string }
+  | { type: "attachment-known-sha"; item: AttachmentNeed; sha256: string }
+  | { type: "attachment-failed"; gmailMessageId: string; partId: string }
+  | { type: "set-state"; values: PumpState }
+  | { type: "labels"; labels: { id: string; name: string }[] };
+
+/** Messages from the search process the pump reacts to. */
+export type PumpIn =
+  | { type: "need-threads"; gmailThreadIds: string[]; urgent?: boolean; forPage?: boolean }
+  | { type: "need-attachments"; items: AttachmentNeed[] }
+  | { type: "state"; values: PumpState };
+
+export type PumpGmail = {
+  threadPage(args: { query?: string; maxResults?: number; pageToken?: string }): Promise<GmailThreadPage>;
+  threadIfExists(id: string, detail?: "full"): Promise<GmailThread | null>;
+  history(startHistoryId: string, options?: { maxPages?: number }): Promise<{ records: GmailHistoryRecord[]; historyId: string }>;
+  profile(): Promise<{ historyId?: string }>;
+  attachment(messageId: string, attachmentId: string): Promise<{ size?: number; data?: string }>;
+  listUserLabels(): Promise<{ id: string; name: string }[]>;
+};
+
+export type PumpDeps = {
+  gmail: () => Promise<PumpGmail>;
+  post: (msg: PumpOut) => void;
+  /** Read-only lookup in mail.sqlite `attachment_hashes`. */
+  knownSha?: (gmailMessageId: string, partKey: string) => string | null;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (message: string) => void;
+  /** Units per second for backfill on AC power. */
+  backfillRate?: number;
+};
+
+export const BACKFILL_UNITS_PER_SEC = 40;
+export const BATTERY_UNITS_PER_SEC = 10;
+const WEEK_MS = 7 * 24 * 3600_000;
+const QUOTA_BACKOFF_MS = 60_000;
+
+const PASS_QUERY: Record<Exclude<BackfillPhase, "done">, string> = {
+  // in:anywhere includes Trash and Spam, so `in:trash` / `in:spam` searches work and restores are label flips.
+  recent90: "newer_than:90d in:anywhere",
+  older: "older_than:90d in:anywhere",
+};
+
+/** Simple token bucket. Capacity covers one full-thread fetch. */
+export class TokenBucket {
+  private tokens: number;
+  private last: number;
+  rate: number;
+  private readonly capacity: number;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(rate: number, capacity: number, now: () => number, sleep: (ms: number) => Promise<void>) {
+    this.rate = rate;
+    this.capacity = capacity;
+    this.now = now;
+    this.sleep = sleep;
+    this.tokens = capacity;
+    this.last = now();
+  }
+
+  private refill(): void {
+    const t = this.now();
+    this.tokens = Math.min(this.capacity, this.tokens + ((t - this.last) / 1000) * this.rate);
+    this.last = t;
+  }
+
+  async take(units: number, rate = this.rate): Promise<void> {
+    for (;;) {
+      this.refill();
+      if (this.tokens >= units) {
+        this.tokens -= units;
+        return;
+      }
+      const effective = Math.max(rate, 0.0001);
+      await this.sleep(Math.max(5, ((units - this.tokens) / effective) * 1000));
+    }
+  }
+}
+
+export class LocalSearchPump {
+  private readonly deps: Required<Omit<PumpDeps, "knownSha" | "backfillRate">> & Pick<PumpDeps, "knownSha">;
+  private readonly bucket: TokenBucket;
+  private readonly fullRate: number;
+  private running = false;
+  private power: PowerMode = "full";
+  private state: PumpState = {};
+  private urgent: string[] = [];
+  private threads: string[] = [];
+  private attachments: AttachmentNeed[] = [];
+  private queued = new Set<string>();
+  private pageWaiter: (() => void) | null = null;
+  private wake: (() => void) | null = null;
+  /** Set when work arrives while the loop is mid-step, so the next idle wait is skipped (no lost wakeups). */
+  private kicked = false;
+  private quotaUntil = 0;
+  private historyBusy = false;
+  private turn = 0;
+  /** Units spent, for the quota check in §9. */
+  unitsSpent = 0;
+
+  constructor(deps: PumpDeps) {
+    this.deps = {
+      gmail: deps.gmail,
+      post: deps.post,
+      knownSha: deps.knownSha,
+      now: deps.now ?? Date.now,
+      sleep: deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      log: deps.log ?? (() => {}),
+    };
+    this.fullRate = deps.backfillRate ?? BACKFILL_UNITS_PER_SEC;
+    this.bucket = new TokenBucket(this.fullRate, gmailUnits("threads.get", "full"), this.deps.now, this.deps.sleep);
+  }
+
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  get snapshot() {
+    return { state: { ...this.state }, urgent: this.urgent.length, threads: this.threads.length, attachments: this.attachments.length, power: this.power };
+  }
+
+  setPower(mode: PowerMode): void {
+    this.power = mode;
+    this.bucket.rate = mode === "slow" ? BATTERY_UNITS_PER_SEC : this.fullRate;
+    this.kick();
+  }
+
+  /** Start with the state the index stored (from the worker's `state` message). */
+  start(state: PumpState): void {
+    this.state = { ...state };
+    if (this.running) return;
+    this.running = true;
+    void this.loop();
+  }
+
+  stop(): void {
+    this.running = false;
+    this.pageWaiter?.();
+    this.kick();
+  }
+
+  private kick(): void {
+    this.kicked = true;
+    const wake = this.wake;
+    this.wake = null;
+    wake?.();
+  }
+
+  private setState(values: PumpState): void {
+    this.state = { ...this.state, ...values };
+    this.deps.post({ type: "set-state", values });
+  }
+
+  onWorkerMessage(msg: PumpIn): void {
+    if (msg.type === "state") {
+      this.state = { ...this.state, ...msg.values };
+      return;
+    }
+    if (msg.type === "need-threads") {
+      for (const id of msg.gmailThreadIds) {
+        if (msg.urgent) {
+          if (!this.urgent.includes(id)) this.urgent.push(id);
+          continue;
+        }
+        if (this.queued.has(id)) continue;
+        this.queued.add(id);
+        this.threads.push(id);
+      }
+      if (msg.forPage) {
+        const waiter = this.pageWaiter;
+        this.pageWaiter = null;
+        waiter?.();
+      }
+      this.kick();
+      return;
+    }
+    if (msg.type === "need-attachments") {
+      this.attachments.push(...msg.items);
+      this.kick();
+    }
+  }
+
+  private async spend(units: number, urgent = false): Promise<void> {
+    const wait = this.quotaUntil - this.deps.now();
+    if (wait > 0) await this.deps.sleep(wait);
+    // New mail still indexes while paused (hot Mac, suspend); backfill waits.
+    await this.bucket.take(units, urgent ? this.fullRate : this.bucket.rate);
+    this.unitsSpent += units;
+  }
+
+  private onError(error: unknown, what: string): void {
+    if (isGmailQuotaError(error)) {
+      this.quotaUntil = this.deps.now() + QUOTA_BACKOFF_MS;
+      this.deps.log(`local search: Gmail quota hit during ${what}; backing off`);
+      return;
+    }
+    this.deps.log(`local search: ${what} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  private async fetchThread(id: string, urgent: boolean): Promise<void> {
+    await this.spend(gmailUnits("threads.get", "full"), urgent);
+    try {
+      const gmail = await this.deps.gmail();
+      const thread = await gmail.threadIfExists(id, "full");
+      if (thread) this.deps.post({ type: "index-threads", threads: [thread] });
+      else this.deps.post({ type: "thread-gone", gmailThreadIds: [id] });
+    } catch (error) {
+      this.onError(error, "thread fetch");
+      if (isGmailQuotaError(error)) (urgent ? this.urgent : this.threads).unshift(id);
+    } finally {
+      if (!urgent) this.queued.delete(id);
+    }
+  }
+
+  private async fetchAttachment(item: AttachmentNeed): Promise<void> {
+    if (!item.fetchBytes) {
+      const sha = this.deps.knownSha?.(item.gmailMessageId, item.partId) ?? null;
+      if (sha) {
+        this.deps.post({ type: "attachment-known-sha", item, sha256: sha });
+        return;
+      }
+    }
+    await this.spend(gmailUnits("messages.attachments.get"));
+    try {
+      const gmail = await this.deps.gmail();
+      const body = await gmail.attachment(item.gmailMessageId, item.attachmentId);
+      if (!body.data) {
+        this.deps.post({ type: "attachment-failed", gmailMessageId: item.gmailMessageId, partId: item.partId });
+        return;
+      }
+      this.deps.post({
+        type: "index-attachment",
+        gmailMessageId: item.gmailMessageId,
+        partId: item.partId,
+        filename: item.filename,
+        mimeType: item.mimeType,
+        dataB64url: body.data,
+      });
+    } catch (error) {
+      this.onError(error, "attachment fetch");
+      this.deps.post({ type: "attachment-failed", gmailMessageId: item.gmailMessageId, partId: item.partId });
+    }
+  }
+
+  /** One page of the current backfill pass. Resolves after the worker says which threads it lacks. */
+  private async backfillPage(): Promise<void> {
+    const phase = this.state.backfill_phase ?? "recent90";
+    if (phase === "done") return;
+    if (!this.state.backfill_started_at) {
+      // The index's own history cursor starts when backfill does.
+      await this.spend(gmailUnits("getProfile"));
+      try {
+        const profile = await (await this.deps.gmail()).profile();
+        this.setState({ backfill_started_at: String(this.deps.now()), backfill_phase: phase, ...(profile.historyId && !this.state.history_id ? { history_id: profile.historyId } : {}) });
+      } catch (error) {
+        this.onError(error, "profile");
+        return;
+      }
+    }
+    const token = this.state.backfill_page_token || undefined;
+    await this.spend(gmailUnits("threads.list"));
+    let page: GmailThreadPage;
+    try {
+      page = await (await this.deps.gmail()).threadPage({ query: PASS_QUERY[phase], maxResults: 100, pageToken: token });
+    } catch (error) {
+      if (error instanceof GmailAPIError && (error.status === 400 || error.isNotFound) && token) {
+        // A stale page token after a restart: start the pass over. Indexed threads are skipped cheaply.
+        this.setState({ backfill_page_token: "" });
+        return;
+      }
+      this.onError(error, "backfill page");
+      return;
+    }
+    const answered = new Promise<void>((resolve) => {
+      this.pageWaiter = resolve;
+    });
+    this.deps.post({ type: "backfill-page", ids: page.ids });
+    await answered;
+    if (!this.running) return;
+    // Finish this page's threads before moving the saved cursor, so a crash re-reads the page, not skips it.
+    while (this.running && (this.threads.length || this.urgent.length)) await this.step(false);
+    if (!this.running) return;
+    if (page.nextPageToken) {
+      this.setState({ backfill_page_token: page.nextPageToken });
+      return;
+    }
+    if (phase === "recent90") this.setState({ backfill_phase: "older", backfill_page_token: "", recent_pass_complete: "1" });
+    else this.setState({ backfill_phase: "done", backfill_page_token: "" });
+  }
+
+  /** One unit of work. Returns false when there was nothing to do. */
+  private async step(allowPage: boolean): Promise<boolean> {
+    const urgent = this.urgent.shift();
+    if (urgent) {
+      await this.fetchThread(urgent, true);
+      return true;
+    }
+    if (this.power === "paused") return false;
+    this.turn++;
+    const preferAttachment = this.turn % 2 === 0;
+    if (preferAttachment && this.attachments.length) {
+      await this.fetchAttachment(this.attachments.shift()!);
+      return true;
+    }
+    const thread = this.threads.shift();
+    if (thread) {
+      await this.fetchThread(thread, false);
+      return true;
+    }
+    if (this.attachments.length) {
+      await this.fetchAttachment(this.attachments.shift()!);
+      return true;
+    }
+    if (allowPage && (this.state.backfill_phase ?? "recent90") !== "done") {
+      await this.backfillPage();
+      return true;
+    }
+    return false;
+  }
+
+  private async loop(): Promise<void> {
+    while (this.running) {
+      let worked = false;
+      this.kicked = false;
+      try {
+        worked = await this.step(true);
+      } catch (error) {
+        this.onError(error, "pump");
+      }
+      if (!worked && this.running && !this.kicked) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            this.wake = null;
+            resolve();
+          }, 30_000);
+          (timer as { unref?: () => void }).unref?.();
+          this.wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+    }
+  }
+
+  /** history.list from the index's own cursor. Too large or expired → reconcile. */
+  async pollHistory(): Promise<void> {
+    if (!this.running || this.historyBusy) return;
+    const start = this.state.history_id;
+    if (!start) return;
+    this.historyBusy = true;
+    try {
+      await this.spend(gmailUnits("history.list"), true);
+      const gmail = await this.deps.gmail();
+      const { records, historyId } = await gmail.history(start, { maxPages: 8 });
+      this.state.history_id = historyId;
+      this.deps.post({ type: "history", records, historyId });
+      const last = Number(this.state.last_reconcile_at ?? "0");
+      if (this.state.backfill_phase === "done" && this.deps.now() - last > WEEK_MS) await this.reconcile();
+    } catch (error) {
+      if (error instanceof GmailHistoryTooLargeError || (error instanceof GmailAPIError && error.isNotFound)) {
+        await this.reconcile();
+      } else {
+        this.onError(error, "history poll");
+      }
+    } finally {
+      this.historyBusy = false;
+    }
+  }
+
+  /** List every live thread id (in:anywhere), then let the worker drop the rest and queue the missing. */
+  async reconcile(): Promise<void> {
+    try {
+      await this.spend(gmailUnits("getProfile"), true);
+      const gmail = await this.deps.gmail();
+      const profile = await gmail.profile();
+      const ids: string[] = [];
+      let pageToken: string | undefined;
+      do {
+        await this.spend(gmailUnits("threads.list"));
+        const page = await (await this.deps.gmail()).threadPage({ query: "in:anywhere", maxResults: 100, pageToken });
+        ids.push(...page.ids);
+        pageToken = page.nextPageToken;
+      } while (pageToken && this.running);
+      if (!this.running) return;
+      this.deps.post({ type: "reconcile-ids", liveThreadIds: ids, complete: true });
+      if (profile.historyId) this.setState({ history_id: profile.historyId, last_reconcile_at: String(this.deps.now()) });
+      try {
+        const labels = await (await this.deps.gmail()).listUserLabels();
+        this.deps.post({ type: "labels", labels: labels.map((label) => ({ id: label.id, name: label.name })) });
+      } catch {
+        // Labels refresh next time.
+      }
+    } catch (error) {
+      this.onError(error, "reconcile");
+    }
+  }
+}

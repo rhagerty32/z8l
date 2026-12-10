@@ -17,6 +17,43 @@ function initialAppIconFromArgv(argv) {
   return null;
 }
 
+// Local search (flag-gated in main). Main hands this window a MessagePort to the "z8l-search"
+// utility process; ports can't cross contextBridge, so it stays here and only plain data crosses.
+let localSearchPort = null;
+const localSearchListeners = new Set();
+function emitLocalSearch(data) {
+  for (const listener of localSearchListeners) {
+    try {
+      listener(data);
+    } catch {
+      /* a broken listener must not stop the others */
+    }
+  }
+}
+function dropLocalSearchPort() {
+  if (!localSearchPort) return;
+  try {
+    localSearchPort.close();
+  } catch {
+    /* already closed */
+  }
+  localSearchPort = null;
+  emitLocalSearch({ type: "capabilities", fts: false, semantic: false, recentPassComplete: false, threadsIndexed: 0, chunksEmbedded: 0, chunksTotal: 0 });
+}
+ipcRenderer.on("z8l:local-search-port", (event) => {
+  const port = event.ports && event.ports[0];
+  if (!port) return;
+  dropLocalSearchPort();
+  localSearchPort = port;
+  port.onmessage = (message) => emitLocalSearch(message.data);
+  port.addEventListener("close", () => {
+    if (localSearchPort === port) dropLocalSearchPort();
+  });
+  port.start();
+  port.postMessage({ type: "status" });
+});
+ipcRenderer.on("z8l:local-search-down", () => dropLocalSearchPort());
+
 contextBridge.exposeInMainWorld("z8l", {
   platform: process.platform,
   bootstrap: () => ipcRenderer.invoke("z8l:bootstrap"),
@@ -28,6 +65,25 @@ contextBridge.exposeInMainWorld("z8l", {
   prefetchOlder: (request) => ipcRenderer.invoke("z8l:prefetch-older", request),
   searchMail: (request) => ipcRenderer.invoke("z8l:search-mail", request),
   searchFiles: (request) => ipcRenderer.invoke("z8l:search-files", request),
+  localSearch: {
+    connected: () => localSearchPort !== null,
+    query: (message) => {
+      if (!localSearchPort || !message || typeof message !== "object") return false;
+      localSearchPort.postMessage({
+        type: String(message.type),
+        requestId: Number(message.requestId) || 0,
+        q: typeof message.q === "string" ? message.q : "",
+        limit: typeof message.limit === "number" ? message.limit : undefined,
+        stages: Array.isArray(message.stages) ? message.stages.map(String) : undefined,
+      });
+      return true;
+    },
+    onMessage: (callback) => {
+      localSearchListeners.add(callback);
+      return () => localSearchListeners.delete(callback);
+    },
+    cacheThreads: (ids) => ipcRenderer.invoke("z8l:local-search-cache-threads", Array.isArray(ids) ? ids.slice(0, 10).map(String) : []),
+  },
   messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
   unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),
   gmailPushStatus: () => ipcRenderer.invoke("z8l:gmail-push-status"),

@@ -161,6 +161,7 @@ import {
 } from "./threadMultiSelect";
 import { clearReplyDraftText, getReplyDraft, setReplyDraft } from "./replyDrafts";
 import { createUndoStack, mergeUndoEntries, type UndoEntry } from "./undoStack";
+import { localFirstIds, mergeAfter } from "./localSearch/remoteMerge.ts";
 
 export type SettingsSection =
   | "general"
@@ -2107,9 +2108,16 @@ export function actions() {
         set({ search: trimmed, remoteSearch: null });
         return;
       }
+      // Local index first (when ready): its hits show at once, and Gmail's ids merge in after them.
+      const local = localFirstIds(trimmed, () => state.conversations, (id) => isSnoozed(id)).catch(() => [] as string[]);
+      void local.then((ids) => {
+        const prev = state.remoteSearch;
+        if (gen !== remoteSearchGen || !ids.length || !prev || prev.query !== trimmed) return;
+        set({ remoteSearch: { ...prev, ids: mergeAfter(ids, prev.ids) } });
+      });
       void api
         .searchMail({ query: trimmed, more: false })
-        .then((result) => finishRemoteSearch(gen, trimmed, result, false))
+        .then(async (result) => finishRemoteSearch(gen, trimmed, { ...result, conversationIDs: mergeAfter(await local, result.conversationIDs) }, false))
         .catch((error) =>
           finishRemoteSearch(gen, trimmed, { conversationIDs: [], exhausted: false, added: 0, error: errorText(error) }, false),
         );

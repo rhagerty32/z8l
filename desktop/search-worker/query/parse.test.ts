@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { isIdentifier, lexQuery, parseQuery } from "./parse.ts";
+import { buildMatch } from "./fts.ts";
+
+test("quoted phrases stay together, behind - and op: too", () => {
+  const tokens = lexQuery('"revenue share" -"profit split" subject:"q4 plan" carly');
+  assert.deepEqual(
+    tokens.map((t) => [t.text, t.quoted, t.negated, t.op ?? ""]),
+    [
+      ["revenue share", true, false, ""],
+      ["profit split", true, true, ""],
+      ["q4 plan", true, false, "subject"],
+      ["carly", false, false, ""],
+    ],
+  );
+});
+
+test("identifiers become phrases and keep the query exact-only", () => {
+  for (const id of ["SPOT-2592", "INV-10442", "carly@epgs.com", "7ABC123", "ABC-1234"]) {
+    assert.equal(isIdentifier(id), true, id);
+    const parsed = parseQuery(`${id} `);
+    assert.equal(parsed.terms[0]?.phrase, true, id);
+    assert.equal(parsed.semantic, false, id);
+  }
+  assert.equal(isIdentifier("revenue"), false);
+  assert.equal(buildMatch(parseQuery("SPOT-2592 ").terms), '"SPOT-2592"');
+});
+
+test("the word being typed is a prefix; a trailing space ends it", () => {
+  assert.equal(buildMatch(parseQuery("revenu").terms), '"revenu"*');
+  assert.equal(buildMatch(parseQuery("revenue ").terms), '"revenue"');
+  assert.equal(buildMatch(parseQuery("revenue share").terms), '"revenue" AND "share"*');
+});
+
+test("-word excludes; operators become filters", () => {
+  const parsed = parseQuery("from:carly to:me label:clients has:attachment type:pdf in:sent is:unread -invoice fees ");
+  assert.deepEqual(parsed.filters.from, ["carly"]);
+  assert.deepEqual(parsed.filters.to, ["me"]);
+  assert.deepEqual(parsed.filters.label, ["clients"]);
+  assert.equal(parsed.filters.hasAttachment, true);
+  assert.deepEqual(parsed.filters.fileTypes, ["pdf"]);
+  assert.deepEqual(parsed.filters.mailbox, ["sent"]);
+  assert.equal(parsed.filters.unread, true);
+  assert.deepEqual(parsed.excludes, ["invoice"]);
+  assert.equal(buildMatch(parsed.terms), '"fees"');
+});
+
+test("has:pdf works like type:pdf; is:pinned and in:snoozed are renderer post-filters", () => {
+  assert.deepEqual(parseQuery("has:pdf").filters.fileTypes, ["pdf"]);
+  const parsed = parseQuery("is:pinned in:snoozed lunch ");
+  assert.deepEqual(parsed.postFilters, { pinned: true, snoozed: true });
+  assert.equal(parsed.filters.mailbox.length, 0);
+});
+
+test("subject: and filename: are FTS column filters", () => {
+  assert.equal(buildMatch(parseQuery("subject:quote filename:tradewinds ").terms), 'subject : "quote" AND filename : "tradewinds"');
+});
+
+test("semantic runs only for real free text", () => {
+  assert.equal(parseQuery("profit split").semantic, true);
+  assert.equal(parseQuery("revenue").semantic, true);
+  assert.equal(parseQuery("fee").semantic, false);
+  assert.equal(parseQuery("from:carly").semantic, false);
+  assert.equal(parseQuery('"exact phrase"').semantic, false);
+  assert.equal(parseQuery("SPOT-2592").semantic, false);
+});
+
+test("unknown operator values match nothing; a dangling operator is ignored when other words exist", () => {
+  assert.equal(parseQuery("is:banana").impossible, true);
+  const parsed = parseQuery("carly from:");
+  assert.equal(parsed.impossible, false);
+  assert.equal(parsed.terms.length, 1);
+  assert.equal(parseQuery("").empty, true);
+  assert.equal(parseQuery("   ").empty, true);
+});

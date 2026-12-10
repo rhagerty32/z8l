@@ -2683,6 +2683,32 @@ class SyncWorker {
     return this.cache.account?.email ?? tokenStore.load()?.email ?? null;
   }
 
+  /**
+   * Local search found threads the renderer has never cached (old mail). Fetch their metadata the
+   * same way a Gmail search does and push them, so the rows appear on the next delta. At most 10
+   * per call; threads already cached are skipped. Returns the conversation ids now cached.
+   */
+  async cacheGmailThreads(gmailThreadIDs: string[]): Promise<string[]> {
+    const email = this.cache.account?.email ?? tokenStore.load()?.email;
+    if (!this.live || !email || this.inQuotaBackoff()) return [];
+    const known = new Set(this.cache.conversations.map((c) => c.gmailThreadID).filter(Boolean));
+    const wanted = [...new Set(gmailThreadIDs.filter((id) => typeof id === "string" && id && !known.has(id)))].slice(0, 10);
+    if (wanted.length === 0) return [];
+    try {
+      const token = await validAccessToken();
+      const mail = await GmailSync.hydrate(email, token, wanted, "metadata", Priority.interactive);
+      if (mail.conversations.length === 0) return [];
+      this.ingest({ ...mail, replaceMessages: true });
+      this.persist();
+      this.push();
+      return mail.conversations.map((c) => c.id);
+    } catch (error) {
+      if (isGmailQuotaError(error)) this.noteQuota(error);
+      else console.log("[z8l] local search cache fetch failed:", messageOf(error));
+      return [];
+    }
+  }
+
   onMailboxChange(listener: () => void): () => void {
     this.mailboxListeners.add(listener);
     return () => this.mailboxListeners.delete(listener);

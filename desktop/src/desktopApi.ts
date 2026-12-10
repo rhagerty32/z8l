@@ -438,6 +438,13 @@ export type DesktopAPI = {
   prefetchOlder?: (request: LoadOlderRequest) => Promise<void>;
   /** One page of Gmail search across the whole mailbox. */
   searchMail?: (request: SearchMailRequest) => Promise<SearchMailResult>;
+  /** Local hybrid search over a MessagePort to the search process. Absent or disconnected when the flag is off. */
+  localSearch?: {
+    connected(): boolean;
+    query(message: import("../search-worker/protocol.ts").RendererToSearch): boolean;
+    onMessage(callback: (message: import("../search-worker/protocol.ts").SearchToRenderer) => void): () => void;
+    cacheThreads(gmailThreadIDs: string[]): Promise<string[]>;
+  };
   /** Command-bar Files: one page of Gmail mail with files, cached into the mailbox. */
   searchFiles?: (request: SearchFilesRequest) => Promise<SearchFilesResult>;
   hydrateThread: (id: string) => Promise<void>;

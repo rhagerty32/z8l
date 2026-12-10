@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  cacheUncachedThreads,
+  localCapabilities,
+  localSearchReady,
+  onLocalResults,
+  sendLocalQuery,
+  subscribeCapabilities,
+  type Hit,
+  type PostFilters,
+} from "./port.ts";
+import { stableMerge } from "./toPaletteMail.ts";
+
+export type LocalSearchState = {
+  /** Local results may replace the in-memory scan. */
+  ready: boolean;
+  semantic: boolean;
+  /** The query these hits belong to. */
+  query: string;
+  exactHits: Hit[] | null;
+  finalHits: Hit[] | null;
+  postFilters?: PostFilters;
+  /** Pin the row under the cursor so `final` doesn't move it (conversation id, or null). */
+  anchor: { current: string | null };
+};
+
+type Held = { requestId: number; query: string; exact: Hit[] | null; final: Hit[] | null; postFilters?: PostFilters };
+
+/**
+ * Sends every change of the (deferred) query to the search process, with no debounce: the worker
+ * coalesces and drops stale requests. Returns the newest stage for the newest request.
+ */
+export function useLocalSearch(deferredQuery: string): LocalSearchState {
+  const caps = useSyncExternalStore(subscribeCapabilities, localCapabilities, localCapabilities);
+  const ready = localSearchReady(caps);
+  const [held, setHeld] = useState<Held | null>(null);
+  const latest = useRef(0);
+  const sentQuery = useRef("");
+  const anchor = useRef<string | null>(null);
+
+  useEffect(
+    () =>
+      onLocalResults((message) => {
+        if (message.requestId !== latest.current) return;
+        setHeld((prev) => {
+          const base: Held =
+            prev && prev.requestId === message.requestId
+              ? prev
+              : { requestId: message.requestId, query: sentQuery.current, exact: null, final: null };
+          if (message.stage === "exact") return { ...base, exact: message.hits, postFilters: message.postFilters };
+          const merged = stableMerge(base.exact ?? prev?.final ?? [], message.hits, anchor.current);
+          return { ...base, final: merged, postFilters: message.postFilters };
+        });
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    const q = deferredQuery.trim();
+    if (!ready || !q) {
+      latest.current = 0;
+      setHeld(null);
+      return;
+    }
+    anchor.current = null;
+    sentQuery.current = deferredQuery;
+    const id = sendLocalQuery(deferredQuery, { limit: 50 });
+    if (id !== null) latest.current = id;
+  }, [deferredQuery, ready]);
+
+  return {
+    ready,
+    semantic: caps.semantic,
+    query: held?.query ?? "",
+    exactHits: held?.exact ?? null,
+    finalHits: held?.final ?? null,
+    postFilters: held?.postFilters,
+    anchor,
+  };
+}
+
+/** After the query has settled for 400 ms, ask main to cache the top uncached hits (plan §6.4). */
+export function useCacheUncached(uncached: string[]): void {
+  const key = uncached.slice(0, 10).join(",");
+  useEffect(() => {
+    if (!key) return;
+    const timer = window.setTimeout(() => cacheUncachedThreads(key.split(",")), 400);
+    return () => window.clearTimeout(timer);
+  }, [key]);
+}

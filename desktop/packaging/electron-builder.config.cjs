@@ -23,7 +23,15 @@ module.exports = {
   },
   // electron-builder 27 groups the copy lists under fileOptions and the ASAR options under asar.
   fileOptions: {
-    files: ["electron-dist/**/*", "dist/**/*", "electron/preload.cjs", "package.json"],
+    files: [
+      "electron-dist/**/*",
+      "dist/**/*",
+      "electron/preload.cjs",
+      "package.json",
+      // Local search: ship only the macOS arm64 ONNX Runtime (linux is 343 MB, win32 137 MB, darwin x64 unused).
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/{linux,win32}/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/**",
+    ],
     extraResources: [
       { from: "helpers/z8l-reply-draft", to: "helpers/z8l-reply-draft" },
       { from: "helpers/libz8l_snooze_notify.dylib", to: "helpers/libz8l_snooze_notify.dylib" },
@@ -32,7 +40,16 @@ module.exports = {
     ],
   },
   asar: {
-    unpack: ["**/node_modules/koffi/**/*", "**/node_modules/@koromix/**/*"],
+    unpack: [
+      "**/node_modules/koffi/**/*",
+      "**/node_modules/@koromix/**/*",
+      // Local search: the utility process bundle and its worker_thread load from disk, and so do the
+      // native ONNX Runtime binding and pdf.js (its fonts resolve by real path).
+      "electron-dist/search/**/*",
+      "**/node_modules/onnxruntime-node/**/*",
+      "**/node_modules/onnxruntime-common/**/*",
+      "**/node_modules/pdfjs-dist/**/*",
+    ],
   },
   // Installed copies run electron-updater 6, which reads only the JSON block map. Keep writing that
   // format so 0.1.x installs can still update themselves (electron-builder 27 defaults to ">=7").

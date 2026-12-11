@@ -132,7 +132,7 @@ export type CalendarAccess = {
   error: string | null;
 };
 
-export type SpaceTab = "overview" | "threads" | "timeline" | "files" | "people";
+export type SpaceTab = "overview" | "threads" | "timeline" | "files" | "people" | "configure";
 
 export const SPACE_TABS: { id: SpaceTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -140,6 +140,7 @@ export const SPACE_TABS: { id: SpaceTab; label: string }[] = [
   { id: "timeline", label: "Timeline" },
   { id: "files", label: "Files" },
   { id: "people", label: "People" },
+  { id: "configure", label: "Configure" },
 ];
 
 export function emptyBackfill(): SpaceBackfill {

@@ -6,6 +6,7 @@ import { isSignedOut, showsMail } from "./signedOut";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { noteThreadOpened } from "./replyFocus";
+import { bindThreadTrail, noteThreadVisit } from "./threadTrail";
 import { messagesForList } from "./conversationFace";
 import { conversationTitle, snippet } from "./format";
 import {
@@ -165,6 +166,7 @@ import { localFirstIds, mergeAfter } from "./localSearch/remoteMerge.ts";
 
 export type SettingsSection =
   | "general"
+  | "team"
   | "accounts"
   | "stats"
   | "theme"
@@ -2046,7 +2048,8 @@ export function actions() {
       }
       if (id !== state.selectedID || state.composing) noteThreadOpened();
       dismissSnoozeUnread(id);
-      const from = state.conversations.find((c) => c.id === state.selectedID);
+      const previousID = state.selectedID;
+      const from = state.conversations.find((c) => c.id === previousID);
       const to = state.conversations.find((c) => c.id === id);
       const clearID = readClearOnSelect({
         inUnread: navIsUnread(),
@@ -2072,6 +2075,7 @@ export function actions() {
         void desktopAPI()?.hydrateThread(id);
         threadPrefetcher.schedule(id, from?.id ?? null);
       }
+      noteThreadVisit(previousID, id);
     },
 
     placeThread(id: string, zone: PlaceZone) {
@@ -2093,6 +2097,7 @@ export function actions() {
       if (openStoredComposeDraft(id)) return;
       if (!state.conversations.some((c) => c.id === id)) return;
       if (id !== state.selectedID || state.composing) noteThreadOpened();
+      const previousID = state.selectedID;
       if (layoutHasID(state.threadLayout, id)) {
         if (id === state.selectedID) {
           markThreadOpened(id);
@@ -2105,6 +2110,7 @@ export function actions() {
           messages: state.messages,
         });
         markThreadOpened(id);
+        noteThreadVisit(previousID, id);
         return;
       }
       if (isMultiLayout(state.threadLayout) && state.selectedID) {
@@ -2117,6 +2123,7 @@ export function actions() {
           messages: state.messages,
         });
         markThreadOpened(id);
+        noteThreadVisit(previousID, id);
         return;
       }
       set({
@@ -2126,6 +2133,7 @@ export function actions() {
         messages: state.messages,
       });
       markThreadOpened(id);
+      noteThreadVisit(previousID, id);
     },
 
     unsplit() {
@@ -4749,3 +4757,8 @@ subscribeAppPrefs(() => {
   if (getAppPrefs().waitingEnabled || state.nav.kind !== "waiting") return;
   actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode));
 });
+
+bindThreadTrail(
+  () => state.selectedID,
+  (id) => actions().selectConversation(id),
+);

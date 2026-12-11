@@ -81,8 +81,7 @@ button.cs-pill { cursor: pointer; }
 }
 .cs-face.is-ink-dark { color: #1c1c1e; }
 
-/* ---- Collab/Member Stack & Invite ---- */
-.cs-stack-wrap { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+/* ---- Collab/Member Stack ---- */
 .cs-stack { display: inline-flex; align-items: center; }
 .cs-stack > * + * { margin-left: -5px; }
 /* The 2px ring is the Figma overlap cut-out (outside stroke in the page colour), not a surface border. */
@@ -111,7 +110,13 @@ button.cs-pill { cursor: pointer; }
   overflow: hidden;
   color: var(--sp-text);
 }
-.cs-modal-scroll { overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.cs-modal-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  /* Keep the gutter before the bar appears, so the modal contents do not jump sideways. */
+  scrollbar-gutter: stable;
+}
 .cs-modal-head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 16px 4px 24px; }
 .cs-modal-head .sp-thumb.is-lg { margin-top: 2px; }
 .cs-modal-heading { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-width: 0; }
@@ -185,6 +190,33 @@ button.cs-pill { cursor: pointer; }
 
 /* Email field (CS2) */
 .cs-email-row { display: flex; align-items: center; gap: 8px; }
+.cs-invite-search { position: relative; flex: 1 1 auto; min-width: 0; }
+.cs-invite-results {
+  position: fixed;
+  z-index: 90;
+  overflow-y: auto;
+  /* The bar overlays the reserved gutter, so names stay put when the list starts scrolling. */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  background: var(--sp-bg-elev);
+  border: 1px solid var(--sp-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--sp-text) 12%, transparent);
+}
+.cs-invite-hit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cs-invite-hit.is-active,
+.cs-invite-hit:hover { background: var(--sp-hover, var(--hover)); }
 .cs-input {
   display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; flex: 1 1 auto; min-width: 0;
   background: var(--sp-bg-elev); border: 1px solid var(--sp-border); border-radius: 8px;

@@ -334,7 +334,7 @@ export const spacesActions = {
     set({ tab: "overview", configuring: false, loopReturn: false });
   },
   configure(open: boolean) {
-    set({ configuring: open });
+    set({ configuring: open, tab: open ? "configure" : state.tab === "configure" ? "overview" : state.tab });
   },
   setListQuery(listQuery: string) {
     set({ listQuery });
@@ -363,7 +363,7 @@ export const spacesActions = {
       updatedAt: now,
       backfill: emptyBackfill(),
     };
-    set((prev) => ({ spaces: [space, ...prev.spaces], selectedId: space.id, tab: "overview", configuring: true, listQuery: "" }));
+    set((prev) => ({ spaces: [space, ...prev.spaces], selectedId: space.id, tab: "configure", configuring: true, listQuery: "" }));
     persist();
     scheduleCloudPush();
     if (clean.domains.length || clean.emails.length || clean.keywordRules.length) void buildSpace(space.id);

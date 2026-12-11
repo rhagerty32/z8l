@@ -86,6 +86,7 @@ export function settingsQueryMatches(query: string, label: string, keywords = ""
 
 export type SettingsFindSection =
   | "general"
+  | "team"
   | "accounts"
   | "stats"
   | "theme"
@@ -115,7 +116,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums" },
   { section: "general", label: "Double-click a thread", keywords: "rename archive unread pop out double click" },
   { section: "general", label: "Sent mailbox", keywords: "legacy sent folder" },
-  { section: "general", label: "Team members", keywords: "teammates domain" },
+  { section: "team", label: "Team members", keywords: "teammates domain work email" },
   { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
   { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "theme", label: "Color mode", keywords: "light dark system appearance" },

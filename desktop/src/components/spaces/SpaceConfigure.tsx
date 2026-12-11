@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AtSign, Ban, ChevronRight, Globe, Layers, Plus, RefreshCw, Tag, X } from "lucide-react";
+import { AtSign, Ban, Globe, Layers, Plus, RefreshCw, Tag, X } from "lucide-react";
 import type { Space, SpaceKeywordRule, SpaceRules, SpaceThumb } from "../../spaces/spaceTypes";
 import { spacesActions, useSpaces } from "../../spaces/spacesStore";
 import { keywordRuleLabel, parseDomainInput, parseEmailInput, parseExclusionInput, parseKeywordRuleInput } from "../../spaces/spaceRules";
@@ -35,26 +35,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
   const threads = data.match.threads.length;
   const bytes = metadataBytes(threads, data.files.length);
   return (
-    <>
-      <header className="sp-topbar">
-        <nav className="sp-crumbs" aria-label="Breadcrumb">
-          <button type="button" className="sp-crumb-root sp-t-tab" onClick={() => spacesActions.configure(false)}>
-            Spaces
-          </button>
-          <ChevronRight aria-hidden />
-          <SpaceThumbView space={space} thumb={space.thumb} size="md" />
-          <button type="button" className="sp-crumb-link sp-t-tab-active sp-trunc" style={{ maxWidth: 200 }} onClick={() => spacesActions.configure(false)}>
-            {space.name}
-          </button>
-          <ChevronRight aria-hidden />
-          <span className="sp-t-tab-active">Configure</span>
-        </nav>
-        <span className="sp-grow" />
-        <button type="button" className="sp-btn is-primary" onClick={() => { commitName(); spacesActions.configure(false); }}>
-          Done
-        </button>
-      </header>
-      <div className="sp-content">
+    <div className="sp-content">
         <div className="sp-main">
           <div className="sp-cfg">
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -213,8 +194,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
           </RailSec>
         </aside>
         )}
-      </div>
-    </>
+    </div>
   );
 }
 

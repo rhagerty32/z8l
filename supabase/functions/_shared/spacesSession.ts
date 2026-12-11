@@ -118,7 +118,11 @@ export function supabaseSpacesAccounts(supabaseUrl: string, serviceKey: string, 
       throw new RelayError(503, "could not reach the database");
     }
     if (!response.ok) throw new RelayError(502, `account store ${response.status}`);
-    return response.json();
+    // Void RPCs (z8l_spaces_set_hd) come back as 204 with an empty body. response.json() throws on that,
+    // and the session then drops a Workspace domain it had already verified.
+    if (response.status === 204) return null;
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
   };
   const asId = (value: unknown): string | null => (typeof value === "string" && UUID.test(value) ? value : null);
   return {

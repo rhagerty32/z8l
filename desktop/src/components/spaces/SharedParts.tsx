@@ -42,7 +42,7 @@ import {
   type ThreadFilter,
   storageBytes,
 } from "../../spaces/sharedModel";
-import { myOrgDomain, sharedActions, useShared, type SharedBody } from "../../spaces/sharedStore";
+import { sharedActions, useShared, type SharedBody } from "../../spaces/sharedStore";
 import { PersonAvatar, RailSec, formatBytes, personFor, shortDay } from "./spaceUi";
 
 import "./shared.css";
@@ -92,29 +92,20 @@ export function StatusPill({ thread }: { thread: SharedThread }) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// CS1 · Top bar member stack & Invite
+// CS1 · Top bar member stack
 // ---------------------------------------------------------------------------------------------------
 
-export function MemberStack({ space, view, people }: { space: Space; view: SharedView | null; people: Record<string, Person> }) {
-  const canShare = Boolean(view) || Boolean(myOrgDomain());
-  if (!canShare) return null;
+export function MemberStack({ view, people }: { view: SharedView | null; people: Record<string, Person> }) {
   const members = view?.members ?? [];
+  if (members.length === 0) return null;
   const shown = members.slice(0, 4);
   const more = members.length - shown.length;
   return (
-    <span className="cs-stack-wrap">
-      {shown.length > 0 ? (
-        <span className="cs-stack" aria-label={`${members.length} members`}>
-          {shown.map((m) => (
-            <PersonAvatar key={m.userId} email={m.email} name={m.name} people={people} size={22} />
-          ))}
-          {more > 0 ? <span className="cs-stack-more">+{more}</span> : null}
-        </span>
-      ) : null}
-      <button type="button" className="sp-btn is-neutral" onClick={() => sharedActions.open({ kind: "invite", localId: space.id })}>
-        <UserPlus aria-hidden />
-        Invite
-      </button>
+    <span className="cs-stack" aria-label={`${members.length} members`}>
+      {shown.map((m) => (
+        <PersonAvatar key={m.userId} email={m.email} name={m.name} people={people} size={22} />
+      ))}
+      {more > 0 ? <span className="cs-stack-more">+{more}</span> : null}
     </span>
   );
 }

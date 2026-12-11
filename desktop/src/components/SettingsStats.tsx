@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   addressRows,
@@ -48,38 +48,21 @@ function formatAverage(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
 
-function StatsSkeleton() {
-  return (
-    <div className="stats-skeleton" role="status" aria-live="polite" aria-busy="true" aria-label="Counting the Inbox on this Mac.">
-      <span className="stats-skeleton-line is-note" />
-      <div className="stats-skeleton-block" aria-hidden>
-        <div className="stats-skeleton-head">
-          <span className="stats-skeleton-line is-title" />
-          <span className="stats-skeleton-line is-count" />
-        </div>
-        <div className="stats-skeleton-heat">
-          {Array.from({ length: 7 * 28 }, (_, index) => (
-            <span key={index} />
-          ))}
-        </div>
-      </div>
-      <div className="stats-skeleton-totals" aria-hidden>
-        {Array.from({ length: 5 }, (_, index) => (
-          <span key={index} />
-        ))}
-      </div>
-      <div className="stats-skeleton-bars" aria-hidden>
-        {Array.from({ length: 12 }, (_, index) => (
-          <span key={index} />
-        ))}
-      </div>
-      <div className="stats-skeleton-rows" aria-hidden>
-        {Array.from({ length: 5 }, (_, index) => (
-          <span key={index} />
-        ))}
-      </div>
-    </div>
-  );
+/** Monday-aligned year, the shape the all-time heatmap uses. */
+const HEAT_WEEKS = 53;
+const HEAT_GHOST: MailRollup["grid"] = Array.from({ length: HEAT_WEEKS * 7 }, () => null);
+
+function emptyBuckets(count: number): VolumeBucket[] {
+  return Array.from({ length: count }, (_, index) => ({
+    key: `slot-${index}`,
+    label: "",
+    received: 0,
+    sent: 0,
+  }));
+}
+
+function chartStyle(vars: Record<`--${string}`, number>, style?: CSSProperties): CSSProperties {
+  return { ...style, ...vars };
 }
 
 export function SettingsStats({ state }: { state: AppState }) {
@@ -195,9 +178,9 @@ export function SettingsStats({ state }: { state: AppState }) {
               : "Counts from messages stored on this Mac."}
           </p>
         </div>
-        {counted > 0 || years.length > 0 ? (
+        {facts === "loading" || counted > 0 || years.length > 0 ? (
           <div className="settings-header-actions">
-            {counted > 0 ? (
+            {facts === "loading" || counted > 0 ? (
               <div className="pref-segment" role="radiogroup" aria-label="Which mail to count">
                 {LENSES.map((option) => (
                   <button
@@ -213,29 +196,37 @@ export function SettingsStats({ state }: { state: AppState }) {
                 ))}
               </div>
             ) : null}
-            {years.length > 0 ? (
+            {facts === "loading" || years.length > 0 ? (
               <div className="pref-segment" role="radiogroup" aria-label="Year">
-                {[...years].reverse().map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    role="radio"
-                    aria-checked={span === item}
-                    className={span === item ? "is-active" : undefined}
-                    onClick={() => setSpan(item)}
-                  >
-                    {item}
+                {facts === "loading" ? (
+                  <button type="button" role="radio" aria-checked="true" aria-disabled="true" className="is-active" tabIndex={-1}>
+                    All time
                   </button>
-                ))}
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={span === "all"}
-                  className={span === "all" ? "is-active" : undefined}
-                  onClick={() => setSpan("all")}
-                >
-                  All time
-                </button>
+                ) : (
+                  <>
+                    {[...years].reverse().map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        role="radio"
+                        aria-checked={span === item}
+                        className={span === item ? "is-active" : undefined}
+                        onClick={() => setSpan(item)}
+                      >
+                        {item}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={span === "all"}
+                      className={span === "all" ? "is-active" : undefined}
+                      onClick={() => setSpan("all")}
+                    >
+                      All time
+                    </button>
+                  </>
+                )}
               </div>
             ) : null}
           </div>
@@ -243,16 +234,15 @@ export function SettingsStats({ state }: { state: AppState }) {
       </header>
       <div className="settings-body stats-nerds-body" data-settings-find={settingsFindId("Stats for nerds")}>
         {!state.account ? <p className="stats-note">Sign in to count mail on this Mac.</p> : null}
-        {state.account && facts === "loading" ? <StatsSkeleton /> : null}
         {state.account && rollup && counted === 0 ? (
           <p className="stats-note">
             No mail stored on this Mac yet.
             {state.listFill ? " Older mail is still downloading." : ""}
           </p>
         ) : null}
-        {state.account && rollup && counted > 0 ? (
+        {state.account && (facts === "loading" || (rollup && counted > 0)) ? (
           <StatsBody
-            rollup={rollup}
+            rollup={facts === "loading" ? null : rollup}
             lens={lens}
             grain={grain}
             onGrain={setGrain}
@@ -279,7 +269,7 @@ function StatsBody({
   filling,
   span,
 }: {
-  rollup: MailRollup;
+  rollup: MailRollup | null;
   lens: StatsLens;
   grain: StatsGrain;
   onGrain: (grain: StatsGrain) => void;
@@ -289,36 +279,63 @@ function StatsBody({
   filling: boolean;
   span: "all" | number;
 }) {
+  const loading = rollup === null;
+  const [played, setPlayed] = useState(false);
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (loading) {
+      setPlayed(false);
+      setSettled(false);
+      return;
+    }
+    const settleId = window.setTimeout(() => setSettled(true), 560);
+    const playedId = window.setTimeout(() => setPlayed(true), 1100);
+    return () => {
+      window.clearTimeout(settleId);
+      window.clearTimeout(playedId);
+    };
+  }, [loading]);
+  const entering = !loading && !played;
   const averaged = span === "all";
-  const heatGrid = averaged ? rollup.averageGrid : (rollup.yearGrids[0]?.grid ?? rollup.grid);
+  const heatGrid = rollup ? (averaged ? rollup.averageGrid : (rollup.yearGrids[0]?.grid ?? rollup.grid)) : HEAT_GHOST;
   const peak = heatGrid.reduce((max, cell) => Math.max(max, cell ? lensCount(cell, lens) : 0), 0);
   let busiest: { date: string; count: number } | null = null;
-  for (const cell of heatGrid) {
-    if (!cell) continue;
-    const count = lensCount(cell, lens);
-    if (!busiest || count >= busiest.count) busiest = { date: cell.date, count };
+  if (rollup) {
+    for (const cell of heatGrid) {
+      if (!cell) continue;
+      const count = lensCount(cell, lens);
+      if (!busiest || count >= busiest.count) busiest = { date: cell.date, count };
+    }
   }
-  const labels = monthLabels(heatGrid);
+  const labels = rollup ? monthLabels(heatGrid) : Array.from({ length: HEAT_WEEKS }, () => null);
   const weeks = Math.floor(heatGrid.length / 7);
   const heatCount = heatGrid.reduce((sum, cell) => sum + (cell ? lensCount(cell, lens) : 0), 0);
-  const buckets = rollup.volume[grain === "day" ? "days" : grain === "week" ? "weeks" : "months"];
-  const people = addressRows(rollup, lens, filter, names);
-  const range = rollup.oldest
+  const buckets = rollup
+    ? rollup.volume[grain === "day" ? "days" : grain === "week" ? "weeks" : "months"]
+    : emptyBuckets(grain === "day" ? 14 : 12);
+  const people = rollup ? addressRows(rollup, lens, filter, names) : null;
+  const range = rollup?.oldest
     ? `From ${civilLabel(rollup.oldest, true)} through ${civilLabel(rollup.newest ?? rollup.today, true)}.`
     : "";
+  const zone = rollup?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
   return (
-    <>
+    <div
+      className={["stats-reveal", loading ? "" : "is-revealed", entering ? "is-entering" : "", settled ? "is-settled" : ""].filter(Boolean).join(" ")}
+      aria-busy={loading || undefined}
+    >
+      {loading ? <p className="sr-only" role="status">Counting the Inbox on this Mac.</p> : null}
       <p className="stats-note">
-        {range} Only the Inbox. Social, Promotions, Updates, Forums, drafts, reactions, and mail outside the Inbox are left out.
-        {filling ? " Older mail is still downloading." : ""}
+        {range ? `${range} ` : null}
+        Only the Inbox. Social, Promotions, Updates, Forums, drafts, reactions, and mail outside the Inbox are left out.
+        {!loading && filling ? " Older mail is still downloading." : ""}
       </p>
 
       <section className="stats-block">
         <div className="stats-block-head">
           <h3>Messages per day</h3>
           <span className="stats-window">
-            {averaged ? `${formatAverage(heatCount)} across the year, on average` : `${formatCount(heatCount)} in ${span}`}
+            {loading ? "\u00a0" : averaged ? `${formatAverage(heatCount)} across the year, on average` : `${formatCount(heatCount)} in ${span}`}
           </span>
         </div>
         <div className="stats-heat-scroll">
@@ -342,7 +359,7 @@ function StatsBody({
               <span />
               <span />
             </div>
-            <HeatGrid grid={heatGrid} lens={lens} peak={peak} averaged={averaged} />
+            <HeatGrid grid={heatGrid} lens={lens} peak={peak} averaged={averaged} ghost={loading} />
           </div>
         </div>
         <div className="stats-legend">
@@ -352,7 +369,9 @@ function StatsBody({
           ))}
           <span>More</span>
         </div>
-        {busiest && busiest.count > 0 ? (
+        {loading ? (
+          <p className="stats-caption">{"\u00a0"}</p>
+        ) : busiest && busiest.count > 0 ? (
           <p className="stats-caption">
             {averaged
               ? `Busiest date, averaged across years: ${civilLabel(busiest.date)}, ${formatAverage(busiest.count)} a year.`
@@ -367,23 +386,25 @@ function StatsBody({
       <section className="stats-block">
         <h3>Rolling totals</h3>
         <div className="stats-totals">
-          <Total value={lensCount(rollup.rolling.today, lens)} label={span === "all" ? "Today" : "Last day"} />
-          <Total value={lensCount(rollup.rolling.days7, lens)} label="7 days" />
-          <Total value={lensCount(rollup.rolling.days30, lens)} label="30 days" />
+          <Total index={0} pending={loading} value={rollup ? lensCount(rollup.rolling.today, lens) : 0} label={span === "all" ? "Today" : "Last day"} />
+          <Total index={1} pending={loading} value={rollup ? lensCount(rollup.rolling.days7, lens) : 0} label="7 days" />
+          <Total index={2} pending={loading} value={rollup ? lensCount(rollup.rolling.days30, lens) : 0} label="30 days" />
           <Total
-            value={span === "all" ? lensCount(rollup.rolling.days365, lens) : lensCount(rollup.totals, lens)}
+            index={3}
+            pending={loading}
+            value={rollup ? (span === "all" ? lensCount(rollup.rolling.days365, lens) : lensCount(rollup.totals, lens)) : 0}
             label={span === "all" ? "365 days" : "The year"}
           />
-          {span === "all" ? <Total value={lensCount(rollup.totals, lens)} label="On this Mac" /> : null}
+          {span === "all" ? <Total index={4} pending={loading} value={rollup ? lensCount(rollup.totals, lens) : 0} label="On this Mac" /> : null}
         </div>
         <p className="stats-caption">
-          {span === "all"
+          {span === "all" || loading
             ? "The windows end today. On this Mac is every counted Inbox message stored here. Six replies in a thread are six messages."
             : `The windows end ${civilLabel(rollup.through, true)}. The year is every counted Inbox message in ${span}. Six replies in a thread are six messages.`}
         </p>
       </section>
 
-      {span === "all" && rollup.years.length > 0 ? (
+      {loading || (span === "all" && rollup && rollup.years.length > 0) ? (
         <section className="stats-block">
           <h3>Calendar years</h3>
           <div className="stats-table-wrap is-years">
@@ -396,27 +417,32 @@ function StatsBody({
                 </tr>
               </thead>
               <tbody>
-                {rollup.years.map((year) => (
-                  <tr key={year.year}>
-                    <td>{year.year}</td>
-                    {lens !== "sent" ? <td>{formatCount(year.received)}</td> : null}
-                    {lens !== "received" ? <td>{formatCount(year.sent)}</td> : null}
-                  </tr>
-                ))}
+                {loading || !rollup ? (
+                  <GhostRows count={4} columns={(lens !== "sent" ? 1 : 0) + (lens !== "received" ? 1 : 0) + 1} />
+                ) : (
+                  rollup.years.map((year, index) => (
+                    <tr key={year.year} style={chartStyle({ "--row-i": Math.min(index, 10) })}>
+                      <td>{year.year}</td>
+                      {lens !== "sent" ? <td>{formatCount(year.received)}</td> : null}
+                      {lens !== "received" ? <td>{formatCount(year.sent)}</td> : null}
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
           <p className="stats-caption">
-            {rollup.years
-              .slice()
-              .reverse()
-              .map((year) =>
-                year.first === year.last
-                  ? `${year.year} is ${civilLabel(year.first)}`
-                  : `${year.year} is ${civilLabel(year.first)}–${civilLabel(year.last)}`,
-              )
-              .join(". ")}
-            .
+            {loading || !rollup
+              ? "\u00a0"
+              : `${rollup.years
+                  .slice()
+                  .reverse()
+                  .map((year) =>
+                    year.first === year.last
+                      ? `${year.year} is ${civilLabel(year.first)}`
+                      : `${year.year} is ${civilLabel(year.first)}–${civilLabel(year.last)}`,
+                  )
+                  .join(". ")}.`}
           </p>
         </section>
       ) : null}
@@ -439,15 +465,15 @@ function StatsBody({
             ))}
           </div>
         </div>
-        <BarChart buckets={buckets} lens={lens} />
-        <p className="stats-caption">{barCaption(rollup, grain, span)}</p>
+        <BarChart buckets={buckets} lens={lens} pending={loading} />
+        <p className="stats-caption">{loading || !rollup ? "\u00a0" : barCaption(rollup, grain, span)}</p>
       </section>
 
       <section className="stats-block">
         <h3>Messages by hour of day</h3>
-        <HourChart rollup={rollup} lens={lens} />
+        <HourChart rollup={rollup} lens={lens} pending={loading} />
         <p className="stats-caption">
-          Hours in {rollup.timeZone}. Midnight is at the left.{" "}
+          Hours in {zone}. Midnight is at the left.{" "}
           {span === "all" ? "Every counted Inbox message." : `Counted Inbox messages in ${span}.`}
         </p>
       </section>
@@ -465,7 +491,31 @@ function StatsBody({
             />
           </label>
         </div>
-        {people.rows.length === 0 ? (
+        {loading || !people ? (
+          <div className="stats-table-wrap">
+            <table className="stats-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  {lens === "all" ? (
+                    <>
+                      <th>Received</th>
+                      <th>Sent</th>
+                    </>
+                  ) : (
+                    <>
+                      <th>{lens === "sent" ? "Sent" : "Received"}</th>
+                      <th>Share</th>
+                    </>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                <GhostRows count={6} columns={3} />
+              </tbody>
+            </table>
+          </div>
+        ) : people.rows.length === 0 ? (
           <p className="stats-caption">
             {filter.trim() ? "No one matches that filter." : "No other people in this mail."}
           </p>
@@ -473,14 +523,14 @@ function StatsBody({
           <AddressTable lens={lens} rows={people.rows} other={people.other} />
         )}
         <p className="stats-caption">
-          {people.truncated ? "Showing the first 40 matches. " : ""}
+          {!loading && people?.truncated ? "Showing the first 40 matches. " : ""}
           One message to three people counts once in the charts and once for each address here. A
           spotparking.com address and a spotparking.app address with the same name are one person. Your own
           addresses are left off this list.
           {lens === "all" ? "" : " Share is of this direction."}
         </p>
       </section>
-    </>
+    </div>
   );
 }
 
@@ -520,11 +570,14 @@ function HeatGrid({
   lens,
   peak,
   averaged = false,
+  ghost = false,
 }: {
   grid: MailRollup["grid"];
   lens: StatsLens;
   peak: number;
   averaged?: boolean;
+  /** Empty calendar, same cells as a loaded year, while counts are still coming in. */
+  ghost?: boolean;
 }) {
   const [tip, setTip] = useState<{ date: string; received: number; sent: number; left: number; top: number } | null>(null);
   const show = (cell: HTMLElement) => {
@@ -553,8 +606,9 @@ function HeatGrid({
       {grid.map((cell, index) =>
         cell ? (
           <div
-            key={cell.date}
+            key={index}
             className={`stats-heat-cell is-${heatLevel(lensCount(cell, lens), peak)}`}
+            style={chartStyle({ "--heat-i": Math.floor(index / 7) })}
             data-heat-date={cell.date}
             data-received={cell.received}
             data-sent={cell.sent}
@@ -565,7 +619,7 @@ function HeatGrid({
             }
           />
         ) : (
-          <div key={`future-${index}`} className="stats-heat-cell is-future" />
+          <div key={index} className={ghost ? "stats-heat-cell is-ghost" : "stats-heat-cell is-future"} />
         ),
       )}
       {tip ? (
@@ -583,16 +637,32 @@ function HeatGrid({
   );
 }
 
-function Total({ value, label }: { value: number; label: string }) {
+function Total({ value, label, pending, index }: { value: number; label: string; pending?: boolean; index: number }) {
   return (
-    <div className="stats-total">
-      <strong>{formatCount(value)}</strong>
+    <div className="stats-total" style={chartStyle({ "--row-i": index })}>
+      <strong>{pending ? <i className="stats-shimmer" /> : formatCount(value)}</strong>
       <span>{label}</span>
     </div>
   );
 }
 
-function BarChart({ buckets, lens }: { buckets: VolumeBucket[]; lens: StatsLens }) {
+function GhostRows({ count, columns }: { count: number; columns: number }) {
+  return (
+    <>
+      {Array.from({ length: count }, (_, row) => (
+        <tr key={row} aria-hidden>
+          {Array.from({ length: columns }, (_, cell) => (
+            <td key={cell}>
+              <i className={cell === 0 ? "stats-shimmer is-wide" : "stats-shimmer"} />
+            </td>
+          ))}
+        </tr>
+      ))}
+    </>
+  );
+}
+
+function BarChart({ buckets, lens, pending = false }: { buckets: VolumeBucket[]; lens: StatsLens; pending?: boolean }) {
   const mean = bucketMean(buckets, lens);
   const peak = Math.max(1, mean, ...buckets.map((bucket) => lensCount(bucket, lens)));
   const [tip, setTip] = useState<ChartTip | null>(null);
@@ -626,26 +696,28 @@ function BarChart({ buckets, lens }: { buckets: VolumeBucket[]; lens: StatsLens 
             <span>Mean {formatCount(mean)}</span>
           </div>
         ) : null}
-        {buckets.map((bucket) => {
+        {buckets.map((bucket, index) => {
           const total = lensCount(bucket, lens);
           return (
             <div
               key={bucket.key}
               className={tip?.key === bucket.key ? "stats-col is-hot" : "stats-col"}
-              data-tip-key={bucket.key}
+              data-tip-key={pending ? undefined : bucket.key}
               data-tip-title={bucket.label}
               data-received={bucket.received}
               data-sent={bucket.sent}
             >
-              <div
-                className={total > 0 ? "stats-stack" : "stats-stack is-zero"}
-                style={{ height: `${(total / peak) * 100}%` }}
-              >
-                {lens !== "sent" ? <span className="is-received" style={{ flexGrow: bucket.received }} /> : null}
-                {lens !== "received" ? (
-                  <span className={lens === "all" ? "is-sent" : "is-received"} style={{ flexGrow: bucket.sent }} />
-                ) : null}
-              </div>
+              {pending ? null : (
+                <div
+                  className={total > 0 ? "stats-stack" : "stats-stack is-zero"}
+                  style={chartStyle({ "--bar-i": index }, { height: `${(total / peak) * 100}%` })}
+                >
+                  {lens !== "sent" ? <span className="is-received" style={{ flexGrow: bucket.received }} /> : null}
+                  {lens !== "received" ? (
+                    <span className={lens === "all" ? "is-sent" : "is-received"} style={{ flexGrow: bucket.sent }} />
+                  ) : null}
+                </div>
+              )}
             </div>
           );
         })}
@@ -670,9 +742,9 @@ function BarChart({ buckets, lens }: { buckets: VolumeBucket[]; lens: StatsLens 
   );
 }
 
-function HourChart({ rollup, lens }: { rollup: MailRollup; lens: StatsLens }) {
-  const received = lens === "sent" ? [] : rollup.hours.received;
-  const sent = lens === "received" ? [] : rollup.hours.sent;
+function HourChart({ rollup, lens, pending = false }: { rollup: MailRollup | null; lens: StatsLens; pending?: boolean }) {
+  const received = !rollup || lens === "sent" ? [] : rollup.hours.received;
+  const sent = !rollup || lens === "received" ? [] : rollup.hours.sent;
   const peak = Math.max(1, ...received, ...sent, 0);
   const [tip, setTip] = useState<ChartTip | null>(null);
   return (
@@ -697,36 +769,36 @@ function HourChart({ rollup, lens }: { rollup: MailRollup; lens: StatsLens }) {
     >
       <div className="stats-plot-bars is-hours">
         {HOUR_FACE.map((face, hour) => {
-          const receivedCount = rollup.hours.received[hour] ?? 0;
-          const sentCount = rollup.hours.sent[hour] ?? 0;
+          const receivedCount = rollup?.hours.received[hour] ?? 0;
+          const sentCount = rollup?.hours.sent[hour] ?? 0;
           return (
             <div
               key={face}
               className={tip?.key === face ? "stats-col is-hot" : "stats-col"}
-              data-tip-key={face}
+              data-tip-key={pending ? undefined : face}
               data-tip-title={face}
               data-received={receivedCount}
               data-sent={sentCount}
             >
               <div className="stats-col-bar is-pair">
-                {lens !== "sent" ? (
+                {pending || lens === "sent" ? null : (
                   <span
                     className="stats-hour is-received"
-                    style={{
-                      height: `${(receivedCount / peak) * 100}%`,
-                      minHeight: receivedCount > 0 ? 2 : 0,
-                    }}
+                    style={chartStyle(
+                      { "--bar-i": hour },
+                      { height: `${(receivedCount / peak) * 100}%`, minHeight: receivedCount > 0 ? 2 : 0 },
+                    )}
                   />
-                ) : null}
-                {lens !== "received" ? (
+                )}
+                {pending || lens === "received" ? null : (
                   <span
                     className={lens === "all" ? "stats-hour is-sent" : "stats-hour is-received"}
-                    style={{
-                      height: `${(sentCount / peak) * 100}%`,
-                      minHeight: sentCount > 0 ? 2 : 0,
-                    }}
+                    style={chartStyle(
+                      { "--bar-i": hour },
+                      { height: `${(sentCount / peak) * 100}%`, minHeight: sentCount > 0 ? 2 : 0 },
+                    )}
                   />
-                ) : null}
+                )}
               </div>
               <span className="stats-col-label">{hour % 3 === 0 ? face : ""}</span>
             </div>
@@ -858,10 +930,10 @@ function AddressTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
+          {rows.map((row, index) => {
             const emails = row.emails && row.emails.length > 1 ? row.emails.join(", ") : row.email;
             return (
-              <tr key={row.emails?.join("|") ?? row.email}>
+              <tr key={row.emails?.join("|") ?? row.email} style={chartStyle({ "--row-i": Math.min(index, 10) })}>
                 <td title={row.name ? `${row.name} · ${emails}` : emails}>
                   <PersonName row={row} emails={emails} />
                 </td>

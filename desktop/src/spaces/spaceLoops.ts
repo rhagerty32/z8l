@@ -89,7 +89,7 @@ export function isCalendarInvite(args: { subject: string; message: Message | nul
 /**
  * Who owes the next reply on each thread, from the last real message. Their question -> you owe
  * them. Your question, or their promise with a deadline -> they owe you. Drafts, scheduled sends,
- * automated senders, and calendar invites never open a loop. Oldest first, like the mockup.
+ * automated senders, and calendar invites never open a loop. Newest first, on every list.
  */
 export function openLoops(args: {
   threads: Conversation[];
@@ -162,8 +162,8 @@ export function openLoops(args: {
       });
     }
   }
-  const oldestFirst = (a: OpenLoop, b: OpenLoop) => Date.parse(a.since) - Date.parse(b.since);
-  return { youOwe: youOwe.sort(oldestFirst), theyOwe: theyOwe.sort(oldestFirst) };
+  const newestFirst = (a: OpenLoop, b: OpenLoop) => Date.parse(b.since) - Date.parse(a.since);
+  return { youOwe: youOwe.sort(newestFirst), theyOwe: theyOwe.sort(newestFirst) };
 }
 
 /** Drop loops the user already marked done, unless a newer message has arrived since. */

@@ -2198,6 +2198,7 @@ function paletteCommands(
     { id: "accounts", title: "Accounts" },
     { id: "stats", title: "Stats for nerds" },
     { id: "general", title: "General" },
+    { id: "team", title: "Team members" },
     { id: "theme", title: "Appearance" },
     { id: "threadlist", title: "Thread list" },
     { id: "shortcuts", title: "Keyboard shortcuts" },

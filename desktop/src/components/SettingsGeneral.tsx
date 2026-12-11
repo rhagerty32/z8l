@@ -8,11 +8,9 @@ import {
 } from "react";
 import {
   addMutedSender,
-  addTeamMember,
   normalizedMuteRule,
   patchAppPrefs,
   removeMutedSender,
-  removeTeamMember,
   requestDesktopNotifications,
   setThreadMuted,
   useAppPrefs,
@@ -24,21 +22,17 @@ import { conversationTitle } from "../format";
 import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
 import { isUiPreviewEnv, updatePreview } from "../uiPreview";
 import { updateRowView } from "../updateRow";
-import { initialsFrom } from "../person";
 import { INBOX_SORT_MODES, defaultInboxNav, resolveNav } from "../inboxSort";
 import { settingsFindId } from "../settingsKeyboard";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { stepPersonItem } from "../personPopoverNav";
 import { actions, type AppState } from "../store";
 import type { InboxSortMode, Nav } from "../types";
-import { domainOf, isValidEmail, normalizeEmail, workDomains } from "../teamAlignment";
-import type { Person } from "../types";
-import { Avatar } from "./Avatar";
-import { EmptyIllustration } from "./empty-art/EmptyArt";
+import { normalizeEmail } from "../teamAlignment";
 import { EmptyState } from "./EmptyState";
 import { SettingsRowQuick } from "./SettingsRowQuick";
 
-type GeneralList = "muted-threads" | "muted-senders" | "team-people";
+type GeneralList = "muted-threads" | "muted-senders";
 
 function rowKey(list: GeneralList, id: string) {
   return `${list}:${id}`;
@@ -48,11 +42,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
   const paneRef = useRef<HTMLDivElement>(null);
   const muteInputRef = useRef<HTMLInputElement>(null);
-  const teamInputRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
   const [muteDraft, setMuteDraft] = useState("");
-  const [teamDraft, setTeamDraft] = useState("");
-  const [teamStatus, setTeamStatus] = useState("");
   const [focused, setFocused] = useState<{ list: GeneralList; id: string } | null>(null);
   const [notifyPermission, setNotifyPermission] = useState<NotificationPermission>(() =>
     desktopAPI()?.showNotification
@@ -76,9 +67,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   }, [prefs.desktopNotificationsEnabled]);
 
   const selfEmails = state.account ? [state.account.email] : [];
-  const domains = workDomains(selfEmails);
-  const pending = pendingDomainTeamEmails(state, prefs.teamEmails, domains);
-  const teamPeople = prefs.teamEmails.map((email) => personFor(state, email));
   const mutedThreads = prefs.mutedThreadIDs.map((id) => {
     const conversation = state.conversations.find((item) => item.id === id);
     return {
@@ -91,10 +79,9 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   const listIds: Record<GeneralList, string[]> = {
     "muted-threads": mutedThreads.map((item) => item.id),
     "muted-senders": prefs.mutedSenders,
-    "team-people": teamPeople.map((person) => person.email),
   };
 
-  const drafting = muteDraft.trim().length > 0 || teamDraft.trim().length > 0;
+  const drafting = muteDraft.trim().length > 0;
 
   const focusRow = (list: GeneralList, id: string | undefined) => {
     if (!id) return;
@@ -119,21 +106,12 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       if (!target || !paneRef.current?.contains(target)) return;
       event.preventDefault();
       event.stopPropagation();
-      const inMute = Boolean(target.closest("[data-general-add='muted-senders']"));
-      const inTeam = Boolean(target.closest("[data-general-add='team-people']"));
-      if (inMute || (!inTeam && muteDraft.trim())) {
-        setMuteDraft("");
-        queueMicrotask(() => muteInputRef.current?.focus({ preventScroll: true }));
-      }
-      if (inTeam || (!inMute && teamDraft.trim())) {
-        setTeamDraft("");
-        setTeamStatus("");
-        queueMicrotask(() => teamInputRef.current?.focus({ preventScroll: true }));
-      }
+      setMuteDraft("");
+      queueMicrotask(() => muteInputRef.current?.focus({ preventScroll: true }));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [drafting, muteDraft, teamDraft]);
+  }, [drafting, muteDraft]);
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -200,7 +178,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Inbox sort, notifications, updates, mutes, mailboxes, and who counts as your team.</p>
+          <p>Inbox sort, notifications, updates, mutes, and mailboxes.</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
@@ -441,101 +419,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             />
           }
         />
-
-        <GeneralSection
-          kicker="Team members"
-          note="In a thread with people outside the team, teammates sit on the right with you. If the thread is only your team, only you stay on the right."
-        >
-          {teamPeople.length === 0 ? (
-            <EmptyState
-              title="No teammates yet"
-              detail="Add an email below. Work-domain people can be added in bulk."
-              art={<EmptyIllustration name="teammates" />}
-            />
-          ) : (
-            <ul className="general-list general-people">
-              {teamPeople.map((person) => (
-                <GeneralListRow
-                  key={person.email}
-                  list="team-people"
-                  id={person.email}
-                  selected={focused?.list === "team-people" && focused.id === person.email}
-                  rowRefs={rowRefs}
-                  onFocus={() => setFocused({ list: "team-people", id: person.email })}
-                  actionLabel="Remove"
-                  onAction={() => removeTeamMember(person.email)}
-                >
-                  <Avatar person={person} size={28} />
-                  <div className="general-person-meta">
-                    <strong>{person.name}</strong>
-                    <span>{person.email}</span>
-                  </div>
-                </GeneralListRow>
-              ))}
-            </ul>
-          )}
-          <div className="pref-add-row general-add-row" data-general-add="team-people">
-            <input
-              ref={teamInputRef}
-              value={teamDraft}
-              onChange={(e) => setTeamDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const result = addTeamMember(teamDraft, selfEmails);
-                  applyTeamResult(result, setTeamDraft, setTeamStatus);
-                }
-              }}
-              placeholder="name@company.com"
-              aria-label="Add team member"
-              spellCheck={false}
-            />
-            <button
-              className="ghost-chip pref-add-action"
-              type="button"
-              disabled={!isValidEmail(teamDraft)}
-              onClick={() => {
-                const result = addTeamMember(teamDraft, selfEmails);
-                applyTeamResult(result, setTeamDraft, setTeamStatus);
-              }}
-            >
-              Add
-            </button>
-          </div>
-          {domains.length > 0 ? (
-            <button
-              className="ghost-chip pref-action"
-              type="button"
-              disabled={pending.length === 0}
-              onClick={() => {
-                let added = 0;
-                for (const email of pending) {
-                  if (addTeamMember(email, selfEmails) === "added") added += 1;
-                }
-                const list = domains.join(", ");
-                setTeamStatus(
-                  added === 0
-                    ? `Everyone on ${list} is already on the team.`
-                    : added === 1
-                      ? `Added 1 person from ${list}.`
-                      : `Added ${added} people from ${list}.`,
-                );
-              }}
-            >
-              {pending.length === 0
-                ? `Add everyone from ${domains.join(", ")}`
-                : pending.length === 1
-                  ? `Add 1 person from ${domains.join(", ")}`
-                  : `Add ${pending.length} people from ${domains.join(", ")}`}
-            </button>
-          ) : (
-            <p className="general-settings-status">
-              Sign in with a work email to auto-add people on your domain. Gmail and other public inboxes are skipped.
-            </p>
-          )}
-          {teamStatus ? <p className="general-settings-status">{teamStatus}</p> : null}
-        </GeneralSection>
 
         <UpdatesSection />
       </div>
@@ -807,45 +690,4 @@ function ToggleRow({
       <PrefSwitch label={label} on={on} onChange={onChange} />
     </div>
   );
-}
-
-function applyTeamResult(
-  result: "added" | "self" | "invalid" | "exists",
-  setDraft: (value: string) => void,
-  setStatus: (value: string) => void,
-) {
-  if (result === "added" || result === "exists") {
-    setDraft("");
-    setStatus("");
-    return;
-  }
-  if (result === "self") setStatus("That's one of your own accounts.");
-  else setStatus("Enter a full email address.");
-}
-
-function pendingDomainTeamEmails(state: AppState, teamEmails: string[], domains: string[]): string[] {
-  if (domains.length === 0) return [];
-  const domainSet = new Set(domains);
-  const selves = new Set(state.account ? [normalizeEmail(state.account.email)] : []);
-  const team = new Set(teamEmails.map(normalizeEmail));
-  return Object.keys(state.people)
-    .map(normalizeEmail)
-    .filter((email) => {
-      const domain = domainOf(email);
-      if (!domain || !domainSet.has(domain) || selves.has(email) || team.has(email)) return false;
-      return true;
-    })
-    .sort();
-}
-
-function personFor(state: AppState, email: string): Person {
-  const key = normalizeEmail(email);
-  const found = state.people[key] ?? state.people[email];
-  if (found) return found;
-  return {
-    name: email,
-    email,
-    initials: initialsFrom(email),
-    color: "gray",
-  };
 }

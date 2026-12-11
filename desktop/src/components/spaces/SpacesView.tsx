@@ -14,7 +14,6 @@ import {
   ChevronRight,
   Clock,
   Cloud,
-  Ellipsis,
   ExternalLink,
   File,
   FileText,
@@ -28,7 +27,6 @@ import {
   Pin,
   Plus,
   Search,
-  SlidersHorizontal,
   Sparkles,
   Users,
   Video,
@@ -50,6 +48,7 @@ import { ThreadWorkspace } from "../ThreadWorkspace";
 import type { Space, SpaceRules } from "../../spaces/spaceTypes";
 import { SPACE_TABS } from "../../spaces/spaceTypes";
 import { getSpacesState, loadSpaces, spacesActions, useSpaces } from "../../spaces/spacesStore";
+import { backFromSpaceThread, useSpaceThreadHistory } from "../../spaces/spaceThreadBack";
 import { liveSpaces } from "../../spaces/spaceCloud";
 import { matchSpace, selfSet } from "../../spaces/spaceMatch";
 import { selfAddresses, spaceSource } from "../../spaces/spacesStore";
@@ -89,6 +88,9 @@ export function SpacesView() {
   const data = useSpaceData(space);
   const [threadQuery, setThreadQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const loopReturn = useSpaces((s) => s.loopReturn);
+  const selectedThread = useAppSelector((s) => s.selectedID);
+  useSpaceThreadHistory(loopReturn, selectedThread);
   useEffect(() => {
     void loadSpaces();
   }, []);
@@ -102,8 +104,6 @@ export function SpacesView() {
       <section className="sp-well sp-pane" aria-label={space ? space.name : "Spaces"}>
         {!loaded ? null : !space || !data ? (
           <NoSpace hasSpaces={spaces.length > 0} />
-        ) : configuring ? (
-          <SpaceConfigure space={space} data={data} />
         ) : (
           <>
             <SpaceTopBar
@@ -117,7 +117,9 @@ export function SpacesView() {
                 setPicked(new Set());
               }}
             />
-            {tab === "overview" ? (
+            {tab === "configure" || configuring ? (
+              <SpaceConfigure space={space} data={data} />
+            ) : tab === "overview" ? (
               <SpaceOverview space={space} data={data} picked={picked} setPicked={setPicked} onTopic={(t) => { setThreadQuery(t); spacesActions.setTab("threads"); }} />
             ) : tab === "threads" ? (
               <SpaceThreads space={space} data={data} query={threadQuery} onQuery={setThreadQuery} />
@@ -166,8 +168,14 @@ function SpaceTopBar({ space, data, selected, onClear, onDone }: { space: Space;
     files: data.files.length || null,
     people: data.roster.members.length || null,
   };
+  const loopReturn = useSpaces((s) => s.loopReturn);
   return (
     <header className="sp-topbar">
+      {loopReturn ? (
+        <button type="button" className="sp-iconbtn" aria-label="Back" title="Back" onClick={() => backFromSpaceThread()}>
+          <ArrowLeft aria-hidden />
+        </button>
+      ) : null}
       <nav className="sp-crumbs" aria-label="Breadcrumb">
         <span className="sp-t-tab sp-c3">Spaces</span>
         <ChevronRight aria-hidden />
@@ -203,14 +211,7 @@ function SpaceTopBar({ space, data, selected, onClear, onDone }: { space: Space;
         </>
       ) : (
         <>
-          <MemberStack space={space} view={shared} people={people} />
-          <button type="button" className="sp-btn is-neutral" onClick={() => spacesActions.configure(true)}>
-            <SlidersHorizontal aria-hidden />
-            Configure
-          </button>
-          <button type="button" className="sp-iconbtn" aria-label="Space actions" title="Configure" onClick={() => spacesActions.configure(true)}>
-            <Ellipsis aria-hidden />
-          </button>
+          <MemberStack view={shared} people={people} />
         </>
       )}
     </header>
@@ -341,12 +342,12 @@ function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Spa
               </GroupHead>
             </div>
             <div className="sp-group">
-              <GroupHead icon={<ArrowUpRight aria-hidden />} warn title="You owe them" count={data.loops.youOwe.length} hint="Oldest first">
+              <GroupHead icon={<ArrowUpRight aria-hidden />} warn title="You owe them" count={data.loops.youOwe.length} hint="Newest first">
                 {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
               </GroupHead>
             </div>
             <div className="sp-group">
-              <GroupHead icon={<ArrowDownLeft aria-hidden />} title="They owe you" count={data.loops.theyOwe.length}>
+              <GroupHead icon={<ArrowDownLeft aria-hidden />} title="They owe you" count={data.loops.theyOwe.length} hint="Newest first">
                 {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
               </GroupHead>
             </div>
@@ -1126,7 +1127,7 @@ function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: Spa
       </div>
       <div className="sp-threads-reader">
         {loopReturn ? (
-          <button type="button" className="sp-back" onClick={() => spacesActions.backToLoops()}>
+          <button type="button" className="sp-back" onClick={() => backFromSpaceThread()}>
             <ArrowLeft aria-hidden />
             Open loops
           </button>

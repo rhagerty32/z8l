@@ -315,7 +315,7 @@ function isCautionBanner(text: string): boolean {
 }
 
 function isLegalNotice(text: string): boolean {
-  if (!/^(NOTICE|CONFIDENTIALITY NOTICE|DISCLAIMER)\s*:/i.test(text)) return false;
+  if (!/^(NOTE|NOTICE|CONFIDENTIALITY NOTICE|DISCLAIMER)\s*:/i.test(text)) return false;
   return /confidential|privileged|privacy act|intended (only )?for/i.test(text);
 }
 

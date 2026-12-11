@@ -147,3 +147,9 @@ test("accounts.setHd calls z8l_spaces_set_hd with the service key", async () => 
   await supabaseSpacesAccounts("https://p.supabase.co", "service", f.fn).setHd!("1093", "spotparking.com");
   assert.deepEqual(JSON.parse(String(f.calls[0].init?.body)), { p_sub: "1093", p_hd: "spotparking.com" });
 });
+
+test("accounts.setHd accepts the empty 204 PostgREST returns for a void function", async () => {
+  const f = fakeFetch({ "https://p.supabase.co/rest/v1/rpc/z8l_spaces_set_hd": () => new Response(null, { status: 204 }) });
+  await supabaseSpacesAccounts("https://p.supabase.co", "service", f.fn).setHd!("1093", "spotparking.com");
+  assert.equal(f.calls.length, 1);
+});

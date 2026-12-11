@@ -117,8 +117,8 @@ test("open loops: their question -> you owe; your question or their dated promis
   const loops = openLoops({ threads, messages, people: {}, self, now: NOW });
   assert.deepEqual(loops.youOwe.map((l) => [l.conversationID, l.title, l.days]), [["ask", "Send the updated rev-share model (v4)", 4]]);
   assert.match(loops.youOwe[0].detail, /^Carly Ruiz asked /);
-  assert.deepEqual(loops.theyOwe.map((l) => l.conversationID), ["mine", "promise"]);
-  assert.match(loops.theyOwe[1].detail, /said “by Friday”/);
+  assert.deepEqual(loops.theyOwe.map((l) => l.conversationID), ["promise", "mine"]);
+  assert.match(loops.theyOwe[0].detail, /said “by Friday”/);
 });
 
 test("open loops: calendar invites are not something you owe", () => {

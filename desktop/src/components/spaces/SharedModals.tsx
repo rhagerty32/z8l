@@ -3,7 +3,8 @@
  * state), CS5b Add to Space, CS5c Exclude from Space, CS6b Leave, CS6c last member leaving.
  * Loaded on first open, so startup parses none of it.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   AtSign,
   Ban,
@@ -27,6 +28,8 @@ import {
 } from "lucide-react";
 import type { Conversation, Person } from "../../types";
 import { useAppSelector } from "../../store";
+import { useAppPrefs } from "../../appPrefs";
+import { rankedPeople } from "../RecipientEditor";
 import type { Space, SpaceThumb } from "../../spaces/spaceTypes";
 import { getSpacesState, spaceSource, useSpaces } from "../../spaces/spacesStore";
 import { matchSpace } from "../../spaces/spaceMatch";
@@ -165,23 +168,66 @@ function invitedLabel(ms: number, outside: boolean, domain: string, now = Date.n
 
 function InviteModal({ local, view, onClose }: { local: Space; view: SharedView | null; onClose: () => void }) {
   const people = useAppSelector((s) => s.people);
-  const roster = useShared((s) => s.roster);
+  const teamEmails = useAppPrefs().teamEmails;
   const busy = useShared((s) => s.busy);
   const [email, setEmail] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const [menuBox, setMenuBox] = useState<{ left: number; width: number; maxHeight: number; top?: number; bottom?: number } | null>(null);
   const domain = view?.orgDomain || local.shared?.orgDomain || myOrgDomain() || "";
   const isOwner = view?.me?.role === "owner";
   const memberEmails = new Set((view?.members ?? []).map((m) => m.email.toLowerCase()));
   const invitedEmails = new Set((view?.invites ?? []).map((i) => i.email.toLowerCase()));
-  const team = (roster ?? []).filter((r) => r.email && r.userId !== view?.me?.userId);
-  const toAdd = team.filter((r) => !memberEmails.has(r.email.toLowerCase()) && !invitedEmails.has(r.email.toLowerCase()));
-  const already = (view?.members ?? []).filter((m) => !m.isMe).map((m) => firstName(m.name));
+  const me = view?.me?.email.toLowerCase() ?? "";
+  const team = teamEmails
+    .map((address) => address.toLowerCase())
+    .filter((address) => address && address !== me)
+    .map((address) => ({ email: address, name: people[address]?.name || nameFromEmail(address) }));
+  const toInvite = team.filter((person) => !memberEmails.has(person.email) && !invitedEmails.has(person.email));
   const nameOfEmail = (e: string) => people[e.toLowerCase()]?.name || nameFromEmail(e);
+  const peopleList = useMemo(() => Object.values(people), [people]);
+  const matches = useMemo(() => (email.trim() ? rankedPeople(email, peopleList, new Set(me ? [me] : [])) : []), [email, peopleList, me]);
+  const showMatches = searchOpen && matches.length > 0;
+  useLayoutEffect(() => {
+    if (!showMatches) return;
+    const place = () => {
+      const el = searchRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const gap = 4;
+      const edge = 12;
+      const below = window.innerHeight - rect.bottom - gap - edge;
+      const above = rect.top - gap - edge;
+      const openBelow = below >= 180 || below >= above;
+      const maxHeight = Math.max(120, Math.min(280, openBelow ? below : above));
+      setMenuBox({
+        left: rect.left,
+        width: rect.width,
+        maxHeight,
+        ...(openBelow ? { top: rect.bottom + gap } : { bottom: window.innerHeight - rect.top + gap }),
+      });
+    };
+    place();
+    const scroller = searchRef.current?.closest(".cs-modal-scroll");
+    scroller?.addEventListener("scroll", place, { passive: true });
+    window.addEventListener("resize", place);
+    return () => {
+      scroller?.removeEventListener("scroll", place);
+      window.removeEventListener("resize", place);
+    };
+  }, [showMatches, email]);
   const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  const send = async () => {
-    if (!valid || !view) return;
-    const r = await sharedActions.invite(view.spaceId, [email.trim().toLowerCase()]);
-    if (r.ok) setEmail("");
+  const sendAddress = async (address: string) => {
+    const next = address.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next) || !view) return;
+    const r = await sharedActions.invite(view.spaceId, [next]);
+    if (r.ok) {
+      setEmail("");
+      setSearchOpen(false);
+    }
   };
+  const send = () => void sendAddress(email);
   const members = view?.members.length ?? 1;
   const pending = view?.invites.length ?? 0;
   return (
@@ -205,11 +251,9 @@ function InviteModal({ local, view, onClose }: { local: Space; view: SharedView 
     >
       <section className="cs-sec" style={{ paddingTop: 16, gap: 10 }}>
         <div className="cs-sec-head">
-          <span className="cs-sec-title">Your team on z8l</span>
+          <span className="cs-sec-title">Your team</span>
           <span className="sp-grow" />
-          <span className="cs-hint">
-            {domain} · {team.length + 1} {team.length === 0 ? "person" : "people"}
-          </span>
+          <span className="cs-hint">Settings · Team members</span>
         </div>
         <div className="cs-card">
           <div className="cs-row is-wide">
@@ -219,14 +263,19 @@ function InviteModal({ local, view, onClose }: { local: Space; view: SharedView 
             <div className="cs-copy">
               <span className="cs-copy-title">Invite all team members</span>
               <span className="cs-copy-detail">
-                {toAdd.length > 0
-                  ? `Adds ${listNames(toAdd.map((r) => nameOfEmail(r.email)))}.${already.length ? ` ${listNames(already)} ${already.length === 1 ? "is" : "are"} already in.` : ""}`
-                  : roster === null
-                    ? `Everyone at ${domain} who is on z8l.`
-                    : `Everyone at ${domain} on z8l is already in or invited.`}
+                {toInvite.length > 0
+                  ? listNames(toInvite.map((person) => person.name || person.email))
+                  : team.length > 0
+                    ? "Already invited."
+                    : "Add people in Settings → Team members."}
               </span>
             </div>
-            <button type="button" className="sp-btn is-primary" disabled={busy || !view || toAdd.length === 0} onClick={() => view && void sharedActions.inviteAll(view.spaceId)}>
+            <button
+              type="button"
+              className="sp-btn is-primary"
+              disabled={busy || !view || toInvite.length === 0}
+              onClick={() => view && void sharedActions.invite(view.spaceId, toInvite.map((person) => person.email))}
+            >
               <UserPlus aria-hidden />
               Invite all team members
             </button>
@@ -240,18 +289,72 @@ function InviteModal({ local, view, onClose }: { local: Space; view: SharedView 
           <span className="cs-hint">Anyone with a Google account</span>
         </div>
         <div className="cs-email-row">
-          <label className="cs-input">
-            <Mail aria-hidden />
-            <input
-              value={email}
-              placeholder="name@company.com"
-              aria-label="Email to invite"
-              onChange={(e) => setEmail(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void send();
-              }}
-            />
-          </label>
+          <div className="cs-invite-search" ref={searchRef}>
+            <label className="cs-input">
+              <Mail aria-hidden />
+              <input
+                value={email}
+                placeholder="Search people you’ve emailed"
+                aria-label="Email to invite"
+                aria-expanded={showMatches}
+                aria-autocomplete="list"
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setHighlight(0);
+                  setSearchOpen(true);
+                }}
+                onFocus={() => setSearchOpen(true)}
+                onBlur={() => setSearchOpen(false)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" && matches.length) {
+                    e.preventDefault();
+                    setSearchOpen(true);
+                    setHighlight((n) => (n + 1) % matches.length);
+                  } else if (e.key === "ArrowUp" && matches.length) {
+                    e.preventDefault();
+                    setHighlight((n) => (n - 1 + matches.length) % matches.length);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    const picked = searchOpen ? matches[highlight] : undefined;
+                    if (picked) void sendAddress(picked.email);
+                    else void send();
+                  } else if (e.key === "Escape") {
+                    setSearchOpen(false);
+                  }
+                }}
+              />
+            </label>
+            {showMatches && menuBox
+              ? createPortal(
+                  <div
+                    className="cs-invite-results"
+                    role="listbox"
+                    aria-label="People you’ve emailed"
+                    style={{ left: menuBox.left, width: menuBox.width, maxHeight: menuBox.maxHeight, top: menuBox.top, bottom: menuBox.bottom }}
+                  >
+                    {matches.map((person, index) => (
+                      <button
+                        key={person.email}
+                        type="button"
+                        role="option"
+                        aria-selected={index === highlight}
+                        className={index === highlight ? "cs-invite-hit is-active" : "cs-invite-hit"}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onMouseEnter={() => setHighlight(index)}
+                        onClick={() => void sendAddress(person.email)}
+                      >
+                        <PersonAvatar email={person.email} name={person.name} people={people} size={22} />
+                        <span className="cs-who">
+                          <span className="cs-name sp-trunc">{person.name}</span>
+                          <span className="cs-email sp-trunc">{person.email}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>,
+                  document.body,
+                )
+              : null}
+          </div>
           <button type="button" className="sp-btn is-neutral" disabled={busy || !valid || !view} onClick={() => void send()}>
             <UserPlus aria-hidden />
             Send invite

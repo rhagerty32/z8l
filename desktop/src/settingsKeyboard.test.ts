@@ -24,4 +24,5 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindId(doubleClick[0]?.label ?? ""), "double-click-a-thread");
   assert.equal(settingsFindsMatching("forums")[0]?.label, "Inbox sort");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
+  assert.equal(settingsFindsMatching("teammates")[0]?.section, "team");
 });

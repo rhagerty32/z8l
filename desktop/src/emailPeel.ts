@@ -66,7 +66,7 @@ function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
       htmlSignature = marked.signature;
     }
 
-    let visibleText = tidy(htmlToText(visibleHtml));
+    let visibleText = tidy(stripLegalAndBanners(htmlToText(visibleHtml)));
     let signature = "";
     if (peelSig) {
       const taught = hints.knownSignature?.trim() ?? "";
@@ -215,7 +215,7 @@ export function peelPlainSignature(
     if (taughtPeel) return taughtPeel;
   }
 
-  const lines = normalize(text).split("\n");
+  const lines = reflowSignatureLines(normalize(text).split("\n"));
   const dash = peelDashSignature(lines);
   if (dash) return dash;
 
@@ -352,6 +352,7 @@ function trailingLegalStart(text: string): number {
   consider(text.search(/The information contained in this communication[\s\S]{0,80}confidential/i));
   consider(text.search(/This e-?mail has been scanned for viruses/i));
   consider(text.search(/IMPORTANT:\s*This e-?mail may discuss privileged/i));
+  consider(text.search(/\bNOTE:\s*This (?:e-?mail|email|message)[\s\S]{0,900}?(confidential|attorney-client|privileged)/i));
   consider(text.search(/Electronic Communications Privacy Act[,\s]+18\s*U\.?S\.?C/i));
   consider(text.search(/(?:\n)\s*(?:CAUTION:\s*)?This e-?mail originated from outside/i));
   return cut;
@@ -527,7 +528,7 @@ type LineKind = "strong" | "weak" | "closing" | "body";
 
 function classifyLine(line: string, senderName: string, senderEmail: string): LineKind {
   if (isClosing(line) || isDeviceFooter(line)) return "closing";
-  if (isPhone(line) || isWebsite(line) || isAddress(line) || isCompactSignatureLine(line)) return "strong";
+  if (isPhone(line) || isWebsite(line) || isAddress(line) || isCompactSignatureLine(line) || isSlogan(line)) return "strong";
   if (namesMatch(line, senderName) || looksLikePersonName(line) || isTitle(line) || isLocationList(line)) {
     return "strong";
   }
@@ -542,7 +543,8 @@ function signatureScore(lines: string[], senderName: string, senderEmail: string
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
-    if (looksLikeSentence(line) && !isTitle(line)) score -= 4;
+    if (looksLikeSentence(line) && !isTitle(line) && !isSlogan(line)) score -= 4;
+    if (isSlogan(line)) score += 2;
     if (isPhone(line) || isCompactSignatureLine(line)) score += 4;
     if (namesMatch(line, senderName)) score += 3;
     if (looksLikePersonName(line)) score += 2;
@@ -555,10 +557,43 @@ function signatureScore(lines: string[], senderName: string, senderEmail: string
 }
 
 function isCompactSignatureLine(line: string): boolean {
-  if (!/\s\/\s/.test(line)) return false;
-  const parts = line.split(/\s\/\s/).map((part) => part.trim());
+  const parts = line.includes("//")
+    ? line.split(/\s*\/\/\s*/).map((part) => part.trim()).filter(Boolean)
+    : /\s\/\s/.test(line)
+      ? line.split(/\s\/\s/).map((part) => part.trim()).filter(Boolean)
+      : [];
   if (parts.length < 2) return false;
-  return parts.some((part) => isPhone(part) || isTitle(part) || looksLikePersonName(part));
+  if (parts.length >= 3 && parts.every((part) => part.length <= 40 && part.split(/\s+/).length <= 6)) return true;
+  return parts.some((part) => isPhone(part) || isTitle(part) || looksLikePersonName(part) || isWebsite(part) || isEmailLine(part, ""));
+}
+
+/** Word puts a signature's "//" and "|" on their own lines. Glue those back together before scoring. */
+function reflowSignatureLines(lines: string[]): string[] {
+  const out: string[] = [];
+  const previous = () => (out.length && out[out.length - 1] !== "" ? out[out.length - 1] : "");
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      out.push("");
+      continue;
+    }
+    const prior = previous();
+    if (/^(?:\/\/+|\|+|\/+)$/.test(line)) {
+      if (prior) out[out.length - 1] = `${prior} ${line}`.trim();
+      else out.push(line);
+      continue;
+    }
+    if (prior && (/(?:\/\/|\|)\s*$/.test(prior) || /^(?:mission|core values|connect with)\s*:?\s*$/i.test(prior) || /^[|/]/.test(line))) {
+      out[out.length - 1] = `${prior} ${line}`.trim();
+      continue;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function isSlogan(line: string): boolean {
+  return /^(mission|core values|our values|connect with us|follow us|find us)\b/i.test(line.trim());
 }
 
 function isPhone(line: string): boolean {
@@ -594,7 +629,7 @@ function isLocationList(line: string): boolean {
   if (folded.startsWith("offices:") || folded.startsWith("locations:") || folded.startsWith("office locations")) {
     return true;
   }
-  const parts = line.split("|").map((part) => part.trim());
+  const parts = line.split(/\s*(?:\||\/)\s*/).map((part) => part.trim()).filter(Boolean);
   if (parts.length < 3) return false;
   return parts.every((part) => part.length >= 1 && part.length <= 40 && part.split(/\s+/).length <= 5);
 }

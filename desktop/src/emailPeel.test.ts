@@ -31,6 +31,29 @@ test("peelEmail cuts a Gmail wrote line that was flattened onto the reply", () =
   assert.match(peeled.quotedText, /MySignature\.io/);
 });
 
+test("an Outlook signature with // lines, office cities, and cid logos is peeled", () => {
+  const html = [
+    "<div>Hey guys,</div>",
+    "<div>Here is the completed non-infringement opinion letter. Let me know if you have any questions about it, or if there is anything else Tyson and I can help you with.</div>",
+    "<div>Thanks,</div>",
+    "<div>Steven Philbin<br>//<br>Lee &amp; Hayes, PC</div>",
+    "<div>Partner<br>|<br>Patent Attorney</div>",
+    "<div>Steven.Philbin@leehayes.com<br>//<br>P 404.736.1860<br>//<br>leehayes.com</div>",
+    "<div>Atlanta<br>/  Austin  /  Portland Metro  /  Rochester  /  Seattle  /  Spokane<br>/  Washington, D.C. Metro</div>",
+    "<div>Mission:<br>To serve as trusted partners with the world’s leading innovators and brands</div>",
+    "<div>Core Values:<br>Service Excellence //<br>Relationship<br>Centered //<br>Stewardship</div>",
+    "<div>Connect with<br>us!</div>",
+    '<div><img src="cid:image001.png"><img src="cid:image002.png"><img src="cid:image003.png"><img src="cid:image004.png"></div>',
+    "<div>NOTE: This email and any attachments contain information from the law firm of Lee &amp; Hayes, PC, that is confidential and/or subject to the attorney-client privilege.</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Steven Philbin", senderEmail: "steven.philbin@leehayes.com" });
+  assert.match(peeled.visibleText, /non-infringement opinion letter/);
+  assert.doesNotMatch(peeled.visibleText, /Patent Attorney/);
+  assert.doesNotMatch(peeled.visibleText, /Connect with us/);
+  assert.doesNotMatch(peeled.visibleHtml, /cid:image00/);
+  assert.match(peeled.signature, /Patent Attorney/);
+});
+
 test("presentQuoted restores lines in a flattened Gmail quote", () => {
   const quoted = presentQuoted(
     "On Sat, Dec 5, 2026 at 5:19 PM Ryan Hagerty wrote: Yoooo how's it going? -- created with MySignature.io Ryan Hagerty BeetSaber phone: (509) 655-5401",

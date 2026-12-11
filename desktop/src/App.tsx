@@ -81,6 +81,8 @@ import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
 import { actions, getState, unreadCount, useAppPick } from "./store";
+import { installThreadTrail } from "./threadTrail";
+import { getSpacesState, spacesActions } from "./spaces/spacesStore";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
@@ -136,6 +138,14 @@ export function App() {
   const suppressKeysRestore = useRef(false);
   const find = useWorkspaceFind();
   const popped = popThreadQuery();
+
+  useEffect(
+    () =>
+      installThreadTrail(() => {
+        if (getState().spacesOpen && getSpacesState().loopReturn) spacesActions.backToLoops();
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!popped) return;

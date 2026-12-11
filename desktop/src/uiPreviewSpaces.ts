@@ -279,9 +279,15 @@ export function previewSelection(mode: string): { selectedId: string; tab: Space
   if (mode === "building") return { selectedId: PREVIEW_SPACE_IDS.tradewinds, tab: "overview", configuring: false };
   if (mode.startsWith("shared-")) {
     const configuring = mode === "shared-configure" || mode === "shared-storage" || mode === "shared-leave" || mode === "shared-last";
-    const tab: SpaceTab = mode === "shared-threads" || mode === "shared-reader" || mode === "shared-add" || mode === "shared-exclude" ? "threads" : "overview";
+    const tab: SpaceTab = configuring
+      ? "configure"
+      : mode === "shared-threads" || mode === "shared-reader" || mode === "shared-add" || mode === "shared-exclude"
+        ? "threads"
+        : "overview";
     return { selectedId: PREVIEW_SPACE_IDS.epgs, tab, configuring };
   }
-  const tab: SpaceTab = mode === "threads" || mode === "timeline" || mode === "files" || mode === "people" ? mode : "overview";
-  return { selectedId: PREVIEW_SPACE_IDS.epgs, tab, configuring: mode === "configure" };
+  const configuring = mode === "configure";
+  const tab: SpaceTab =
+    mode === "configure" || mode === "threads" || mode === "timeline" || mode === "files" || mode === "people" ? mode : "overview";
+  return { selectedId: PREVIEW_SPACE_IDS.epgs, tab, configuring };
 }

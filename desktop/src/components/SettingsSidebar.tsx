@@ -1,11 +1,12 @@
-import { ChartColumn, CircleUser, Keyboard, List, PanelLeft, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
+import { ChartColumn, CircleUser, Keyboard, List, PanelLeft, PenLine, Plug, Slash, SlidersHorizontal, SunMoon, Tag, Users, UsersRound } from "lucide-react";
 import { settingsFindsMatching, settingsQueryMatches } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
   { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download history storage", icon: CircleUser },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
-  { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent team badges double-click rename pop out local search hybrid semantic", icon: SlidersHorizontal },
+  { id: "general", label: "General", keywords: "notifications dock mute waiting inbox sort sent badges double-click rename pop out local search hybrid semantic", icon: SlidersHorizontal },
+  { id: "team", label: "Team members", keywords: "teammates domain work email people alignment right side", icon: UsersRound },
   { id: "theme", label: "Appearance", keywords: "theme color window gradient icon thread studio bubbles", icon: SunMoon },
   { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder", icon: PanelLeft },
   { id: "threadlist", label: "Thread list", keywords: "rows inbox preset classic subject first compact conversation custom preview density unread read dot bold background avatars attachment reply count", icon: List },

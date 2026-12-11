@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import type { AppState } from "../store";
 import { SettingsAccounts } from "./SettingsAccounts";
 import { SettingsGeneral } from "./SettingsGeneral";
+import { SettingsTeam } from "./SettingsTeam";
 import { SettingsIntegrations } from "./SettingsIntegrations";
 import { SettingsLabels } from "./SettingsLabels";
 import { SettingsShortcuts } from "./SettingsShortcuts";
@@ -19,6 +20,7 @@ export function Settings({ state }: { state: AppState }) {
   return (
     <section className="settings-pane">
       {state.settingsSection === "general" ? <SettingsGeneral state={state} /> : null}
+      {state.settingsSection === "team" ? <SettingsTeam state={state} /> : null}
       {state.settingsSection === "accounts" ? <SettingsAccounts state={state} /> : null}
       {state.settingsSection === "stats" ? <SettingsStats state={state} /> : null}
       {state.settingsSection === "theme" ? <SettingsTheme /> : null}

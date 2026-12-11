@@ -98,7 +98,8 @@ import { applyContactOverrides, subscribeContactOverrides, syncContactOverridesW
 import { cutAtQuote } from "./signatureQuote";
 import { applyingProfile, parseProfile } from "./personProfile";
 import { signForSend } from "./signatureStore";
-import { mergeHubSpotBcc } from "./hubspotStore";
+import { hubspotSendBcc } from "./hubspotStore";
+import { partitionRecipientLanes, threadReplyBook, visibleHubSpotLogRecipients } from "./sendRecipients";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { noteComposerSendFailure } from "./composerNotice";
 import { editorCanSend, editorHasContent, editorPlainText } from "./editorSettings";
@@ -112,7 +113,7 @@ import {
   saveComposeDraft,
 } from "./composeDrafts";
 import { looksLikeHtml } from "./emailHtml";
-import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
+import { pendingLabelIDs, type SlashLabel } from "./slashCommands";
 import {
   clearWaitingDismiss,
   dismissWaiting,
@@ -2682,15 +2683,13 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = signForSend(state.account.email, html, true);
-      const toEmails = recipientsForSend({
-        participantEmails: conversation.participantEmails,
-        selfEmail: state.account.email,
-        replyToEmails: state.replyToEmailsByThread[conversationID],
-      });
-      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const lanes = replyOutgoingLanes(state, conversationID);
+      if (!lanes) return;
+      const toEmails = lanes.to;
+      const ccEmails = lanes.cc;
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
       const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
-      const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
+      const bccEmails = lanes.bcc;
       const existingMessages = state.messages[conversationID] ?? [];
       const threading = threadingHeaders(existingMessages);
       const attachments = (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
@@ -2744,7 +2743,7 @@ export function actions() {
         subject: conversation.subject,
         html: signed,
         from: state.account.email,
-        to: uniqueMailAddresses([...toEmails, ...ccEmails]),
+        ...visibleHubSpotLogRecipients(lanes),
         associations: takeHubSpotAssociations(conversationID),
       };
       const restoreReply = () => {
@@ -2922,12 +2921,9 @@ export function actions() {
         openReviewEditPrompt(editing);
         return;
       }
-      const toList = uniqueMailAddresses(
-        state.compose.toEmails?.length
-          ? state.compose.toEmails
-          : [state.compose.to.trim().toLowerCase()],
-      );
-      const cc = uniqueMailAddresses(state.compose.cc ?? []);
+      const lanes = composeOutgoingLanes(state);
+      const toList = lanes.to;
+      const cc = lanes.cc;
       const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
       const to = toList[0] ?? "";
       const html = state.compose.body;
@@ -2976,7 +2972,7 @@ export function actions() {
         userLabelIDs,
       };
       const signed = signForSend(state.account.email, html, false);
-      const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
+      const bccEmails = lanes.bcc;
       const attachments = (state.compose.attachments ?? []).map(copyAttachment);
       const message: Message = {
         id: crypto.randomUUID(),
@@ -2997,7 +2993,7 @@ export function actions() {
         subject: state.compose.subject.trim(),
         html: signed,
         from: state.account.email,
-        to: uniqueMailAddresses([...toList, ...cc]),
+        ...visibleHubSpotLogRecipients(lanes),
         associations: takeHubSpotAssociations("new"),
       };
       releaseOpenComposeDraft();
@@ -3084,15 +3080,13 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = signForSend(state.account.email, html, true);
-      const toEmails = recipientsForSend({
-        participantEmails: conversation.participantEmails,
-        selfEmail: state.account.email,
-        replyToEmails: state.replyToEmailsByThread[conversationID],
-      });
-      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const lanes = replyOutgoingLanes(state, conversationID);
+      if (!lanes) return;
+      const toEmails = lanes.to;
+      const ccEmails = lanes.cc;
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
       const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
-      const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
+      const bccEmails = lanes.bcc;
       const existingMessages = state.messages[conversationID] ?? [];
       const threading = threadingHeaders(existingMessages);
       const attachments = (state.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
@@ -3213,12 +3207,9 @@ export function actions() {
     },
 
     scheduleNew(sendAt: string) {
-      const toList = uniqueMailAddresses(
-        state.compose.toEmails?.length
-          ? state.compose.toEmails
-          : [state.compose.to.trim().toLowerCase()],
-      );
-      const cc = uniqueMailAddresses(state.compose.cc ?? []);
+      const lanes = composeOutgoingLanes(state);
+      const toList = lanes.to;
+      const cc = lanes.cc;
       const bcc = uniqueMailAddresses(state.compose.bcc ?? []);
       const to = toList[0] ?? "";
       const html = state.compose.body;
@@ -3257,7 +3248,7 @@ export function actions() {
         userLabelIDs,
       };
       const signed = signForSend(state.account.email, html, false);
-      const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
+      const bccEmails = lanes.bcc;
       const attachments = (state.compose.attachments ?? []).map(copyAttachment);
       const message: Message = {
         id: crypto.randomUUID(),
@@ -4321,8 +4312,9 @@ function commitReviewedNew() {
   }
   const stateNow = getState();
   if (!stateNow.account) return;
-  const toList = uniqueMailAddresses(stateNow.compose.toEmails?.length ? stateNow.compose.toEmails : [stateNow.compose.to.trim().toLowerCase()]);
-  const cc = uniqueMailAddresses(stateNow.compose.cc ?? []);
+  const lanes = composeOutgoingLanes(stateNow);
+  const toList = lanes.to;
+  const cc = lanes.cc;
   const bcc = uniqueMailAddresses(stateNow.compose.bcc ?? []);
   const to = toList[0] ?? "";
   const html = stateNow.compose.body;
@@ -4330,7 +4322,7 @@ function commitReviewedNew() {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const signed = signForSend(stateNow.account.email, html, false);
-  const bccEmails = uniqueMailAddresses([...bcc, ...mergeHubSpotBcc()]);
+  const bccEmails = lanes.bcc;
   const attachments = (stateNow.compose.attachments ?? []).map(copyAttachment);
   const message: Message = {
     id: crypto.randomUUID(),
@@ -4436,14 +4428,12 @@ function commitReviewedReply(conversationID: string) {
   if (!conversation) return;
   const now = new Date().toISOString();
   const signed = signForSend(stateNow.account.email, html, true);
-  const toEmails = recipientsForSend({
-    participantEmails: conversation.participantEmails,
-    selfEmail: stateNow.account.email,
-    replyToEmails: stateNow.replyToEmailsByThread[conversationID],
-  });
-  const ccEmails = stateNow.replyCcByThread[conversationID] ?? [];
+  const lanes = replyOutgoingLanes(stateNow, conversationID);
+  if (!lanes) return;
+  const toEmails = lanes.to;
+  const ccEmails = lanes.cc;
   const composerBcc = stateNow.replyBccByThread[conversationID] ?? [];
-  const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
+  const bccEmails = lanes.bcc;
   const attachments = (stateNow.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
   const message: Message = {
     id: crypto.randomUUID(),
@@ -4937,6 +4927,8 @@ function logHubSpotSend(args: {
   html: string;
   from: string;
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   associations?: { kind: "contact" | "company" | "deal"; id: string }[];
 }) {
   const associations = args.associations ?? takeHubSpotAssociations(args.draftId);
@@ -4948,6 +4940,8 @@ function logHubSpotSend(args: {
       html: args.html,
       from: args.from,
       to: args.to,
+      cc: args.cc,
+      bcc: args.bcc,
       associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
     })
     .catch((error: unknown) => {
@@ -5188,6 +5182,48 @@ function uniqueMailAddresses(emails: string[]): string[] {
     out.push(key);
   }
   return out;
+}
+
+function composeOutgoingLanes(s: { compose: { to: string; toEmails?: string[]; cc?: string[]; bcc?: string[] } }) {
+  return partitionRecipientLanes(
+    {
+      to: uniqueMailAddresses(s.compose.toEmails?.length ? s.compose.toEmails : [s.compose.to.trim().toLowerCase()]),
+      cc: uniqueMailAddresses(s.compose.cc ?? []),
+      bcc: uniqueMailAddresses(s.compose.bcc ?? []),
+    },
+    hubspotSendBcc(),
+  );
+}
+
+function replyOutgoingLanes(
+  s: {
+    account: { email: string } | null;
+    conversations: { id: string; participantEmails: string[] }[];
+    messages: Record<string, { from: string }[]>;
+    replyToEmailsByThread: Record<string, string[]>;
+    replyCcByThread: Record<string, string[]>;
+    replyBccByThread: Record<string, string[]>;
+  },
+  conversationID: string,
+) {
+  const conversation = s.conversations.find((item) => item.id === conversationID);
+  if (!conversation || !s.account) return null;
+  const self = s.account.email.toLowerCase();
+  const room = uniqueMailAddresses(conversation.participantEmails.filter((email) => email.toLowerCase() !== self));
+  const lastOther = [...(s.messages[conversationID] ?? [])].reverse().find((message) => message.from.toLowerCase() !== self);
+  return partitionRecipientLanes(
+    threadReplyBook({
+      customized: Object.hasOwn(s.replyToEmailsByThread, conversationID),
+      stored: {
+        to: s.replyToEmailsByThread[conversationID] ?? [],
+        cc: s.replyCcByThread[conversationID] ?? [],
+        bcc: s.replyBccByThread[conversationID] ?? [],
+      },
+      room,
+      primary: lastOther?.from ?? room[0],
+    }),
+    hubspotSendBcc(),
+  );
 }
 
 function mergeLabelIDs(current: string[] | undefined, extra: string[]): string[] {

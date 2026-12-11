@@ -15,6 +15,8 @@ export type HubSpotLogPayload = {
   html?: string;
   from: string;
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   associations: { kind: HubSpotKind; id: string }[];
 };
 
@@ -218,9 +220,15 @@ export async function suggestHubSpot(emails: string[]): Promise<HubSpotRecord[]>
   return out;
 }
 
+function joinedEmails(emails: string[] | undefined): string {
+  return (emails ?? []).map((email) => email.trim()).filter(Boolean).join(";");
+}
+
 export async function logHubSpotEmail(payload: HubSpotLogPayload): Promise<void> {
   if (!payload.associations.length) return;
-  const to = payload.to.filter(Boolean).join(";");
+  const to = joinedEmails(payload.to);
+  const cc = joinedEmails(payload.cc);
+  const bcc = joinedEmails(payload.bcc);
   await hubJson("/crm/v3/objects/emails", {
     method: "POST",
     body: JSON.stringify({
@@ -233,6 +241,8 @@ export async function logHubSpotEmail(payload: HubSpotLogPayload): Promise<void>
         ...(payload.html ? { hs_email_html: payload.html.slice(0, 65000) } : {}),
         hs_email_from_email: payload.from,
         hs_email_to_email: to,
+        ...(cc ? { hs_email_cc_email: cc } : {}),
+        ...(bcc ? { hs_email_bcc_email: bcc } : {}),
       },
       associations: payload.associations.map((item) => ({
         to: { id: item.id },

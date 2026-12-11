@@ -129,12 +129,15 @@ import {
   type ReactionViewer,
 } from "../reactionRules";
 import { pushActionToast } from "../actionToast";
-import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
+import { inferReplyMode, uniquedEmails } from "./RecipientEditor";
+import { threadReplyBook } from "../sendRecipients";
+import { threadOpenScroll } from "../threadOpenScroll";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
 import { NewMessagePill } from "./NewMessagePill";
 import { loadThreadMotion, threadMotionRuntime } from "../threadMotionLoader";
 import { useInlineImageZoom } from "./InlineImageZoom";
+import { GridFullScreen } from "./GridFullScreen";
 
 type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
 
@@ -368,12 +371,22 @@ export function Thread({
   const currentHit =
     workspaceFind.current?.conversationID === conversation.id ? workspaceFind.current : null;
   const stickToBottom = useRef(true);
-  const openedThreadID = useRef(conversation.id);
+  const openedThreadID = useRef<string | null>(null);
+  const openScrollLanded = useRef<{ threadID: string; kind: "unread" | "end" | "pending" } | null>(null);
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
+  const openLand = threadOpenScroll({
+    messages,
+    conversationUnread: conversation.unread,
+    selfEmails,
+  });
   if (openedThreadID.current !== conversation.id) {
     openedThreadID.current = conversation.id;
-    stickToBottom.current = true;
+    openScrollLanded.current = null;
+    stickToBottom.current = openLand.kind === "end";
+    const unreadDigest =
+      openLand.kind === "unread" ? digestContaining(openLand.messageID, presented) : null;
+    setExpandedDigestIDs(unreadDigest ? new Set([unreadDigest.id]) : new Set());
   }
   const motion = useThreadMotion({
     threadID: conversation.id,
@@ -393,8 +406,38 @@ export function Thread({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || findOpenRef.current) return;
+    const landed = openScrollLanded.current;
+    if (landed?.threadID === conversation.id && landed.kind !== "pending") return;
+    const land = threadOpenScroll({
+      messages,
+      conversationUnread: conversation.unread,
+      selfEmails,
+    });
+    if (land.kind === "pending") {
+      openScrollLanded.current = { threadID: conversation.id, kind: "pending" };
+      stickToBottom.current = false;
+      return;
+    }
+    if (land.kind === "unread") {
+      stickToBottom.current = false;
+      const digest = digestContaining(land.messageID, presented);
+      if (digest && !expandedDigestIDs.has(digest.id)) {
+        setExpandedDigestIDs((prev) => {
+          if (prev.has(digest.id)) return prev;
+          const next = new Set(prev);
+          next.add(digest.id);
+          return next;
+        });
+        return;
+      }
+      if (!scrollThreadToMessageTop(el, land.messageID)) return;
+      openScrollLanded.current = { threadID: conversation.id, kind: "unread" };
+      return;
+    }
     scrollThreadToEnd(el);
-  }, [conversation.id]);
+    stickToBottom.current = true;
+    openScrollLanded.current = { threadID: conversation.id, kind: "end" };
+  }, [conversation.id, messages, presented, expandedDigestIDs, selfEmails, conversation.unread]);
 
   useEffect(() => {
     void loadThreadMotion()
@@ -525,7 +568,14 @@ export function Thread({
     setDismissed(false);
     setDraftError(null);
     setExpandedBranchIDs(new Set());
-    setExpandedDigestIDs(new Set());
+    const land = threadOpenScroll({
+      messages,
+      conversationUnread: conversation.unread,
+      selfEmails,
+    });
+    const unreadDigest =
+      land.kind === "unread" ? digestContaining(land.messageID, presented) : null;
+    setExpandedDigestIDs(unreadDigest ? new Set([unreadDigest.id]) : new Set());
     setThreadView(filesPreview().rail ? "files" : "messages");
     setThreadRaw(null);
     if (rawSeed.mode === "off" || rawSeed.mode === "return") {
@@ -704,13 +754,16 @@ export function Thread({
   const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
   const storedTo = state.replyToEmailsByThread[conversation.id];
   const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
-  const addressing = addressingCustomized
-    ? {
-        to: uniquedEmails(storedTo ?? []),
-        cc: uniquedEmails(state.replyCcByThread?.[conversation.id] ?? []),
-        bcc: uniquedEmails(state.replyBccByThread?.[conversation.id] ?? []),
-      }
-    : replyAddressing({ mode: "replyAll", room, primary: lastOther?.from ?? room[0] });
+  const addressing = threadReplyBook({
+    customized: addressingCustomized,
+    stored: {
+      to: storedTo ?? [],
+      cc: state.replyCcByThread?.[conversation.id] ?? [],
+      bcc: state.replyBccByThread?.[conversation.id] ?? [],
+    },
+    room,
+    primary: lastOther?.from ?? room[0],
+  });
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
   const threadActions = (
     <div className="thread-actions">
@@ -1078,6 +1131,14 @@ function noteThreadScrolling() {
 
 function scrollThreadToEnd(el: HTMLElement) {
   el.scrollTop = el.scrollHeight;
+}
+
+function scrollThreadToMessageTop(el: HTMLElement, messageID: string): boolean {
+  const target = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageID)}"]`);
+  if (!target) return false;
+  const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+  el.scrollTop = Math.max(0, top);
+  return true;
 }
 
 function threadScrolledToEnd(el: HTMLElement) {
@@ -2334,42 +2395,6 @@ function LinkedParts({
     }
     return <span key={i}>{nodes}</span>;
   });
-}
-
-function GridFullScreen({ html, onClose }: { html: string; onClose: () => void }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    dialogRef.current?.focus();
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    <div className="z8l-grid-overlay" role="presentation" onMouseDown={onClose}>
-      <div
-        ref={dialogRef}
-        className="z8l-grid-stage"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Table"
-        tabIndex={-1}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <header className="z8l-grid-stage-bar">
-          <button type="button" className="z8l-grid-full" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
-        </header>
-        <div className="z8l-grid-stage-scroll" dangerouslySetInnerHTML={{ __html: html }} />
-      </div>
-    </div>,
-    document.body,
-  );
 }
 
 function HtmlBody({

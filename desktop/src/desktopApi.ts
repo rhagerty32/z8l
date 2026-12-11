@@ -363,6 +363,8 @@ export type HubSpotLogPayload = {
   html?: string;
   from: string;
   to: string[];
+  cc?: string[];
+  bcc?: string[];
   associations: { kind: HubSpotKind; id: string }[];
 };
 

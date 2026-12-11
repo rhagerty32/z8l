@@ -152,6 +152,13 @@ export function ActionToasts() {
               role={toast.tone === "error" ? "alert" : toast.tone === "busy" ? "status" : undefined}
               aria-busy={toast.tone === "busy" ? true : undefined}
               tabIndex={-1}
+              onClick={(event) => {
+                if (leaving) return;
+                const target = event.target;
+                if (target instanceof Element && target.closest(".action-toast-undo")) return;
+                dismissActionToast(toast.id);
+                restoreReturn();
+              }}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
                   event.preventDefault();
@@ -183,7 +190,8 @@ export function ActionToasts() {
                   type="button"
                   className="action-toast-undo"
                   data-toast-retry=""
-                  onClick={() => {
+                  onClick={(event) => {
+                    event.stopPropagation();
                     returnTo = null;
                     dismissActionToast(toast.id);
                     toast.action?.run();
@@ -196,7 +204,8 @@ export function ActionToasts() {
                   type="button"
                   className="action-toast-undo"
                   data-toast-undo=""
-                  onClick={() => {
+                  onClick={(event) => {
+                    event.stopPropagation();
                     returnTo = null;
                     actions().undoToast(toast.id);
                   }}

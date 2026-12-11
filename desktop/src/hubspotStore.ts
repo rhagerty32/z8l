@@ -105,6 +105,11 @@ export function hubspotAddressConfigured(address = prefs.bccAddress) {
   return looksLikeEmail(address.trim());
 }
 
+/** HubSpot's Gmail logging sink. It must never sit in To or Cc. */
+export function isHubSpotLoggingAddress(email: string) {
+  return email.trim().toLowerCase().endsWith("@bcc.hubspot.com");
+}
+
 export function hubspotApiConfigured() {
   return apiConfigured;
 }

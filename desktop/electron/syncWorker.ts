@@ -29,6 +29,7 @@ import {
 } from "./gmailMap.js";
 import {
   buildRfc822,
+  exclusiveRecipientLanes,
   loadOutgoingAttachments,
   replySubject,
   uniquedEmails,
@@ -649,9 +650,7 @@ class SyncWorker {
     this.stageOptimistic(payload);
     this.persist();
 
-    const to = uniquedEmails(payload.to);
-    const cc = uniquedEmails(payload.cc);
-    const bcc = uniquedEmails(payload.bcc);
+    const { to, cc, bcc } = exclusiveRecipientLanes(payload.to, payload.cc, payload.bcc);
     if (to.length === 0) {
       this.dropOptimistic(payload);
       this.persist();
@@ -761,9 +760,7 @@ class SyncWorker {
       throw new Error("Choose a send time in the future.");
     }
 
-    const to = uniquedEmails(payload.to);
-    const cc = uniquedEmails(payload.cc);
-    const bcc = uniquedEmails(payload.bcc);
+    const { to, cc, bcc } = exclusiveRecipientLanes(payload.to, payload.cc, payload.bcc);
     if (to.length === 0) {
       throw new Error("Add at least one recipient.");
     }
@@ -859,12 +856,13 @@ class SyncWorker {
     const account = this.cache.account;
     if (!account) throw new Error("Not signed in to Gmail.");
     const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const lanes = exclusiveRecipientLanes(payload.to, payload.cc, payload.bcc);
     const rfc822 = buildRfc822({
       fromName: account.displayName,
       fromEmail: account.email,
-      to: uniquedEmails(payload.to),
-      cc: uniquedEmails(payload.cc),
-      bcc: uniquedEmails(payload.bcc),
+      to: lanes.to,
+      cc: lanes.cc,
+      bcc: lanes.bcc,
       subject: payload.kind === "reply" ? replySubject(payload.subject) : payload.subject,
       body: payload.text.trim() || " ",
       htmlBody: payload.html?.trim(),

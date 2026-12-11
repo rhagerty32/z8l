@@ -10369,6 +10369,23 @@ html.is-thread-scrolling .bubble-row::before {
   min-width: 0;
 }
 
+.attach-sheet-inline {
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.attach-sheet-inline.is-pending {
+  min-height: 8px;
+}
+
+.attach-sheet-kicker {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
 /* Message chips sit on the bubble. Same borderless calm as header tools — charcoal wash only on hover or focus. */
 .attach-card {
   display: flex;
@@ -12606,6 +12623,10 @@ html.is-thread-scrolling .bubble-row::before {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+}
+
+.attach-list > .attach-sheet-inline.bubble-body {
+  max-width: 100%;
 }
 
 .z8l-grid-full {
@@ -21988,6 +22009,7 @@ mark.attach-find-hit.is-current {
 .review-banner.is-notice {
   border-color: var(--border);
   background: var(--bg-elev);
+  cursor: pointer;
 }
 
 .review-banner-mark {
@@ -22299,6 +22321,7 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .action-toast {
   pointer-events: auto;
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;

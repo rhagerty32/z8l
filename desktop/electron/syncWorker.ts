@@ -1016,24 +1016,15 @@ class SyncWorker {
     return Date.now() < this.spaceBusyUntil;
   }
 
-  /** Share uploads own Gmail until this time. Header backfill waits. */
-  private shareHoldUntil = 0;
-
   /** Keep inbox prefetch and Space header pages off Gmail while a share pass is fetching bodies. */
   holdShareGmail(): void {
     const until = Date.now() + 180_000;
-    this.shareHoldUntil = Math.max(this.shareHoldUntil, until);
     this.spaceBusyUntil = Math.max(this.spaceBusyUntil, until);
   }
 
   /** The share pass is done fetching. Header backfill may use Gmail again. */
   releaseShareGmail(): void {
-    this.shareHoldUntil = 0;
     this.spaceBusyUntil = Math.min(this.spaceBusyUntil, Date.now() + 20_000);
-  }
-
-  private shareHoldPending(): boolean {
-    return Date.now() < this.shareHoldUntil;
   }
 
   async hydrateShareBodies(conversationIDs: string[]): Promise<void> {

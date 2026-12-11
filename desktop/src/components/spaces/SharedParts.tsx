@@ -3,13 +3,16 @@
  * Everyone filter, teammate thread rows with Via / Pinned / Archived pills; CS4 read-only reader with
  * archived bodies and the read-only footer; CS6 shared Configure sections and rail; CS6d near-cap warning.
  */
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
+  AtSign,
   ChevronDown,
   Cloud,
+  Copy,
   File,
+  FileCode,
   FileText,
   HardDrive,
   LogOut,
@@ -17,14 +20,21 @@ import {
   Mail,
   MessageSquarePlus,
   Pin,
+  Quote,
   RotateCcw,
   Ban,
+  Type,
   Users,
   UserPlus,
 } from "lucide-react";
-import type { Person } from "../../types";
+import type { Conversation, Message, Person } from "../../types";
 import { actions } from "../../store";
 import { dateSeparator, messageTime, relativeListTime } from "../../format";
+import { messageBubbleHtml, messageBubblePlain } from "../../emailHtml";
+import { editorPlainText } from "../../editorSettings";
+import { formatCopiedMessage } from "../../threadCopy";
+import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, restoreContextMenuFocus } from "../ContextMenu";
+import { RawMessageSheet, type RawSection } from "../Thread";
 import { threadRowGeometry, type ThreadListSettings } from "../../threadListSettings";
 import { ThreadRowBody } from "../ThreadRowBody";
 import { Avatar } from "../Avatar";
@@ -32,6 +42,7 @@ import type { Space } from "../../spaces/spaceTypes";
 import {
   activityText,
   firstName,
+  sharePercents,
   storageLevel,
   viaLabel,
   type MergedItem,
@@ -56,6 +67,22 @@ export function SharedPill({ count, title }: { count: number; title?: string }) 
     <span className="cs-pill is-shared" title={title}>
       <Users aria-hidden />
       Shared · {count}
+    </span>
+  );
+}
+
+/** Faces of the members who have this thread. Hover names each person. */
+export function ThreadOwners({ ids, view, people }: { ids: string[]; view: SharedView; people: Record<string, Person> }) {
+  const members = ids.map((id) => view.members.find((m) => m.userId === id)).filter((m): m is SharedMember => Boolean(m));
+  if (members.length === 0) return null;
+  const label = members.map((m) => (m.isMe ? `${m.name} (you)` : m.name)).join(", ");
+  const shown = members.slice(0, 3);
+  return (
+    <span className="cs-owners" title={label} aria-label={label}>
+      {shown.map((m) => (
+        <PersonAvatar key={m.userId} email={m.email} name={m.name} people={people} size={14} />
+      ))}
+      {members.length > shown.length ? <span className="cs-owners-more">+{members.length - shown.length}</span> : null}
     </span>
   );
 }
@@ -179,7 +206,7 @@ export function SharedThreadRow({
         tl={tl}
         wide={false}
         sender={sender}
-        senderMarks={<ViaPill via={item.via} view={view} people={people} />}
+        senderMarks={<ThreadOwners ids={item.thread.sources} view={view} people={people} />}
         subject={th.subject || "(no subject)"}
         preview={last?.snippet ?? ""}
         hasPreview={Boolean(last?.snippet)}
@@ -250,7 +277,7 @@ export function SharedReader({ space, view, thread, via, people, selfEmails }: {
           <div key={g.label} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <span className="cs-day">{g.label}</span>
             {g.items.map((m) => (
-              <SharedMessageView key={m.key} space={space} view={view} message={m} people={people} body={m.body.kind === "hot" ? bodies[m.body.blobId] : undefined} sourceFirst={sourceFirst} />
+              <SharedMessageView key={m.key} space={space} view={view} thread={thread} message={m} people={people} body={m.body.kind === "hot" ? bodies[m.body.blobId] : undefined} sourceFirst={sourceFirst} />
             ))}
           </div>
         ))}
@@ -263,6 +290,7 @@ export function SharedReader({ space, view, thread, via, people, selfEmails }: {
 function SharedMessageView({
   space,
   view,
+  thread,
   message,
   people,
   body,
@@ -270,16 +298,33 @@ function SharedMessageView({
 }: {
   space: Space;
   view: SharedView;
+  thread: SharedThread;
   message: SharedMessage;
   people: Record<string, Person>;
   body: SharedBody | undefined;
   sourceFirst: string;
 }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [raw, setRaw] = useState<RawSection | null>(null);
   const pinnedFile = message.attachments.some((a) => a.pinned);
   const pinner = message.pinned || pinnedFile ? sourceFirst : null;
   const b = body;
+  const text = b?.status === "ok" ? b.text : message.snippet;
+  const html = b?.status === "ok" ? b.html : undefined;
+  const closeMenu = () => setMenu(null);
+  const copyVisible = () => {
+    void navigator.clipboard.writeText(formatCopiedMessage(message.fromName || message.from, new Date(message.sentAt).toISOString(), sharedVisibleText(message, text, html)));
+  };
   return (
-    <div className="cs-msg">
+    <div
+      ref={rowRef}
+      className={menu || raw ? "cs-msg is-menu" : "cs-msg"}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenu({ x: event.clientX, y: event.clientY });
+      }}
+    >
       <PersonAvatar email={message.from} name={message.fromName} people={people} size={20} />
       <div className="cs-msg-head">
         <span className="cs-msg-from">{message.fromName}</span>
@@ -304,7 +349,7 @@ function SharedMessageView({
       {message.body.kind === "archived" || b?.status === "archived" ? (
         <ArchivedBody reason={message.body.kind === "archived" ? message.body.reason : b?.status === "archived" ? b.reason : "ttl"} who={sourceFirst} />
       ) : b?.status === "ok" ? (
-        <div className="cs-msg-body">{b.text}</div>
+        <SharedBubble message={message} text={b.text} html={b.html} />
       ) : (
         <div className="cs-msg-body" style={{ color: "var(--sp-text-2)" }}>
           {message.snippet}
@@ -324,8 +369,130 @@ function SharedMessageView({
           ) : null}
         </div>
       ) : null}
+      {menu ? (
+        <ContextMenu x={menu.x} y={menu.y} returnTo={rowRef.current} onClose={closeMenu}>
+          <MenuSubmenu label="Copy" icon={<Copy size={14} strokeWidth={1.75} />}>
+            <MenuItem
+              icon={<Copy size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                copyVisible();
+                const target = rowRef.current;
+                closeMenu();
+                if (target) restoreContextMenuFocus(target);
+              }}
+            >
+              Copy message
+            </MenuItem>
+            <MenuItem
+              icon={<Quote size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                const visible = sharedVisibleText(message, text, html);
+                void navigator.clipboard.writeText(visible.split("\n").map((line) => (line.startsWith(">") ? line : `> ${line}`)).join("\n"));
+                const target = rowRef.current;
+                closeMenu();
+                if (target) restoreContextMenuFocus(target);
+              }}
+            >
+              Copy as quote
+            </MenuItem>
+            <MenuDivider />
+            <MenuItem
+              icon={<Type size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                void navigator.clipboard.writeText(thread.subject);
+                closeMenu();
+              }}
+            >
+              Copy subject
+            </MenuItem>
+            <MenuItem
+              icon={<AtSign size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                void navigator.clipboard.writeText(message.from);
+                closeMenu();
+              }}
+            >
+              Copy sender email
+            </MenuItem>
+          </MenuSubmenu>
+          <MenuDivider />
+          <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
+            <div className="menu-kicker">Raw</div>
+            <MenuItem onClick={() => { setRaw("headers"); closeMenu(); }}>Headers</MenuItem>
+            <MenuItem onClick={() => { setRaw("plain"); closeMenu(); }}>Plain body</MenuItem>
+            <MenuItem disabled={!html} onClick={() => { if (!html) return; setRaw("html"); closeMenu(); }}>
+              Rendered HTML
+            </MenuItem>
+          </MenuSubmenu>
+        </ContextMenu>
+      ) : null}
+      {raw ? (
+        <RawMessageSheet
+          state={{ people }}
+          conversation={sharedRawConversation(thread, message)}
+          message={sharedRawMessage(thread, message, text, html)}
+          section={raw}
+          returnFocus={rowRef.current}
+          onSection={setRaw}
+          onClose={() => setRaw(null)}
+        />
+      ) : null}
     </div>
   );
+}
+
+function sharedVisibleText(message: SharedMessage, text: string, html?: string): string {
+  const source = { id: `shared:${message.key}`, body: text, htmlBody: html, from: message.from };
+  const hints = { hideSignature: true, senderName: message.fromName };
+  const safe = messageBubbleHtml(source, hints);
+  if (safe) return editorPlainText(safe);
+  return messageBubblePlain(source, hints) || text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function sharedRawConversation(thread: SharedThread, message: SharedMessage): Conversation {
+  return {
+    id: `shared:${thread.rootKey}`,
+    accountID: "",
+    mailbox: "inbox",
+    inboxTab: null,
+    subject: thread.subject,
+    participantEmails: [message.from, ...message.to, ...message.cc],
+    lastMessageAt: new Date(message.sentAt).toISOString(),
+    unread: false,
+    localTitle: null,
+    pinnedAt: null,
+  };
+}
+
+function sharedRawMessage(thread: SharedThread, message: SharedMessage, text: string, html?: string): Message {
+  return {
+    id: message.key,
+    conversationID: `shared:${thread.rootKey}`,
+    from: message.from,
+    fromName: message.fromName,
+    sentAt: new Date(message.sentAt).toISOString(),
+    body: text,
+    htmlBody: html,
+    rawHtmlBody: html,
+    recipientEmails: [...message.to, ...message.cc],
+    attachments: [],
+  };
+}
+
+/** Same peel as a normal thread: signature leaves the body, and HTML keeps the real line breaks. */
+function SharedBubble({ message, text, html }: { message: SharedMessage; text: string; html?: string }) {
+  const view = useMemo(() => {
+    const source = { id: `shared:${message.key}`, body: text, htmlBody: html, from: message.from };
+    const hints = { hideSignature: true, senderName: message.fromName };
+    const safe = messageBubbleHtml(source, hints);
+    if (safe) return { kind: "html" as const, html: safe };
+    const plain = messageBubblePlain(source, hints) || text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    return { kind: "plain" as const, text: plain };
+  }, [message.key, message.from, message.fromName, text, html]);
+  if (view.kind === "html") {
+    return <div className="cs-msg-body bubble-body is-html" dangerouslySetInnerHTML={{ __html: view.html }} />;
+  }
+  return <div className="cs-msg-body is-plain">{view.text}</div>;
 }
 
 function FileTile({ spaceId, file }: { spaceId: string; file: SharedMessage["attachments"][number] }) {
@@ -424,10 +591,35 @@ function SecHead({ title, hint, action }: { title: string; hint?: ReactNode; act
   );
 }
 
-export function SharedConfigureSections({ space, view, people }: { space: Space; view: SharedView; people: Record<string, Person> }) {
+function memberShareLabel(percent: number): string {
+  return `${percent}% of threads`;
+}
+
+export function SharedConfigureSections({
+  space,
+  view,
+  people,
+  threads,
+  mine,
+  localTotal,
+  countFor,
+}: {
+  space: Space;
+  view: SharedView;
+  people: Record<string, Person>;
+  threads: number;
+  mine: number;
+  localTotal: number;
+  countFor: (userId: string) => number;
+}) {
   const busy = useShared((s) => s.busy);
   const isOwner = view.me?.role === "owner";
   const report = useShared((s) => s.reports[view.spaceId]);
+  const syncing = useShared((s) => {
+    const beat = s.localSync[view.spaceId];
+    return Boolean(beat && beat.total > 0 && beat.done < beat.total);
+  });
+  const sharePct = useMemo(() => sharePercents(view.members.map((m) => countFor(m.userId))), [view.members, countFor]);
   const myThreads = view.threads.filter((t) => view.me && t.sources.includes(view.me.userId));
   const myMsgs = myThreads.reduce((n, t) => n + t.messages.filter((m) => view.me && m.sources.includes(view.me.userId)).length, 0);
   const st = view.storage;
@@ -451,7 +643,7 @@ export function SharedConfigureSections({ space, view, people }: { space: Space;
           }
         />
         <div className="cs-card">
-          {view.members.map((m) => (
+          {view.members.map((m, i) => (
             <div key={m.userId} className="cs-row" style={{ minHeight: 48, padding: "8px 14px" }}>
               <PersonAvatar email={m.email} name={m.name} people={people} size={24} />
               <div className="cs-who">
@@ -464,7 +656,7 @@ export function SharedConfigureSections({ space, view, people }: { space: Space;
               <span className={m.role === "owner" ? "cs-pill is-owner" : "cs-pill is-role"}>{m.role === "owner" ? "Owner" : "Member"}</span>
               <span className="cs-right">
                 <span className="cs-meta">
-                  Shares {m.shares} {m.shares === 1 ? "thread" : "threads"}
+                  {memberShareLabel(sharePct[i] ?? 0)}
                 </span>
               </span>
             </div>
@@ -511,9 +703,28 @@ export function SharedConfigureSections({ space, view, people }: { space: Space;
             </span>
             <div className="cs-copy">
               <span className="cs-copy-title">Share my matching mail with {space.name}</span>
-              <span className="cs-copy-detail">
-                {myThreads.length} {myThreads.length === 1 ? "thread" : "threads"} · {myMsgs} {myMsgs === 1 ? "message" : "messages"} from your inbox match this Space’s people and domains.
-              </span>
+              {view.contribute && syncing && localTotal > 0 && myThreads.length < localTotal ? (
+                <>
+                  <span className="cs-copy-detail">
+                    {myThreads.length} of {localTotal} threads · {myMsgs} {myMsgs === 1 ? "message" : "messages"} shared so far
+                  </span>
+                  <span
+                    className="sp-progress"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={localTotal}
+                    aria-valuenow={myThreads.length}
+                    aria-label="Share progress"
+                    style={{ marginTop: 6 }}
+                  >
+                    <span style={{ width: `${Math.min(100, Math.round((myThreads.length / localTotal) * 100))}%` }} />
+                  </span>
+                </>
+              ) : (
+                <span className="cs-copy-detail">
+                  {mine} of {threads} {threads === 1 ? "thread" : "threads"} · {myMsgs} {myMsgs === 1 ? "message" : "messages"}
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -564,7 +775,7 @@ export function SharedConfigureSections({ space, view, people }: { space: Space;
             </div>
           </div>
           <div className="cs-policies">
-            <Policy icon={<Archive aria-hidden />} title="Archived after 90 days" detail="Bodies and files go; subject, people and timeline stay searchable." />
+            <Policy icon={<Archive aria-hidden />} title="Mail stays in the Space" detail="Bodies and files stay. Near the 10 GB cap, the oldest unpinned files go first." />
             <Policy icon={<Pin aria-hidden />} title="Pins never expire" detail="Pin a file or thread to keep it. Pins count toward the cap." />
             <Policy icon={<RotateCcw aria-hidden />} title="Oldest files go first" detail="Files up to 50 MB (Gmail receive limit). Near the cap, the oldest unpinned files are removed." />
           </div>
@@ -670,8 +881,7 @@ export function StorageWarning({ st }: { st: NonNullable<SharedView["storage"]> 
   );
 }
 
-export function SharedConfigureRail({ space, view, people }: { space: Space; view: SharedView; people: Record<string, Person> }) {
-  const myThreads = view.threads.filter((t) => view.me && t.sources.includes(view.me.userId)).length;
+export function SharedConfigureRail({ space, view, people, threads, mine }: { space: Space; view: SharedView; people: Record<string, Person>; threads: number; mine: number }) {
   const excludedByMe = view.excluded.filter((x) => x.setBy === view.me?.userId).length;
   const st = view.storage;
   const names = new Map(view.members.map((m) => [m.userId, m.name]));
@@ -679,13 +889,13 @@ export function SharedConfigureRail({ space, view, people }: { space: Space; vie
     <aside className="sp-rail cs-rail" aria-label="Shared now">
       <RailSec title="Shared now" gap={8}>
         <Stat k="Members" v={view.members.length} />
-        <Stat k="Threads" v={view.threads.length} />
+        <Stat k="Threads" v={threads} />
         <Stat k="Messages" v={view.messageCount.toLocaleString("en-US")} />
         <Stat k="Stored here" v={storageBytes((st?.spaceHot ?? 0) + (st?.spacePinned ?? 0))} />
         <Stat k="Bucket, all Spaces" v={`${storageBytes(st?.bucket ?? 0).replace(/ GB$/, "")} / ${storageBytes(st?.budget ?? 10_000_000_000)}`} />
       </RailSec>
       <RailSec title="Your contribution" gap={8}>
-        <Stat k="Threads" v={myThreads} />
+        <Stat k="Threads" v={mine} />
         <Stat k="Excluded by you" v={excludedByMe} />
       </RailSec>
       <RailSec title="Activity" gap={10}>

@@ -528,6 +528,7 @@ type LineKind = "strong" | "weak" | "closing" | "body";
 
 function classifyLine(line: string, senderName: string, senderEmail: string): LineKind {
   if (isClosing(line) || isDeviceFooter(line)) return "closing";
+  if (isSignatureFooter(line)) return "strong";
   if (isPhone(line) || isWebsite(line) || isAddress(line) || isCompactSignatureLine(line) || isSlogan(line)) return "strong";
   if (namesMatch(line, senderName) || looksLikePersonName(line) || isTitle(line) || isLocationList(line)) {
     return "strong";
@@ -543,7 +544,8 @@ function signatureScore(lines: string[], senderName: string, senderEmail: string
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
-    if (looksLikeSentence(line) && !isTitle(line) && !isSlogan(line)) score -= 4;
+    if (looksLikeSentence(line) && !isTitle(line) && !isSlogan(line) && !isSignatureFooter(line)) score -= 4;
+    if (isSignatureFooter(line)) score += 2;
     if (isSlogan(line)) score += 2;
     if (isPhone(line) || isCompactSignatureLine(line)) score += 4;
     if (namesMatch(line, senderName)) score += 3;
@@ -590,6 +592,17 @@ function reflowSignatureLines(lines: string[]): string[] {
     out.push(line);
   }
   return out;
+}
+
+/** A sign-off line that is a sentence, so a plain length check would leave the signature in the body. */
+function isSignatureFooter(line: string): boolean {
+  const folded = line.toLowerCase();
+  if (/consider the environment before printing/.test(folded)) return true;
+  if (/please experience our video|watch (?:our )?video at\b/.test(folded)) return true;
+  if (/\b(?:we['’]?re|we are) hiring\b|\bcareers page\b/.test(folded)) return true;
+  if (/^important:\s*this e-?mail\b/.test(folded)) return true;
+  if (/^confidentiality notice\b/.test(folded)) return true;
+  return false;
 }
 
 function isSlogan(line: string): boolean {
@@ -725,12 +738,20 @@ function isClosing(line: string): boolean {
     "thanks",
     "thank you",
     "thanks!",
+    "thanks again",
+    "many thanks",
     "best",
     "best regards",
+    "best wishes",
+    "all the best",
     "kind regards",
+    "warm regards",
+    "with regards",
     "regards",
     "cheers",
     "sincerely",
+    "yours truly",
+    "yours sincerely",
     "warmly",
     "take care",
     "talk soon",

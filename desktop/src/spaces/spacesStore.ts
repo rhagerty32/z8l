@@ -668,6 +668,13 @@ export function buildSpace(id: string): Promise<void> {
 const BACKFILL_PAUSE_MS = 400;
 const RETRY_MS = 30_000;
 
+/** Start the history pass when it is not already running. A failed pass used to exit and leave the placeholders up. */
+export function ensureSpaceHistory(id: string): void {
+  const space = spaceById(id);
+  if (!space || space.deletedAt || space.backfill.status !== "history" || state.preview) return;
+  void runHistory(id);
+}
+
 function runHistory(id: string): Promise<void> {
   const existing = running.get(id);
   if (existing) return existing;
@@ -687,7 +694,13 @@ function runHistory(id: string): Promise<void> {
       }
       const query = queries[0];
       const token = space.backfill.cursors[query];
-      const page = await api.spacesBackfill({ query, ...(token ? { pageToken: token } : {}) });
+      let page;
+      try {
+        page = await api.spacesBackfill({ query, ...(token ? { pageToken: token } : {}), ...(space.shared ? { light: true } : {}) });
+      } catch {
+        await new Promise((r) => setTimeout(r, RETRY_MS));
+        continue;
+      }
       if (page.skipped) {
         patchSpace(id, (s) => ({ ...s, backfill: { ...s.backfill, status: "paused" } }));
         return;

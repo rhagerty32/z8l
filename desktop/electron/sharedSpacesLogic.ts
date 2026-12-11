@@ -8,14 +8,13 @@ import type { Message } from "./types.js";
  * nothing ineligible is ever read, compressed or uploaded in the first place.
  *
  * Precedence: an exclusion beats everything, then the hard refusals (Bcc, drafts and scheduled mail,
- * Trash and Spam, older than 90 days, mail only between my own addresses, internal-only mail for
- * rule-based sharing), then a hand-added message, then the Space's people and domain rules.
+ * Trash and Spam, mail only between my own addresses, internal-only mail), then a hand-added
+ * message, then the Space's people and domain rules. Age does not refuse a message.
  * Sharing is per message. Quoted history is never uploaded (only the message's own text).
  */
 
 export type SharedRules = { domains: string[]; emails: string[]; exclusions: string[] };
 
-export const SHARE_WINDOW_MS = 90 * 24 * 3600 * 1000;
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_MESSAGE_BYTES = 100 * 1024 * 1024;
 export const MAX_SUBJECT = 300;
@@ -90,8 +89,6 @@ export function shareRefusal(message: Message, face: ThreadFace, key: string, ct
   if (inReply && ctx.excludedKeys.has(inReply)) return "excluded";
   if (message.isDraft || message.scheduledAt || message.scheduleId) return "draft";
   if (face.mailbox === "trash" || face.mailbox === "spam") return "trash";
-  const sent = Date.parse(message.sentAt);
-  if (!Number.isFinite(sent) || sent < ctx.nowMs - SHARE_WINDOW_MS) return "window";
   const own = new Set(ctx.ownAddresses.map(lower));
   const from = lower(message.from);
   const recipients = message.recipientEmails.map(lower).filter(Boolean);

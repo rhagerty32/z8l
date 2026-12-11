@@ -32,7 +32,12 @@ export type SharedSpacesDeps = {
   cloud: SharedCloud;
   db: SharedSpacesDb;
   readThread(threadId: string): Message[];
-  hydrate(threadId: string): Promise<void>;
+  /** Load the words and HTML for these threads. Inline images stay behind. */
+  hydrate(threadIds: string[]): Promise<void>;
+  /** Ask the mailbox to leave Gmail free for this share pass. */
+  holdGmail?(): void;
+  /** Drop the hold when this pass is finished, so header backfill can use Gmail. */
+  releaseGmail?(): void;
   attachmentBytes(gmailMessageID: string, gmailAttachmentID: string, maxBytes: number): Promise<Uint8Array | null>;
   ownAddresses(): string[];
   /** PUT to a presigned URL with exactly the signed headers. */
@@ -79,6 +84,8 @@ export type SyncReport = {
   /** My local threads someone excluded from this Space (the renderer hides them). */
   excluded: string[];
   error?: string;
+  /** Shareable mail is still on this Mac. The renderer starts another pass. */
+  again?: boolean;
 };
 
 /** What Add to Space would share from one thread (CS5b): every message with its key and any hard refusal. */
@@ -111,6 +118,24 @@ export const SHARED_ROUTES = new Set(["exclude", "restore", "manual-add", "contr
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BATCH = 25;
+/** Files on one message download together. The row is saved after this message's files, not the whole batch. */
+const FILE_PARALLEL = 3;
+/** These refusals are tried again. They stay in the progress total until they finish. */
+const RETRY_REASON = new Set(["not_loaded", "upload_failed", "window", "budget"]);
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length === 0) return [];
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      out[index] = await fn(items[index]!);
+    }
+  }));
+  return out;
+}
 const PAGE = 1000;
 const INVITES = "_invites";
 
@@ -317,73 +342,142 @@ export class SharedSpaces {
     type Candidate = { message: Message; face: ThreadFace; key: string; rootKey: string; reason: "rule" | "manual" };
     const candidates: Candidate[] = [];
     const stateRows: { msgKey: string; threadId: string; status: string; reason: string | null; updatedAt: number }[] = [];
-    for (const face of threads.slice(0, 2000)) {
-      let messages = this.deps.readThread(face.threadId);
-      if (messages.length === 0) continue;
+    const faces = threads.slice(0, 2000);
+    let announced = false;
+    const counted = new Set<string>();
+    const settled = new Set<string>();
+    const note = () => {
+      if (!contribute || counted.size === 0) return;
+      announced = true;
+      this.beat(spaceId, settled.size, counted.size);
+    };
+    const waiting: string[] = [];
+    const take = (face: ThreadFace, wait: boolean) => {
+      const messages = this.deps.readThread(face.threadId);
+      if (messages.length === 0) return;
       const subjectOf = face.subject ?? "";
       const keys = messages.map((m) => msgKeyFor(m, subjectOf));
       const known = db.shareState(spaceId, keys);
       const rootKey = msgKeyFor([...messages].sort((a, b) => a.sentAt.localeCompare(b.sentAt))[0], subjectOf);
       report.roots[face.threadId] = rootKey;
       if (ctx.excludedKeys.has(rootKey) || keys.some((k) => ctx.excludedKeys.has(k))) report.excluded.push(face.threadId);
-      if (!contribute) continue;
+      if (!contribute) return;
       const pending = messages.filter((_m, i) => known.get(keys[i])?.status !== "committed");
-      if (pending.length === 0) continue;
-      if (pending.some((m) => m.isPartial && !m.isDraft)) {
-        await this.deps.hydrate(face.threadId).catch(() => undefined);
-        messages = this.deps.readThread(face.threadId);
+      if (pending.length === 0) {
+        for (const key of keys) {
+          counted.add(key);
+          settled.add(key);
+        }
+        return;
       }
+      let needsBody = false;
       for (const message of messages) {
         const key = msgKeyFor(message, subjectOf);
-        if (known.get(key)?.status === "committed") continue;
+        counted.add(key);
+        const prior = known.get(key);
+        const retryPrior = prior?.status === "refused" && RETRY_REASON.has(prior.reason ?? "");
+        if (prior?.status === "committed" || (prior?.status === "refused" && !retryPrior)) {
+          settled.add(key);
+          continue;
+        }
+        settled.delete(key);
         let refusal = ctx.excludedKeys.has(rootKey) ? ("excluded" as Refusal) : shareRefusal(message, face, key, ctx);
-        if (!refusal && message.isPartial) refusal = "not_loaded";
+        if (!refusal && message.isPartial && !message.isDraft) {
+          if (wait) {
+            needsBody = true;
+            continue;
+          }
+          refusal = "not_loaded";
+        }
         if (refusal) {
           bump(refusal);
           stateRows.push({ msgKey: key, threadId: face.threadId, status: "refused", reason: refusal, updatedAt: ctx.nowMs });
+          if (!RETRY_REASON.has(refusal)) settled.add(key);
           continue;
         }
         candidates.push({ message, face, key, rootKey, reason: ctx.manualKeys.has(key) ? "manual" : "rule" });
       }
-    }
+      if (needsBody) waiting.push(face.threadId);
+    };
+    for (const face of faces) take(face, true);
+    note();
     db.setShareState(spaceId, stateRows);
     if (!contribute) return report;
-    const total = candidates.length;
+    const ready = candidates.splice(0, candidates.length);
+    let held = false;
     try {
-      if (total > 0) this.beat(spaceId, 0, total);
-    // A thread that no longer matches takes my copies with it (another member's copy keeps the message).
-    const keep = new Set(threads.map((t) => t.threadId));
-    const leaving = db.committedKeysOutside(spaceId, keep);
-    for (let i = 0; i < leaving.length; i += 500) {
-      const chunk = leaving.slice(i, i + 500);
-      const r = await this.deps.cloud.share("unshare", { space_id: spaceId, msg_keys: chunk });
-      if (r.ok) {
-        db.forgetShareState(spaceId, chunk);
-        report.unshared += chunk.length;
+      // A thread that no longer matches takes my copies with it (another member's copy keeps the message).
+      const keep = new Set(threads.map((t) => t.threadId));
+      const leaving = db.committedKeysOutside(spaceId, keep);
+      for (let i = 0; i < leaving.length; i += 500) {
+        const chunk = leaving.slice(i, i + 500);
+        const r = await this.deps.cloud.share("unshare", { space_id: spaceId, msg_keys: chunk });
+        if (r.ok) {
+          db.forgetShareState(spaceId, chunk);
+          report.unshared += chunk.length;
+        }
       }
-    }
-    for (let i = 0; i < candidates.length; i += BATCH) {
-      const batch = candidates.slice(i, i + BATCH);
-      try {
-        await this.shareBatch(spaceId, batch, report, bump);
-      } catch (error) {
-        report.error = error instanceof Error ? error.message : String(error);
-        break;
+      const settle = (key: string) => {
+        settled.add(key);
+        note();
+      };
+      await this.uploadCandidates(spaceId, ready, report, bump, settle);
+      const queued = [...new Set(waiting)];
+      if (queued.length > 0) {
+        this.deps.holdGmail?.();
+        held = true;
       }
-      this.beat(spaceId, Math.min(total, i + batch.length), total);
-      if (report.error) break;
-    }
+      let ahead: Promise<void> | null = queued.length > 0 ? this.deps.hydrate([queued[0]!]).catch(() => undefined) : null;
+      for (let i = 0; i < queued.length && !report.error; i++) {
+        await ahead;
+        const next = queued[i + 1];
+        ahead = next ? this.deps.hydrate([next]).catch(() => undefined) : null;
+        const face = faces.find((item) => item.threadId === queued[i]);
+        if (face) take(face, false);
+        note();
+        db.setShareState(spaceId, stateRows);
+        const fresh = candidates.splice(0, candidates.length);
+        await this.uploadCandidates(spaceId, fresh, report, bump, settle, 1);
+      }
     } finally {
-      if (total > 0) this.beat(spaceId, 0, 0);
+      if (held) this.deps.releaseGmail?.();
+      const retryable = [...RETRY_REASON].reduce((sum, reason) => sum + (report.refused[reason] ?? 0), 0);
+      report.again = Boolean(report.error) || retryable > 0;
+      if (announced && !report.again) this.beat(spaceId, 0, 0);
     }
     return report;
   }
 
+  private async uploadCandidates(
+    spaceId: string,
+    candidates: { message: Message; face: ThreadFace; key: string; rootKey: string; reason: "rule" | "manual" }[],
+    report: SyncReport,
+    bump: (reason: string) => void,
+    onSettled: (key: string) => void,
+    batchSize = BATCH,
+  ): Promise<void> {
+    for (let i = 0; i < candidates.length; i += batchSize) {
+      const batch = candidates.slice(i, i + batchSize);
+      try {
+        await this.shareBatch(spaceId, batch, report, bump, onSettled);
+      } catch (error) {
+        report.error = error instanceof Error ? error.message : String(error);
+        break;
+      }
+      if (report.error) break;
+    }
+  }
+
   private liveShare = new Map<string, { done: number; total: number }>();
   private sharePulse: ReturnType<typeof setInterval> | null = null;
+  private lastShareSig = new Map<string, string>();
 
   /** Tell this Mac and the other members how far this share has got. A miss does not stop the share. */
   private beat(spaceId: string, done: number, total: number) {
+    const sig = `${done}:${total}`;
+    if (total > 0 && this.lastShareSig.get(spaceId) === sig) return;
+    if (total > 0) this.lastShareSig.set(spaceId, sig);
+    else this.lastShareSig.delete(spaceId);
     if (total > 0) this.liveShare.set(spaceId, { done, total });
     else this.liveShare.delete(spaceId);
     this.publishShare(spaceId, done, total);
@@ -399,12 +493,17 @@ export class SharedSpaces {
     }
   }
 
+  private lastShareRpc = 0;
+
   private publishShare(spaceId: string, done: number, total: number) {
     try {
       this.deps.onShareProgress?.(spaceId, done, total);
     } catch {
       /* the bar is optional */
     }
+    const now = Date.now();
+    if (total > 0 && now - this.lastShareRpc < 400) return;
+    this.lastShareRpc = now;
     void this.rpc("z8l_space_sync_progress", { p_space: spaceId, p_done: done, p_total: total }).catch(() => undefined);
   }
 
@@ -413,6 +512,7 @@ export class SharedSpaces {
     batch: { message: Message; face: ThreadFace; key: string; rootKey: string; reason: "rule" | "manual" }[],
     report: SyncReport,
     bump: (reason: string) => void,
+    onSettled?: (key: string) => void,
   ): Promise<void> {
     const db = this.deps.db;
     const now = this.deps.nowMs();
@@ -426,21 +526,15 @@ export class SharedSpaces {
         continue;
       }
       const body = packBody(sharedBodyOf(c.message));
-      const files: Prepared["files"] = [];
-      for (const [idx, att] of c.message.attachments.slice(0, 100).entries()) {
-        if (att.dataURL && !att.gmailAttachmentID) continue; // inline image already in the HTML body
+      const listed = c.message.attachments.slice(0, 100).map((att, idx) => ({ att, idx })).filter(({ att }) => !(att.dataURL && !att.gmailAttachmentID));
+      const files = await mapLimit(listed, FILE_PARALLEL, async ({ att, idx }) => {
         const size = att.byteCount;
-        if (!att.gmailAttachmentID || size > MAX_FILE_BYTES) {
-          files.push({ idx, filename: att.filename, mime: att.mimeType ?? "application/octet-stream", size, sha256: "0".repeat(64) });
-          continue;
-        }
+        const mime = att.mimeType ?? "application/octet-stream";
+        if (!att.gmailAttachmentID || size > MAX_FILE_BYTES) return { idx, filename: att.filename, mime, size, sha256: "0".repeat(64) };
         const bytes = await this.deps.attachmentBytes(att.gmailMessageID ?? c.message.gmailMessageID ?? "", att.gmailAttachmentID, MAX_FILE_BYTES);
-        if (!bytes) {
-          files.push({ idx, filename: att.filename, mime: att.mimeType ?? "application/octet-stream", size: Math.max(size, 1), sha256: "0".repeat(64) });
-          continue;
-        }
-        files.push({ idx, filename: att.filename, mime: att.mimeType ?? "application/octet-stream", size: bytes.length, bytes, sha256: sha256Hex(bytes) });
-      }
+        if (!bytes) return { idx, filename: att.filename, mime, size: Math.max(size, 1), sha256: "0".repeat(64) };
+        return { idx, filename: att.filename, mime, size: bytes.length, bytes, sha256: sha256Hex(bytes) };
+      });
       prepared.push({ c, body, files });
     }
     const items = prepared.map((p) => ({
@@ -463,6 +557,7 @@ export class SharedSpaces {
         const reason = s(slot?.reason) || "error";
         bump(reason);
         states.push({ msgKey: p.c.key, threadId: p.c.face.threadId, status: "refused", reason, updatedAt: now });
+        if (!RETRY_REASON.has(reason)) onSettled?.(p.c.key);
         continue;
       }
       if (slot.status === "have") {
@@ -509,9 +604,12 @@ export class SharedSpaces {
           if (existing.has(c.key)) report.have += 1;
           else report.committed += 1;
           states.push({ msgKey: c.key, threadId: c.face.threadId, status: "committed", reason: c.reason, updatedAt: now });
+          onSettled?.(c.key);
         } else {
-          bump(s(r.reason) || "error");
-          states.push({ msgKey: c.key, threadId: c.face.threadId, status: "refused", reason: s(r.reason) || "error", updatedAt: now });
+          const reason = s(r.reason) || "error";
+          bump(reason);
+          states.push({ msgKey: c.key, threadId: c.face.threadId, status: "refused", reason, updatedAt: now });
+          if (!RETRY_REASON.has(reason)) onSettled?.(c.key);
         }
       }
     }

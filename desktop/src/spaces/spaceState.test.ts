@@ -48,6 +48,21 @@ test("two-stage backfill: local pass, then resumable history, then done", () => 
   assert.equal(buildStages(s, { granted: false, done: false }).percent, 100);
 });
 
+test("a shared Space searches all mail once, then only new rules", () => {
+  const done = space({
+    rules: rules({ domains: ["evolutionpgs.com"] }),
+    shared: { spaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", role: "owner", orgDomain: "spotparking.com" },
+  });
+  const legacy = { ...done, backfill: finishHistory({ rules: done.rules, backfill: done.backfill }, 0, 1) };
+  assert.equal(legacy.backfill.coveredKey.includes("share:full"), false);
+  const again = pendingQueries(legacy);
+  assert.equal(again.length, 1);
+  assert.equal(again[0].includes("newer_than"), false);
+  const full = { ...done, backfill: finishHistory(done, 0, 1) };
+  assert.ok(full.backfill.coveredKey.includes("share:full"));
+  assert.deepEqual(pendingQueries(full), []);
+});
+
 test("a later rule change only backfills the new rule; removing a rule needs nothing", () => {
   const done = space({ rules: rules({ domains: ["evolutionpgs.com"] }) });
   const covered = { ...done, backfill: finishHistory(done, 0, 1) };

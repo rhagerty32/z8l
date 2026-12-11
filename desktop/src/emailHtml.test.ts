@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { emailHtmlForBubble, emailHtmlForRawDocument } from "./emailHtml.ts";
+import { emailHtmlForBubble, emailHtmlForRawDocument, messageBubbleHtml, messageBubblePlain, parseForwardedThread } from "./emailHtml.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -106,4 +106,65 @@ test("a gmail quote starts collapsed behind the ellipsis, and the signature stay
   const signature = doc.querySelector(".gmail_signature");
   assert.equal(quote?.contains(signature), false);
   assert.match(html, /padding:18px 22px 22px/);
+});
+
+test("a shared outlook body peels the signature and keeps paragraph gaps", () => {
+  const html = messageBubbleHtml(
+    {
+      id: "shared:outlook-sig",
+      from: "lorenzo@evolutionpgs.com",
+      body: "Could you update the invoice?\n\r\n\r\nThank you!\n\r\n\r\nLorenzo Melone\n\r\n\r\nProject Manager\n\r\n\r\nMobile: (773) 339-1051",
+      htmlBody: `<div>Could you update the invoice?</div><div style="margin-top: 1em; margin-bottom: 1em">Thank you!</div><div id="Signature"><p>Lorenzo Melone</p><p>Project Manager</p><p>Mobile: (773) 339-1051</p></div>`,
+    },
+    { hideSignature: true, senderName: "Lorenzo Melone" },
+  );
+  assert.match(html, /Could you update the invoice/);
+  assert.match(html, /Thank you!/);
+  assert.match(html, /z8l-gap-before/);
+  assert.doesNotMatch(html, /339-1051/);
+  assert.doesNotMatch(html, /Project Manager/);
+});
+
+test("a forwarded outlook chain becomes separate messages, oldest first, and keeps the image", () => {
+  const raw = `<div>Can you explain why this is?</div><div id="Signature"><p>Lorenzo Melone</p><p>Project Manager</p><p>Mobile: (773) 339-1051</p></div><div id="divRplyFwdMsg"><font><b>From:</b> Kyle Jones &lt;kjones@twresort.com&gt;<br><b>Sent:</b> Thursday, December 10, 2026 3:06 PM<br><b>To:</b> Ana Prado<br><b>Subject:</b> Re: Parking disput</font><div>calling in the big guns</div><div id="x_divRplyFwdMsg"><font><b>From:</b> Ana Prado &lt;aprado@twresort.com&gt;<br><b>Sent:</b> Thursday, December 10, 2026 2:35 PM<br><b>To:</b> Security Managers<br><b>Subject:</b> Fw: Parking disput</font><div class="elementToProof"><img src="z8l-blob://local/shot.png" alt="Transactions" style="max-width:1423px"></div><p>Could you help me with this?</p><div id="x_x_divRplyFwdMsg"><font><b>From:</b> Lisa Marlett &lt;lmarlett@twresort.com&gt;<br><b>Sent:</b> Thursday, December 10, 2026 11:38 AM<br><b>To:</b> Front Desk<br><b>Subject:</b> Parking disput</font><p>This is the second time the guest has given her info.</p></div></div></div>`;
+  const bubble = messageBubbleHtml(
+    { id: "fwd-1", from: "lorenzo@evolutionpgs.com", body: "Can you explain why this is?", htmlBody: raw },
+    { hideSignature: true, senderName: "Lorenzo Melone" },
+  );
+  assert.match(bubble, /Can you explain why this is/);
+  assert.doesNotMatch(bubble, /339-1051/);
+  assert.doesNotMatch(bubble, /cid:image002/);
+  const notes = parseForwardedThread(raw);
+  assert.equal(notes.length, 3);
+  assert.equal(notes[0]?.name, "Lisa Marlett");
+  assert.match(notes[0]?.html ?? "", /second time/);
+  assert.equal(notes[1]?.name, "Ana Prado");
+  assert.equal(notes[1]?.email, "aprado@twresort.com");
+  assert.match(notes[1]?.html ?? "", /Could you help me with this/);
+  assert.match(notes[1]?.html ?? "", /z8l-blob:\/\/local\/shot\.png/);
+  assert.equal(notes[2]?.name, "Kyle Jones");
+  assert.match(notes[2]?.html ?? "", /calling in the big guns/);
+  assert.doesNotMatch(notes[2]?.html ?? "", /shot\.png/);
+  assert.doesNotMatch(notes.map((note) => note.html).join("\n"), /339-1051/);
+  for (const note of notes) {
+    assert.doesNotMatch(note.html, /\bSent:/);
+    assert.doesNotMatch(note.html, /\bSubject:/);
+    assert.doesNotMatch(note.html, /\bTo:/);
+    assert.doesNotMatch(note.html, /@twresort\.com/);
+  }
+});
+
+test("plain shared text drops the signature and the extra outlook breaks", () => {
+  const plain = messageBubblePlain(
+    {
+      id: "shared:outlook-plain",
+      from: "lorenzo@evolutionpgs.com",
+      body: "Could you update the invoice?\n\r\n\r\nThank you!\n\r\n\r\nLorenzo Melone\n\r\n\r\nProject Manager\n\r\n\r\nMobile: (773) 339-1051",
+    },
+    { hideSignature: true, senderName: "Lorenzo Melone" },
+  );
+  assert.match(plain, /Could you update the invoice/);
+  assert.doesNotMatch(plain, /\r/);
+  assert.doesNotMatch(plain, /339-1051/);
+  assert.doesNotMatch(plain, /\n{3,}/);
 });

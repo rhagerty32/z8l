@@ -42,7 +42,6 @@ import "./spaces.css";
 import "./shared.css";
 
 const DAY = 86_400_000;
-const WINDOW_DAYS = 90;
 
 export function SharedModalHost() {
   const modal = useShared((s) => s.modal);
@@ -328,7 +327,7 @@ function InviteModal({ local, view, onClose }: { local: Space; view: SharedView 
             {showMatches && menuBox
               ? createPortal(
                   <div
-                    className="cs-invite-results"
+                    className="cs-layer cs-invite-results"
                     role="listbox"
                     aria-label="People you’ve emailed"
                     style={{ left: menuBox.left, width: menuBox.width, maxHeight: menuBox.maxHeight, top: menuBox.top, bottom: menuBox.bottom }}
@@ -442,7 +441,7 @@ function listNames(names: string[]): string {
 
 type PreviewRow = { id: string; sender: string; senderEmail: string; subject: string; at: number; messages: number };
 
-/** My local threads an invite's rules would share: last 90 days, not internal-only. Nothing leaves the Mac. */
+/** My local threads an invite's rules would share. Not internal-only. Nothing leaves the Mac. */
 function usePreview(rules: { domains: string[]; emails: string[]; exclusions: string[] } | null, orgDomain: string) {
   const [state, setState] = useState<{ rows: PreviewRow[]; done: boolean; found: number; progress: number }>({ rows: [], done: false, found: 0, progress: 0 });
   const key = JSON.stringify(rules);
@@ -451,8 +450,7 @@ function usePreview(rules: { domains: string[]; emails: string[]; exclusions: st
     let cancelled = false;
     const source = spaceSource();
     const clean = sanitizeRules({ ...rules, keywordRules: [] });
-    const since = Date.now() - WINDOW_DAYS * DAY;
-    const convs = source.conversations.filter((c) => Date.parse(c.lastMessageAt) >= since);
+    const convs = source.conversations;
     const rows: PreviewRow[] = [];
     let i = 0;
     const CHUNK = 400;
@@ -581,13 +579,13 @@ function JoinModal({ mode, inviteId, local, onClose }: { mode: "join" | "create"
           <div className="cs-sec-head">
             <span className="cs-sec-title">Preview from your inbox</span>
             <span className="sp-grow" />
-            <span className="cs-hint">last {WINDOW_DAYS} days</span>
+            <span className="cs-hint">matching mail</span>
           </div>
           <div className="cs-card" style={{ gap: 0 }}>
             <div style={{ display: "flex", flexDirection: "column" }}>
               <div className="cs-row" style={{ minHeight: 44, padding: "12px 14px" }}>
                 <Spinner />
-                <span className="cs-copy-title sp-grow">Scanning last {WINDOW_DAYS} days of local mail…</span>
+                <span className="cs-copy-title sp-grow">Scanning your mail…</span>
                 <span className="cs-meta">{preview.found} found so far</span>
               </div>
               <div style={{ padding: "0 14px 12px" }}>
@@ -648,13 +646,13 @@ function JoinModal({ mode, inviteId, local, onClose }: { mode: "join" | "create"
               <span className="cs-sec-title">Preview from your inbox</span>
               <span className="sp-grow" />
               <span className="cs-hint">
-                {keptMessages} {keptMessages === 1 ? "message" : "messages"} · last {WINDOW_DAYS} days
+                {keptMessages} {keptMessages === 1 ? "message" : "messages"}
               </span>
             </div>
             <div className="cs-card" style={all ? { maxHeight: 280, overflowY: "auto" } : undefined}>
               {preview.rows.length === 0 ? (
                 <div className="cs-row is-compact">
-                  <span className="cs-prev-subject">Nothing in your last {WINDOW_DAYS} days matches yet. New matching mail is shared as it arrives.</span>
+                  <span className="cs-prev-subject">Nothing in your mail matches yet. New matching mail is shared as it arrives.</span>
                 </div>
               ) : null}
               {shownRows.map((r) => {

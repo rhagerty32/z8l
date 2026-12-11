@@ -4,6 +4,14 @@ import type { AttachmentDrag } from "./attachmentDrag.ts";
 import type { LoadOlderRequest, LoadOlderResult } from "./olderMail.ts";
 
 /** Gmail `q` search. `more` asks for the next page of the same query. */
+export type GmailUsage = {
+  percent: number;
+  units: number;
+  cap: number;
+  pausedMs: number;
+  jobs: { label: string; units: number; state: "wait" | "run" }[];
+};
+
 export type SearchMailRequest = { query: string; more?: boolean };
 
 /** Older files for the command bar: Gmail mail with a file that matches `query`, cached so local search finds them. */
@@ -467,6 +475,8 @@ export type SharedSyncReportWire = {
   roots: Record<string, string>;
   excluded: string[];
   error?: string;
+  /** Shareable mail is still on this Mac, so the pass should run again. */
+  again?: boolean;
 };
 export type SharedThreadPlanWire = {
   rootKey: string;
@@ -484,6 +494,8 @@ export type DesktopAPI = {
   resync: () => Promise<void>;
   /** History check for new mail. Falls back to a full sync only when Gmail has no cursor. */
   checkMail?: () => Promise<void>;
+  /** Last minute of Gmail quota, and the calls using it right now. */
+  gmailUsage?: () => Promise<GmailUsage>;
   /** One piece of Sync. `all` is the same as `checkMail`. */
   syncPart?: (part: SyncPart) => Promise<void>;
   /** Next page of the mailbox, tab, or label on screen. */
@@ -550,7 +562,7 @@ export type DesktopAPI = {
   spacesSave?: (spaces: unknown[]) => Promise<{ ok: true; saved: number } | { ok: false; error: string }>;
   spacesBytes?: () => Promise<number>;
   /** One background-priority Gmail page for a Space's history pass. */
-  spacesBackfill?: (request: { query: string; pageToken?: string }) => Promise<SpaceBackfillPageWire>;
+  spacesBackfill?: (request: { query: string; pageToken?: string; light?: boolean }) => Promise<SpaceBackfillPageWire>;
   /**
    * Google Calendar on the one signed-in account. `access`: none, read (calendar.readonly, from
    * Spaces) or events (calendar.events: also RSVP). `calendarGrant` asks for calendar.events.

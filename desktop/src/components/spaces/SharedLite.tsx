@@ -8,7 +8,7 @@ import type { Conversation } from "../../types";
 import { getState as getAppState, actions, useAppSelector } from "../../store";
 import { liveSpaces } from "../../spaces/spaceCloud";
 import { matchSpace } from "../../spaces/spaceMatch";
-import { getSpacesState, selfAddresses, spacesActions, useSpaces } from "../../spaces/spacesStore";
+import { buildSpace, getSpacesState, selfAddresses, spacesActions, useSpaces } from "../../spaces/spacesStore";
 import { pendingInvites, scheduleSync, sharedActions, sharedView, startShared, useShared } from "../../spaces/sharedStore";
 import { MenuItem, MenuSubmenu } from "../ContextMenu";
 import { lazyView } from "../lazyView";
@@ -33,6 +33,15 @@ export function SharedModalGate() {
     if (!loaded || !snapshot) return;
     for (const s of spaces) if (s.shared && !s.deletedAt) scheduleSync(s, 4000);
   }, [loaded, snapshot, spaces, conversations]);
+  // A Space that already finished the 90-day search looks again, with no date cap, one time.
+  useEffect(() => {
+    if (!loaded) return;
+    for (const s of spaces) {
+      if (!s.shared || s.deletedAt || s.backfill.coveredKey.includes("share:full")) continue;
+      if (s.backfill.status === "local" || s.backfill.status === "history") continue;
+      void buildSpace(s.id);
+    }
+  }, [loaded, spaces]);
   return modal ? <SharedModalHost /> : null;
 }
 

@@ -87,6 +87,33 @@ test("presentQuoted keeps a Gmail quote and signature on their own lines", () =>
   );
 });
 
+test("an Outlook signature of job lines, offices, and a print footer is peeled", () => {
+  const html = [
+    "<div>My Director of Accounting is out until Monday. I will commit to get you funding on Monday morning.</div>",
+    "<div>Warm Regards,</div>",
+    "<div>Jeffrey D. Gatt</div>",
+    "<div>Chief Financial Officer</div>",
+    "<div>Evolution Parking &amp; Guest Services</div>",
+    "<div>Corporate Office:</div>",
+    "<div>4350 W. Cypress St., Ste 250</div>",
+    "<div>Tampa, Florida 33607</div>",
+    "<div>Mobile: (248) 752-7376</div>",
+    "<div>www.EvolutionPGS.com</div>",
+    "<div>We’re Hiring - Visit our Careers Page</div>",
+    "<div>Please experience our Video at: https://vimeo.com/647381866</div>",
+    "<div>Offices: Tampa Bay Area, Chicago, Miami, Houston, Atlanta</div>",
+    "<div>Please consider the environment before printing this email.</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Jeff Gatt", senderEmail: "jgatt@evolutionpgs.com" });
+  assert.match(peeled.visibleText, /funding on Monday morning/);
+  assert.doesNotMatch(peeled.visibleText, /Warm Regards/);
+  assert.doesNotMatch(peeled.visibleText, /Chief Financial Officer/);
+  assert.doesNotMatch(peeled.visibleText, /752-7376/);
+  assert.doesNotMatch(peeled.visibleText, /environment before printing/);
+  assert.match(peeled.signature, /Chief Financial Officer/);
+  assert.match(peeled.signature, /Warm Regards/);
+});
+
 test("peelEmail returns the remembered result for the same body and hints", () => {
   const body = "<div>Sounds good, see you then.</div><div>Thanks,<br>Maya</div>";
   const hints = { senderEmail: "maya@example.com", senderName: "Maya" };

@@ -73,7 +73,7 @@ export const GmailSync = {
       if (threads.length === 0) throw failureOf(error);
     }
     const mapped = mapThreads(threads, email, detail !== "full");
-    if (detail === "full") {
+    if (detail === "full" && !options.skipInlineImages) {
       // Inline images are extra round trips (one per image). Hand the text over first so the
       // bubble is never held on a logo; the images land in a second pass.
       if (options.onBody && threadsNeedCid(threads)) {
@@ -416,6 +416,8 @@ export const GmailSync = {
 export type HydrateOptions = {
   /** Full fetches only: called with the text bodies before inline images are fetched. Skipped when there are none. */
   onBody?: (mail: SyncedMail) => Promise<void> | void;
+  /** Full fetches only: return the words and HTML, and do not fetch inline images. */
+  skipInlineImages?: boolean;
 };
 
 function threadsNeedCid(threads: GmailThread[]): boolean {

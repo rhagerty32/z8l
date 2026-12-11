@@ -25,12 +25,12 @@ export type SpaceBackfillPage = {
   skipped?: boolean;
 };
 
-export function spaceBackfillRequest(request: unknown): { query: string; pageToken?: string } | null {
+export function spaceBackfillRequest(request: unknown): { query: string; pageToken?: string; light?: boolean } | null {
   if (!request || typeof request !== "object") return null;
-  const { query, pageToken } = request as { query?: unknown; pageToken?: unknown };
+  const { query, pageToken, light } = request as { query?: unknown; pageToken?: unknown; light?: unknown };
   if (typeof query !== "string") return null;
   const trimmed = query.trim();
   if (!trimmed || trimmed.length > MAX_SPACE_QUERY) return null;
   if (pageToken !== undefined && pageToken !== null && (typeof pageToken !== "string" || pageToken.length > 500)) return null;
-  return { query: trimmed, ...(typeof pageToken === "string" && pageToken ? { pageToken } : {}) };
+  return { query: trimmed, ...(typeof pageToken === "string" && pageToken ? { pageToken } : {}), ...(light === true ? { light: true } : {}) };
 }

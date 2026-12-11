@@ -477,6 +477,10 @@
   background: var(--inv-going-soft);
   color: var(--inv-going);
 }
+.inv-status.is-declined {
+  background: var(--inv-tone-muted-bg);
+  color: var(--inv-tone-muted-ink);
+}
 .inv-status.is-conflict {
   background: var(--inv-conflict-soft);
   color: var(--inv-conflict);

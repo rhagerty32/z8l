@@ -248,6 +248,8 @@
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--sp-divider);
   min-width: 0;
+  position: relative;
+  z-index: 4;
 }
 .sp-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sp-crumbs > svg { width: 12px; height: 12px; color: var(--sp-text-3); stroke-width: 1.75; flex: none; }
@@ -598,22 +600,40 @@ button.sp-members:hover .sp-t-count { color: var(--sp-accent); }
 .sp-note-box textarea::placeholder { color: var(--sp-text-3); }
 
 /* ---- Building ---- */
-.sp-buildpill {
+.sp-sync-icon {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  width: 26px;
   height: 26px;
-  padding: 0 11px 0 9px;
-  border-radius: 13px;
-  background: var(--sp-chip-on-bg);
-  color: var(--sp-chip-on-text);
-  align-self: flex-start;
-  max-width: 100%;
+  margin-left: 4px;
+  color: var(--sp-text-2);
+  outline: none;
+  cursor: default;
 }
-.sp-buildpill > svg:not(.sp-spin) { width: 13px; height: 13px; color: var(--sp-accent); stroke-width: 1.75; }
-.sp-buildwrap { padding: 0 28px 18px; display: flex; }
-.sp-share-sync { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 22px 0; }
-.sp-share-sync .sp-progress { width: min(280px, 100%); }
+.sp-sync-pop {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: 240px;
+  padding: 10px 12px;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--sp-bg-elev);
+  border: 1px solid var(--sp-divider);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+.sp-sync-icon:hover .sp-sync-pop,
+.sp-sync-icon:focus-visible .sp-sync-pop,
+.sp-sync-icon:focus-within .sp-sync-pop { display: flex; }
+.sp-sync-block { display: flex; flex-direction: column; gap: 4px; }
+.sp-sync-person { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sp-sync-person .sp-progress { flex: 1 1 auto; width: auto; min-width: 48px; }
+.sp-sync-person-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .sp-progress { height: 4px; border-radius: 2px; background: var(--sp-track); overflow: hidden; }
 .sp-progress > span { display: block; height: 100%; border-radius: 2px; background: var(--sp-accent); transition: width 0.3s var(--ease-out); }
 .sp-stage { display: flex; align-items: flex-start; gap: 10px; }

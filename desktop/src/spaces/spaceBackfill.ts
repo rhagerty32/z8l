@@ -48,7 +48,6 @@ export function historyQueries(rules: SpaceRules, keys?: string[], opts?: { newe
     .map((x) => (x.startsWith("@") ? `-from:${x.slice(1)}` : x.endsWith("@") ? "" : `-from:${x}`))
     .filter(Boolean)
     .join(" ");
-  // Collaborative Spaces only share the last 90 days, so their history pass never asks Gmail for older mail.
   const days = opts?.newerThanDays;
   const window = days && Number.isInteger(days) && days > 0 ? `newer_than:${days}d` : "";
   const queries: string[] = [];
@@ -66,7 +65,9 @@ export function historyQueries(rules: SpaceRules, keys?: string[], opts?: { newe
 
 /** Queries still to run: new rules not yet started, plus any with a saved page token. */
 export function pendingQueries(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }): string[] {
-  const fresh = historyQueries(space.rules, newRuleKeys(space), space.shared ? { newerThanDays: 90 } : undefined);
+  // A shared Space that finished under the old 90-day search runs once more, with no date cap.
+  const keys = space.shared && !space.backfill.coveredKey.includes("share:full") ? rulesKey(space.rules) : newRuleKeys(space);
+  const fresh = historyQueries(space.rules, keys);
   const cursors = space.backfill.cursors;
   return fresh.filter((q) => cursors[q] !== "");
 }
@@ -76,10 +77,16 @@ export function startLocal(backfill: SpaceBackfill, now: number): SpaceBackfill 
 }
 
 /** Stage 1 done. Goes to history when Gmail has anything new to search, else straight to done. */
-export function finishLocal(space: Pick<Space, "rules" | "backfill">, found: number, ms: number, now: number): SpaceBackfill {
+function coveredKeys(space: { rules: Space["rules"]; shared?: unknown }): string[] {
+  const keys = rulesKey(space.rules);
+  if (space.shared) keys.push("share:full");
+  return keys;
+}
+
+export function finishLocal(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }, found: number, ms: number, now: number): SpaceBackfill {
   const base = { ...space.backfill, localFound: found, localMs: Math.max(0, Math.round(ms)) };
-  if (pendingQueries({ rules: space.rules, backfill: base }).length === 0) {
-    return { ...base, status: "done", coveredKey: rulesKey(space.rules), finishedAt: now };
+  if (pendingQueries({ ...space, backfill: base }).length === 0) {
+    return { ...base, status: "done", coveredKey: coveredKeys(space), finishedAt: now };
   }
   return { ...base, status: "history" };
 }
@@ -90,8 +97,8 @@ export function recordPage(backfill: SpaceBackfill, query: string, next: string,
 }
 
 /** Every query finished: remember what was covered, forget the cursors. */
-export function finishHistory(space: Pick<Space, "rules" | "backfill">, meetings: number, now: number): SpaceBackfill {
-  return { ...space.backfill, status: "done", coveredKey: rulesKey(space.rules), cursors: {}, finishedAt: now, meetingsMatched: meetings };
+export function finishHistory(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }, meetings: number, now: number): SpaceBackfill {
+  return { ...space.backfill, status: "done", coveredKey: coveredKeys(space), cursors: {}, finishedAt: now, meetingsMatched: meetings };
 }
 
 /** Quit mid-pass: on launch, local/history resume from the saved cursors; nothing restarts from page one. */
@@ -120,7 +127,7 @@ export function buildStages(space: Pick<Space, "rules" | "backfill">, calendar: 
   const stages: BuildStage[] = [
     { id: "local", state: localDone ? "done" : "run" },
     { id: "gmail", state: gmailDone ? "done" : localDone ? "run" : "wait" },
-    { id: "calendar", state: calDone && gmailDone ? "done" : localDone ? "run" : "wait" },
+    { id: "calendar", state: calDone && gmailDone ? "done" : "wait" },
     { id: "topics", state: gmailDone ? "done" : "wait" },
   ];
   const percent = Math.round((localDone ? 25 : 5) + gmailFrac * 45 + (calDone && gmailDone ? 15 : calendar.done ? 15 : 0) + (gmailDone ? 15 : 0));

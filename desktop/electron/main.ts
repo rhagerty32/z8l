@@ -74,6 +74,7 @@ import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
+import { gmailUsage } from "./gmailApi.js";
 import { applyLocalSearchEnabled, currentLocalSearchPref, startLocalSearch } from "./localSearchHost.js";
 import { startTypingBench } from "./localSearchBench.js";
 import { syncMailWatchAgent } from "./mailWatchInstall.js";
@@ -498,6 +499,7 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:check-mail", () => syncWorker.checkMail());
+  ipcMain.handle("z8l:gmail-usage", () => gmailUsage());
   ipcMain.handle("z8l:sync-part", (_event, part: unknown) => syncWorker.syncPart(part));
   ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
   ipcMain.handle("z8l:prefetch-older", (_event, request: unknown) => {

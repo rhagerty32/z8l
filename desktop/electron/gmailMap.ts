@@ -897,7 +897,9 @@ function mapThread(
   const last = mapped.at(-1);
   const mailbox = mailboxFromLabels(allLabels);
   if (!last || !mailbox) return null;
-  const latestLabels = new Set(gmailMessages.at(-1)?.labelIds ?? []);
+  // A reply draft is the newest message and only has the DRAFT label. The Inbox tab stays with the last real message.
+  const tabMessage = [...gmailMessages].reverse().find((message) => !(message.labelIds ?? []).includes("DRAFT")) ?? gmailMessages.at(-1);
+  const latestLabels = new Set(tabMessage?.labelIds ?? []);
   unread = threadUnreadWithoutReactions(mapped, unread);
   const lastVisible = [...mapped].reverse().find((message) => !isHiddenReaction(message, mapped)) ?? last;
   const conversation: Conversation = withMessageFace(

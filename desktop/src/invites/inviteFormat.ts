@@ -216,7 +216,13 @@ const REPLY_WORD: Record<InvitePartstat, string> = { accepted: "accepted", decli
  */
 export function invitePill(face: ConversationInvite, access: CalendarAccessLevel, now: number, conflict = false): InvitePill {
   if (face.state === "canceled") return { kind: "canceled", label: "Canceled" };
-  if (face.state === "reply") return { kind: "replied", label: `${first(face.replyFrom)} ${REPLY_WORD[face.replyPartstat ?? "needsAction"]}` };
+  if (face.state === "reply") {
+    const part = face.replyPartstat ?? "needsAction";
+    const label = `${first(face.replyFrom)} ${REPLY_WORD[part]}`;
+    if (part === "declined") return { kind: "declined", label };
+    if (part === "tentative") return { kind: "maybe", label };
+    return { kind: "replied", label };
+  }
   const past = face.endMs < now;
   if (face.rsvp === "accepted") return { kind: "going", label: "Going" };
   if (face.rsvp === "tentative") return { kind: "maybe", label: "Maybe" };

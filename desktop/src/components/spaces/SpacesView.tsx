@@ -47,7 +47,7 @@ import { useSeen } from "../useSeen";
 import { ThreadWorkspace } from "../ThreadWorkspace";
 import type { Space, SpaceRules } from "../../spaces/spaceTypes";
 import { SPACE_TABS } from "../../spaces/spaceTypes";
-import { getSpacesState, loadSpaces, spacesActions, useSpaces } from "../../spaces/spacesStore";
+import { ensureSpaceHistory, getSpacesState, loadSpaces, spacesActions, useSpaces } from "../../spaces/spacesStore";
 import { backFromSpaceThread, useSpaceThreadHistory } from "../../spaces/spaceThreadBack";
 import { liveSpaces } from "../../spaces/spaceCloud";
 import { matchSpace, selfSet } from "../../spaces/spaceMatch";
@@ -68,36 +68,74 @@ import { PersonProfilePopover, profileAnchorRect } from "../PersonProfilePopover
 import { GroupHead, PersonAvatar, Prop, RailSec, SpaceThumbView, Spinner, formatBytes, personFor, shortDay } from "./spaceUi";
 import { useSpaceData, type SpaceData } from "./useSpaceData";
 import { SpaceConfigure } from "./SpaceConfigure";
-import { FilterSelect, MemberStack, SharedPill, SharedReader, SharedThreadRow } from "./SharedParts";
+import { FilterSelect, MemberStack, SharedPill, SharedReader, SharedThreadRow, ThreadOwners } from "./SharedParts";
 import { pullShared, sharedActions, useShared, useSharedView } from "../../spaces/sharedStore";
-import { mergeThreads, shareProgress } from "../../spaces/sharedModel";
+import { mergeThreads, shareProgress, threadOwnerIds } from "../../spaces/sharedModel";
+import { useThreadCensus } from "./useThreadCensus";
 import { lazyView } from "../lazyView";
 import "./spaces.css";
 
 const AttachmentPreview = lazyView(() => import("../AttachmentPreview"), "AttachmentPreview");
 
-/** A quiet bar while anyone in this Space is still sharing mail. The list stays usable. */
-function ShareProgress({ spaceId }: { spaceId: string }) {
-  const local = useShared((s) => s.localSync[spaceId]);
-  const view = useSharedView({ shared: { spaceId, role: "member", orgDomain: "" } });
+function useShareProgress(spaceId: string | undefined) {
+  const local = useShared((s) => (spaceId ? s.localSync[spaceId] : undefined));
+  const view = useSharedView(spaceId ? { shared: { spaceId, role: "member", orgDomain: "" } } : null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 5000);
     return () => window.clearInterval(timer);
   }, []);
-  const progress = view ? shareProgress(view.members, local, now) : null;
-  if (!progress) return null;
-  const width = Math.round(Math.min(1, Math.max(0.04, progress.done / Math.max(progress.total, 1))) * 100);
+  if (!spaceId) return null;
+  return shareProgress(view?.members ?? [], local, now);
+}
+
+/** A spinner beside Configure while this Space is building or anyone is sharing mail. */
+function ShareSyncIcon({ space, data }: { space: Space; data: SpaceData }) {
+  const progress = useShareProgress(space.shared?.spaceId);
+  const building = isBuilding(space.backfill);
+  const calendar = useSpaces((s) => s.calendar);
+  if (!progress && !building) return null;
+  const { percent } = building ? buildStages(space, { granted: calendar.granted, done: false }) : { percent: 0 };
+  const history = `Pulling older history from Gmail${data.calendarOn ? " and Calendar" : ""} · ${space.backfill.historyFound} threads found`;
+  const label = [building ? `Building this Space, ${percent} percent` : "", progress?.text ?? ""].filter(Boolean).join(". ");
   return (
-    <div className="sp-share-sync">
-      <span className="sp-buildpill" role="status">
-        <Spinner />
-        <span className="sp-t-notice-strong">{progress.text}</span>
+    <span className="sp-sync-icon" tabIndex={0} role="status" aria-label={label}>
+      <Spinner />
+      <span className="sp-sync-pop">
+        {building ? (
+          <span className="sp-sync-block">
+            <span className="sp-sync-person-line">
+              <span className="sp-t-chip-name">Building this Space</span>
+              <span className="sp-t-count sp-c3">{percent}%</span>
+            </span>
+            <span className="sp-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+              <span style={{ width: `${percent}%` }} />
+            </span>
+            <span className="sp-t-count sp-c3">{history}</span>
+          </span>
+        ) : null}
+        {progress ? (
+          <span className="sp-sync-block">
+            <span className="sp-t-label">Sharing mail</span>
+            {progress.people.map((person) => {
+              const pct = person.total > 0 ? Math.min(100, Math.round((person.done / person.total) * 100)) : 0;
+              const name = person.isMe ? `${person.name} (you)` : person.name;
+              return (
+                <span key={`${person.name}:${person.isMe ? "me" : "them"}`} className="sp-sync-block">
+                  <span className="sp-sync-person-line">
+                    <span className="sp-t-chip-name sp-trunc">{name}</span>
+                    <span className="sp-t-count sp-c3">{pct}%</span>
+                  </span>
+                  <span className="sp-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={name}>
+                    <span style={{ width: `${pct}%` }} />
+                  </span>
+                </span>
+              );
+            })}
+          </span>
+        ) : null}
       </span>
-      <div className="sp-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done} aria-label={progress.text}>
-        <span style={{ width: `${width}%` }} />
-      </div>
-    </div>
+    </span>
   );
 }
 
@@ -123,7 +161,7 @@ export function SpacesView() {
   useEffect(() => {
     if (!sharedId) return;
     void pullShared();
-    const timer = window.setInterval(() => void pullShared(), 5000);
+    const timer = window.setInterval(() => void pullShared(), 1000);
     return () => window.clearInterval(timer);
   }, [sharedId]);
   useEffect(() => {
@@ -149,7 +187,6 @@ export function SpacesView() {
                 setPicked(new Set());
               }}
             />
-            {space.shared ? <ShareProgress spaceId={space.shared.spaceId} /> : null}
             {tab === "configure" || configuring ? (
               <SpaceConfigure space={space} data={data} />
             ) : tab === "overview" ? (
@@ -193,10 +230,11 @@ function NoSpace({ hasSpaces }: { hasSpaces: boolean }) {
 function SpaceTopBar({ space, data, selected, onClear, onDone }: { space: Space; data: SpaceData; selected: number; onClear: () => void; onDone: () => void }) {
   const tab = useSpaces((s) => s.tab);
   const shared = useSharedView(space);
+  const census = useThreadCensus(space, data);
   const people = useAppSelector((s) => s.people);
   const counts: Record<string, number | null> = {
     overview: null,
-    threads: (shared ? sharedThreadCount(data, shared) : data.match.threads.length) || null,
+    threads: census.total || null,
     timeline: null,
     files: data.files.length || null,
     people: data.roster.members.length || null,
@@ -230,6 +268,7 @@ function SpaceTopBar({ space, data, selected, onClear, onDone }: { space: Space;
             {counts[t.id] ? <span className="sp-t-list-count">{counts[t.id]}</span> : null}
           </button>
         ))}
+        <ShareSyncIcon space={space} data={data} />
       </div>
       <span className="sp-grow" />
       {selected ? (
@@ -294,8 +333,25 @@ function openThread(id: string, fromLoops = false) {
   else spacesActions.setTab("threads");
 }
 
+function useOwnerMarks(space: Space, people: SpaceData["people"]) {
+  const shared = useSharedView(space);
+  const roots = useShared((s) => (shared ? (s.reports[shared.spaceId]?.roots ?? EMPTY_ROOTS) : EMPTY_ROOTS));
+  const byRoot = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const thread of shared?.threads ?? []) map.set(thread.rootKey, thread.sources);
+    return map;
+  }, [shared]);
+  return (conversationId: string | undefined) => {
+    if (!shared || !conversationId) return null;
+    const ids = threadOwnerIds(byRoot.get(roots[conversationId] ?? ""), shared.me?.userId ?? null, true);
+    if (ids.length === 0) return null;
+    return <ThreadOwners ids={ids} view={shared} people={people} />;
+  };
+}
+
 function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Space; data: SpaceData; picked: Set<string>; setPicked: (next: Set<string>) => void; onTopic: (topic: string) => void }) {
   const building = isBuilding(space.backfill);
+  const ownerMarks = useOwnerMarks(space, data.people);
   const anchor = useRef<string | null>(null);
   useEffect(() => {
     anchor.current = null;
@@ -358,7 +414,7 @@ function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Spa
           detail={building ? `New Space · ${rulesSummaryShort(space)}. The logo shows once the domain’s icon is fetched.` : undefined}
         />
         {building ? (
-          <BuildingMain space={space} data={data} />
+          <BuildingMain space={space} data={data} ownerMarks={ownerMarks} />
         ) : (
           <>
             <div className="sp-group">
@@ -371,17 +427,17 @@ function SpaceOverview({ space, data, picked, setPicked, onTopic }: { space: Spa
                   </button>
                 }
               >
-                {recent.length ? recent.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} />) : <div className="sp-group-empty sp-t-hint">No mail matches this Space yet. Add a domain or email in Configure.</div>}
+                {recent.length ? recent.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} owners={item.kind === "email" ? ownerMarks(item.conversationID) : null} />) : <div className="sp-group-empty sp-t-hint">No mail matches this Space yet. Add a domain or email in Configure.</div>}
               </GroupHead>
             </div>
             <div className="sp-group">
               <GroupHead icon={<ArrowUpRight aria-hidden />} warn title="You owe them" count={data.loops.youOwe.length} hint="Newest first">
-                {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
+                {data.loops.youOwe.length ? data.loops.youOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} marks={ownerMarks(loop.conversationID)} />) : <div className="sp-group-empty sp-t-hint">Nothing waiting on you.</div>}
               </GroupHead>
             </div>
             <div className="sp-group">
               <GroupHead icon={<ArrowDownLeft aria-hidden />} title="They owe you" count={data.loops.theyOwe.length} hint="Newest first">
-                {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
+                {data.loops.theyOwe.length ? data.loops.theyOwe.map((loop) => <LoopRow key={loop.conversationID} loop={loop} data={data} tl={tl} mail={mail} picked={picked.has(loop.conversationID)} renaming={renamingId === loop.conversationID} menuOpen={menu?.id === loop.conversationID} onPick={(shift) => pick(loop.conversationID, shift)} onMenu={openRowMenu} marks={ownerMarks(loop.conversationID)} />) : <div className="sp-group-empty sp-t-hint">Nobody owes you a reply.</div>}
               </GroupHead>
             </div>
           </>
@@ -443,6 +499,7 @@ function LoopRow({
   menuOpen,
   onPick,
   onMenu,
+  marks,
 }: {
   loop: SpaceData["loops"]["youOwe"][number];
   data: SpaceData;
@@ -453,6 +510,7 @@ function LoopRow({
   menuOpen: boolean;
   onPick: (shift: boolean) => void;
   onMenu: (id: string, x: number, y: number, returnTo: HTMLElement | null) => void;
+  marks?: ReactNode;
 }) {
   const conv = data.match.threads.find((thread) => thread.id === loop.conversationID);
   if (!conv) return null;
@@ -486,6 +544,7 @@ function LoopRow({
           openMenu(box.left + 16, box.bottom - 8, e.currentTarget instanceof HTMLElement ? e.currentTarget : null);
         }
       }}
+      marks={marks}
       check={
         <button
           type="button"
@@ -514,6 +573,7 @@ function SpaceMailRow({
   renaming,
   check,
   more,
+  marks,
   onClick,
   onKeyDown,
   onContextMenu,
@@ -528,6 +588,7 @@ function SpaceMailRow({
   renaming?: boolean;
   check?: ReactNode;
   more?: ReactNode;
+  marks?: ReactNode;
   onClick: (e: ReactMouseEvent) => void;
   onKeyDown?: (e: ReactKeyboardEvent) => void;
   onContextMenu?: (e: ReactMouseEvent<HTMLDivElement>) => void;
@@ -563,6 +624,7 @@ function SpaceMailRow({
         tl={tl}
         wide={false}
         sender={loopSender(faces)}
+        senderMarks={marks}
         subject={renaming ? <ThreadRenameField id={conv.id} value={conv.localTitle?.trim() || conv.subject.trim() || detail} wellClassName="conv-rename-well" /> : detail}
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
         preview={preview}
@@ -615,7 +677,7 @@ function LoopLabels({ labels }: { labels: ReturnType<typeof userLabelsOn> }) {
 
 const KIND_ICON = { email: Mail, meeting: Video, upcoming: Video, note: Sparkles } as const;
 
-function TimelineRow({ item, now, people, clock }: { item: TimelineItem; now: number; people: Record<string, Person>; clock?: boolean }) {
+function TimelineRow({ item, now, people, clock, owners }: { item: TimelineItem; now: number; people: Record<string, Person>; clock?: boolean; owners?: ReactNode }) {
   const Icon = KIND_ICON[item.kind];
   const tagKind = item.kind === "note" ? "is-note" : item.kind === "email" ? "" : `is-${item.kind}`;
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -640,6 +702,7 @@ function TimelineRow({ item, now, people, clock }: { item: TimelineItem; now: nu
         <span className="sp-tl-body">
           <span className="sp-tl-top">
             <span className="sp-t-row-title sp-trunc">{item.title}</span>
+            {owners}
             <span className="sp-grow" />
             {item.tag ? <span className={`sp-tag sp-t-palette-chip ${tagKind}`}>{item.tag}</span> : null}
             <span className="sp-t-row-time sp-c3">{clock && item.kind !== "upcoming" ? new Date(item.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : itemTime(item.at, now, item.kind)}</span>
@@ -983,35 +1046,26 @@ function OverviewRail({ space, data, onTopic }: { space: Space; data: SpaceData;
   );
 }
 
-function BuildingMain({ space, data }: { space: Space; data: SpaceData }) {
-  const local = data.timeline.filter((i) => i.kind === "email").slice(0, 8);
+function BuildingMain({ space, data, ownerMarks }: { space: Space; data: SpaceData; ownerMarks: (id: string | undefined) => ReactNode }) {
+  const emails = data.timeline.filter((i) => i.kind === "email");
+  const local = emails.slice(0, 8);
+  const older = emails.slice(8, 28);
+  const olderRest = Math.max(0, emails.length - 28);
   const ms = space.backfill.localMs;
+  useEffect(() => {
+    ensureSpaceHistory(space.id);
+  }, [space.id]);
   return (
     <>
-      <div className="sp-buildwrap">
-        <span className="sp-buildpill">
-          <Spinner />
-          <span className="sp-t-notice-strong">Building Space</span>
-          <span className="sp-t-notice sp-trunc">· pulling older history from Gmail{data.calendarOn ? " & Calendar" : ""} · {space.backfill.historyFound} threads found</span>
-        </span>
-      </div>
       <div className="sp-group">
         <GroupHead icon={<HardDrive aria-hidden />} title="Already on this Mac" count={data.match.threads.length} hint={ms !== undefined ? `Shown in ${(Math.max(ms, 100) / 1000).toFixed(1)} s` : undefined}>
-          {local.length ? local.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} />) : <div className="sp-group-empty sp-t-hint">Nothing in the local cache yet.</div>}
+          {local.length ? local.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} owners={item.kind === "email" ? ownerMarks(item.conversationID) : null} />) : <div className="sp-group-empty sp-t-hint">Nothing in the local cache yet.</div>}
         </GroupHead>
       </div>
       <div className="sp-group">
         <GroupHead icon={<Cloud aria-hidden />} title="Older history" hint={`Streaming in from Gmail · ${space.backfill.historyFound} found so far`}>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="sp-skel" aria-hidden>
-            <i className="sp-skel-tile" />
-            <span className="sp-skel-lines">
-              <i style={{ width: `${46 - i * 6}%`, height: 10 }} />
-              <i style={{ width: `${72 - i * 8}%`, height: 8 }} />
-            </span>
-            <i style={{ width: 40, height: 8 }} />
-          </div>
-        ))}
+          {older.length ? older.map((item) => <TimelineRow key={item.id} item={item} now={data.now} people={data.people} owners={item.kind === "email" ? ownerMarks(item.conversationID) : null} />) : <div className="sp-group-empty sp-t-hint">No older mail in the local cache yet.</div>}
+          {olderRest > 0 ? <div className="sp-group-empty sp-t-hint">{olderRest} more threads are in the Threads tab.</div> : null}
         </GroupHead>
       </div>
     </>
@@ -1027,6 +1081,7 @@ const STAGE_COPY = {
 
 function BuildingRail({ space, data }: { space: Space; data: SpaceData }) {
   const calendar = useSpaces((s) => s.calendar);
+  const meeting = nextMeeting(data);
   const { stages, percent } = buildStages(space, { granted: calendar.granted, done: false });
   const detail = (id: keyof typeof STAGE_COPY): string => {
     if (id === "local") return `${space.backfill.localFound ?? data.match.threads.length} threads · ${data.roster.members.length} people · ${((space.backfill.localMs ?? 0) / 1000).toFixed(1)} s`;
@@ -1055,7 +1110,9 @@ function BuildingRail({ space, data }: { space: Space; data: SpaceData }) {
         <Prop k="Status" tone="dot">Building</Prop>
         <Prop k="Matched by" icon={<Globe aria-hidden />}>{rulesSummaryShort(space)}</Prop>
         <Prop k="Created" icon={<Clock aria-hidden />}>{shortDay(space.createdAt, data.now)}</Prop>
-        <Prop k="Next meeting" icon={<Calendar aria-hidden />} tone="muted">{calendar.granted ? "Looking in Calendar…" : "Connect Calendar"}</Prop>
+        <Prop k="Next meeting" icon={<Calendar aria-hidden />} tone={meeting ? undefined : "muted"}>
+          {meeting ?? (calendar.granted ? "None scheduled" : "Connect Calendar")}
+        </Prop>
       </RailSec>
     </>
   );
@@ -1092,10 +1149,11 @@ function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: Spa
     const items = mergeThreads(local, shared, roots, filter);
     return q ? items.filter((i) => i.kind === "local" || `${i.thread.subject} ${i.thread.messages.map((m) => `${m.fromName} ${m.snippet}`).join(" ")}`.toLowerCase().includes(q)) : items;
   }, [shared, threads, roots, filter, q]);
-  const total = shared ? sharedThreadCount(data, shared) : data.match.threads.length;
+  const census = useThreadCensus(space, data);
+  const total = census.total;
   const openShared = shared && openRoot ? (merged?.find((i) => i.kind === "shared" && i.thread.rootKey === openRoot) ?? null) : null;
   const inSpace = !openShared && selectedID ? data.match.threadIds.has(selectedID) : false;
-  const row = (t: Conversation) => {
+  const row = (t: Conversation, marks?: ReactNode) => {
     const pinned = space.pins.some((p) => p.kind === "thread" && p.id === t.id);
     return (
       <SpaceMailRow
@@ -1110,6 +1168,7 @@ function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: Spa
           actions().selectConversation(t.id);
         }}
         onKeyDown={(e) => { if (e.key === "Enter") actions().selectConversation(t.id); }}
+        marks={marks}
         more={
           <button
             type="button"
@@ -1141,7 +1200,7 @@ function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: Spa
         {merged && shared
           ? merged.map((item) =>
               item.kind === "local" ? (
-                row(item.conversation.conv)
+                row(item.conversation.conv, shared.me ? <ThreadOwners ids={threadOwnerIds(item.shared?.sources, shared.me.userId, true)} view={shared} people={data.people} /> : null)
               ) : (
                 <SharedThreadRow
                   key={item.id}
@@ -1181,13 +1240,6 @@ function SpaceThreads({ space, data, query, onQuery }: { space: Space; data: Spa
 }
 
 const EMPTY_ROOTS: Record<string, string> = {};
-
-/** My matched threads plus the teammate-only ones (a thread both of us have counts once). */
-function sharedThreadCount(data: SpaceData, shared: NonNullable<ReturnType<typeof useSharedView>>): number {
-  const me = shared.me?.userId ?? "";
-  const teammateOnly = shared.threads.filter((t) => t.sources.length > 0 && !t.sources.includes(me)).length;
-  return data.match.threads.length + teammateOnly;
-}
 
 // ---------------------------------------------------------------------------------------------------
 // Timeline (S3)

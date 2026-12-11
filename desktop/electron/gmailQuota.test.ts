@@ -5,6 +5,7 @@ import {
   backoffDelayMs,
   batchUnits,
   DEFAULT_LIMITS,
+  gmailCallLabel,
   gmailUnits,
   GmailLimiter,
   MAX_ATTEMPTS,
@@ -13,6 +14,28 @@ import {
   shouldRetry,
 } from "./gmailQuota.js";
 import { FakeClock, jsonResponse, tick } from "./testSupport.js";
+
+test("a call in flight is named, and the minute percent uses 6,000 units", async () => {
+  assert.equal(gmailCallLabel("users/me/threads/abc", "full"), "Fetching a full thread");
+  assert.equal(gmailCallLabel("users/me/threads", null), "Listing threads");
+  assert.equal(gmailCallLabel("users/me/messages/abc/attachments/xyz", null), "Fetching a file");
+  const clock = new FakeClock();
+  const limiter = new GmailLimiter({ clock });
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const pending = limiter.run(600, () => held, Priority.interactive, "Fetching a full thread");
+  await tick();
+  const snap = limiter.activity();
+  assert.equal(snap.jobs.length, 1);
+  assert.equal(snap.jobs[0]?.label, "Fetching a full thread");
+  assert.equal(snap.jobs[0]?.state, "run");
+  assert.equal(snap.units, 600);
+  release();
+  await pending;
+  assert.equal(limiter.activity().jobs.length, 0);
+});
 
 test("unit costs match Gmail's published table, with full reads at 3x metadata", () => {
   assert.equal(gmailUnits("threads.get", "metadata"), 40);

@@ -135,9 +135,21 @@ function memberSync(row: Row): { done: number; total: number; at: number } | nul
   return { done: Math.max(0, n(row.sync_done)), total, at };
 }
 
-export type ShareProgress = { text: string; done: number; total: number };
+export type ShareBeat = { name: string; isMe: boolean; done: number; total: number };
+export type ShareProgress = { text: string; done: number; total: number; people: ShareBeat[] };
 
-const SHARE_FRESH_MS = 60_000;
+const SHARE_FRESH_MS = 90_000;
+
+export function activeShare(
+  member: { isMe: boolean; sync: SharedMember["sync"] },
+  local: { done: number; total: number; at: number } | null | undefined,
+  now: number,
+): { done: number; total: number } | null {
+  const beat = member.isMe && local && local.total > 0 ? local : member.sync;
+  if (!beat || beat.total <= 0 || beat.done >= beat.total) return null;
+  if (now - beat.at >= SHARE_FRESH_MS || beat.at - now >= SHARE_FRESH_MS) return null;
+  return { done: beat.done, total: beat.total };
+}
 
 /** The line and bar for shares that are still running. My local beat wins over the server copy of me. */
 export function shareProgress(
@@ -145,13 +157,12 @@ export function shareProgress(
   local: { done: number; total: number; at: number } | null | undefined,
   now: number,
 ): ShareProgress | null {
-  const live: { name: string; isMe: boolean; done: number; total: number }[] = [];
+  const live: ShareBeat[] = [];
   let sawMe = false;
   for (const member of members) {
-    const beat = member.isMe && local && local.total > 0 ? local : member.sync;
     if (member.isMe) sawMe = true;
-    if (!beat || beat.total <= 0 || beat.done >= beat.total) continue;
-    if (now - beat.at >= SHARE_FRESH_MS || beat.at - now >= SHARE_FRESH_MS) continue;
+    const beat = activeShare(member, local, now);
+    if (!beat) continue;
     live.push({ name: member.name, isMe: member.isMe, done: beat.done, total: beat.total });
   }
   if (!sawMe && local && local.total > 0 && local.done < local.total && now - local.at < SHARE_FRESH_MS) {
@@ -163,9 +174,9 @@ export function shareProgress(
   if (live.length === 1) {
     const beat = live[0]!;
     const who = beat.isMe ? "Sharing your mail" : `${firstName(beat.name)} is sharing mail`;
-    return { text: `${who} · ${beat.done} of ${beat.total}`, done: beat.done, total: beat.total };
+    return { text: who, done: beat.done, total: beat.total, people: live };
   }
-  return { text: `${live.length} people are sharing mail · ${done} of ${total}`, done, total };
+  return { text: `${live.length} people are sharing mail`, done, total, people: live };
 }
 
 /** Build the view of one shared Space. `names` maps lowercase email → display name from local people. */
@@ -370,6 +381,47 @@ export function mergeThreads<C extends { id: string; lastAt: number }>(
     }
   }
   return out.sort((a, b) => b.lastAt - a.lastAt);
+}
+
+/** Integer percents that add to 100. The denominator is the sum of the counts, so a thread in two inboxes counts in both. */
+export function sharePercents(counts: readonly number[]): number[] {
+  const sum = counts.reduce((n, c) => n + Math.max(0, c), 0);
+  if (sum <= 0) return counts.map(() => 0);
+  const exact = counts.map((c) => (Math.max(0, c) / sum) * 100);
+  const out = exact.map((n) => Math.floor(n));
+  let left = 100 - out.reduce((n, c) => n + c, 0);
+  const order = exact
+    .map((n, i) => ({ i, frac: n - Math.floor(n) }))
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (const row of order) {
+    if (left <= 0) break;
+    if ((counts[row.i] ?? 0) <= 0) continue;
+    out[row.i] = (out[row.i] ?? 0) + 1;
+    left -= 1;
+  }
+  return out;
+}
+
+/** One count for the thread list. A thread in two inboxes counts once in `total` and once for each person. */
+export function countMergedThreads<C extends { id: string; lastAt: number }>(
+  items: readonly MergedItem<C>[],
+  me: string | null,
+): { total: number; byUser: Map<string, number> } {
+  const byUser = new Map<string, number>();
+  for (const item of items) {
+    const owners = item.kind === "local"
+      ? threadOwnerIds(item.shared?.sources, me, true)
+      : threadOwnerIds(item.thread.sources, me, false);
+    for (const id of new Set(owners)) byUser.set(id, (byUser.get(id) ?? 0) + 1);
+  }
+  return { total: items.length, byUser };
+}
+
+/** People who have this thread. A local row counts me even before my upload lands. */
+export function threadOwnerIds(sources: readonly string[] | undefined, me: string | null, local: boolean): string[] {
+  const rest = (sources ?? []).filter((id) => id !== me);
+  if (local && me) return [me, ...rest];
+  return [...(sources ?? [])];
 }
 
 /** "Tanner Pratt's inbox" for the read-only footer: the first teammate whose inbox holds the thread. */

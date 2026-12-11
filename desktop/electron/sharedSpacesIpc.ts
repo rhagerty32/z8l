@@ -7,7 +7,6 @@ import { spacesCloud } from "./spacesIpc.js";
 import type { syncWorker as SyncWorkerInstance } from "./syncWorker.js";
 import { uiPreviewConfig } from "./config.js";
 import { mailStore } from "./mailStore.js";
-import { Priority } from "./gmailQuota.js";
 import { broadcastToWindows } from "./ipcSend.js";
 
 let engine: SharedSpaces | null = null;
@@ -18,7 +17,9 @@ function sharedSpaces(worker: typeof SyncWorkerInstance): SharedSpaces {
     cloud: spacesCloud(),
     db: new SharedSpacesDb(sharedSpacesDbPath()),
     readThread: (id) => mailStore.readThread(id),
-    hydrate: (id) => worker.hydrateThread(id, Priority.background),
+    hydrate: (ids) => worker.hydrateShareBodies(ids),
+    holdGmail: () => worker.holdShareGmail(),
+    releaseGmail: () => worker.releaseShareGmail(),
     attachmentBytes: (messageId, attachmentId, max) => worker.sharedAttachmentBytes(messageId, attachmentId, max),
     ownAddresses: () => worker.ownAddresses(),
     upload: async (url, headers, bytes) => {

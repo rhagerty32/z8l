@@ -1,14 +1,14 @@
 import { SharedThreadBadge } from "./spaces/SharedLite";
 import { inviteRowTitle } from "../invites/inviteFormat";
 import { partialSnippetText } from "../partialSnippet";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
 import { createPortal } from "react-dom";
 import { desktopAPI } from "../desktopApi";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { CopyLinkItems } from "./CopyLinkItems";
-import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview } from "../emailHtml";
+import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, parseForwardedThread, type ForwardedNote } from "../emailHtml";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
@@ -1243,6 +1243,14 @@ function TimelineRow({
   if (item.kind === "message") {
     const runRole = "runRole" in item && item.runRole ? item.runRole : "solo";
     return (
+      <>
+      <ForwardedNotes
+        message={item.message}
+        people={state.people}
+        compact={compact}
+        findQuery={findQuery}
+        findHit={findHit}
+      />
       <Bubble
         message={item.message}
         motionKey={motionKey}
@@ -1261,6 +1269,7 @@ function TimelineRow({
         onForward={onForward}
         onViewRaw={onViewRaw}
       />
+      </>
     );
   }
   return (
@@ -1316,8 +1325,15 @@ function TimelineRow({
                 }
                 const message = content.entry.message;
                 return (
+                  <Fragment key={message.id}>
+                  <ForwardedNotes
+                    message={message}
+                    people={state.people}
+                    compact
+                    findQuery={findQuery}
+                    findHit={findHit}
+                  />
                   <Bubble
-                    key={message.id}
                     message={message}
                     person={personForEmail(state.people, message.from)}
                     threadMessages={state.messages[message.conversationID] ?? []}
@@ -1337,6 +1353,7 @@ function TimelineRow({
                     onForward={onForward}
                     onViewRaw={onViewRaw}
                   />
+                  </Fragment>
                 );
               })}
             </div>
@@ -1414,8 +1431,15 @@ function SenderDigest({
       ) : null}
       {expanded
         ? item.messages.map((message, index) => (
+            <Fragment key={message.id}>
+            <ForwardedNotes
+              message={message}
+              people={state.people}
+              compact={compact}
+              findQuery={findQuery}
+              findHit={findHit}
+            />
             <Bubble
-              key={message.id}
               message={message}
               person={person}
               threadMessages={item.messages}
@@ -1432,6 +1456,7 @@ function SenderDigest({
               onForward={onForward}
               onViewRaw={onViewRaw}
             />
+            </Fragment>
           ))
         : null}
     </div>
@@ -2422,6 +2447,256 @@ function GridFullScreen({ html, onClose }: { html: string; onClose: () => void }
     </div>,
     document.body,
   );
+}
+
+function ForwardedNotes({
+  message,
+  people,
+  compact,
+  findQuery,
+  findHit,
+}: {
+  message: Message;
+  people: Record<string, Person>;
+  compact?: boolean;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+}) {
+  const notes = useMemo(
+    () => parseForwardedThread(message.rawHtmlBody ?? ""),
+    [message.rawHtmlBody],
+  );
+  if (!notes.length) return null;
+  return (
+    <div className="forward-run">
+      <div className="forward-run-rule" role="separator">
+        <Forward size={12} />
+        <span>Forwarded</span>
+      </div>
+      {notes.map((note, index) => (
+        <ForwardedBubble
+          key={`${message.id}:fwd:${index}`}
+          note={note}
+          source={message}
+          people={people}
+          compact={compact}
+          findQuery={findQuery}
+          findHit={findHit}
+        />
+      ))}
+      <div className="forward-run-rule is-end" role="separator">
+        <span>End of forwarded</span>
+      </div>
+    </div>
+  );
+}
+
+function ForwardedBubble({
+  note,
+  source,
+  people,
+  compact,
+  findQuery,
+  findHit,
+}: {
+  note: ForwardedNote;
+  source: Message;
+  people: Record<string, Person>;
+  compact?: boolean;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+}) {
+  const searchTerms = useSearchTerms();
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
+  const [rawSection, setRawSection] = useState<RawSection | null>(null);
+  const known = note.email ? personForEmail(people, note.email) : undefined;
+  const person: Person = known ?? {
+    name: note.name,
+    email: note.email,
+    initials: initialsFrom(note.name),
+    color: "gray",
+  };
+  const name = known?.name || note.name;
+  const plain = editorPlainText(note.html);
+  const sentAt = forwardedIso(note.sent) || source.sentAt;
+  const closeMenu = () => setMenu(null);
+  const finish = () => {
+    const target = bubbleRef.current;
+    closeMenu();
+    if (target) restoreContextMenuFocus(target);
+  };
+  return (
+    <div
+      className={compact ? "bubble-row is-in is-compact is-forwarded" : "bubble-row is-in is-forwarded"}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setMenu({ x: event.clientX, y: event.clientY, returnTo: bubbleRef.current });
+      }}
+    >
+      <div className="bubble-avatar">
+        <Avatar person={{ ...person, name }} size={compact ? 22 : 28} title={note.email || name} />
+      </div>
+      <div className="bubble-col">
+        <div className="bubble-meta">
+          <strong className="bubble-name">
+            <HighlightedText text={name} terms={searchTerms} />
+          </strong>
+          {note.sent ? <time>{forwardedWhen(note.sent)}</time> : null}
+        </div>
+        <div
+          ref={bubbleRef}
+          tabIndex={-1}
+          className="bubble"
+          role="group"
+          aria-label={`Forwarded message from ${name}`}
+        >
+          <HtmlBody
+            html={note.html}
+            findQuery={findQuery}
+            findHit={findHit}
+            messageID={source.id}
+            terms={searchTerms}
+            senderName={name}
+          />
+        </div>
+      </div>
+      {menu ? (
+        <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={closeMenu}>
+          <MenuSubmenu label="Copy" icon={<Copy size={14} strokeWidth={1.75} />}>
+            <MenuItem
+              icon={<Copy size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                void navigator.clipboard.writeText(formatCopiedMessage(name, sentAt, plain));
+                finish();
+              }}
+            >
+              Copy message
+            </MenuItem>
+            <MenuItem
+              icon={<Quote size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                void navigator.clipboard.writeText(quotedLines(plain));
+                finish();
+              }}
+            >
+              Copy as quote
+            </MenuItem>
+          </MenuSubmenu>
+          <MenuDivider />
+          <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
+            <div className="menu-kicker">Raw</div>
+            <MenuItem
+              onClick={() => {
+                setRawSection("headers");
+                closeMenu();
+              }}
+            >
+              Headers
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                setRawSection("plain");
+                closeMenu();
+              }}
+            >
+              Plain body
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                setRawSection("html");
+                closeMenu();
+              }}
+            >
+              Rendered HTML
+            </MenuItem>
+          </MenuSubmenu>
+        </ContextMenu>
+      ) : null}
+      {rawSection ? (
+        <ForwardedRawSheet
+          note={note}
+          source={source}
+          plain={plain}
+          sentAt={sentAt}
+          section={rawSection}
+          returnFocus={bubbleRef.current}
+          onSection={setRawSection}
+          onClose={() => setRawSection(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function ForwardedRawSheet({
+  note,
+  source,
+  plain,
+  sentAt,
+  section,
+  returnFocus,
+  onSection,
+  onClose,
+}: {
+  note: ForwardedNote;
+  source: Message;
+  plain: string;
+  sentAt: string;
+  section: RawSection;
+  returnFocus: HTMLElement | null;
+  onSection: (section: RawSection) => void;
+  onClose: () => void;
+}) {
+  const state = getState();
+  const conversation = state.conversations.find((item) => item.id === source.conversationID);
+  if (!conversation) return null;
+  const from = note.email || note.name;
+  const message: Message = {
+    id: `${source.id}:fwd`,
+    conversationID: source.conversationID,
+    from,
+    fromName: note.name,
+    sentAt,
+    body: plain,
+    recipientEmails: [],
+    attachments: [],
+    htmlBody: note.html,
+    rawHtmlBody: note.html,
+  };
+  const people = {
+    ...state.people,
+    [from.toLowerCase()]: { ...(state.people[from.toLowerCase()] ?? {}), name: note.name },
+  };
+  return (
+    <RawMessageSheet
+      state={{ people }}
+      conversation={{ ...conversation, subject: note.subject || conversation.subject }}
+      message={message}
+      section={section}
+      focusKey={section}
+      returnFocus={returnFocus}
+      onSection={onSection}
+      onClose={onClose}
+    />
+  );
+}
+
+function forwardedIso(sent: string): string {
+  const cleaned = sent.replace(/^[A-Za-z]+,\s*/, "").trim();
+  const time = Date.parse(cleaned);
+  return Number.isNaN(time) ? "" : new Date(time).toISOString();
+}
+
+function forwardedWhen(sent: string): string {
+  const iso = forwardedIso(sent);
+  if (!iso) return sent.trim();
+  const date = new Date(iso);
+  const clock = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === new Date().toDateString()) return clock;
+  const day = date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${day}, ${clock}`;
 }
 
 function HtmlBody({

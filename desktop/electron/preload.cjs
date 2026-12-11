@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld("z8l", {
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),
   resync: () => ipcRenderer.invoke("z8l:resync"),
   checkMail: () => ipcRenderer.invoke("z8l:check-mail"),
+  gmailUsage: () => ipcRenderer.invoke("z8l:gmail-usage"),
   syncPart: (part) => ipcRenderer.invoke("z8l:sync-part", part),
   loadOlder: (request) => ipcRenderer.invoke("z8l:load-older", request),
   prefetchOlder: (request) => ipcRenderer.invoke("z8l:prefetch-older", request),

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import {
   activityText,
   firstName,
+  countMergedThreads,
+  sharePercents,
   mergeThreads,
+  threadOwnerIds,
   nameFromEmail,
   shareProgress,
   sharedViewOf,
@@ -65,6 +68,9 @@ test("merge: my threads fold with their shared root; teammate-only threads appea
   assert.ok(fees?.kind === "local" && fees.shared?.rootKey === hex(1));
   assert.deepEqual(fees?.via.length, 1, "Tanner also shares it");
   assert.equal(all.filter((i) => i.kind === "shared" && i.thread.rootKey === hex(1)).length, 0, "folded, not duplicated");
+  const me = view.me?.userId ?? "";
+  const tanner = view.members.find((m) => m.email === "tanner@spotparking.com")!.userId;
+  assert.deepEqual(threadOwnerIds(fees?.kind === "local" ? fees.shared?.sources : [], me, true), [me, tanner]);
   assert.ok(all.some((i) => i.kind === "shared" && i.thread.rootKey === hex(10)));
   for (let i = 1; i < all.length; i++) assert.ok(all[i - 1]!.lastAt >= all[i]!.lastAt);
 
@@ -79,6 +85,22 @@ test("merge: my threads fold with their shared root; teammate-only threads appea
 
   const hidden = mergeThreads(local, view, roots, "everyone", new Set(["ep-fees"]));
   assert.ok(!hidden.some((i) => i.id === "ep-fees"));
+
+  const census = countMergedThreads(all, me);
+  assert.equal(census.total, all.length);
+  assert.equal(census.byUser.get(me), all.filter((item) => item.kind === "local").length + all.filter((item) => item.kind === "shared" && item.thread.sources.includes(me)).length);
+  assert.ok((census.byUser.get(tanner) ?? 0) >= 1, "Tanner is on the folded fees thread");
+  let people = 0;
+  for (const n of census.byUser.values()) people += n;
+  assert.ok(people > census.total, "a thread in two inboxes counts once in the total and once for each person");
+});
+
+test("share percents add to 100", () => {
+  assert.deepEqual(sharePercents([172, 52]), [77, 23]);
+  assert.deepEqual(sharePercents([0, 10]), [0, 100]);
+  const three = sharePercents([1, 1, 1]);
+  assert.equal(three.reduce((n, c) => n + c, 0), 100);
+  assert.ok(three.every((n) => n === 33 || n === 34));
 });
 
 test("via label, storage level and storage units", () => {
@@ -103,17 +125,17 @@ test("share progress names the person and hides a finished or stale share", () =
   const idle = view.members.map((m) => ({ ...m, sync: null }));
   assert.equal(shareProgress(idle, null, now), null);
   const mine = idle.map((m) => (m.isMe ? { ...m, sync: { done: 4, total: 10, at: now } } : m));
-  assert.equal(shareProgress(mine, null, now)?.text, "Sharing your mail · 4 of 10");
+  assert.equal(shareProgress(mine, null, now)?.text, "Sharing your mail");
   const local = shareProgress(idle, { done: 1, total: 8, at: now }, now);
-  assert.equal(local?.text, "Sharing your mail · 1 of 8");
+  assert.equal(local?.text, "Sharing your mail");
   assert.equal(local?.done, 1);
   const theirs = idle.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 2, total: 5, at: now } } : m));
-  assert.equal(shareProgress(theirs, null, now)?.text, "Tanner is sharing mail · 2 of 5");
+  assert.equal(shareProgress(theirs, null, now)?.text, "Tanner is sharing mail");
   const both = mine.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 2, total: 5, at: now } } : m));
-  assert.equal(shareProgress(both, null, now)?.text, "2 people are sharing mail · 6 of 15");
+  assert.equal(shareProgress(both, null, now)?.text, "2 people are sharing mail");
   const done = idle.map((m) => (m.userId === me.userId ? { ...m, sync: { done: 10, total: 10, at: now } } : m));
   assert.equal(shareProgress(done, null, now), null);
-  const stale = idle.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 1, total: 5, at: now - 61_000 } } : m));
+  const stale = idle.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 1, total: 5, at: now - 91_000 } } : m));
   assert.equal(shareProgress(stale, null, now), null);
 });
 

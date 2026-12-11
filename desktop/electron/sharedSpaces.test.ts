@@ -63,13 +63,13 @@ test("eligibility: rule match from an external Space domain is shared", () => {
   assert.equal(shareRefusal(m, face(), msgKeyFor(m, "s"), ctx()), null);
 });
 
-test("eligibility: hard refusals (draft, scheduled, Trash/Spam, >90 days, Bcc, own aliases, internal-only)", () => {
+test("eligibility: hard refusals (draft, scheduled, Trash/Spam, Bcc, own aliases, internal-only); age does not refuse", () => {
   const k = "k".repeat(64);
   assert.equal(shareRefusal(msg({ isDraft: true }), face(), k, ctx()), "draft");
   assert.equal(shareRefusal(msg({ scheduledAt: "2026-12-11T00:00:00Z" }), face(), k, ctx()), "draft");
   assert.equal(shareRefusal(msg(), face({ mailbox: "trash" }), k, ctx()), "trash");
   assert.equal(shareRefusal(msg(), face({ mailbox: "spam" }), k, ctx()), "trash");
-  assert.equal(shareRefusal(msg({ sentAt: "2026-09-01T00:00:00Z" }), face(), k, ctx()), "window");
+  assert.equal(shareRefusal(msg({ sentAt: "2020-01-01T00:00:00Z" }), face(), k, ctx()), null);
   assert.equal(shareRefusal(msg({ recipientEmails: ["ashley@evolutionpgs.com"] }), face(), k, ctx()), "bcc");
   assert.equal(shareRefusal(msg({ from: "ryan@spotparking.com", recipientEmails: ["ryan@parkrevpass.com"] }), face(), k, ctx()), "own");
   const internal = msg({ from: "tanner@spotparking.com", recipientEmails: ["ryan@spotparking.com"] });
@@ -228,7 +228,7 @@ test("sync: only eligible messages are planned, uploaded with the presigned head
   const plan = f.calls.find((c) => c.path === "plan")!.body as { items: { msg_key: string }[] };
   assert.deepEqual(plan.items.map((i) => i.msg_key), [bodyKey]);
   assert.equal(uploads.length, 1);
-  assert.deepEqual(beats, [0, 1, -1]);
+  assert.deepEqual(beats, [2, 3, -1]);
   assert.equal(uploads[0].headers["content-length"], "9");
   const commit = f.calls.find((c) => c.path === "commit")!.body as { rows: Record<string, unknown>[] };
   assert.equal(commit.rows[0].body_blob, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
@@ -241,6 +241,112 @@ test("sync: only eligible messages are planned, uploaded with the presigned head
   const off = await engine.sync(SPACE, []);
   assert.equal(off.unshared, 1);
   assert.deepEqual((f.calls.find((c) => c.path === "unshare")!.body as { msg_keys: string[] }).msg_keys, [bodyKey]);
+});
+
+test("sync uploads mail already on this Mac before it loads missing bodies", async () => {
+  const db = new SharedSpacesDb(":memory:");
+  let loaded = false;
+  const order: string[] = [];
+  const hydrated: string[][] = [];
+  const ready = msg({ id: "ready", conversationID: "t-ready", rfcMessageID: "ready@x" });
+  const waiting = () => msg({ id: "wait", conversationID: "t-wait", rfcMessageID: "wait@x", isPartial: !loaded, body: loaded ? "Now loaded." : "" });
+  const f = fakeCloud({
+    ...spaceRows,
+    "shared_messages?select=msg_key": () => [],
+    "share:plan": (body) => {
+      order.push("plan");
+      const items = (body as { items: { msg_key: string }[] }).items;
+      return { items: items.map((it) => ({ msg_key: it.msg_key, status: "upload", body: { blob_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", have: false, key: "objects/x", put: { url: "https://r2/put", headers: { "content-length": "9" } } }, attachments: [] })) };
+    },
+    "share:commit": (body) => ({ committed: 1, rows: (body as { rows: { msg_key: string }[] }).rows.map((r) => ({ msg_key: r.msg_key, status: "committed" })) }),
+  });
+  const engine = new SharedSpaces(deps(f.cloud, db, {
+    readThread: (id: string) => (id === "t-ready" ? [ready] : [waiting()]),
+    hydrate: async (ids: string[]) => {
+      order.push("hydrate");
+      hydrated.push(ids);
+      loaded = true;
+    },
+  }));
+  await engine.pull();
+  const report = await engine.sync(SPACE, [face({ threadId: "t-ready" }), face({ threadId: "t-wait", subject: "Wait" })]);
+  assert.equal(report.committed, 2);
+  assert.equal(report.again, false);
+  assert.deepEqual(order, ["plan", "hydrate", "plan"]);
+  assert.deepEqual(hydrated, [["t-wait"]]);
+});
+
+test("sync loads each missing thread on its own, then uploads that thread", async () => {
+  const db = new SharedSpacesDb(":memory:");
+  const loaded = new Set<string>();
+  const hydrated: string[][] = [];
+  const partial = (id: string) => msg({ id, conversationID: id, rfcMessageID: `${id}@x`, isPartial: !loaded.has(id), body: loaded.has(id) ? "Loaded." : "" });
+  const f = fakeCloud({
+    ...spaceRows,
+    "shared_messages?select=msg_key": () => [],
+    "share:plan": (body) => {
+      const items = (body as { items: { msg_key: string }[] }).items;
+      return { items: items.map((it) => ({ msg_key: it.msg_key, status: "upload", body: { blob_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", have: false, key: "objects/x", put: { url: "https://r2/put", headers: { "content-length": "9" } } }, attachments: [] })) };
+    },
+    "share:commit": (body) => ({ committed: 1, rows: (body as { rows: { msg_key: string }[] }).rows.map((r) => ({ msg_key: r.msg_key, status: "committed" })) }),
+  });
+  const engine = new SharedSpaces(deps(f.cloud, db, {
+    readThread: (id: string) => [partial(id)],
+    hydrate: async (ids: string[]) => {
+      hydrated.push(ids);
+      for (const id of ids) loaded.add(id);
+    },
+  }));
+  await engine.pull();
+  const report = await engine.sync(SPACE, [face({ threadId: "t-a" }), face({ threadId: "t-b", subject: "B" })]);
+  assert.equal(report.committed, 2);
+  assert.deepEqual(hydrated, [["t-a"], ["t-b"]]);
+});
+
+test("sync tries a message the old 90-day cap refused", async () => {
+  const db = new SharedSpacesDb(":memory:");
+  const bodyKey = sha("caf123@mail.gmail.com");
+  const f = fakeCloud({
+    ...spaceRows,
+    "shared_messages?select=msg_key": () => [],
+    "share:plan": (body) => {
+      const items = (body as { items: { msg_key: string }[] }).items;
+      return { items: items.map((it) => ({ msg_key: it.msg_key, status: "upload", body: { blob_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", have: false, key: "objects/x", put: { url: "https://r2/put", headers: { "content-length": "9" } } }, attachments: [] })) };
+    },
+    "share:commit": (body) => ({ committed: 1, rows: (body as { rows: { msg_key: string }[] }).rows.map((r) => ({ msg_key: r.msg_key, status: "committed" })) }),
+  });
+  const engine = new SharedSpaces(deps(f.cloud, db));
+  await engine.pull();
+  db.setShareState(SPACE, [{ msgKey: bodyKey, threadId: "t1", status: "refused", reason: "window", updatedAt: NOW }]);
+  const report = await engine.sync(SPACE, [face()]);
+  assert.equal(report.committed, 1);
+  assert.equal(report.again, false);
+});
+
+test("sync retries a body Gmail did not load, and leaves a hard refusal alone", async () => {
+  const db = new SharedSpacesDb(":memory:");
+  let hydrates = 0;
+  const f = fakeCloud({ ...spaceRows, "shared_messages?select=msg_key": () => [] });
+  const engine = new SharedSpaces(deps(f.cloud, db, {
+    readThread: () => [msg({ isPartial: true, body: "" })],
+    hydrate: async () => {
+      hydrates += 1;
+    },
+  }));
+  await engine.pull();
+  const first = await engine.sync(SPACE, [face()]);
+  assert.equal(first.committed, 0);
+  assert.equal(first.refused.not_loaded, 1);
+  assert.equal(first.again, true);
+  const second = await engine.sync(SPACE, [face()]);
+  assert.equal(hydrates, 2);
+  assert.equal(second.again, true);
+  const draftDb = new SharedSpacesDb(":memory:");
+  const draft = new SharedSpaces(deps(f.cloud, draftDb, { readThread: () => [msg({ isDraft: true })] }));
+  await draft.pull();
+  const refused = await draft.sync(SPACE, [face()]);
+  assert.equal(refused.refused.draft, 1);
+  assert.equal(refused.again, false);
 });
 
 test("sync: a message someone else already shared moves no bytes (source only)", async () => {

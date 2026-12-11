@@ -1,6 +1,8 @@
 import {
   backoffDelayMs,
+  gmailCallLabel,
   gmailUnits,
+  GMAIL_MINUTE_UNITS,
   GmailLimiter,
   isQuotaFailure,
   MAX_ATTEMPTS,
@@ -37,6 +39,34 @@ export function limiterFor(userKey: string): GmailLimiter {
 /** Tests swap in a limiter with a fake clock. */
 export function registerLimiter(userKey: string, limiter: GmailLimiter): void {
   limiters.set(userKey, limiter);
+}
+
+export type GmailUsage = {
+  percent: number;
+  units: number;
+  cap: number;
+  pausedMs: number;
+  jobs: { label: string; units: number; state: "wait" | "run" }[];
+};
+
+/** Last minute of Gmail units across every signed-in limiter, plus the calls in flight. */
+export function gmailUsage(): GmailUsage {
+  let units = 0;
+  let pausedMs = 0;
+  const jobs: GmailUsage["jobs"] = [];
+  for (const limiter of limiters.values()) {
+    const snap = limiter.activity();
+    units += snap.units;
+    pausedMs = Math.max(pausedMs, snap.pausedMs);
+    jobs.push(...snap.jobs);
+  }
+  return {
+    percent: Math.min(100, Math.round((units / GMAIL_MINUTE_UNITS) * 100)),
+    units,
+    cap: GMAIL_MINUTE_UNITS,
+    pausedMs,
+    jobs,
+  };
 }
 
 export function isGmailQuotaStatus(
@@ -858,6 +888,7 @@ export class GmailAPIClient {
           spec.cost,
           () => this.fetchImpl(url, { method: spec.method, headers, body }),
           this.priority,
+          gmailCallLabel(spec.path, spec.query?.get("format") ?? null),
         );
       } catch (error) {
         if (spec.method === "GET" && attempt < MAX_ATTEMPTS - 1) {

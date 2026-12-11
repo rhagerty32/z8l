@@ -12769,6 +12769,43 @@ html.is-thread-scrolling .bubble-row::before {
   width: auto;
 }
 
+.forward-run-rule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 8px;
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.forward-run-rule::before,
+.forward-run-rule::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: color-mix(in srgb, var(--text-3) 40%, transparent);
+}
+
+.forward-run-rule.is-end {
+  margin: 10px 0 18px;
+  color: var(--text-2);
+}
+
+.forward-run-rule.is-end::before,
+.forward-run-rule.is-end::after {
+  height: 1px;
+  background: color-mix(in srgb, var(--text-2) 55%, transparent);
+}
+
+.bubble-row.is-forwarded .bubble-body.is-html img.mail-remote,
+.bubble-row.is-forwarded .bubble-body.is-html img {
+  max-height: none;
+  max-width: 100%;
+}
+
 .bubble-body.is-html ul,
 .bubble-body.is-html ol {
   margin: 6px 0;
@@ -15894,6 +15931,29 @@ html.is-thread-scrolling .bubble-row::before {
   display: grid;
   place-items: center;
 }
+
+.menu-sub-trigger > .menu-caret {
+  margin-left: 6px;
+}
+
+.gmail-usage-fly {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 8px 6px;
+}
+.gmail-usage-fly strong {
+  font-size: var(--type-caption);
+  font-weight: 650;
+}
+.gmail-usage-line {
+  font-size: var(--type-kicker);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gmail-usage-line.is-run { color: var(--text); }
 
 .menu .shortcut-hint-keys {
   margin-left: auto;

@@ -138,7 +138,13 @@ export function InviteCard({
   const status = canceled
     ? { kind: "canceled", label: "Canceled" }
     : reply
-      ? { kind: "replied", label: invite.replyPartstat === "accepted" ? "Accepted" : invite.replyPartstat === "declined" ? "Declined" : invite.replyPartstat === "tentative" ? "Maybe" : "Reply" }
+      ? invite.replyPartstat === "declined"
+        ? { kind: "declined", label: "Declined" }
+        : invite.replyPartstat === "tentative"
+          ? { kind: "maybe", label: "Maybe" }
+          : invite.replyPartstat === "accepted"
+            ? { kind: "going", label: "Accepted" }
+            : { kind: "replied", label: "Reply" }
       : past
         ? { kind: "past", label: "Ended" }
         : answer === "accepted"
@@ -194,6 +200,7 @@ export function InviteCard({
         <span className={`inv-status is-${status.kind}`}>
           {status.kind === "conflict" && <AlertTriangle width={12} height={12} strokeWidth={2} aria-hidden />}
           {status.kind === "going" && <Check width={12} height={12} strokeWidth={2} aria-hidden />}
+          {status.kind === "declined" && <X width={12} height={12} strokeWidth={2} aria-hidden />}
           {(status.kind === "waiting" || status.kind === "past") && <span className="inv-status-dot" aria-hidden />}
           {status.kind === "canceled" && <CalendarDays width={12} height={12} strokeWidth={2} aria-hidden />}
           {status.label}

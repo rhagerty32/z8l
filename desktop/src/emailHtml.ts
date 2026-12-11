@@ -1,7 +1,7 @@
 import { BoundedCache } from "./boundedCache.ts";
 import { editorPlainText } from "./editorSettings.ts";
 import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
-import { peelEmail, peelHtmlSignature, type PeelHints } from "./emailPeel.ts";
+import { htmlToText, peelEmail, peelHtmlSignature, type PeelHints } from "./emailPeel.ts";
 import type { Message } from "./types";
 
 export { isRichLayoutEmail, type RichLayoutHints };
@@ -150,6 +150,256 @@ export function emailHtmlForBubble(html: string, hints?: PeelHints): string {
   collapseBlankRuns(out);
   trimTrailingBlanks(out);
   return out.innerHTML.trim();
+}
+
+export type ForwardedNote = {
+  name: string;
+  email: string;
+  sent: string;
+  subject: string;
+  html: string;
+};
+
+/**
+ * Outlook and mail-client forwards inside one message, oldest first.
+ * Each note is one earlier message. The sender's own reply stays out.
+ */
+export function parseForwardedThread(rawHtml: string): ForwardedNote[] {
+  const html = rawHtml.trim();
+  if (!html || !/from:/i.test(html)) return [];
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const labels = forwardLabelElements(doc);
+  if (!labels.length) return [];
+  labels.forEach((label, index) => {
+    const marker = doc.createElement("span");
+    marker.setAttribute("data-z8l-fwd", String(index));
+    label.before(marker);
+  });
+  const parts = doc.body.innerHTML.split(/<span data-z8l-fwd="\d+"><\/span>/i);
+  const notes: ForwardedNote[] = [];
+  for (const part of parts.slice(1)) {
+    const note = noteFromPart(part);
+    if (note) notes.push(note);
+  }
+  return oldestFirst(notes);
+}
+
+function forwardLabelElements(doc: Document): HTMLElement[] {
+  return [...doc.body.querySelectorAll("b, strong")].filter((el): el is HTMLElement => {
+    if (!(el instanceof HTMLElement)) return false;
+    if (!/^from:$/i.test((el.textContent ?? "").replace(/\s+/g, " ").trim())) return false;
+    return headerFollows(el);
+  });
+}
+
+function headerFollows(el: HTMLElement): boolean {
+  const text = followingText(el, 900);
+  return /(?:sent|date)\s*:/i.test(text) && /(?:to|cc|subject)\s*:/i.test(text);
+}
+
+function followingText(el: HTMLElement, max: number): string {
+  let out = "";
+  const take = (node: Node): boolean => {
+    if (out.length >= max) return true;
+    if (
+      node !== el &&
+      node instanceof HTMLElement &&
+      (node.tagName === "B" || node.tagName === "STRONG") &&
+      /^from:$/i.test((node.textContent ?? "").replace(/\s+/g, " ").trim())
+    ) {
+      return true;
+    }
+    if (node.nodeType === Node.TEXT_NODE) out += node.textContent ?? "";
+    for (const child of node.childNodes) {
+      if (take(child)) return true;
+    }
+    return false;
+  };
+  let node: Node | null = el;
+  while (node?.parentNode) {
+    let sib = node.nextSibling;
+    while (sib) {
+      if (take(sib)) return out;
+      sib = sib.nextSibling;
+    }
+    node = node.parentNode;
+    if (node === el.ownerDocument?.body.parentNode) break;
+  }
+  return out;
+}
+
+function noteFromPart(part: string): ForwardedNote | null {
+  const meta = readForwardHeader(htmlToText(part).slice(0, 1200));
+  if (!meta) return null;
+  const body = rescueContentImages(stripForwardHeader(part));
+  const html = emailHtmlForBubble(body, {
+    senderName: meta.name,
+    senderEmail: meta.email,
+    peelSignature: true,
+  });
+  if (!html.trim() || !/<img\b/i.test(html) && htmlToText(html).trim().length < 2) return null;
+  return { name: meta.name, email: meta.email, sent: meta.sent, subject: meta.subject, html };
+}
+
+function stripForwardHeader(part: string): string {
+  const doc = new DOMParser().parseFromString(part, "text/html");
+  stripHeaderNodes(doc.body);
+  dropLeadingBlanks(doc.body);
+  return doc.body.innerHTML;
+}
+
+const HEADER_LABEL = /^(from|sent|to|cc|bcc|date|subject)\s*:$/i;
+
+function stripHeaderNodes(root: HTMLElement): void {
+  let phase: "fields" | "subject" | "done" = "fields";
+  let guard = 0;
+  while (root.firstChild && phase !== "done" && guard++ < 80) {
+    const node = root.firstChild;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.textContent ?? "").replace(/\u00a0/g, " ").trim();
+      if (!text) {
+        node.remove();
+        continue;
+      }
+      if (phase === "subject") {
+        node.remove();
+        phase = "done";
+        continue;
+      }
+      node.remove();
+      continue;
+    }
+    if (!(node instanceof HTMLElement)) {
+      node.remove();
+      continue;
+    }
+    if (node.tagName === "BR" || node.tagName === "HR") {
+      node.remove();
+      if (phase === "subject") phase = "done";
+      continue;
+    }
+    const label = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (HEADER_LABEL.test(label) && !node.querySelector("img")) {
+      phase = /^subject\s*:$/i.test(label) ? "subject" : "fields";
+      node.remove();
+      continue;
+    }
+    if (node.querySelector("b, strong") && /^(from|sent|to|cc|bcc|date|subject)\s*:/i.test(label)) {
+      if (node.querySelector("img, table")) {
+        const tail = tailAfterSubject(node.innerHTML);
+        if (tail) node.innerHTML = tail;
+        phase = "done";
+        break;
+      }
+      stripHeaderNodes(node);
+      if (!(node.textContent ?? "").replace(/\u00a0/g, " ").trim() && !node.querySelector("img, table")) node.remove();
+      phase = "done";
+      break;
+    }
+    if (phase === "fields" && !node.querySelector("img, table") && label.length < 400) {
+      node.remove();
+      continue;
+    }
+    phase = "done";
+  }
+}
+
+function dropLeadingBlanks(root: HTMLElement): void {
+  let guard = 0;
+  while (root.firstChild && guard++ < 12) {
+    const node = root.firstChild;
+    const text = (node.textContent ?? "").replace(/\u00a0/g, " ").trim();
+    if (text) break;
+    if (node instanceof HTMLElement && node.querySelector("img, table")) break;
+    node.remove();
+  }
+}
+
+function headerLead(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:-{2,}\s*)?(?:begin\s+)?(?:forwarded|original)\s+message\s*:?\s*-*\s*/i, "");
+}
+
+function readForwardHeader(text: string): { name: string; email: string; sent: string; subject: string } | null {
+  const flat = headerLead(text)
+    .replace(/\s*(from|sent|to|cc|bcc|subject|date)\s*:/gi, "\n$1:")
+    .trim();
+  if (!/^from:/i.test(flat)) return null;
+  const lines = flat.split("\n").map((line) => line.trim()).filter(Boolean);
+  const field = (label: string) => {
+    const line = lines.find((item) => new RegExp(`^${label}:`, "i").test(item));
+    return line ? line.replace(new RegExp(`^${label}:\\s*`, "i"), "").trim() : "";
+  };
+  const from = field("from");
+  const sent = field("sent") || field("date");
+  const subject = field("subject");
+  const to = field("to");
+  if (!from || !sent || (!subject && !to)) return null;
+  const email = from.match(/<([^>]+)>/)?.[1]?.trim() || from.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0] || "";
+  let name = from
+    .replace(/<[^>]*>/g, " ")
+    .replace(email, " ")
+    .replace(/["']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!name) name = email.split("@")[0] || "Forwarded";
+  return { name, email, sent, subject };
+}
+
+function tailAfterSubject(html: string): string {
+  const match = html.match(/subject:\s*[\s\S]{0,400}?(?:<br\s*\/?>|<\/div>|<\/p>)/i);
+  if (!match || match.index == null) return "";
+  const tail = html.slice(match.index + match[0].length).trim();
+  const text = tail.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (!text && !/<img\b/i.test(tail)) return "";
+  return tail;
+}
+
+/** A screenshot inside a signature block belongs to the forwarded message. */
+function rescueContentImages(html: string): string {
+  if (!/<img\b/i.test(html)) return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const blocks = doc.querySelectorAll("#Signature, .gmail_signature, .moz-signature, .apple-mail-signature");
+  for (const block of blocks) {
+    for (const img of [...block.querySelectorAll("img")]) {
+      if (!isForwardContentImage(img)) continue;
+      block.parentElement?.insertBefore(img, block);
+    }
+  }
+  return doc.body.innerHTML;
+}
+
+function isForwardContentImage(img: HTMLImageElement): boolean {
+  const label = `${img.getAttribute("alt") ?? ""} ${img.getAttribute("src") ?? ""}`.toLowerCase();
+  if (/logo|signature|icon/.test(label)) return false;
+  const width = dimOf(img.getAttribute("width"));
+  const height = dimOf(img.getAttribute("height"));
+  if (width !== null && height !== null && Math.max(width, height) < 96) return false;
+  if ((width !== null && width >= 160) || (height !== null && height >= 160)) return true;
+  return width === null && height === null;
+}
+
+function dimOf(value: string | null): number | null {
+  if (!value) return null;
+  const n = Number.parseFloat(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function oldestFirst(notes: ForwardedNote[]): ForwardedNote[] {
+  const times = notes.map((note) => sentMillis(note.sent));
+  if (times.some((time) => Number.isNaN(time))) return [...notes].reverse();
+  return notes
+    .map((note, index) => ({ note, index, time: times[index]! }))
+    .sort((a, b) => a.time - b.time || a.index - b.index)
+    .map((item) => item.note);
+}
+
+function sentMillis(sent: string): number {
+  const cleaned = sent.replace(/^[A-Za-z]+,\s*/, "").trim();
+  const time = Date.parse(cleaned);
+  return Number.isNaN(time) ? Number.NaN : time;
 }
 
 export type MessageBodyHints = {

@@ -27,6 +27,56 @@ function thread(headers: { name: string; value: string }[]) {
   };
 }
 
+test("a reply draft keeps the thread in its inbox tab", () => {
+  const mapped = mapThreads(
+    [
+      {
+        id: "t-draft",
+        messages: [
+          {
+            id: "m-real",
+            threadId: "t-draft",
+            labelIds: ["INBOX", "CATEGORY_PERSONAL"],
+            snippet: "Hello",
+            internalDate: "1700000000000",
+            payload: {
+              mimeType: "text/plain",
+              headers: [
+                { name: "From", value: "Ada <ada@acme.com>" },
+                { name: "To", value: "me@example.com" },
+                { name: "Subject", value: "Hello" },
+              ],
+              body: { size: 2, data: "aGk" },
+            },
+          },
+          {
+            id: "m-draft",
+            threadId: "t-draft",
+            labelIds: ["DRAFT"],
+            snippet: "Draft reply",
+            internalDate: "1700000001000",
+            payload: {
+              mimeType: "text/plain",
+              headers: [
+                { name: "From", value: "me@example.com" },
+                { name: "To", value: "Ada <ada@acme.com>" },
+                { name: "Subject", value: "Re: Hello" },
+              ],
+              body: { size: 2, data: "aGk" },
+            },
+          },
+        ],
+      },
+    ],
+    "me@example.com",
+    true,
+  );
+  const conversation = mapped.conversations[0]!;
+  assert.equal(conversation.mailbox, "inbox");
+  assert.equal(conversation.inboxTab, "primary");
+  assert.equal(mapped.messages[conversation.id]?.some((message) => message.isDraft), true);
+});
+
 test("list headers become message.unsubscribe in both metadata and full mapping", () => {
   const headers = [
     { name: "List-Unsubscribe", value: "<https://acme.com/u/1>, <mailto:u@acme.com?subject=unsub>" },

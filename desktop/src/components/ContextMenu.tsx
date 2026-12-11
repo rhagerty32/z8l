@@ -755,10 +755,12 @@ export function MenuItem({
 export function MenuSubmenu({
   label,
   icon,
+  hint,
   children,
 }: {
   label: string;
   icon?: ReactNode;
+  hint?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
@@ -953,6 +955,7 @@ export function MenuSubmenu({
       >
         {icon ? <span className="menu-icon">{icon}</span> : null}
         <span className="menu-label">{label}</span>
+        {hint != null && hint !== "" ? <span className="menu-hint">{hint}</span> : null}
         <span className="menu-caret">
           <Icon name="chevronRight" size={12} />
         </span>

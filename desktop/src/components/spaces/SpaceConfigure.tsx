@@ -8,6 +8,7 @@ import { metadataBytes } from "../../spaces/spaceFiles";
 import { PersonAvatar, RailSec, SpaceThumbView, formatBytes, shortDay } from "./spaceUi";
 import type { SpaceData } from "./useSpaceData";
 import { SharedConfigureRail, SharedConfigureSections } from "./SharedParts";
+import { useThreadCensus } from "./useThreadCensus";
 import { sharedActions, useSharedView } from "../../spaces/sharedStore";
 import { useAppSelector } from "../../store";
 
@@ -33,6 +34,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
   };
   const people = data.roster.members.length;
   const threads = data.match.threads.length;
+  const census = useThreadCensus(space, data);
   const bytes = metadataBytes(threads, data.files.length);
   return (
     <div className="sp-content">
@@ -60,13 +62,13 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
               </span>
             </div>
 
-            {shared ? <SharedConfigureSections space={space} view={shared} people={peopleBook} /> : null}
+            {shared ? <SharedConfigureSections space={space} view={shared} people={peopleBook} threads={census.total} mine={census.mine} localTotal={threads} countFor={census.countFor} /> : null}
 
             <CfgSection title="Thumbnail" hint="Auto-fetched from the Space’s domains">
               <ThumbPicker space={space} />
             </CfgSection>
 
-            <CfgSection title="Who’s in this Space" hint={`${people} ${people === 1 ? "person" : "people"} · ${threads} threads`}>
+            <CfgSection title="Who’s in this Space" hint={`${people} ${people === 1 ? "person" : "people"} · ${shared ? census.total : threads} threads`}>
               <CfgRow label="Domains" hint="Anyone at these domains">
                 {space.rules.domains.map((d) => (
                   <RulePill key={d} kind="domain" label={`@${d}`} onRemove={() => setRules((r) => ({ ...r, domains: r.domains.filter((x) => x !== d) }))} />
@@ -149,7 +151,7 @@ export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData 
             )}
           </div>
         </div>
-        {shared ? <SharedConfigureRail space={space} view={shared} people={peopleBook} /> : (
+        {shared ? <SharedConfigureRail space={space} view={shared} people={peopleBook} threads={census.total} mine={census.mine} /> : (
         <aside className="sp-rail" aria-label="Matched now">
           <RailSec title="Matched now" hint="Live" hintIcon={<RefreshCw aria-hidden />} gap={10}>
             <div className="sp-stats">

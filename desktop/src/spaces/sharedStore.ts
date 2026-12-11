@@ -207,20 +207,28 @@ export function stopSharedForTests() {
 // ---------------------------------------------------------------------------------------------------
 
 const syncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** A newer request arrived while a pass was already waiting, so one more pass runs after it. */
+const syncFollow = new Set<string>();
 /** Spaces whose first share waits until the exclusions picked before joining are on the server. */
 const paused = new Set<string>();
 
-/** Debounced: hand my matched threads (and hand-added ones) to the main process, which shares what passes. */
+/** Hand my matched threads to the main process. A later call does not postpone a pass that is already waiting. */
 export function scheduleSync(space: Space, delayMs = 1500) {
   const spaceId = space.shared?.spaceId;
   if (!spaceId || state.preview || paused.has(spaceId)) return;
-  const prev = syncTimers.get(spaceId);
-  if (prev) clearTimeout(prev);
+  if (syncTimers.has(spaceId)) {
+    syncFollow.add(spaceId);
+    return;
+  }
   syncTimers.set(
     spaceId,
     setTimeout(() => {
       syncTimers.delete(spaceId);
-      void syncNow(space.id);
+      void syncNow(space.id).finally(() => {
+        if (!syncFollow.delete(spaceId)) return;
+        const fresh = getSpacesState().spaces.find((s) => s.id === space.id);
+        if (fresh) scheduleSync(fresh, 1000);
+      });
     }, delayMs),
   );
 }
@@ -239,6 +247,12 @@ async function syncNow(localId: string) {
   set((s) => ({ reports: { ...s.reports, [spaceId]: report } }));
   spacesActions.setExcludedThreads(localId, report.excluded ?? []);
   if (report.committed > 0 || report.unshared > 0) void pullShared();
+  if (report.again) {
+    const fresh = getSpacesState().spaces.find((s) => s.id === localId);
+    const refused = report.refused ?? {};
+    const onlyBudget = (refused.budget ?? 0) > 0 && !report.error && (refused.window ?? 0) === 0 && (refused.not_loaded ?? 0) === 0 && (refused.upload_failed ?? 0) === 0;
+    if (fresh) scheduleSync(fresh, onlyBudget ? 15 * 60 * 1000 : report.committed > 0 ? 3000 : 20000);
+  }
 }
 
 /** Hide the threads locally, exclude them on the server by root key, then let sharing start. */

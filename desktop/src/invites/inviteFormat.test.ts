@@ -63,6 +63,9 @@ test("pill: neutral without Calendar; RSVP? only when z8l can know the answer", 
   assert.equal(invitePill(face({ state: "updated" }), "none", NOW).kind, "updated");
   assert.equal(invitePill(face({ state: "canceled", rsvp: "accepted" }), "events", NOW).kind, "canceled");
   assert.equal(invitePill(face({ state: "reply", replyFrom: "Carly Ruiz", replyPartstat: "accepted" }), "none", NOW).label, "Carly accepted");
+  assert.equal(invitePill(face({ state: "reply", replyFrom: "Carly Ruiz", replyPartstat: "accepted" }), "none", NOW).kind, "replied");
+  assert.deepEqual(invitePill(face({ state: "reply", replyFrom: "Robert", replyPartstat: "declined" }), "none", NOW), { kind: "declined", label: "Robert declined" });
+  assert.equal(invitePill(face({ state: "reply", replyFrom: "Robert", replyPartstat: "tentative" }), "none", NOW).kind, "maybe");
   assert.equal(invitePill(face({ endMs: NOW - 1 }), "events", NOW, true).kind, "none", "past invites have no pill");
   assert.equal(chipLabel(face(), invitePill(face(), "events", NOW), chipWhen(face())), "Google Meet invite, Thu, Dec 10 · 2:00 PM, reply needed");
 });

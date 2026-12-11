@@ -318,6 +318,8 @@ class SyncWorker {
   private prefetchRequest: unknown = null;
   private prefetchGen = 0;
   private prefetchTail: Promise<void> = Promise.resolve();
+  /** Space history or a share body fetch. The sidebar list fill waits while this is in the future. */
+  private spaceBusyUntil = 0;
   /** Threads on hand versus the prefetch cap. Null when that fill is not running. */
   private listFill: ListFill | null = null;
   /** Cap and date of the fill `listFill` belongs to. A new target may start the bar over. */
@@ -1002,6 +1004,74 @@ class SyncWorker {
     }
   }
 
+  /**
+   * Bodies for a share. Several threads at once, words and HTML only.
+   * Inline images stay out of this path so one logo cannot hold the upload.
+   */
+  private noteSpaceWork(): void {
+    this.spaceBusyUntil = Date.now() + 20_000;
+  }
+
+  private spaceWorkPending(): boolean {
+    return Date.now() < this.spaceBusyUntil;
+  }
+
+  /** Share uploads own Gmail until this time. Header backfill waits. */
+  private shareHoldUntil = 0;
+
+  /** Keep inbox prefetch and Space header pages off Gmail while a share pass is fetching bodies. */
+  holdShareGmail(): void {
+    const until = Date.now() + 180_000;
+    this.shareHoldUntil = Math.max(this.shareHoldUntil, until);
+    this.spaceBusyUntil = Math.max(this.spaceBusyUntil, until);
+  }
+
+  /** The share pass is done fetching. Header backfill may use Gmail again. */
+  releaseShareGmail(): void {
+    this.shareHoldUntil = 0;
+    this.spaceBusyUntil = Math.min(this.spaceBusyUntil, Date.now() + 20_000);
+  }
+
+  private shareHoldPending(): boolean {
+    return Date.now() < this.shareHoldUntil;
+  }
+
+  async hydrateShareBodies(conversationIDs: string[]): Promise<void> {
+    if (!this.live || conversationIDs.length === 0) return;
+    this.holdShareGmail();
+    if (this.inQuotaBackoff()) return;
+    const byEmail = new Map<string, string[]>();
+    for (const id of conversationIDs) {
+      const conversation = this.cache.conversations.find((c) => c.id === id);
+      if (!conversation?.gmailThreadID || !conversation.accountID || conversation.forkParentID) continue;
+      const existing = this.messagesOf(id);
+      if (existing.length > 0 && existing.every((m) => !m.isPartial)) continue;
+      const list = byEmail.get(conversation.accountID) ?? [];
+      if (!list.includes(conversation.gmailThreadID)) list.push(conversation.gmailThreadID);
+      byEmail.set(conversation.accountID, list);
+    }
+    for (const [email, threadIDs] of byEmail) {
+      if (threadIDs.length === 0 || this.inQuotaBackoff()) return;
+      try {
+        const token = await validAccessToken();
+        const mail = await GmailSync.hydrate(email, token, threadIDs, "full", Priority.interactive, { skipInlineImages: true });
+        for (const conversation of mail.conversations) {
+          this.applyHydrated(conversation.id, {
+            conversations: [conversation],
+            messages: { [conversation.id]: mail.messages[conversation.id] ?? [] },
+            people: mail.people,
+          });
+        }
+      } catch (error) {
+        if (isGmailQuotaError(error)) {
+          this.noteQuota(error);
+          return;
+        }
+        console.log("[z8l] share body fetch failed:", messageOf(error));
+      }
+    }
+  }
+
   async hydrateThread(conversationID: string, priority: PriorityValue = Priority.interactive): Promise<void> {
     if (!this.live) return;
     this.bodyKeep.add(conversationID);
@@ -1093,7 +1163,10 @@ class SyncWorker {
       .map((conversation) => conversation.id);
     if (ids.length === 0) return;
     void (async () => {
-      for (const id of ids) await this.hydrateThread(id, Priority.background).catch(() => undefined);
+      for (const id of ids) {
+        if (this.spaceWorkPending()) return;
+        await this.hydrateThread(id, Priority.background).catch(() => undefined);
+      }
     })();
   }
 
@@ -1133,6 +1206,10 @@ class SyncWorker {
     while (this.prefetchGen === gen) {
       if (!this.live) return;
       if (this.inQuotaBackoff()) return;
+      if (this.spaceWorkPending()) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        continue;
+      }
       const length = this.cache.listPrefixes?.[query.key]?.length ?? 0;
       const exhausted = this.cache.pageCursors[query.key] === "";
       const oldest = oldestPrefixMs(this.cache, query.key);
@@ -1388,6 +1465,10 @@ class SyncWorker {
   async backfillSpace(request: unknown): Promise<SpaceBackfillPage> {
     const parsed = spaceBackfillRequest(request);
     if (!parsed) return { ids: [], next: "", added: 0, error: "Bad backfill request" };
+    // Header pages stay at background priority, so a share's interactive fetches go first.
+    // The share hold lasts minutes after Gmail is idle. Refusing pages for that hold leaves
+    // Older history on placeholders with the meter at "Nothing is calling Gmail."
+    this.noteSpaceWork();
     if (!this.live) return { ids: [], next: "", added: 0, skipped: true };
     const email = this.cache.account?.email;
     if (!email || !tokenStore.load()) return { ids: [], next: parsed.pageToken ?? "", added: 0, error: "Connect Google first" };
@@ -1400,7 +1481,9 @@ class SyncWorker {
       const fresh = page.ids.filter((id) => !known.has(id));
       let added = 0;
       if (fresh.length > 0) {
-        const mail = await GmailSync.hydrate(email, token, fresh, SPACE_BACKFILL_DETAIL, Priority.background);
+        // A shared Space asks for headers only. The share pass reads each full thread once, when it uploads it.
+        const detail = parsed.light ? "metadata" : SPACE_BACKFILL_DETAIL;
+        const mail = await GmailSync.hydrate(email, token, fresh, detail, Priority.background);
         added = mail.conversations.length;
         if (added > 0) {
           this.ingest({ ...mail, replaceMessages: true });

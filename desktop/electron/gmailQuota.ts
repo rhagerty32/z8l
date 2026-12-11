@@ -60,6 +60,27 @@ const FORMAT_UNITS: Record<string, { light: number; heavy: number }> = {
 
 export type GmailMethod = keyof typeof FLAT_UNITS | keyof typeof FORMAT_UNITS;
 
+/** A short line for the meter. The path is a Gmail REST path such as `users/me/threads/abc`. */
+export function gmailCallLabel(path: string, format: string | null): string {
+  if (path.includes("/attachments/")) return "Fetching a file";
+  if (/\/threads\/[^/]+/.test(path)) {
+    if (format === "full") return "Fetching a full thread";
+    if (format === "metadata" || format === "minimal") return "Fetching thread headers";
+    return "Fetching a thread";
+  }
+  if (path.endsWith("/threads")) return "Listing threads";
+  if (/\/messages\/[^/]+/.test(path)) {
+    if (format === "full") return "Fetching a full message";
+    return "Fetching a message";
+  }
+  if (path.endsWith("/messages")) return "Listing messages";
+  if (path.includes("/drafts")) return "Working on a draft";
+  if (path.includes("/history")) return "Checking for new mail";
+  if (path.includes("/labels")) return "Reading labels";
+  if (path.includes("/send")) return "Sending mail";
+  return "Calling Gmail";
+}
+
 export function gmailUnits(method: string, format: QuotaFormat = "full"): number {
   const formatted = FORMAT_UNITS[method];
   if (formatted) return format === "metadata" || format === "minimal" ? formatted.light : formatted.heavy;
@@ -122,7 +143,13 @@ type Waiter = {
   start: () => void;
 };
 
+/** Gmail's per-user budget. The meter shows the last minute against this. */
+export const GMAIL_MINUTE_UNITS = 6_000;
+
+export type GmailJob = { label: string; units: number; state: "wait" | "run" };
+
 type UsageEvent = { at: number; units: number };
+type TrackedJob = GmailJob & { id: number };
 
 export class GmailLimiter {
   readonly ratePerSec: number;
@@ -138,6 +165,8 @@ export class GmailLimiter {
   private pumping = false;
   private slotWake: (() => void) | null = null;
   private usage: UsageEvent[] = [];
+  private jobs: TrackedJob[] = [];
+  private jobSeq = 0;
   private arrivalWake: (() => void) | null = null;
   readonly interactiveReserve: number;
 
@@ -152,23 +181,37 @@ export class GmailLimiter {
   }
 
   /** Wait for budget, run `fn`, release the concurrency slot when it settles. */
-  run<T>(cost: number, fn: () => Promise<T>, priority: number = Priority.background): Promise<T> {
+  run<T>(cost: number, fn: () => Promise<T>, priority: number = Priority.background, label = "Calling Gmail"): Promise<T> {
+    const job: TrackedJob = { id: ++this.jobSeq, label, units: cost, state: "wait" };
+    this.jobs.push(job);
     return new Promise<T>((resolve, reject) => {
       this.waiters.push({
         cost,
         priority,
         seq: this.seq++,
         start: () => {
+          job.state = "run";
           let result: Promise<T>;
           try {
             result = fn();
           } catch (error) {
             result = Promise.reject(error);
           }
-          result.then(resolve, reject).finally(() => {
+          const finish = () => {
+            this.jobs = this.jobs.filter((item) => item.id !== job.id);
             this.inFlight -= 1;
             this.slotWake?.();
-          });
+          };
+          result.then(
+            (value) => {
+              finish();
+              resolve(value);
+            },
+            (error) => {
+              finish();
+              reject(error);
+            },
+          );
         },
       });
       // A pump asleep on a background call's budget wakes up for a more urgent one.
@@ -220,6 +263,16 @@ export class GmailLimiter {
   /** Highest units admitted inside any 60-second window (Gmail's per-user budget is 6,000). */
   peakUnitsPerMinute(sinceMs = 0): number {
     return this.peak(60_000, sinceMs);
+  }
+
+  /** Units spent in the last minute, plus every call that is running or waiting. */
+  activity(): { units: number; pausedMs: number; jobs: GmailJob[] } {
+    const now = this.clock.now();
+    return {
+      units: this.totalUnits(now - 60_000),
+      pausedMs: Math.max(0, this.pausedUntil - now),
+      jobs: this.jobs.map(({ label, units, state }) => ({ label, units, state })),
+    };
   }
 
   totalUnits(sinceMs = 0): number {

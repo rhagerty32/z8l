@@ -173,7 +173,7 @@ select t.as_service();
 select t.ok('internal-only mail is refused for rule-based sharing (even when a teammate is in the rules)', t.commit1(:A, 'int1', 'tanner@spotparking.com', array['ryan@spotparking.com']) ->> 'reason' = 'internal_only');
 select t.ok('keyword-only / non-rule mail is refused', t.commit1(:A, 'nomatch', 'someone@else.com', array['ryan@spotparking.com']) ->> 'reason' = 'no_rule_match');
 select t.ok('exclusion rule beats include (noreply@evolutionpgs.com)', t.commit1(:A, 'noreply', 'noreply@evolutionpgs.com', array['ryan@spotparking.com']) ->> 'reason' = 'no_rule_match');
-select t.ok('older than 90 days is refused', t.commit1(:A, 'old', 'carly@evolutionpgs.com', array['ryan@spotparking.com'], 'rule', '91 days') ->> 'reason' = 'window');
+select t.ok('mail older than 90 days is shared', t.commit1(:A, 'old', 'carly@evolutionpgs.com', array['ryan@spotparking.com'], 'rule', '91 days') ->> 'status' = 'committed');
 select t.ok('Bcc never uploads (a row carrying bcc is refused)', t.commit1(:A, 'bcc1', 'carly@evolutionpgs.com', array['ryan@spotparking.com'], 'rule', '1 day', '{"bcc_addrs":["x@y.com"]}') ->> 'reason' = 'bcc');
 select t.ok('specific gmail.com person in rules matches', t.commit1(:A, 'marcus', 'marcus.hale.ops@gmail.com', array['ryan@spotparking.com']) ->> 'status' = 'committed');
 select t.ok('manual share without a manual_add row is refused', t.commit1(:A, 'man1', 'pat@otherco.com', array['ryan@spotparking.com'], 'manual') ->> 'reason' = 'not_added');
@@ -303,11 +303,11 @@ insert into t.ids select 'b_bodyT', id from public.blobs where sha256 = t.k('bod
 select t.commit1(:A, 'ttlmsg', 'carly@evolutionpgs.com', array['ryan@spotparking.com'], 'rule', '1 day', jsonb_build_object('body_blob', t.id('b_bodyT')));
 update public.blobs set expires_at = now() - interval '1 hour' where id = t.id('b_bodyT');
 create temp table t_n as select public.z8l_archive_expired() n;
-select t.ok('nightly TTL archive flips expired hot blobs (reason ttl)', (select n from t_n) >= 1
-  and (select archived_reason from public.blobs where id = t.id('b_bodyT')) = 'ttl');
-select t.ok('TTL archive nulls the snippet, keeps subject/people/date', (select snippet is null and subject is not null and from_addr is not null from public.shared_messages where msg_key = t.k('ttlmsg')));
-select t.ok('pinned/ is exempt from the 90-day cull', (select count(*) from public.blobs where id in (t.id('b_bodyP'), t.id('b_fileP')) and tier = 'pinned') = 2);
-select t.ok('archived activity carries reason ttl', exists (select 1 from public.space_activity where kind = 'archived' and meta ->> 'reason' = 'ttl'));
+select t.ok('age does not archive a hot body', (select n from t_n) = 0
+  and (select tier from public.blobs where id = t.id('b_bodyT')) = 'hot'
+  and (select snippet is not null from public.shared_messages where msg_key = t.k('ttlmsg')));
+select t.ok('pinned/ is exempt from the age pass', (select count(*) from public.blobs where id in (t.id('b_bodyP'), t.id('b_fileP')) and tier = 'pinned') = 2);
+update public.blobs set tier = 'archived', archived_reason = 'ttl', archived_at = now() where id = t.id('b_bodyT');
 select t.ok('archived blobs cannot be pinned', (public.z8l_pin_plan_as(:A, t.id('S1'), t.k('ttlmsg'), null) ->> 'status') = 'archived');
 select t.ok('read of an archived blob returns its reason, not a key', (public.z8l_read_as(:B, t.id('S1'), array[t.id('b_bodyT')]) -> 0 ->> 'reason') = 'ttl');
 select t.fails('read refused for non-members', format($$select public.z8l_read_as(%L, %L, array[%L]::uuid[])$$, 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', t.id('S1'), t.id('b_bodyP')), 'not a member');

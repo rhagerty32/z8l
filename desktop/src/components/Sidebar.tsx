@@ -4,7 +4,7 @@ import { matchSpace } from "../spaces/spaceMatch";
 import { SpaceThumbView } from "./spaces/spaceUi";
 import { PendingInviteCards, SharedSidebarGlyph } from "./spaces/SharedLite";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { EyeOff, Pencil, Plus, RefreshCw, Settings } from "lucide-react";
+import { EyeOff, Gauge, Pencil, Plus, RefreshCw, Settings } from "lucide-react";
 import { createPortal } from "react-dom";
 import { accountAvatarPerson } from "../format";
 import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
@@ -24,7 +24,7 @@ import {
   type AutoReadStatus,
   type AutoReadTarget,
 } from "../autoReadMenu";
-import { desktopAPI, type SyncPart } from "../desktopApi";
+import { desktopAPI, type GmailUsage, type SyncPart } from "../desktopApi";
 import { bulkMarkRead } from "../threadBulk";
 import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
 import { localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
@@ -390,6 +390,51 @@ function SidebarSync({ fill }: { fill: SyncFillTipInput }) {
           )
         : null}
     </div>
+  );
+}
+
+function GmailUsageRow() {
+  const [usage, setUsage] = useState<GmailUsage | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const pull = () => {
+      const read = desktopAPI()?.gmailUsage;
+      if (!read) return;
+      void read().then((next) => {
+        if (!stop) setUsage(next);
+      });
+    };
+    pull();
+    const timer = window.setInterval(pull, 500);
+    return () => {
+      stop = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  const paused = (usage?.pausedMs ?? 0) > 0;
+  const running = usage?.jobs.filter((job) => job.state === "run") ?? [];
+  const waiting = usage?.jobs.filter((job) => job.state === "wait") ?? [];
+  return (
+    <MenuSubmenu
+      label="Gmail API usage"
+      hint={usage ? `${usage.percent}%` : "…"}
+      icon={<Gauge size={14} strokeWidth={1.75} />}
+    >
+      <div className="gmail-usage-fly" role="status" aria-label={usage ? `Gmail API usage ${usage.percent} percent` : "Gmail API usage"}>
+        <strong>Gmail API usage</strong>
+        {paused ? <span className="gmail-usage-line">Gmail asked us to wait.</span> : null}
+        <span className="gmail-usage-line">
+          {usage ? `${usage.units.toLocaleString("en-US")} of ${usage.cap.toLocaleString("en-US")} units` : "Reading usage…"}
+        </span>
+        {usage && running.length === 0 && waiting.length === 0 ? <span className="gmail-usage-line">Nothing is calling Gmail.</span> : null}
+        {running.map((job, index) => (
+          <span key={`run-${index}`} className="gmail-usage-line is-run">{job.label}</span>
+        ))}
+        {waiting.map((job, index) => (
+          <span key={`wait-${index}`} className="gmail-usage-line">{job.label} · waiting</span>
+        ))}
+      </div>
+    </MenuSubmenu>
   );
 }
 
@@ -1436,6 +1481,7 @@ export const Sidebar = memo(function Sidebar() {
                 </div>
               </div>
               <MenuDivider />
+              <GmailUsageRow />
               {canSync ? (
                 <MenuSubmenu label="Sync" icon={<RefreshCw size={14} strokeWidth={1.75} />}>
                   <MenuItem onClick={() => startSync("all")}>Everything</MenuItem>

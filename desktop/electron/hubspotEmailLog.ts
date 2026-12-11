@@ -5,11 +5,13 @@ export type HubSpotEmailLogInput = {
   from: string;
   to: string[];
   cc?: string[];
+  bcc?: string[];
 };
 
 export function hubSpotEmailLogProperties(payload: HubSpotEmailLogInput): Record<string, string> {
   const to = payload.to.filter(Boolean).join(";");
   const cc = (payload.cc ?? []).filter(Boolean).join(";");
+  const bcc = (payload.bcc ?? []).filter(Boolean).join(";");
   return {
     hs_timestamp: Date.now().toString(),
     hs_email_direction: "EMAIL",
@@ -20,5 +22,6 @@ export function hubSpotEmailLogProperties(payload: HubSpotEmailLogInput): Record
     hs_email_from_email: payload.from,
     hs_email_to_email: to,
     ...(cc ? { hs_email_cc_email: cc } : {}),
+    ...(bcc ? { hs_email_bcc_email: bcc } : {}),
   };
 }

@@ -1,5 +1,5 @@
 import { isCalendarAttachment, visibleAttachments } from "../invites/inviteAttachments";
-import { ChevronDown, Download, Eye, Forward, ArrowUpToLine, X } from "lucide-react";
+import { ChevronDown, Download, Eye, Forward, ArrowUpToLine, Maximize2, X } from "lucide-react";
 import { Icon } from "../icons";
 import { railMatches } from "../fileSearch.ts";
 import { thumbKind, wantsThumbDownload } from "../attachmentThumb";
@@ -37,6 +37,9 @@ import {
 } from "../attachmentDedupe";
 import { revealAttachment, useDedupe, useUniqueFiles } from "../attachmentDedupeState";
 import { getAttachmentHashes, mergeAttachmentHashes } from "../attachmentHashStore";
+import { isSheetAttachment } from "../sheet/detect";
+import { INLINE_SHEET_COLS, INLINE_SHEET_ROWS, sheetToGridHtml } from "../sheet/gridHtml";
+import { GridFullScreen } from "./GridFullScreen";
 
 /** The full-screen viewer only loads once a file is opened. */
 const AttachmentPreview = lazyView(() => import("./AttachmentPreview"), "AttachmentPreview");
@@ -714,6 +717,69 @@ function HiddenRepeatsPopover({ repeats, anchor, onClose }: { repeats: HiddenRep
   );
 }
 
+function SheetInlinePreview({ file, message }: { file: Attachment; message: Message }) {
+  const [rootRef, seen] = useSeen<HTMLDivElement>();
+  const { src } = useTilePreview(file, message, seen);
+  const [html, setHtml] = useState<string | null>(null);
+  const [sheetName, setSheetName] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [full, setFull] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!src) {
+      setHtml(null);
+      return;
+    }
+    let cancelled = false;
+    void import("../sheet/sheetClient")
+      .then(({ bytesFromSrc, parseSpreadsheetBytes }) =>
+        bytesFromSrc(src).then((bytes) => parseSpreadsheetBytes(bytes, file.filename, file.mimeType ?? null)),
+      )
+      .then((result) => {
+        if (cancelled || !result.ok) {
+          if (!cancelled) setHtml(null);
+          return;
+        }
+        const sheet = result.workbook.sheets.find((item) => item.rows.size) ?? result.workbook.sheets[0];
+        if (!sheet) {
+          setHtml(null);
+          return;
+        }
+        const grid = sheetToGridHtml(sheet, { maxRows: INLINE_SHEET_ROWS, maxCols: INLINE_SHEET_COLS });
+        setHtml(grid.html);
+        setSheetName(sheet.name);
+        setTruncated(grid.truncated || result.workbook.sheets.length > 1);
+      })
+      .catch(() => {
+        if (!cancelled) setHtml(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, file.filename, file.mimeType]);
+
+  if (!html) return <div ref={rootRef} className="attach-sheet-inline is-pending" />;
+
+  return (
+    <div ref={rootRef} className="attach-sheet-inline bubble-body is-html">
+      {sheetName ? <div className="attach-sheet-kicker">{truncated ? `${sheetName} · preview` : sheetName}</div> : null}
+      <div className="z8l-grid-frame">
+        <button
+          type="button"
+          className="z8l-grid-full"
+          data-z8l-grid-full=""
+          aria-label="View full screen"
+          onClick={() => setFull(html)}
+        >
+          <Maximize2 size={14} strokeWidth={1.75} aria-hidden />
+        </button>
+        <div className="z8l-grid-scroll" dangerouslySetInnerHTML={{ __html: html }} />
+      </div>
+      {full ? <GridFullScreen html={full} onClose={() => setFull(null)} /> : null}
+    </div>
+  );
+}
+
 export function AttachmentList({ message }: { message: Message }) {
   const { index } = useDedupe();
   // An invite's .ics is the card above the body, not a file chip.
@@ -722,8 +788,12 @@ export function AttachmentList({ message }: { message: Message }) {
   // Confirmed repeats leave the bubble entirely; the "(hidden)" button in the header lists them.
   const shown = files.filter((file) => !isHiddenInBubble(index.get(file.id)));
   if (shown.length === 0) return null;
+  const sheets = shown.filter((file) => isSheetAttachment(file.filename, file.mimeType));
   return (
     <div className="attach-list">
+      {sheets.map((file) => (
+        <SheetInlinePreview key={`sheet-${file.id}`} file={file} message={message} />
+      ))}
       {shown.map((file) => {
         const info = index.get(file.id);
         return <AttachmentTile key={file.id} file={file} message={message} compact inMessage={info?.inMessage ?? 1} />;

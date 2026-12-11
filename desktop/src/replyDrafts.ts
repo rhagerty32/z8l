@@ -57,6 +57,7 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
   const hasTextById = new Map<string, boolean>();
   const externalListeners = new Map<string, Set<() => void>>();
   const textListeners = new Map<string, Set<() => void>>();
+  const changeListeners = new Set<(id: string) => void>();
   let saveTimer: unknown = null;
   let saveCount = 0;
 
@@ -103,6 +104,10 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
     saveTimer = timers.set(writeNow, delayMs);
   }
 
+  function note(id: string) {
+    for (const listener of [...changeListeners]) listener(id);
+  }
+
   function emit(map: Map<string, Set<() => void>>, id: string) {
     const set = map.get(id);
     if (!set) return;
@@ -146,6 +151,7 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
       savedAt.set(id, now());
       updateHasText(id, html);
       scheduleSave();
+      note(id);
     },
     /** Something other than the editor replaced the draft (AI reply, restore after a failed send). */
     set(id: string, html: string) {
@@ -157,6 +163,7 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
       updateHasText(id, html);
       emit(externalListeners, id);
       scheduleSave();
+      note(id);
     },
     clear(id: string) {
       if (!drafts.has(id) && !externals.get(id)?.html) return;
@@ -167,6 +174,7 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
       updateHasText(id, "");
       emit(externalListeners, id);
       scheduleSave();
+      note(id);
     },
     /** Snapshot for `useSyncExternalStore`: the same object until `set` or `clear` runs. */
     getExternal(id: string): ReplyDraftExternal {
@@ -182,6 +190,11 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
     },
     subscribeHasText(id: string, listener: () => void) {
       return subscribeIn(textListeners, id, listener);
+    },
+    /** Every edit, replace, and clear. Does not drive a React render. */
+    subscribeChange(listener: (id: string) => void) {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
     },
     /** Write pending changes now. Called when the window hides or closes. */
     flush() {

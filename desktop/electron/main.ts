@@ -91,7 +91,7 @@ import { contactOverridesPath } from "./paths.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
-import type { FetchAttachmentPayload, ScheduleMailPayload, SendMailPayload, SendReactionPayload } from "./types.js";
+import type { FetchAttachmentPayload, GmailDraftSave, ScheduleMailPayload, SendMailPayload, SendReactionPayload } from "./types.js";
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
@@ -497,6 +497,8 @@ function registerIpc() {
     syncWorker.cancelSignIn();
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
+  ipcMain.handle("z8l:check-mail", () => syncWorker.checkMail());
+  ipcMain.handle("z8l:sync-part", (_event, part: unknown) => syncWorker.syncPart(part));
   ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
   ipcMain.handle("z8l:prefetch-older", (_event, request: unknown) => {
     syncWorker.prefetchOlder(request);
@@ -587,6 +589,11 @@ function registerIpc() {
     syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
   );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
+  ipcMain.handle("z8l:upsert-gmail-draft", (_event, payload: GmailDraftSave) => syncWorker.upsertGmailDraft(payload));
+  ipcMain.handle("z8l:delete-gmail-draft", (_event, draftId: string) => syncWorker.deleteGmailDraft(draftId));
+  ipcMain.handle("z8l:lookup-gmail-draft", (_event, gmailMessageID: string) =>
+    syncWorker.lookupGmailDraftId(gmailMessageID),
+  );
   ipcMain.handle("z8l:send-reaction", (_event, payload: SendReactionPayload) => syncWorker.sendReaction(payload));
   ipcMain.handle("z8l:schedule-mail", (_event, payload: ScheduleMailPayload) =>
     syncWorker.scheduleMail(payload),
@@ -608,6 +615,20 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:mark-unread", (_event, id: string) => syncWorker.markUnread(id));
   ipcMain.handle("z8l:pin", (_event, id: string, pinned: boolean) => syncWorker.pin(id, pinned));
+  ipcMain.handle("z8l:delete-user-label", (_event, id: unknown) =>
+    syncWorker.deleteUserLabel(typeof id === "string" ? id : ""),
+  );
+  ipcMain.handle("z8l:rename-user-label", (_event, id: unknown, name: unknown) =>
+    syncWorker.renameUserLabel(typeof id === "string" ? id : "", typeof name === "string" ? name : ""),
+  );
+  ipcMain.handle("z8l:create-user-label", (_event, input: unknown) => syncWorker.createUserLabel(input));
+  ipcMain.handle("z8l:set-thread-user-labels", (_event, conversationID: unknown, add: unknown, remove: unknown) =>
+    syncWorker.setThreadUserLabels(
+      typeof conversationID === "string" ? conversationID : "",
+      Array.isArray(add) ? add.filter((id): id is string => typeof id === "string") : [],
+      Array.isArray(remove) ? remove.filter((id): id is string => typeof id === "string") : [],
+    ),
+  );
   ipcMain.handle("z8l:persist-fork", (_event, payload) => syncWorker.persistFork(payload));
   ipcMain.handle("z8l:persist-unfork", (_event, payload) => syncWorker.persistUnfork(payload));
   ipcMain.handle("z8l:rename-conversation", (_event, id: string, localTitle: string | null) =>
@@ -685,6 +706,13 @@ function registerIpc() {
     if (!isAppIconStyle(style)) return prefsStore.load().appIcon;
     return setAppIconStyle(style);
   });
+  ipcMain.handle("z8l:ui-settings", () => prefsStore.loadUiSettings());
+  ipcMain.handle("z8l:set-ui-settings", (_event, settings: unknown, rev: unknown) =>
+    prefsStore.saveUiSettings(settings, typeof rev === "number" ? rev : 0),
+  );
+  ipcMain.on("z8l:set-ui-settings-now", (event, settings: unknown, rev: unknown) => {
+    event.returnValue = prefsStore.saveUiSettings(settings, typeof rev === "number" ? rev : 0);
+  });
   ipcMain.handle("z8l:shortcut-prefs", () => prefsStore.loadShortcuts());
   ipcMain.handle("z8l:set-shortcut-prefs", (_event, shortcuts: unknown) => prefsStore.saveShortcuts(shortcuts));
   ipcMain.on("z8l:menu-shortcuts", (_event, items: unknown) => {
@@ -705,8 +733,8 @@ function registerIpc() {
   ipcMain.handle("z8l:window-zoom", (event) => {
     const win = windowFrom(event);
     if (!win) return;
-    if (win.isMaximized()) win.unmaximize();
-    else win.maximize();
+    // The green traffic light is macOS full screen (its own Space), not zoom-to-fill.
+    win.setFullScreen(!win.isFullScreen());
   });
   ipcMain.handle("z8l:set-custom-traffic-lights", (event, _ready: boolean) => {
     if (process.platform !== "darwin") return;

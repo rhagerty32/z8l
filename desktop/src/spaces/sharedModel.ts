@@ -28,6 +28,8 @@ export type SharedMember = {
   /** Threads this member shares (from the stats RPC). */
   shares: number;
   isMe: boolean;
+  /** A share still running on their Mac. Null when they are idle. */
+  sync: { done: number; total: number; at: number } | null;
 };
 
 export type SharedInvite = {
@@ -126,6 +128,46 @@ export function firstName(name: string): string {
   return name.split(/\s+/)[0] || name;
 }
 
+function memberSync(row: Row): { done: number; total: number; at: number } | null {
+  const total = n(row.sync_total);
+  const at = t(row.sync_at);
+  if (total <= 0 || at <= 0) return null;
+  return { done: Math.max(0, n(row.sync_done)), total, at };
+}
+
+export type ShareProgress = { text: string; done: number; total: number };
+
+const SHARE_FRESH_MS = 60_000;
+
+/** The line and bar for shares that are still running. My local beat wins over the server copy of me. */
+export function shareProgress(
+  members: SharedMember[],
+  local: { done: number; total: number; at: number } | null | undefined,
+  now: number,
+): ShareProgress | null {
+  const live: { name: string; isMe: boolean; done: number; total: number }[] = [];
+  let sawMe = false;
+  for (const member of members) {
+    const beat = member.isMe && local && local.total > 0 ? local : member.sync;
+    if (member.isMe) sawMe = true;
+    if (!beat || beat.total <= 0 || beat.done >= beat.total) continue;
+    if (now - beat.at >= SHARE_FRESH_MS || beat.at - now >= SHARE_FRESH_MS) continue;
+    live.push({ name: member.name, isMe: member.isMe, done: beat.done, total: beat.total });
+  }
+  if (!sawMe && local && local.total > 0 && local.done < local.total && now - local.at < SHARE_FRESH_MS) {
+    live.unshift({ name: "You", isMe: true, done: local.done, total: local.total });
+  }
+  if (live.length === 0) return null;
+  const done = live.reduce((sum, beat) => sum + beat.done, 0);
+  const total = live.reduce((sum, beat) => sum + beat.total, 0);
+  if (live.length === 1) {
+    const beat = live[0]!;
+    const who = beat.isMe ? "Sharing your mail" : `${firstName(beat.name)} is sharing mail`;
+    return { text: `${who} · ${beat.done} of ${beat.total}`, done: beat.done, total: beat.total };
+  }
+  return { text: `${live.length} people are sharing mail · ${done} of ${total}`, done, total };
+}
+
 /** Build the view of one shared Space. `names` maps lowercase email → display name from local people. */
 export function sharedViewOf(rows: SharedSpaceRows, userId: string | null, names: ReadonlyMap<string, string> = new Map()): SharedView {
   const space = rows.space;
@@ -143,6 +185,7 @@ export function sharedViewOf(rows: SharedSpaceRows, userId: string | null, names
       role: (m.role === "owner" ? "owner" : "member") as SharedMember["role"],
       shares: sharesBy.get(s(m.user_id)) ?? 0,
       isMe: s(m.user_id) === userId,
+      sync: memberSync(m),
     }))
     .sort((a, b) => Number(b.isMe) - Number(a.isMe) || Number(b.role === "owner") - Number(a.role === "owner") || b.shares - a.shares || a.email.localeCompare(b.email));
   const me = members.find((m) => m.isMe) ?? null;

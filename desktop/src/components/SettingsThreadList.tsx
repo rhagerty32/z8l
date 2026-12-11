@@ -1,12 +1,13 @@
-import type { ConversationInvite } from "../types";
+import type { ConversationInvite, InboxSortMode, Nav, Person, PersonColor } from "../types";
 import { inviteRowTitle } from "../invites/inviteFormat";
 import { visibleAttachments } from "../invites/inviteAttachments";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { patchThreadListPrefs, resetThreadListPrefs, setThreadListPreset, useAppPrefs } from "../appPrefs";
+import { THREAD_DOUBLE_CLICKS, patchAppPrefs, patchThreadListPrefs, resetThreadListPrefs, setThreadListPreset, useAppPrefs } from "../appPrefs";
+import { INBOX_SORT_MODES, resolveNav } from "../inboxSort";
 import { accountPerson, personForEmail, relativeListTime, snippet } from "../format";
 import { initialsFrom, selfEmailSet } from "../person";
 import { settingsFindId } from "../settingsKeyboard";
-import type { AppState } from "../store";
+import { actions, type AppState } from "../store";
 import {
   THREAD_LIST_PRESETS,
   THREAD_LIST_PRESET_COPY,
@@ -20,9 +21,10 @@ import {
   type ThreadListRow,
   type ThreadListSettings,
 } from "../threadListSettings";
-import type { Person, PersonColor } from "../types";
 import { Avatar } from "./Avatar";
-import { PrefSwitch } from "./SettingsGeneral";
+import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
+import { ReviewFieldMenu } from "./ReviewBar";
+import { SettingsRowQuick } from "./SettingsRowQuick";
 import { ThreadRowBody } from "./ThreadRowBody";
 
 /** One preview row: the user's real thread, or a fixture when the mailbox is empty. */
@@ -337,7 +339,14 @@ const ROW_OPTIONS = {
   ],
 } as const;
 
-/** Settings › Thread list. */
+function applyInboxSort(mode: InboxSortMode, nav: Nav) {
+  patchAppPrefs({ inboxSortMode: mode });
+  if (nav.kind === "tab" || nav.kind === "z8l" || nav.kind === "unread") {
+    actions().selectNav(resolveNav(nav, mode));
+  }
+}
+
+/** Settings › Threads. */
 export function SettingsThreadList({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
   const tl = prefs.threadList;
@@ -354,8 +363,8 @@ export function SettingsThreadList({ state }: { state: AppState }) {
     <div className="settings-general tl-pane">
       <header className="settings-header">
         <div>
-          <h2>Thread list</h2>
-          <p>What each row in your inbox shows. One setting for every account, and for vertical mode.</p>
+          <h2>Threads</h2>
+          <p>How the inbox is grouped, what a click does, and what each row shows. One setting for every account, and for vertical mode.</p>
         </div>
         {custom ? (
           <div className="settings-header-actions">
@@ -367,6 +376,51 @@ export function SettingsThreadList({ state }: { state: AppState }) {
       </header>
       <div className="settings-body tl-scroll">
         <div className="tl-column">
+          <GeneralSection
+            kicker="Inbox sort"
+            note="How the inbox is grouped."
+            extra={
+              <ReviewFieldMenu
+                className="is-settings"
+                label="Inbox sort"
+                showLabel={false}
+                value={prefs.inboxSortMode}
+                options={INBOX_SORT_MODES.map((option) => ({
+                  id: option.id,
+                  label: option.title,
+                  detail: option.detail,
+                }))}
+                onChange={(id) => {
+                  if (id === "z8l" || id === "gmail") applyInboxSort(id, state.nav);
+                }}
+              />
+            }
+          />
+
+          <GeneralSection
+            kicker="Double-click a thread"
+            note="Single click still opens the thread. This is the extra action on a second click."
+            extra={
+              <ReviewFieldMenu
+                className="is-settings"
+                label="Double-click a thread"
+                showLabel={false}
+                value={prefs.threadDoubleClick}
+                options={THREAD_DOUBLE_CLICKS.map((option) => ({
+                  id: option.id,
+                  label: option.title,
+                  detail: option.detail,
+                }))}
+                onChange={(id) => {
+                  const choice = THREAD_DOUBLE_CLICKS.find((option) => option.id === id);
+                  if (choice) patchAppPrefs({ threadDoubleClick: choice.id });
+                }}
+              />
+            }
+          />
+
+          <SettingsRowQuick />
+
           <SectionHead title="Preview" aside="Your three newest threads" />
           <div className="tl-preview-card">
             <div className="tl-preview-list tl-static-rows">

@@ -151,6 +151,27 @@ export function preserveEditorBreaks(html: string): string {
   return doc.body.innerHTML;
 }
 
+/**
+ * HTML Gmail will show the way the composer shows it.
+ * A newline in the editor is a real break. In email HTML it is only a space.
+ * Paragraphs become divs, the shape Gmail's composer uses for each line.
+ */
+export function emailHtmlFromEditor(html: string): string {
+  const source = preserveEditorBreaks(html).trim();
+  if (!source) return "";
+  const doc = new DOMParser().parseFromString(source, "text/html");
+  for (const paragraph of [...doc.body.querySelectorAll("p")]) {
+    const div = doc.createElement("div");
+    while (paragraph.firstChild) div.appendChild(paragraph.firstChild);
+    const text = (div.textContent ?? "").replace(/\u00a0/g, " ").trim();
+    if (!text && !div.querySelector("br")) div.appendChild(doc.createElement("br"));
+    paragraph.replaceWith(div);
+  }
+  const inner = doc.body.innerHTML.trim();
+  if (!inner) return "";
+  return `<div dir="ltr">${inner}</div>`;
+}
+
 export function editorPlainText(html: string) {
   // The reply editor asks for the same text several times per render, so the last few answers are kept.
   const cached = html.length <= 20_000 ? plainTextCache.get(html) : undefined;

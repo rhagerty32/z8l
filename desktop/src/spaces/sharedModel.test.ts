@@ -5,6 +5,7 @@ import {
   firstName,
   mergeThreads,
   nameFromEmail,
+  shareProgress,
   sharedViewOf,
   storageBytes,
   storageLevel,
@@ -93,6 +94,27 @@ test("via label, storage level and storage units", () => {
   assert.equal(storageBytes(2_400_000_000), "2.4 GB");
   assert.equal(storageBytes(10_000_000_000), "10 GB");
   assert.equal(storageBytes(840_000_000), "840 MB");
+});
+
+test("share progress names the person and hides a finished or stale share", () => {
+  const me = view.members.find((m) => m.isMe)!;
+  const tanner = view.members.find((m) => m.email === "tanner@spotparking.com")!;
+  const now = 1_000_000;
+  const idle = view.members.map((m) => ({ ...m, sync: null }));
+  assert.equal(shareProgress(idle, null, now), null);
+  const mine = idle.map((m) => (m.isMe ? { ...m, sync: { done: 4, total: 10, at: now } } : m));
+  assert.equal(shareProgress(mine, null, now)?.text, "Sharing your mail · 4 of 10");
+  const local = shareProgress(idle, { done: 1, total: 8, at: now }, now);
+  assert.equal(local?.text, "Sharing your mail · 1 of 8");
+  assert.equal(local?.done, 1);
+  const theirs = idle.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 2, total: 5, at: now } } : m));
+  assert.equal(shareProgress(theirs, null, now)?.text, "Tanner is sharing mail · 2 of 5");
+  const both = mine.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 2, total: 5, at: now } } : m));
+  assert.equal(shareProgress(both, null, now)?.text, "2 people are sharing mail · 6 of 15");
+  const done = idle.map((m) => (m.userId === me.userId ? { ...m, sync: { done: 10, total: 10, at: now } } : m));
+  assert.equal(shareProgress(done, null, now), null);
+  const stale = idle.map((m) => (m.userId === tanner.userId ? { ...m, sync: { done: 1, total: 5, at: now - 61_000 } } : m));
+  assert.equal(shareProgress(stale, null, now), null);
 });
 
 test("activity copy names people and counts, never subjects", () => {

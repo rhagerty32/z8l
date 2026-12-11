@@ -163,21 +163,27 @@ export function colorsEqual(a?: GmailLabelColor | null, b?: GmailLabelColor | nu
 export function mergeRemoteUserLabels(
   local: GmailLabel[],
   remote: GmailLabel[],
+  omitIDs?: ReadonlySet<string>,
 ): { labels: GmailLabel[]; renamedIDs: Record<string, string> } {
   const renamedIDs: Record<string, string> = {};
-  const remoteByName = new Map(remote.map((label) => [label.name.toLowerCase(), label]));
-  const remoteIDs = new Set(remote.map((label) => label.id));
+  const remoteVisible = omitIDs?.size ? remote.filter((label) => !omitIDs.has(label.id)) : remote;
+  const remoteByName = new Map(remoteVisible.map((label) => [label.name.toLowerCase(), label]));
+  const remoteIDs = new Set(remoteVisible.map((label) => label.id));
   const kept: GmailLabel[] = [];
   for (const label of local) {
+    if (omitIDs?.has(label.id)) continue;
     const match = remoteByName.get(label.name.toLowerCase());
     if (match) {
       if (label.id !== match.id) renamedIDs[label.id] = match.id;
       continue;
     }
     if (remoteIDs.has(label.id)) continue;
+    // Gmail minted this id. Missing from the catalog means it was deleted.
+    // Device-only ids (local-…) stay until this window deletes them.
+    if (label.id.startsWith("Label_")) continue;
     kept.push(label);
   }
-  const merged = remote.map((label) => {
+  const merged = remoteVisible.map((label) => {
     const prior = local.find(
       (item) => item.id === label.id || item.name.toLowerCase() === label.name.toLowerCase(),
     );

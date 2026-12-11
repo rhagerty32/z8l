@@ -157,6 +157,35 @@ const spaceRows = {
   "rpc/z8l_space_storage": () => [{ space_bytes_hot: 0 }],
 };
 
+test("pull flattens an invite preview onto the row the join dialog reads", async () => {
+  const db = new SharedSpacesDb(":memory:");
+  const inviteId = "30000000-0000-4000-8000-000000000001";
+  const other = "11111111-1111-4111-8111-111111111111";
+  const preview = {
+    invite_id: inviteId,
+    space_id: other,
+    name: "EPGS",
+    description: "Evolution Parking",
+    org_domain: "spotparking.com",
+    inviter_email: "ryan@spotparking.com",
+    member_count: 4,
+    rules: { domains: ["evolutionpgs.com"], emails: [], exclusions: [] },
+  };
+  const f = fakeCloud({
+    ...spaceRows,
+    "shared_space_members": () => [],
+    "shared_space_invites": () => [{ id: inviteId, space_id: other, status: "pending", invited_email: "cooper@spotparking.com" }],
+    "rpc/z8l_space_invite_preview": () => [preview],
+  });
+  const r = await new SharedSpaces(deps(f.cloud, db)).pull();
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const row = r.snapshot.invites[0];
+  assert.equal(row?.name, "EPGS");
+  assert.equal((row?.rules as { domains: string[] }).domains[0], "evolutionpgs.com");
+  assert.equal(row?.status, "pending");
+});
+
 test("pull caches my Spaces; a Space I left is removed from this Mac", async () => {
   const db = new SharedSpacesDb(":memory:");
   const f = fakeCloud({ ...spaceRows, "shared_messages?select=*": () => [{ msg_key: "a".repeat(64), space_id: SPACE, server_updated_at: "2026-12-10T10:00:00Z" }] });
@@ -176,6 +205,7 @@ test("pull caches my Spaces; a Space I left is removed from this Mac", async () 
 test("sync: only eligible messages are planned, uploaded with the presigned headers, then committed", async () => {
   const db = new SharedSpacesDb(":memory:");
   const uploads: { url: string; headers: Record<string, string>; size: number }[] = [];
+  const beats: number[] = [];
   const bodyKey = sha("caf123@mail.gmail.com");
   const f = fakeCloud({
     ...spaceRows,
@@ -186,7 +216,10 @@ test("sync: only eligible messages are planned, uploaded with the presigned head
     },
     "share:commit": (body) => ({ committed: 1, rows: (body as { rows: { msg_key: string }[] }).rows.map((r) => ({ msg_key: r.msg_key, status: "committed" })) }),
   });
-  const engine = new SharedSpaces(deps(f.cloud, db, { upload: async (url: string, headers: Record<string, string>, bytes: Uint8Array) => (uploads.push({ url, headers, size: bytes.length }), true) }));
+  const engine = new SharedSpaces(deps(f.cloud, db, {
+    upload: async (url: string, headers: Record<string, string>, bytes: Uint8Array) => (uploads.push({ url, headers, size: bytes.length }), true),
+    onShareProgress: (_spaceId: string, done: number, total: number) => beats.push(total <= 0 ? -1 : done),
+  }));
   await engine.pull();
   const report = await engine.sync(SPACE, [face()]);
   assert.equal(report.committed, 1);
@@ -195,6 +228,7 @@ test("sync: only eligible messages are planned, uploaded with the presigned head
   const plan = f.calls.find((c) => c.path === "plan")!.body as { items: { msg_key: string }[] };
   assert.deepEqual(plan.items.map((i) => i.msg_key), [bodyKey]);
   assert.equal(uploads.length, 1);
+  assert.deepEqual(beats, [0, 1, -1]);
   assert.equal(uploads[0].headers["content-length"], "9");
   const commit = f.calls.find((c) => c.path === "commit")!.body as { rows: Record<string, unknown>[] };
   assert.equal(commit.rows[0].body_blob, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");

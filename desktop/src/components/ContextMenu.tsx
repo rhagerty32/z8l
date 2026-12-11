@@ -288,6 +288,15 @@ function isInsideAppMenu(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest("[data-z8l-menu]"));
 }
 
+/** The sidebar account chip toggles its own menu, so a second press can close it. */
+function isAccountMenuTrigger(target: EventTarget | null) {
+  return (
+    target instanceof Element &&
+    Boolean(target.closest("[data-sidebar-account]")) &&
+    Boolean(document.querySelector("[data-account-menu]"))
+  );
+}
+
 function collectItems(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>("[data-menu-item]")).filter((el) => {
     if (el.closest("[data-z8l-menu]") !== root) return false;
@@ -653,7 +662,7 @@ export function ContextMenu({
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (isInsideAppMenu(event.target) || isOverflowMenuTrigger(event.target)) return;
+      if (isInsideAppMenu(event.target) || isOverflowMenuTrigger(event.target) || isAccountMenuTrigger(event.target)) return;
       event.preventDefault();
       close(true);
     };
@@ -691,6 +700,7 @@ export function MenuItem({
   checked,
   danger,
   disabled,
+  title,
   children,
   onClick,
   className,
@@ -700,6 +710,7 @@ export function MenuItem({
   checked?: boolean;
   danger?: boolean;
   disabled?: boolean;
+  title?: string;
   children: ReactNode;
   onClick?: () => void;
   className?: string;
@@ -715,6 +726,7 @@ export function MenuItem({
       data-menu-id={id}
       tabIndex={nav ? (active ? 0 : -1) : undefined}
       disabled={disabled}
+      title={title}
       aria-checked={checked || undefined}
       className={
         [

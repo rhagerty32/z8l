@@ -92,7 +92,7 @@ test("menu items are validated, then grouped in the order they arrived", () => {
     "junk",
   ]);
   assert.equal(items.length, 3);
-  const groups = groupMenuItems(items);
+  const groups = groupMenuItems(items, "linux");
   assert.deepEqual(groups.map((g) => g.label), ["Go", "Mail"]);
   assert.deepEqual(groups[0].items.map((i) => i.accelerator), ["I", null]);
   assert.equal(groups[1].items[0].accelerator, "Cmd+N");

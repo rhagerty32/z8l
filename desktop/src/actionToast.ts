@@ -162,6 +162,23 @@ export function pushActionToast(
   };
 }
 
+/** Change the words on an existing toast. A count tick stays quiet. A new step is announced. */
+export function updateActionToast(id: string, verb: string) {
+  const toast = toasts.find((item) => item.id === id);
+  if (!toast || toast.verb === verb) return;
+  const announce = stepKey(toast.verb) !== stepKey(verb);
+  toast.verb = verb;
+  if (announce) {
+    speak(toast.tone === "error" ? `${verb}.` : `${verb}.`);
+    return;
+  }
+  emit();
+}
+
+function stepKey(verb: string): string {
+  return verb.replace(/\d+/g, "#");
+}
+
 export function dismissActionToast(id: string) {
   const next = toasts.filter((toast) => toast.id !== id);
   if (next.length === toasts.length) return;

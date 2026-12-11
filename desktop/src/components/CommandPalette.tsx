@@ -2200,7 +2200,7 @@ function paletteCommands(
     { id: "general", title: "General" },
     { id: "team", title: "Team members" },
     { id: "theme", title: "Appearance" },
-    { id: "threadlist", title: "Thread list" },
+    { id: "threadlist", title: "Threads" },
     { id: "shortcuts", title: "Keyboard shortcuts" },
     { id: "labels", title: "Labels" },
     { id: "slash", title: "Slash commands" },

@@ -6,6 +6,8 @@ import {
   Strikethrough,
   Underline,
   Minus,
+  Maximize2,
+  Minimize2,
   Paperclip,
   Plus,
   Quote,
@@ -131,6 +133,7 @@ import {
 } from "./RecipientEditor";
 
 const maxComposerHeight = 160;
+const expandedComposerMin = 280;
 
 type FormatState = {
   bold: boolean;
@@ -502,6 +505,8 @@ export function Composer({
   const [addressingExpanded, setAddressingExpanded] = useState(false);
   const [parked, setParked] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const expandAnim = useRef(false);
   const sendFailed = useSyncExternalStore(
     subscribeComposerSendFailure,
     () => (noticeKey ? composerSendFailed(noticeKey) : false),
@@ -711,19 +716,39 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
-  const resize = () => {
+  const resize = (animate = false) => {
     const el = ref.current;
     if (!el) return;
     if (el.closest(".compose-new")) {
       el.style.height = "";
+      el.style.maxHeight = "";
       el.style.overflowY = "auto";
       return;
     }
+    const from = el.getBoundingClientRect().height;
+    const cap = expanded
+      ? Math.max(
+          expandedComposerMin,
+          Math.min(Math.round((el.closest(".thread-pane, .thread-workspace")?.clientHeight ?? window.innerHeight) * 0.62), 640),
+        )
+      : maxComposerHeight;
+    el.style.transition = "none";
+    el.style.maxHeight = "none";
     el.style.overflowY = "hidden";
-    el.style.height = "0px";
-    const next = Math.min(Math.max(el.scrollHeight, 36), maxComposerHeight);
+    el.style.height = "auto";
+    const natural = Math.max(el.scrollHeight, 36);
+    const next = expanded ? cap : Math.min(natural, cap);
+    el.style.height = `${from}px`;
+    if (animate && Math.abs(from - next) > 0.5) {
+      void el.offsetHeight;
+      el.style.transition = "";
+    }
     el.style.height = `${next}px`;
-    if (el.scrollHeight > maxComposerHeight) el.style.overflowY = "auto";
+    el.style.overflowY = natural > next + 1 ? "overlay" : "hidden";
+    if (!animate) {
+      void el.offsetHeight;
+      el.style.transition = "";
+    }
   };
 
   useLayoutEffect(() => {
@@ -747,8 +772,9 @@ export function Composer({
       el.focus();
       placeCaretAtEnd(el);
     }
-    resize();
-  }, [value]);
+    resize(expandAnim.current);
+    expandAnim.current = false;
+  }, [value, expanded]);
 
   useEffect(() => {
     const sync = () => {
@@ -1396,7 +1422,7 @@ export function Composer({
 
   return (
     <div
-      className="composer-wrap"
+      className={expanded && dock === "reply" ? "composer-wrap is-expanded" : "composer-wrap"}
       ref={wrapRef}
       onFocusCapture={rememberOrigin}
       onClickCapture={(event) => {
@@ -1497,8 +1523,32 @@ export function Composer({
               onExpandedChange={setAddressingExpanded}
               onChange={onAddressingChange}
             />
-            {onReplyModeChange ? (
-              <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} />
+            {onReplyModeChange || dock === "reply" ? (
+              <div className="composer-address-actions">
+                {onReplyModeChange ? (
+                  <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} />
+                ) : null}
+                {dock === "reply" ? (
+                  <button
+                    type="button"
+                    className={expanded ? "composer-expand is-on" : "composer-expand"}
+                    aria-label={expanded ? "Shrink composer" : "Expand composer"}
+                    aria-pressed={expanded}
+                    title={expanded ? "Shrink composer" : "Expand composer"}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      expandAnim.current = true;
+                      setExpanded((on) => !on);
+                    }}
+                  >
+                    {expanded ? (
+                      <Minimize2 size={14} strokeWidth={1.75} aria-hidden />
+                    ) : (
+                      <Maximize2 size={14} strokeWidth={1.75} aria-hidden />
+                    )}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

@@ -4,6 +4,7 @@ import {
   TOAST_CAP,
   TOAST_MS,
   dismissActionToast,
+  updateActionToast,
   getActionToasts,
   getToastAnnouncement,
   pauseActionToasts,
@@ -79,6 +80,20 @@ test("dismiss removes one toast and a fresh push replaces the same id", () => {
   assert.deepEqual(getActionToasts().map((toast) => toast.id), ["b"]);
   pushActionToast({ id: "b", verb: "Trashed", count: 2 }, 0);
   assert.deepEqual(getActionToasts().map((toast) => toast.id), ["b"]);
+});
+
+test("a step change updates the toast and announces; a count tick stays quiet", async () => {
+  resetActionToasts();
+  pushActionToast({ id: "refresh", verb: "Syncing labels…", undoable: false, tone: "busy" }, 0);
+  await new Promise((resolve) => queueMicrotask(resolve));
+  updateActionToast("refresh", "Loading inbox 1 of 50…");
+  assert.equal(getActionToasts().at(-1)?.verb, "Loading inbox 1 of 50…");
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(getToastAnnouncement(), "Loading inbox 1 of 50….");
+  updateActionToast("refresh", "Loading inbox 2 of 50…");
+  assert.equal(getActionToasts().at(-1)?.verb, "Loading inbox 2 of 50…");
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(getToastAnnouncement(), "Loading inbox 1 of 50….");
 });
 
 test("a push announces on the live region after the current turn", async () => {

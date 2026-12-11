@@ -8,6 +8,7 @@ import type { syncWorker as SyncWorkerInstance } from "./syncWorker.js";
 import { uiPreviewConfig } from "./config.js";
 import { mailStore } from "./mailStore.js";
 import { Priority } from "./gmailQuota.js";
+import { broadcastToWindows } from "./ipcSend.js";
 
 let engine: SharedSpaces | null = null;
 const OFF = { ok: false as const, error: "Collaborative Spaces are off in preview", unconfigured: true };
@@ -39,6 +40,7 @@ function sharedSpaces(worker: typeof SyncWorkerInstance): SharedSpaces {
     },
     nowMs: () => Date.now(),
     log: (message) => console.log(`[z8l] shared spaces: ${message}`),
+    onShareProgress: (spaceId, done, total) => broadcastToWindows("z8l:space-sync", { spaceId, done, total }),
   });
   return engine;
 }

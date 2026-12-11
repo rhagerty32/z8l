@@ -6,6 +6,9 @@ export type StoredComposeDraft = {
   id: string;
   savedAt: string;
   compose: ComposeDraft;
+  /** Set once this draft exists on Gmail. The local row steps aside when that message syncs in. */
+  gmailDraftId?: string;
+  gmailMessageID?: string;
 };
 
 let memory: StoredComposeDraft[] | null = null;
@@ -28,7 +31,15 @@ function readStored(): StoredComposeDraft[] {
       if (!item || typeof item !== "object") return [];
       const row = item as StoredComposeDraft;
       if (typeof row.id !== "string" || !row.compose || typeof row.compose !== "object") return [];
-      return [row];
+      return [
+        {
+          id: row.id,
+          savedAt: typeof row.savedAt === "string" ? row.savedAt : "",
+          compose: row.compose,
+          gmailDraftId: typeof row.gmailDraftId === "string" ? row.gmailDraftId : undefined,
+          gmailMessageID: typeof row.gmailMessageID === "string" ? row.gmailMessageID : undefined,
+        },
+      ];
     });
   } catch {
     return [];
@@ -58,8 +69,25 @@ function persist(next: StoredComposeDraft[]) {
 }
 
 export function saveComposeDraft(id: string, compose: ComposeDraft, savedAt = new Date().toISOString()) {
+  const prev = listComposeDrafts().find((item) => item.id === id);
   const rest = listComposeDrafts().filter((item) => item.id !== id);
-  persist([{ id, savedAt, compose }, ...rest]);
+  persist([
+    {
+      id,
+      savedAt,
+      compose,
+      gmailDraftId: prev?.gmailDraftId,
+      gmailMessageID: prev?.gmailMessageID,
+    },
+    ...rest,
+  ]);
+}
+
+export function noteComposeGmailDraft(id: string, gmailDraftId: string, gmailMessageID: string) {
+  const row = composeDraftById(id);
+  if (!row) return;
+  const rest = listComposeDrafts().filter((item) => item.id !== id);
+  persist([{ ...row, gmailDraftId, gmailMessageID }, ...rest]);
 }
 
 export function forgetComposeDraft(id: string) {
@@ -112,10 +140,17 @@ export function overlayComposeDrafts(
   const drafts = listComposeDrafts().filter((item) => item.id !== skipId);
   if (drafts.length === 0) return { conversations, messages };
   const ids = new Set(drafts.map((item) => item.id));
+  const gmailIDs = new Set<string>();
+  for (const list of Object.values(messages)) {
+    for (const message of list) {
+      if (message.gmailMessageID) gmailIDs.add(message.gmailMessageID);
+    }
+  }
   const nextMessages = { ...messages };
   const nextConversations = conversations.filter((item) => !ids.has(item.id));
   const added: Conversation[] = [];
   for (const draft of drafts) {
+    if (draft.gmailMessageID && gmailIDs.has(draft.gmailMessageID)) continue;
     const record = composeDraftRecord(draft.id, draft.compose, accountEmail, draft.savedAt);
     added.push(record.conversation);
     nextMessages[draft.id] = [record.message];

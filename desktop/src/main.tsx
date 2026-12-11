@@ -6,6 +6,7 @@ import "./keyRouter";
 import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { startGmailDraftSync } from "./gmailDraftSync";
 import { boot } from "./store";
 import { startInviteAccess } from "./invites/inviteAccess";
 import { startShortcutBridge } from "./shortcutBridge";
@@ -23,6 +24,7 @@ initScrollFade();
 installOsFileDragGuard();
 
 void boot();
+startGmailDraftSync();
 startInviteAccess();
 startShortcutBridge();
 startDisplayPortrait();

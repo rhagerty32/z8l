@@ -14,7 +14,6 @@ import {
   requestDesktopNotifications,
   setThreadMuted,
   useAppPrefs,
-  THREAD_DOUBLE_CLICKS,
   WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
 import { sendTestNotification } from "../mailNotifications";
@@ -22,15 +21,13 @@ import { conversationTitle } from "../format";
 import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
 import { isUiPreviewEnv, updatePreview } from "../uiPreview";
 import { updateRowView } from "../updateRow";
-import { INBOX_SORT_MODES, defaultInboxNav, resolveNav } from "../inboxSort";
+import { defaultInboxNav } from "../inboxSort";
 import { settingsFindId } from "../settingsKeyboard";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { stepPersonItem } from "../personPopoverNav";
 import { actions, type AppState } from "../store";
-import type { InboxSortMode, Nav } from "../types";
 import { normalizeEmail } from "../teamAlignment";
 import { EmptyState } from "./EmptyState";
-import { SettingsRowQuick } from "./SettingsRowQuick";
 
 type GeneralList = "muted-threads" | "muted-senders";
 
@@ -178,7 +175,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Inbox sort, notifications, updates, mutes, and mailboxes.</p>
+          <p>Notifications, updates, mutes, and mailboxes.</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
@@ -357,51 +354,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
             </button>
           </div>
         </GeneralSection>
-
-        <GeneralSection
-          kicker="Inbox sort"
-          note="How the inbox is grouped."
-          extra={
-            <ReviewFieldMenu
-              className="is-settings"
-              label="Inbox sort"
-              showLabel={false}
-              value={prefs.inboxSortMode}
-              options={INBOX_SORT_MODES.map((option) => ({
-                id: option.id,
-                label: option.title,
-                detail: option.detail,
-              }))}
-              onChange={(id) => {
-                if (id === "z8l" || id === "gmail") applyInboxSort(id, state.nav);
-              }}
-            />
-          }
-        />
-
-        <GeneralSection
-          kicker="Double-click a thread"
-          note="Single click still opens the thread. This is the extra action on a second click."
-          extra={
-            <ReviewFieldMenu
-              className="is-settings"
-              label="Double-click a thread"
-              showLabel={false}
-              value={prefs.threadDoubleClick}
-              options={THREAD_DOUBLE_CLICKS.map((option) => ({
-                id: option.id,
-                label: option.title,
-                detail: option.detail,
-              }))}
-              onChange={(id) => {
-                const choice = THREAD_DOUBLE_CLICKS.find((option) => option.id === id);
-                if (choice) patchAppPrefs({ threadDoubleClick: choice.id });
-              }}
-            />
-          }
-        />
-
-        <SettingsRowQuick />
 
         <GeneralSection
           kicker="Sent mailbox"
@@ -642,13 +594,6 @@ function GeneralListRow({
       </button>
     </li>
   );
-}
-
-function applyInboxSort(mode: InboxSortMode, nav: Nav) {
-  patchAppPrefs({ inboxSortMode: mode });
-  if (nav.kind === "tab" || nav.kind === "z8l" || nav.kind === "unread") {
-    actions().selectNav(resolveNav(nav, mode));
-  }
 }
 
 export function PrefSwitch({

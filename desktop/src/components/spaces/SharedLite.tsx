@@ -49,10 +49,10 @@ export function PendingInviteCards() {
   return (
     <div className="cs-layer" style={{ padding: "2px 4px 0" }}>
       {invites.slice(0, 3).map((inv) => {
-        const id = String(inv.invite_id ?? inv.id ?? "");
-        const name = String(inv.name ?? "Shared Space");
-        const inviter = String(inv.inviter_name ?? "") || nameOf(String(inv.inviter_email ?? ""));
-        const domains = Array.isArray((inv.rules as { domains?: unknown })?.domains) ? ((inv.rules as { domains: string[] }).domains) : [];
+        const id = inv.id;
+        const name = inv.name;
+        const inviter = inv.inviter_name || nameOf(inv.inviter_email);
+        const domains = inv.rules?.domains ?? [];
         return (
           <div key={id} className="cs-invite-card">
             <div className="cs-invite-top">

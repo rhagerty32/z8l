@@ -254,7 +254,7 @@ export type GmailDraftPage = { drafts: GmailDraftRef[]; nextPageToken?: string }
 export type GmailWatchResponse = { historyId?: string; expiration?: string };
 
 type RequestSpec = {
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   query?: URLSearchParams;
   body?: unknown;
@@ -634,6 +634,74 @@ export class GmailAPIClient {
     return this.del(`users/me/settings/filters/${encodeURIComponent(id)}`, gmailUnits("settings.filters.delete"));
   }
 
+  /**
+   * Delete one user label. Gmail removes it from every thread. A 404 means it is already gone.
+   * System labels (INBOX, and the rest) are not accepted here.
+   */
+  async deleteUserLabel(id: string): Promise<void> {
+    const safe = id.trim();
+    if (!/^Label_[A-Za-z0-9_-]{1,80}$/.test(safe)) {
+      throw new GmailAPIError(0, "Invalid label id");
+    }
+    await this.del(`users/me/labels/${encodeURIComponent(safe)}`, gmailUnits("labels.delete"));
+  }
+
+  /**
+   * Create a user label and show it in the label list.
+   * Gmail returns the new id. A duplicate name comes back as 409 (sometimes 400).
+   */
+  async createUserLabel(
+    name: string,
+    color?: { backgroundColor: string; textColor: string },
+  ): Promise<GmailLabel> {
+    const next = name.trim();
+    if (!next) throw new GmailAPIError(0, "Enter a label name.");
+    const body: {
+      name: string;
+      labelListVisibility: "labelShow";
+      messageListVisibility: "show";
+      color?: { backgroundColor: string; textColor: string };
+    } = {
+      name: next,
+      labelListVisibility: "labelShow",
+      messageListVisibility: "show",
+    };
+    if (color?.backgroundColor && color.textColor) {
+      body.color = { backgroundColor: color.backgroundColor, textColor: color.textColor };
+    }
+    const created = await this.post<{
+      id?: string;
+      name?: string;
+      type?: string;
+      color?: { textColor?: string; backgroundColor?: string };
+    }>("users/me/labels", body, gmailUnits("labels.create"));
+    if (!created.id || !created.name) throw new GmailAPIError(0, "Gmail did not return the new label.");
+    const background = created.color?.backgroundColor;
+    return {
+      id: created.id,
+      name: created.name,
+      type: created.type ?? "user",
+      color: background
+        ? { backgroundColor: background, textColor: created.color?.textColor ?? "#ffffff" }
+        : color,
+    };
+  }
+
+  /** Rename a user label. Other fields (color) stay as Gmail has them. */
+  async updateUserLabel(id: string, name: string): Promise<void> {
+    const safe = id.trim();
+    const next = name.trim();
+    if (!/^Label_[A-Za-z0-9_-]{1,80}$/.test(safe)) {
+      throw new GmailAPIError(0, "Invalid label id");
+    }
+    if (!next) throw new GmailAPIError(0, "Enter a label name.");
+    await this.patch(
+      `users/me/labels/${encodeURIComponent(safe)}`,
+      { name: next },
+      gmailUnits("labels.update"),
+    );
+  }
+
   async listUserLabels(): Promise<GmailLabel[]> {
     const page = await this.get<{
       labels?: {
@@ -745,6 +813,12 @@ export class GmailAPIClient {
 
   private async del(path: string, cost: number): Promise<void> {
     await this.execute({ method: "DELETE", path, cost });
+  }
+
+  private async patch<T = void>(path: string, body: unknown, cost: number): Promise<T> {
+    const text = await this.execute({ method: "PATCH", path, body, cost });
+    if (!text) return undefined as T;
+    return JSON.parse(text) as T;
   }
 
   private async put<T = void>(path: string, body: unknown, cost: number): Promise<T> {

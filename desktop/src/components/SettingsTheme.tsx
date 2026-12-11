@@ -154,7 +154,7 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Color mode, layout, sidebar theme, thread look, and window chrome on this device. Inbox rows live in Thread list.</p>
+          <p>Color mode, layout, sidebar theme, thread look, and window chrome on this device. Inbox rows live in Threads.</p>
         </div>
       </header>
       <div className="settings-body settings-theme-body">

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { editorPlainText, preserveEditorBreaks } from "./editorSettings.ts";
+import { editorPlainText, emailHtmlFromEditor, preserveEditorBreaks } from "./editorSettings.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -34,4 +34,18 @@ test("html with no newlines is left untouched", () => {
   const html = "<p>hi</p>";
   assert.equal(preserveEditorBreaks(html), html);
   assert.equal(editorPlainText(html), "hi");
+});
+
+test("a blank line the composer shows is a break Gmail keeps", () => {
+  const html = emailHtmlFromEditor("Do drafts look good?\n\nThis is a test");
+  assert.match(html, /^<div dir="ltr">/);
+  assert.match(html, /Do drafts look good\?<br><br>This is a test/);
+  assert.equal(editorPlainText(html), "Do drafts look good?\n\nThis is a test");
+});
+
+test("paragraphs become divs so Gmail does not join the lines", () => {
+  const html = emailHtmlFromEditor("<p>Do drafts look good?</p><p><br></p><p>This is a test</p>");
+  assert.equal(html.includes("<p"), false);
+  assert.match(html, /<div>Do drafts look good\?<\/div><div><br><\/div><div>This is a test<\/div>/);
+  assert.equal(editorPlainText(html), "Do drafts look good?\n\nThis is a test");
 });

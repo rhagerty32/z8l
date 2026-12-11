@@ -272,6 +272,12 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const listedIds = useRef<Set<string> | null>(null);
   const drag = useSplitDrag();
   const minute = useMinuteTick();
+  const draftsOpen =
+    folderNav.kind === "mailbox" && folderNav.mailbox === "drafts" && showsMail(state) && !state.uiPreview;
+  useEffect(() => {
+    if (!draftsOpen) return;
+    void actions().checkMail("drafts");
+  }, [draftsOpen]);
 
   // Virtual window over the unpinned rows.
   const [win, setWin] = useState<RowWindow>({ start: 0, end: LIST_OVERSCAN_ROWS * 4 });

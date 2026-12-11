@@ -26,6 +26,14 @@ function msg(id: string, over: Partial<Message> = {}): Message {
   };
 }
 
+test("a reply draft stays out of the thread once a real message is there", () => {
+  const sent = msg("m1");
+  const draft = msg("d1", { isDraft: true, body: "still writing" });
+  const scheduled = msg("s1", { isDraft: true, scheduledAt: "2026-12-12T15:00:00Z" });
+  assert.deepEqual(visibleThreadMessages([sent, draft, scheduled]).map((m) => m.id), ["m1", "s1"]);
+  assert.deepEqual(visibleThreadMessages([draft]).map((m) => m.id), ["d1"]);
+});
+
 test("reaction emails that point at a message in the thread are hidden; orphans stay", () => {
   const target = msg("m1");
   const reaction = msg("m2", { reaction: { emoji: "👍", to: "m1@x" } });

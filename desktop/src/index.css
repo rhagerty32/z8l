@@ -2157,6 +2157,13 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   color: var(--text);
 }
 
+/* Dropping a thread: fill the label row. No edge bar. */
+.sidebar-nav-item.is-thread-drop [data-sidebar="menu-button"].sidebar-nav-btn {
+  background: color-mix(in srgb, var(--text) 16%, var(--bg-elev));
+  box-shadow: none;
+  color: var(--text);
+}
+
 /* Current mailbox: a quiet wash and no ring, so it stays visible when the cursor moves on. */
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active],
 [data-sidebar="menu-button"].sidebar-nav-btn[data-active="true"] {
@@ -2285,6 +2292,34 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The name itself, not a field. Same metrics as the label text so the row does not move. */
+.sidebar-nav-rename {
+  display: block;
+  width: 100%;
+  height: 1.2em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  line-height: 1.2;
+  letter-spacing: inherit;
+  outline: none;
+  caret-color: var(--text);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.sidebar-nav-rename:focus,
+.sidebar-nav-rename:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 [data-sidebar="menu-button"].sidebar-nav-btn > .sidebar-nav-count {
@@ -5424,6 +5459,55 @@ button.theme-color-swatch:focus-visible {
   flex: none;
 }
 
+.menu:has(.account-menu-id) {
+  width: 248px;
+  padding: 8px;
+}
+
+.account-menu-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 4px 6px 6px;
+}
+
+.account-menu-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.account-menu-name {
+  font-size: var(--type-body);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu-email {
+  margin-top: 1px;
+  font-size: var(--type-caption);
+  line-height: 1.3;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu-id + .menu-sep {
+  margin-top: 2px;
+  margin-bottom: 4px;
+}
+
+.account-menu-fallback {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+
 .empty-connect {
   margin-top: 8px;
 }
@@ -6307,6 +6391,15 @@ button.theme-color-swatch:focus-visible {
 .list-scroll:has(> .empty-state) {
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+/* The older-mail line must not shrink this pane. A shorter box recenters the empty state. */
+.list-scroll:has(> .empty-state) > .list-older {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
 }
 
 .list-scroll > .empty-state {
@@ -7729,6 +7822,65 @@ button.theme-color-swatch:focus-visible {
   cursor: grab;
 }
 
+.thread-subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.thread-subject-grip,
+.thread-subject-copy {
+  flex: none;
+  width: 0;
+  min-width: 0;
+  height: 22px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.thread-subject-grip {
+  cursor: grab;
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1.5px);
+  background-size: 4px 4px;
+  background-position: center;
+  background-repeat: repeat;
+}
+
+.thread-heading:hover .thread-subject-copy,
+.thread-subject-copy:focus-visible,
+.thread-subject-copy.is-copied,
+.thread-workspace.is-split .thread-heading:hover .thread-subject-grip {
+  width: 22px;
+  opacity: 1;
+}
+
+.thread-subject-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  cursor: pointer;
+}
+
+.thread-subject-copy:hover,
+.thread-subject-grip:hover {
+  background-color: var(--hover);
+  color: var(--text);
+}
+
+.thread-heading h2 .thread-subject-copy svg {
+  color: inherit;
+}
+
 html.is-thread-splitting .thread-subject-handle {
   cursor: grabbing;
 }
@@ -7762,6 +7914,16 @@ html.is-thread-splitting .thread-subject-handle {
   margin-top: 2px;
   font-size: var(--type-caption);
   color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-split-ghost-hint {
+  margin-top: 4px;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11608,7 +11770,9 @@ html.is-thread-scrolling .bubble-row::before {
   display: block;
   box-sizing: border-box;
   min-height: 36px;
-  max-height: 160px;
+  max-height: none;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 34%, transparent) transparent;
   font-size: var(--type-title);
   /* Match the font box. A loose line-height draws the caret taller than the letters and a few pixels off them. */
   line-height: 1.2;
@@ -11617,12 +11781,57 @@ html.is-thread-scrolling .bubble-row::before {
   overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
+  transition:
+    height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    --scroll-fade-top 140ms ease,
+    --scroll-fade-bottom 140ms ease;
 }
 
 .composer-editor:focus,
 .composer-editor:focus-visible {
   outline: none;
   box-shadow: none;
+}
+
+.composer-wrap.is-expanded .composer-editor {
+  max-height: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-editor,
+  .shell.is-vertical .composer-wrap {
+    transition: none;
+  }
+}
+
+.composer-editor::-webkit-scrollbar {
+  width: 8px;
+}
+
+.composer-editor::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0;
+}
+
+.composer-editor::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+.composer-editor::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 48%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.shell.is-vertical .composer-wrap {
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shell.is-vertical .composer-wrap.is-expanded {
+  width: 100%;
 }
 
 .composer-editor:empty::before {
@@ -13900,9 +14109,9 @@ html.is-thread-scrolling .bubble-row::before {
   border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
-.composer-addressing:has(.reply-mode) .recipient-summary,
-.composer-addressing:has(.reply-mode) .recipient-row {
-  padding-right: 108px;
+.composer-addressing:has(.composer-address-actions) .recipient-summary,
+.composer-addressing:has(.composer-address-actions) .recipient-row {
+  padding-right: 148px;
 }
 
 .composer-addressing .recipient-lane {
@@ -13920,12 +14129,19 @@ html.is-thread-scrolling .bubble-row::before {
   padding-right: 0;
 }
 
-.composer-addressing .reply-mode {
+.composer-addressing .composer-address-actions {
   position: absolute;
   top: 5px;
-  right: 10px;
-  margin-left: 0;
+  right: 8px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.composer-addressing .reply-mode {
+  position: static;
+  margin-left: 0;
 }
 
 .composer-addressing .recipient-summary:hover {
@@ -17454,6 +17670,11 @@ html.is-thread-scrolling .bubble-row::before {
   background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
 }
 
+.label-delete-dialog.is-window {
+  position: fixed;
+  z-index: 80;
+}
+
 .label-delete-card {
   width: min(380px, calc(100vw - 48px));
   max-height: none;
@@ -17482,7 +17703,7 @@ html.is-thread-scrolling .bubble-row::before {
 .label-delete-card .attach-preview-chip.is-danger.is-selected {
   outline: none;
   background: color-mix(in srgb, var(--danger) 26%, var(--bg-elev));
-  box-shadow: inset 3px 0 0 var(--danger);
+  box-shadow: none;
   border-color: color-mix(in srgb, var(--danger) 46%, var(--border));
   color: color-mix(in srgb, var(--danger) 88%, var(--text));
 }
@@ -17680,9 +17901,7 @@ html.is-thread-scrolling .bubble-row::before {
 
 .settings-modal .label-delete-card .attach-preview-chip:focus-visible,
 .settings-modal .label-delete-card .attach-preview-chip.is-selected {
-  background:
-    linear-gradient(var(--unread-accent, #8dbe9f), var(--unread-accent, #8dbe9f)) 0 0 / 3px 100% no-repeat,
-    var(--point);
+  background: var(--point);
   box-shadow: none;
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
   color: var(--text);
@@ -17690,9 +17909,8 @@ html.is-thread-scrolling .bubble-row::before {
 
 .settings-modal .label-delete-card .attach-preview-chip.is-danger:focus-visible,
 .settings-modal .label-delete-card .attach-preview-chip.is-danger.is-selected {
-  background:
-    linear-gradient(var(--danger), var(--danger)) 0 0 / 3px 100% no-repeat,
-    color-mix(in srgb, var(--danger) 26%, var(--bg-elev));
+  background: color-mix(in srgb, var(--danger) 26%, var(--bg-elev));
+  box-shadow: none;
   border-color: color-mix(in srgb, var(--danger) 46%, var(--border));
   color: color-mix(in srgb, var(--danger) 88%, var(--text));
 }
@@ -20715,6 +20933,31 @@ mark.attach-find-hit.is-current {
   cursor: default;
 }
 
+.composer-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.composer-expand:hover:not(:focus-visible),
+.composer-expand.is-on:not(:focus-visible) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+.composer-expand:focus-visible {
+  outline: none;
+  color: var(--text);
+  box-shadow: var(--focus-ring);
+}
+
 .composer-send:focus-visible,
 .composer-review-toggle:focus-visible,
 .composer-send-chevron:focus-visible {
@@ -23193,7 +23436,7 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   }
 }
 
-/* Settings > General > Hover actions */
+/* Settings > Threads > Hover actions */
 .quick-settings {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
@@ -25982,6 +26225,11 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   align-items: baseline;
   gap: 12px;
   margin: 24px 0 10px;
+}
+
+.tl-column > .general-settings-well:first-child {
+  border-top: 0;
+  padding-top: 4px;
 }
 
 .tl-column > .tl-section-head:first-child {

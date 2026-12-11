@@ -23,7 +23,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../renameDialog";
@@ -162,6 +162,38 @@ function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
   return <Composer {...props} value={value} onChange={onChange} />;
 }
 
+function SubjectCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    setCopied(false);
+  }, [text]);
+  return (
+    <button
+      type="button"
+      className={copied ? "thread-subject-copy is-copied" : "thread-subject-copy"}
+      aria-label={copied ? "Copied subject" : "Copy subject"}
+      title={copied ? "Copied" : "Copy subject"}
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(
+          () => {
+            setCopied(true);
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setCopied(false), 1200);
+          },
+          () => undefined,
+        );
+      }}
+    >
+      {copied ? <Check size={13} strokeWidth={2.2} aria-hidden /> : <Copy size={13} strokeWidth={1.75} aria-hidden />}
+    </button>
+  );
+}
+
 export function Thread({
   conversation,
   active = true,
@@ -207,7 +239,11 @@ export function Thread({
     .filter((p): p is Person => Boolean(p));
   const allMessages = state.messages[conversation.id] ?? [];
   // Reaction emails are chips on the message they react to, not bubbles of their own.
-  const messages = useMemo(() => visibleThreadMessages(allMessages), [allMessages]);
+  // An unsent draft lives in the composer, including when it is the only message in the thread.
+  const messages = useMemo(
+    () => visibleThreadMessages(allMessages).filter((message) => !(message.isDraft && !message.scheduledAt)),
+    [allMessages],
+  );
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -750,6 +786,26 @@ export function Thread({
     </div>
   );
 
+  const startPaneDrag = (event: { button: number; currentTarget: HTMLElement; clientX: number; clientY: number; nativeEvent: PointerEvent }) => {
+    if (!canDragPane || event.button !== 0) return;
+    const handle = event.currentTarget.getBoundingClientRect();
+    const card = listCardRect(conversation.id);
+    const width = Math.round(card?.width ?? Math.max(handle.width, 160));
+    const height = Math.round(card?.height ?? Math.max(handle.height, 28));
+    beginSplitDrag(
+      {
+        conversationID: conversation.id,
+        title,
+        snippet: snippet(messages),
+        width,
+        height,
+        offsetX: Math.min(Math.max(event.clientX - handle.left, 12), width - 12),
+        offsetY: Math.min(Math.max(height / 2, 8), height - 6),
+      },
+      event.nativeEvent,
+    );
+  };
+
   return (
     <DedupeContext.Provider value={dedupeValue}>
     <SearchTermsProvider terms={searchTerms}>
@@ -777,6 +833,9 @@ export function Thread({
       <header
         className="thread-header"
         onContextMenu={(e) => {
+          const sel = document.getSelection();
+          const subject = e.currentTarget.querySelector(".thread-subject");
+          if (sel && !sel.isCollapsed && subject && sel.anchorNode && subject.contains(sel.anchorNode)) return;
           e.preventDefault();
           setHeaderMenu({
             x: e.clientX,
@@ -786,34 +845,24 @@ export function Thread({
         }}
       >
         <div className="thread-heading">
-          <span className="thread-kicker">{conversation.invite && conversation.invite.state !== "reply" ? "Invitation" : "Conversation"}</span>
+          <span
+            className={canDragPane ? "thread-kicker thread-subject-handle" : "thread-kicker"}
+            title={canDragPane ? "Drag to move this pane" : undefined}
+            onPointerDown={startPaneDrag}
+          >
+            {conversation.invite && conversation.invite.state !== "reply" ? "Invitation" : "Conversation"}
+          </span>
           <h2>
+            {canDragPane ? (
+              <span className="thread-subject-grip" title="Drag to move this pane" aria-hidden onPointerDown={startPaneDrag} />
+            ) : null}
             {conversation.forkParentID ? <Icon name="fork" size={14} /> : null}
             {renaming ? (
               <ThreadRenameField id={conversation.id} value={title} />
             ) : (
             <span
-              className={canDragPane ? "thread-subject-handle" : undefined}
-              title={canDragPane ? "Drag to move this pane. Double-click to rename." : "Double-click to rename"}
-              onPointerDown={(event) => {
-                if (!canDragPane || event.button !== 0) return;
-                const handle = event.currentTarget.getBoundingClientRect();
-                const card = listCardRect(conversation.id);
-                const width = Math.round(card?.width ?? Math.max(handle.width, 160));
-                const height = Math.round(card?.height ?? Math.max(handle.height, 28));
-                beginSplitDrag(
-                  {
-                    conversationID: conversation.id,
-                    title,
-                    snippet: snippet(messages),
-                    width,
-                    height,
-                    offsetX: Math.min(Math.max(event.clientX - handle.left, 12), width - 12),
-                    offsetY: Math.min(Math.max(height / 2, 8), height - 6),
-                  },
-                  event.nativeEvent,
-                );
-              }}
+              className="thread-subject"
+              title="Double-click to rename"
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 openRenameDialog(conversation.id, e.currentTarget);
@@ -823,6 +872,7 @@ export function Thread({
             </span>
             )}
             <SharedThreadBadge conversationId={conversation.id} />
+            {renaming ? null : <SubjectCopyButton text={title} />}
           </h2>
         </div>
         <div className="thread-people">

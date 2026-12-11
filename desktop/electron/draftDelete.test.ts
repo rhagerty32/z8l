@@ -104,6 +104,15 @@ test("nothing to delete is a no-op", () => {
   assert.equal(removal.cache, before);
 });
 
+test("deleting the last open draft takes the thread off the Drafts list", () => {
+  const before = fixture();
+  before.listPrefixes = { "box:drafts": ["t-only", "t-mixed", "t-other"] };
+  const removal = removeDraftMessages(before, "mixed");
+  assert.deepEqual(removal.cache.listPrefixes?.["box:drafts"], ["t-only", "t-other"]);
+  const restored = removal.restore()(removal.cache);
+  assert.deepEqual(restored.listPrefixes?.["box:drafts"], ["t-only", "t-mixed", "t-other"]);
+});
+
 test("a failed delete restores the removed draft, conversation and mailbox", () => {
   const before = fixture();
   const only = removeDraftMessages(before, "only");

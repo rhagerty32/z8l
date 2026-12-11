@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { emailHtmlFromEditor } from "./editorSettings.ts";
 import {
   defaultSignature,
   isPlaceholder,
@@ -115,5 +116,5 @@ export function useLibrary() {
 
 /** The outgoing body with the signature this account uses for new messages or replies. */
 export function signForSend(account: string | null | undefined, html: string, isReply: boolean): string {
-  return signedBody(library, account, html, isReply);
+  return signedBody(library, account, emailHtmlFromEditor(html), isReply);
 }

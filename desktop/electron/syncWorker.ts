@@ -128,12 +128,15 @@ import type {
   Bootstrap,
   BootstrapFlags,
   Conversation,
+  GmailLabel,
+  GmailLabelColor,
   FetchAttachmentPayload,
   FetchAttachmentResult,
   GoogleSession,
   MailCache,
   Message,
   Person,
+  GmailDraftSave,
   SendMailPayload,
   SendReactionPayload,
   SendReactionResult,
@@ -147,6 +150,12 @@ import type {
 } from "./types.js";
 
 type SyncKind = "full" | "automatic";
+type SyncPart = "all" | "mail" | "labels" | "drafts" | "counts";
+
+function syncPartOf(raw: unknown): SyncPart | null {
+  if (raw === "all" || raw === "mail" || raw === "labels" || raw === "drafts" || raw === "counts") return raw;
+  return null;
+}
 
 type PendingLabelWrite = { op: WriteFailureOp; conversationID: string; undo: UndoWrite };
 
@@ -333,6 +342,12 @@ class SyncWorker {
   private sendAsFetchedAt = 0;
   private sendAsAccount = "";
   private labelsFetchedAt = 0;
+  /** User labels deleted this session. An in-flight labels.list must not put them back. */
+  private readonly deletedLabelIDs = new Set<string>();
+  /** Renames Gmail has not listed yet. A list that started earlier still has the old name. */
+  private readonly pendingRenames = new Map<string, string>();
+  /** Creates a list in flight would miss. Kept until labels.list returns the id. */
+  private pendingCreated: GmailLabel[] = [];
   private peekedAt = 0;
   private quotaQuietUntil = 0;
   private quotaStrikes = 0;
@@ -563,6 +578,33 @@ class SyncWorker {
     broadcastToWindows("z8l:snapshot", this.bootstrap());
   }
 
+  /** New mail since the last history cursor. Does not rebuild the recent mailbox. */
+  async checkMail(): Promise<void> {
+    await this.syncPart("all");
+  }
+
+  /** One piece of a manual sync: mail, labels, drafts, or unread counts. */
+  async syncPart(raw: unknown): Promise<void> {
+    if (this.uiPreview) return;
+    const part = syncPartOf(raw);
+    if (!part) return;
+    this.authError = null;
+    if (part === "all") {
+      await this.queueSync("automatic", true);
+    } else {
+      const run = this.syncChain.then(
+        () => this.runScopedSync(part),
+        () => this.runScopedSync(part),
+      );
+      this.syncChain = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      await run;
+    }
+    broadcastToWindows("z8l:snapshot", this.bootstrap());
+  }
+
   async persistFork(payload: PersistForkPayload): Promise<void> {
     const next = applyPersistFork(this.cache, payload);
     this.cache = { ...this.cache, conversations: next.conversations, messages: next.messages };
@@ -679,6 +721,7 @@ class SyncWorker {
       const sent = await this.withSendClient((client) => client.sendMessage(rfc822, payload.threadId));
       const threadId = sent.threadId || payload.threadId || sent.id;
       console.log(`[z8l] sent ${sent.id} thread ${threadId}`);
+      await this.discardSentDraft(payload.gmailDraftId);
       let ingestedID: string | undefined;
       try {
         ingestedID = await this.ingestSentThread(account.email, threadId);
@@ -700,6 +743,74 @@ class SyncWorker {
       this.push();
       console.log("[z8l] send failed:", messageOf(error));
       throw error;
+    }
+  }
+
+  /** Save the composer text as a Gmail draft. A reply uses the same thread. */
+  async upsertGmailDraft(input: GmailDraftSave): Promise<{ draftId: string; gmailMessageID: string }> {
+    if (this.uiPreview) throw new Error("UI preview does not write to Gmail.");
+    const account = this.cache.account;
+    if (!tokenStore.load() || !account) throw new Error("Not signed in to Gmail.");
+    const to = uniquedEmails(input.to ?? []);
+    const cc = uniquedEmails(input.cc ?? []);
+    const bcc = uniquedEmails(input.bcc ?? []);
+    const attachments = loadOutgoingAttachments(input.attachments ?? []);
+    const text = input.text?.trim() || " ";
+    const html = input.html?.trim();
+    const rfc822 = buildRfc822({
+      fromName: account.displayName,
+      fromEmail: account.email,
+      to,
+      cc,
+      bcc,
+      subject: input.kind === "reply" ? replySubject(input.subject ?? "") : (input.subject ?? ""),
+      body: text,
+      htmlBody: html,
+      attachments,
+      inReplyTo: input.inReplyTo,
+      references: input.references,
+    });
+    const threadId = input.threadId?.trim() || undefined;
+    const draft = await this.withSendClient(async (client) => {
+      const existing = input.draftId?.trim();
+      if (!existing) return client.createDraft(rfc822, threadId);
+      try {
+        return await client.updateDraft(existing, rfc822, threadId);
+      } catch (error) {
+        if (error instanceof GmailAPIError && error.isNotFound) return client.createDraft(rfc822, threadId);
+        throw error;
+      }
+    });
+    const draftId = draft.id?.trim();
+    if (!draftId) throw new Error("Gmail did not return a draft id.");
+    return { draftId, gmailMessageID: draft.message?.id?.trim() ?? "" };
+  }
+
+  async deleteGmailDraft(draftId: string): Promise<void> {
+    const id = draftId.trim();
+    if (!id || this.uiPreview) return;
+    try {
+      await this.withSendClient((client) => client.deleteDraft(id));
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) return;
+      throw error;
+    }
+  }
+
+  async lookupGmailDraftId(gmailMessageID: string): Promise<string | null> {
+    const id = gmailMessageID.trim();
+    if (!id || this.uiPreview || !tokenStore.load()) return null;
+    return this.withSendClient((client) => client.draftIdForMessage(id));
+  }
+
+  private async discardSentDraft(draftId: string | undefined): Promise<void> {
+    const id = draftId?.trim();
+    if (!id || this.uiPreview) return;
+    try {
+      await this.withSendClient((client) => client.deleteDraft(id));
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) return;
+      console.log("[z8l] gmail draft delete:", messageOf(error));
     }
   }
 
@@ -2081,6 +2192,156 @@ class SyncWorker {
     return autoReadStatus(await client.listFilters(), this.cache.gmailLabels);
   }
 
+  /**
+   * Delete a user label on Gmail, then drop it from the local catalog and from every thread.
+   * A label that only exists in this window (`local-…`) is dropped here. 404 means Gmail already deleted it.
+   */
+  async deleteUserLabel(id: string): Promise<void> {
+    const labelID = typeof id === "string" ? id.trim() : "";
+    if (!labelID) return;
+    const onGmail = labelID.startsWith("Label_");
+    if (onGmail && !this.uiPreview) {
+      this.deletedLabelIDs.add(labelID);
+      try {
+        const token = await validAccessToken();
+        await new GmailAPIClient(token, { priority: Priority.interactive }).deleteUserLabel(labelID);
+      } catch (error) {
+        if (!(error instanceof GmailAPIError && error.isNotFound)) {
+          this.deletedLabelIDs.delete(labelID);
+          if (isGmailQuotaError(error)) this.noteQuota(error);
+          throw error;
+        }
+      }
+    }
+    this.pendingCreated = this.pendingCreated.filter((label) => label.id !== labelID);
+    this.forgetUserLabel(labelID);
+  }
+
+  /**
+   * Create a label on Gmail and remember it here so a stale labels.list cannot drop it.
+   * A name Gmail already has is adopted instead of creating a second label.
+   */
+  async createUserLabel(input: unknown): Promise<GmailLabel> {
+    const body = input && typeof input === "object" ? (input as { name?: unknown; color?: unknown }) : {};
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) throw new Error("Enter a label name.");
+    const color = labelColorOf(body.color);
+    if (this.uiPreview || !tokenStore.load()) throw new Error("Not signed in to Gmail.");
+    const token = await validAccessToken();
+    const client = new GmailAPIClient(token, { priority: Priority.interactive });
+    let created: GmailLabel;
+    try {
+      created = await client.createUserLabel(name, color ?? undefined);
+    } catch (error) {
+      if (!isLabelNameConflict(error)) {
+        if (isGmailQuotaError(error)) this.noteQuota(error);
+        throw error;
+      }
+      const listed = await client.listUserLabels();
+      const found = listed.find((label) => label.name.toLowerCase() === name.toLowerCase());
+      if (!found) throw error;
+      created = color ? { ...found, color } : found;
+    }
+    this.pendingCreated = this.pendingCreated.filter((label) => label.id !== created.id);
+    this.pendingCreated.push(created);
+    this.rememberUserLabel(created);
+    return created;
+  }
+
+  /** Add or remove user labels on one thread. The renderer already showed the change. */
+  async setThreadUserLabels(conversationID: string, add: string[], remove: string[]): Promise<void> {
+    const addIds = add.filter((id) => id.startsWith("Label_"));
+    const removeIds = remove.filter((id) => id.startsWith("Label_"));
+    if (!conversationID || (!addIds.length && !removeIds.length) || this.uiPreview) return;
+    const conversation = this.cache.conversations.find((item) => item.id === conversationID);
+    const threadID = conversation?.gmailThreadID;
+    if (!conversation || !threadID) return;
+    const prev = conversation.userLabelIDs ?? [];
+    const next = [
+      ...prev.filter((id) => !removeIds.includes(id)),
+      ...addIds.filter((id) => !prev.includes(id) && !removeIds.includes(id)),
+    ];
+    this.cache = patchConversation(this.cache, conversationID, { userLabelIDs: next });
+    this.persist();
+    this.push();
+    const failure = await this.tryClient(async (client) => {
+      this.echoes.note([threadID], addIds, removeIds);
+      await client.modifyThread(threadID, addIds, removeIds);
+    });
+    if (failure === null) return;
+    this.cache = patchConversation(this.cache, conversationID, { userLabelIDs: prev });
+    this.persist();
+    this.push();
+    throw new Error(failure);
+  }
+
+  /** Rename a user label. Gmail labels are patched there so the next sync keeps the new name. */
+  async renameUserLabel(id: string, name: string): Promise<void> {
+    const labelID = typeof id === "string" ? id.trim() : "";
+    const next = typeof name === "string" ? name.trim() : "";
+    if (!labelID || !next) return;
+    if (labelID.startsWith("Label_") && !this.uiPreview) {
+      this.pendingRenames.set(labelID, next);
+      try {
+        const token = await validAccessToken();
+        await new GmailAPIClient(token, { priority: Priority.interactive }).updateUserLabel(labelID, next);
+      } catch (error) {
+        this.pendingRenames.delete(labelID);
+        if (isGmailQuotaError(error)) this.noteQuota(error);
+        throw error;
+      }
+    }
+    this.applyLabelName(labelID, next);
+  }
+
+  private rememberUserLabel(label: GmailLabel): void {
+    const gmailLabels = [
+      ...this.cache.gmailLabels.filter(
+        (item) => item.id !== label.id && item.name.toLowerCase() !== label.name.toLowerCase(),
+      ),
+      label,
+    ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    if (gmailLabelsEqual(this.cache.gmailLabels, gmailLabels)) return;
+    this.cache = { ...this.cache, gmailLabels };
+    this.persist();
+    this.push();
+  }
+
+  private applyLabelName(id: string, name: string): void {
+    if (!this.cache.gmailLabels.some((label) => label.id === id)) return;
+    const gmailLabels = this.cache.gmailLabels
+      .map((label) => (label.id === id ? { ...label, name } : label))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    if (gmailLabelsEqual(this.cache.gmailLabels, gmailLabels)) return;
+    this.cache = { ...this.cache, gmailLabels };
+    this.persist();
+    this.push();
+  }
+
+  /** Remove one label from the catalog, sidebar counts, and cached threads, then push. */
+  private forgetUserLabel(id: string): void {
+    const gmailLabels = this.cache.gmailLabels.filter((label) => label.id !== id);
+    let labelCounts = this.cache.labelCounts;
+    if (labelCounts && Object.prototype.hasOwnProperty.call(labelCounts, id)) {
+      labelCounts = { ...labelCounts };
+      delete labelCounts[id];
+    }
+    const conversations = this.cache.conversations.map((conversation) => {
+      if (!conversation.userLabelIDs?.includes(id)) return conversation;
+      return {
+        ...conversation,
+        userLabelIDs: conversation.userLabelIDs.filter((labelID) => labelID !== id),
+      };
+    });
+    const labelsChanged = gmailLabels.length !== this.cache.gmailLabels.length;
+    const countsChanged = labelCounts !== this.cache.labelCounts;
+    const threadsChanged = conversations.some((conversation, index) => conversation !== this.cache.conversations[index]);
+    if (!labelsChanged && !countsChanged && !threadsChanged) return;
+    this.cache = { ...this.cache, gmailLabels, conversations, labelCounts };
+    this.persist();
+    this.push();
+  }
+
   async pin(conversationID: string, pinned: boolean): Promise<void> {
     this.cache = patchConversation(this.cache, conversationID, {
       pinnedAt: pinned ? new Date().toISOString() : null,
@@ -2187,11 +2448,7 @@ class SyncWorker {
     if (this.syncing) return true;
     this.syncing = true;
     const authErrorBefore = this.authError;
-    if (userVisible) {
-      this.syncFraction = 0.02;
-      this.syncLabel = `Syncing ${tokenStore.load()?.email ?? ""}…`;
-      this.pushProgress();
-    }
+    if (userVisible) this.showSyncStep("Syncing labels…", 0.08);
     try {
       try {
         await this.runSync(kind, userVisible, false);
@@ -2232,13 +2489,28 @@ class SyncWorker {
     if (!session) return;
     const token = await validAccessToken(forceRefresh);
     const email = session.email;
-    await this.refreshUserLabels(token, kind === "full" || this.cache.gmailLabels.length === 0);
+    await this.refreshUserLabels(
+      token,
+      kind === "full" || userVisible || this.cache.gmailLabels.length === 0,
+      userVisible ? Priority.interactive : Priority.background,
+    );
     await this.refreshSendAs(token);
+    if (userVisible) this.showSyncStep("Checking for mail…", 0.25);
     if (kind === "full") {
       await this.runFullSync(email, token, userVisible);
-      await this.refreshLabelCounts(token);
+      if (userVisible) await this.pullDrafts(email, token);
+      if (userVisible) this.showSyncStep("Updating label counts…", 0.92);
+      await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
       return;
     }
+    await this.syncMailboxChanges(email, token, userVisible);
+    if (userVisible) await this.pullDrafts(email, token);
+    if (userVisible) this.showSyncStep("Updating label counts…", 0.92);
+    await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
+  }
+
+  /** History, and a peek when that history did not already rebuild the mailbox. */
+  private async syncMailboxChanges(email: string, token: string, userVisible: boolean): Promise<boolean> {
     let didFull = false;
     if (this.cache.historyID) {
       try {
@@ -2247,11 +2519,11 @@ class SyncWorker {
         if (error instanceof GmailSyncError && error.kind === "historyExpired") {
           if (!this.resyncGate.tryAcquire()) {
             console.log(`[z8l] history expired for ${email}; next full resync in ${Math.round(this.resyncGate.retryInMs() / 1000)}s`);
-            return;
+          } else {
+            console.log(`[z8l] history expired for ${email}, full sync`);
+            await this.runFullSync(email, token, userVisible);
+            didFull = true;
           }
-          console.log(`[z8l] history expired for ${email}, full sync`);
-          await this.runFullSync(email, token, userVisible);
-          didFull = true;
         } else {
           throw error;
         }
@@ -2260,17 +2532,50 @@ class SyncWorker {
       await this.runFullSync(email, token, userVisible);
       didFull = true;
     }
-    if (!didFull) {
-      await this.runPeekNew(email, token);
+    if (!didFull) await this.runPeekNew(email, token);
+    return didFull;
+  }
+
+  /** One menu choice. `all` stays on the normal sync path. */
+  private async runScopedSync(part: Exclude<SyncPart, "all">): Promise<void> {
+    if (!tokenStore.load() || this.syncing) return;
+    this.syncing = true;
+    try {
+      const session = tokenStore.load();
+      if (!session) return;
+      const token = await validAccessToken();
+      if (part === "labels") {
+        this.showSyncStep("Syncing labels…", 0.2);
+        await this.refreshUserLabels(token, true, Priority.interactive);
+        return;
+      }
+      if (part === "drafts") {
+        await this.pullDrafts(session.email, token);
+        return;
+      }
+      if (part === "counts") {
+        this.showSyncStep("Updating label counts…", 0.4);
+        await this.refreshLabelCounts(token, Priority.interactive);
+        return;
+      }
+      this.showSyncStep("Checking for mail…", 0.2);
+      await this.syncMailboxChanges(session.email, token, true);
+    } catch (error) {
+      if (!isCanceled(error)) this.recordFailure(error, true);
+    } finally {
+      this.syncing = false;
+      this.syncFraction = 0;
+      this.syncLabel = "";
+      this.pushProgress();
+      this.push();
     }
-    await this.refreshLabelCounts(token);
   }
 
   /** Replace sidebar badges with Gmail's label counts. A failed call leaves the previous numbers in place. */
-  private async refreshLabelCounts(token: string): Promise<void> {
+  private async refreshLabelCounts(token: string, priority: PriorityValue = Priority.background): Promise<void> {
     if (this.inQuotaBackoff()) return;
     try {
-      const counts = await new GmailAPIClient(token, { priority: Priority.background }).labelThreadCounts(
+      const counts = await new GmailAPIClient(token, { priority }).labelThreadCounts(
         sidebarLabelIds(this.cache.gmailLabels.map((label) => label.id)),
       );
       const accountUnread = accountUnreadFromCounts(counts) ?? this.cache.accountUnread ?? null;
@@ -2317,7 +2622,7 @@ class SyncWorker {
     console.log(`[z8l] synced ${mail.conversations.length} threads for ${email}`);
     this.warmNewestBodies();
     this.inviteBackground();
-    await this.refreshPhotos();
+    void this.refreshPhotos();
   }
 
   private async runIncrementalSync(email: string, token: string): Promise<void> {
@@ -2350,9 +2655,53 @@ class SyncWorker {
         `[z8l] live ${email}: ${delta.conversations.length} updated, ${delta.removedConversationIDs.length} removed`,
       );
       this.warmNewestBodies(delta.conversations.map((c) => c.id));
-      await this.refreshPhotos();
+      void this.refreshPhotos();
     }
     this.inviteBackground();
+  }
+
+  /** Drafts already in Gmail that this mailbox has not stored, plus the Drafts list order. */
+  private async pullDrafts(email: string, token: string): Promise<void> {
+    this.showSyncStep("Syncing drafts…", 0.7);
+    const byThread = new Map<string, (typeof this.cache.conversations)[number]>();
+    for (const conversation of this.cache.conversations) {
+      if (conversation.gmailThreadID) byThread.set(conversation.gmailThreadID, conversation);
+    }
+    const result = await GmailSync.pullUnknownDrafts(
+      email,
+      token,
+      new Set(byThread.keys()),
+      (done, total) => {
+        this.showSyncStep(`Syncing drafts ${done} of ${total}…`, 0.7 + 0.15 * (done / Math.max(total, 1)));
+      },
+      (threadId) => {
+        const conversation = byThread.get(threadId);
+        if (!conversation || conversation.mailbox === "drafts") return false;
+        const messages = this.cache.messages[conversation.id] ?? this.messagesOf(conversation.id);
+        return !messages.some((message) => message.isDraft && !message.scheduledAt && !message.scheduleId);
+      },
+    );
+    const previous = this.cache.listPrefixes?.["box:drafts"];
+    const listed = result.listedThreadIDs;
+    const samePrefix =
+      previous !== undefined &&
+      previous.length === listed.length &&
+      previous.every((id, index) => id === listed[index]);
+    if (!samePrefix) {
+      this.cache = {
+        ...this.cache,
+        listPrefixes: { ...(this.cache.listPrefixes ?? {}), "box:drafts": listed },
+      };
+    }
+    const arrived = result.mail.conversations.length > 0;
+    if (arrived) {
+      this.ingest({ ...result.mail, replaceMessages: true });
+      this.admit(result.mail.conversations);
+    }
+    if (!arrived && samePrefix) return;
+    this.persist();
+    this.push();
+    if (arrived) console.log(`[z8l] drafts ${email}: ${result.mail.conversations.length} new`);
   }
 
   private async runPeekNew(email: string, token: string): Promise<void> {
@@ -2370,7 +2719,7 @@ class SyncWorker {
     this.push();
     console.log(`[z8l] peek ${email}: ${mail.conversations.length} new threads`);
     this.warmNewestBodies(mail.conversations.map((c) => c.id));
-    await this.refreshPhotos();
+    void this.refreshPhotos();
   }
 
   private async modify(
@@ -2543,12 +2892,27 @@ class SyncWorker {
     }
   }
 
+  /** A thread fetched before the delete still carries the label. Drop it before the cache merge. */
+  private withoutDeletedLabels(incoming: Parameters<typeof upsertCache>[1]): Parameters<typeof upsertCache>[1] {
+    let changed = false;
+    const conversations = incoming.conversations.map((conversation) => {
+      if (!conversation.userLabelIDs?.some((id) => this.deletedLabelIDs.has(id))) return conversation;
+      changed = true;
+      return {
+        ...conversation,
+        userLabelIDs: conversation.userLabelIDs.filter((id) => !this.deletedLabelIDs.has(id)),
+      };
+    });
+    return changed ? { ...incoming, conversations } : incoming;
+  }
+
   /** Merge Gmail mail into the cache, keeping any full body already stored for that thread. */
   private ingest(incoming: Parameters<typeof upsertCache>[1], invitePriority?: "eager"): void {
     for (const id of Object.keys(incoming.messages)) {
       if (!this.cache.messages[id]) this.messagesOf(id);
     }
-    this.cache = upsertCache(this.cache, incoming);
+    const mail = this.deletedLabelIDs.size === 0 ? incoming : this.withoutDeletedLabels(incoming);
+    this.cache = upsertCache(this.cache, mail);
     try {
       const removed = incoming.removedIDs;
       if (removed?.length) this.invites.forget(removed);
@@ -2815,14 +3179,31 @@ class SyncWorker {
     this.cache = applyPersonPhotos(this.cache, ProfilePhotoSync.hydrate());
   }
 
-  private async refreshUserLabels(token: string, force = false): Promise<void> {
+  private async refreshUserLabels(
+    token: string,
+    force = false,
+    priority: PriorityValue = Priority.background,
+  ): Promise<void> {
     const ttlMs = 5 * 60 * 1000;
     if (!force && this.cache.gmailLabels.length > 0 && Date.now() - this.labelsFetchedAt < ttlMs) {
       return;
     }
     try {
-      const labels = await new GmailAPIClient(token).listUserLabels();
+      const listed = await new GmailAPIClient(token, { priority }).listUserLabels();
       this.labelsFetchedAt = Date.now();
+      const listedIDs = new Set(listed.map((label) => label.id));
+      this.pendingCreated = this.pendingCreated.filter((label) => !listedIDs.has(label.id) && !this.deletedLabelIDs.has(label.id));
+      const labels = [
+        ...listed
+          .filter((label) => !this.deletedLabelIDs.has(label.id))
+          .map((label) => {
+            const pending = this.pendingRenames.get(label.id);
+            if (!pending) return label;
+            if (label.name === pending) this.pendingRenames.delete(label.id);
+            return label.name === pending ? label : { ...label, name: pending };
+          }),
+        ...this.pendingCreated.filter((label) => !listedIDs.has(label.id)),
+      ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
       if (gmailLabelsEqual(this.cache.gmailLabels, labels)) return;
       this.cache = { ...this.cache, gmailLabels: labels };
       this.persist();
@@ -3109,6 +3490,12 @@ class SyncWorker {
     this.notifyMailbox();
   }
 
+  private showSyncStep(label: string, fraction: number): void {
+    this.syncLabel = label;
+    this.syncFraction = fraction;
+    this.pushProgress();
+  }
+
   private pushProgress(): void {
     const { fraction, label } = this.indicator();
     const payload: SyncProgress = { fraction, label, firstSync: this.firstSync };
@@ -3137,6 +3524,20 @@ function quotaBackoffMs(error: GmailAPIError, strikes: number): number {
   }
   const exp = QUOTA_BACKOFF_DEFAULT_MS * 2 ** Math.max(0, strikes - 1);
   return Math.min(QUOTA_BACKOFF_MAX_MS, Math.max(QUOTA_BACKOFF_MIN_MS, exp));
+}
+
+function labelColorOf(value: unknown): GmailLabelColor | null {
+  if (!value || typeof value !== "object") return null;
+  const color = value as { backgroundColor?: unknown; textColor?: unknown };
+  if (typeof color.backgroundColor !== "string" || typeof color.textColor !== "string") return null;
+  if (!color.backgroundColor || !color.textColor) return null;
+  return { backgroundColor: color.backgroundColor, textColor: color.textColor };
+}
+
+function isLabelNameConflict(error: unknown): boolean {
+  if (!(error instanceof GmailAPIError)) return false;
+  if (error.status === 409) return true;
+  return error.status === 400 && /exist|conflict/i.test(error.message);
 }
 
 function gmailLabelsEqual(

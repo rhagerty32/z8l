@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { actions, getState } from "./store";
+import { alignLabel } from "./threadBulk";
+import { notifySidebarDragHover } from "./sidebarDragHover";
 import {
   overlayLabel,
   placePane,
@@ -30,9 +32,13 @@ export type SplitDragStart = {
 type Session = SplitDragStart & {
   active: boolean;
   zone: PlaceZone | null;
+  labelID: string | null;
+  labelName: string | null;
   ghost: HTMLDivElement | null;
   raf: number;
 };
+
+type LabelHit = { id: string; name: string };
 
 const idle: SplitDragSnapshot = { active: false, zone: null, conversationID: null };
 const listeners = new Set<() => void>();
@@ -97,7 +103,7 @@ export function consumeSplitDragClick() {
 export function beginSplitDrag(start: SplitDragStart, event: PointerEvent) {
   if (event.button !== 0) return;
   if (session) finish(false, event.clientX, event.clientY);
-  session = { ...start, active: false, zone: null, ghost: null, raf: 0 };
+  session = { ...start, active: false, zone: null, labelID: null, labelName: null, ghost: null, raf: 0 };
   const startX = event.clientX;
   const startY = event.clientY;
   const pointerId = event.pointerId;
@@ -128,7 +134,12 @@ export function beginSplitDrag(start: SplitDragStart, event: PointerEvent) {
       current.raf = 0;
       if (session !== current) return;
       placeGhost(current, x, y);
-      const nextZone = hitZone(x, y, current.zone, current.conversationID);
+      notifySidebarDragHover({ x, y });
+      const label = labelUnderPoint(x, y);
+      current.labelID = label?.id ?? null;
+      current.labelName = label?.name ?? null;
+      markLabelDrop(label?.id ?? null);
+      const nextZone = label || overSidebar(x, y) ? null : hitZone(x, y, current.zone, current.conversationID);
       if (!sameZone(nextZone, current.zone)) {
         current.zone = nextZone;
         emit();
@@ -185,19 +196,57 @@ function finish(commit: boolean, clientX: number, clientY: number) {
   session = null;
   if (current?.raf) cancelAnimationFrame(current.raf);
   current?.ghost?.remove();
+  markLabelDrop(null);
   document.documentElement.classList.remove("is-thread-splitting");
   if (workspaceEl) workspaceEl.dataset.preview = "none";
+  if (current?.active) notifySidebarDragHover({ x: clientX, y: clientY });
 
   if (current?.active) {
     suppressClick = true;
     if (commit) {
-      const zone = hitZone(clientX, clientY, current.zone, current.conversationID) ?? current.zone;
-      const live = getState();
-      const resolution = placePane(live.threadLayout, live.selectedID, current.conversationID, zone);
-      if (resolution && zone) actions().placeThread(current.conversationID, zone);
+      const label = labelUnderPoint(clientX, clientY);
+      if (label) {
+        alignLabel([current.conversationID], label.id, true);
+      } else if (!overSidebar(clientX, clientY)) {
+        const zone = hitZone(clientX, clientY, current.zone, current.conversationID) ?? current.zone;
+        const live = getState();
+        const resolution = placePane(live.threadLayout, live.selectedID, current.conversationID, zone);
+        if (resolution && zone) actions().placeThread(current.conversationID, zone);
+      }
     }
   }
   emit();
+}
+
+function labelUnderPoint(x: number, y: number): LabelHit | null {
+  const el = document.elementFromPoint(x, y);
+  const button = el?.closest<HTMLElement>("[data-sidebar-group='labels'][data-sidebar-stop]");
+  const stop = button?.dataset.sidebarStop ?? "";
+  if (!stop.startsWith("label:")) return null;
+  const id = stop.slice("label:".length);
+  if (!id) return null;
+  return { id, name: button?.dataset.sidebarLabel || "label" };
+}
+
+function overSidebar(x: number, y: number): boolean {
+  const sidebar = document.querySelector("[data-slot='sidebar-container']");
+  if (!sidebar) return false;
+  const box = sidebar.getBoundingClientRect();
+  if (box.width < 8 || box.right < 0) return false;
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
+let dropRow: HTMLElement | null = null;
+
+function markLabelDrop(id: string | null) {
+  const stop = id ? `label:${id.replace(/["\\]/g, "")}` : "";
+  const next = stop
+    ? document.querySelector<HTMLElement>(`[data-sidebar-stop="${stop}"]`)?.closest<HTMLElement>(".sidebar-nav-item") ?? null
+    : null;
+  if (dropRow === next) return;
+  dropRow?.classList.remove("is-thread-drop");
+  next?.classList.add("is-thread-drop");
+  dropRow = next;
 }
 
 function hitZone(x: number, y: number, prev: PlaceZone | null, draggedID: string): PlaceZone | null {
@@ -242,7 +291,17 @@ function placeGhost(current: Session, clientX: number, clientY: number) {
   const ghost = current.ghost;
   if (!ghost) return;
   ghost.style.transform = `translate3d(${clientX - current.offsetX}px, ${clientY - current.offsetY}px, 0)`;
-  const label = overlayLabel(current.zone);
-  ghost.dataset.zone = zoneKey(current.zone);
-  if (label) ghost.dataset.hint = label;
+  const label = current.labelName ? `Add to ${current.labelName}` : overlayLabel(current.zone);
+  ghost.dataset.zone = current.labelID ? "label" : zoneKey(current.zone);
+  let hint = ghost.querySelector(".thread-split-ghost-hint");
+  if (!label) {
+    hint?.remove();
+    return;
+  }
+  if (!hint) {
+    hint = document.createElement("div");
+    hint.className = "thread-split-ghost-hint";
+    ghost.append(hint);
+  }
+  hint.textContent = label;
 }

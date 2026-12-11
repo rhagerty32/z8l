@@ -4,7 +4,7 @@ import { matchSpace } from "../spaces/spaceMatch";
 import { SpaceThumbView } from "./spaces/spaceUi";
 import { PendingInviteCards, SharedSidebarGlyph } from "./spaces/SharedLite";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { EyeOff, Plus } from "lucide-react";
+import { EyeOff, Pencil, Plus, RefreshCw, Settings } from "lucide-react";
 import { createPortal } from "react-dom";
 import { accountAvatarPerson } from "../format";
 import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
@@ -13,7 +13,8 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, draftCount, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { bindSidebarDragHover } from "../sidebarDragHover";
 import { pushActionToast } from "../actionToast";
 import {
   autoReadMenu,
@@ -23,9 +24,9 @@ import {
   type AutoReadStatus,
   type AutoReadTarget,
 } from "../autoReadMenu";
-import { desktopAPI } from "../desktopApi";
+import { desktopAPI, type SyncPart } from "../desktopApi";
 import { bulkMarkRead } from "../threadBulk";
-import type { InboxTab, Mailbox, Nav } from "../types";
+import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
 import { localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
 import { snoozedCount } from "../snooze";
 import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfillPlan";
@@ -46,8 +47,9 @@ import { sidebarPreview } from "../uiPreview";
 import { VERTICAL_LAYOUT } from "../verticalLayout";
 import { useVerticalLayout } from "../verticalSession";
 import { Avatar } from "./Avatar";
-import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
+import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, restoreContextMenuFocus } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
+import { LabelDeleteDialog } from "./SettingsLabels";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import {
@@ -423,6 +425,16 @@ export const Sidebar = memo(function Sidebar() {
     state.syncLabel ||
     account?.email ||
     (state.uiPreview ? "UI preview" : "Connect Google in Accounts");
+  const menuEmail =
+    account?.email || state.google?.email || (state.uiPreview ? "UI preview" : "Not signed in");
+  const canSync = Boolean(state.google) && !state.uiPreview && !state.syncLabel;
+  const syncTitle = state.syncLabel
+    ? state.syncLabel
+    : state.uiPreview
+      ? "Preview"
+      : state.google
+        ? "Check for new mail"
+        : "Sign in to sync";
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [autoRead, setAutoRead] = useState<AutoReadStatus>({ categories: [], labelIds: [] });
   const [sideMenu, setSideMenu] = useState<{
@@ -433,6 +445,16 @@ export const Sidebar = memo(function Sidebar() {
     groupId: string | null;
     nav: Nav | null;
   } | null>(null);
+  const [accountMenu, setAccountMenu] = useState<{ x: number; y: number } | null>(null);
+  const accountBtnRef = useRef<HTMLButtonElement>(null);
+  const [pendingLabelDelete, setPendingLabelDelete] = useState<GmailLabel | null>(null);
+  const [renamingLabel, setRenamingLabel] = useState<{ id: string; fresh: boolean } | null>(null);
+  useEffect(() => {
+    const id = renamingLabel?.id;
+    if (!id?.startsWith("local-")) return;
+    holdLocalLabel(id);
+    return () => dropHeldLocalLabel(id);
+  }, [renamingLabel?.id]);
   const [peeking, setPeeking] = useState(false);
   const [hoverHost, setHoverHost] = useState<Element | null>(null);
   const peekingRef = useRef(false);
@@ -490,7 +512,7 @@ export const Sidebar = memo(function Sidebar() {
   const suppressNavClick = useRef(false);
   const [reorder, setReorder] = useState<ReorderVisual | null>(null);
   const menuOpenRef = useRef(false);
-  menuOpenRef.current = Boolean(sideMenu);
+  menuOpenRef.current = Boolean(sideMenu) || Boolean(accountMenu);
   const sidebarWidth = prefs.sidebarWidth;
   const interactive = open || peeking;
 
@@ -585,6 +607,7 @@ export const Sidebar = memo(function Sidebar() {
         }
       });
       if (document.querySelector("[data-z8l-menu]")) return;
+      if (document.querySelector(".label-delete-dialog")) return;
       const inSidebar = Boolean(navRef.current?.contains(event.target as Node));
       if (!inSidebar && !peekOpen) return;
       clearSidebarCursor(navRef.current);
@@ -613,33 +636,46 @@ export const Sidebar = memo(function Sidebar() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
+  const peekAt = (x: number, y: number, target?: Node | null) => {
+    const wrap = document.querySelector("[data-slot='sidebar-wrapper']");
+    const sidebar = document.querySelector("[data-slot='sidebar-container']");
+    const rect = wrap?.getBoundingClientRect();
+    const holdWidth = sidebarWidth + 16;
+    const inZone =
+      !!rect && y >= rect.top && y <= rect.bottom && x <= rect.left + (peekingRef.current ? holdWidth : 28);
+    const box = sidebar?.getBoundingClientRect();
+    const overPanel = !!box && box.width >= 8 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    if (menuOpenRef.current) {
+      startPeek();
+      return;
+    }
+    if (inZone || overPanel || (target && sidebar?.contains(target)) || focusedRef.current) {
+      if (peekLockedRef.current && !focusedRef.current) return;
+      startPeek();
+      return;
+    }
+    peekLockedRef.current = false;
+    if (peekingRef.current) endPeek();
+  };
+
   useEffect(() => {
     if (open) return;
     const onMove = (event: PointerEvent) => {
-      const wrap = document.querySelector("[data-slot='sidebar-wrapper']");
-      const sidebar = document.querySelector("[data-slot='sidebar-container']");
-      const target = event.target as Node | null;
-      const rect = wrap?.getBoundingClientRect();
-      const holdWidth = sidebarWidth + 16;
-      const inZone =
-        !!rect &&
-        event.clientY >= rect.top &&
-        event.clientY <= rect.bottom &&
-        event.clientX <= rect.left + (peekingRef.current ? holdWidth : 28);
-      if (menuOpenRef.current) {
-        startPeek();
-        return;
-      }
-      if (inZone || (target && sidebar?.contains(target)) || focusedRef.current) {
-        if (peekLockedRef.current && !focusedRef.current) return;
-        startPeek();
-        return;
-      }
-      peekLockedRef.current = false;
-      if (peekingRef.current) endPeek();
+      peekAt(event.clientX, event.clientY, event.target as Node | null);
     };
     document.addEventListener("pointermove", onMove, { passive: true });
     return () => document.removeEventListener("pointermove", onMove);
+  }, [open, sidebarWidth]);
+
+  useEffect(() => {
+    return bindSidebarDragHover((point) => {
+      const hit = document.elementFromPoint(point.x, point.y);
+      if (hit?.closest("[data-sidebar-nav-group='labels']")) {
+        setCollapsed((prev) => (prev.labels ? { ...prev, labels: false } : prev));
+      }
+      if (open) return;
+      peekAt(point.x, point.y);
+    });
   }, [open, sidebarWidth]);
 
   const openSideMenu = (el: HTMLElement, x?: number, y?: number) => {
@@ -727,6 +763,7 @@ export const Sidebar = memo(function Sidebar() {
 
   const onNavKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
+    if (isTypingTarget(event.target)) return;
     const root = navRef.current;
     if (!root?.contains(event.target as Node)) return;
     if (document.querySelector("[data-z8l-menu]")) return;
@@ -1004,6 +1041,23 @@ export const Sidebar = memo(function Sidebar() {
     actions().openSpaces();
     if (collapsed.spaces) setCollapsed((prev) => ({ ...prev, spaces: false }));
   };
+  const addLabel = () => {
+    const name = nextLabelName(state.gmailLabels);
+    if (collapsed.labels) setCollapsed((prev) => ({ ...prev, labels: false }));
+    void actions()
+      .createUserLabel(name, { sync: false })
+      .then((label) => {
+        actions().selectNav({ kind: "label", id: label.id });
+        setRenamingLabel({ id: label.id, fresh: true });
+      })
+      .catch((error: unknown) => {
+        pushActionToast({
+          verb: error instanceof Error ? error.message : "Couldn’t add the label",
+          undoable: false,
+          tone: "error",
+        });
+      });
+  };
   const mailboxItems = orderSidebarItems(
     [
       {
@@ -1096,6 +1150,13 @@ export const Sidebar = memo(function Sidebar() {
     observer.observe(slot);
     return () => observer.disconnect();
   }, [verticalLayout]);
+
+  const startSync = (part: SyncPart) => {
+    const back = accountBtnRef.current;
+    setAccountMenu(null);
+    if (back) restoreContextMenuFocus(back);
+    void actions().checkMail(part);
+  };
 
   return (
     <>
@@ -1200,7 +1261,14 @@ export const Sidebar = memo(function Sidebar() {
               ) : null}
               {shown("group:labels") ? (
               <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
-                <GroupHeading id="labels" label="Labels" collapsed={Boolean(collapsed.labels)} interactive={interactive} onToggle={() => toggleGroup("labels")} />
+                <GroupHeading
+                  id="labels"
+                  label="Labels"
+                  collapsed={Boolean(collapsed.labels)}
+                  interactive={interactive}
+                  onToggle={() => toggleGroup("labels")}
+                  action={{ label: "New label", onClick: addLabel }}
+                />
                 {collapsed.labels ? null : labelItems.length > 0 ? (
                   <SidebarMenu>
                     {labelItems.map((label, index) => (
@@ -1215,6 +1283,48 @@ export const Sidebar = memo(function Sidebar() {
                         interactive={interactive}
                         onClick={() => actions().selectNav({ kind: "label", id: label.id })}
                         mark={<LabelTagIcon label={label} size={14} />}
+                        rename={
+                          renamingLabel?.id === label.id
+                            ? {
+                                onCommit: (next) => {
+                                  const id = label.id;
+                                  setRenamingLabel(null);
+                                  const publish = () => {
+                                    if (!id.startsWith("local-")) return;
+                                    void actions().syncUserLabel(id).catch(() => {});
+                                  };
+                                  if (next === label.name) {
+                                    publish();
+                                    return;
+                                  }
+                                  void actions()
+                                    .renameUserLabel(id, next)
+                                    .then(publish)
+                                    .catch((error: unknown) => {
+                                      pushActionToast({
+                                        verb: error instanceof Error ? error.message : "Couldn’t rename the label",
+                                        undoable: false,
+                                        tone: "error",
+                                      });
+                                    });
+                                },
+                                onCancel: () => {
+                                  const fresh = renamingLabel.fresh;
+                                  setRenamingLabel(null);
+                                  if (!fresh) return;
+                                  void actions()
+                                    .deleteUserLabel(label.id)
+                                    .catch((error: unknown) => {
+                                      pushActionToast({
+                                        verb: error instanceof Error ? error.message : "Couldn’t remove the label",
+                                        undoable: false,
+                                        tone: "error",
+                                      });
+                                    });
+                                },
+                              }
+                            : null
+                        }
                         reorder={{
                           id: label.id,
                           group: "labels",
@@ -1245,7 +1355,7 @@ export const Sidebar = memo(function Sidebar() {
                           "data-sidebar-label": "Add label",
                           tabIndex: interactive ? 0 : -1,
                         }}
-                        onClick={() => actions().openSettings("labels")}
+                        onClick={addLabel}
                       />
                     }
                   />
@@ -1266,16 +1376,31 @@ export const Sidebar = memo(function Sidebar() {
             <SidebarSync fill={state.listFill} />
           ) : null}
           <button
-            className={state.settingsOpen ? "sidebar-account-header sidebar-account-btn is-on" : "sidebar-account-header sidebar-account-btn"}
+            ref={accountBtnRef}
+            className={
+              state.settingsOpen || accountMenu
+                ? "sidebar-account-header sidebar-account-btn is-on"
+                : "sidebar-account-header sidebar-account-btn"
+            }
             type="button"
-            onClick={() => actions().openSettings()}
-            aria-label="Settings"
-            title={`${headerName} · Settings`}
+            aria-haspopup="menu"
+            aria-expanded={accountMenu ? true : false}
+            aria-label={headerName}
+            title={accountMenu ? undefined : headerName}
             data-sidebar-account=""
             data-sidebar-stop="account"
             data-sidebar-kind="account"
             data-sidebar-label={headerName}
             tabIndex={interactive ? 0 : -1}
+            onClick={() => {
+              if (accountMenu) {
+                setAccountMenu(null);
+                return;
+              }
+              const rect = accountBtnRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              setAccountMenu({ x: Math.round(rect.left), y: Math.round(rect.top) });
+            }}
           >
             {self ? (
               <Avatar person={self} size={24} />
@@ -1289,6 +1414,52 @@ export const Sidebar = memo(function Sidebar() {
               <div className="sidebar-email">{headerEmail}</div>
             </div>
           </button>
+          {accountMenu ? (
+            <ContextMenu
+              x={accountMenu.x}
+              y={accountMenu.y}
+              placement="above"
+              returnTo={accountBtnRef.current}
+              onClose={() => setAccountMenu(null)}
+            >
+              <div className="account-menu-id" data-account-menu="" role="presentation">
+                {self ? (
+                  <Avatar person={self} size={32} />
+                ) : (
+                  <span className="sidebar-account-fallback account-menu-fallback" aria-hidden>
+                    z
+                  </span>
+                )}
+                <div className="account-menu-copy">
+                  <div className="account-menu-name">{headerName}</div>
+                  <div className="account-menu-email">{menuEmail}</div>
+                </div>
+              </div>
+              <MenuDivider />
+              {canSync ? (
+                <MenuSubmenu label="Sync" icon={<RefreshCw size={14} strokeWidth={1.75} />}>
+                  <MenuItem onClick={() => startSync("all")}>Everything</MenuItem>
+                  <MenuItem onClick={() => startSync("mail")}>Mail</MenuItem>
+                  <MenuItem onClick={() => startSync("labels")}>Labels</MenuItem>
+                  <MenuItem onClick={() => startSync("drafts")}>Drafts</MenuItem>
+                  <MenuItem onClick={() => startSync("counts")}>Unread counts</MenuItem>
+                </MenuSubmenu>
+              ) : (
+                <MenuItem icon={<RefreshCw size={14} strokeWidth={1.75} />} disabled title={syncTitle}>
+                  {state.syncLabel ? state.syncLabel.replace(/…$/, "") : "Sync"}
+                </MenuItem>
+              )}
+              <MenuItem
+                icon={<Settings size={14} strokeWidth={1.75} />}
+                onClick={() => {
+                  setAccountMenu(null);
+                  actions().openSettings();
+                }}
+              >
+                Settings
+              </MenuItem>
+            </ContextMenu>
+          ) : null}
         </SidebarFooter>
       </div>
       {isMobile || !open ? null : <PanelResizeHandle panel="sidebar" edge="end" />}
@@ -1347,6 +1518,35 @@ export const Sidebar = memo(function Sidebar() {
                 </MenuItem>
               </>
             ) : null}
+            {sideMenu.nav.kind === "label" ? (
+              <>
+                <MenuDivider />
+                <MenuItem
+                  icon={<Pencil size={14} strokeWidth={1.75} aria-hidden />}
+                  onClick={() => {
+                    const id = sideMenu.nav?.kind === "label" ? sideMenu.nav.id : "";
+                    setSideMenu(null);
+                    if (!id) return;
+                    actions().selectNav({ kind: "label", id });
+                    setRenamingLabel({ id, fresh: false });
+                  }}
+                >
+                  Rename
+                </MenuItem>
+                <MenuItem
+                  danger
+                  icon={<Icon name="trash" size={14} />}
+                  onClick={() => {
+                    const id = sideMenu.nav?.kind === "label" ? sideMenu.nav.id : "";
+                    const label = state.gmailLabels.find((item) => item.id === id) ?? null;
+                    setSideMenu(null);
+                    if (label) setPendingLabelDelete(label);
+                  }}
+                >
+                  Delete label
+                </MenuItem>
+              </>
+            ) : null}
           </>
         ) : sideMenu.groupId ? (
           <>
@@ -1378,9 +1578,43 @@ export const Sidebar = memo(function Sidebar() {
         ) : null}
       </ContextMenu>
     ) : null}
+    {pendingLabelDelete
+      ? createPortal(
+          <LabelDeleteDialog
+            window
+            label={pendingLabelDelete}
+            onCancel={() => setPendingLabelDelete(null)}
+            onConfirm={() => {
+              const label = pendingLabelDelete;
+              setPendingLabelDelete(null);
+              void actions()
+                .deleteUserLabel(label.id)
+                .catch((error: unknown) => {
+                  pushActionToast({
+                    verb: error instanceof Error ? error.message : "Couldn’t delete the label",
+                    undoable: false,
+                    tone: "error",
+                  });
+                });
+            }}
+          />,
+          document.body,
+        )
+      : null}
     </>
   );
 });
+
+function nextLabelName(labels: { name: string }[]): string {
+  const taken = new Set(labels.map((label) => label.name.toLowerCase()));
+  const base = "New label";
+  if (!taken.has(base)) return base;
+  for (let n = 2; n < 100; n += 1) {
+    const name = `${base} ${n}`;
+    if (!taken.has(name.toLowerCase())) return name;
+  }
+  return `${base} ${labels.length + 1}`;
+}
 
 function sidebarLabelName(nav: Nav, labels: { id: string; name: string }[]): string | undefined {
   if (nav.kind !== "label") return undefined;
@@ -1473,6 +1707,64 @@ function GroupHeading({
   );
 }
 
+function LabelRenameField({
+  name,
+  onCommit,
+  onCancel,
+}: {
+  name: string;
+  onCommit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(name);
+  const done = useRef(false);
+  const ref = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    const field = ref.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.select();
+  }, []);
+
+  const commit = () => {
+    if (done.current) return;
+    done.current = true;
+    const next = draft.trim();
+    if (!next) onCancel();
+    else onCommit(next);
+  };
+
+  return (
+    <input
+      ref={ref}
+      className="sidebar-nav-label sidebar-nav-rename"
+      value={draft}
+      spellCheck={false}
+      autoCapitalize="off"
+      autoCorrect="off"
+      aria-label="Label name"
+      onChange={(event) => setDraft(event.target.value)}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          if (done.current) return;
+          done.current = true;
+          onCancel();
+        }
+      }}
+    />
+  );
+}
+
 function NavRow({
   stopId,
   group,
@@ -1485,6 +1777,7 @@ function NavRow({
   onClick,
   mark,
   trail,
+  rename,
   reorder,
 }: {
   stopId: string;
@@ -1499,6 +1792,7 @@ function NavRow({
   mark?: ReactNode;
   /** Shown in the count slot when there is no count (the shared-Space glyph). */
   trail?: ReactNode;
+  rename?: { onCommit: (name: string) => void; onCancel: () => void } | null;
   reorder?: {
     id: string;
     group: ReorderGroup;
@@ -1523,24 +1817,32 @@ function NavRow({
       data-reorder-id={reorder?.id}
     >
       <SidebarMenuButton
+        render={rename ? <div /> : undefined}
         className="sidebar-nav-btn grid grid-cols-[1rem_minmax(0,1fr)_minmax(3ch,auto)] gap-x-2 overflow-visible px-2 py-0"
-        isActive={active}
+        isActive={active || Boolean(rename)}
         draggable={false}
         onClick={() => {
+          if (rename) return;
           if (reorder?.consumeClick()) return;
           onClick();
         }}
-        onPointerDown={reorder ? (event) => reorder.onPointerDown(event, reorder.id, reorder.group) : undefined}
+        onPointerDown={
+          rename || !reorder ? undefined : (event) => reorder.onPointerDown(event, reorder.id, reorder.group)
+        }
         type="button"
         data-sidebar-nav-item=""
         data-sidebar-stop={stopId}
         data-sidebar-kind="item"
         data-sidebar-group={group}
         data-sidebar-label={label}
-        tabIndex={interactive ? 0 : -1}
+        tabIndex={rename ? -1 : interactive ? 0 : -1}
       >
         {mark ?? <Icon name={icon} />}
-        <span className="sidebar-nav-label">{label}</span>
+        {rename ? (
+          <LabelRenameField name={label} onCommit={rename.onCommit} onCancel={rename.onCancel} />
+        ) : (
+          <span className="sidebar-nav-label">{label}</span>
+        )}
         <span className={countKind === "quiet" ? "sidebar-nav-count is-quiet" : "sidebar-nav-count"}>
           {trail ?? (count > 0 ? (countKind === "quiet" ? "new" : count) : "")}
         </span>

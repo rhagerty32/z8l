@@ -40,6 +40,8 @@ export type SharedSpacesDeps = {
   download(url: string): Promise<Uint8Array | null>;
   nowMs(): number;
   log?(message: string): void;
+  /** Local progress for the Space on screen. `total` 0 means the share finished. */
+  onShareProgress?(spaceId: string, done: number, total: number): void;
 };
 
 type Row = Record<string, unknown>;
@@ -103,6 +105,7 @@ export const SHARED_RPCS = new Set([
   "z8l_space_leave_preview",
   "z8l_space_remove_member",
   "z8l_space_log_loop_in",
+  "z8l_space_sync_progress",
 ]);
 export const SHARED_ROUTES = new Set(["exclude", "restore", "manual-add", "contribute", "pin", "unpin", "leave", "unshare"]);
 
@@ -112,6 +115,7 @@ const PAGE = 1000;
 const INVITES = "_invites";
 
 const asRows = (v: unknown): Row[] => (Array.isArray(v) ? (v.filter((x) => x && typeof x === "object") as Row[]) : []);
+const firstRow = (v: unknown): Row | undefined => (Array.isArray(v) ? asRows(v)[0] : v && typeof v === "object" ? (v as Row) : undefined);
 const s = (v: unknown) => (typeof v === "string" ? v : "");
 const inList = (ids: string[]) => `(${ids.map((id) => `"${id}"`).join(",")})`;
 
@@ -187,8 +191,10 @@ export class SharedSpaces {
       for (const inv of invites) {
         if (inv.status !== "pending" || active.includes(s(inv.space_id))) continue;
         const p = await this.rpc("z8l_space_invite_preview", { p_invite: inv.id });
-        const preview = p.ok ? asRows(p.data)[0] : undefined;
-        if (preview) mine.push({ id: s(inv.id), row: { ...inv, preview } });
+        const preview = p.ok ? firstRow(p.data) : undefined;
+        // Flatten the preview onto the row. The card and the join dialog read name and rules there;
+        // a nested-only copy leaves the scrim up with no dialog.
+        if (preview) mine.push({ id: s(inv.id), row: { ...inv, ...preview, status: inv.status, preview } });
       }
       db.replace(INVITES, "invite", mine);
       if (mine.length) db.put(INVITES, "space", [{ id: INVITES, row: { id: INVITES } }]);
@@ -342,6 +348,9 @@ export class SharedSpaces {
     }
     db.setShareState(spaceId, stateRows);
     if (!contribute) return report;
+    const total = candidates.length;
+    try {
+      if (total > 0) this.beat(spaceId, 0, total);
     // A thread that no longer matches takes my copies with it (another member's copy keeps the message).
     const keep = new Set(threads.map((t) => t.threadId));
     const leaving = db.committedKeysOutside(spaceId, keep);
@@ -361,8 +370,42 @@ export class SharedSpaces {
         report.error = error instanceof Error ? error.message : String(error);
         break;
       }
+      this.beat(spaceId, Math.min(total, i + batch.length), total);
+      if (report.error) break;
+    }
+    } finally {
+      if (total > 0) this.beat(spaceId, 0, 0);
     }
     return report;
+  }
+
+  private liveShare = new Map<string, { done: number; total: number }>();
+  private sharePulse: ReturnType<typeof setInterval> | null = null;
+
+  /** Tell this Mac and the other members how far this share has got. A miss does not stop the share. */
+  private beat(spaceId: string, done: number, total: number) {
+    if (total > 0) this.liveShare.set(spaceId, { done, total });
+    else this.liveShare.delete(spaceId);
+    this.publishShare(spaceId, done, total);
+    if (this.liveShare.size > 0 && !this.sharePulse) {
+      this.sharePulse = setInterval(() => {
+        for (const [id, beat] of this.liveShare) this.publishShare(id, beat.done, beat.total);
+      }, 20_000);
+      this.sharePulse.unref?.();
+    }
+    if (this.liveShare.size === 0 && this.sharePulse) {
+      clearInterval(this.sharePulse);
+      this.sharePulse = null;
+    }
+  }
+
+  private publishShare(spaceId: string, done: number, total: number) {
+    try {
+      this.deps.onShareProgress?.(spaceId, done, total);
+    } catch {
+      /* the bar is optional */
+    }
+    void this.rpc("z8l_space_sync_progress", { p_space: spaceId, p_done: done, p_total: total }).catch(() => undefined);
   }
 
   private async shareBatch(

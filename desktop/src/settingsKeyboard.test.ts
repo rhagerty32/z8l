@@ -20,7 +20,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsQueryMatches("zebra", "Appearance", "theme color"), false);
   const doubleClick = settingsFindsMatching("double");
   assert.equal(doubleClick[0]?.label, "Double-click a thread");
-  assert.equal(doubleClick[0]?.section, "general");
+  assert.equal(doubleClick[0]?.section, "threadlist");
   assert.equal(settingsFindId(doubleClick[0]?.label ?? ""), "double-click-a-thread");
   assert.equal(settingsFindsMatching("forums")[0]?.label, "Inbox sort");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");

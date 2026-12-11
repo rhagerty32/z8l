@@ -612,6 +612,8 @@ button.sp-members:hover .sp-t-count { color: var(--sp-accent); }
 }
 .sp-buildpill > svg:not(.sp-spin) { width: 13px; height: 13px; color: var(--sp-accent); stroke-width: 1.75; }
 .sp-buildwrap { padding: 0 28px 18px; display: flex; }
+.sp-share-sync { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 22px 0; }
+.sp-share-sync .sp-progress { width: min(280px, 100%); }
 .sp-progress { height: 4px; border-radius: 2px; background: var(--sp-track); overflow: hidden; }
 .sp-progress > span { display: block; height: 100%; border-radius: 2px; background: var(--sp-accent); transition: width 0.3s var(--ease-out); }
 .sp-stage { display: flex; align-items: flex-start; gap: 10px; }

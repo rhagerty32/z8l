@@ -1,3 +1,4 @@
+import { withMessageFace } from "./conversationFace.js";
 import type { Conversation, MailCache, Message } from "./types.js";
 import type { Restore } from "./writeRollback.js";
 
@@ -52,6 +53,11 @@ export function removeDraftMessages(cache: MailCache, conversationID: string, me
 
   const drop = new Set(removed.map((message) => message.id));
   const remaining = list.filter((message) => !drop.has(message.id));
+  const stillOpenDraft = remaining.some((message) => message.isDraft && !message.scheduledAt && !message.scheduleId);
+  const threadID = before.gmailThreadID;
+  const listed = cache.listPrefixes?.["box:drafts"];
+  const prefixIndex = threadID && listed ? listed.indexOf(threadID) : -1;
+  const dropPrefix = prefixIndex >= 0 && !stillOpenDraft;
   let next: MailCache;
   let removedConversation = false;
   if (remaining.length === 0) {
@@ -68,8 +74,19 @@ export function removeDraftMessages(cache: MailCache, conversationID: string, me
     }
     next = {
       ...cache,
-      conversations: cache.conversations.map((c) => (c.id === conversationID ? { ...c, ...patch } : c)),
+      conversations: cache.conversations.map((c) =>
+        c.id === conversationID ? withMessageFace({ ...c, ...patch }, remaining) : c,
+      ),
       messages: { ...cache.messages, [conversationID]: remaining },
+    };
+  }
+  if (dropPrefix && threadID) {
+    next = {
+      ...next,
+      listPrefixes: {
+        ...next.listPrefixes,
+        "box:drafts": (next.listPrefixes?.["box:drafts"] ?? []).filter((id) => id !== threadID),
+      },
     };
   }
 
@@ -85,11 +102,26 @@ export function removeDraftMessages(cache: MailCache, conversationID: string, me
       const merged = [...have, ...back.filter((message) => !known.has(message.id))].sort((a, b) =>
         a.sentAt.localeCompare(b.sentAt),
       );
+      const listPrefixes = current.listPrefixes ? { ...current.listPrefixes } : undefined;
+      if (dropPrefix && threadID && listPrefixes) {
+        const row = listPrefixes["box:drafts"] ? [...listPrefixes["box:drafts"]] : [];
+        if (!row.includes(threadID)) row.splice(Math.min(prefixIndex, row.length), 0, threadID);
+        listPrefixes["box:drafts"] = row;
+      }
       return {
         ...current,
+        ...(listPrefixes ? { listPrefixes } : {}),
         conversations: conversations.map((c) =>
           c.id === conversationID
-            ? { ...c, mailbox: before.mailbox, inboxTab: before.inboxTab, lastMessageAt: merged.at(-1)?.sentAt ?? c.lastMessageAt }
+            ? withMessageFace(
+                {
+                  ...c,
+                  mailbox: before.mailbox,
+                  inboxTab: before.inboxTab,
+                  lastMessageAt: merged.at(-1)?.sentAt ?? c.lastMessageAt,
+                },
+                merged,
+              )
             : c,
         ),
         messages: { ...current.messages, [conversationID]: merged },

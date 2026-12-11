@@ -69,12 +69,37 @@ import { GroupHead, PersonAvatar, Prop, RailSec, SpaceThumbView, Spinner, format
 import { useSpaceData, type SpaceData } from "./useSpaceData";
 import { SpaceConfigure } from "./SpaceConfigure";
 import { FilterSelect, MemberStack, SharedPill, SharedReader, SharedThreadRow } from "./SharedParts";
-import { sharedActions, useShared, useSharedView } from "../../spaces/sharedStore";
-import { mergeThreads } from "../../spaces/sharedModel";
+import { pullShared, sharedActions, useShared, useSharedView } from "../../spaces/sharedStore";
+import { mergeThreads, shareProgress } from "../../spaces/sharedModel";
 import { lazyView } from "../lazyView";
 import "./spaces.css";
 
 const AttachmentPreview = lazyView(() => import("../AttachmentPreview"), "AttachmentPreview");
+
+/** A quiet bar while anyone in this Space is still sharing mail. The list stays usable. */
+function ShareProgress({ spaceId }: { spaceId: string }) {
+  const local = useShared((s) => s.localSync[spaceId]);
+  const view = useSharedView({ shared: { spaceId, role: "member", orgDomain: "" } });
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const progress = view ? shareProgress(view.members, local, now) : null;
+  if (!progress) return null;
+  const width = Math.round(Math.min(1, Math.max(0.04, progress.done / Math.max(progress.total, 1))) * 100);
+  return (
+    <div className="sp-share-sync">
+      <span className="sp-buildpill" role="status">
+        <Spinner />
+        <span className="sp-t-notice-strong">{progress.text}</span>
+      </span>
+      <div className="sp-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done} aria-label={progress.text}>
+        <span style={{ width: `${width}%` }} />
+      </div>
+    </div>
+  );
+}
 
 /** One Space, in place of the thread list and reader. The spaces themselves live in the sidebar. */
 export function SpacesView() {
@@ -94,6 +119,13 @@ export function SpacesView() {
   useEffect(() => {
     void loadSpaces();
   }, []);
+  const sharedId = space?.shared?.spaceId ?? "";
+  useEffect(() => {
+    if (!sharedId) return;
+    void pullShared();
+    const timer = window.setInterval(() => void pullShared(), 5000);
+    return () => window.clearInterval(timer);
+  }, [sharedId]);
   useEffect(() => {
     setThreadQuery("");
     setPicked(new Set());
@@ -117,6 +149,7 @@ export function SpacesView() {
                 setPicked(new Set());
               }}
             />
+            {space.shared ? <ShareProgress spaceId={space.shared.spaceId} /> : null}
             {tab === "configure" || configuring ? (
               <SpaceConfigure space={space} data={data} />
             ) : tab === "overview" ? (

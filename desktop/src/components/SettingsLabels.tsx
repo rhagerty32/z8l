@@ -614,14 +614,17 @@ export function SettingsLabels({ state }: { state: AppState }) {
   );
 }
 
-function LabelDeleteDialog({
+export function LabelDeleteDialog({
   label,
   onCancel,
   onConfirm,
+  window: windowScope = false,
 }: {
   label: GmailLabel;
   onCancel: () => void;
   onConfirm: () => void;
+  /** Cover the whole window. The settings pane uses the default, which stays inside that pane. */
+  window?: boolean;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -669,7 +672,7 @@ function LabelDeleteDialog({
 
   return (
     <div
-      className="label-delete-dialog"
+      className={windowScope ? "label-delete-dialog is-window" : "label-delete-dialog"}
       role="dialog"
       aria-modal="true"
       aria-labelledby="label-delete-title"

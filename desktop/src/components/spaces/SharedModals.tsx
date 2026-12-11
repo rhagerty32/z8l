@@ -58,7 +58,7 @@ export function SharedModalHost() {
   else if (modal.kind === "exclude" && local) body = <ExcludeModal local={local} threadId={modal.threadId} onClose={close} />;
   else if (modal.kind === "leave" && local) body = <LeaveModal local={local} view={sharedView(local.shared?.spaceId)} onClose={close} />;
   if (!body) return null;
-  return (
+  return createPortal(
     <div
       className="cs-layer cs-overlay"
       role="presentation"
@@ -70,7 +70,8 @@ export function SharedModalHost() {
       }}
     >
       {body}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -491,22 +492,49 @@ function JoinModal({ mode, inviteId, local, onClose }: { mode: "join" | "create"
   const people = useAppSelector((s) => s.people);
   const busy = useShared((s) => s.busy);
   const forceLoading = useSpaces((s) => s.preview) && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("spaces") === "shared-join-loading";
-  const invite = mode === "join" ? (pendingInvites().find((i) => String(i.invite_id ?? i.id) === inviteId) ?? null) : null;
-  const rulesRaw = (invite?.rules ?? null) as { domains?: string[]; emails?: string[]; exclusions?: string[] } | null;
+  const invite = mode === "join" ? (pendingInvites().find((i) => i.id === inviteId) ?? null) : null;
   const rules = mode === "create" && local
     ? { domains: local.rules.domains, emails: local.rules.emails, exclusions: local.rules.exclusions }
-    : rulesRaw
-      ? { domains: rulesRaw.domains ?? [], emails: rulesRaw.emails ?? [], exclusions: rulesRaw.exclusions ?? [] }
-      : null;
-  const orgDomain = String(invite?.org_domain ?? "") || myOrgDomain() || "";
+    : invite?.rules ?? null;
+  const orgDomain = invite?.org_domain || myOrgDomain() || "";
   const preview = usePreview(rules, orgDomain);
   const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
   const [all, setAll] = useState(false);
-  if (!rules) return null;
-  const name = mode === "create" ? (local?.name ?? "") : String(invite?.name ?? "Shared Space");
-  const description = mode === "create" ? (local?.description ?? "") : String(invite?.description ?? "");
-  const inviter = String(invite?.inviter_name ?? "") || nameFromEmail(String(invite?.inviter_email ?? ""));
-  const memberCount = Number(invite?.member_count ?? 1);
+  const name = mode === "create" ? (local?.name ?? "") : (invite?.name ?? "Shared Space");
+  const description = mode === "create" ? (local?.description ?? "") : (invite?.description ?? "");
+  const inviter = invite?.inviter_name || nameFromEmail(invite?.inviter_email ?? "");
+  const memberCount = invite?.member_count ?? 1;
+  if (!rules) {
+    return (
+      <Modal
+        width={440}
+        label={invite ? `Join ${name}?` : "Invite unavailable"}
+        space={{ name }}
+        thumb={thumbOf(local ?? null, [])}
+        kicker="Invite"
+        title={invite ? `Join ${name}?` : "Invite unavailable"}
+        subtitle={invite ? "z8l couldn’t load what this Space shares. You can decline it, or close this and try Review again." : "This invite is no longer available."}
+        onClose={onClose}
+        foot={
+          <>
+            <span className="sp-grow" />
+            {invite ? (
+              <button type="button" className="sp-btn is-neutral" disabled={busy} onClick={() => void sharedActions.decline(invite.id)}>
+                Decline
+              </button>
+            ) : null}
+            <button type="button" className="sp-btn is-primary" onClick={onClose}>
+              Close
+            </button>
+          </>
+        }
+      >
+        <section className="cs-sec">
+          <span className="cs-hint">{invite ? "Nothing is shared until you join." : "It may have expired or already been answered."}</span>
+        </section>
+      </Modal>
+    );
+  }
   const thumb = thumbOf(local ?? null, rules.domains);
   const loading = forceLoading || !preview.done;
   const shownRows = all ? preview.rows : preview.rows.slice(0, 4);
@@ -522,13 +550,13 @@ function JoinModal({ mode, inviteId, local, onClose }: { mode: "join" | "create"
       const id = await sharedActions.share(local, [...excluded]);
       if (id) sharedActions.open({ kind: "invite", localId: local.id });
     } else if (invite) {
-      await sharedActions.accept(String(invite.invite_id ?? invite.id), String(invite.space_id), [...excluded]);
+      await sharedActions.accept(invite.id, invite.space_id, [...excluded]);
     }
   };
   const foot = (
     <>
       {loading ? <span className="sp-grow" /> : <span className="cs-hint">Teammates can’t unsee mail they’ve already opened. Your Gmail is never changed.</span>}
-      <button type="button" className="sp-btn is-neutral" disabled={busy} onClick={() => (mode === "join" && invite ? void sharedActions.decline(String(invite.invite_id ?? invite.id)) : onClose())}>
+      <button type="button" className="sp-btn is-neutral" disabled={busy} onClick={() => (mode === "join" && invite ? void sharedActions.decline(invite.id) : onClose())}>
         {mode === "join" ? "Decline" : "Cancel"}
       </button>
       <button type="button" className="sp-btn is-primary" disabled={busy || loading} style={loading ? { opacity: 0.45 } : undefined} onClick={() => void join()}>

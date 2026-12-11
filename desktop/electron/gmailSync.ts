@@ -48,6 +48,8 @@ export const GmailSync = {
   inboxLimit: 50,
   sentLimit: 25,
   draftsLimit: 10,
+  /** Unknown Gmail drafts one Sync click will fetch. The next click continues. */
+  draftSyncCap: 100,
   trashLimit: 10,
   spamLimit: 25,
 
@@ -339,11 +341,75 @@ export const GmailSync = {
     };
     take(await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 }));
     take(await client.threadPage({ labelIds: ["SENT"], maxResults: 8 }));
+    take(await client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit }));
     const fresh = orderedIDs.filter((id) => !knownThreadIDs.has(id));
     if (fresh.length === 0) {
       return { conversations: [], messages: {}, people: [] };
     }
     return this.hydrate(email, accessToken, fresh);
+  },
+
+  /**
+   * Drafts Gmail has that this mailbox does not. Walks the Draft label and
+   * fetches up to `draftSyncCap` threads. Known threads are fetched again only
+   * when `refreshKnown` says the local copy has no open draft.
+   * `listedThreadIDs` is every Draft thread id this walk saw, in Gmail's order.
+   */
+  async pullUnknownDrafts(
+    email: string,
+    accessToken: string,
+    knownThreadIDs: Set<string>,
+    progress?: (done: number, total: number) => Promise<void> | void,
+    refreshKnown?: (threadId: string) => boolean,
+  ): Promise<{ mail: SyncedMail; listedThreadIDs: string[] }> {
+    const client = new GmailAPIClient(accessToken, { priority: Priority.interactive });
+    const listedThreadIDs: string[] = [];
+    const fetchIds: string[] = [];
+    const seen = new Set<string>();
+    let pageToken: string | undefined;
+    let more = false;
+    while (fetchIds.length < this.draftSyncCap) {
+      const page = await client.threadPage({
+        labelIds: ["DRAFT"],
+        maxResults: 50,
+        pageToken,
+      });
+      let capped = false;
+      for (const id of page.ids) {
+        if (!seen.has(id)) {
+          seen.add(id);
+          listedThreadIDs.push(id);
+        }
+        const known = knownThreadIDs.has(id);
+        if (known && !refreshKnown?.(id)) continue;
+        if (fetchIds.includes(id)) continue;
+        if (fetchIds.length >= this.draftSyncCap) {
+          capped = true;
+          break;
+        }
+        fetchIds.push(id);
+      }
+      const next = page.nextPageToken;
+      if (capped || !next || next === pageToken || page.ids.length === 0) {
+        more = capped;
+        break;
+      }
+      pageToken = next;
+    }
+    if (more) console.log(`[z8l] drafts: fetched ${fetchIds.length}, more remain`);
+    if (fetchIds.length === 0) return { mail: { conversations: [], messages: {}, people: [] }, listedThreadIDs };
+    const threads = await fetchThreads(client, fetchIds, "metadata", async (done) => {
+      await progress?.(done, fetchIds.length);
+    });
+    const mapped = mapThreads(threads, email, true);
+    return {
+      mail: {
+        conversations: mapped.conversations,
+        messages: mapped.messages,
+        people: mapped.people,
+      },
+      listedThreadIDs,
+    };
   },
 };
 

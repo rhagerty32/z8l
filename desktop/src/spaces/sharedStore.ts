@@ -4,6 +4,7 @@
  * Mac only from `sharedSync`, which re-checks every message there (never trust the renderer).
  */
 import { useCallback, useRef, useSyncExternalStore } from "react";
+import { presentInvite, type PresentedInvite } from "./invitePresent";
 import { desktopAPI, type SharedSnapshotWire, type SharedSyncReportWire, type SharedThreadPlanWire } from "../desktopApi";
 import { getState as getAppState } from "../store";
 import type { Space } from "./spaceTypes";
@@ -37,6 +38,8 @@ export type SharedState = {
   busy: boolean;
   notice: string | null;
   preview: boolean;
+  /** This Mac's share, per Space. The server copy is what the other members see. */
+  localSync: Record<string, { done: number; total: number; at: number }>;
 };
 
 let state: SharedState = {
@@ -52,6 +55,7 @@ let state: SharedState = {
   busy: false,
   notice: null,
   preview: false,
+  localSync: {},
 };
 
 const listeners = new Set<() => void>();
@@ -112,8 +116,14 @@ export function myOrgDomain(): string | null {
   return workspaceDomain(state.snapshot?.hd ?? null);
 }
 
-export function pendingInvites(): Record<string, unknown>[] {
-  return (state.snapshot?.invites ?? []).filter((i) => i.status === "pending" || i.status == null);
+export function pendingInvites(): PresentedInvite[] {
+  const out: PresentedInvite[] = [];
+  for (const row of state.snapshot?.invites ?? []) {
+    if (row.status != null && row.status !== "pending") continue;
+    const invite = presentInvite(row);
+    if (invite && (invite.status === "pending" || row.status == null)) out.push(invite);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -153,6 +163,14 @@ export async function startShared(): Promise<void> {
     mirror(cached);
   }
   await pullShared();
+  api.onSpaceSync?.((progress) => {
+    set((s) => {
+      const localSync = { ...s.localSync };
+      if (progress.total <= 0) delete localSync[progress.spaceId];
+      else localSync[progress.spaceId] = { done: progress.done, total: progress.total, at: Date.now() };
+      return { localSync };
+    });
+  });
   pullTimer = setInterval(() => void pullShared(), 120_000);
   if (typeof window !== "undefined") window.addEventListener("focus", () => void pullShared());
 }

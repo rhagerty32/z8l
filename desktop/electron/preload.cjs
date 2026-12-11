@@ -61,6 +61,8 @@ contextBridge.exposeInMainWorld("z8l", {
   googleSignOut: () => ipcRenderer.invoke("z8l:google-sign-out"),
   googleCancel: () => ipcRenderer.invoke("z8l:google-cancel"),
   resync: () => ipcRenderer.invoke("z8l:resync"),
+  checkMail: () => ipcRenderer.invoke("z8l:check-mail"),
+  syncPart: (part) => ipcRenderer.invoke("z8l:sync-part", part),
   loadOlder: (request) => ipcRenderer.invoke("z8l:load-older", request),
   prefetchOlder: (request) => ipcRenderer.invoke("z8l:prefetch-older", request),
   searchMail: (request) => ipcRenderer.invoke("z8l:search-mail", request),
@@ -101,6 +103,9 @@ contextBridge.exposeInMainWorld("z8l", {
   attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
   hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
+  upsertGmailDraft: (input) => ipcRenderer.invoke("z8l:upsert-gmail-draft", input),
+  deleteGmailDraft: (draftId) => ipcRenderer.invoke("z8l:delete-gmail-draft", draftId),
+  lookupGmailDraftId: (gmailMessageID) => ipcRenderer.invoke("z8l:lookup-gmail-draft", gmailMessageID),
   sendReaction: (payload) => ipcRenderer.invoke("z8l:send-reaction", payload),
   scheduleMail: (payload) => ipcRenderer.invoke("z8l:schedule-mail", payload),
   cancelScheduledMail: (payload) => ipcRenderer.invoke("z8l:cancel-scheduled-mail", payload),
@@ -140,6 +145,11 @@ contextBridge.exposeInMainWorld("z8l", {
   setAutoRead: (target, on) => ipcRenderer.invoke("z8l:set-auto-read", target, on),
   markUnread: (id) => ipcRenderer.invoke("z8l:mark-unread", id),
   pin: (id, pinned) => ipcRenderer.invoke("z8l:pin", id, pinned),
+  deleteUserLabel: (id) => ipcRenderer.invoke("z8l:delete-user-label", id),
+  renameUserLabel: (id, name) => ipcRenderer.invoke("z8l:rename-user-label", id, name),
+  createUserLabel: (input) => ipcRenderer.invoke("z8l:create-user-label", input),
+  setThreadUserLabels: (conversationID, add, remove) =>
+    ipcRenderer.invoke("z8l:set-thread-user-labels", conversationID, add, remove),
   persistFork: (payload) => ipcRenderer.invoke("z8l:persist-fork", payload),
   persistUnfork: (payload) => ipcRenderer.invoke("z8l:persist-unfork", payload),
   renameConversation: (id, localTitle) => ipcRenderer.invoke("z8l:rename-conversation", id, localTitle),
@@ -173,6 +183,9 @@ contextBridge.exposeInMainWorld("z8l", {
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
   appIconInfo: () => ipcRenderer.invoke("z8l:app-icon-info"),
+  loadUiSettings: () => ipcRenderer.invoke("z8l:ui-settings"),
+  saveUiSettings: (settings, rev) => ipcRenderer.invoke("z8l:set-ui-settings", settings, rev),
+  saveUiSettingsNow: (settings, rev) => ipcRenderer.sendSync("z8l:set-ui-settings-now", settings, rev),
   shortcutPrefs: () => ipcRenderer.invoke("z8l:shortcut-prefs"),
   setShortcutPrefs: (shortcuts) => ipcRenderer.invoke("z8l:set-shortcut-prefs", shortcuts),
   setMenuShortcuts: (items) => ipcRenderer.send("z8l:menu-shortcuts", items),
@@ -244,6 +257,11 @@ contextBridge.exposeInMainWorld("z8l", {
     const handler = (_event, progress) => callback(progress);
     ipcRenderer.on("z8l:sync-progress", handler);
     return () => ipcRenderer.removeListener("z8l:sync-progress", handler);
+  },
+  onSpaceSync: (callback) => {
+    const handler = (_event, progress) => callback(progress);
+    ipcRenderer.on("z8l:space-sync", handler);
+    return () => ipcRenderer.removeListener("z8l:space-sync", handler);
   },
   onOpenConversation: (callback) => {
     const handler = (_event, id) => callback(id);

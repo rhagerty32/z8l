@@ -3,7 +3,7 @@ import { createKeyedMemo, createLastValueMemo, type MemoInputs } from "./memoInp
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
-import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type WriteFailure, type WriteFailureOp } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { noteThreadOpened } from "./replyFocus";
 import { bindThreadTrail, noteThreadVisit } from "./threadTrail";
@@ -107,6 +107,7 @@ import {
   composeDraftRecord,
   forgetComposeDraft,
   isComposeDraftId,
+  noteComposeGmailDraft,
   overlayComposeDrafts,
   saveComposeDraft,
 } from "./composeDrafts";
@@ -148,7 +149,7 @@ import {
   soonestScheduledAt,
   upsertScheduledSend,
 } from "./scheduledSends";
-import { dismissActionToast, pushActionToast } from "./actionToast";
+import { dismissActionToast, pushActionToast, updateActionToast } from "./actionToast";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
 import { createHoverPrefetcher, createPrefetcher } from "./prefetch";
 import { writeFailureToast } from "./writeFailure";
@@ -160,6 +161,14 @@ import {
   setThreadMultiSelect,
   type ThreadMultiSelect,
 } from "./threadMultiSelect";
+import {
+  bumpGmailDraftEpoch,
+  forgetGmailDraftLink,
+  pauseGmailDraft,
+  peekGmailDraftLink,
+  putGmailDraftLink,
+  resumeGmailDraft,
+} from "./gmailDraftLinks";
 import { clearReplyDraftText, getReplyDraft, setReplyDraft } from "./replyDrafts";
 import { createUndoStack, mergeUndoEntries, type UndoEntry } from "./undoStack";
 import { localFirstIds, mergeAfter } from "./localSearch/remoteMerge.ts";
@@ -552,6 +561,8 @@ let readingClosed = false;
 
 /** The parked new-message draft currently open in the composer, if it was reopened. */
 let openComposeDraftId: string | null = null;
+/** Send clears the composer on purpose. Do not treat that as an empty draft to delete early. */
+let keepingComposeDraft = false;
 
 function cloneCompose(draft: ComposeDraft): ComposeDraft {
   return {
@@ -579,17 +590,19 @@ function dropComposeDraftFromState(current: AppState, id: string): AppState {
 /** File the open new message into Drafts and clear the composer buffer. */
 function parkOpenCompose() {
   if (!composeHasContent(state.compose)) {
-    if (openComposeDraftId) {
-      forgetComposeDraft(openComposeDraftId);
-      state = dropComposeDraftFromState(state, openComposeDraftId);
-      openComposeDraftId = null;
-    }
+    discardEmptyCompose();
     return;
   }
   const id = openComposeDraftId ?? `local-draft:${crypto.randomUUID()}`;
   const compose = cloneCompose(state.compose);
   const savedAt = new Date().toISOString();
   saveComposeDraft(id, compose, savedAt);
+  const openLink = peekGmailDraftLink("compose:open");
+  if (openLink?.draftId) {
+    noteComposeGmailDraft(id, openLink.draftId, openLink.gmailMessageID);
+    putGmailDraftLink(`compose:${id}`, { ...openLink, fingerprint: "" });
+    forgetGmailDraftLink("compose:open");
+  }
   openComposeDraftId = null;
   const accountEmail = state.account?.email ?? "";
   const record = composeDraftRecord(id, compose, accountEmail, savedAt);
@@ -619,6 +632,7 @@ function deleteLocalComposeDraft(id: string) {
   const snap = captureSelection();
   const wasOpen = openComposeDraftId === id;
   if (wasOpen) openComposeDraftId = null;
+  releaseGmailComposeDraft(id, wasOpen);
   forgetComposeDraft(id);
   const next = dropComposeDraftFromState(state, id);
   set({
@@ -676,12 +690,111 @@ function retryDeleteDrafts(id: string) {
   }
 }
 
+function finishComposeSend(parkedKey: string | null, sent: boolean) {
+  if (sent) {
+    forgetGmailDraftLink("compose:open");
+    if (parkedKey) forgetGmailDraftLink(parkedKey);
+  }
+  resumeGmailDraft("compose:open");
+  if (parkedKey) resumeGmailDraft(parkedKey);
+}
+
+function releaseGmailComposeDraft(id: string, includeOpen: boolean) {
+  const key = `compose:${id}`;
+  pauseGmailDraft(key);
+  bumpGmailDraftEpoch(key);
+  const ids = new Set<string>();
+  const parked = peekGmailDraftLink(key)?.draftId;
+  const storedId = composeDraftById(id)?.gmailDraftId;
+  if (parked) ids.add(parked);
+  if (storedId) ids.add(storedId);
+  forgetGmailDraftLink(key);
+  resumeGmailDraft(key);
+  if (includeOpen) {
+    pauseGmailDraft("compose:open");
+    bumpGmailDraftEpoch("compose:open");
+    const open = peekGmailDraftLink("compose:open")?.draftId;
+    if (open) ids.add(open);
+    forgetGmailDraftLink("compose:open");
+    resumeGmailDraft("compose:open");
+  }
+  for (const draftId of ids) void desktopAPI()?.deleteGmailDraft?.(draftId);
+}
+
+function releaseOpenComposeLink() {
+  const open = peekGmailDraftLink("compose:open")?.draftId;
+  if (!open) return;
+  pauseGmailDraft("compose:open");
+  bumpGmailDraftEpoch("compose:open");
+  forgetGmailDraftLink("compose:open");
+  resumeGmailDraft("compose:open");
+  void desktopAPI()?.deleteGmailDraft?.(open);
+}
+
 function releaseOpenComposeDraft() {
   const id = openComposeDraftId;
   if (!id) return;
   openComposeDraftId = null;
   forgetComposeDraft(id);
   state = dropComposeDraftFromState(state, id);
+}
+
+/**
+ * Remove an emptied draft from this window immediately.
+ * The Gmail delete follows. A later sync confirms the same row.
+ */
+export function dropOpenDraftLocally(id: string): void {
+  const conversation = state.conversations.find((item) => item.id === id);
+  if (!conversation) return;
+  const list = state.messages[id] ?? [];
+  const drop = new Set(
+    list.filter((message) => message.isDraft && !message.scheduledAt && !message.scheduleId).map((message) => message.id),
+  );
+  if (drop.size === 0 && !conversation.hasDraft) return;
+  const remaining = list.filter((message) => !drop.has(message.id));
+  const threadID = conversation.gmailThreadID;
+  const listed = state.listPrefixes["box:drafts"];
+  const listPrefixes =
+    threadID && listed?.includes(threadID)
+      ? { ...state.listPrefixes, "box:drafts": listed.filter((item) => item !== threadID) }
+      : state.listPrefixes;
+
+  let conversations = state.conversations;
+  let messages = state.messages;
+  if (list.length > 0 && remaining.length === 0) {
+    conversations = conversations.filter((item) => item.id !== id);
+    messages = { ...messages };
+    delete messages[id];
+  } else if (drop.size > 0) {
+    const last = remaining.at(-1);
+    const patch: Partial<Conversation> = {
+      lastMessageAt: last?.sentAt ?? conversation.lastMessageAt,
+      hasDraft: remaining.some((message) => message.isDraft) || undefined,
+    };
+    if (conversation.mailbox === "drafts" && remaining.every((message) => !message.isDraft)) {
+      patch.mailbox = "archive";
+      patch.inboxTab = null;
+    }
+    conversations = conversations.map((item) => (item.id === id ? { ...item, ...patch } : item));
+    messages = { ...messages, [id]: remaining };
+  } else {
+    conversations = conversations.map((item) => (item.id === id ? { ...item, hasDraft: undefined } : item));
+  }
+
+  set({ conversations, messages, listPrefixes });
+}
+
+/** The composer is empty and the user left it. Drop the local row and the Gmail draft. */
+function discardEmptyCompose() {
+  const id = openComposeDraftId;
+  if (id) {
+    openComposeDraftId = null;
+    releaseGmailComposeDraft(id, true);
+    forgetComposeDraft(id);
+    state = dropComposeDraftFromState(state, id);
+    return;
+  }
+  releaseOpenComposeLink();
 }
 
 function openStoredComposeDraft(id: string): boolean {
@@ -691,6 +804,15 @@ function openStoredComposeDraft(id: string): boolean {
   const stored = composeDraftById(id);
   if (!stored) return false;
   openComposeDraftId = id;
+  const link = peekGmailDraftLink(`compose:${id}`);
+  const draftId = link?.draftId || stored.gmailDraftId;
+  if (draftId) {
+    putGmailDraftLink("compose:open", {
+      draftId,
+      gmailMessageID: link?.gmailMessageID || stored.gmailMessageID || "",
+      fingerprint: "",
+    });
+  }
   set({
     composing: true,
     selectedID: null,
@@ -755,6 +877,8 @@ subscribeContactOverrides(() => {
   }
 });
 
+let labelSyncReady = false;
+
 function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   const prev = state;
   state = typeof patch === "function" ? patch(state) : { ...state, ...patch };
@@ -764,7 +888,10 @@ function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
     const edited = applyContactOverrides(detectedPeople);
     if (edited !== state.people) state = { ...state, people: edited };
   }
-  if (prev.composing && !state.composing && composeHasContent(state.compose)) parkOpenCompose();
+  if (prev.composing && !state.composing && !keepingComposeDraft) {
+    if (composeHasContent(state.compose)) parkOpenCompose();
+    else if (!composeHasContent(prev.compose)) discardEmptyCompose();
+  }
   if (state.selectedID) readingClosed = false;
   if (
     showsMail(state) &&
@@ -775,6 +902,12 @@ function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
     writeOpenThread(state.account.email, readingClosed ? null : state.selectedID);
   }
   emit();
+  if (
+    labelSyncReady &&
+    (state.gmailLabels !== prev.gmailLabels || Boolean(state.google) !== Boolean(prev.google))
+  ) {
+    queueLocalLabelSync();
+  }
 }
 
 function applyPaneRemoval(prev: AppState, id: string): AppState {
@@ -976,12 +1109,36 @@ export function listedConversations(s: ListState = state): Conversation[] {
   );
 }
 
-function onPrefixList(c: Conversation, prefix: Set<string> | null, key: string | null): boolean {
+function hasOpenDraft(c: Conversation, s: CountState): boolean {
+  return messagesForList(c, s.messages[c.id]).some(
+    (message) => message.isDraft && !message.scheduledAt && !message.scheduleId,
+  );
+}
+
+function onPrefixList(c: Conversation, prefix: Set<string> | null, key: string | null, s: CountState): boolean {
   if (!prefix) return true;
   if (!c.gmailThreadID) return true;
   if (prefix.has(c.gmailThreadID)) return true;
   // Sent is folded into Inbox. Those threads are not pages of Gmail's inbox list.
-  return key === "box:inbox" && c.mailbox === "sent";
+  if (key === "box:inbox" && c.mailbox === "sent") return true;
+  // A draft this mailbox already has stays on the Drafts list when this page of Gmail does not name it.
+  return key === "box:drafts" && (c.mailbox === "drafts" || hasOpenDraft(c, s));
+}
+
+function onDraftsPrefix(c: Conversation, s: CountState, prefix: Set<string> | null): boolean {
+  if (!c.gmailThreadID || !prefix?.has(c.gmailThreadID)) return false;
+  if (c.mailbox === "trash" || c.mailbox === "spam" || isSnoozed(c.id)) return false;
+  if (conversationIsOnlyScheduled(messagesForList(c, s.messages[c.id]))) return false;
+  // A loaded thread with no draft left the Drafts list. A stale Gmail page must not keep it at the bottom.
+  const stored = s.messages[c.id];
+  if (stored && stored.length > 0) return c.mailbox === "drafts" || hasOpenDraft(c, s);
+  return true;
+}
+
+/** The same threads the Drafts list shows. The sidebar badge uses this, so the two cannot disagree. */
+function listedInDrafts(c: Conversation, s: CountState & { listPrefixes?: Record<string, string[]> }, onPrefix: Set<string> | null): boolean {
+  if (onDraftsPrefix(c, s, onPrefix)) return true;
+  return inNav(c, { kind: "mailbox", mailbox: "drafts" }, s) && onPrefixList(c, onPrefix, "box:drafts", s);
 }
 
 function computeListedConversations(s: ListState): Conversation[] {
@@ -1018,7 +1175,10 @@ function computeListedConversations(s: ListState): Conversation[] {
   const prefixKey = listPrefixKey(s.nav);
   const prefix = prefixKey ? s.listPrefixes?.[prefixKey] : undefined;
   const onPrefix = prefix ? new Set(prefix) : null;
-  const matches = s.conversations.filter((c) => inNav(c, s.nav, s) && onPrefixList(c, onPrefix, prefixKey));
+  const matches = s.conversations.filter((c) => {
+    if (prefixKey === "box:drafts") return listedInDrafts(c, s, onPrefix);
+    return inNav(c, s.nav, s) && onPrefixList(c, onPrefix, prefixKey, s);
+  });
   const snoozedNav = s.nav.kind === "snoozed";
   const scheduledNav = s.nav.kind === "scheduled";
   // Parse each thread's sort time once instead of on every comparison.
@@ -1079,6 +1239,11 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
     return c.mailbox === "inbox" && c.inboxTab === resolved.tab;
   }
   if (resolved.kind === "label") return (c.userLabelIDs ?? []).includes(resolved.id);
+  if (resolved.kind === "mailbox" && resolved.mailbox === "drafts") {
+    if (c.mailbox === "trash" || c.mailbox === "spam") return false;
+    if (c.mailbox === "drafts") return true;
+    return hasOpenDraft(c, s);
+  }
   return c.mailbox === resolved.mailbox;
 }
 
@@ -1091,12 +1256,12 @@ export function unreadCount(s: CountState & { accountUnread?: number | null; lab
   return memoCount(s, `unread|${JSON.stringify(nav)}`, () => s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length);
 }
 
-/** Every draft, including ones already opened. The other mailboxes count unread only. */
-export function draftCount(s: CountState & { labelCounts?: LabelCounts | null }): number {
-  const remote = remoteNavCount(s.labelCounts, { kind: "mailbox", mailbox: "drafts" });
-  if (remote !== null) return remote;
-  return memoCount(s, "drafts", () =>
-    s.conversations.filter((c) => inNav(c, { kind: "mailbox", mailbox: "drafts" }, s)).length,
+/** Every draft the Drafts list shows. Gmail's label total can lag a local delete or a sync, so the badge does not use it. */
+export function draftCount(s: CountState & { listPrefixes?: Record<string, string[]> }): number {
+  const ids = s.listPrefixes?.["box:drafts"] ?? [];
+  const onPrefix = ids.length > 0 ? new Set(ids) : null;
+  return memoCount(s, `drafts|${ids.join("\n")}`, () =>
+    s.conversations.filter((c) => listedInDrafts(c, s, onPrefix)).length,
   );
 }
 
@@ -1477,6 +1642,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     messages: state.messages,
   });
   applyDueSnoozes();
+  queueLocalLabelSync();
 }
 
 const hydratedPartialKeys = new Map<string, number>();
@@ -1527,6 +1693,65 @@ const REFRESH_TOAST_ID = "mail-refresh";
 /** Long enough to read the spinner when Gmail answers immediately. */
 const REFRESH_TOAST_MIN_MS = 700;
 let refreshGeneration = 0;
+let refreshToastLive = false;
+
+const SYNC_START: Record<SyncPart, string> = {
+  all: "Syncing labels…",
+  mail: "Checking for mail…",
+  labels: "Syncing labels…",
+  drafts: "Syncing drafts…",
+  counts: "Updating label counts…",
+};
+
+/** `check` asks Gmail what changed. `full` rebuilds the recent mailbox and is the slow one. */
+async function refreshFromGmail(kind: "full" | "check", part: SyncPart = "all") {
+  const api = desktopAPI();
+  const run =
+    kind === "full"
+      ? api?.resync
+      : part === "all"
+        ? (api?.syncPart ? () => api.syncPart!("all") : api?.checkMail ?? api?.resync)
+        : api?.syncPart
+          ? () => api.syncPart!(part)
+          : api?.checkMail ?? api?.resync;
+  if (!run) {
+    set({ syncLabel: "", syncFraction: 0, authError: null });
+    return;
+  }
+  const generation = ++refreshGeneration;
+  const started = Date.now();
+  refreshToastLive = true;
+  const verb = kind === "full" ? "Syncing labels…" : SYNC_START[part];
+  pushActionToast({ id: REFRESH_TOAST_ID, verb, undoable: false, tone: "busy" });
+  set({
+    syncLabel: verb,
+    syncFraction: Math.max(state.syncFraction, 0.02),
+    authError: null,
+  });
+  try {
+    await run();
+    const hold = REFRESH_TOAST_MIN_MS - (Date.now() - started);
+    if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
+  } catch (error) {
+    if (generation !== refreshGeneration) return;
+    set({
+      syncLabel: "",
+      syncFraction: 0,
+      authError: error instanceof Error ? error.message : String(error),
+    });
+    pushActionToast({ id: REFRESH_TOAST_ID, verb: "Couldn’t sync", undoable: false, tone: "error" });
+    return;
+  } finally {
+    if (generation === refreshGeneration) refreshToastLive = false;
+  }
+  if (generation !== refreshGeneration) return;
+  dismissActionToast(REFRESH_TOAST_ID);
+}
+
+export function followRefreshToast(label: string) {
+  if (!refreshToastLive || !label) return;
+  updateActionToast(REFRESH_TOAST_ID, label);
+}
 
 /** A push was missed or does not fit: fetch a full snapshot and carry on from there. */
 function resyncFromMain() {
@@ -1671,6 +1896,7 @@ function applyDelta(delta: MailDelta) {
   hydrateOpenPartials();
   revealNotifiedConversation();
   applyDueSnoozes();
+  queueLocalLabelSync();
 }
 
 function retryWrite(op: WriteFailureOp, id: string) {
@@ -1710,18 +1936,244 @@ function showWriteFailure(failure: WriteFailure) {
   pushActionToast(writeFailureToast(failure, retryWrite));
 }
 
+/** Label ids deleted in this window. A sync that started earlier must not put them back. */
+const removedLabelIDs = new Set<string>();
+/** New names Gmail has not listed yet. A sync that started earlier still has the old name. */
+const pendingLabelRenames = new Map<string, string>();
+/** Local labels still being named. Publishing would swap the id under the inline field. */
+const heldLocalLabelIDs = new Set<string>();
+const publishJobs = new Map<string, Promise<GmailLabel | null>>();
+const labelSyncRetryAt = new Map<string, number>();
+const labelSyncToasted = new Set<string>();
+
+export function holdLocalLabel(id: string) {
+  heldLocalLabelIDs.add(id);
+}
+
+export function dropHeldLocalLabel(id: string) {
+  heldLocalLabelIDs.delete(id);
+}
+
+function overlayPendingRenames(remote?: GmailLabel[]): GmailLabel[] | undefined {
+  if (!remote || pendingLabelRenames.size === 0) return remote;
+  return remote.map((label) => {
+    const pending = pendingLabelRenames.get(label.id);
+    if (!pending) return label;
+    if (label.name === pending) {
+      pendingLabelRenames.delete(label.id);
+      return label;
+    }
+    return { ...label, name: pending };
+  });
+}
+
 function applyRemoteGmailLabels(remote?: GmailLabel[]): {
   labels: GmailLabel[];
   renamedIDs: Record<string, string>;
 } {
-  if (!remote?.length) return { labels: state.gmailLabels, renamedIDs: {} };
-  const merged = mergeRemoteUserLabels(state.gmailLabels, remote);
+  remote = overlayPendingRenames(remote);
+  if (!remote?.length) {
+    if (removedLabelIDs.size === 0) return { labels: state.gmailLabels, renamedIDs: {} };
+    const labels = state.gmailLabels.filter((label) => !removedLabelIDs.has(label.id));
+    if (gmailLabelCatalogsEqual(state.gmailLabels, labels)) {
+      return { labels: state.gmailLabels, renamedIDs: {} };
+    }
+    saveGmailLabels(labels);
+    return { labels, renamedIDs: {} };
+  }
+  const merged = mergeRemoteUserLabels(state.gmailLabels, remote, removedLabelIDs);
+  remapLabelHotkeys(merged.renamedIDs);
+  remapOpenLabelNav(merged.renamedIDs);
   if (gmailLabelCatalogsEqual(state.gmailLabels, merged.labels)) {
     return { labels: state.gmailLabels, renamedIDs: merged.renamedIDs };
   }
   saveGmailLabels(merged.labels);
   remapStoredConversationLabels(merged.renamedIDs);
   return merged;
+}
+
+/** Gmail rejected the delete. Put the label back without dropping edits made while the request was out. */
+function restoreRemovedUserLabel(
+  id: string,
+  removed: GmailLabel,
+  previousMap: Record<string, string[]>,
+  previousHotkeys: AppState["labelHotkeys"],
+) {
+  const map = loadConversationLabels();
+  for (const [conversationID, ids] of Object.entries(previousMap)) {
+    if (!ids.includes(id)) continue;
+    const current = map[conversationID] ?? [];
+    if (!current.includes(id)) map[conversationID] = [...current, id];
+  }
+  saveConversationLabels(map);
+  const gmailLabels = state.gmailLabels.some((label) => label.id === id)
+    ? state.gmailLabels
+    : sortLabels([...state.gmailLabels, removed]);
+  saveGmailLabels(gmailLabels);
+  const labelHotkeys = previousHotkeys[id]
+    ? { ...state.labelHotkeys, [id]: previousHotkeys[id] }
+    : state.labelHotkeys;
+  if (previousHotkeys[id]) saveLabelHotkeys(labelHotkeys);
+  set({
+    gmailLabels,
+    labelHotkeys,
+    conversations: overlayConversationLabels(state.conversations),
+  });
+}
+
+function queueLocalLabelSync() {
+  if (!state.google || !desktopAPI()?.createUserLabel) return;
+  const now = Date.now();
+  for (const label of state.gmailLabels) {
+    if (!label.id.startsWith("local-")) continue;
+    if (heldLocalLabelIDs.has(label.id) || removedLabelIDs.has(label.id)) continue;
+    if ((labelSyncRetryAt.get(label.id) ?? 0) > now) continue;
+    if (publishJobs.has(label.id)) continue;
+    void publishUserLabel(label.id, { quiet: false }).catch(() => {});
+  }
+}
+
+function remapLabelHotkeys(renamedIDs: Record<string, string>) {
+  const entries = Object.entries(renamedIDs).filter(([from, to]) => from !== to);
+  if (entries.length === 0) return;
+  let changed = false;
+  const next = { ...state.labelHotkeys };
+  for (const [from, to] of entries) {
+    if (!next[from]) continue;
+    if (!next[to]) next[to] = next[from]!;
+    delete next[from];
+    changed = true;
+  }
+  if (!changed) return;
+  saveLabelHotkeys(next);
+  set({ labelHotkeys: next });
+}
+
+function remapOpenLabelNav(renamedIDs: Record<string, string>) {
+  if (state.nav.kind !== "label") return;
+  const next = renamedIDs[state.nav.id];
+  if (!next || next === state.nav.id) return;
+  set({ nav: { kind: "label", id: next } });
+}
+
+/** Replace a device-only id with the label Gmail created, including threads that already wear it. */
+function adoptRemoteLabel(localID: string, remote: GmailLabel) {
+  const current = state.gmailLabels.find((label) => label.id === localID);
+  const name = current?.name ?? remote.name;
+  const adopted: GmailLabel = {
+    ...remote,
+    name,
+    type: remote.type || "user",
+    color: current?.color ?? remote.color,
+  };
+  const renamedIDs = { [localID]: remote.id };
+  const gmailLabels = sortLabels(
+    state.gmailLabels.filter((label) => label.id !== remote.id).map((label) => (label.id === localID ? adopted : label)),
+  );
+  saveGmailLabels(gmailLabels);
+  remapStoredConversationLabels(renamedIDs);
+  const touched = state.conversations
+    .filter((conversation) => (conversation.userLabelIDs ?? []).includes(localID))
+    .map((conversation) => conversation.id);
+  remapLabelHotkeys(renamedIDs);
+  remapOpenLabelNav(renamedIDs);
+  set({
+    gmailLabels,
+    conversations: overlayConversationLabels(
+      state.conversations.map((conversation) => ({
+        ...conversation,
+        userLabelIDs: remapLabelIDs(conversation.userLabelIDs, renamedIDs),
+      })),
+    ),
+  });
+  if (name !== remote.name) {
+    pendingLabelRenames.set(remote.id, name);
+    void actions().renameUserLabel(remote.id, name).catch(() => {});
+  }
+  const api = desktopAPI();
+  if (!api?.setThreadUserLabels || !state.google) return;
+  for (const conversationID of touched) {
+    void api.setThreadUserLabels(conversationID, [remote.id], []).catch(() => {
+      pushActionToast({
+        verb: `Couldn’t add “${name}” on Gmail`,
+        undoable: false,
+        tone: "error",
+      });
+    });
+  }
+}
+
+function publishUserLabel(id: string, opts: { quiet: boolean }): Promise<GmailLabel | null> {
+  const existing = publishJobs.get(id);
+  if (existing) return existing;
+  const job = runPublishUserLabel(id, opts).finally(() => {
+    if (publishJobs.get(id) === job) publishJobs.delete(id);
+  });
+  publishJobs.set(id, job);
+  return job;
+}
+
+async function runPublishUserLabel(id: string, opts: { quiet: boolean }): Promise<GmailLabel | null> {
+  const label = state.gmailLabels.find((item) => item.id === id);
+  if (!label) return null;
+  if (!label.id.startsWith("local-")) return label;
+  if (removedLabelIDs.has(id)) return null;
+  const api = desktopAPI();
+  if (!api?.createUserLabel || !state.google) return label;
+  let created: GmailLabel;
+  try {
+    created = await api.createUserLabel({ name: label.name, color: label.color ?? null });
+  } catch (error) {
+    labelSyncRetryAt.set(id, Date.now() + 30_000);
+    if (!opts.quiet && !labelSyncToasted.has(id)) {
+      labelSyncToasted.add(id);
+      pushActionToast({
+        verb: error instanceof Error ? error.message : "Couldn’t save the label to Gmail",
+        undoable: false,
+        tone: "error",
+      });
+    }
+    throw error;
+  }
+  labelSyncRetryAt.delete(id);
+  labelSyncToasted.delete(id);
+  if (removedLabelIDs.has(id)) {
+    void api.deleteUserLabel?.(created.id);
+    return null;
+  }
+  const still = state.gmailLabels.find((item) => item.id === id);
+  if (!still) {
+    const already = state.gmailLabels.find((item) => item.id === created.id);
+    if (already) return already;
+    void api.deleteUserLabel?.(created.id);
+    return null;
+  }
+  adoptRemoteLabel(id, created);
+  return state.gmailLabels.find((item) => item.id === created.id) ?? created;
+}
+
+function pushThreadLabelDiff(conversationID: string, before: string[], after: string[]) {
+  const api = desktopAPI();
+  if (!api?.setThreadUserLabels || !state.google) return;
+  const add = after.filter((id) => id.startsWith("Label_") && !before.includes(id));
+  const remove = before.filter((id) => id.startsWith("Label_") && !after.includes(id));
+  if (add.length === 0 && remove.length === 0) return;
+  void api.setThreadUserLabels(conversationID, add, remove).catch((error: unknown) => {
+    const now = state.conversations.find((conversation) => conversation.id === conversationID)?.userLabelIDs ?? [];
+    const stillThatEdit = now.length === after.length && now.every((id, index) => id === after[index]);
+    if (!stillThatEdit) return;
+    persistConversationLabels(conversationID, before);
+    set({
+      conversations: state.conversations.map((conversation) =>
+        conversation.id === conversationID ? { ...conversation, userLabelIDs: before } : conversation,
+      ),
+    });
+    pushActionToast({
+      verb: error instanceof Error ? error.message : "Couldn’t update the label on Gmail",
+      undoable: false,
+      tone: "error",
+    });
+  });
 }
 
 function applyDueSnoozes() {
@@ -1796,6 +2248,7 @@ export async function boot() {
   api.onWriteFailed?.((failure) => showWriteFailure(failure));
   api.onSyncProgress((progress) => {
     set({ syncFraction: progress.fraction, syncLabel: progress.label, firstSync: progress.firstSync });
+    followRefreshToast(progress.label);
   });
   api.onOpenConversation?.((id) => requestOpenNotifiedConversation(id));
   try {
@@ -1982,31 +2435,11 @@ export function actions() {
     },
 
     async resync() {
-      const api = desktopAPI();
-      if (!api?.resync) {
-        set({ syncLabel: "", syncFraction: 0, authError: null });
-        return;
-      }
-      const generation = ++refreshGeneration;
-      const started = Date.now();
-      pushActionToast({ id: REFRESH_TOAST_ID, verb: "Checking for mail", undoable: false, tone: "busy" });
-      set({ syncLabel: state.syncLabel || "Starting resync…", syncFraction: Math.max(state.syncFraction, 0.02), authError: null });
-      try {
-        await api.resync();
-        const hold = REFRESH_TOAST_MIN_MS - (Date.now() - started);
-        if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
-      } catch (error) {
-        if (generation !== refreshGeneration) return;
-        set({
-          syncLabel: "",
-          syncFraction: 0,
-          authError: error instanceof Error ? error.message : String(error),
-        });
-        pushActionToast({ id: REFRESH_TOAST_ID, verb: "Couldn’t check for mail", undoable: false, tone: "error" });
-        return;
-      }
-      if (generation !== refreshGeneration) return;
-      dismissActionToast(REFRESH_TOAST_ID);
+      await refreshFromGmail("full");
+    },
+
+    async checkMail(part: SyncPart = "all") {
+      await refreshFromGmail("check", part);
     },
 
     selectNav(nav: Nav, options?: { landOnFirst?: boolean }) {
@@ -2276,6 +2709,9 @@ export function actions() {
         bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments,
       };
+      pauseGmailDraft(conversationID);
+      bumpGmailDraftEpoch(conversationID);
+      const gmailDraftId = peekGmailDraftLink(conversationID)?.draftId;
       clearReplyDraftText(conversationID);
       const restAttach = { ...state.draftAttachmentsByThread };
       delete restAttach[conversationID];
@@ -2343,6 +2779,8 @@ export function actions() {
         restore: restoreReply,
         flush: () => {
           if (!showsMail(getState())) {
+            forgetGmailDraftLink(conversationID);
+            resumeGmailDraft(conversationID);
             logHubSpotSend(hubSpot);
             return;
           }
@@ -2352,6 +2790,7 @@ export function actions() {
               kind: "reply",
               optimisticConversationID: conversationID,
               optimisticMessage: slimOutgoingMessage(message),
+              gmailDraftId,
               to: toEmails,
               cc: ccEmails,
               bcc: bccEmails,
@@ -2364,8 +2803,13 @@ export function actions() {
               attachments: outgoingAttachments(attachments),
             },
             {
-              onSuccess: () => logHubSpotSend(hubSpot),
+              onSuccess: () => {
+                forgetGmailDraftLink(conversationID);
+                resumeGmailDraft(conversationID);
+                logHubSpotSend(hubSpot);
+              },
               onFail: () => {
+                resumeGmailDraft(conversationID);
                 restoreReply();
                 noteComposerSendFailure(conversationID);
               },
@@ -2438,7 +2882,7 @@ export function actions() {
     },
 
     cancelCompose() {
-      releaseOpenComposeDraft();
+      discardEmptyCompose();
       set({
         composing: false,
         compose: emptyCompose,
@@ -2488,6 +2932,16 @@ export function actions() {
       const to = toList[0] ?? "";
       const html = state.compose.body;
       if (!state.account || !to || !editorCanSend(html, state.compose.attachments?.length ?? 0)) return;
+      const parkedComposeKey = openComposeDraftId ? `compose:${openComposeDraftId}` : null;
+      pauseGmailDraft("compose:open");
+      bumpGmailDraftEpoch("compose:open");
+      if (parkedComposeKey) {
+        pauseGmailDraft(parkedComposeKey);
+        bumpGmailDraftEpoch(parkedComposeKey);
+      }
+      const gmailDraftId =
+        peekGmailDraftLink("compose:open")?.draftId ||
+        (parkedComposeKey ? peekGmailDraftLink(parkedComposeKey)?.draftId : undefined);
       const composeSnapshot = {
         ...state.compose,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
@@ -2547,15 +3001,20 @@ export function actions() {
         associations: takeHubSpotAssociations("new"),
       };
       releaseOpenComposeDraft();
-      set({
-        people: { ...nextPeople, [to]: person },
-        conversations: [conversation, ...state.conversations],
-        messages: { ...state.messages, [id]: [message] },
-        composing: false,
-        compose: emptyCompose,
-        selectedID: id,
-        nav: defaultInboxNav(getAppPrefs().inboxSortMode),
-      });
+      keepingComposeDraft = true;
+      try {
+        set({
+          people: { ...nextPeople, [to]: person },
+          conversations: [conversation, ...state.conversations],
+          messages: { ...state.messages, [id]: [message] },
+          composing: false,
+          compose: emptyCompose,
+          selectedID: id,
+          nav: defaultInboxNav(getAppPrefs().inboxSortMode),
+        });
+      } finally {
+        keepingComposeDraft = false;
+      }
       const restoreNew = () => {
         persistConversationLabels(id, []);
         if (hubSpot.associations.length) {
@@ -2576,6 +3035,7 @@ export function actions() {
         restore: restoreNew,
         flush: () => {
           if (!showsMail(getState())) {
+            finishComposeSend(parkedComposeKey, true);
             logHubSpotSend(hubSpot);
             return;
           }
@@ -2584,6 +3044,7 @@ export function actions() {
               kind: "new",
               optimisticConversationID: id,
               optimisticMessage: slimOutgoingMessage(message),
+              gmailDraftId,
               conversation,
               people: Object.values(peoplePatch),
               to: toList,
@@ -2596,6 +3057,7 @@ export function actions() {
             },
             {
               onSuccess: (conversationID) => {
+                finishComposeSend(parkedComposeKey, true);
                 if (conversationID !== id) {
                   persistConversationLabels(conversationID, userLabelIDs);
                   persistConversationLabels(id, []);
@@ -2603,6 +3065,7 @@ export function actions() {
                 logHubSpotSend(hubSpot);
               },
               onFail: () => {
+                finishComposeSend(parkedComposeKey, false);
                 restoreNew();
                 noteComposerSendFailure("compose");
               },
@@ -2813,15 +3276,20 @@ export function actions() {
         toList.filter((email) => !state.people[email]).map((email) => [email, nextPeople[email]!]),
       );
       releaseOpenComposeDraft();
-      set({
-        people: { ...nextPeople, [to]: person },
-        conversations: [conversation, ...state.conversations],
-        messages: { ...state.messages, [id]: [message] },
-        composing: false,
-        compose: emptyCompose,
-        selectedID: id,
-        nav: { kind: "scheduled" },
-      });
+      keepingComposeDraft = true;
+      try {
+        set({
+          people: { ...nextPeople, [to]: person },
+          conversations: [conversation, ...state.conversations],
+          messages: { ...state.messages, [id]: [message] },
+          composing: false,
+          compose: emptyCompose,
+          selectedID: id,
+          nav: { kind: "scheduled" },
+        });
+      } finally {
+        keepingComposeDraft = false;
+      }
       upsertScheduledSend({
         messageID: message.id,
         conversationID: id,
@@ -3394,6 +3862,7 @@ export function actions() {
       set({
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
       });
+      pushThreadLabelDiff(id, previous, userLabelIDs);
       recordMailboxUndo(
         {
           label: "Labeled",
@@ -3416,7 +3885,7 @@ export function actions() {
       set({ settingsOpen: false });
     },
 
-    async createUserLabel(name: string) {
+    async createUserLabel(name: string, options?: { sync?: boolean }) {
       const trimmed = name.trim();
       if (!trimmed) throw new Error("Enter a label name.");
       if (state.gmailLabels.some((label) => label.name.toLowerCase() === trimmed.toLowerCase())) {
@@ -3429,8 +3898,26 @@ export function actions() {
       };
       const gmailLabels = sortLabels([...state.gmailLabels, label]);
       saveGmailLabels(gmailLabels);
+      holdLocalLabel(label.id);
       set({ gmailLabels });
-      return label;
+      const shouldSync = options?.sync !== false && Boolean(state.google && desktopAPI()?.createUserLabel);
+      if (!shouldSync) return label;
+      dropHeldLocalLabel(label.id);
+      try {
+        const remote = await publishUserLabel(label.id, { quiet: true });
+        if (!remote || remote.id.startsWith("local-")) throw new Error("Couldn’t create the label on Gmail.");
+        return remote;
+      } catch (error) {
+        if (state.gmailLabels.some((item) => item.id === label.id)) {
+          await actions().deleteUserLabel(label.id).catch(() => {});
+        }
+        throw error;
+      }
+    },
+
+    /** Send a device-only label to Gmail and swap in the id Gmail returns. */
+    syncUserLabel(id: string) {
+      return publishUserLabel(id, { quiet: false });
     },
 
     async renameUserLabel(id: string, name: string) {
@@ -3443,11 +3930,26 @@ export function actions() {
       ) {
         throw new Error(`A label named “${trimmed}” already exists.`);
       }
+      const previous = state.gmailLabels.find((label) => label.id === id);
       const gmailLabels = sortLabels(
         state.gmailLabels.map((label) => (label.id === id ? { ...label, name: trimmed } : label)),
       );
       saveGmailLabels(gmailLabels);
       set({ gmailLabels });
+      const syncToGmail = Boolean(desktopAPI()?.renameUserLabel && state.google && !id.startsWith("local-"));
+      if (!syncToGmail || !previous) return;
+      pendingLabelRenames.set(id, trimmed);
+      try {
+        await desktopAPI()?.renameUserLabel?.(id, trimmed);
+      } catch (error) {
+        pendingLabelRenames.delete(id);
+        const restored = sortLabels(
+          state.gmailLabels.map((label) => (label.id === id ? previous : label)),
+        );
+        saveGmailLabels(restored);
+        set({ gmailLabels: restored });
+        throw error;
+      }
     },
 
     async setUserLabelColor(id: string, color: GmailLabelColor | null) {
@@ -3459,16 +3961,22 @@ export function actions() {
     },
 
     async deleteUserLabel(id: string) {
+      const removed = state.gmailLabels.find((label) => label.id === id);
+      if (!removed) return;
+      const previousMap = loadConversationLabels();
+      const previousHotkeys = state.labelHotkeys;
+      const syncToGmail = Boolean(desktopAPI()?.deleteUserLabel && state.google && !id.startsWith("local-"));
+      // Hold the id out of later snapshots. A signed-out Gmail label is only hidden here, so sign-in may bring it back.
+      if (syncToGmail || id.startsWith("local-")) removedLabelIDs.add(id);
       const gmailLabels = state.gmailLabels.filter((label) => label.id !== id);
       saveGmailLabels(gmailLabels);
-      const map = loadConversationLabels();
       const nextMap: Record<string, string[]> = {};
-      for (const [conversationID, ids] of Object.entries(map)) {
+      for (const [conversationID, ids] of Object.entries(previousMap)) {
         const next = ids.filter((labelID) => labelID !== id);
         if (next.length) nextMap[conversationID] = next;
       }
       saveConversationLabels(nextMap);
-      const { [id]: _removed, ...labelHotkeys } = state.labelHotkeys;
+      const { [id]: _removedHotkey, ...labelHotkeys } = state.labelHotkeys;
       saveLabelHotkeys(labelHotkeys);
       const nav =
         state.nav.kind === "label" && state.nav.id === id ? defaultInboxNav(getAppPrefs().inboxSortMode) : state.nav;
@@ -3483,6 +3991,14 @@ export function actions() {
           })),
         ),
       });
+      if (!syncToGmail) return;
+      try {
+        await desktopAPI()?.deleteUserLabel?.(id);
+      } catch (error) {
+        removedLabelIDs.delete(id);
+        restoreRemovedUserLabel(id, removed, previousMap, previousHotkeys);
+        throw error;
+      }
     },
 
     toggleUserLabel(labelID: string, conversationID?: string | null) {
@@ -3501,6 +4017,7 @@ export function actions() {
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
       });
       const name = state.gmailLabels.find((label) => label.id === labelID)?.name ?? "label";
+      pushThreadLabelDiff(id, current, userLabelIDs);
       recordMailboxUndo(
         {
           label: adding ? `Labeled ${name}` : `Removed ${name}`,
@@ -3860,13 +4377,18 @@ function commitReviewedNew() {
   };
   releaseOpenComposeDraft();
   const live = getState();
-  set({
-    conversations: [conversation, ...live.conversations],
-    messages: { ...live.messages, [id]: [message] },
-    composing: false,
-    compose: emptyCompose,
-    selectedID: id,
-  });
+  keepingComposeDraft = true;
+  try {
+    set({
+      conversations: [conversation, ...live.conversations],
+      messages: { ...live.messages, [id]: [message] },
+      composing: false,
+      compose: emptyCompose,
+      selectedID: id,
+    });
+  } finally {
+    keepingComposeDraft = false;
+  }
   upsertScheduledSend({
     messageID: message.id,
     conversationID: id,
@@ -4762,3 +5284,6 @@ bindThreadTrail(
   () => state.selectedID,
   (id) => actions().selectConversation(id),
 );
+
+labelSyncReady = true;
+queueLocalLabelSync();

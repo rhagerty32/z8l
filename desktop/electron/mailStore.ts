@@ -11,6 +11,7 @@ import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { healContactSignatures } from "./contactSignature.js";
 import { withMessageFace } from "./conversationFace.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
+import { sanitizeUiSettings } from "./uiSettings.js";
 import type { Conversation, MailCache, Message } from "./types.js";
 
 import { parseAppIconStyle, type AppIconStyle } from "./appIconChoice.js";
@@ -39,6 +40,8 @@ export const emptyMail = (): MailCache => ({
   labelCounts: null,
 });
 
+let uiSettingsRev = 0;
+
 export const prefsStore = {
   load(): Prefs {
     try {
@@ -52,7 +55,7 @@ export const prefsStore = {
       return { appIcon: "system", appIconWritten: null, downloadDir: null };
     }
   },
-  save(patch: Partial<Prefs>): void {
+  save(patch: Partial<Prefs> & { uiSettings?: Record<string, string> }): void {
     // Only the patch changes. Everything else comes from the file as it is now (not from an earlier read
     // that may have failed), and keys this type does not list, like `shortcuts`, survive.
     let existing: Record<string, unknown> = {};
@@ -78,6 +81,23 @@ export const prefsStore = {
   },
   saveShortcuts(shortcuts: unknown): ShortcutPrefs {
     return writeShortcutPrefs(prefsPath(), shortcuts);
+  },
+  /** Settings that the window keeps in localStorage. Null-safe: a missing file is an empty map. */
+  loadUiSettings(): Record<string, string> {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(prefsPath(), "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      return sanitizeUiSettings((parsed as { uiSettings?: unknown }).uiSettings);
+    } catch {
+      return {};
+    }
+  },
+  saveUiSettings(value: unknown, rev = 0): Record<string, string> {
+    if (rev < uiSettingsRev) return this.loadUiSettings();
+    uiSettingsRev = rev;
+    const uiSettings = sanitizeUiSettings(value);
+    this.save({ uiSettings });
+    return uiSettings;
   },
 };
 

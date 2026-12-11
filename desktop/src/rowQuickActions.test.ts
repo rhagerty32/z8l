@@ -162,9 +162,13 @@ test("reveal: hover only, hidden on the j/k focused row while the keyboard is th
   assert.match(input, /"pointermove"/);
 });
 
-test("settings: Hover actions sit in General after the double-click setting", () => {
+test("settings: hover actions and double-click sit on Threads", () => {
   const general = read("components/SettingsGeneral.tsx");
-  assert.match(general, /SettingsRowQuick/);
-  assert.ok(general.indexOf("Double-click a thread") < general.indexOf("<SettingsRowQuick"));
+  const threads = read("components/SettingsThreadList.tsx");
+  assert.equal(general.includes("SettingsRowQuick"), false);
+  assert.equal(general.includes("Double-click a thread"), false);
+  const title = threads.indexOf(">Threads<");
+  assert.ok(threads.indexOf("Double-click a thread") > title);
+  assert.ok(threads.indexOf("<SettingsRowQuick") > threads.indexOf("Double-click a thread"));
   assert.match(read("components/SettingsRowQuick.tsx"), /Hover actions/);
 });

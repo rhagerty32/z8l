@@ -186,6 +186,74 @@ test("account unread asks Gmail for UNREAD, SPAM, and TRASH thread counts", asyn
   ]);
 });
 
+test("createUserLabel posts the name and returns Gmail's id", async () => {
+  const seen: { method: string; url: URL; body?: string }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input, init) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      seen.push({ method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? init.body : undefined });
+      return new Response(
+        JSON.stringify({ id: "Label_90", name: "New label", type: "user" }),
+        { status: 200 },
+      );
+    },
+  });
+  const created = await client.createUserLabel("New label");
+  assert.equal(created.id, "Label_90");
+  assert.equal(created.name, "New label");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.method, "POST");
+  assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/labels");
+  assert.deepEqual(JSON.parse(seen[0]!.body!), {
+    name: "New label",
+    labelListVisibility: "labelShow",
+    messageListVisibility: "show",
+  });
+  await assert.rejects(() => client.createUserLabel("  "), (error: unknown) => {
+    assert.ok(error instanceof GmailAPIError);
+    assert.equal(error.status, 0);
+    return true;
+  });
+  assert.equal(seen.length, 1);
+});
+
+test("updateUserLabel patches the label name", async () => {
+  const seen: { method: string; url: URL; body?: string }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input, init) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      seen.push({ method: init?.method ?? "GET", url, body: typeof init?.body === "string" ? init.body : undefined });
+      return new Response(JSON.stringify({ id: "Label_22", name: "Notes" }), { status: 200 });
+    },
+  });
+  await client.updateUserLabel("Label_22", "Notes");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.method, "PATCH");
+  assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/labels/Label_22");
+  assert.deepEqual(JSON.parse(seen[0]!.body!), { name: "Notes" });
+});
+
+test("deleteUserLabel issues DELETE users/me/labels/{id}", async () => {
+  const seen: { method: string; url: URL }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input, init) => {
+      const url = input instanceof URL ? input : new URL(String(input));
+      seen.push({ method: init?.method ?? "GET", url });
+      return new Response(null, { status: 204 });
+    },
+  });
+  await client.deleteUserLabel("Label_22");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.method, "DELETE");
+  assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/labels/Label_22");
+  await assert.rejects(() => client.deleteUserLabel("INBOX"), (error: unknown) => {
+    assert.ok(error instanceof GmailAPIError);
+    assert.equal(error.status, 0);
+    return true;
+  });
+  assert.equal(seen.length, 1);
+});
+
 test("deleteDraft issues DELETE users/me/drafts/{id}", async () => {
   const seen: Seen[] = [];
   const client = new GmailAPIClient("token", { fetchImpl: draftsFake({}, seen) });

@@ -199,6 +199,23 @@ export type SendMailPayload = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+  /** Unsent Gmail draft for this composer. Deleted after the message sends. */
+  gmailDraftId?: string;
+};
+
+export type GmailDraftSave = {
+  draftId?: string;
+  threadId?: string;
+  kind: "reply" | "new";
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  inReplyTo?: string;
+  references?: string;
+  attachments: SendMailAttachment[];
 };
 
 export type SendMailResult = {
@@ -456,6 +473,8 @@ export type SharedThreadPlanWire = {
   messages: { key: string; from: string; fromName: string; sentAt: string; snippet: string; refusal: string | null }[];
 };
 
+export type SyncPart = "all" | "mail" | "labels" | "drafts" | "counts";
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -463,6 +482,10 @@ export type DesktopAPI = {
   googleSignOut: () => Promise<Bootstrap>;
   googleCancel: () => Promise<void>;
   resync: () => Promise<void>;
+  /** History check for new mail. Falls back to a full sync only when Gmail has no cursor. */
+  checkMail?: () => Promise<void>;
+  /** One piece of Sync. `all` is the same as `checkMail`. */
+  syncPart?: (part: SyncPart) => Promise<void>;
   /** Next page of the mailbox, tab, or label on screen. */
   loadOlder?: (request: LoadOlderRequest) => Promise<LoadOlderResult>;
   /** Download later pages of that list while the user reads, up to the local cap. */
@@ -504,6 +527,12 @@ export type DesktopAPI = {
   /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
   hashAttachments?: (items: FetchAttachmentPayload[]) => Promise<Record<string, string>>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
+  /** Create or replace a Gmail draft. A missing draft id creates one. A missing draft on update creates one. */
+  upsertGmailDraft?: (input: GmailDraftSave) => Promise<{ draftId: string; gmailMessageID: string }>;
+  /** Delete a Gmail draft. A draft that is already gone is success. */
+  deleteGmailDraft?: (draftId: string) => Promise<void>;
+  /** Gmail draft id for a synced message id. Null when Gmail has no draft for it. */
+  lookupGmailDraftId?: (gmailMessageID: string) => Promise<string | null>;
   /** Sends a Gmail-style emoji reaction email in the thread. */
   sendReaction?: (payload: SendReactionPayload) => Promise<SendReactionResult>;
   scheduleMail?: (payload: ScheduleMailPayload) => Promise<ScheduleMailResult>;
@@ -564,6 +593,17 @@ export type DesktopAPI = {
   ) => Promise<{ ok: true; status: AutoReadStatus } | { ok: false; error: string }>;
   markUnread: (id: string) => Promise<void>;
   pin: (id: string, pinned: boolean) => Promise<void>;
+  /** Delete a Gmail user label. The main process removes it from the catalog and every cached thread. */
+  deleteUserLabel?: (id: string) => Promise<void>;
+  /** Rename a Gmail user label. Device-only labels are renamed in the window. */
+  renameUserLabel?: (id: string, name: string) => Promise<void>;
+  /** Create a Gmail user label. Returns the label Gmail stored, including its id. */
+  createUserLabel?: (input: {
+    name: string;
+    color?: { backgroundColor: string; textColor: string } | null;
+  }) => Promise<GmailLabel>;
+  /** Add and remove Gmail user labels on one thread. */
+  setThreadUserLabels?: (conversationID: string, add: string[], remove: string[]) => Promise<void>;
   persistFork?: (payload: {
     fork: Conversation;
     parent: Conversation;
@@ -604,6 +644,11 @@ export type DesktopAPI = {
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;
   /** The Mac's real light/dark mode, and whether the pick stays on the app while z8l is quit. */
   appIconInfo?: () => Promise<{ deviceDark: boolean; persists: boolean }>;
+  /** Settings mirror in prefs.json. Empty when nothing has been saved there yet. */
+  loadUiSettings?: () => Promise<Record<string, string>>;
+  saveUiSettings?: (settings: Record<string, string>, rev: number) => Promise<Record<string, string>>;
+  /** Same write, but it finishes before quit so an update cannot drop the last change. */
+  saveUiSettingsNow?: (settings: Record<string, string>, rev: number) => Record<string, string>;
   /** prefs.json `shortcuts`, or null if nothing was ever saved there. */
   shortcutPrefs?: () => Promise<StoredShortcutPrefs | null>;
   setShortcutPrefs?: (shortcuts: StoredShortcutPrefs) => Promise<StoredShortcutPrefs>;
@@ -684,6 +729,8 @@ export type DesktopAPI = {
   onDelta?: (callback: (delta: MailDelta) => void) => () => void;
   onWriteFailed?: (callback: (failure: WriteFailure) => void) => () => void;
   onSyncProgress: (callback: (progress: SyncProgress) => void) => () => void;
+  /** A member's share, while it runs. `total` 0 means it finished. */
+  onSpaceSync?: (callback: (progress: { spaceId: string; done: number; total: number }) => void) => () => void;
   onOpenConversation?: (callback: (id: string) => void) => () => void;
   /** This window is subscribed and has its first snapshot; main may send banner opens now. */
   rendererReady?: () => void;

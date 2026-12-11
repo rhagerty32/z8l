@@ -54,7 +54,13 @@ export function isHiddenReaction(message: Message, thread: readonly Message[]): 
 }
 
 export function visibleThreadMessages(thread: readonly Message[]): Message[] {
-  return thread.filter((message) => !isHiddenReaction(message, thread));
+  const hasSent = thread.some((message) => !message.isDraft && !message.reaction?.emoji);
+  return thread.filter((message) => {
+    if (isHiddenReaction(message, thread)) return false;
+    // A reply draft lives in the composer. The thread above it stays the messages already sent.
+    if (hasSent && message.isDraft && !message.scheduledAt) return false;
+    return true;
+  });
 }
 
 /** Reactions in the thread that point at this message, oldest first. */

@@ -389,6 +389,23 @@ export type SendMailPayload = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+  /** Unsent Gmail draft for this composer. Deleted after the message sends. */
+  gmailDraftId?: string;
+};
+
+export type GmailDraftSave = {
+  draftId?: string;
+  threadId?: string;
+  kind: "reply" | "new";
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  text: string;
+  html?: string;
+  inReplyTo?: string;
+  references?: string;
+  attachments: SendMailAttachment[];
 };
 
 export type SendReactionPayload = {

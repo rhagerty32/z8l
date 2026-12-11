@@ -12,7 +12,7 @@ type Action = "close" | "minimize" | "zoom";
 const LIGHTS: { action: Action; label: string; bg: string; ring: string; icon: string }[] = [
   { action: "close", label: "Close", bg: "#ff5f57", ring: "#e24640", icon: "M4.2 4.2 L7.8 7.8 M7.8 4.2 L4.2 7.8" },
   { action: "minimize", label: "Minimize", bg: "#febc2e", ring: "#dfa123", icon: "M3.2 6 H8.8" },
-  { action: "zoom", label: "Maximize", bg: "#28c840", ring: "#12ae28", icon: "M4 7.4 V4.6 H6.8 M8 4.6 V7.4 H5.2" },
+  { action: "zoom", label: "Full Screen", bg: "#28c840", ring: "#12ae28", icon: "M4 7.4 V4.6 H6.8 M8 4.6 V7.4 H5.2" },
 ];
 
 function windowAction(action: Action) {

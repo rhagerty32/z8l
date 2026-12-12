@@ -35,6 +35,7 @@ export const UI_SETTING_KEYS = [
   "z8l.sidebarLabelOrder",
   "z8l.sidebarItems",
   "z8l.rowQuickActions",
+  "z8l.layoutMode",
   "z8l.layoutTrigger",
   "z8l.layoutManualVertical",
   "z8l.layoutWidthBreakpoint",

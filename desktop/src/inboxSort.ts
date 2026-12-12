@@ -8,7 +8,7 @@ import {
 import { extractFromText, looksLikeFilingSlip, messageExtractText } from "./emailExtract";
 import { looksAutomatedEmail } from "./waiting";
 import { faceMessages } from "./conversationFace";
-import type { Conversation, InboxSortMode, InboxTab, Message, Nav, Z8lBucket } from "./types";
+import type { Conversation, GmailLabel, InboxSortMode, InboxTab, Message, Nav, Z8lBucket } from "./types";
 
 export { defaultInboxNav, sameNav, toggleFilterNav } from "./inboxNav";
 
@@ -171,4 +171,36 @@ function filingLocal(email: string): boolean {
   const at = email.lastIndexOf("@");
   const local = (at > 0 ? email.slice(0, at) : email).toLowerCase();
   return FILING_LOCAL.test(local);
+}
+
+export function mailboxBackLabel(
+  nav: Nav,
+  labels: GmailLabel[],
+  mode: InboxSortMode,
+  searchQuery = "",
+): string {
+  if (searchQuery.trim()) return "Back";
+  return mailboxListTitle(nav, labels, mode);
+}
+
+export function mailboxListTitle(
+  nav: Nav,
+  labels: GmailLabel[],
+  mode: InboxSortMode,
+): string {
+  const resolved = resolveNav(nav, mode);
+  if (resolved.kind === "unread") return "Unread";
+  if (resolved.kind === "waiting") return "Waiting";
+  if (resolved.kind === "todo") return "To do";
+  if (resolved.kind === "snoozed") return "Snoozed";
+  if (resolved.kind === "scheduled") return "Scheduled";
+  if (resolved.kind === "all") return "All Mail";
+  if (resolved.kind === "z8l") return z8lBucketLabel(resolved.bucket);
+  if (resolved.kind === "tab") {
+    return resolved.tab === "primary" ? "Inbox" : resolved.tab[0].toUpperCase() + resolved.tab.slice(1);
+  }
+  if (resolved.kind === "label") {
+    return labels.find((label) => label.id === resolved.id)?.name ?? "Label";
+  }
+  return resolved.mailbox[0].toUpperCase() + resolved.mailbox.slice(1);
 }

@@ -33,14 +33,16 @@ import {
 } from "./backfillPlan";
 import {
   clampLayoutBreakpoint,
+  readLayoutMode,
   readLayoutTrigger,
   sanitizeVerticalRatio,
   VERTICAL_LAYOUT,
+  type LayoutMode,
   type LayoutTrigger,
 } from "./verticalLayout";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
-export type { LayoutTrigger };
+export type { LayoutMode, LayoutTrigger };
 export { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES };
 
 export type MessagePreviewLength = "small" | "medium" | "large" | "unlimited";
@@ -102,6 +104,8 @@ export type AppPrefs = {
   sidebarItems: Record<string, boolean>;
   /** The two hover buttons in a list row's left gutter. */
   rowQuickActions: RowQuickSlots;
+  /** Horizontal split, vertical split, or single pane. */
+  layoutMode: LayoutMode;
   /** What turns vertical layout on: the display, the window width, or the shortcut. */
   layoutTrigger: LayoutTrigger;
   /** Kept while the trigger is `manual`. Choosing Shortcut copies whatever is showing. */
@@ -155,6 +159,7 @@ export const PREF_KEYS = {
   sidebarLabelOrder: "z8l.sidebarLabelOrder",
   sidebarItems: "z8l.sidebarItems",
   rowQuickActions: "z8l.rowQuickActions",
+  layoutMode: "z8l.layoutMode",
   layoutTrigger: "z8l.layoutTrigger",
   layoutManualVertical: "z8l.layoutManualVertical",
   layoutWidthBreakpoint: "z8l.layoutWidthBreakpoint",
@@ -241,6 +246,7 @@ const DEFAULTS: AppPrefs = {
   sidebarLabelOrder: [],
   sidebarItems: {},
   rowQuickActions: DEFAULT_ROW_QUICK,
+  layoutMode: "horizontal",
   layoutTrigger: "display",
   layoutManualVertical: false,
   layoutWidthBreakpoint: VERTICAL_LAYOUT.breakpointDefault,
@@ -389,6 +395,7 @@ function loadPrefs(): AppPrefs {
     sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
     sidebarItems: sanitizeSidebarItems(readJSON(PREF_KEYS.sidebarItems, {})),
     rowQuickActions: sanitizeRowQuick(readJSON(PREF_KEYS.rowQuickActions, DEFAULT_ROW_QUICK)),
+    layoutMode: readLayoutMode(readStoredString(PREF_KEYS.layoutMode)),
     layoutTrigger: readLayoutTrigger(readStoredString(PREF_KEYS.layoutTrigger)),
     layoutManualVertical: readBool(PREF_KEYS.layoutManualVertical, DEFAULTS.layoutManualVertical),
     layoutWidthBreakpoint: readStoredBreakpoint(PREF_KEYS.layoutWidthBreakpoint),
@@ -551,6 +558,7 @@ function commit(next: AppPrefs) {
     sidebarLabelOrder: sanitizeSidebarIdOrder(next.sidebarLabelOrder),
     sidebarItems: sanitizeSidebarItems(next.sidebarItems),
     rowQuickActions: sanitizeRowQuick(next.rowQuickActions),
+    layoutMode: readLayoutMode(next.layoutMode),
     layoutTrigger: readLayoutTrigger(next.layoutTrigger),
     layoutWidthBreakpoint: clampLayoutBreakpoint(next.layoutWidthBreakpoint),
     verticalSplitRatio: sanitizeVerticalRatio(next.verticalSplitRatio),
@@ -590,6 +598,7 @@ function commit(next: AppPrefs) {
   persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
   persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
   persistJSON(PREF_KEYS.rowQuickActions, next.rowQuickActions);
+  persistString(PREF_KEYS.layoutMode, next.layoutMode);
   persistString(PREF_KEYS.layoutTrigger, next.layoutTrigger);
   persistBool(PREF_KEYS.layoutManualVertical, next.layoutManualVertical);
   persistNumber(PREF_KEYS.layoutWidthBreakpoint, next.layoutWidthBreakpoint);

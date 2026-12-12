@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   applyDockBadge,
   setSidebarOpen,
@@ -76,11 +76,11 @@ import { navForInboxShortcut, toggleFilterNav } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
 import { popOutThread, popThreadQuery } from "./popThread";
-import { toggleVerticalFromShortcut, useVerticalLayout } from "./verticalSession";
+import { toggleVerticalFromShortcut, useLayoutMode, useVerticalLayout } from "./verticalSession";
 import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
-import { actions, getState, unreadCount, useAppPick } from "./store";
+import { actions, getState, isMailboxListOnly, subscribe, unreadCount, useAppPick } from "./store";
 import { installThreadTrail } from "./threadTrail";
 import { getSpacesState, spacesActions } from "./spaces/spacesStore";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
@@ -98,6 +98,11 @@ function returnReadingFocusToList(event: KeyboardEvent): boolean {
   if (messageNavBlocked() || !readingPaneOwnsKey(event.target)) return false;
   event.preventDefault();
   if (event.target instanceof HTMLElement) rememberSurfaceFocus(event.target);
+  if (getAppPrefs().layoutMode === "single") {
+    actions().backToMailboxList();
+    window.requestAnimationFrame(() => focusSelectedListRow());
+    return true;
+  }
   focusSelectedListRow();
   return true;
 }
@@ -261,10 +266,13 @@ export function App() {
       const known = new Set(current.conversations.map((item) => item.id));
       const threadOpen =
         current.composing ||
-        Boolean(current.selectedID && known.has(current.selectedID)) ||
+        (getAppPrefs().layoutMode === "single"
+          ? !isMailboxListOnly() && Boolean(current.selectedID && known.has(current.selectedID))
+          : Boolean(current.selectedID && known.has(current.selectedID))) ||
         Boolean(current.threadLayout?.ids.some((id) => known.has(id)));
       if (threadOpen) {
-        actions().closeReading();
+        if (getAppPrefs().layoutMode === "single" && !current.composing) actions().backToMailboxList();
+        else actions().closeReading();
         return;
       }
       void desktopAPI()?.windowClose?.();
@@ -296,10 +304,13 @@ export function App() {
         const known = new Set(current.conversations.map((item) => item.id));
         const threadOpen =
           current.composing ||
-          Boolean(current.selectedID && known.has(current.selectedID)) ||
+          (getAppPrefs().layoutMode === "single"
+            ? !isMailboxListOnly() && Boolean(current.selectedID && known.has(current.selectedID))
+            : Boolean(current.selectedID && known.has(current.selectedID))) ||
           Boolean(current.threadLayout?.ids.some((id) => known.has(id)));
         if (threadOpen) {
-          actions().closeReading();
+          if (getAppPrefs().layoutMode === "single" && !current.composing) actions().backToMailboxList();
+          else actions().closeReading();
           return;
         }
         void desktopAPI()?.windowClose?.();
@@ -912,7 +923,12 @@ export function App() {
   const threadOpen = state.conversations.some((item) => item.id === state.selectedID);
   const inspectorOpen = prefs.inspectorOpen && !state.composing && threadOpen;
   const listOpen = prefs.conversationListOpen;
-  const vertical = useVerticalLayout() && !popped;
+  const layoutMode = useLayoutMode();
+  const singlePane = layoutMode === "single" && !popped;
+  const mailboxListOnly = useSyncExternalStore(subscribe, isMailboxListOnly, () => false);
+  const showSinglePaneList = singlePane && mailboxListOnly && !state.composing;
+  const showSinglePaneThread = singlePane && (!mailboxListOnly || state.composing);
+  const vertical = useVerticalLayout() && !popped && !singlePane;
   const [layoutSwitching, setLayoutSwitching] = useState(false);
   const verticalSeen = useRef(vertical);
   useEffect(() => {
@@ -927,6 +943,8 @@ export function App() {
     "mail-main",
     inspectorOpen ? "is-inspector-open" : "",
     listOpen ? "" : "is-list-closed",
+    singlePane && showSinglePaneList ? "is-single-list" : "",
+    singlePane && showSinglePaneThread ? "is-single-thread" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1004,7 +1022,13 @@ export function App() {
         </div>
       ) : null}
       <div
-        className={["shell", vertical ? "is-vertical" : "", vertical && inspectorOpen ? "is-inspector-open" : "", layoutSwitching ? "is-layout-switching" : ""]
+        className={[
+          "shell",
+          vertical ? "is-vertical" : "",
+          singlePane ? "is-single-pane" : "",
+          vertical && inspectorOpen ? "is-inspector-open" : "",
+          layoutSwitching ? "is-layout-switching" : "",
+        ]
           .filter(Boolean)
           .join(" ")}
       >
@@ -1023,15 +1047,20 @@ export function App() {
                 {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
                 {listOpen ? <ConversationList onSearch={openPalette} /> : null}
               </div>
-            ) : (
+            ) : showSinglePaneList ? (
+              <>
+                {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
+                {listOpen ? <ConversationList onSearch={openPalette} /> : null}
+              </>
+            ) : showSinglePaneThread ? null : (
               <>
                 {state.account || state.uiPreview ? <ReviewBanner accountId={state.account?.email ?? "local"} /> : null}
                 {listOpen ? <ConversationList onSearch={openPalette} /> : null}
               </>
             )}
             {vertical && !state.spacesOpen ? <VerticalSplit /> : null}
-            {state.spacesOpen ? null : <ThreadWorkspace />}
-            {state.spacesOpen ? null : <ThreadInspector open={inspectorOpen} />}
+            {state.spacesOpen || showSinglePaneList ? null : <ThreadWorkspace />}
+            {state.spacesOpen ? null : <ThreadInspector open={inspectorOpen && !showSinglePaneList} />}
           </SidebarInset>
         </SidebarProvider>
       </div>

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getAppPrefs, patchAppPrefs, useAppPrefs } from "./appPrefs";
 import { desktopAPI } from "./desktopApi";
-import { verticalLayoutOn } from "./verticalLayout";
+import { readLayoutMode, splitLayoutVertical, verticalLayoutOn } from "./verticalLayout";
 
 let portrait = false;
 let windowWidth = typeof window === "undefined" ? 1200 : window.innerWidth;
@@ -50,7 +50,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("resize", () => noteWindowWidth(window.innerWidth));
 }
 
-export function currentVerticalOn(): boolean {
+function autoVerticalOn(): boolean {
   const prefs = getAppPrefs();
   return verticalLayoutOn({
     trigger: prefs.layoutTrigger,
@@ -61,9 +61,22 @@ export function currentVerticalOn(): boolean {
   });
 }
 
+export function currentVerticalOn(): boolean {
+  return splitLayoutVertical(readLayoutMode(getAppPrefs().layoutMode), autoVerticalOn());
+}
+
+export function currentLayoutMode() {
+  return readLayoutMode(getAppPrefs().layoutMode);
+}
+
 /** Shortcut and View menu: keep the opposite of what's showing, and stop following auto or width. */
 export function toggleVerticalFromShortcut() {
-  patchAppPrefs({ layoutTrigger: "manual", layoutManualVertical: !currentVerticalOn() });
+  const prefs = getAppPrefs();
+  if (readLayoutMode(prefs.layoutMode) === "single") return;
+  patchAppPrefs({
+    layoutTrigger: "manual",
+    layoutManualVertical: !splitLayoutVertical(readLayoutMode(prefs.layoutMode), autoVerticalOn()),
+  });
 }
 
 export function useDisplayPortrait() {
@@ -78,13 +91,18 @@ export function useVerticalLayout(): boolean {
   const prefs = useAppPrefs();
   const portraitNow = useDisplayPortrait();
   const width = useWindowWidth();
-  return verticalLayoutOn({
+  const auto = verticalLayoutOn({
     trigger: prefs.layoutTrigger,
     manual: prefs.layoutManualVertical,
     windowWidth: width,
     breakpoint: prefs.layoutWidthBreakpoint,
     portrait: portraitNow,
   });
+  return splitLayoutVertical(prefs.layoutMode, auto);
+}
+
+export function useLayoutMode() {
+  return useAppPrefs().layoutMode;
 }
 
 /** Ask the main process which way the window's display is turned, and keep listening. */

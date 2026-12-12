@@ -24,7 +24,8 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { ArrowLeft, Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../renameDialog";
@@ -222,7 +223,8 @@ export function Thread({
   restIndex?: number;
 }) {
   const state = useAppStable();
-  const searchQuery = useAppPick(["search"]).search;
+  const navState = useAppPick(["nav", "gmailLabels", "search"]);
+  const searchQuery = navState.search;
   const prefs = useAppPrefs();
   useShortcutBindings();
   const splitDrag = useSplitDrag();
@@ -938,7 +940,11 @@ export function Thread({
       onDrop={attachDrop.onDrop}
     >
       <header
-        className="thread-header"
+        className={
+          prefs.layoutMode === "single" && active && !popThreadQuery()
+            ? "thread-header is-single-pane"
+            : "thread-header"
+        }
         onContextMenu={(e) => {
           const sel = document.getSelection();
           const subject = e.currentTarget.querySelector(".thread-subject");
@@ -951,6 +957,22 @@ export function Thread({
           });
         }}
       >
+        {prefs.layoutMode === "single" && active && !popThreadQuery() ? (
+          <button
+            type="button"
+            className="thread-single-back-btn"
+            onClick={() => {
+              actions().backToMailboxList();
+              window.requestAnimationFrame(() => focusSelectedListRow());
+            }}
+          >
+            <ArrowLeft size={14} strokeWidth={2} aria-hidden />
+            <span>{mailboxBackLabel(navState.nav, navState.gmailLabels, prefs.inboxSortMode, searchQuery)}</span>
+            <span className="thread-single-back-hint" aria-hidden>
+              Esc
+            </span>
+          </button>
+        ) : null}
         <div className="thread-heading">
           <span
             className={canDragPane ? "thread-kicker thread-subject-handle" : "thread-kicker"}
@@ -2046,6 +2068,11 @@ function Bubble({
       event.preventDefault();
       event.stopPropagation();
       rememberSurfaceFocus(el);
+      if (prefs.layoutMode === "single") {
+        actions().backToMailboxList();
+        window.requestAnimationFrame(() => focusSelectedListRow());
+        return;
+      }
       if (!focusSelectedListRow()) el.blur();
     }
   };

@@ -1,4 +1,4 @@
-import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
+import { Check, Info, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -23,7 +23,13 @@ import {
   type OutgoingAccent,
 } from "../appPrefs";
 import { formatShortcut, useShortcutBindings } from "../shortcuts";
-import { VERTICAL_LAYOUT, type LayoutTrigger } from "../verticalLayout";
+import {
+  autoSwitchPaused,
+  VERTICAL_LAYOUT,
+  type LayoutMode,
+  type LayoutTrigger,
+} from "../verticalLayout";
+import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
 import {
@@ -337,7 +343,13 @@ export function SettingsTheme() {
   );
 }
 
-const LAYOUT_OPTIONS: { id: LayoutTrigger; label: string; note: string }[] = [
+const LAYOUT_MODE_OPTIONS: { id: LayoutMode; label: string; note: string; tag?: string }[] = [
+  { id: "horizontal", label: "Horizontal", note: "List beside the thread." },
+  { id: "vertical", label: "Vertical", note: "List above the thread." },
+  { id: "single", label: "Single pane", note: "List, then thread, at full width.", tag: "New" },
+];
+
+const AUTO_SWITCH_OPTIONS: { id: LayoutTrigger; label: string; note: string }[] = [
   { id: "display", label: "Auto", note: "Follows the display this window is on." },
   { id: "width", label: "Window width", note: "On while the window is narrow enough." },
   { id: "manual", label: "Shortcut", note: "Stays until you switch it." },
@@ -347,14 +359,15 @@ function LayoutWell() {
   const prefs = useAppPrefs();
   const bindings = useShortcutBindings();
   const chord = formatShortcut(bindings.toggleVerticalLayout);
+  const switchPaused = autoSwitchPaused(prefs.layoutMode);
   return (
     <AppearanceWell
       kicker="Layout"
-      note="Horizontal keeps the list beside the thread. Vertical stacks the sidebar and list above the thread."
+      note="Horizontal keeps the list beside the thread. Vertical stacks the sidebar and list above the thread. Single pane shows the list or the thread, one at a time, at full width."
     >
-      <div className="layout-mode-picker" role="radiogroup" aria-label="Layout" data-theme-group="layout">
-        {LAYOUT_OPTIONS.map((option) => {
-          const active = prefs.layoutTrigger === option.id;
+      <div className="layout-mode-picker" role="radiogroup" aria-label="Layout mode" data-theme-group="layout-mode">
+        {LAYOUT_MODE_OPTIONS.map((option) => {
+          const active = prefs.layoutMode === option.id;
           return (
             <button
               key={option.id}
@@ -364,17 +377,16 @@ function LayoutWell() {
               data-theme-item=""
               className={active ? "layout-mode-card is-active" : "layout-mode-card"}
               onClick={() => {
-                if (option.id === "manual") {
-                  patchAppPrefs({ layoutTrigger: "manual", layoutManualVertical: currentVerticalOn() });
-                  return;
-                }
-                patchAppPrefs({ layoutTrigger: option.id });
+                patchAppPrefs({ layoutMode: option.id });
+                if (option.id === "single") actions().backToMailboxList();
               }}
             >
-              <LayoutDiagram trigger={option.id} />
+              <LayoutModeDiagram mode={option.id} />
               <span className="layout-mode-copy">
                 <span className="layout-mode-label">
                   {option.label}
+                  {active && option.tag ? <span className="layout-mode-tag">{option.tag}</span> : null}
+                  <span className="layout-mode-label-spacer" aria-hidden />
                   {active ? <Check size={12} strokeWidth={2.4} aria-hidden /> : null}
                 </span>
                 <span className="layout-mode-note">{option.note}</span>
@@ -383,15 +395,75 @@ function LayoutWell() {
           );
         })}
       </div>
-      {prefs.layoutTrigger === "width" ? (
-        <BreakpointSlider value={prefs.layoutWidthBreakpoint} />
+      {prefs.layoutMode === "single" ? (
+        <div className="layout-single-help">
+          <div className="layout-single-help-head">
+            <Info size={14} strokeWidth={2} aria-hidden />
+            <h4>How Single pane works</h4>
+          </div>
+          <LayoutHelpLine keys={["Enter"]} text="Opening a thread replaces the list at full width, with a 720 px reading column." />
+          <LayoutHelpLine
+            keys={["Esc"]}
+            text="← Back or Esc returns to the list at the same scroll position and focus row."
+          />
+          <LayoutHelpLine keys={["J", "K"]} text="Step to the next or previous thread without going back to the list." />
+        </div>
       ) : null}
-      {prefs.layoutTrigger === "manual" ? (
-        <p className="layout-shortcut-note">
-          {chord ? <>Press {chord} to switch. </> : null}
-          Change the keys in Shortcuts. The View menu shows a check while vertical layout is on.
-        </p>
-      ) : null}
+      <div
+        className={switchPaused ? "layout-auto-switch is-paused" : "layout-auto-switch"}
+        aria-disabled={switchPaused}
+      >
+        <div className="layout-auto-switch-row">
+          <div className="layout-auto-switch-copy">
+            <h4 className="layout-auto-switch-kicker">Switch to Vertical</h4>
+            <p className="layout-auto-switch-note">
+              {switchPaused
+                ? "Paused while Single pane is on. Auto, Window width and Shortcut only flip Horizontal ↔ Vertical."
+                : "When Horizontal is on, choose how the app switches to Vertical."}
+            </p>
+            {switchPaused ? null : prefs.layoutTrigger === "width" ? (
+              <BreakpointSlider value={prefs.layoutWidthBreakpoint} />
+            ) : null}
+            {switchPaused ? null : prefs.layoutTrigger === "manual" ? (
+              <p className="layout-shortcut-note">
+                {chord ? <>Press {chord} to switch. </> : null}
+                Change the keys in Shortcuts. The View menu shows a check while vertical layout is on.
+              </p>
+            ) : null}
+          </div>
+          <div
+            className="pref-segment layout-trigger-segment"
+            role="radiogroup"
+            aria-label="Switch to Vertical"
+            data-theme-group="layout-switch"
+          >
+            {AUTO_SWITCH_OPTIONS.map((option) => {
+              const active = prefs.layoutTrigger === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  disabled={switchPaused}
+                  data-theme-item=""
+                  className={active ? "is-active" : undefined}
+                  onClick={() => {
+                    if (switchPaused) return;
+                    if (option.id === "manual") {
+                      patchAppPrefs({ layoutTrigger: "manual", layoutManualVertical: currentVerticalOn() });
+                      return;
+                    }
+                    patchAppPrefs({ layoutTrigger: option.id });
+                  }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
     </AppearanceWell>
   );
 }
@@ -424,11 +496,53 @@ function BreakpointSlider({ value }: { value: number }) {
   );
 }
 
-function LayoutDiagram({ trigger }: { trigger: LayoutTrigger }) {
+function LayoutHelpLine({ keys, text }: { keys: string[]; text: string }) {
   return (
-    <span className={`layout-diagram is-${trigger}`} aria-hidden>
-      <span />
-      <span />
+    <div className="layout-single-help-line">
+      <span className="layout-single-help-keys">
+        {keys.map((key) => (
+          <span key={key} className="shortcut-keycap layout-single-help-key">
+            {key}
+          </span>
+        ))}
+      </span>
+      <p>{text}</p>
+    </div>
+  );
+}
+
+function LayoutModeDiagram({ mode }: { mode: LayoutMode }) {
+  if (mode === "vertical") {
+    return (
+      <span className="layout-diagram is-vertical" aria-hidden>
+        <span className="layout-diagram-top">
+          <span className="layout-diagram-sidebar" />
+          <span className="layout-diagram-list" />
+        </span>
+        <span className="layout-diagram-thread" />
+      </span>
+    );
+  }
+  if (mode === "single") {
+    return (
+      <span className="layout-diagram is-single" aria-hidden>
+        <span className="layout-diagram-sidebar" />
+        <span className="layout-diagram-single-list">
+          {Array.from({ length: 4 }, (_, index) => (
+            <span key={index} className="layout-diagram-row-line">
+              <span className="layout-diagram-who" />
+              <span className="layout-diagram-subject" />
+            </span>
+          ))}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="layout-diagram is-horizontal" aria-hidden>
+      <span className="layout-diagram-sidebar" />
+      <span className="layout-diagram-list" />
+      <span className="layout-diagram-thread" />
     </span>
   );
 }

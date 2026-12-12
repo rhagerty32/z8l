@@ -76,7 +76,11 @@ export function ReviewBanner({ accountId }: { accountId: string }) {
         {content?.kind === "send" ? (
           <BannerBody send={content.send} timeZone={settings.timeZone} confirming={session.cancelSendId === content.send.id} />
         ) : content?.kind === "notice" ? (
-          <div className="review-banner is-notice" role="status">
+          <div
+            className="review-banner is-notice"
+            role="status"
+            onClick={() => actions().dismissReviewNotice()}
+          >
             <span className="review-banner-mark" aria-hidden>
               <Info size={14} />
             </span>
@@ -84,7 +88,14 @@ export function ReviewBanner({ accountId }: { accountId: string }) {
               <span className="review-banner-detail">{content.text}</span>
             </p>
             <div className="review-banner-actions">
-              <button type="button" className="ghost-chip rw-btn" onClick={() => actions().dismissReviewNotice()}>
+              <button
+                type="button"
+                className="ghost-chip rw-btn"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  actions().dismissReviewNotice();
+                }}
+              >
                 Dismiss
               </button>
             </div>

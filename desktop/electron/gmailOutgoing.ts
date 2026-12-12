@@ -42,6 +42,31 @@ export function uniquedEmails(emails: string[]): string[] {
   return result;
 }
 
+export function isHubSpotLoggingAddress(email: string): boolean {
+  return email.trim().toLowerCase().endsWith("@bcc.hubspot.com");
+}
+
+/**
+ * To, Cc and Bcc stay distinct, and HubSpot's logging address can only sit in Bcc.
+ * Last line of defence for Gmail send/draft so a renderer mix-up cannot CC that sink.
+ */
+export function exclusiveRecipientLanes(
+  to: string[],
+  cc: string[],
+  bcc: string[],
+): { to: string[]; cc: string[]; bcc: string[] } {
+  const toIn = uniquedEmails(to);
+  const ccIn = uniquedEmails(cc);
+  const bccIn = uniquedEmails(bcc);
+  const toOut = toIn.filter((email) => !isHubSpotLoggingAddress(email));
+  const toSet = new Set(toOut);
+  const ccOut = ccIn.filter((email) => !isHubSpotLoggingAddress(email) && !toSet.has(email));
+  const ccSet = new Set(ccOut);
+  const hub = uniquedEmails([...toIn, ...ccIn, ...bccIn]).filter(isHubSpotLoggingAddress);
+  const bccOut = [...bccIn.filter((email) => !isHubSpotLoggingAddress(email) && !toSet.has(email) && !ccSet.has(email)), ...hub];
+  return { to: toOut, cc: ccOut, bcc: bccOut };
+}
+
 export function replySubject(subject: string): string {
   const trimmed = subject.trim();
   if (!trimmed) return "";
@@ -74,12 +99,13 @@ export function loadOutgoingAttachments(inputs: OutgoingAttachmentInput[]): Outg
 }
 
 export function buildRfc822(args: Rfc822Args): Buffer {
+  const lanes = exclusiveRecipientLanes(args.to, args.cc, args.bcc);
   const headers: [string, string][] = [
     ["From", mailbox(args.fromName, args.fromEmail)],
-    ["To", args.to.map((email) => mailbox("", email)).join(", ")],
+    ["To", lanes.to.map((email) => mailbox("", email)).join(", ")],
   ];
-  if (args.cc.length) headers.push(["Cc", args.cc.map((email) => mailbox("", email)).join(", ")]);
-  if (args.bcc.length) headers.push(["Bcc", args.bcc.map((email) => mailbox("", email)).join(", ")]);
+  if (lanes.cc.length) headers.push(["Cc", lanes.cc.map((email) => mailbox("", email)).join(", ")]);
+  if (lanes.bcc.length) headers.push(["Bcc", lanes.bcc.map((email) => mailbox("", email)).join(", ")]);
   if (args.replyTo?.includes("@")) headers.push(["Reply-To", mailbox("", args.replyTo)]);
   headers.push(
     ["Subject", encodedWord(args.subject)],

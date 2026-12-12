@@ -185,7 +185,7 @@ Run these from `desktop/`. CI runs the same four on every pull request.
 | `npm run build` | Production build |
 | `npm run size` | Fails if the bundle grows past `bundle-budget.json` |
 
-The app lives in `desktop/` (Electron, React and Vite). `workers/` holds the scheduled-mail Worker. `Sources/` and `project.yml` are the earlier Swift prototype and aren’t built anymore.
+The app lives in `desktop/` (Electron, React and Vite). `workers/` holds the scheduled-mail Worker. On-device Swift helpers used at build time live in `desktop/helpers/`; app icons ship from `Resources/AppIcons/`.
 
 ## Contributing
 

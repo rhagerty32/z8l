@@ -1,15 +1,6 @@
 .DS_Store
-.build/
-.swiftpm/
-DerivedData/
-build/
-xcuserdata/
-*.xcuserstate
 .idea/
-GoogleService-Info.plist
-Config/Google.xcconfig
 .env
-z8l.xcodeproj/
 node_modules/
 desktop/dist/
 desktop/dist-electron/

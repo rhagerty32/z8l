@@ -1,14 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  autoSwitchPaused,
   clampLayoutBreakpoint,
   clampVerticalRatio,
   displayIsPortrait,
   ratioFromTopPx,
+  readLayoutMode,
+  splitLayoutVertical,
   topPxFromRatio,
   VERTICAL_LAYOUT,
   verticalLayoutOn,
 } from "./verticalLayout.ts";
+
+test("layout mode parsing accepts horizontal, vertical, and single", () => {
+  assert.equal(readLayoutMode("horizontal"), "horizontal");
+  assert.equal(readLayoutMode("vertical"), "vertical");
+  assert.equal(readLayoutMode("single"), "single");
+  assert.equal(readLayoutMode(undefined), "horizontal");
+});
+
+test("auto switch pauses while single pane is selected", () => {
+  assert.equal(autoSwitchPaused("single"), true);
+  assert.equal(autoSwitchPaused("horizontal"), false);
+  assert.equal(autoSwitchPaused("vertical"), false);
+});
+
+test("single pane never uses the vertical split shell", () => {
+  assert.equal(
+    splitLayoutVertical("single", verticalLayoutOn({
+      trigger: "display",
+      manual: false,
+      windowWidth: 900,
+      breakpoint: 1200,
+      portrait: true,
+    })),
+    false,
+  );
+});
 
 test("a display is portrait when it is taller than it is wide", () => {
   assert.equal(displayIsPortrait({ width: 1080, height: 1920 }), true);

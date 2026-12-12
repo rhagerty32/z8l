@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
+import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { bindThreadTrail, noteThreadVisit } from "./threadTrail";
 import { messagesForList } from "./conversationFace";
@@ -558,6 +559,26 @@ function emit() {
 
 /** User closed the reading pane with ⌘W. Snapshots must not open the first thread again. */
 let readingClosed = false;
+
+function singlePaneLayout(): boolean {
+  return readLayoutMode(getAppPrefs().layoutMode) === "single";
+}
+
+/** Selected id stored on state. In split layout, closing reading clears it; single pane keeps the list row. */
+function storedSelectedID(selectedID: string | null): string | null {
+  if (readingClosed && !singlePaneLayout()) return null;
+  return selectedID;
+}
+
+/** Thread pane hydration and message retention ignore this when single pane is on the list. */
+function openThreadID(selectedID: string | null): string | null {
+  if (readingClosed) return null;
+  return selectedID;
+}
+
+export function isMailboxListOnly(): boolean {
+  return singlePaneLayout() && readingClosed;
+}
 
 /** The parked new-message draft currently open in the composer, if it was reopened. */
 let openComposeDraftId: string | null = null;
@@ -1586,7 +1607,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     const saved = readOpenThread(boot.account?.email ?? "");
     if (saved.known && saved.id && conversations.some((item) => item.id === saved.id)) {
       selectedID = saved.id;
-      readingClosed = false;
+      readingClosed = singlePaneLayout();
     } else {
       selectedID = null;
       readingClosed = true;
@@ -1607,7 +1628,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     boot.account?.email ?? state.account?.email ?? "",
     openComposeDraftId,
   );
-  const shownID = locked ?? (readingClosed ? null : selectedID);
+  const shownID = locked ?? openThreadID(selectedID);
   const keptLayout = locked
     ? null
     : !resetSelection && !boot.focusConversationID
@@ -1622,14 +1643,14 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     people: withLockedNames(enrichPeopleFromMessages(boot.people, messages, boot.account)),
     conversations: drafted.conversations,
     messages,
-    selectedID: locked ?? (readingClosed ? null : selectedID),
+    selectedID: locked ?? storedSelectedID(selectedID),
     threadLayout: keptLayout,
     gmailLabels: remoteLabels.labels,
   });
   if (openedPop && locked && showsMail(boot)) {
     void desktopAPI()?.markRead(locked);
     void desktopAPI()?.hydrateThread(locked);
-  } else if (cold && selectedID && showsMail(boot)) {
+  } else if (cold && selectedID && !readingClosed && showsMail(boot)) {
     void desktopAPI()?.hydrateThread(selectedID);
   }
   hydrateOpenPartials();
@@ -1864,19 +1885,14 @@ function applyDelta(delta: MailDelta) {
     Boolean(current) && !state.search.trim() && (state.spacesOpen || inNav(current!, state.nav, next));
   const popped = popThreadQuery();
   const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
-  const selectedID = locked
-    ? locked
-    : readingClosed
-      ? null
-      : keepSelected
-        ? state.selectedID
-        : pickSelected(conversations, state.nav, state.selectedID);
+  const picked = keepSelected ? state.selectedID : pickSelected(conversations, state.nav, state.selectedID);
+  const selectedID = locked ? locked : storedSelectedID(picked);
   const threadLayout = readingClosed
     ? null
     : state.threadLayout
       ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
       : state.threadLayout;
-  const messages = pruneMessages(incomingMessages, selectedID, threadLayout);
+  const messages = pruneMessages(incomingMessages, openThreadID(locked ?? picked), threadLayout);
   if (rawMail) rawMail = { ...rawMail, messages };
   set({
     ...snapshotFlags(delta),
@@ -2461,6 +2477,7 @@ export function actions() {
         fromID: state.selectedID,
         toID: selectedID,
       });
+      if (singlePaneLayout()) readingClosed = true;
       set({
         nav,
         composing: false,
@@ -2577,7 +2594,18 @@ export function actions() {
     /** Leave the reading pane with nothing selected. A later sync must not reopen a thread. */
     closeReading() {
       readingClosed = true;
+      if (singlePaneLayout()) {
+        set({ composing: false, threadLayout: null });
+        return;
+      }
       set({ selectedID: null, threadLayout: null, composing: false });
+    },
+
+    /** Single pane: return to the full-width list while keeping the selected row. */
+    backToMailboxList() {
+      if (!singlePaneLayout()) return;
+      readingClosed = true;
+      set({ composing: false, threadLayout: null });
     },
 
     removeFromSplit(id: string) {

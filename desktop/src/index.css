@@ -3202,6 +3202,8 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 
 .layout-diagram {
   display: grid;
+  grid-template-columns: 22% 1fr;
+  gap: 4px;
   height: 48px;
   padding: 8px;
   border-radius: 6px;
@@ -3209,45 +3211,195 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   border: 1px solid var(--border);
 }
 
-.layout-diagram span {
+.layout-diagram-sidebar {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 55%, var(--bg-card));
+  background: color-mix(in srgb, var(--text) 16%, var(--bg-card));
 }
 
-.layout-diagram.is-display {
-  grid-template-rows: 38% 8px 1fr;
-}
-
-.layout-diagram.is-display span:first-child {
+.layout-diagram-main {
   display: grid;
-  grid-template-columns: 28% 1fr;
   gap: 3px;
-  background: transparent;
+  min-width: 0;
 }
 
-.layout-diagram.is-display span:first-child::before,
-.layout-diagram.is-display span:first-child::after {
-  content: "";
+.layout-diagram.is-horizontal .layout-diagram-main {
+  grid-template-columns: 1fr 1fr;
+}
+
+.layout-diagram-split {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--text) 18%, var(--bg-card));
+  background: color-mix(in srgb, var(--accent) 50%, var(--bg-card));
 }
 
-.layout-diagram.is-width {
-  grid-template-columns: 34% 1fr;
-  gap: 4px;
+.layout-diagram.is-vertical .layout-diagram-main {
+  grid-template-rows: 1fr 1fr;
 }
 
-.layout-diagram.is-manual {
-  place-items: center;
+.layout-diagram-stack {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 50%, var(--bg-card));
 }
 
-.layout-diagram.is-manual span {
-  width: 46%;
-  height: 10px;
+.layout-diagram.is-single .layout-diagram-main {
+  grid-template-rows: repeat(4, 1fr);
 }
 
-.layout-diagram.is-manual span:last-child {
-  display: none;
+.layout-diagram.is-single .layout-diagram-main span {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--bg-card));
+}
+
+.layout-mode-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.layout-single-help {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+
+.layout-single-help h4 {
+  margin: 0 0 8px;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.layout-single-help ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.layout-inline-back {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.92em;
+}
+
+.layout-auto-switch {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.layout-auto-switch.is-paused {
+  opacity: 0.55;
+}
+
+.layout-auto-switch-kicker {
+  margin: 0;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.layout-auto-switch-note {
+  margin: 4px 0 10px;
+  font-size: var(--type-kicker);
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.layout-auto-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.layout-auto-switch-card {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: var(--type-caption);
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.layout-auto-switch-card.is-active {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+  background: var(--point);
+  color: var(--text);
+}
+
+.layout-auto-switch-card:disabled {
+  cursor: not-allowed;
+}
+
+.shell.is-single-pane .mail-main.is-single-list {
+  grid-template-columns: minmax(0, 1fr) var(--inspector-col);
+}
+
+.shell.is-single-pane .mail-main.is-single-list:not(.is-list-closed) .list-pane {
+  margin-right: 0;
+}
+
+.shell.is-single-pane .mail-main.is-single-thread {
+  grid-template-columns: minmax(0, 1fr) var(--inspector-col);
+}
+
+.shell.is-single-pane .thread-scroll-inner {
+  width: min(720px, 100%);
+  margin-inline: auto;
+}
+
+.shell.is-single-pane .composer-wrap {
+  width: min(720px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.thread-single-back {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px 0;
+  flex-shrink: 0;
+}
+
+.thread-single-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: var(--type-body);
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.thread-single-back-btn:hover {
+  background: var(--hover);
+}
+
+.thread-single-back-hint {
+  margin-left: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--text-3);
+  background: var(--bg);
 }
 
 .layout-breakpoint {

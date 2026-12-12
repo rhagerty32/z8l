@@ -1,7 +1,31 @@
+/** Horizontal split, vertical split, or single pane (list or thread, full width). */
+export type LayoutMode = "horizontal" | "vertical" | "single";
+
+export const LAYOUT_MODES: readonly LayoutMode[] = ["horizontal", "vertical", "single"];
+
 /** How vertical layout turns on. `manual` stays where the shortcut left it. */
 export type LayoutTrigger = "display" | "width" | "manual";
 
 export const LAYOUT_TRIGGERS: readonly LayoutTrigger[] = ["display", "width", "manual"];
+
+export function readLayoutMode(value: unknown): LayoutMode {
+  return value === "vertical" || value === "single" ? value : "horizontal";
+}
+
+/** Split layouts only: automatic vertical follows display, width, or the shortcut. */
+export function splitLayoutVertical(mode: LayoutMode, autoVertical: boolean): boolean {
+  if (mode === "vertical") return true;
+  if (mode === "single") return false;
+  return autoVertical;
+}
+
+export function isSinglePaneMode(mode: LayoutMode): boolean {
+  return mode === "single";
+}
+
+export function autoSwitchPaused(mode: LayoutMode): boolean {
+  return mode === "single";
+}
 
 export const VERTICAL_LAYOUT = {
   /** Top band's share of the space above the thread, divider excluded. */

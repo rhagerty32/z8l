@@ -16,7 +16,7 @@ import { selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
-import { defaultInboxNav, resolveNav, z8lBucketLabel } from "../inboxSort";
+import { defaultInboxNav, mailboxListTitle, resolveNav } from "../inboxSort";
 import { desktopAPI } from "../desktopApi";
 import { backfillWire } from "../backfillPlan";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
@@ -240,7 +240,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     }
     return map;
   }, [state.threadLayout]);
-  const title = listTitle(state, prefs.inboxSortMode);
+  const title = mailboxListTitle(state.nav, state.gmailLabels, prefs.inboxSortMode);
   const folderNav = resolveNav(state.nav, prefs.inboxSortMode);
   const emptyFolderLabel =
     listed.length > 0 && folderNav.kind === "mailbox" && folderNav.mailbox === "spam"
@@ -1368,21 +1368,6 @@ function beginRowSplitDrag(
     },
     event.nativeEvent,
   );
-}
-
-function listTitle(state: Pick<AppState, "nav" | "gmailLabels">, mode: InboxSortMode): string {
-  const nav = resolveNav(state.nav, mode);
-  if (nav.kind === "unread") return "Unread";
-  if (nav.kind === "waiting") return "Waiting";
-  if (nav.kind === "snoozed") return "Snoozed";
-  if (nav.kind === "scheduled") return "Scheduled";
-  if (nav.kind === "all") return "All Mail";
-  if (nav.kind === "z8l") return z8lBucketLabel(nav.bucket);
-  if (nav.kind === "tab") return nav.tab === "primary" ? "Inbox" : nav.tab[0].toUpperCase() + nav.tab.slice(1);
-  if (nav.kind === "label") {
-    return state.gmailLabels.find((label) => label.id === nav.id)?.name ?? "Label";
-  }
-  return nav.mailbox[0].toUpperCase() + nav.mailbox.slice(1);
 }
 
 function pinPeopleFor(state: RowPeople, conversation: Conversation): Person[] {

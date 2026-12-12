@@ -23,7 +23,8 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { ArrowLeft, Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { mailboxListTitle } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../renameDialog";
@@ -212,7 +213,8 @@ export function Thread({
   restIndex?: number;
 }) {
   const state = useAppStable();
-  const searchQuery = useAppPick(["search"]).search;
+  const navState = useAppPick(["nav", "gmailLabels", "search"]);
+  const searchQuery = navState.search;
   const prefs = useAppPrefs();
   useShortcutBindings();
   const splitDrag = useSplitDrag();
@@ -830,6 +832,24 @@ export function Thread({
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
     >
+      {prefs.layoutMode === "single" && active && !popThreadQuery() ? (
+        <div className="thread-single-back">
+          <button
+            type="button"
+            className="thread-single-back-btn"
+            onClick={() => {
+              actions().backToMailboxList();
+              window.requestAnimationFrame(() => focusSelectedListRow());
+            }}
+          >
+            <ArrowLeft size={16} strokeWidth={2} aria-hidden />
+            <span>{mailboxListTitle(navState.nav, navState.gmailLabels, prefs.inboxSortMode)}</span>
+            <span className="thread-single-back-hint" aria-hidden>
+              Esc
+            </span>
+          </button>
+        </div>
+      ) : null}
       <header
         className="thread-header"
         onContextMenu={(e) => {
@@ -1939,6 +1959,11 @@ function Bubble({
       event.preventDefault();
       event.stopPropagation();
       rememberSurfaceFocus(el);
+      if (prefs.layoutMode === "single") {
+        actions().backToMailboxList();
+        window.requestAnimationFrame(() => focusSelectedListRow());
+        return;
+      }
       if (!focusSelectedListRow()) el.blur();
     }
   };

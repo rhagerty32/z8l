@@ -84,6 +84,13 @@ import {
   type SenderDigestItem,
   type ThreadRunStyle,
 } from "../threadDisplay";
+import {
+  decideThreadOpenScrollTarget,
+  elementOffsetInScroller,
+  firstUnreadMessageId,
+  scrollTopForFirstUnread,
+  shouldPinThreadOnResize,
+} from "../threadOpenScroll";
 import type { Conversation, Message, Person } from "../types";
 import { inviteBodyPlan } from "../invites/inviteBody";
 import { isCalendarAttachment } from "../invites/inviteAttachments";
@@ -405,12 +412,25 @@ export function Thread({
   const currentHit =
     workspaceFind.current?.conversationID === conversation.id ? workspaceFind.current : null;
   const stickToBottom = useRef(true);
+  const blockResizePin = useRef(false);
+  const openScrollPending = useRef<{
+    threadID: string;
+    firstUnreadID: string | null;
+    done: boolean;
+  } | null>(null);
   const openedThreadID = useRef(conversation.id);
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
   if (openedThreadID.current !== conversation.id) {
     openedThreadID.current = conversation.id;
     stickToBottom.current = true;
+    const firstUnreadID = firstUnreadMessageId(messages, allMessages);
+    openScrollPending.current = {
+      threadID: conversation.id,
+      firstUnreadID,
+      done: false,
+    };
+    blockResizePin.current = firstUnreadID !== null;
   }
   const motion = useThreadMotion({
     threadID: conversation.id,
@@ -426,12 +446,6 @@ export function Thread({
     if (findOpen && findQuery.trim()) return EMPTY_SEARCH_TERMS;
     return searchHighlightTerms(searchQuery);
   }, [findOpen, findQuery, searchQuery]);
-
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el || findOpenRef.current) return;
-    scrollThreadToEnd(el);
-  }, [conversation.id]);
 
   useEffect(() => {
     void loadThreadMotion()
@@ -510,18 +524,98 @@ export function Thread({
     restoreContextMenuFocus(opener);
   }, [conversation.id, rawSeed]);
 
+  useLayoutEffect(() => {
+    const pending = openScrollPending.current;
+    const el = scroller.current;
+    if (!el || findOpenRef.current) return;
+    if (personSeed.mode !== "off" && personSeed.surface === "thread") return;
+    if (attachSeed.mode !== "off") return;
+    if (htmlSeed.mode !== "off") return;
+    if (rawSeed.mode !== "off" && rawSeed.mode !== "return") return;
+    if (!pending || pending.threadID !== conversation.id) {
+      scrollThreadToEnd(el);
+      return;
+    }
+    if (pending.done) return;
+
+    const firstUnreadID = pending.firstUnreadID;
+    if (firstUnreadID) {
+      const digest = digestContaining(firstUnreadID, presented);
+      if (digest && !expandedDigestIDs.has(digest.id)) return;
+      const branch = runContaining(firstUnreadID, items);
+      if (branch && branch.entries.length >= 3 && !expandedBranchIDs.has(branch.id)) return;
+    }
+
+    pending.done = true;
+
+    if (!firstUnreadID) {
+      stickToBottom.current = true;
+      blockResizePin.current = false;
+      scrollThreadToEnd(el);
+      return;
+    }
+
+    const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(firstUnreadID)}"]`);
+    if (!messageEl) {
+      stickToBottom.current = true;
+      blockResizePin.current = false;
+      scrollThreadToEnd(el);
+      return;
+    }
+
+    const scrollerBox = el.getBoundingClientRect();
+    const messageBox = messageEl.getBoundingClientRect();
+    const offsetTop = elementOffsetInScroller(scrollerBox.top, el.scrollTop, messageBox.top);
+    const scrollTarget = decideThreadOpenScrollTarget(firstUnreadID, {
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      firstUnreadOffsetTop: offsetTop,
+      firstUnreadHeight: messageEl.offsetHeight,
+    });
+    if (scrollTarget === "bottom") {
+      stickToBottom.current = true;
+      blockResizePin.current = false;
+      scrollThreadToEnd(el);
+      return;
+    }
+
+    stickToBottom.current = false;
+    blockResizePin.current = true;
+    el.scrollTop = scrollTopForFirstUnread(offsetTop);
+  }, [
+    conversation.id,
+    expandedDigestIDs,
+    expandedBranchIDs,
+    presented,
+    items,
+    personSeed,
+    attachSeed,
+    htmlSeed,
+    rawSeed,
+  ]);
+
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const onScroll = () => {
-      stickToBottom.current = threadScrolledToEnd(el);
+      const atEnd = threadScrolledToEnd(el);
+      stickToBottom.current = atEnd;
+      if (atEnd) blockResizePin.current = false;
       noteThreadScrolling();
     };
     const onWheel = () => {
       noteThreadScrolling();
     };
     const pinIfStuck = () => {
-      if (findOpenRef.current || !stickToBottom.current) return;
+      if (
+        !shouldPinThreadOnResize({
+          stickToBottom: stickToBottom.current,
+          blockResizePin: blockResizePin.current,
+          findOpen: findOpenRef.current,
+        })
+      ) {
+        return;
+      }
       scrollThreadToEnd(el);
     };
     const inner = el.firstElementChild;
@@ -561,8 +655,11 @@ export function Thread({
     setSuggesting(false);
     setDismissed(false);
     setDraftError(null);
-    setExpandedBranchIDs(new Set());
-    setExpandedDigestIDs(new Set());
+    const firstUnread = firstUnreadMessageId(messages, allMessages);
+    const digest = firstUnread ? digestContaining(firstUnread, presented) : null;
+    const branch = firstUnread ? runContaining(firstUnread, items) : null;
+    setExpandedBranchIDs(branch && branch.entries.length >= 3 ? new Set([branch.id]) : new Set());
+    setExpandedDigestIDs(digest ? new Set([digest.id]) : new Set());
     setThreadView(filesPreview().rail ? "files" : "messages");
     setThreadRaw(null);
     if (rawSeed.mode === "off" || rawSeed.mode === "return") {

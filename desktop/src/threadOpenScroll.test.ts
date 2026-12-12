@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Message } from "./types.ts";
+import {
+  decideThreadOpenScrollTarget,
+  firstUnreadMessageId,
+  scrollTopForFirstUnread,
+  shouldPinThreadOnResize,
+} from "./threadOpenScroll.ts";
+
+function msg(id: string, over: Partial<Message> = {}): Message {
+  return {
+    id,
+    conversationID: "c1",
+    from: "them@example.com",
+    body: "Body",
+    sentAt: "2025-01-01T00:00:00.000Z",
+    recipientEmails: ["me@example.com"],
+    attachments: [],
+    unread: false,
+    isDraft: false,
+    ...over,
+  };
+}
+
+test("first unread skips read mail, drafts, and hidden reactions", () => {
+  const reaction = msg("r1", {
+    unread: true,
+    reaction: { emoji: "👍", to: "msg-parent" },
+    rfcMessageID: "rfc-r1",
+  });
+  const parent = msg("parent", { rfcMessageID: "msg-parent" });
+  const thread = [parent, reaction, msg("m2", { unread: true })];
+  assert.equal(firstUnreadMessageId(thread, thread), "m2");
+  assert.equal(firstUnreadMessageId([msg("d1", { unread: true, isDraft: true })], []), null);
+});
+
+test("read thread opens at the bottom", () => {
+  const target = decideThreadOpenScrollTarget(null, {
+      scrollHeight: 2_000,
+      clientHeight: 600,
+      firstUnreadOffsetTop: 0,
+      firstUnreadHeight: 400,
+    });
+  assert.equal(target, "bottom");
+});
+
+test("long unread opens at the top of the first unread message", () => {
+  const metrics = {
+    scrollHeight: 2_000,
+    clientHeight: 600,
+    firstUnreadOffsetTop: 400,
+    firstUnreadHeight: 1_200,
+  };
+  assert.equal(decideThreadOpenScrollTarget("m1", metrics), "first-unread-top");
+});
+
+test("short trailing unread can stay pinned to the bottom", () => {
+  const metrics = {
+    scrollHeight: 1_000,
+    clientHeight: 600,
+    firstUnreadOffsetTop: 450,
+    firstUnreadHeight: 120,
+  };
+  assert.equal(decideThreadOpenScrollTarget("m1", metrics), "bottom");
+});
+
+test("scroll top for first unread aligns the message top", () => {
+  assert.equal(scrollTopForFirstUnread(320), 320);
+  assert.equal(scrollTopForFirstUnread(12, 8), 4);
+});
+
+test("resize pin is blocked while anchored on first unread", () => {
+  assert.equal(
+    shouldPinThreadOnResize({ stickToBottom: true, blockResizePin: true, findOpen: false }),
+    false,
+  );
+  assert.equal(
+    shouldPinThreadOnResize({ stickToBottom: true, blockResizePin: false, findOpen: false }),
+    true,
+  );
+  assert.equal(
+    shouldPinThreadOnResize({ stickToBottom: false, blockResizePin: false, findOpen: false }),
+    false,
+  );
+});

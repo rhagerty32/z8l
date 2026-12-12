@@ -105,6 +105,8 @@ export function hubspotAddressConfigured(address = prefs.bccAddress) {
   return looksLikeEmail(address.trim());
 }
 
+export { isHubSpotLoggingBccEmail } from "./hubspotBccEmail";
+
 export function hubspotApiConfigured() {
   return apiConfigured;
 }

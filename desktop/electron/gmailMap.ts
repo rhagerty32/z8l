@@ -764,6 +764,10 @@ export function mapThreads(
   };
 }
 
+function isHubSpotLoggingBccEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith("@bcc.hubspot.com");
+}
+
 function mapThread(
   thread: GmailThread,
   accountEmail: string,
@@ -801,13 +805,17 @@ function mapThread(
     for (const addr of [...to, ...cc, ...bcc]) remember(addr, people, "mention");
     const recipients = [...to, ...cc].map((addr) => addr.email);
     const bccEmails = bcc.map((addr) => addr.email);
+    const toEmails = to.map((addr) => addr.email);
+    const ccEmails = cc.map((addr) => addr.email);
     if (fromEmail.includes("@")) participants.add(fromEmail);
-    for (const email of [...recipients, ...bccEmails]) participants.add(email);
+    for (const email of recipients) participants.add(email);
     const nameFields: Partial<Message> = {
       ...(fromName ? { fromName } : {}),
       ...(fromShared ? { fromShared: true } : {}),
       ...(isOutgoing && fromEmail !== account ? { fromSelf: true } : {}),
       ...(replyTo.length ? { replyTo } : {}),
+      ...(toEmails.length ? { toEmails } : {}),
+      ...(ccEmails.length ? { ccEmails } : {}),
       ...(bccEmails.length ? { bccEmails } : {}),
       ...(singleInReplyTo(headers["in-reply-to"]) ? { rfcInReplyTo: singleInReplyTo(headers["in-reply-to"]) } : {}),
     };
@@ -909,7 +917,7 @@ function mapThread(
       mailbox,
       inboxTab: inboxTabFromLatest(latestLabels, mailbox),
       subject,
-      participantEmails: [...participants],
+      participantEmails: [...participants].filter((email) => !isHubSpotLoggingBccEmail(email)),
       lastMessageAt: lastVisible.sentAt,
       unread,
       localTitle: null,

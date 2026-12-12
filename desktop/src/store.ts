@@ -112,7 +112,8 @@ import {
   saveComposeDraft,
 } from "./composeDrafts";
 import { looksLikeHtml } from "./emailHtml";
-import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
+import { pendingLabelIDs, type SlashLabel } from "./slashCommands";
+import { anchorMessageForReply, recipientsForSend, replyAllFromMessage, replyFromMessage } from "./replyRecipients";
 import {
   clearWaitingDismiss,
   dismissWaiting,
@@ -2682,12 +2683,7 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = signForSend(state.account.email, html, true);
-      const toEmails = recipientsForSend({
-        participantEmails: conversation.participantEmails,
-        selfEmail: state.account.email,
-        replyToEmails: state.replyToEmailsByThread[conversationID],
-      });
-      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const { to: toEmails, cc: ccEmails } = replyAddressingForSend(conversation, conversationID);
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
       const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
       const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
@@ -2706,6 +2702,8 @@ export function actions() {
         body: signed,
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails,
+        toEmails,
+        ccEmails,
         bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments,
       };
@@ -2744,7 +2742,8 @@ export function actions() {
         subject: conversation.subject,
         html: signed,
         from: state.account.email,
-        to: uniqueMailAddresses([...toEmails, ...ccEmails]),
+        to: uniqueMailAddresses(toEmails),
+        cc: uniqueMailAddresses(ccEmails),
         associations: takeHubSpotAssociations(conversationID),
       };
       const restoreReply = () => {
@@ -2997,7 +2996,8 @@ export function actions() {
         subject: state.compose.subject.trim(),
         html: signed,
         from: state.account.email,
-        to: uniqueMailAddresses([...toList, ...cc]),
+        to: uniqueMailAddresses(toList),
+        cc: uniqueMailAddresses(cc),
         associations: takeHubSpotAssociations("new"),
       };
       releaseOpenComposeDraft();
@@ -3084,12 +3084,7 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = signForSend(state.account.email, html, true);
-      const toEmails = recipientsForSend({
-        participantEmails: conversation.participantEmails,
-        selfEmail: state.account.email,
-        replyToEmails: state.replyToEmailsByThread[conversationID],
-      });
-      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const { to: toEmails, cc: ccEmails } = replyAddressingForSend(conversation, conversationID);
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
       const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
       const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
@@ -3108,6 +3103,8 @@ export function actions() {
         body: signed,
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails,
+        toEmails,
+        ccEmails,
         bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments,
         isDraft: true,
@@ -4089,24 +4086,17 @@ export function actions() {
     applyReplyMode(threadID: string, mode: "reply" | "replyAll") {
       const conversation = state.conversations.find((item) => item.id === threadID);
       if (!conversation) return;
-      const self = state.account?.email.toLowerCase();
-      const room = uniqueMailAddresses(
-        conversation.participantEmails.filter((email) => email.toLowerCase() !== self),
-      );
-      const lastOther = [...(state.messages[threadID] ?? [])]
-        .reverse()
-        .find((message) => message.from.toLowerCase() !== self);
-      const primary = (lastOther?.from ?? room[0] ?? "").toLowerCase();
-      let to: string[];
-      let cc: string[] = [];
-      if (mode === "reply") {
-        to = primary && room.includes(primary) ? [primary] : room;
-      } else if (primary && room.includes(primary)) {
-        to = [primary];
-        cc = room.filter((email) => email !== primary);
-      } else {
-        to = room;
-      }
+      const self = state.account?.email;
+      const anchor = anchorMessageForReply(state.messages[threadID] ?? [], self);
+      const { to, cc } = anchor
+        ? mode === "reply"
+          ? replyFromMessage(anchor, self)
+          : replyAllFromMessage(anchor, self)
+        : recipientsForSend({
+            participantEmails: conversation.participantEmails,
+            selfEmail: self,
+            replyMode: mode,
+          });
       const replyTo = { ...state.replyToEmailsByThread };
       const replyCc = { ...state.replyCcByThread };
       const replyBcc = { ...state.replyBccByThread };
@@ -4436,12 +4426,7 @@ function commitReviewedReply(conversationID: string) {
   if (!conversation) return;
   const now = new Date().toISOString();
   const signed = signForSend(stateNow.account.email, html, true);
-  const toEmails = recipientsForSend({
-    participantEmails: conversation.participantEmails,
-    selfEmail: stateNow.account.email,
-    replyToEmails: stateNow.replyToEmailsByThread[conversationID],
-  });
-  const ccEmails = stateNow.replyCcByThread[conversationID] ?? [];
+  const { to: toEmails, cc: ccEmails } = replyAddressingForSend(conversation, conversationID);
   const composerBcc = stateNow.replyBccByThread[conversationID] ?? [];
   const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
   const attachments = (stateNow.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
@@ -4453,6 +4438,8 @@ function commitReviewedReply(conversationID: string) {
     body: signed,
     htmlBody: looksLikeHtml(signed) ? signed : undefined,
     recipientEmails: uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]),
+    toEmails,
+    ccEmails,
     bccEmails: bccEmails.length ? bccEmails : undefined,
     attachments,
     isDraft: true,
@@ -4931,12 +4918,28 @@ function absorbReviewedReplies() {
   }
 }
 
+function replyAddressingForSend(conversation: Conversation, conversationID: string): { to: string[]; cc: string[] } {
+  const self = state.account?.email;
+  if (!self) return { to: [], cc: [] };
+  const customized = Object.hasOwn(state.replyToEmailsByThread, conversationID);
+  const messages = state.messages[conversationID] ?? [];
+  return recipientsForSend({
+    participantEmails: conversation.participantEmails,
+    selfEmail: self,
+    replyToEmails: customized ? state.replyToEmailsByThread[conversationID] : undefined,
+    replyCcEmails: customized ? state.replyCcByThread[conversationID] : undefined,
+    replyMode: "replyAll",
+    anchorMessage: customized ? null : anchorMessageForReply(messages, self),
+  });
+}
+
 function logHubSpotSend(args: {
   draftId: string;
   subject: string;
   html: string;
   from: string;
   to: string[];
+  cc?: string[];
   associations?: { kind: "contact" | "company" | "deal"; id: string }[];
 }) {
   const associations = args.associations ?? takeHubSpotAssociations(args.draftId);
@@ -4948,6 +4951,7 @@ function logHubSpotSend(args: {
       html: args.html,
       from: args.from,
       to: args.to,
+      cc: args.cc,
       associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
     })
     .catch((error: unknown) => {

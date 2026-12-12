@@ -76,6 +76,8 @@ export type Message = {
   sentAt: string;
   body: string;
   recipientEmails: string[];
+  toEmails?: string[];
+  ccEmails?: string[];
   bccEmails?: string[];
   /** Name from this message's From header, cleaned. Absent on older caches. */
   fromName?: string;

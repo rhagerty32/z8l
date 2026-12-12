@@ -21,7 +21,7 @@ import {
 } from "./gmailDraftLinks";
 import { clearReplyDraftText, draftHasText, replyDrafts, setReplyDraft } from "./replyDrafts";
 import { showsMail } from "./signedOut";
-import { recipientsForSend } from "./slashCommands";
+import { anchorMessageForReply, recipientsForSend } from "./replyRecipients";
 import { dropOpenDraftLocally, getState, subscribe } from "./store";
 import type { ComposeDraft, Message } from "./types";
 
@@ -295,12 +295,15 @@ async function pushReply(key: string, token: number) {
   if (!threadId) return;
   const messages = (state.messages[key] ?? []).filter((message) => !message.isDraft);
   const threading = threadingHeaders(messages);
-  const to = recipientsForSend({
+  const customized = Object.hasOwn(state.replyToEmailsByThread, key);
+  const { to, cc } = recipientsForSend({
     participantEmails: conversation.participantEmails,
     selfEmail: state.account.email,
-    replyToEmails: state.replyToEmailsByThread[key],
+    replyToEmails: customized ? state.replyToEmailsByThread[key] : undefined,
+    replyCcEmails: customized ? state.replyCcByThread[key] : undefined,
+    replyMode: "replyAll",
+    anchorMessage: customized ? null : anchorMessageForReply(messages, state.account.email),
   });
-  const cc = state.replyCcByThread[key] ?? [];
   const bcc = state.replyBccByThread[key] ?? [];
   const fingerprint = gmailDraftFingerprint({
     html,

@@ -5,6 +5,8 @@
  *   idle -> checking -> current
  *                    -> downloading -> verifying -> ready -> restarting
  *                    -> error (Retry goes back to checking)
+ *   idle -> available   (a focus check found an update and stopped before the download)
+ *         available -> checking -> downloading -> …
  *
  * macOS facts this relies on (electron-updater 6, MacUpdater):
  *  - downloadUpdate() resolves only after Squirrel.Mac has fetched and staged the zip, so `verifying`
@@ -18,6 +20,7 @@ export type UpdatePhase =
   | "idle"
   | "checking"
   | "current"
+  | "available"
   | "downloading"
   | "verifying"
   | "ready"
@@ -77,6 +80,11 @@ export interface UpdateHost {
 
 /** About four updates a second. Fast enough to feel live, slow enough not to flood IPC. */
 export const PROGRESS_INTERVAL_MS = 250;
+/**
+ * A refocus inside this window does not ask GitHub again. Long enough to survive an alt-tab,
+ * short enough that coming back later still notices a new release.
+ */
+export const FOCUS_PROBE_INTERVAL_MS = 60_000;
 /** If z8l is still running this long after quitAndInstall, say so instead of sitting on "Restarting". */
 export const RESTART_WATCHDOG_MS = 20_000;
 
@@ -95,7 +103,9 @@ export class UpdateController {
   private progress: Partial<DownloadProgress> = {};
   private message: string | undefined;
   private run: Promise<UpdateStatus> | null = null;
+  private runKind: "check" | "probe" | null = null;
   private bound = false;
+  private lastProbeAt = Number.NEGATIVE_INFINITY;
 
   private lastPublishAt = Number.NEGATIVE_INFINITY;
   private trailing: unknown = null;
@@ -137,16 +147,33 @@ export class UpdateController {
     return this.phase === "ready" || this.phase === "restarting";
   }
 
-  /** Check, download and stop at `ready`. One run at a time. A second caller shares the first one's result. */
+  /** Check, download and stop at `ready`. One download at a time. A second caller shares the first one's result. */
   check(): Promise<UpdateStatus> {
     this.bind();
     if (!this.host.packaged()) {
       return Promise.resolve({ ...this.snapshot(), phase: "error", message: "Release builds can update from GitHub" });
     }
     if (this.phase === "ready" || this.phase === "restarting") return Promise.resolve(this.snapshot());
-    if (this.run) return this.run;
-    this.run = this.runCheck().finally(() => {
+    if (this.run && this.runKind === "check") return this.run;
+    if (this.run && this.runKind === "probe") return this.run.then(() => this.check());
+    return this.startCheck();
+  }
+
+  /**
+   * Look for a release and stop. An available update becomes `available` and waits for `check()` to download it.
+   * A network error leaves the phase that is already showing. No release clears `available`.
+   * Safe to call on every window focus: a second call inside `FOCUS_PROBE_INTERVAL_MS` does nothing.
+   */
+  probe(): Promise<UpdateStatus> {
+    this.bind();
+    if (!this.host.packaged()) return Promise.resolve(this.snapshot());
+    if (this.isBusy() || this.run) return Promise.resolve(this.snapshot());
+    if (this.host.now() - this.lastProbeAt < FOCUS_PROBE_INTERVAL_MS) return Promise.resolve(this.snapshot());
+    this.lastProbeAt = this.host.now();
+    this.runKind = "probe";
+    this.run = this.runProbe().finally(() => {
       this.run = null;
+      this.runKind = null;
     });
     return this.run;
   }
@@ -183,9 +210,58 @@ export class UpdateController {
     };
   }
 
+  private isBusy(): boolean {
+    return (
+      this.phase === "checking" ||
+      this.phase === "downloading" ||
+      this.phase === "verifying" ||
+      this.phase === "ready" ||
+      this.phase === "restarting"
+    );
+  }
+
+  private startCheck(): Promise<UpdateStatus> {
+    this.runKind = "check";
+    this.run = this.runCheck().finally(() => {
+      this.run = null;
+      this.runKind = null;
+    });
+    return this.run;
+  }
+
+  /** Ask GitHub if a release is waiting. Never downloads. A failure stays on the phase already showing. */
+  private async runProbe(): Promise<UpdateStatus> {
+    try {
+      const result = await this.updater.checkForUpdates();
+      if (this.isBusy()) return this.snapshot();
+      if (!result?.isUpdateAvailable) {
+        const dirty = this.phase !== "current" || Boolean(this.message) || this.version !== "";
+        this.version = "";
+        this.message = undefined;
+        this.progress = {};
+        if (dirty) this.enter("current");
+        return this.snapshot();
+      }
+      const version = result.updateInfo.version;
+      const dirty = this.phase !== "available" || this.version !== version || Boolean(this.message);
+      this.version = version;
+      this.message = undefined;
+      this.progress = {};
+      if (dirty) this.enter("available");
+      return this.snapshot();
+    } catch {
+      return this.snapshot();
+    }
+  }
+
   private async runCheck(): Promise<UpdateStatus> {
     this.message = undefined;
     this.progress = {};
+    const keepVersion =
+      (this.phase === "available" || this.phase === "error") &&
+      this.version !== "" &&
+      this.version !== this.host.currentVersion();
+    if (!keepVersion) this.version = "";
     this.enter("checking");
     try {
       const result = await this.updater.checkForUpdates();

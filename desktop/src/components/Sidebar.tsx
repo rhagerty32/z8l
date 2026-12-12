@@ -26,6 +26,7 @@ import {
   type AutoReadTarget,
 } from "../autoReadMenu";
 import { desktopAPI, type GmailUsage, type SyncPart } from "../desktopApi";
+import { SidebarUpdateCard } from "./SidebarUpdateCard";
 import { bulkMarkRead } from "../threadBulk";
 import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
 import { localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
@@ -816,6 +817,7 @@ export const Sidebar = memo(function Sidebar() {
     if (document.querySelector("[data-z8l-menu]")) return;
     if (!interactive && event.key !== "Escape") return;
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest(".sidebar-update")) return;
     const current = target?.closest<HTMLElement>("[data-sidebar-stop]") ?? null;
     if (isSidebarMenuKey(event)) {
       if (!current) return;
@@ -1443,6 +1445,7 @@ export const Sidebar = memo(function Sidebar() {
           {state.listFill ? (
             <SidebarSync fill={state.listFill} />
           ) : null}
+          <SidebarUpdateCard />
           <button
             ref={accountBtnRef}
             className={

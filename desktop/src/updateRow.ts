@@ -75,7 +75,10 @@ export function updateRowView(status: AppUpdateStatus | null, pending = false): 
       button: pending ? { label: "Checking…", action: null, primary: false, disabled: true } : CHECK(true),
     };
   }
-  const phase = pending && (status.phase === "idle" || status.phase === "current" || status.phase === "error") ? "checking" : status.phase;
+  const phase =
+    pending && (status.phase === "idle" || status.phase === "current" || status.phase === "error" || status.phase === "available")
+      ? "checking"
+      : status.phase;
   switch (phase) {
     case "checking":
       return {
@@ -83,6 +86,13 @@ export function updateRowView(status: AppUpdateStatus | null, pending = false): 
         warn: false,
         bar: null,
         button: { label: "Checking…", action: null, primary: false, disabled: true },
+      };
+    case "available":
+      return {
+        note: `Version ${status.version} is available`,
+        warn: false,
+        bar: null,
+        button: { label: "Update", action: "check", primary: true, disabled: !packaged },
       };
     case "downloading":
       return {

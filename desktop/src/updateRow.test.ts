@@ -47,6 +47,14 @@ test("verifying holds a full bar and no button action", () => {
   assert.equal(view.button.action, null);
 });
 
+test("an update that is found but not downloaded offers Update", () => {
+  const view = updateRowView({ ...base, phase: "available", version: "0.1.9" });
+  assert.equal(view.note, "Version 0.1.9 is available");
+  assert.deepEqual(view.button, { label: "Update", action: "check", primary: true, disabled: false });
+  assert.equal(view.bar, null);
+  assert.equal(updateRowView({ ...base, phase: "available", version: "0.1.9" }, true).note, "Checking for updates…");
+});
+
 test("ready offers Restart to update as the primary button", () => {
   const view = updateRowView({ ...base, phase: "ready", version: "0.1.9" });
   assert.equal(view.button.label, "Restart to update");

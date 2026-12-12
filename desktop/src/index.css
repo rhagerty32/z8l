@@ -1952,6 +1952,61 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   border-top: 0;
 }
 
+
+.sidebar-update {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 4px 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.sidebar-update-title {
+  font-size: var(--type-caption);
+  font-weight: 620;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.sidebar-update-detail {
+  font-size: var(--type-kicker);
+  line-height: 1.35;
+  color: var(--text-3);
+}
+
+.sidebar-update-detail.is-warn {
+  color: color-mix(in srgb, var(--danger) 72%, var(--text-2));
+}
+
+.sidebar-update-btn {
+  margin: 2px 0 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--action);
+  color: var(--action-ink);
+  font: inherit;
+  font-size: var(--type-kicker);
+  font-weight: 620;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.sidebar-update-btn:hover {
+  background: var(--action-hover);
+}
+
+.sidebar-update-btn:active {
+  background: var(--action-press);
+}
+
+.sidebar-update .update-progress {
+  margin: 2px 0 0;
+}
+
 .shell.is-vertical [data-slot="sidebar-container"].is-short-nav [data-slot="sidebar-content"]::after {
   content: "";
   position: sticky;
@@ -2011,6 +2066,10 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   text-align: center;
   font-size: var(--type-kicker);
   font-weight: 600;
+}
+
+[data-collapsible="icon"] .sidebar-update {
+  display: none;
 }
 
 [data-collapsible="icon"] .sidebar-account-header,

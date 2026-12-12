@@ -48,6 +48,11 @@ export function checkAndDownloadUpdate(): Promise<UpdateStatus> {
   return controller.check();
 }
 
+/** Look for a release without downloading it. The window calls this when it comes to the front. */
+export function probeForUpdate(): Promise<UpdateStatus> {
+  return controller.probe();
+}
+
 /** "Restart to update": quit, let Squirrel swap the app, and open the new version. */
 export function installDownloadedUpdate(): UpdateStatus {
   return controller.install();

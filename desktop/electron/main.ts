@@ -16,6 +16,7 @@ import {
   bindAppUpdater,
   checkAndDownloadUpdate,
   installDownloadedUpdate,
+  probeForUpdate,
   prepareQuitWithStagedUpdate,
 } from "./appUpdate.js";
 import { closeShouldHide, markQuitting } from "./quitState.js";
@@ -960,7 +961,10 @@ app.whenReady().then(() => {
     () => syncWorker.syncedHistoryID(),
   );
   const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
-  app.on("browser-window-focus", syncApnsPresence);
+  app.on("browser-window-focus", () => {
+    syncApnsPresence();
+    void probeForUpdate();
+  });
   app.on("browser-window-blur", () => {
     setTimeout(syncApnsPresence, 0);
   });

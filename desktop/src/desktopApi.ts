@@ -69,6 +69,7 @@ export type AppUpdatePhase =
   | "idle"
   | "checking"
   | "current"
+  | "available"
   | "downloading"
   | "verifying"
   | "ready"

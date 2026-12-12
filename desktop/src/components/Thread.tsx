@@ -24,7 +24,7 @@ import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { ArrowLeft, Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
-import { mailboxListTitle } from "../inboxSort";
+import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
 import { getRenameDialog, openRenameDialog, subscribeRenameDialog } from "../renameDialog";
@@ -832,26 +832,12 @@ export function Thread({
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
     >
-      {prefs.layoutMode === "single" && active && !popThreadQuery() ? (
-        <div className="thread-single-back">
-          <button
-            type="button"
-            className="thread-single-back-btn"
-            onClick={() => {
-              actions().backToMailboxList();
-              window.requestAnimationFrame(() => focusSelectedListRow());
-            }}
-          >
-            <ArrowLeft size={16} strokeWidth={2} aria-hidden />
-            <span>{mailboxListTitle(navState.nav, navState.gmailLabels, prefs.inboxSortMode)}</span>
-            <span className="thread-single-back-hint" aria-hidden>
-              Esc
-            </span>
-          </button>
-        </div>
-      ) : null}
       <header
-        className="thread-header"
+        className={
+          prefs.layoutMode === "single" && active && !popThreadQuery()
+            ? "thread-header is-single-pane"
+            : "thread-header"
+        }
         onContextMenu={(e) => {
           const sel = document.getSelection();
           const subject = e.currentTarget.querySelector(".thread-subject");
@@ -864,6 +850,22 @@ export function Thread({
           });
         }}
       >
+        {prefs.layoutMode === "single" && active && !popThreadQuery() ? (
+          <button
+            type="button"
+            className="thread-single-back-btn"
+            onClick={() => {
+              actions().backToMailboxList();
+              window.requestAnimationFrame(() => focusSelectedListRow());
+            }}
+          >
+            <ArrowLeft size={14} strokeWidth={2} aria-hidden />
+            <span>{mailboxBackLabel(navState.nav, navState.gmailLabels, prefs.inboxSortMode, searchQuery)}</span>
+            <span className="thread-single-back-hint" aria-hidden>
+              Esc
+            </span>
+          </button>
+        ) : null}
         <div className="thread-heading">
           <span
             className={canDragPane ? "thread-kicker thread-subject-handle" : "thread-kicker"}

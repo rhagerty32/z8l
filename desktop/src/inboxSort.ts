@@ -173,6 +173,16 @@ function filingLocal(email: string): boolean {
   return FILING_LOCAL.test(local);
 }
 
+export function mailboxBackLabel(
+  nav: Nav,
+  labels: GmailLabel[],
+  mode: InboxSortMode,
+  searchQuery = "",
+): string {
+  if (searchQuery.trim()) return "Back";
+  return mailboxListTitle(nav, labels, mode);
+}
+
 export function mailboxListTitle(
   nav: Nav,
   labels: GmailLabel[],

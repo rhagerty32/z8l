@@ -35,9 +35,13 @@ test("settings exposes three layout modes and pauses auto switch in single pane"
   assert.match(settings, /layoutMode: option\.id/);
   assert.match(settings, /layout-single-help/);
   assert.match(settings, /layout-auto-switch.*is-paused/s);
+  assert.match(settings, /layout-trigger-segment/);
+  assert.match(settings, /layout-auto-switch-row/);
 });
 
 test("thread view shows a back control in single pane", () => {
-  assert.match(read("components/Thread.tsx"), /thread-single-back/);
-  assert.match(read("components/Thread.tsx"), /backToMailboxList/);
+  const thread = read("components/Thread.tsx");
+  assert.match(thread, /thread-single-back-btn/);
+  assert.match(thread, /backToMailboxList/);
+  assert.match(thread, /mailboxBackLabel/);
 });

@@ -16,6 +16,7 @@ import { allowReplyFieldFocus } from "../replyFocus";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
+import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
@@ -867,6 +868,7 @@ export function Thread({
           <Icon name="frame" />
         </button>
       ) : null}
+      <TodoToggle conversationID={conversation.id} />
       <GrokBotHeaderButton conversation={conversation} />
       <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
       <button

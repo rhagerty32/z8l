@@ -63,6 +63,7 @@ export type ShortcutId =
   | "focusToast"
   | "archive"
   | "togglePin"
+  | "toggleTodo"
   | "toggleMute"
   | "copyThreadLink"
   | "popThread"
@@ -92,6 +93,7 @@ export type ShortcutId =
   | "openGo"
   | "navUnread"
   | "navWaiting"
+  | "navTodo"
   | "navPrimary"
   | "navSocial"
   | "navPromotions"
@@ -130,6 +132,7 @@ export type ShortcutId =
   | "goKeyInbox"
   | "goKeyUnread"
   | "goKeyWaiting"
+  | "goKeyTodo"
   | "goKeyFeed"
   | "goKeyPaper"
   | "goKeySent"
@@ -544,6 +547,13 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     default: { key: "s" },
   },
   {
+    id: "toggleTodo",
+    section: "thread",
+    label: "Mark / remove To do",
+    description: "Add or remove the To do label on the focused list row or the selected thread.",
+    default: { key: "t" },
+  },
+  {
     id: "toggleMute",
     section: "thread",
     label: "Mute / Unmute",
@@ -744,6 +754,13 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Waiting",
     description: "Show threads waiting on a reply.",
     default: { key: "1", meta: true, shift: true },
+  },
+  {
+    id: "navTodo",
+    section: "go",
+    label: "To do",
+    description: "Show the To do smart list. G then T.",
+    default: { key: "" },
   },
   {
     id: "navPrimary",
@@ -1010,7 +1027,8 @@ const GO_KEYS: [ShortcutId, string, string, string][] = [
   ["goKeyDrafts", "Drafts", "d", "Drafts"],
   ["goKeyArchive", "Archive", "a", "Archive"],
   ["goKeySpam", "Spam", "j", "Spam"],
-  ["goKeyTrash", "Trash", "t", "Trash"],
+  ["goKeyTodo", "To do", "t", "To do"],
+  ["goKeyTrash", "Trash", "x", "Trash"],
   ["goKeySnoozed", "Snoozed", "z", "Snoozed"],
   ["goKeyScheduled", "Scheduled", "c", "Scheduled sends"],
   ["goKeySettings", "Settings", ",", "Settings"],
@@ -1159,6 +1177,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   focusToast: ["global"],
   archive: ["list", "thread"],
   togglePin: ["list", "thread"],
+  toggleTodo: ["list", "thread"],
   toggleMute: ["list", "thread"],
   copyThreadLink: ["list", "thread"],
   popThread: ["list", "thread"],
@@ -1188,6 +1207,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   openGo: ["global"],
   navUnread: ["global"],
   navWaiting: ["global"],
+  navTodo: ["global"],
   navPrimary: ["global"],
   navSocial: ["global"],
   navPromotions: ["global"],
@@ -1226,6 +1246,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   goKeyInbox: ["go"],
   goKeyUnread: ["go"],
   goKeyWaiting: ["go"],
+  goKeyTodo: ["go"],
   goKeyFeed: ["go"],
   goKeyPaper: ["go"],
   goKeySent: ["go"],

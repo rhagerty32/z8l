@@ -239,6 +239,7 @@ export type Conversation = {
 export type Nav =
   | { kind: "unread" }
   | { kind: "waiting" }
+  | { kind: "todo" }
   | { kind: "snoozed" }
   | { kind: "scheduled" }
   | { kind: "all" }

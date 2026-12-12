@@ -259,6 +259,11 @@ export function alignPin(ids: string[], anchorId: string | null) {
   }, false);
 }
 
+export function bulkToggleTodo(ids: string[]) {
+  if (ids.length === 0) return;
+  for (const id of ids) void actions().toggleTodo(id);
+}
+
 export function alignMute(ids: string[], anchorId: string | null) {
   if (ids.length === 0) return;
   const anchor = anchorId && ids.includes(anchorId) ? anchorId : ids[0]!;

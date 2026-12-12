@@ -18,6 +18,7 @@ import {
   type ShortcutBinding,
 } from "../shortcuts";
 import { actions, type AppState } from "../store";
+import { sidebarUserLabels } from "../todo";
 import type { GmailLabel } from "../types";
 import {
   isUiPreviewEnv,
@@ -102,8 +103,8 @@ export function SettingsLabels({ state }: { state: AppState }) {
 
   const query = filter.trim().toLowerCase();
   const visible = query
-    ? state.gmailLabels.filter((label) => label.name.toLowerCase().includes(query))
-    : state.gmailLabels;
+    ? sidebarUserLabels(state.gmailLabels).filter((label) => label.name.toLowerCase().includes(query))
+    : sidebarUserLabels(state.gmailLabels);
   const visibleIds = visible.map((label) => label.id);
 
   const stopRecording = () => {

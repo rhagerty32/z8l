@@ -127,6 +127,15 @@ import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { remoteNavCount, type LabelCounts } from "./sidebarCounts";
 import {
+  findTodoLabel,
+  inTodoList,
+  isTodoBackingLabel,
+  resolveTodoLabelId,
+  TODO_GMAIL_LABEL_NAME,
+  todoRemoteCount,
+} from "./todo";
+import { autoRemoveTodoOnSend, restoreTodoAfterUnsend } from "./todoStore";
+import {
   clearSnoozeUntil,
   dismissSnoozeUnread,
   getResurfacedAt,
@@ -244,6 +253,8 @@ export type AppState = {
   gmailLabels: GmailLabel[];
   labelHotkeys: Record<string, ShortcutBinding>;
   queuedSendIDs: string[];
+  /** Thread that stays in To do until selection moves on after auto-remove on reply. */
+  todoLingerId: string | null;
 };
 
 /** What the sidebar counts and unread badges are computed from. */
@@ -360,6 +371,7 @@ let state: AppState = {
   gmailLabels: loadGmailLabels(),
   labelHotkeys: loadLabelHotkeys(),
   queuedSendIDs: [],
+  todoLingerId: null,
 };
 
 const listeners = new Set<() => void>();
@@ -1231,6 +1243,14 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
     if (!getAppPrefs().waitingEnabled) return false;
     return isWaiting(c, s);
   }
+  if (resolved.kind === "todo") {
+    const todoLabelId = resolveTodoLabelId(state.gmailLabels);
+    return inTodoList(c, {
+      todoLabelId,
+      lingerId: state.todoLingerId,
+      selectedId: state.selectedID,
+    });
+  }
   if (resolved.kind === "z8l") {
     if (foldSent && resolved.bucket === "imbox" && c.mailbox === "sent") return true;
     return c.mailbox === "inbox" && z8lBucketFor(c, s.messages[c.id] ?? []) === resolved.bucket;
@@ -1274,6 +1294,23 @@ export function unreadConversationIds(nav: Nav, s: CountState = state): string[]
 export function waitingCount(s: CountState): number {
   if (!getAppPrefs().waitingEnabled) return 0;
   return memoCount(s, "waiting", () => s.conversations.filter((c) => !isSnoozed(c.id) && isWaiting(c, s)).length);
+}
+
+export function todoCount(
+  s: CountState & { labelCounts?: LabelCounts | null; gmailLabels?: GmailLabel[]; todoLingerId?: string | null; selectedID?: string | null },
+): number {
+  const labels = s.gmailLabels ?? state.gmailLabels;
+  const todoLabelId = resolveTodoLabelId(labels);
+  const remote = todoRemoteCount(s.labelCounts ?? state.labelCounts, todoLabelId);
+  if (remote !== null) return remote;
+  const ctx = {
+    todoLabelId,
+    lingerId: s.todoLingerId ?? state.todoLingerId,
+    selectedId: s.selectedID ?? state.selectedID,
+  };
+  return memoCount(s, `todo|${todoLabelId ?? ""}`, () =>
+    s.conversations.filter((c) => !isSnoozed(c.id) && inTodoList(c, ctx)).length,
+  );
 }
 
 export function scheduledCount(s: CountState = state): number {
@@ -1329,13 +1366,17 @@ function overlaySnoozeUnread(conversations: Conversation[]): Conversation[] {
 }
 
 export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = state.gmailLabels): GmailLabel[] {
-  return (conversation.userLabelIDs ?? []).map((id) => {
-    const byID = labels.find((label) => label.id === id);
-    if (byID) return byID;
-    const needle = id.toLowerCase();
-    const byName = labels.find((label) => label.name.toLowerCase() === needle);
-    return byName ?? { id, name: id, type: "user" };
-  });
+  const todoId = resolveTodoLabelId(labels);
+  return (conversation.userLabelIDs ?? [])
+    .filter((id) => id !== todoId)
+    .map((id) => {
+      const byID = labels.find((label) => label.id === id);
+      if (byID) return byID;
+      const needle = id.toLowerCase();
+      const byName = labels.find((label) => label.name.toLowerCase() === needle);
+      return byName ?? { id, name: id, type: "user" };
+    })
+    .filter((label) => !isTodoBackingLabel(label));
 }
 
 function withLockedNames(people: Record<string, Person>): Record<string, Person> {
@@ -2384,6 +2425,59 @@ function finishRemoteSearch(gen: number, query: string, result: SearchMailResult
   });
 }
 
+function setTodoLinger(conversationID: string | null) {
+  if (state.todoLingerId === conversationID) return;
+  set({ todoLingerId: conversationID });
+}
+
+function addTodoLabel(conversationID: string, labelID: string) {
+  const conversation = state.conversations.find((c) => c.id === conversationID);
+  if (!conversation) return;
+  const current = conversation.userLabelIDs ?? [];
+  if (current.includes(labelID)) return;
+  const userLabelIDs = [...current, labelID];
+  persistConversationLabels(conversationID, userLabelIDs);
+  set({
+    conversations: state.conversations.map((c) => (c.id === conversationID ? { ...c, userLabelIDs } : c)),
+    todoLingerId: state.todoLingerId === conversationID ? null : state.todoLingerId,
+  });
+}
+
+function removeTodoLabel(conversationID: string, labelID: string) {
+  const conversation = state.conversations.find((c) => c.id === conversationID);
+  if (!conversation) return;
+  const current = conversation.userLabelIDs ?? [];
+  if (!current.includes(labelID)) return;
+  const userLabelIDs = current.filter((id) => id !== labelID);
+  persistConversationLabels(conversationID, userLabelIDs);
+  set({
+    conversations: state.conversations.map((c) => (c.id === conversationID ? { ...c, userLabelIDs } : c)),
+  });
+}
+
+function maybeAutoRemoveTodoOnOutgoing(conversation: Conversation, messageID: string) {
+  autoRemoveTodoOnSend({
+    conversation,
+    messageID,
+    gmailLabels: state.gmailLabels,
+    navKind: state.nav.kind,
+    selectedID: state.selectedID,
+    removeLabel: removeTodoLabel,
+    restoreLabel: addTodoLabel,
+    setLinger: setTodoLinger,
+    recordUndo: (undo, redo) => {
+      recordMailboxUndo(
+        {
+          label: "Removed from To do",
+          undo,
+          redo,
+        },
+        captureSelection(),
+      );
+    },
+  });
+}
+
 export function actions() {
   return {
     async connectGoogle() {
@@ -2467,6 +2561,7 @@ export function actions() {
         composing: false,
         spacesOpen: false,
         selectedID,
+        todoLingerId: nav.kind === "todo" ? state.todoLingerId : null,
         conversations: conversationsMarkingRead(state.conversations, clearIDs),
         messages: state.messages,
       });
@@ -2495,6 +2590,8 @@ export function actions() {
           ...prev,
           selectedID: id,
           composing: false,
+          todoLingerId:
+            prev.todoLingerId && prev.todoLingerId === prev.selectedID && id !== prev.selectedID ? null : prev.todoLingerId,
           conversations: conversationsMarkingRead(prev.conversations, clearID ? [clearID] : []),
           messages: prev.messages,
         }));
@@ -2771,6 +2868,7 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
+      maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
       enqueueSend({
         messageID: message.id,
         conversationID,
@@ -3167,6 +3265,8 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
+      const afterSchedule = getState().conversations.find((c) => c.id === conversationID);
+      if (afterSchedule) maybeAutoRemoveTodoOnOutgoing(afterSchedule, message.id);
       recordScheduleUndo(message.id);
       if (!showsMail(state)) return;
       const parent = conversation.forkParentID
@@ -3553,6 +3653,7 @@ export function actions() {
       queuedSends.delete(messageID);
       syncQueuedSendIDs();
       job.restore();
+      restoreTodoAfterUnsend(messageID, addTodoLabel);
       forgetMailboxUndo(`send:${messageID}`);
     },
 
@@ -3996,6 +4097,44 @@ export function actions() {
         restoreRemovedUserLabel(id, removed, previousMap, previousHotkeys);
         throw error;
       }
+    },
+
+    async ensureTodoLabel(): Promise<GmailLabel | null> {
+      const existing = findTodoLabel(state.gmailLabels);
+      if (existing) return existing;
+      if (!state.google || !desktopAPI()?.createUserLabel) return null;
+      try {
+        return await actions().createUserLabel(TODO_GMAIL_LABEL_NAME, { sync: true });
+      } catch {
+        return findTodoLabel(getState().gmailLabels);
+      }
+    },
+
+    async toggleTodo(conversationID?: string | null) {
+      const label = await actions().ensureTodoLabel();
+      if (!label) return;
+      const id = conversationID ?? state.selectedID;
+      if (!id) return;
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const current = conversation.userLabelIDs ?? [];
+      const adding = !current.includes(label.id);
+      const userLabelIDs = adding ? [...current, label.id] : current.filter((existing) => existing !== label.id);
+      const snap = captureSelection();
+      persistConversationLabels(id, userLabelIDs);
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
+        todoLingerId: !adding && state.todoLingerId === id ? null : state.todoLingerId,
+      });
+      pushThreadLabelDiff(id, current, userLabelIDs);
+      recordMailboxUndo(
+        {
+          label: adding ? "Marked To do" : "Removed from To do",
+          undo: () => actions().toggleTodo(id),
+          redo: () => actions().toggleTodo(id),
+        },
+        snap,
+      );
     },
 
     toggleUserLabel(labelID: string, conversationID?: string | null) {
@@ -4449,6 +4588,7 @@ function commitReviewedReply(conversationID: string) {
   set({
     messages: { ...stateNow.messages, [conversationID]: [...(stateNow.messages[conversationID] ?? []), message] },
   });
+  maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
   upsertScheduledSend({
     messageID: message.id,
     conversationID,

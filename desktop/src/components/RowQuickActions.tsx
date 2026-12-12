@@ -5,11 +5,13 @@ import { Icon } from "../icons";
 import { formatShortcut, getBinding } from "../shortcuts";
 import { popOutThread } from "../popThread";
 import { openThreadPicker } from "../threadPicker";
-import { alignMute, alignPin, bulkArchive, bulkMarkRead, bulkMarkUnread, bulkSpam, bulkTrash, idsTouching } from "../threadBulk";
+import { alignMute, alignPin, bulkArchive, bulkMarkRead, bulkMarkUnread, bulkSpam, bulkToggleTodo, bulkTrash, idsTouching } from "../threadBulk";
 import { installListInputMode } from "../rowQuickInput";
 import { subscribeThreadMultiSelect } from "../threadMultiSelect";
 import type { Conversation } from "../types";
-import { quickMeta, type QuickIcon, type QuickMeta, type RowQuickAction } from "../rowQuickActions";
+import { conversationHasTodo, resolveTodoLabelId } from "../todo";
+import { useAppPick } from "../store";
+import { quickMeta, quickTodoMeta, type QuickIcon, type QuickMeta, type RowQuickAction } from "../rowQuickActions";
 
 export type QuickResolved = Omit<QuickMeta, "icon" | "disabled" | "run"> & {
   icon: ReactNode;
@@ -29,14 +31,23 @@ function iconFor(icon: QuickIcon): ReactNode {
       return <BellOff {...lucide} />;
     case "popOut":
       return <AppWindow {...lucide} />;
+    case "todoList":
+      return <Icon name="todoList" size={13} />;
     default:
       return <Icon name={icon} size={SZ} />;
   }
 }
 
 /** Each action calls the same threadBulk / picker / pop-out function the keyboard handler and the right-click menu call. */
-export function resolveQuick(action: RowQuickAction, c: Conversation): QuickResolved | null {
-  const meta = quickMeta(action, { mailbox: c.mailbox, unread: c.unread, pinned: Boolean(c.pinnedAt), muted: isThreadMuted(c.id) });
+export function resolveQuick(
+  action: RowQuickAction,
+  c: Conversation,
+  todoLabelId: string | null,
+): QuickResolved | null {
+  const meta =
+    action === "todo"
+      ? quickTodoMeta(todoLabelId ? conversationHasTodo(c, todoLabelId) : false)
+      : quickMeta(action, { mailbox: c.mailbox, unread: c.unread, pinned: Boolean(c.pinnedAt), muted: isThreadMuted(c.id) });
   if (!meta) return null;
   const runs: Record<QuickMeta["run"], QuickResolved["run"]> = {
     none: () => {},
@@ -49,6 +60,7 @@ export function resolveQuick(action: RowQuickAction, c: Conversation): QuickReso
     spam: (ids) => bulkSpam(ids),
     trash: (ids) => bulkTrash(ids),
     pop: () => popOutThread(c.id),
+    todo: (ids) => bulkToggleTodo(ids),
   };
   return { ...meta, icon: iconFor(meta.icon), run: runs[meta.run] };
 }
@@ -56,6 +68,8 @@ export function resolveQuick(action: RowQuickAction, c: Conversation): QuickReso
 /** Two stacked icon buttons, absolutely placed in the row's 30px left gutter. Never in the tab order; never moves layout. */
 export function RowQuickActions({ conversation }: { conversation: Conversation }) {
   const prefs = useAppPrefs();
+  const { gmailLabels } = useAppPick(["gmailLabels"]);
+  const todoLabelId = resolveTodoLabelId(gmailLabels);
   const slots = prefs.rowQuickActions;
   // A number, so a row only re-renders when how many threads its buttons touch changes (checked set grew or shrank).
   const touching = useSyncExternalStore(
@@ -67,14 +81,26 @@ export function RowQuickActions({ conversation }: { conversation: Conversation }
   if (slots.top === "none" && slots.bottom === "none") return null;
   return (
     <div className="conv-quick" role="group" aria-label="Quick actions">
-      <QuickButton slot="top" action={slots.top} conversation={conversation} touching={touching} />
-      <QuickButton slot="bottom" action={slots.bottom} conversation={conversation} touching={touching} />
+      <QuickButton slot="top" action={slots.top} conversation={conversation} touching={touching} todoLabelId={todoLabelId} />
+      <QuickButton slot="bottom" action={slots.bottom} conversation={conversation} touching={touching} todoLabelId={todoLabelId} />
     </div>
   );
 }
 
-function QuickButton({ slot, action, conversation, touching }: { slot: "top" | "bottom"; action: RowQuickAction; conversation: Conversation; touching: number }) {
-  const r = resolveQuick(action, conversation);
+function QuickButton({
+  slot,
+  action,
+  conversation,
+  touching,
+  todoLabelId,
+}: {
+  slot: "top" | "bottom";
+  action: RowQuickAction;
+  conversation: Conversation;
+  touching: number;
+  todoLabelId: string | null;
+}) {
+  const r = resolveQuick(action, conversation, todoLabelId);
   if (!r) return <span className="conv-quick-btn is-empty" aria-hidden="true" />;
   const label = touching > 1 && !r.disabled ? `${r.label} ${touching} threads` : r.label;
   const button = (

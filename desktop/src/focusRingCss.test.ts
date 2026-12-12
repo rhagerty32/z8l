@@ -115,6 +115,8 @@ const KEYCAP_ALLOWED = new Set([
   "SettingsLabels.tsx", // the label shortcut binder chip
   "KeyboardHelp.tsx", // the shortcut reference sheet
   "GoHint.tsx", // the go-to chooser: its keys are the choices
+  "TodoToggle.tsx", // thread header To do pill: Figma shows the T keycap on the control
+  "ActionToasts.tsx", // auto-remove toast: Undo shows ⌘Z beside the action
 ]);
 
 test("shortcut hint chips only render on shortcut screens", () => {

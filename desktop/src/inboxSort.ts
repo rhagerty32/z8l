@@ -191,6 +191,7 @@ export function mailboxListTitle(
   const resolved = resolveNav(nav, mode);
   if (resolved.kind === "unread") return "Unread";
   if (resolved.kind === "waiting") return "Waiting";
+  if (resolved.kind === "todo") return "To do";
   if (resolved.kind === "snoozed") return "Snoozed";
   if (resolved.kind === "scheduled") return "Scheduled";
   if (resolved.kind === "all") return "All Mail";

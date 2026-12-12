@@ -48,5 +48,6 @@ export function remoteNavCount(counts: LabelCounts | null | undefined, nav: Nav)
     const row = counts[nav.id];
     return row ? row.threadsUnread : null;
   }
+  if (nav.kind === "todo") return null;
   return null;
 }

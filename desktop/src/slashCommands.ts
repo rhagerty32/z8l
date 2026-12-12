@@ -636,17 +636,7 @@ export function slashQueryAtCaret(root: HTMLElement): ReturnType<typeof slashQue
  * Dummy `sendReply` already uses the reply-to override on the local message
  * and clears both maps. It does not persist labels.
  */
-export function recipientsForSend(opts: {
-  participantEmails: string[];
-  selfEmail: string | undefined;
-  replyToEmails: string[] | undefined;
-}): string[] {
-  const self = opts.selfEmail?.toLowerCase();
-  if (opts.replyToEmails) {
-    return opts.replyToEmails.map((email) => email.trim().toLowerCase()).filter(Boolean);
-  }
-  return opts.participantEmails.filter((email) => email.toLowerCase() !== self);
-}
+export { recipientsForSend } from "./replyRecipients";
 
 export function pendingLabelIDs(labels: SlashLabel[]): string[] {
   return labels.map((label) => label.id).filter((id) => id.length > 0);

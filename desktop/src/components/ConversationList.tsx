@@ -23,6 +23,7 @@ import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFo
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
 import { actions, leaveThreadHover, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
+import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
@@ -1190,6 +1191,10 @@ const ConversationRow = memo(function ConversationRow({
   const faceScheduled = !loaded && Boolean(conversation.scheduledAt);
   const faceDraft = !loaded && Boolean(conversation.hasDraft) && !conversation.scheduledAt;
   const rowLabels = userLabelsOn(conversation, labels);
+  const todoLabelId = resolveTodoLabelId(labels);
+  const todoOn = conversationHasTodo(conversation, todoLabelId);
+  const { todoLingerId } = useAppPick(["todoLingerId"]);
+  const todoLinger = todoLingerId === conversation.id;
   const geo = threadRowGeometry(tl, wide);
   const geometry = { avatar: ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1] };
   const face = tl.avatars ? (pinPeopleFor(state, conversation)[0] ?? null) : null;
@@ -1216,6 +1221,7 @@ const ConversationRow = memo(function ConversationRow({
         conversation.unread ? "is-unread" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        todoLinger ? "is-todo-linger" : "",
       ].join(" ")}
       data-conversation-id={conversation.id}
       role="button"
@@ -1300,7 +1306,21 @@ const ConversationRow = memo(function ConversationRow({
         }
         attachCount={attachCount}
         messageCount={messageCount}
-        labels={rowLabels.length > 0 ? <ListLabelChips labels={rowLabels} /> : undefined}
+        labels={
+          todoLinger ? (
+            <span className="conv-todo-chip is-replied" title="Replied and removed from To do">
+              <Icon name="todoCheck" size={10} />
+              Replied · removed
+            </span>
+          ) : todoOn ? (
+            <span className="conv-todo-chip" title="To do">
+              <Icon name="todoList" size={10} />
+              To do
+            </span>
+          ) : rowLabels.length > 0 ? (
+            <ListLabelChips labels={rowLabels} />
+          ) : undefined
+        }
         avatar={face ? <Avatar person={face} size={geometry.avatar} /> : null}
         more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />}
       />
@@ -1490,6 +1510,7 @@ function emptyView(
   const nav = resolveNav(state.nav, mode);
   if (nav.kind === "unread") return { title: "You’re caught up", tone: "default", art: "caught-up", action: "inbox" };
   if (nav.kind === "waiting") return { title: "Nothing waiting", tone: "default", art: "waiting", action: "inbox" };
+  if (nav.kind === "todo") return { title: "Nothing to do", tone: "default", art: "caught-up", action: "inbox" };
   if (nav.kind === "snoozed") return { title: "Nothing snoozed", tone: "default", art: "snoozed", action: "inbox" };
   if (nav.kind === "scheduled") return { title: "Nothing scheduled", tone: "default", art: "scheduled", action: "inbox" };
   if (nav.kind === "all") return { title: "All Mail is empty", tone: "default", art: "inbox-empty", action: "compose" };

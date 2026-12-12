@@ -38,7 +38,7 @@ test("go to sequences use one second key each", () => {
   assert.equal(new Set(keys).size, keys.length);
   assert.deepEqual(
     keys,
-    ["i", "u", "w", "f", "p", "s", "d", "a", "j", "t", "z", "c", ","],
+    ["i", "u", "w", "t", "f", "p", "s", "d", "a", "j", "x", "z", "c", ","],
   );
 });
 

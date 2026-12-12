@@ -16,8 +16,9 @@ import { allowReplyFieldFocus } from "../replyFocus";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
+import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
-import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, replyToTarget, selfEmailSet } from "../person";
+import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
 import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
@@ -85,6 +86,13 @@ import {
   type SenderDigestItem,
   type ThreadRunStyle,
 } from "../threadDisplay";
+import {
+  decideThreadOpenScrollTarget,
+  elementOffsetInScroller,
+  firstUnreadMessageId,
+  scrollTopForFirstUnread,
+  shouldPinThreadOnResize,
+} from "../threadOpenScroll";
 import type { Conversation, Message, Person } from "../types";
 import { inviteBodyPlan } from "../invites/inviteBody";
 import { isCalendarAttachment } from "../invites/inviteAttachments";
@@ -132,6 +140,8 @@ import {
 } from "../reactionRules";
 import { pushActionToast } from "../actionToast";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
+import { isHubSpotLoggingBccEmail } from "../hubspotStore";
+import { replyAllFromMessage, replyFromMessage } from "../replyRecipients";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
 import { NewMessagePill } from "./NewMessagePill";
@@ -236,7 +246,7 @@ export function Thread({
   const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
   const renaming = rename?.id === conversation.id && rename.surface === "thread";
   const others = conversation.participantEmails
-    .filter((e) => !selfEmails.has(e.toLowerCase()))
+    .filter((e) => !selfEmails.has(e.toLowerCase()) && !isHubSpotLoggingBccEmail(e))
     .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
   const allMessages = state.messages[conversation.id] ?? [];
@@ -407,12 +417,25 @@ export function Thread({
   const currentHit =
     workspaceFind.current?.conversationID === conversation.id ? workspaceFind.current : null;
   const stickToBottom = useRef(true);
+  const blockResizePin = useRef(false);
+  const openScrollPending = useRef<{
+    threadID: string;
+    firstUnreadID: string | null;
+    done: boolean;
+  } | null>(null);
   const openedThreadID = useRef(conversation.id);
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
   if (openedThreadID.current !== conversation.id) {
     openedThreadID.current = conversation.id;
     stickToBottom.current = true;
+    const firstUnreadID = firstUnreadMessageId(messages, allMessages);
+    openScrollPending.current = {
+      threadID: conversation.id,
+      firstUnreadID,
+      done: false,
+    };
+    blockResizePin.current = firstUnreadID !== null;
   }
   const motion = useThreadMotion({
     threadID: conversation.id,
@@ -428,12 +451,6 @@ export function Thread({
     if (findOpen && findQuery.trim()) return EMPTY_SEARCH_TERMS;
     return searchHighlightTerms(searchQuery);
   }, [findOpen, findQuery, searchQuery]);
-
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el || findOpenRef.current) return;
-    scrollThreadToEnd(el);
-  }, [conversation.id]);
 
   useEffect(() => {
     void loadThreadMotion()
@@ -512,18 +529,98 @@ export function Thread({
     restoreContextMenuFocus(opener);
   }, [conversation.id, rawSeed]);
 
+  useLayoutEffect(() => {
+    const pending = openScrollPending.current;
+    const el = scroller.current;
+    if (!el || findOpenRef.current) return;
+    if (personSeed.mode !== "off" && personSeed.surface === "thread") return;
+    if (attachSeed.mode !== "off") return;
+    if (htmlSeed.mode !== "off") return;
+    if (rawSeed.mode !== "off" && rawSeed.mode !== "return") return;
+    if (!pending || pending.threadID !== conversation.id) {
+      scrollThreadToEnd(el);
+      return;
+    }
+    if (pending.done) return;
+
+    const firstUnreadID = pending.firstUnreadID;
+    if (firstUnreadID) {
+      const digest = digestContaining(firstUnreadID, presented);
+      if (digest && !expandedDigestIDs.has(digest.id)) return;
+      const branch = runContaining(firstUnreadID, items);
+      if (branch && branch.entries.length >= 3 && !expandedBranchIDs.has(branch.id)) return;
+    }
+
+    pending.done = true;
+
+    if (!firstUnreadID) {
+      stickToBottom.current = true;
+      blockResizePin.current = false;
+      scrollThreadToEnd(el);
+      return;
+    }
+
+    const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(firstUnreadID)}"]`);
+    if (!messageEl) {
+      stickToBottom.current = true;
+      blockResizePin.current = false;
+      scrollThreadToEnd(el);
+      return;
+    }
+
+    const scrollerBox = el.getBoundingClientRect();
+    const messageBox = messageEl.getBoundingClientRect();
+    const offsetTop = elementOffsetInScroller(scrollerBox.top, el.scrollTop, messageBox.top);
+    const scrollTarget = decideThreadOpenScrollTarget(firstUnreadID, {
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      firstUnreadOffsetTop: offsetTop,
+      firstUnreadHeight: messageEl.offsetHeight,
+    });
+    if (scrollTarget === "bottom") {
+      stickToBottom.current = true;
+      blockResizePin.current = false;
+      scrollThreadToEnd(el);
+      return;
+    }
+
+    stickToBottom.current = false;
+    blockResizePin.current = true;
+    el.scrollTop = scrollTopForFirstUnread(offsetTop);
+  }, [
+    conversation.id,
+    expandedDigestIDs,
+    expandedBranchIDs,
+    presented,
+    items,
+    personSeed,
+    attachSeed,
+    htmlSeed,
+    rawSeed,
+  ]);
+
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const onScroll = () => {
-      stickToBottom.current = threadScrolledToEnd(el);
+      const atEnd = threadScrolledToEnd(el);
+      stickToBottom.current = atEnd;
+      if (atEnd) blockResizePin.current = false;
       noteThreadScrolling();
     };
     const onWheel = () => {
       noteThreadScrolling();
     };
     const pinIfStuck = () => {
-      if (findOpenRef.current || !stickToBottom.current) return;
+      if (
+        !shouldPinThreadOnResize({
+          stickToBottom: stickToBottom.current,
+          blockResizePin: blockResizePin.current,
+          findOpen: findOpenRef.current,
+        })
+      ) {
+        return;
+      }
       scrollThreadToEnd(el);
     };
     const inner = el.firstElementChild;
@@ -563,8 +660,11 @@ export function Thread({
     setSuggesting(false);
     setDismissed(false);
     setDraftError(null);
-    setExpandedBranchIDs(new Set());
-    setExpandedDigestIDs(new Set());
+    const firstUnread = firstUnreadMessageId(messages, allMessages);
+    const digest = firstUnread ? digestContaining(firstUnread, presented) : null;
+    const branch = firstUnread ? runContaining(firstUnread, items) : null;
+    setExpandedBranchIDs(branch && branch.entries.length >= 3 ? new Set([branch.id]) : new Set());
+    setExpandedDigestIDs(digest ? new Set([digest.id]) : new Set());
     setThreadView(filesPreview().rail ? "files" : "messages");
     setThreadRaw(null);
     if (rawSeed.mode === "off" || rawSeed.mode === "return") {
@@ -743,13 +843,19 @@ export function Thread({
   const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
   const storedTo = state.replyToEmailsByThread[conversation.id];
   const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
+  const defaultAddressing = {
+    ...(lastOther
+      ? replyAllFromMessage(lastOther, state.account?.email)
+      : replyAddressing({ mode: "replyAll", room, primary: room[0] })),
+    bcc: [] as string[],
+  };
   const addressing = addressingCustomized
     ? {
         to: uniquedEmails(storedTo ?? []),
         cc: uniquedEmails(state.replyCcByThread?.[conversation.id] ?? []),
         bcc: uniquedEmails(state.replyBccByThread?.[conversation.id] ?? []),
       }
-    : replyAddressing({ mode: "replyAll", room, primary: lastOther?.from ?? room[0] });
+    : defaultAddressing;
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
   const threadActions = (
     <div className="thread-actions">
@@ -764,6 +870,7 @@ export function Thread({
           <Icon name="frame" />
         </button>
       ) : null}
+      <TodoToggle conversationID={conversation.id} />
       <GrokBotHeaderButton conversation={conversation} />
       <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
       <button
@@ -2826,38 +2933,11 @@ function replyAround(
   conversation: Conversation,
   message: Message,
   mode: "reply" | "replyAll",
-  items: TimelineItem[],
+  _items: TimelineItem[],
 ) {
-  const selfEmails = selfEmailSet(state.account);
-  const isSelf = (email: string) => selfEmails.has(email.toLowerCase());
-  const mine = isOwnMessage(message, selfEmails);
-  // Gmail answers a message's Reply-To, not its From, when it has one (a no-reply address with a support Reply-To).
-  const replyTarget = replyToTarget(message, selfEmails);
-  const messagePeople = uniquedEmails(
-    [message.from, ...message.recipientEmails].filter((email) => email.includes("@")),
-  );
-  const run = runContaining(message.id, items);
-  const branchRoom = run ? [...run.key.emails] : [];
-  const roomSource = branchRoom.length === 0 ? [...conversation.participantEmails, ...messagePeople] : branchRoom;
-  const room = uniquedEmails(roomSource).filter((email) => !isSelf(email));
-  const messageOthers = messagePeople.filter((email) => !isSelf(email));
-  const primary = replyTarget
-    ? replyTarget
-    : !mine && message.from.includes("@") && !isSelf(message.from)
-      ? message.from.toLowerCase()
-      : (messageOthers[0] ?? room[0]);
-  let to: string[];
-  let cc: string[] = [];
-  if (mode === "reply") {
-    const targets = messageOthers.length ? messageOthers : room;
-    to = replyTarget ? [replyTarget] : primary && targets.includes(primary) ? [primary] : targets;
-  } else if (primary) {
-    to = [primary];
-    const sender = message.from.toLowerCase();
-    cc = room.filter((email) => email !== primary && !(replyTarget && email === sender));
-  } else {
-    to = room;
-  }
+  const selfEmail = state.account?.email;
+  const { to, cc } =
+    mode === "reply" ? replyFromMessage(message, selfEmail) : replyAllFromMessage(message, selfEmail);
   actions().setReplyAddressing(conversation.id, { to, cc, bcc: [] });
   allowReplyFieldFocus();
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());

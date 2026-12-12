@@ -42,6 +42,11 @@ export function Icon({
     | "schedule"
     | "noReply"
     | "waiting"
+    | "todo"
+    | "todoList"
+    | "todoCircle"
+    | "todoCircleCheck"
+    | "todoCheck"
     | "more";
   size?: number;
 }) {
@@ -339,6 +344,43 @@ export function Icon({
         <svg {...props}>
           <path d="M9 17 4 12l5-5" />
           <path d="M4 12h10a4 4 0 0 1 4 4v2" />
+        </svg>
+      );
+    case "todo":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8.25" />
+          <path className="todo-check" d="m8.2 12.1 2.4 2.4 5.2-5.4" />
+        </svg>
+      );
+    case "todoList":
+      return (
+        <svg {...props}>
+          <path d="M9 6h12" />
+          <path d="M9 12h12" />
+          <path d="M9 18h12" />
+          <circle cx="5" cy="6" r="1.35" fill="currentColor" stroke="none" />
+          <circle cx="5" cy="12" r="1.35" fill="currentColor" stroke="none" />
+          <circle cx="5" cy="18" r="1.35" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "todoCircle":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8.25" />
+        </svg>
+      );
+    case "todoCircleCheck":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="8.25" />
+          <path d="m8.2 12.1 2.4 2.4 5.2-5.4" />
+        </svg>
+      );
+    case "todoCheck":
+      return (
+        <svg {...props}>
+          <path d="m7.5 12.2 2.2 2.1 6.5-6.3" />
         </svg>
       );
     case "noReply":

@@ -113,7 +113,8 @@ import {
   saveComposeDraft,
 } from "./composeDrafts";
 import { looksLikeHtml } from "./emailHtml";
-import { pendingLabelIDs, recipientsForSend, type SlashLabel } from "./slashCommands";
+import { pendingLabelIDs, type SlashLabel } from "./slashCommands";
+import { anchorMessageForReply, recipientsForSend, replyAllFromMessage, replyFromMessage } from "./replyRecipients";
 import {
   clearWaitingDismiss,
   dismissWaiting,
@@ -126,6 +127,15 @@ import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { remoteNavCount, type LabelCounts } from "./sidebarCounts";
+import {
+  findTodoLabel,
+  inTodoList,
+  isTodoBackingLabel,
+  resolveTodoLabelId,
+  TODO_GMAIL_LABEL_NAME,
+  todoRemoteCount,
+} from "./todo";
+import { autoRemoveTodoOnSend, restoreTodoAfterUnsend } from "./todoStore";
 import {
   clearSnoozeUntil,
   dismissSnoozeUnread,
@@ -244,6 +254,8 @@ export type AppState = {
   gmailLabels: GmailLabel[];
   labelHotkeys: Record<string, ShortcutBinding>;
   queuedSendIDs: string[];
+  /** Thread that stays in To do until selection moves on after auto-remove on reply. */
+  todoLingerId: string | null;
 };
 
 /** What the sidebar counts and unread badges are computed from. */
@@ -360,6 +372,7 @@ let state: AppState = {
   gmailLabels: loadGmailLabels(),
   labelHotkeys: loadLabelHotkeys(),
   queuedSendIDs: [],
+  todoLingerId: null,
 };
 
 const listeners = new Set<() => void>();
@@ -1251,6 +1264,14 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
     if (!getAppPrefs().waitingEnabled) return false;
     return isWaiting(c, s);
   }
+  if (resolved.kind === "todo") {
+    const todoLabelId = resolveTodoLabelId(state.gmailLabels);
+    return inTodoList(c, {
+      todoLabelId,
+      lingerId: state.todoLingerId,
+      selectedId: state.selectedID,
+    });
+  }
   if (resolved.kind === "z8l") {
     if (foldSent && resolved.bucket === "imbox" && c.mailbox === "sent") return true;
     return c.mailbox === "inbox" && z8lBucketFor(c, s.messages[c.id] ?? []) === resolved.bucket;
@@ -1294,6 +1315,23 @@ export function unreadConversationIds(nav: Nav, s: CountState = state): string[]
 export function waitingCount(s: CountState): number {
   if (!getAppPrefs().waitingEnabled) return 0;
   return memoCount(s, "waiting", () => s.conversations.filter((c) => !isSnoozed(c.id) && isWaiting(c, s)).length);
+}
+
+export function todoCount(
+  s: CountState & { labelCounts?: LabelCounts | null; gmailLabels?: GmailLabel[]; todoLingerId?: string | null; selectedID?: string | null },
+): number {
+  const labels = s.gmailLabels ?? state.gmailLabels;
+  const todoLabelId = resolveTodoLabelId(labels);
+  const remote = todoRemoteCount(s.labelCounts ?? state.labelCounts, todoLabelId);
+  if (remote !== null) return remote;
+  const ctx = {
+    todoLabelId,
+    lingerId: s.todoLingerId ?? state.todoLingerId,
+    selectedId: s.selectedID ?? state.selectedID,
+  };
+  return memoCount(s, `todo|${todoLabelId ?? ""}`, () =>
+    s.conversations.filter((c) => !isSnoozed(c.id) && inTodoList(c, ctx)).length,
+  );
 }
 
 export function scheduledCount(s: CountState = state): number {
@@ -1349,13 +1387,17 @@ function overlaySnoozeUnread(conversations: Conversation[]): Conversation[] {
 }
 
 export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = state.gmailLabels): GmailLabel[] {
-  return (conversation.userLabelIDs ?? []).map((id) => {
-    const byID = labels.find((label) => label.id === id);
-    if (byID) return byID;
-    const needle = id.toLowerCase();
-    const byName = labels.find((label) => label.name.toLowerCase() === needle);
-    return byName ?? { id, name: id, type: "user" };
-  });
+  const todoId = resolveTodoLabelId(labels);
+  return (conversation.userLabelIDs ?? [])
+    .filter((id) => id !== todoId)
+    .map((id) => {
+      const byID = labels.find((label) => label.id === id);
+      if (byID) return byID;
+      const needle = id.toLowerCase();
+      const byName = labels.find((label) => label.name.toLowerCase() === needle);
+      return byName ?? { id, name: id, type: "user" };
+    })
+    .filter((label) => !isTodoBackingLabel(label));
 }
 
 function withLockedNames(people: Record<string, Person>): Record<string, Person> {
@@ -2399,6 +2441,59 @@ function finishRemoteSearch(gen: number, query: string, result: SearchMailResult
   });
 }
 
+function setTodoLinger(conversationID: string | null) {
+  if (state.todoLingerId === conversationID) return;
+  set({ todoLingerId: conversationID });
+}
+
+function addTodoLabel(conversationID: string, labelID: string) {
+  const conversation = state.conversations.find((c) => c.id === conversationID);
+  if (!conversation) return;
+  const current = conversation.userLabelIDs ?? [];
+  if (current.includes(labelID)) return;
+  const userLabelIDs = [...current, labelID];
+  persistConversationLabels(conversationID, userLabelIDs);
+  set({
+    conversations: state.conversations.map((c) => (c.id === conversationID ? { ...c, userLabelIDs } : c)),
+    todoLingerId: state.todoLingerId === conversationID ? null : state.todoLingerId,
+  });
+}
+
+function removeTodoLabel(conversationID: string, labelID: string) {
+  const conversation = state.conversations.find((c) => c.id === conversationID);
+  if (!conversation) return;
+  const current = conversation.userLabelIDs ?? [];
+  if (!current.includes(labelID)) return;
+  const userLabelIDs = current.filter((id) => id !== labelID);
+  persistConversationLabels(conversationID, userLabelIDs);
+  set({
+    conversations: state.conversations.map((c) => (c.id === conversationID ? { ...c, userLabelIDs } : c)),
+  });
+}
+
+function maybeAutoRemoveTodoOnOutgoing(conversation: Conversation, messageID: string) {
+  autoRemoveTodoOnSend({
+    conversation,
+    messageID,
+    gmailLabels: state.gmailLabels,
+    navKind: state.nav.kind,
+    selectedID: state.selectedID,
+    removeLabel: removeTodoLabel,
+    restoreLabel: addTodoLabel,
+    setLinger: setTodoLinger,
+    recordUndo: (undo, redo) => {
+      recordMailboxUndo(
+        {
+          label: "Removed from To do",
+          undo,
+          redo,
+        },
+        captureSelection(),
+      );
+    },
+  });
+}
+
 export function actions() {
   return {
     async connectGoogle() {
@@ -2483,6 +2578,7 @@ export function actions() {
         composing: false,
         spacesOpen: false,
         selectedID,
+        todoLingerId: nav.kind === "todo" ? state.todoLingerId : null,
         conversations: conversationsMarkingRead(state.conversations, clearIDs),
         messages: state.messages,
       });
@@ -2511,6 +2607,8 @@ export function actions() {
           ...prev,
           selectedID: id,
           composing: false,
+          todoLingerId:
+            prev.todoLingerId && prev.todoLingerId === prev.selectedID && id !== prev.selectedID ? null : prev.todoLingerId,
           conversations: conversationsMarkingRead(prev.conversations, clearID ? [clearID] : []),
           messages: prev.messages,
         }));
@@ -2710,12 +2808,7 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = signForSend(state.account.email, html, true);
-      const toEmails = recipientsForSend({
-        participantEmails: conversation.participantEmails,
-        selfEmail: state.account.email,
-        replyToEmails: state.replyToEmailsByThread[conversationID],
-      });
-      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const { to: toEmails, cc: ccEmails } = replyAddressingForSend(conversation, conversationID);
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
       const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
       const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
@@ -2734,6 +2827,8 @@ export function actions() {
         body: signed,
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails,
+        toEmails,
+        ccEmails,
         bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments,
       };
@@ -2772,7 +2867,8 @@ export function actions() {
         subject: conversation.subject,
         html: signed,
         from: state.account.email,
-        to: uniqueMailAddresses([...toEmails, ...ccEmails]),
+        to: uniqueMailAddresses(toEmails),
+        cc: uniqueMailAddresses(ccEmails),
         associations: takeHubSpotAssociations(conversationID),
       };
       const restoreReply = () => {
@@ -2800,6 +2896,7 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
+      maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
       enqueueSend({
         messageID: message.id,
         conversationID,
@@ -3025,7 +3122,8 @@ export function actions() {
         subject: state.compose.subject.trim(),
         html: signed,
         from: state.account.email,
-        to: uniqueMailAddresses([...toList, ...cc]),
+        to: uniqueMailAddresses(toList),
+        cc: uniqueMailAddresses(cc),
         associations: takeHubSpotAssociations("new"),
       };
       releaseOpenComposeDraft();
@@ -3112,12 +3210,7 @@ export function actions() {
       if (!conversation) return;
       const now = new Date().toISOString();
       const signed = signForSend(state.account.email, html, true);
-      const toEmails = recipientsForSend({
-        participantEmails: conversation.participantEmails,
-        selfEmail: state.account.email,
-        replyToEmails: state.replyToEmailsByThread[conversationID],
-      });
-      const ccEmails = state.replyCcByThread[conversationID] ?? [];
+      const { to: toEmails, cc: ccEmails } = replyAddressingForSend(conversation, conversationID);
       const composerBcc = state.replyBccByThread[conversationID] ?? [];
       const recipientEmails = uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]);
       const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
@@ -3136,6 +3229,8 @@ export function actions() {
         body: signed,
         htmlBody: looksLikeHtml(signed) ? signed : undefined,
         recipientEmails,
+        toEmails,
+        ccEmails,
         bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments,
         isDraft: true,
@@ -3198,6 +3293,8 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
+      const afterSchedule = getState().conversations.find((c) => c.id === conversationID);
+      if (afterSchedule) maybeAutoRemoveTodoOnOutgoing(afterSchedule, message.id);
       recordScheduleUndo(message.id);
       if (!showsMail(state)) return;
       const parent = conversation.forkParentID
@@ -3584,6 +3681,7 @@ export function actions() {
       queuedSends.delete(messageID);
       syncQueuedSendIDs();
       job.restore();
+      restoreTodoAfterUnsend(messageID, addTodoLabel);
       forgetMailboxUndo(`send:${messageID}`);
     },
 
@@ -4029,6 +4127,44 @@ export function actions() {
       }
     },
 
+    async ensureTodoLabel(): Promise<GmailLabel | null> {
+      const existing = findTodoLabel(state.gmailLabels);
+      if (existing) return existing;
+      if (!state.google || !desktopAPI()?.createUserLabel) return null;
+      try {
+        return await actions().createUserLabel(TODO_GMAIL_LABEL_NAME, { sync: true });
+      } catch {
+        return findTodoLabel(getState().gmailLabels);
+      }
+    },
+
+    async toggleTodo(conversationID?: string | null) {
+      const label = await actions().ensureTodoLabel();
+      if (!label) return;
+      const id = conversationID ?? state.selectedID;
+      if (!id) return;
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const current = conversation.userLabelIDs ?? [];
+      const adding = !current.includes(label.id);
+      const userLabelIDs = adding ? [...current, label.id] : current.filter((existing) => existing !== label.id);
+      const snap = captureSelection();
+      persistConversationLabels(id, userLabelIDs);
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
+        todoLingerId: !adding && state.todoLingerId === id ? null : state.todoLingerId,
+      });
+      pushThreadLabelDiff(id, current, userLabelIDs);
+      recordMailboxUndo(
+        {
+          label: adding ? "Marked To do" : "Removed from To do",
+          undo: () => actions().toggleTodo(id),
+          redo: () => actions().toggleTodo(id),
+        },
+        snap,
+      );
+    },
+
     toggleUserLabel(labelID: string, conversationID?: string | null) {
       const id = conversationID ?? state.selectedID;
       if (!id) return;
@@ -4117,24 +4253,17 @@ export function actions() {
     applyReplyMode(threadID: string, mode: "reply" | "replyAll") {
       const conversation = state.conversations.find((item) => item.id === threadID);
       if (!conversation) return;
-      const self = state.account?.email.toLowerCase();
-      const room = uniqueMailAddresses(
-        conversation.participantEmails.filter((email) => email.toLowerCase() !== self),
-      );
-      const lastOther = [...(state.messages[threadID] ?? [])]
-        .reverse()
-        .find((message) => message.from.toLowerCase() !== self);
-      const primary = (lastOther?.from ?? room[0] ?? "").toLowerCase();
-      let to: string[];
-      let cc: string[] = [];
-      if (mode === "reply") {
-        to = primary && room.includes(primary) ? [primary] : room;
-      } else if (primary && room.includes(primary)) {
-        to = [primary];
-        cc = room.filter((email) => email !== primary);
-      } else {
-        to = room;
-      }
+      const self = state.account?.email;
+      const anchor = anchorMessageForReply(state.messages[threadID] ?? [], self);
+      const { to, cc } = anchor
+        ? mode === "reply"
+          ? replyFromMessage(anchor, self)
+          : replyAllFromMessage(anchor, self)
+        : recipientsForSend({
+            participantEmails: conversation.participantEmails,
+            selfEmail: self,
+            replyMode: mode,
+          });
       const replyTo = { ...state.replyToEmailsByThread };
       const replyCc = { ...state.replyCcByThread };
       const replyBcc = { ...state.replyBccByThread };
@@ -4464,12 +4593,7 @@ function commitReviewedReply(conversationID: string) {
   if (!conversation) return;
   const now = new Date().toISOString();
   const signed = signForSend(stateNow.account.email, html, true);
-  const toEmails = recipientsForSend({
-    participantEmails: conversation.participantEmails,
-    selfEmail: stateNow.account.email,
-    replyToEmails: stateNow.replyToEmailsByThread[conversationID],
-  });
-  const ccEmails = stateNow.replyCcByThread[conversationID] ?? [];
+  const { to: toEmails, cc: ccEmails } = replyAddressingForSend(conversation, conversationID);
   const composerBcc = stateNow.replyBccByThread[conversationID] ?? [];
   const bccEmails = uniqueMailAddresses([...composerBcc, ...mergeHubSpotBcc()]);
   const attachments = (stateNow.draftAttachmentsByThread[conversationID] ?? []).map(copyAttachment);
@@ -4481,6 +4605,8 @@ function commitReviewedReply(conversationID: string) {
     body: signed,
     htmlBody: looksLikeHtml(signed) ? signed : undefined,
     recipientEmails: uniqueMailAddresses([...toEmails, ...ccEmails, ...composerBcc]),
+    toEmails,
+    ccEmails,
     bccEmails: bccEmails.length ? bccEmails : undefined,
     attachments,
     isDraft: true,
@@ -4490,6 +4616,7 @@ function commitReviewedReply(conversationID: string) {
   set({
     messages: { ...stateNow.messages, [conversationID]: [...(stateNow.messages[conversationID] ?? []), message] },
   });
+  maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
   upsertScheduledSend({
     messageID: message.id,
     conversationID,
@@ -4959,12 +5086,28 @@ function absorbReviewedReplies() {
   }
 }
 
+function replyAddressingForSend(conversation: Conversation, conversationID: string): { to: string[]; cc: string[] } {
+  const self = state.account?.email;
+  if (!self) return { to: [], cc: [] };
+  const customized = Object.hasOwn(state.replyToEmailsByThread, conversationID);
+  const messages = state.messages[conversationID] ?? [];
+  return recipientsForSend({
+    participantEmails: conversation.participantEmails,
+    selfEmail: self,
+    replyToEmails: customized ? state.replyToEmailsByThread[conversationID] : undefined,
+    replyCcEmails: customized ? state.replyCcByThread[conversationID] : undefined,
+    replyMode: "replyAll",
+    anchorMessage: customized ? null : anchorMessageForReply(messages, self),
+  });
+}
+
 function logHubSpotSend(args: {
   draftId: string;
   subject: string;
   html: string;
   from: string;
   to: string[];
+  cc?: string[];
   associations?: { kind: "contact" | "company" | "deal"; id: string }[];
 }) {
   const associations = args.associations ?? takeHubSpotAssociations(args.draftId);
@@ -4976,6 +5119,7 @@ function logHubSpotSend(args: {
       html: args.html,
       from: args.from,
       to: args.to,
+      cc: args.cc,
       associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
     })
     .catch((error: unknown) => {

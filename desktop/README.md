@@ -79,7 +79,7 @@ The preview switch is a build-time flag. A normal build folds `Z8L_UI_PREVIEW` t
 
 ## Google OAuth (live Gmail)
 
-The Swift app uses an **iOS** OAuth client (`Config/Google.xcconfig`). Electron needs a **Desktop** client — they are not interchangeable.
+Create a **Desktop** OAuth client in Google Cloud Console. Do not use iOS or Web client types.
 
 1. In [Google Cloud Console](https://console.cloud.google.com/) enable **Gmail API** and **People API**.
 2. Configure the OAuth consent screen. While it is in Testing, add your Gmail address as a test user.
@@ -108,7 +108,7 @@ Some older Desktop clients also show a client secret. PKCE does not require it; 
 
 Then **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your system browser and returns to z8l over a local loopback port.
 
-Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is a SQLite file, `mail.sqlite`, in that same folder: one row per person, thread, and message, so a change rewrites those rows. An older `mail.json` is imported once and removed on the following launch. The native app’s Postgres at `~/Library/Application Support/z8l/` is left alone.
+Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is a SQLite file, `mail.sqlite`, in that same folder: one row per person, thread, and message, so a change rewrites those rows. An older `mail.json` is imported once and removed on the following launch. Legacy Postgres data at `~/Library/Application Support/z8l/` is left alone.
 
 ## Gmail push
 
@@ -210,13 +210,13 @@ There is no demo or dummy mode. The old `dataMode` pref is ignored and removed f
 - Settings: Accounts, Theme, Keyboard shortcuts, Signature
 - Visual/HTML signature editor; signatures append on send
 - Double-click a sender name to lock a local display name (Gmail sync won’t overwrite it)
-- Suggested replies via Apple Intelligence (same on-device model as the Mac app)
+- Suggested replies via Apple Intelligence (on-device Foundation Models)
 
 New mail, replies and forwards send through the Gmail API.
 
 ## Apple Intelligence drafts
 
-Suggested-reply bubbles and the sparkle button in the composer use a small Swift helper (`desktop/helpers/ReplyDraftCLI.swift`). `npm run dev` compiles it when Xcode/`swiftc` is present. If Apple Intelligence isn’t available, the button stays disabled and shows the same help text as the native app.
+Suggested-reply bubbles and the sparkle button in the composer use a small Swift helper (`desktop/helpers/ReplyDraftCLI.swift`). `npm run dev` compiles it when Xcode/`swiftc` is present. If Apple Intelligence isn’t available, the button stays disabled with inline help.
 
 ```
 npm run build:reply-draft

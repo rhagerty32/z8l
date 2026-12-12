@@ -28,6 +28,7 @@ export const MENU_LAYOUT: { group: string; ids: ShortcutId[] }[] = [
       "markRead",
       "markUnread",
       "togglePin",
+      "toggleTodo",
       "toggleMute",
       "openLabel",
       "moveToFolder",

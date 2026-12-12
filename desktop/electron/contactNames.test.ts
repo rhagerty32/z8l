@@ -263,7 +263,7 @@ test("Reply-To and Bcc are read, and Reply-To names do not rename the sender", (
   const only = Object.values(out.messages)[0]![0]!;
   assert.deepEqual(only.replyTo, ["support@vendor.com"]);
   assert.deepEqual(only.bccEmails, ["audit@spotparking.app"]);
-  assert.ok(out.conversations[0]!.participantEmails.includes("audit@spotparking.app"));
+  assert.ok(!out.conversations[0]!.participantEmails.includes("audit@spotparking.app"));
   assert.equal(out.people.find((p) => p.email === "support@vendor.com"), undefined);
   assert.equal(out.people.find((p) => p.email === "noreply@vendor.com")!.name, "Vendor");
 });

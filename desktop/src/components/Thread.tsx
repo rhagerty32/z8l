@@ -17,7 +17,7 @@ import { conversationTitle, dateSeparator, messageTime, personForEmail, schedule
 import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { stepPersonItem } from "../personPopoverNav";
-import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, replyToTarget, selfEmailSet } from "../person";
+import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
 import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
@@ -131,6 +131,8 @@ import {
 } from "../reactionRules";
 import { pushActionToast } from "../actionToast";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
+import { isHubSpotLoggingBccEmail } from "../hubspotStore";
+import { replyAllFromMessage, replyFromMessage } from "../replyRecipients";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
 import { NewMessagePill } from "./NewMessagePill";
@@ -234,7 +236,7 @@ export function Thread({
   const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
   const renaming = rename?.id === conversation.id && rename.surface === "thread";
   const others = conversation.participantEmails
-    .filter((e) => !selfEmails.has(e.toLowerCase()))
+    .filter((e) => !selfEmails.has(e.toLowerCase()) && !isHubSpotLoggingBccEmail(e))
     .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
     .filter((p): p is Person => Boolean(p));
   const allMessages = state.messages[conversation.id] ?? [];
@@ -741,13 +743,19 @@ export function Thread({
   const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
   const storedTo = state.replyToEmailsByThread[conversation.id];
   const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
+  const defaultAddressing = {
+    ...(lastOther
+      ? replyAllFromMessage(lastOther, state.account?.email)
+      : replyAddressing({ mode: "replyAll", room, primary: room[0] })),
+    bcc: [] as string[],
+  };
   const addressing = addressingCustomized
     ? {
         to: uniquedEmails(storedTo ?? []),
         cc: uniquedEmails(state.replyCcByThread?.[conversation.id] ?? []),
         bcc: uniquedEmails(state.replyBccByThread?.[conversation.id] ?? []),
       }
-    : replyAddressing({ mode: "replyAll", room, primary: lastOther?.from ?? room[0] });
+    : defaultAddressing;
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
   const threadActions = (
     <div className="thread-actions">
@@ -2799,38 +2807,11 @@ function replyAround(
   conversation: Conversation,
   message: Message,
   mode: "reply" | "replyAll",
-  items: TimelineItem[],
+  _items: TimelineItem[],
 ) {
-  const selfEmails = selfEmailSet(state.account);
-  const isSelf = (email: string) => selfEmails.has(email.toLowerCase());
-  const mine = isOwnMessage(message, selfEmails);
-  // Gmail answers a message's Reply-To, not its From, when it has one (a no-reply address with a support Reply-To).
-  const replyTarget = replyToTarget(message, selfEmails);
-  const messagePeople = uniquedEmails(
-    [message.from, ...message.recipientEmails].filter((email) => email.includes("@")),
-  );
-  const run = runContaining(message.id, items);
-  const branchRoom = run ? [...run.key.emails] : [];
-  const roomSource = branchRoom.length === 0 ? [...conversation.participantEmails, ...messagePeople] : branchRoom;
-  const room = uniquedEmails(roomSource).filter((email) => !isSelf(email));
-  const messageOthers = messagePeople.filter((email) => !isSelf(email));
-  const primary = replyTarget
-    ? replyTarget
-    : !mine && message.from.includes("@") && !isSelf(message.from)
-      ? message.from.toLowerCase()
-      : (messageOthers[0] ?? room[0]);
-  let to: string[];
-  let cc: string[] = [];
-  if (mode === "reply") {
-    const targets = messageOthers.length ? messageOthers : room;
-    to = replyTarget ? [replyTarget] : primary && targets.includes(primary) ? [primary] : targets;
-  } else if (primary) {
-    to = [primary];
-    const sender = message.from.toLowerCase();
-    cc = room.filter((email) => email !== primary && !(replyTarget && email === sender));
-  } else {
-    to = room;
-  }
+  const selfEmail = state.account?.email;
+  const { to, cc } =
+    mode === "reply" ? replyFromMessage(message, selfEmail) : replyAllFromMessage(message, selfEmail);
   actions().setReplyAddressing(conversation.id, { to, cc, bcc: [] });
   allowReplyFieldFocus();
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());

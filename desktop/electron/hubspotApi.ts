@@ -1,4 +1,5 @@
 import { hubspotTokenStore } from "./hubspotToken.js";
+import { hubSpotEmailLogProperties } from "./hubspotEmailLog.js";
 
 export type HubSpotKind = "contact" | "company" | "deal";
 
@@ -15,6 +16,7 @@ export type HubSpotLogPayload = {
   html?: string;
   from: string;
   to: string[];
+  cc?: string[];
   associations: { kind: HubSpotKind; id: string }[];
 };
 
@@ -220,20 +222,10 @@ export async function suggestHubSpot(emails: string[]): Promise<HubSpotRecord[]>
 
 export async function logHubSpotEmail(payload: HubSpotLogPayload): Promise<void> {
   if (!payload.associations.length) return;
-  const to = payload.to.filter(Boolean).join(";");
   await hubJson("/crm/v3/objects/emails", {
     method: "POST",
     body: JSON.stringify({
-      properties: {
-        hs_timestamp: Date.now().toString(),
-        hs_email_direction: "EMAIL",
-        hs_email_status: "SENT",
-        hs_email_subject: payload.subject || "(no subject)",
-        hs_email_text: payload.text.slice(0, 65000),
-        ...(payload.html ? { hs_email_html: payload.html.slice(0, 65000) } : {}),
-        hs_email_from_email: payload.from,
-        hs_email_to_email: to,
-      },
+      properties: hubSpotEmailLogProperties(payload),
       associations: payload.associations.map((item) => ({
         to: { id: item.id },
         types: [

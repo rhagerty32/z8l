@@ -81,6 +81,10 @@ export type Message = {
   sentAt: string;
   body: string;
   recipientEmails: string[];
+  /** To header on this message, when known. Older syncs may only have recipientEmails. */
+  toEmails?: string[];
+  /** Cc header on this message, when known. */
+  ccEmails?: string[];
   /** Hidden send-time BCC (e.g. HubSpot). Not shown in the composer draft. */
   bccEmails?: string[];
   /** Name from this message's From header, cleaned. Absent on older caches. */

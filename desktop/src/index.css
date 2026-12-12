@@ -8811,6 +8811,14 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--action-text);
 }
 
+.thread-actions .thread-todo:not(.is-on) > svg {
+  color: var(--text-2);
+}
+
+.thread-actions .thread-todo.is-on > svg {
+  color: var(--accent);
+}
+
 .thread-actions .thread-todo:focus,
 .thread-actions .thread-todo:focus-visible {
   outline: none;

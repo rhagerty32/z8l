@@ -13,7 +13,8 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, todoCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { sidebarUserLabels } from "../todo";
 import { bindSidebarDragHover } from "../sidebarDragHover";
 import { pushActionToast } from "../actionToast";
 import {
@@ -93,6 +94,7 @@ function isMailbox(id: string): id is Mailbox {
 function navForSidebarStop(stopId: string): Nav | null {
   if (stopId === "view:unread") return { kind: "unread" };
   if (stopId === "view:waiting") return { kind: "waiting" };
+  if (stopId === "view:todo") return { kind: "todo" };
   if (stopId.startsWith("view:")) {
     const id = stopId.slice("view:".length);
     if (isInboxTab(id)) return { kind: "tab", tab: id };
@@ -1113,16 +1115,37 @@ export const Sidebar = memo(function Sidebar() {
         active: resolved.kind === "all",
         onSelect: () => actions().selectNav({ kind: "all" }),
       },
-      ...["primary", "updates", "social", "promotions", "forums"].map((id) => {
+      ...["primary", "updates", "social", "promotions", "forums"].flatMap((id) => {
         const tab = TABS.find((item) => item.id === id)!;
-        return {
-          id: `view:${tab.id}`,
-          icon: tab.id,
-          label: tab.id === "primary" ? "Inbox" : tab.label,
-          count: unreadCount(state, { kind: "tab", tab: tab.id }),
-          active: resolved.kind === "tab" && resolved.tab === tab.id,
-          onSelect: () => actions().selectNav({ kind: "tab", tab: tab.id }),
-        };
+        type MailboxIcon = Parameters<typeof Icon>[0]["name"];
+        const rows: {
+          id: string;
+          icon: MailboxIcon;
+          label: string;
+          count: number;
+          active: boolean;
+          onSelect: () => void;
+        }[] = [
+          {
+            id: `view:${tab.id}`,
+            icon: tab.id,
+            label: tab.id === "primary" ? "Inbox" : tab.label,
+            count: unreadCount(state, { kind: "tab", tab: tab.id }),
+            active: resolved.kind === "tab" && resolved.tab === tab.id,
+            onSelect: () => actions().selectNav({ kind: "tab", tab: tab.id }),
+          },
+        ];
+        if (tab.id === "primary") {
+          rows.push({
+            id: "view:todo",
+            icon: "todo",
+            label: "To do",
+            count: todoCount(state),
+            active: resolved.kind === "todo",
+            onSelect: () => actions().selectNav({ kind: "todo" }),
+          });
+        }
+        return rows;
       }),
       ...(prefs.legacySentMailbox
         ? [
@@ -1181,7 +1204,7 @@ export const Sidebar = memo(function Sidebar() {
       action: { label: "Undo", run: () => set(true) },
     });
   };
-  const labelItems = orderSidebarItems(state.gmailLabels, prefs.sidebarLabelOrder, (label) => label.id);
+  const labelItems = orderSidebarItems(sidebarUserLabels(state.gmailLabels), prefs.sidebarLabelOrder, (label) => label.id);
   const verticalLayout = useVerticalLayout();
   const [shortNav, setShortNav] = useState(false);
   useEffect(() => {

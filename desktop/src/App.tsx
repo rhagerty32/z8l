@@ -764,6 +764,15 @@ export function App() {
         if (ids.length === 0) return;
         e.preventDefault();
         alignPin(ids, id);
+      } else if (eventMatchesShortcut(e, "toggleTodo")) {
+        if (e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;
+        const active = document.activeElement;
+        const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
+        const ids = knownConversationIds(currentActionIds(id), state.conversations);
+        if (ids.length === 0) return;
+        e.preventDefault();
+        for (const threadId of ids) void actions().toggleTodo(threadId);
       } else if (eventMatchesShortcut(e, "copyThreadLink")) {
         if (e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze]")) return;

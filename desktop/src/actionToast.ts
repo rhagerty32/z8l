@@ -127,12 +127,14 @@ export function pushActionToast(
     tone?: "error" | "busy";
     progress?: "indeterminate";
     action?: ToastAction;
+    /** Override default dismiss time (ms). */
+    ttlMs?: number;
   },
   now = Date.now(),
 ): ActionToast {
   const count = Math.max(1, Math.floor(input.count ?? 1) || 1);
   const sticky = input.tone === "busy";
-  const ms = input.tone === "error" ? ERROR_TOAST_MS : TOAST_MS;
+  const ms = input.ttlMs ?? (input.tone === "error" ? ERROR_TOAST_MS : TOAST_MS);
   const toast: Toast = {
     id: input.id ?? `toast-${++seq}`,
     verb: input.verb,

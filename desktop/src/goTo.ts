@@ -5,6 +5,7 @@ export type GoTargetId =
   | "inbox"
   | "unread"
   | "waiting"
+  | "todo"
   | "feed"
   | "paper"
   | "sent"
@@ -31,6 +32,7 @@ export const GO_TARGETS: GoTarget[] = [
   { id: "inbox", get key() { return getBinding("goKeyInbox").key; }, keyAction: "goKeyInbox", shortcut: "navPrimary" },
   { id: "unread", get key() { return getBinding("goKeyUnread").key; }, keyAction: "goKeyUnread", shortcut: "navUnread" },
   { id: "waiting", get key() { return getBinding("goKeyWaiting").key; }, keyAction: "goKeyWaiting", shortcut: "navWaiting", requires: "waiting" },
+  { id: "todo", get key() { return getBinding("goKeyTodo").key; }, keyAction: "goKeyTodo", shortcut: "navTodo" },
   { id: "feed", get key() { return getBinding("goKeyFeed").key; }, keyAction: "goKeyFeed", shortcut: "navSocial" },
   { id: "paper", get key() { return getBinding("goKeyPaper").key; }, keyAction: "goKeyPaper", shortcut: "navUpdates" },
   { id: "sent", get key() { return getBinding("goKeySent").key; }, keyAction: "goKeySent", shortcut: "goSent", requires: "sent" },
@@ -47,6 +49,7 @@ const FALLBACK_LABEL: Record<GoTargetId, string> = {
   inbox: "Inbox",
   unread: "Unread",
   waiting: "Waiting",
+  todo: "To do",
   feed: "Feed",
   paper: "Paper Trail",
   sent: "Sent",
@@ -120,6 +123,8 @@ export function goAction(target: GoTarget, ctx: GoContext): { kind: "settings" }
       return { kind: "nav", nav: { kind: "unread" } };
     case "waiting":
       return { kind: "nav", nav: { kind: "waiting" } };
+    case "todo":
+      return { kind: "nav", nav: { kind: "todo" } };
     case "feed":
       return { kind: "nav", nav: inboxNav("social", ctx.inboxSortMode) };
     case "paper":
@@ -147,6 +152,8 @@ function targetIdForNav(nav: Nav): GoTargetId | null {
       return "unread";
     case "waiting":
       return "waiting";
+    case "todo":
+      return "todo";
     case "snoozed":
       return "snoozed";
     case "scheduled":

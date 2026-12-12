@@ -18,6 +18,7 @@ test("inbox-backed views page Gmail, and an open Gmail search pages too", () => 
   assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "primary" }, "", null), { kind: "tab", tab: "primary" });
   assert.deepEqual(loadOlderRequest({ kind: "all" }, "", null), { kind: "all" });
   assert.equal(loadOlderRequest({ kind: "waiting" }, "", null), null);
+  assert.equal(loadOlderRequest({ kind: "todo" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "snoozed" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "scheduled" }, "", null), null);
 });

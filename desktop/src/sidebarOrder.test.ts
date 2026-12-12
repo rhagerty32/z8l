@@ -43,6 +43,7 @@ test("a hidden mailbox stays beside its old neighbor", () => {
   assert.deepEqual(mergeSidebarOrder([], DEFAULT_SIDEBAR_MAILBOXES, visible), [
     "box:all",
     "view:primary",
+    "view:todo",
     "view:updates",
     "view:social",
     "view:promotions",
@@ -61,6 +62,7 @@ test("the built-in order matches the sidebar before anyone drags it", () => {
   assert.deepEqual([...DEFAULT_SIDEBAR_MAILBOXES], [
     "box:all",
     "view:primary",
+    "view:todo",
     "view:updates",
     "view:social",
     "view:promotions",
@@ -80,7 +82,7 @@ test("rows missing from a dragged order land at the end", () => {
   const saved = ["box:trash", "view:primary", "box:drafts", "box:archive", "box:spam", "box:snoozed", "box:scheduled", "box:sent"];
   const ordered = orderSidebarItems(ids, saved, (id) => id);
   assert.deepEqual(ordered.slice(0, 8), saved);
-  assert.deepEqual(ordered.slice(8), ["box:all", "view:updates", "view:social", "view:promotions", "view:forums"]);
+  assert.deepEqual(ordered.slice(8), ["box:all", "view:todo", "view:updates", "view:social", "view:promotions", "view:forums"]);
 });
 
 test("defaults match today's sidebar: Sent starts off", () => {
@@ -145,6 +147,7 @@ test("hiding the page you are on sends you to the inbox, hiding another leaves y
 
 test("every nav a sidebar row opens maps back to that row", () => {
   assert.equal(sidebarStopForNav({ kind: "waiting" }), "view:waiting");
+  assert.equal(sidebarStopForNav({ kind: "todo" }), "view:todo");
   assert.equal(sidebarStopForNav({ kind: "all" }), "box:all");
   assert.equal(sidebarStopForNav({ kind: "snoozed" }), "box:snoozed");
   assert.equal(sidebarStopForNav({ kind: "scheduled" }), "box:scheduled");

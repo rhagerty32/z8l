@@ -17,6 +17,8 @@ export type ActionToast = {
   verb: string;
   count: number;
   undoable: boolean;
+  /** Figma-specific toast chrome (icon, divider, undo keycap). */
+  layout?: "todo-removed";
   /** A failure stays longer and offers Retry. A busy toast stays until it is dismissed. */
   tone?: "error" | "busy";
   /** Indeterminate bar for work that has no byte count, such as fetching an attachment. */
@@ -48,11 +50,12 @@ export function toastAnnouncement(verb: string, count: number, undoable: boolean
 }
 
 function emit() {
-  snapshot = toasts.map(({ id, verb, count, undoable, tone, progress, action }) => ({
+  snapshot = toasts.map(({ id, verb, count, undoable, layout, tone, progress, action }) => ({
     id,
     verb,
     count,
     undoable,
+    layout,
     tone,
     progress,
     action,
@@ -129,17 +132,20 @@ export function pushActionToast(
     action?: ToastAction;
     /** Override default dismiss time (ms). */
     ttlMs?: number;
+    layout?: ActionToast["layout"];
   },
   now = Date.now(),
 ): ActionToast {
   const count = Math.max(1, Math.floor(input.count ?? 1) || 1);
   const sticky = input.tone === "busy";
   const ms = input.ttlMs ?? (input.tone === "error" ? ERROR_TOAST_MS : TOAST_MS);
+  const layout = input.layout ?? (input.verb === "Removed from To do" ? "todo-removed" : undefined);
   const toast: Toast = {
     id: input.id ?? `toast-${++seq}`,
     verb: input.verb,
     count,
     undoable: sticky ? false : input.undoable !== false,
+    layout,
     tone: input.tone,
     progress: input.progress,
     action: sticky ? undefined : input.action,
@@ -158,6 +164,7 @@ export function pushActionToast(
     verb: toast.verb,
     count: toast.count,
     undoable: toast.undoable,
+    layout: toast.layout,
     tone: toast.tone,
     progress: toast.progress,
     action: toast.action,

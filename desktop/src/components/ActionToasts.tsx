@@ -8,8 +8,10 @@ import {
   resumeActionToasts,
   type ActionToast,
 } from "../actionToast";
-import { useShortcutBindings } from "../shortcuts";
+import { Icon } from "../icons";
+import { getBinding, shortcutKeyParts, useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
+import { Keycaps } from "./ShortcutHint";
 
 let returnTo: HTMLElement | null = null;
 
@@ -145,7 +147,12 @@ export function ActionToasts() {
           {shown.map(({ toast, leaving }, index) => (
             <div
               key={toast.id}
-              className={leaving ? "action-toast is-leaving" : "action-toast"}
+              className={[
+                leaving ? "action-toast is-leaving" : "action-toast",
+                toast.layout === "todo-removed" ? "is-todo-removed" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               data-toast-id={toast.id}
               data-depth={shown.length - 1 - index}
               data-tone={toast.tone}
@@ -174,10 +181,18 @@ export function ActionToasts() {
                 }
               }}
             >
+              {toast.layout === "todo-removed" ? (
+                <span className="action-toast-lead" aria-hidden>
+                  <Icon name="todoCircleCheck" size={15} />
+                </span>
+              ) : null}
               <p className="action-toast-copy">
                 {toast.tone === "busy" && toast.progress !== "indeterminate" ? <ToastSpinner /> : null}
                 {toastCopy(toast.verb, toast.count)}
               </p>
+              {toast.layout === "todo-removed" && (toast.action || toast.undoable) ? (
+                <span className="action-toast-divider" aria-hidden />
+              ) : null}
               {toast.action ? (
                 <button
                   type="button"
@@ -190,6 +205,7 @@ export function ActionToasts() {
                   }}
                 >
                   {toast.action.label}
+                  {toast.layout === "todo-removed" ? <Keycaps parts={shortcutKeyParts(getBinding("undo"))} /> : null}
                 </button>
               ) : toast.undoable ? (
                 <button

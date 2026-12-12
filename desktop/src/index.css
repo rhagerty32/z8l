@@ -8777,69 +8777,87 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .thread-actions .thread-todo {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  border: 1px solid var(--line);
+  height: 28px;
+  padding: 0 5px 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  -webkit-app-region: no-drag;
+  cursor: default;
   transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
-.thread-actions .thread-todo .todo-check {
-  opacity: 0;
-  transition: opacity 160ms ease;
-}
-
-.thread-actions .thread-todo.is-on {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+.thread-actions .thread-todo:hover:not(:focus-visible):not(.is-on) {
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--border) 68%, var(--text) 10%);
   color: var(--text);
 }
 
-.thread-actions .thread-todo.is-on .todo-check {
-  opacity: 1;
-  stroke: var(--accent);
-  stroke-width: 2.25;
+.thread-actions .thread-todo.is-on {
+  border-color: color-mix(in srgb, var(--action) 45%, var(--border));
+  background: var(--action-wash);
+  color: var(--action-text);
+}
+
+.thread-actions .thread-todo.is-on .thread-todo-label {
+  color: var(--action-text);
+}
+
+.thread-actions .thread-todo:focus,
+.thread-actions .thread-todo:focus-visible {
+  outline: none;
+  background: var(--point);
+  box-shadow: var(--focus-ring);
+  color: var(--text);
+}
+
+.thread-actions .thread-todo .shortcut-keycap {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, var(--text) 8%);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text-3);
+  font-size: var(--type-kicker);
 }
 
 .conv-todo-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--hover);
-  color: var(--text-2);
+  gap: 3px;
+  height: 16px;
+  padding: 0 6px 0 4px;
+  border-radius: 8px;
+  border: 0;
+  background: color-mix(in srgb, var(--action) 16%, transparent);
+  color: var(--action-text);
   font-size: 11px;
-  font-weight: 560;
-  line-height: 1.2;
+  font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
 }
 
+.conv-todo-chip > svg {
+  flex: none;
+}
+
 .conv-todo-chip.is-replied {
-  background: color-mix(in srgb, var(--accent) 12%, var(--hover));
-  color: var(--text-2);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  color: var(--text-3);
 }
 
 .conv-row.is-todo-linger {
   opacity: 0.62;
-}
-
-.conv-row .conv-quick-btn[data-row-action="quick-todo"] {
-  position: absolute;
-  right: 30px;
-  top: 50%;
-  transform: translateY(-50%);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.conv-row:hover .conv-quick-btn[data-row-action="quick-todo"],
-.conv-row.is-actions-open .conv-quick-btn[data-row-action="quick-todo"],
-.conv-row.is-selected .conv-quick-btn[data-row-action="quick-todo"] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.conv-quick-btn[data-row-action="quick-todo"].is-on {
-  color: var(--accent);
 }
 
 .thread-file-rail {
@@ -22701,8 +22719,39 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   }
 }
 
-.action-toast:has(.action-toast-undo) {
+.action-toast:has(.action-toast-undo):not(.is-todo-removed) {
   padding: 4px 4px 4px 14px;
+}
+
+.action-toast.is-todo-removed {
+  gap: 10px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  border-color: color-mix(in srgb, var(--border) 75%, var(--text) 10%);
+  box-shadow:
+    0 8px 24px rgb(31 33 36 / 0.12),
+    0 1px 3px rgb(31 33 36 / 0.08);
+}
+
+.action-toast.is-todo-removed .action-toast-lead {
+  flex: none;
+  color: var(--accent);
+}
+
+.action-toast.is-todo-removed .action-toast-divider {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--divider);
+}
+
+.action-toast.is-todo-removed .action-toast-undo {
+  height: 26px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .action-toast[data-depth="0"] { z-index: 3; }

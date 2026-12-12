@@ -147,7 +147,7 @@ export type SidebarPageGroup = "inbox" | "tabs" | "mailboxes" | "other";
 export type SidebarPage = {
   id: string;
   label: string;
-  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "todo" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag" | "allMail" | "spaces";
+  icon: "imbox" | "primary" | "feed" | "paperTrail" | "unread" | "waiting" | "todo" | "todoList" | "sent" | "drafts" | "archive" | "spam" | "trash" | "snooze" | "schedule" | "social" | "promotions" | "updates" | "forums" | "tag" | "allMail" | "spaces";
   detail: string;
   group: SidebarPageGroup;
   defaultOn: boolean;
@@ -157,7 +157,7 @@ export type SidebarPage = {
 
 export const SIDEBAR_PAGES: SidebarPage[] = [
   { id: "view:primary", label: "Inbox", icon: "primary", detail: "Always on. Gmail’s Primary category.", group: "tabs", defaultOn: true, lock: "Inbox can't be hidden." },
-  { id: "view:todo", label: "To do", icon: "todo", detail: "Threads you marked To do.", group: "tabs", defaultOn: true },
+  { id: "view:todo", label: "To do", icon: "todoList", detail: "Threads you marked To do.", group: "tabs", defaultOn: true },
   { id: "view:social", label: "Social", icon: "social", detail: "", group: "tabs", defaultOn: true },
   { id: "view:promotions", label: "Promotions", icon: "promotions", detail: "", group: "tabs", defaultOn: true },
   { id: "view:updates", label: "Updates", icon: "updates", detail: "", group: "tabs", defaultOn: true },

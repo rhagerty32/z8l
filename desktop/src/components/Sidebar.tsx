@@ -1138,7 +1138,7 @@ export const Sidebar = memo(function Sidebar() {
         if (tab.id === "primary") {
           rows.push({
             id: "view:todo",
-            icon: "todo",
+            icon: "todoList",
             label: "To do",
             count: todoCount(state),
             active: resolved.kind === "todo",

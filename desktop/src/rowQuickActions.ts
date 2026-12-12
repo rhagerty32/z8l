@@ -2,16 +2,17 @@ import type { Mailbox } from "./types.ts";
 import type { ShortcutId } from "./shortcuts.ts";
 
 /** Hover quick actions: the two icon buttons that appear in a list row's left gutter. One pref, two slots. */
-export type RowQuickAction = "none" | "archive" | "read" | "remind" | "pin" | "mute" | "spam" | "trash" | "pop";
+export type RowQuickAction = "none" | "archive" | "read" | "remind" | "pin" | "mute" | "spam" | "trash" | "pop" | "todo";
 
 export type RowQuickSlots = { top: RowQuickAction; bottom: RowQuickAction };
 
-export const DEFAULT_ROW_QUICK: RowQuickSlots = { top: "archive", bottom: "read" };
+export const DEFAULT_ROW_QUICK: RowQuickSlots = { top: "archive", bottom: "todo" };
 
 /** Order matches the conversation menu, so the picker reads like the right-click menu. */
 export const ROW_QUICK_ACTIONS: { id: RowQuickAction; title: string; detail: string }[] = [
   { id: "archive", title: "Archive", detail: "In Archive, moves the thread back to the inbox." },
   { id: "read", title: "Read / unread", detail: "Marks read when unread, unread when read." },
+  { id: "todo", title: "To do", detail: "Marks the thread To do, or removes it from To do." },
   { id: "remind", title: "Remind me later", detail: "Opens the remind picker at the button." },
   { id: "pin", title: "Pin / unpin", detail: "Keeps the thread at the top of the list." },
   { id: "mute", title: "Mute / unmute", detail: "Stops notifications for this thread." },
@@ -42,7 +43,7 @@ export function assignRowQuick(current: RowQuickSlots, slot: keyof RowQuickSlots
 }
 
 export type QuickIcon =
-  | "archive" | "primary" | "mailOpen" | "unread" | "snooze" | "pin" | "bell" | "bellOff" | "spam" | "trash" | "popOut";
+  | "archive" | "primary" | "mailOpen" | "unread" | "snooze" | "pin" | "bell" | "bellOff" | "spam" | "trash" | "popOut" | "todoList";
 
 /** What a slot means for one thread: label, keymap binding, icon and why it can't run. No React, so it is testable. */
 export type QuickMeta = {
@@ -56,7 +57,7 @@ export type QuickMeta = {
   /** Toggle that is currently on (pinned, muted). */
   on?: boolean;
   /** Which shared thread action runs. */
-  run: "archive" | "markRead" | "markUnread" | "remind" | "pin" | "mute" | "spam" | "trash" | "pop" | "none";
+  run: "archive" | "markRead" | "markUnread" | "remind" | "pin" | "mute" | "spam" | "trash" | "pop" | "todo" | "none";
 };
 
 export type QuickThread = { mailbox: Mailbox; unread: boolean; pinned: boolean; muted: boolean };
@@ -96,5 +97,14 @@ export function quickMeta(action: RowQuickAction, t: QuickThread): QuickMeta | n
       return { label: box === "trash" ? "Delete forever" : "Delete", icon: "trash", binding: "trash", tone: "danger", run: "trash" };
     case "pop":
       return { label: "Pop out", icon: "popOut", binding: "popThread", run: "pop" };
+    case "todo":
+      return { label: "Mark To do", icon: "todoList", binding: "toggleTodo", run: "todo" };
   }
+}
+
+/** Label and on-state for To do depend on the thread’s label id. */
+export function quickTodoMeta(todoOn: boolean): QuickMeta {
+  return todoOn
+    ? { label: "Remove from To do", icon: "todoList", binding: "toggleTodo", on: true, run: "todo" }
+    : { label: "Mark To do", icon: "todoList", binding: "toggleTodo", run: "todo" };
 }

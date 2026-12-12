@@ -763,7 +763,7 @@ export function Thread({
           <Icon name="frame" />
         </button>
       ) : null}
-      <TodoToggle conversationID={conversation.id} variant="header" />
+      <TodoToggle conversationID={conversation.id} />
       <GrokBotHeaderButton conversation={conversation} />
       <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
       <button

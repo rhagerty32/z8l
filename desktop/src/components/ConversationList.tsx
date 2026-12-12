@@ -24,7 +24,6 @@ import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
 import { actions, leaveThreadHover, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
-import { TodoToggle } from "./TodoToggle";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
 import { PinnedAvatarCluster } from "./Avatar";
@@ -1246,9 +1245,6 @@ const ConversationRow = memo(function ConversationRow({
     >
       {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
       <RowQuickActions conversation={conversation} />
-      {conversation.mailbox !== "trash" && conversation.mailbox !== "spam" ? (
-        <TodoToggle conversationID={conversation.id} variant="row" compact />
-      ) : null}
       <ThreadRowBody
         tl={tl}
         wide={wide}
@@ -1313,12 +1309,12 @@ const ConversationRow = memo(function ConversationRow({
         labels={
           todoLinger ? (
             <span className="conv-todo-chip is-replied" title="Replied and removed from To do">
-              <Icon name="todo" size={10} />
+              <Icon name="todoCheck" size={10} />
               Replied · removed
             </span>
           ) : todoOn ? (
             <span className="conv-todo-chip" title="To do">
-              <Icon name="todo" size={10} />
+              <Icon name="todoList" size={10} />
               To do
             </span>
           ) : rowLabels.length > 0 ? (

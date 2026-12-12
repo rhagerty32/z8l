@@ -17,8 +17,8 @@ const read = (file: string) => readFileSync(join(here, file), "utf8");
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const thread = (over: Partial<QuickThread> = {}): QuickThread => ({ mailbox: "inbox", unread: true, pinned: false, muted: false, ...over });
 
-test("default slots are archive on top and read below", () => {
-  assert.deepEqual(DEFAULT_ROW_QUICK, { top: "archive", bottom: "read" });
+test("default slots are archive on top and To do below", () => {
+  assert.deepEqual(DEFAULT_ROW_QUICK, { top: "archive", bottom: "todo" });
   assert.deepEqual(sanitizeRowQuick(undefined), DEFAULT_ROW_QUICK);
   assert.deepEqual(sanitizeRowQuick(null), DEFAULT_ROW_QUICK);
   assert.deepEqual(sanitizeRowQuick("archive"), DEFAULT_ROW_QUICK);
@@ -26,15 +26,15 @@ test("default slots are archive on top and read below", () => {
 
 test("unknown ids fall back per slot; a duplicate bottom becomes none", () => {
   assert.deepEqual(sanitizeRowQuick({ top: "bogus", bottom: 7 }), DEFAULT_ROW_QUICK);
-  assert.deepEqual(sanitizeRowQuick({ top: "pin", bottom: "bogus" }), { top: "pin", bottom: "read" });
+  assert.deepEqual(sanitizeRowQuick({ top: "pin", bottom: "bogus" }), { top: "pin", bottom: "todo" });
   assert.deepEqual(sanitizeRowQuick({ top: "trash", bottom: "trash" }), { top: "trash", bottom: "none" });
   assert.deepEqual(sanitizeRowQuick({ top: "none", bottom: "none" }), { top: "none", bottom: "none" });
 });
 
 test("picking the other slot's action swaps instead of duplicating", () => {
-  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "bottom", "archive"), { top: "read", bottom: "archive" });
-  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "top", "read"), { top: "read", bottom: "archive" });
-  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "top", "none"), { top: "none", bottom: "read" });
+  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "bottom", "archive"), { top: "todo", bottom: "archive" });
+  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "top", "read"), { top: "read", bottom: "todo" });
+  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "top", "none"), { top: "none", bottom: "todo" });
   assert.deepEqual(assignRowQuick({ top: "none", bottom: "none" }, "bottom", "none"), { top: "none", bottom: "none" });
 });
 
@@ -95,7 +95,7 @@ test("the unread accent options are untouched (Yellow FFE374 is Spot's brand yel
 
 test("buttons reuse the shared thread actions and never talk to Gmail themselves", () => {
   const src = read("components/RowQuickActions.tsx");
-  for (const fn of ["bulkArchive", "bulkMarkRead", "bulkMarkUnread", "bulkSpam", "bulkTrash", "alignPin", "alignMute", "idsTouching"]) {
+  for (const fn of ["bulkArchive", "bulkMarkRead", "bulkMarkUnread", "bulkSpam", "bulkTrash", "bulkToggleTodo", "alignPin", "alignMute", "idsTouching"]) {
     assert.match(src, new RegExp(`\\b${fn}\\b`), fn);
   }
   assert.match(src, /from "\.\.\/threadBulk"/);

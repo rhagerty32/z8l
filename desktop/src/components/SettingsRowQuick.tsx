@@ -6,7 +6,7 @@ import { GeneralSection } from "./SettingsGeneral";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { resolveQuick } from "./RowQuickActions";
 
-/** Sample row for the live preview. Unread, so the bottom default reads "Mark as read". */
+/** Sample row for the live preview. Unread, so Read / unread would show “Mark as read”. */
 const SAMPLE: Conversation = {
   id: "quick-preview",
   accountID: "",
@@ -21,7 +21,7 @@ const SAMPLE: Conversation = {
 
 function optionIcon(id: RowQuickAction) {
   if (id === "none") return <span className="quick-none-glyph" aria-hidden="true" />;
-  return resolveQuick(id, { ...SAMPLE, unread: id === "read" ? true : SAMPLE.unread })?.icon;
+  return resolveQuick(id, { ...SAMPLE, unread: id === "read" ? true : SAMPLE.unread }, null)?.icon;
 }
 
 export function SettingsRowQuick() {
@@ -62,8 +62,8 @@ export function SettingsRowQuick() {
 
 /** Real row markup and classes, frozen in its hover state. Changes as the pickers change. */
 function QuickPreview({ slots }: { slots: RowQuickSlots }) {
-  const top = resolveQuick(slots.top, SAMPLE);
-  const bottom = resolveQuick(slots.bottom, SAMPLE);
+  const top = resolveQuick(slots.top, SAMPLE, null);
+  const bottom = resolveQuick(slots.bottom, SAMPLE, null);
   return (
     <div className="quick-preview" aria-hidden="true">
       <div className="conv-row is-unread is-quick-preview">

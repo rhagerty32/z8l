@@ -23,6 +23,7 @@ import { closeShouldHide, markQuitting } from "./quitState.js";
 import { googleConfig, relayConfig } from "./config.js";
 import { realClock } from "./gmailQuota.js";
 import { validAccessToken } from "./oauth.js";
+import { attachEditorKeyBridge } from "./editorKeyBridge.js";
 import { setTypingBinder } from "./typingBridge.js";
 import { createTypingPresence } from "./typingPresence.js";
 
@@ -294,6 +295,16 @@ function checkNotificationClicks() {
   if (watched) deliverConversationOpen(watched, "mailwatch");
 }
 
+/** Logi Options+ sends the side buttons as swipe left and swipe right. */
+function attachHistorySwipe(win: BrowserWindow) {
+  if (process.platform !== "darwin") return;
+  win.on("swipe", (_event, direction) => {
+    const gesture = direction === "left" ? "back" : direction === "right" ? "forward" : "";
+    if (!gesture) return;
+    sendToWebContents(win.webContents, "z8l:history-gesture", gesture);
+  });
+}
+
 function createWindow() {
   const icon = loadAppIcon(prefsStore.load().appIcon);
   const win = new BrowserWindow({
@@ -339,6 +350,8 @@ function createWindow() {
   ignoreDroppedFileNavigation(win);
   closeKeepsAppRunning(win);
   attachDisplayWatch(win);
+  attachHistorySwipe(win);
+  attachEditorKeyBridge(win);
 
   win.webContents.once("did-fail-load", () => {
     if (!win.isDestroyed() && !win.isVisible()) win.show();
@@ -389,6 +402,8 @@ function openThreadWindow(conversationID: string) {
   });
   ignoreDroppedFileNavigation(win);
   attachDisplayWatch(win);
+  attachHistorySwipe(win);
+  attachEditorKeyBridge(win);
   loadRenderer(win, { pop: conversationID });
 }
 

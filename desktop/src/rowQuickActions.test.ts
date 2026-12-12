@@ -65,6 +65,8 @@ test("archive follows the right-click menu rules", () => {
   }
   // Same rule the menu uses.
   assert.match(read("components/ConversationActionsMenu.tsx"), /canArchive = conversation\.mailbox === "inbox" \|\| conversation\.mailbox === "sent"/);
+  assert.match(read("components/ConversationActionsMenu.tsx"), /bulkToggleTodo/);
+  assert.match(read("components/ConversationActionsMenu.tsx"), /Mark To do/);
 });
 
 test("read flips with the thread, using the mark read and unread shortcuts", () => {

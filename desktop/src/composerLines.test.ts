@@ -169,6 +169,50 @@ test("moving past the end of a nested list joins the list outside it", () => {
   assert.equal(nested.parentElement, root.querySelector("ul"));
 });
 
+test("breaks inside one block are lines, and a trailing break is not an extra line", () => {
+  const root = editor("<div>one<br>two<br>three</div>");
+  const two = [...root.querySelectorAll("*")].flatMap((el) => [...el.childNodes]).find((node) => node.textContent === "two");
+  assert.ok(two);
+  select(two, 1);
+  assert.ok(moveComposerLines(root, -1));
+  assert.deepEqual(texts(root), ["two", "one", "three"]);
+
+  const single = editor("<div>only<br></div>");
+  select(single.querySelector("div")!.firstChild!, 1);
+  assert.equal(moveComposerLines(single, 1), null);
+  assert.equal(single.textContent, "only");
+});
+
+test("breaks written straight into the draft still move", () => {
+  const root = editor("one<br>two<br>three");
+  const two = [...root.childNodes].find((node) => node.textContent === "two");
+  assert.ok(two);
+  select(two, 0);
+  assert.ok(moveComposerLines(root, 1));
+  assert.deepEqual(texts(root), ["one", "three", "two"]);
+});
+
+test("a newline inside the text is a line", () => {
+  const root = editor("");
+  root.appendChild(document.createTextNode("this is a test\n\ntest"));
+  const text = root.firstChild!;
+  select(text, "this is a test\n\n".length);
+  assert.ok(moveComposerLines(root, -1));
+  assert.deepEqual(texts(root).slice(0, 2), ["this is a test", "test"]);
+});
+
+test("separate newline text nodes still move the caret line up", () => {
+  const root = editor("");
+  root.append(
+    document.createTextNode("test"),
+    document.createTextNode("\n\n"),
+    document.createTextNode("test"),
+  );
+  select(root.childNodes[2], 4);
+  assert.ok(moveComposerLines(root, -1));
+  assert.deepEqual(texts(root).slice(0, 2), ["test", "test"]);
+});
+
 test("the first line cannot move up and the last line cannot move down", () => {
   const root = editor("<div>one</div><div>two</div>");
   select(root.querySelector("div")!.firstChild!, 0);

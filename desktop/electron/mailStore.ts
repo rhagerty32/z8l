@@ -7,6 +7,7 @@ import { hashedColor, initialsFrom, threadUnreadWithoutReactions } from "./gmail
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
+import { applySentStamps } from "./recentRecipients.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { healContactSignatures } from "./contactSignature.js";
 import { withMessageFace } from "./conversationFace.js";
@@ -215,7 +216,7 @@ function dropStaleTempFiles() {
 export const mailStore = {
   load(): MailCache {
     const stored = loadStoredCache();
-    const stamped = stampMissingFaces(stored);
+    const stamped = stampMissingFaces(stampEmailedPeople(stored));
     const cache = loadHotThreads(stamped);
     const healed = healLoadedCache(cache);
     if (healed !== stored) mailStore.schedule(healed);
@@ -355,6 +356,25 @@ function loadStoredCache(): MailCache {
   }
   db.markReady();
   return db.loadHeads();
+}
+
+/** One walk of sent mail, then the To list can sort by who you emailed last. */
+function stampEmailedPeople(cache: MailCache): MailCache {
+  try {
+    const db = databaseOrOpen();
+    if (!db.isReady() || db.emailedBackfillDone()) return cache;
+    const selfList = [cache.account?.email, ...(cache.account?.selfEmails ?? [])].filter((email): email is string => Boolean(email));
+    const self = new Set(selfList.map((email) => email.trim().toLowerCase()).filter(Boolean));
+    const applied = applySentStamps(cache.people, db.outgoingRecipientRows([...self]), self);
+    const changedKeys = Object.keys(applied.people).filter((key) => applied.people[key] !== cache.people[key]);
+    db.finishEmailedBackfill(applied.people, changedKeys);
+    if (!applied.changed) return cache;
+    console.log("[z8l] ranked people by the last time you emailed them");
+    return { ...cache, people: applied.people };
+  } catch (error) {
+    console.log("[z8l] recent recipients skipped:", error instanceof Error ? error.message : error);
+    return cache;
+  }
 }
 
 /** Fill list-row fields from SQLite once, without keeping the message bodies. */

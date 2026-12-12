@@ -1,5 +1,6 @@
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { mergeSeenNames, nameSourceOf, rankedName } from "./personNames.js";
+import { laterStamp } from "./recentRecipients.js";
 import type { MailCache, Person } from "./types.js";
 
 /**
@@ -41,6 +42,7 @@ export function mergeIncomingPeople(
       address: person.address || prev.address,
       signatureText: person.signatureText || prev.signatureText,
       pictureURL: person.pictureURL || prev.pictureURL,
+      lastEmailedAt: laterStamp(prev.lastEmailedAt, person.lastEmailedAt),
     };
   }
   return people;

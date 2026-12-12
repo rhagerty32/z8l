@@ -5,6 +5,7 @@ import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import { calendarParts, looksLikeInvite } from "./inviteDetect.js";
 import { parseIcs } from "./inviteParse.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
+import { noteEmailed } from "./recentRecipients.js";
 import type { GmailMessage, GmailPayload, GmailThread } from "./gmailApi.js";
 import { parseList, parseSender, withoutVia } from "./mailAddress.js";
 import type { MailboxAddr } from "./mailAddress.js";
@@ -825,6 +826,13 @@ function mapThread(
       ? new Date(Number(gmail.internalDate)).toISOString()
       : new Date().toISOString();
     const isDraft = labels.has("DRAFT");
+    if (labels.has("SENT") && !isDraft) {
+      for (const email of recipients) {
+        if (email === account || !email.includes("@")) continue;
+        const person = people.get(email);
+        if (person) noteEmailed(person, sentAt);
+      }
+    }
     const reaction = reactionInfo(gmail.payload, headers, gmail.snippet, isPartial);
 
     if (isPartial) {

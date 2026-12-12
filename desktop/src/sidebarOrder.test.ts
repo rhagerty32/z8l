@@ -12,6 +12,7 @@ import {
   setSidebarItem,
   sidebarItemOn,
   sidebarItemPatch,
+  sidebarRowShown,
   sidebarPage,
   sidebarStopForNav,
   sidebarDropEdge,
@@ -97,6 +98,12 @@ test("Inbox can never be turned off", () => {
   assert.equal(sidebarItemOn({ "view:primary": false }, "view:primary"), true);
   assert.deepEqual(setSidebarItem({}, "view:primary", false), {});
   assert.deepEqual(sanitizeSidebarItems({ "view:primary": false }), {});
+});
+
+test("a hidden row stays visible while it has a count", () => {
+  assert.equal(sidebarRowShown(false, 1), true);
+  assert.equal(sidebarRowShown(false, 0), false);
+  assert.equal(sidebarRowShown(true, 0), true);
 });
 
 test("sidebarItems only stores what differs from default", () => {

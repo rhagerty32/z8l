@@ -670,6 +670,10 @@ export type DesktopAPI = {
   /** App-menu rows built from the keymap. Main rebuilds the menu on each call. */
   setMenuShortcuts?: (items: MenuShortcutItem[]) => void;
   onMenuAction?: (callback: (id: string) => void) => () => void;
+  /** macOS swipe from a mouse back or forward button. Logi Options+ sends this, not a click. */
+  onHistoryGesture?: (callback: (direction: "back" | "forward") => void) => () => void;
+  /** Option+Up and Option+Down. macOS swallows them before the page sees a keydown. */
+  onEditorKey?: (callback: (payload: { key: "ArrowUp" | "ArrowDown"; repeat: boolean }) => void) => () => void;
   windowClose?: () => Promise<void> | void;
   windowMinimize?: () => Promise<void> | void;
   windowZoom?: () => Promise<void> | void;

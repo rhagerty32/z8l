@@ -195,6 +195,21 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:menu-action", handler);
     return () => ipcRenderer.removeListener("z8l:menu-action", handler);
   },
+  onHistoryGesture: (callback) => {
+    const handler = (_event, direction) => {
+      if (direction === "back" || direction === "forward") callback(direction);
+    };
+    ipcRenderer.on("z8l:history-gesture", handler);
+    return () => ipcRenderer.removeListener("z8l:history-gesture", handler);
+  },
+  onEditorKey: (callback) => {
+    const handler = (_event, payload) => {
+      if (!payload || (payload.key !== "ArrowUp" && payload.key !== "ArrowDown")) return;
+      callback({ key: payload.key, repeat: payload.repeat === true });
+    };
+    ipcRenderer.on("z8l:editor-key", handler);
+    return () => ipcRenderer.removeListener("z8l:editor-key", handler);
+  },
   windowClose: () => ipcRenderer.invoke("z8l:window-close"),
   windowMinimize: () => ipcRenderer.invoke("z8l:window-minimize"),
   windowZoom: () => ipcRenderer.invoke("z8l:window-zoom"),

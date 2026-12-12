@@ -5,6 +5,7 @@ import {
   TODO_GMAIL_LABEL_NAME,
   conversationHasTodo,
   findTodoLabel,
+  applyHeldLabelRemoves,
   inTodoList,
   isTodoBackingLabel,
   isTodoBackingLabelName,
@@ -46,6 +47,30 @@ test("conversation todo membership and linger row", () => {
   const cleared = { ...thread, userLabelIDs: [] };
   assert.equal(inTodoList(cleared, { todoLabelId: "Label_abc", lingerId: "t1", selectedId: "t1" }), true);
   assert.equal(inTodoList(cleared, { todoLabelId: "Label_abc", lingerId: "t1", selectedId: "t2" }), false);
+});
+
+test("a sync snapshot does not put a removed label back", () => {
+  const thread: Conversation = {
+    id: "t1",
+    accountID: "me@x.com",
+    mailbox: "inbox",
+    inboxTab: "primary",
+    subject: "Hi",
+    participantEmails: ["a@x.com"],
+    lastMessageAt: "2020-01-01T00:00:00.000Z",
+    unread: false,
+    localTitle: null,
+    pinnedAt: null,
+    userLabelIDs: ["Label_abc", "Label_work"],
+  };
+  const held = new Map<string, Set<string>>([["t1", new Set(["Label_abc"])]]);
+  const stripped = applyHeldLabelRemoves([thread], held);
+  assert.deepEqual(stripped[0]?.userLabelIDs, ["Label_work"]);
+  assert.equal(held.has("t1"), true);
+  const clear = { ...thread, userLabelIDs: ["Label_work"] };
+  const alreadyClear = applyHeldLabelRemoves([clear], held);
+  assert.equal(alreadyClear[0], clear);
+  assert.equal(held.has("t1"), true);
 });
 
 test("todo count uses Gmail threadsTotal", () => {

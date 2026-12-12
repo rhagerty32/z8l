@@ -406,6 +406,7 @@ export function Thread({
     return () => window.removeEventListener(THREAD_COMMAND, onCommand as EventListener);
   }, [active, conversation.id, threadFiles.length]);
 
+  const peopleList = useMemo(() => Object.values(state.people), [state.people]);
   const names = useMemo(
     () => namesFromPeople(state.people, selfEmails),
     [state.people, state.account?.email],
@@ -1121,7 +1122,7 @@ export function Thread({
           actions().setThreadDraft(conversation.id, suggestedHTML);
           setDismissed(true);
         }}
-        people={Object.values(state.people)}
+        people={peopleList}
         labels={state.gmailLabels}
         quotedBody={(email) => quotedBodyFrom(messages, email, state.account?.email)}
         mergeContext={{

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
 import { editorCanSend, editorHasContent } from "../editorSettings";
@@ -69,7 +69,7 @@ export function ComposeNew() {
   const state = useAppState();
   const [expanded, setExpanded] = useState(true);
   const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
-  const people = Object.values(state.people);
+  const people = useMemo(() => Object.values(state.people), [state.people]);
   const to = uniquedEmails(
     state.compose.toEmails?.length ? state.compose.toEmails : [state.compose.to],
   );

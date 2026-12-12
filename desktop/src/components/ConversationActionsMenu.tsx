@@ -12,6 +12,7 @@ import {
   bulkMarkUnread,
   bulkMove,
   bulkSpam,
+  bulkToggleTodo,
   bulkTrash,
   bulkWaiting,
   idsTouching,
@@ -27,6 +28,7 @@ import { selfEmailSet } from "../person";
 import { sortLabels } from "../labelStorage";
 import { LabelTagIcon } from "./LabelTag";
 import { SpaceMenuItems } from "./spaces/SharedLite";
+import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 
 const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [
   { id: "inbox", label: "Inbox", icon: "primary" },
@@ -60,6 +62,7 @@ export function ConversationActionsMenu({
   const canRemind = conversation.mailbox !== "trash" && conversation.mailbox !== "spam";
   const labels = sortLabels(getState().gmailLabels);
   const onLabels = new Set(conversation.userLabelIDs ?? []);
+  const todoOn = conversationHasTodo(conversation, resolveTodoLabelId(getState().gmailLabels));
   const threadMessages = state.messages[conversation.id] ?? [];
   const htmlAvailable = threadMessages.some((message) => messageHasHtml(message));
 
@@ -116,6 +119,13 @@ export function ConversationActionsMenu({
           Mark as unread
         </MenuItem>
       )}
+      <MenuItem
+        icon={<Icon name={todoOn ? "todoCircleCheck" : "todoCircle"} size={14} />}
+        hint={formatShortcut(getBinding("toggleTodo"))}
+        onClick={() => run(() => bulkToggleTodo(idsTouching(conversation.id)))}
+      >
+        {todoOn ? "Remove from To do" : "Mark To do"}
+      </MenuItem>
       {canRemind ? (
         <MenuItem
           icon={<Icon name="snooze" size={14} />}

@@ -21,12 +21,17 @@ test("store keeps the list row when single pane returns to the list", () => {
   assert.match(read("store.ts"), /storedSelectedID/);
   assert.match(read("store.ts"), /isMailboxListOnly/);
   assert.match(read("store.ts"), /if \(singlePaneLayout\(\)\) readingClosed = true/);
+  assert.match(read("store.ts"), /singlePaneLayout\(\) && readingClosed/);
+  assert.match(read("App.tsx"), /singlePaneBackTarget/);
 });
 
 test("the shell swaps list and thread in single pane", () => {
   assert.match(read("App.tsx"), /showSinglePaneList/);
   assert.match(read("App.tsx"), /showSinglePaneThread/);
   assert.match(read("App.tsx"), /is-single-pane/);
+  assert.match(read("components/Sidebar.tsx"), /sidebar-toast-anchor/);
+  assert.match(read("components/ActionToasts.tsx"), /sidebar-toast-anchor/);
+  assert.match(read("components/ActionToasts.tsx"), /is-sidebar-dock/);
 });
 
 test("settings exposes three layout modes and pauses auto switch in single pane", () => {

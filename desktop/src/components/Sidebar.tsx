@@ -44,6 +44,7 @@ import {
   sidebarDropIndex,
   sidebarItemOn,
   sidebarPage,
+  sidebarRowShown,
 } from "../sidebarOrder";
 import { sidebarPreview } from "../uiPreview";
 import { VERTICAL_LAYOUT } from "../verticalLayout";
@@ -1189,7 +1190,7 @@ export const Sidebar = memo(function Sidebar() {
     prefs.sidebarMailboxOrder,
     (item) => item.id,
   )
-    .filter((item) => item.id === "box:sent" || shown(item.id))
+    .filter((item) => item.id === "box:sent" || sidebarRowShown(shown(item.id), item.count))
     .map((item) => (state.spacesOpen ? { ...item, active: false } : item));
   /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
   const hideRow = (stopId: string) => {
@@ -1436,6 +1437,7 @@ export const Sidebar = memo(function Sidebar() {
           </SidebarGroup>
         </SidebarContent>
         <SidebarFooter className="sidebar-dock-wrap p-0">
+          <div className="sidebar-toast-anchor" />
           {typed ? (
             <div className="sidebar-typeahead" aria-live="polite" aria-label="Mailbox typeahead">
               <span className="sidebar-typeahead-text">{typed.toUpperCase()}</span>

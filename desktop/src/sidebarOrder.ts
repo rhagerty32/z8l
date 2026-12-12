@@ -200,6 +200,11 @@ export function sidebarItemOn(items: Readonly<Record<string, boolean>>, id: stri
   return items[id] ?? page.defaultOn;
 }
 
+/** A turned-off row stays visible while it still has a count, so the pulse cannot point at an empty sidebar. */
+export function sidebarRowShown(on: boolean, count: number): boolean {
+  return on || count > 0;
+}
+
 /** Set one row. Matching the default drops the override, so Reset has nothing left to undo. */
 export function setSidebarItem(items: Readonly<Record<string, boolean>>, id: string, on: boolean): Record<string, boolean> {
   return sanitizeSidebarItems({ ...items, [id]: on });

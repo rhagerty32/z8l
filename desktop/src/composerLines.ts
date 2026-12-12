@@ -299,13 +299,112 @@ function selectedLines(root: HTMLElement, range: Range): HTMLElement[] | null {
   return siblingSpan(start, end) ?? [start];
 }
 
+/** Direct `<br>` breaks inside one block. A trailing break is the caret marker, not an extra line. */
+function contentPieces(block: HTMLElement): Node[][] | null {
+  const nodes = [...block.childNodes];
+  if (!nodes.some((node) => node instanceof HTMLBRElement)) return null;
+  const pieces: Node[][] = [[]];
+  for (const node of nodes) {
+    if (node instanceof HTMLBRElement) pieces.push([]);
+    else pieces[pieces.length - 1].push(node);
+  }
+  while (pieces.length > 0 && pieces[pieces.length - 1].length === 0) pieces.pop();
+  if (pieces.length < 2) return null;
+  return pieces;
+}
+
+/** Enter in the draft inserts `<br>`, often inside one div. Split those into real lines before a move. */
+function splitBreakBlocks(root: HTMLElement) {
+  const blocks = [...root.querySelectorAll("div, p")].filter((el): el is HTMLElement => el instanceof HTMLElement);
+  for (const block of blocks) {
+    if (!block.isConnected || !root.contains(block)) continue;
+    const pieces = contentPieces(block);
+    const parent = block.parentNode;
+    if (!pieces || !parent) continue;
+    const tag = block.tagName === "P" ? "p" : "div";
+    for (const piece of pieces) {
+      const line = document.createElement(tag);
+      parent.insertBefore(line, block);
+      for (const node of piece) line.appendChild(node);
+      if (!line.firstChild) line.appendChild(document.createElement("br"));
+    }
+    block.remove();
+  }
+}
+
+function insidePre(node: Node): boolean {
+  let current: Node | null = node.parentNode;
+  while (current) {
+    if (current instanceof HTMLElement && current.tagName === "PRE") return true;
+    current = current.parentNode;
+  }
+  return false;
+}
+
+/** A draft line can be a newline inside a text node. Turn those into `<br>` lines before the move. */
+function splitNewlineText(root: HTMLElement) {
+  const selection = document.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  const texts: Text[] = [];
+  const walk = (node: Node) => {
+    for (const child of [...node.childNodes]) {
+      if (child instanceof Text) {
+        if (child.data.includes("\n") && !insidePre(child)) texts.push(child);
+      } else walk(child);
+    }
+  };
+  walk(root);
+  for (const text of texts) splitTextOnNewlines(text, range);
+}
+
+function splitTextOnNewlines(text: Text, range: Range | null) {
+  const parent = text.parentNode;
+  if (!parent) return;
+  const parts = text.data.split("\n");
+  const startOff = range && range.startContainer === text ? range.startOffset : null;
+  const endOff = range && range.endContainer === text ? range.endOffset : null;
+  const pieces: { node: Node; from: number; to: number }[] = [];
+  let seen = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].length > 0) {
+      const node = document.createTextNode(parts[i]);
+      parent.insertBefore(node, text);
+      pieces.push({ node, from: seen, to: seen + parts[i].length });
+      seen += parts[i].length;
+    }
+    if (i < parts.length - 1) {
+      const br = document.createElement("br");
+      parent.insertBefore(br, text);
+      pieces.push({ node: br, from: seen, to: seen + 1 });
+      seen += 1;
+    }
+  }
+  const locate = (offset: number) => {
+    const piece = pieces.find((item, index) => offset < item.to || index === pieces.length - 1);
+    if (!piece) return null;
+    if (piece.node instanceof Text) return { node: piece.node, offset: Math.max(0, offset - piece.from) };
+    return { node: piece.node, offset: 0 };
+  };
+  if (range && startOff != null) {
+    const at = locate(startOff);
+    if (at) range.setStart(at.node, at.offset);
+  }
+  if (range && endOff != null) {
+    const at = locate(endOff);
+    if (at) range.setEnd(at.node, at.offset);
+  }
+  text.remove();
+}
+
 /** Moves the lines and returns a function that puts the caret back on them. Null when nothing moved. */
 export function moveComposerLines(root: HTMLElement, offset: -1 | 1): (() => void) | null {
   const selection = window.getSelection();
   if (!selection?.rangeCount) return null;
   const range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== root) return null;
+  splitNewlineText(root);
   if (hasLooseLines(root)) wrapLooseLines(root);
+  splitBreakBlocks(root);
   const group = selectedLines(root, range);
   if (!group?.length) return null;
 

@@ -33,6 +33,22 @@ export function conversationHasTodo(conversation: Conversation, todoLabelId: str
   return (conversation.userLabelIDs ?? []).includes(todoLabelId);
 }
 
+/** A local edit removed these label ids. Drop them from a sync snapshot until Gmail confirms. */
+export function applyHeldLabelRemoves(
+  conversations: Conversation[],
+  held: ReadonlyMap<string, ReadonlySet<string>>,
+): Conversation[] {
+  if (held.size === 0) return conversations;
+  return conversations.map((conversation) => {
+    const pending = held.get(conversation.id);
+    if (!pending?.size) return conversation;
+    const ids = conversation.userLabelIDs ?? [];
+    const next = ids.filter((id) => !pending.has(id));
+    if (next.length === ids.length) return conversation;
+    return { ...conversation, userLabelIDs: next };
+  });
+}
+
 export type TodoListContext = {
   todoLabelId: string | null;
   lingerId: string | null;

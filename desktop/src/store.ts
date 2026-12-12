@@ -7,7 +7,7 @@ import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type 
 import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
-import { bindThreadTrail, noteThreadVisit } from "./threadTrail";
+import { noteOpenedThread } from "./viewHistory";
 import { messagesForList } from "./conversationFace";
 import { conversationTitle, snippet } from "./format";
 import {
@@ -134,6 +134,7 @@ import {
   isTodoBackingLabel,
   resolveTodoLabelId,
   TODO_GMAIL_LABEL_NAME,
+  applyHeldLabelRemoves,
   todoRemoteCount,
 } from "./todo";
 import { autoRemoveTodoOnSend, restoreTodoAfterUnsend } from "./todoStore";
@@ -430,6 +431,7 @@ function commitUndo(entry: UndoEntry, snap: SelectionSnap | null) {
     },
   };
   mailboxUndo.push(wrapped);
+  if (entry.silent) return;
   pushActionToast({ id: toastId, verb: entry.label, count, undoable: true });
 }
 
@@ -505,6 +507,7 @@ function recordSendUndo(messageID: string) {
     {
       key: `send:${messageID}`,
       label: "Sent",
+      silent: true,
       undo: () => actions().unsend(messageID),
       redo: () => {},
     },
@@ -927,7 +930,9 @@ function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
     if (composeHasContent(state.compose)) parkOpenCompose();
     else if (!composeHasContent(prev.compose)) discardEmptyCompose();
   }
-  if (state.selectedID) readingClosed = false;
+  // Single pane keeps the selected row while the list fills the window.
+  // A caller that opens a thread sets `readingClosed` to false before `set`.
+  if (state.selectedID && !(singlePaneLayout() && readingClosed)) readingClosed = false;
   if (
     showsMail(state) &&
     state.account?.email &&
@@ -1419,6 +1424,7 @@ function withLockedNames(people: Record<string, Person>): Record<string, Person>
       signatureText: prev?.signatureText,
       nameLocked: true,
       pictureURL: prev?.pictureURL,
+      lastEmailedAt: prev?.lastEmailedAt,
     };
   }
   return next;
@@ -1625,13 +1631,16 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
 
   const mail = overlayScheduledSends(overlayPendingSends(boot));
   const remoteLabels = applyRemoteGmailLabels(boot.gmailLabels);
-  const conversations = overlaySnoozeUnread(
-    overlayConversationLabels(
-      mail.conversations.map((conversation) => ({
-        ...conversation,
-        userLabelIDs: remapLabelIDs(conversation.userLabelIDs, remoteLabels.renamedIDs),
-      })),
+  const conversations = applyHeldLabelRemoves(
+    overlaySnoozeUnread(
+      overlayConversationLabels(
+        mail.conversations.map((conversation) => ({
+          ...conversation,
+          userLabelIDs: remapLabelIDs(conversation.userLabelIDs, remoteLabels.renamedIDs),
+        })),
+      ),
     ),
+    pendingThreadLabelRemoves,
   );
   const popped = popThreadQuery();
   const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
@@ -1891,13 +1900,16 @@ function applyDelta(delta: MailDelta) {
   mailSeq = delta.seq;
 
   const removed = new Set(delta.removedConversationIDs);
-  const changed = overlaySnoozeUnread(
-    overlayConversationLabels(
-      delta.upsertedConversations.map((conversation) => ({
-        ...conversation,
-        userLabelIDs: remapLabelIDs(conversation.userLabelIDs, {}),
-      })),
+  const changed = applyHeldLabelRemoves(
+    overlaySnoozeUnread(
+      overlayConversationLabels(
+        delta.upsertedConversations.map((conversation) => ({
+          ...conversation,
+          userLabelIDs: remapLabelIDs(conversation.userLabelIDs, {}),
+        })),
+      ),
     ),
+    pendingThreadLabelRemoves,
   );
   const replacements = new Map(changed.map((c) => [c.id, c]));
   const present = new Set<string>();
@@ -2211,28 +2223,59 @@ async function runPublishUserLabel(id: string, opts: { quiet: boolean }): Promis
   return state.gmailLabels.find((item) => item.id === created.id) ?? created;
 }
 
+/** Label ids removed locally. A sync that started earlier must not put them back. */
+const pendingThreadLabelRemoves = new Map<string, Set<string>>();
+
+function holdThreadLabelRemoves(conversationID: string, ids: string[]) {
+  if (ids.length === 0) return;
+  const pending = pendingThreadLabelRemoves.get(conversationID) ?? new Set<string>();
+  for (const id of ids) pending.add(id);
+  pendingThreadLabelRemoves.set(conversationID, pending);
+}
+
+function forgetThreadLabelRemoves(conversationID: string, ids: string[]) {
+  const pending = pendingThreadLabelRemoves.get(conversationID);
+  if (!pending) return;
+  for (const id of ids) pending.delete(id);
+  if (pending.size === 0) pendingThreadLabelRemoves.delete(conversationID);
+}
+
 function pushThreadLabelDiff(conversationID: string, before: string[], after: string[]) {
   const api = desktopAPI();
   if (!api?.setThreadUserLabels || !state.google) return;
   const add = after.filter((id) => id.startsWith("Label_") && !before.includes(id));
   const remove = before.filter((id) => id.startsWith("Label_") && !after.includes(id));
   if (add.length === 0 && remove.length === 0) return;
-  void api.setThreadUserLabels(conversationID, add, remove).catch((error: unknown) => {
-    const now = state.conversations.find((conversation) => conversation.id === conversationID)?.userLabelIDs ?? [];
-    const stillThatEdit = now.length === after.length && now.every((id, index) => id === after[index]);
-    if (!stillThatEdit) return;
-    persistConversationLabels(conversationID, before);
-    set({
-      conversations: state.conversations.map((conversation) =>
-        conversation.id === conversationID ? { ...conversation, userLabelIDs: before } : conversation,
-      ),
-    });
-    pushActionToast({
-      verb: error instanceof Error ? error.message : "Couldn’t update the label on Gmail",
-      undoable: false,
-      tone: "error",
-    });
-  });
+  holdThreadLabelRemoves(conversationID, remove);
+  forgetThreadLabelRemoves(conversationID, add);
+  void api.setThreadUserLabels(conversationID, add, remove).then(
+    () => {
+      forgetThreadLabelRemoves(conversationID, remove);
+    },
+    (error: unknown) => {
+      const now = state.conversations.find((conversation) => conversation.id === conversationID)?.userLabelIDs ?? [];
+      const stillThatEdit = now.length === after.length && now.every((id, index) => id === after[index]);
+      if (!stillThatEdit) {
+        forgetThreadLabelRemoves(
+          conversationID,
+          remove.filter((id) => now.includes(id)),
+        );
+        return;
+      }
+      forgetThreadLabelRemoves(conversationID, remove);
+      persistConversationLabels(conversationID, before);
+      set({
+        conversations: state.conversations.map((conversation) =>
+          conversation.id === conversationID ? { ...conversation, userLabelIDs: before } : conversation,
+        ),
+      });
+      pushActionToast({
+        verb: error instanceof Error ? error.message : "Couldn’t update the label on Gmail",
+        undoable: false,
+        tone: "error",
+      });
+    },
+  );
 }
 
 function applyDueSnoozes() {
@@ -2458,6 +2501,7 @@ function addTodoLabel(conversationID: string, labelID: string) {
     conversations: state.conversations.map((c) => (c.id === conversationID ? { ...c, userLabelIDs } : c)),
     todoLingerId: state.todoLingerId === conversationID ? null : state.todoLingerId,
   });
+  pushThreadLabelDiff(conversationID, current, userLabelIDs);
 }
 
 function removeTodoLabel(conversationID: string, labelID: string) {
@@ -2470,6 +2514,7 @@ function removeTodoLabel(conversationID: string, labelID: string) {
   set({
     conversations: state.conversations.map((c) => (c.id === conversationID ? { ...c, userLabelIDs } : c)),
   });
+  pushThreadLabelDiff(conversationID, current, userLabelIDs);
 }
 
 function maybeAutoRemoveTodoOnOutgoing(conversation: Conversation, messageID: string) {
@@ -2483,9 +2528,11 @@ function maybeAutoRemoveTodoOnOutgoing(conversation: Conversation, messageID: st
     restoreLabel: addTodoLabel,
     setLinger: setTodoLinger,
     recordUndo: (undo, redo) => {
+      // autoRemoveTodoOnSend already shows the toast. This entry keeps ⌘Z.
       recordMailboxUndo(
         {
           label: "Removed from To do",
+          silent: true,
           undo,
           redo,
         },
@@ -2555,6 +2602,7 @@ export function actions() {
     },
 
     selectNav(nav: Nav, options?: { landOnFirst?: boolean }) {
+      noteOpenedThread(null);
       if (nav.kind === "waiting" && !getAppPrefs().waitingEnabled) {
         nav = defaultInboxNav(getAppPrefs().inboxSortMode);
       }
@@ -2587,12 +2635,14 @@ export function actions() {
       if (selectedID && showsMail(state)) void desktopAPI()?.hydrateThread(selectedID);
     },
 
-    selectConversation(id: string) {
+    selectConversation(id: string, options?: { immediate?: boolean }) {
       if (openStoredComposeDraft(id)) return;
+      noteOpenedThread(id);
       if (isMultiLayout(state.threadLayout)) {
         actions().focusPane(id);
         return;
       }
+      readingClosed = false;
       if (id !== state.selectedID || state.composing) noteThreadOpened();
       dismissSnoozeUnread(id);
       const previousID = state.selectedID;
@@ -2617,14 +2667,14 @@ export function actions() {
       // The fork animation snapshots the page after this click returns. A Space tab change in
       // the same click mutates the page first, and the browser then drops the update callback,
       // so the thread never becomes selected. Apply it now while Spaces is open.
-      if (state.spacesOpen) applySelection();
+      // A mouse swipe is not a click. The fork animation can drop that update, so history applies now.
+      if (state.spacesOpen || options?.immediate) applySelection();
       else runWithForkTransition(from, to, applySelection);
       if (clearID) markReadNow([clearID]);
       if (showsMail(state)) {
         void desktopAPI()?.hydrateThread(id);
         threadPrefetcher.schedule(id, from?.id ?? null);
       }
-      noteThreadVisit(previousID, id);
     },
 
     placeThread(id: string, zone: PlaceZone) {
@@ -2632,6 +2682,7 @@ export function actions() {
       if (!state.conversations.some((c) => c.id === id)) return;
       const result = placePane(state.threadLayout, state.selectedID, id, zone);
       if (!result) return;
+      readingClosed = false;
       set({
         threadLayout: result.layout,
         selectedID: result.selectedID,
@@ -2645,11 +2696,14 @@ export function actions() {
     focusPane(id: string) {
       if (openStoredComposeDraft(id)) return;
       if (!state.conversations.some((c) => c.id === id)) return;
+      noteOpenedThread(id);
       if (id !== state.selectedID || state.composing) noteThreadOpened();
-      const previousID = state.selectedID;
+      const reopenList = readingClosed;
+      readingClosed = false;
       if (layoutHasID(state.threadLayout, id)) {
         if (id === state.selectedID) {
           markThreadOpened(id);
+          if (reopenList) emit();
           return;
         }
         set({
@@ -2659,7 +2713,6 @@ export function actions() {
           messages: state.messages,
         });
         markThreadOpened(id);
-        noteThreadVisit(previousID, id);
         return;
       }
       if (isMultiLayout(state.threadLayout) && state.selectedID) {
@@ -2672,7 +2725,6 @@ export function actions() {
           messages: state.messages,
         });
         markThreadOpened(id);
-        noteThreadVisit(previousID, id);
         return;
       }
       set({
@@ -2682,7 +2734,6 @@ export function actions() {
         messages: state.messages,
       });
       markThreadOpened(id);
-      noteThreadVisit(previousID, id);
     },
 
     unsplit() {
@@ -2692,6 +2743,7 @@ export function actions() {
 
     /** Leave the reading pane with nothing selected. A later sync must not reopen a thread. */
     closeReading() {
+      noteOpenedThread(null);
       readingClosed = true;
       if (singlePaneLayout()) {
         set({ composing: false, threadLayout: null });
@@ -2702,6 +2754,7 @@ export function actions() {
 
     /** Single pane: return to the full-width list while keeping the selected row. */
     backToMailboxList() {
+      noteOpenedThread(null);
       if (!singlePaneLayout()) return;
       readingClosed = true;
       set({ composing: false, threadLayout: null });
@@ -3134,6 +3187,7 @@ export function actions() {
       };
       releaseOpenComposeDraft();
       keepingComposeDraft = true;
+      readingClosed = false;
       try {
         set({
           people: { ...nextPeople, [to]: person },
@@ -3415,6 +3469,7 @@ export function actions() {
       );
       releaseOpenComposeDraft();
       keepingComposeDraft = true;
+      readingClosed = false;
       try {
         set({
           people: { ...nextPeople, [to]: person },
@@ -3510,7 +3565,7 @@ export function actions() {
       skipMailboxUndo = true;
       try {
         const entry = mailboxUndo.redo();
-        if (!entry) return;
+        if (!entry || entry.silent) return;
         pushActionToast({
           id: entry.toastId,
           verb: entry.label,
@@ -3914,6 +3969,7 @@ export function actions() {
       const next = forkBranchState(run, parent, state.conversations, state.messages);
       if (!next) return;
       const fork = next.conversations.find((c) => c.id === next.forkID);
+      readingClosed = false;
       runWithForkTransition(parent, fork, () => {
         set({
           conversations: next.conversations,
@@ -4440,6 +4496,7 @@ export function actions() {
         createdConversation: true,
       });
       const rest = state.conversations.filter((item) => item.id !== id);
+      if (mode !== "banner") readingClosed = false;
       set({
         conversations: [conversation, ...rest],
         messages: { ...state.messages, [id]: [message] },
@@ -4549,6 +4606,7 @@ function commitReviewedNew() {
   releaseOpenComposeDraft();
   const live = getState();
   keepingComposeDraft = true;
+  readingClosed = false;
   try {
     set({
       conversations: [conversation, ...live.conversations],
@@ -5488,11 +5546,6 @@ subscribeAppPrefs(() => {
   if (getAppPrefs().waitingEnabled || state.nav.kind !== "waiting") return;
   actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode));
 });
-
-bindThreadTrail(
-  () => state.selectedID,
-  (id) => actions().selectConversation(id),
-);
 
 labelSyncReady = true;
 queueLocalLabelSync();

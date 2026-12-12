@@ -5,6 +5,7 @@ import { INVITE_SCHEMA, InviteStore } from "./inviteStore.js";
 import { normalizeLabelCounts } from "./labelCounts.js";
 import { addCountedMessage, createStatsFacts, type StatsFacts } from "./statsFacts.js";
 import { normalizeAccountUnread } from "./unreadAccount.js";
+import type { SentStamp } from "./recentRecipients.js";
 import type { Account, Conversation, GmailLabel, GmailLabelColor, MailCache, Message, Person } from "./types.js";
 
 /**
@@ -644,6 +645,70 @@ export class MailDatabase {
       }
     }
     return out;
+  }
+
+  /** True after the one-time walk that records who you have emailed. */
+  emailedBackfillDone(): boolean {
+    return this.meta("emailedAt") === "1";
+  }
+
+  /**
+   * Headers of mail you sent. Drafts stay out. The caller passes your own addresses
+   * so a send from the main account counts even when `fromSelf` was not stored.
+   */
+  outgoingRecipientRows(selfEmails: readonly string[]): SentStamp[] {
+    const self = [...new Set(selfEmails.map((email) => email.trim().toLowerCase()).filter(Boolean))];
+    const fromMatch = self.length > 0 ? `OR lower(json_extract(json, '$.from')) IN (${self.map(() => "?").join(", ")})` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT json_extract(json, '$.from') AS sender,
+                json_extract(json, '$.sentAt') AS sentAt,
+                json_extract(json, '$.fromSelf') AS fromSelf,
+                json_extract(json, '$.recipientEmails') AS recipients
+         FROM messages
+         WHERE json_extract(json, '$.isDraft') IS NOT 1
+           AND (
+             json_extract(json, '$.fromSelf') = 1
+             ${fromMatch}
+           )`,
+      )
+      .all(...self) as {
+      sender: unknown;
+      sentAt: unknown;
+      fromSelf: unknown;
+      recipients: unknown;
+    }[];
+    const stamps: SentStamp[] = [];
+    for (const row of rows) {
+      if (typeof row.sender !== "string" || typeof row.sentAt !== "string") continue;
+      const stamp: SentStamp = { from: row.sender, sentAt: row.sentAt };
+      if (row.fromSelf === 1 || row.fromSelf === true) stamp.fromSelf = true;
+      const recipients = jsonEmails(row.recipients);
+      if (recipients) stamp.recipientEmails = recipients;
+      stamps.push(stamp);
+    }
+    return stamps;
+  }
+
+  /** Write the stamped people and remember that the walk finished. One transaction. */
+  finishEmailedBackfill(people: Record<string, Person>, changedKeys: readonly string[]): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const key of changedKeys) {
+        const person = people[key];
+        if (!person) continue;
+        this.upsertPerson.run(key, JSON.stringify(person));
+      }
+      this.setMeta("emailedAt", "1");
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const key of changedKeys) {
+      const person = people[key];
+      if (person) this.snap.people.set(key, person);
+    }
   }
 
   clear(): void {

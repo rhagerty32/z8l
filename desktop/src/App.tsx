@@ -80,8 +80,10 @@ import { toggleVerticalFromShortcut, useLayoutMode, useVerticalLayout } from "./
 import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
+import { installEditorKeyHandler } from "./editorKeys";
 import { actions, getState, isMailboxListOnly, subscribe, unreadCount, useAppPick } from "./store";
-import { installThreadTrail } from "./threadTrail";
+import { beginHistoryGesture, installThreadTrail } from "./viewHistory";
+import { installViewHistory, travelView } from "./viewHistorySync";
 import { getSpacesState, spacesActions } from "./spaces/spacesStore";
 import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
@@ -94,8 +96,48 @@ import {
   useWorkspaceFind,
 } from "./workspaceFind";
 
+/** Mouse buttons, ⌘[ / ⌘], and the macOS back gesture Logi Options+ sends. */
+function runHistory(direction: "back" | "forward"): void {
+  if (composeNestedOverlayOpen()) return;
+  if (
+    document.querySelector(
+      "[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], .command-palette, .keyboard-help, .go-hint, .person-popover, .attach-preview-overlay, .slack-send-root, .grok-bot-root",
+    )
+  ) {
+    return;
+  }
+  if (!beginHistoryGesture(direction)) return;
+  if (travelView(direction)) return;
+  if (direction === "forward") return;
+  const state = getState();
+  if (state.settingsOpen) return;
+  if (state.spacesOpen) {
+    if (getSpacesState().loopReturn) spacesActions.backToLoops();
+    return;
+  }
+  if (state.composing || !state.selectedID) return;
+  if (getAppPrefs().layoutMode === "single") {
+    actions().backToMailboxList();
+    return;
+  }
+  actions().closeReading();
+}
+
+function singlePaneBackTarget(target: EventTarget | null): boolean {
+  if (popThreadQuery()) return false;
+  if (getAppPrefs().layoutMode !== "single" || isMailboxListOnly()) return false;
+  const current = getState();
+  if (current.composing || current.spacesOpen || current.settingsOpen || !current.selectedID) return false;
+  if (isTypingTarget(target)) return false;
+  if (!(target instanceof Element)) return true;
+  return !target.closest(
+    ".sidebar, [data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], .composer-wrap, .compose-new, .person-popover, .attach-preview-overlay",
+  );
+}
+
 function returnReadingFocusToList(event: KeyboardEvent): boolean {
-  if (messageNavBlocked() || !readingPaneOwnsKey(event.target)) return false;
+  if (messageNavBlocked()) return false;
+  if (!readingPaneOwnsKey(event.target) && !singlePaneBackTarget(event.target)) return false;
   event.preventDefault();
   if (event.target instanceof HTMLElement) rememberSurfaceFocus(event.target);
   if (getAppPrefs().layoutMode === "single") {
@@ -144,13 +186,12 @@ export function App() {
   const find = useWorkspaceFind();
   const popped = popThreadQuery();
 
-  useEffect(
-    () =>
-      installThreadTrail(() => {
-        if (getState().spacesOpen && getSpacesState().loopReturn) spacesActions.backToLoops();
-      }),
-    [],
-  );
+  useEffect(() => installViewHistory(), []);
+
+  useEffect(() => installThreadTrail(runHistory), []);
+
+  useEffect(() => desktopAPI()?.onHistoryGesture?.(runHistory), []);
+  useEffect(() => installEditorKeyHandler(), []);
 
   useEffect(() => {
     if (!popped) return;
@@ -529,6 +570,20 @@ export function App() {
           requestComposerCommand("insert-link");
           return;
         }
+      }
+
+      // A list in the composer stops ⌘[ and ⌘] first, so indent and outdent still win there.
+      if (eventMatchesShortcut(e, "historyBack")) {
+        if (e.repeat) return;
+        e.preventDefault();
+        runHistory("back");
+        return;
+      }
+      if (eventMatchesShortcut(e, "historyForward")) {
+        if (e.repeat) return;
+        e.preventDefault();
+        runHistory("forward");
+        return;
       }
 
       // A choice made from the Mail menu is explicit: it must work even when a field (search) still has focus.

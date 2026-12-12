@@ -5,6 +5,8 @@ export type UndoEntry = {
   /** Pairs the entry with the toast that offered Undo. */
   toastId?: string;
   label: string;
+  /** Keep the undo step, but do not show a toast. */
+  silent?: boolean;
   count?: number;
   undo: () => void;
   redo: () => void;
@@ -21,6 +23,7 @@ export function mergeUndoEntries(entries: UndoEntry[]): UndoEntry | null {
     key: keys.length === 1 ? keys[0] : undefined,
     label,
     count,
+    silent: entries.every((entry) => entry.silent),
     undo() {
       for (let i = entries.length - 1; i >= 0; i -= 1) entries[i]!.undo();
     },

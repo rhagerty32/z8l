@@ -416,27 +416,54 @@ test("saved sidebar and inspector chords move to [ and ]", () => {
   });
   assert.deepEqual(applied.toggleSidebar, { key: "[" });
   assert.deepEqual(applied.toggleInspector, { key: "]" });
-  assert.deepEqual(applied.focusPreviousSurface, { key: "[", meta: true });
+  assert.deepEqual(applied.focusPreviousSurface, { key: "[", meta: true, shift: true });
   assert.deepEqual(applied.focusNextSurface, { key: "]", meta: true, shift: true });
   assert.deepEqual(applied.archive, { key: "e", shift: true });
 });
 
-test("surface focus is ⌘[ and ⇧⌘] and does not collide", () => {
+test("the old back and inspector chords move to thread history", () => {
+  const applied = applyStoredShortcuts({
+    bindings: {
+      focusPreviousSurface: { key: "[", meta: true },
+      focusInspector: { key: "]", meta: true },
+    },
+  });
+  assert.deepEqual(applied.focusPreviousSurface, { key: "[", meta: true, shift: true });
+  assert.deepEqual(applied.focusInspector, { key: "i", meta: true, shift: true });
+  assert.deepEqual(applied.historyBack, { key: "[", meta: true });
+  assert.deepEqual(applied.historyForward, { key: "]", meta: true });
+});
+
+test("thread history is ⌘[ and ⌘], and surface focus is ⇧⌘[ and ⇧⌘]", () => {
+  const back = SHORTCUTS.find((item) => item.id === "historyBack");
+  const forward = SHORTCUTS.find((item) => item.id === "historyForward");
   const prev = SHORTCUTS.find((item) => item.id === "focusPreviousSurface");
   const next = SHORTCUTS.find((item) => item.id === "focusNextSurface");
+  assert.ok(back);
+  assert.ok(forward);
   assert.ok(prev);
   assert.ok(next);
+  assert.equal(back.section, "navigation");
+  assert.equal(forward.section, "navigation");
+  assert.equal(back.label, "Back");
+  assert.equal(forward.label, "Forward");
+  assert.match(back.description, /mouse back button/);
+  assert.match(forward.description, /mouse forward button/);
+  assert.deepEqual(back.default, { key: "[", meta: true });
+  assert.deepEqual(forward.default, { key: "]", meta: true });
+  assert.equal(formatShortcut(back.default), "⌘[");
+  assert.equal(formatShortcut(forward.default), "⌘]");
   assert.equal(prev.section, "navigation");
   assert.equal(next.section, "navigation");
   assert.equal(prev.label, "Previous surface");
   assert.equal(next.label, "Next surface");
   assert.match(prev.description, /mailbox, list, thread, or inspector/);
   assert.match(next.description, /mailbox, list, thread, or inspector/);
-  assert.deepEqual(prev.default, { key: "[", meta: true });
+  assert.deepEqual(prev.default, { key: "[", meta: true, shift: true });
   assert.deepEqual(next.default, { key: "]", meta: true, shift: true });
-  assert.equal(formatShortcut(prev.default), "⌘[");
+  assert.equal(formatShortcut(prev.default), "⇧⌘[");
   assert.equal(formatShortcut(next.default), "⇧⌘]");
-  assert.deepEqual(shortcutKeyParts(prev.default), ["⌘", "["]);
+  assert.deepEqual(shortcutKeyParts(prev.default), ["⇧", "⌘", "["]);
   assert.deepEqual(shortcutKeyParts(next.default), ["⇧", "⌘", "]"]);
   const collisions = SHORTCUTS.filter((item) => findShortcutConflict(item.id, item.default));
   assert.deepEqual(
@@ -542,7 +569,9 @@ test("shortcut reference lists the live mailbox chords in Navigation, Thread act
   expectKey("toggleMessage", "message", { key: "o" });
   expectKey("toggleAllMessages", "message", { key: "o", shift: true });
   expectKey("openAttachment", "message", { key: "a", shift: true });
-  expectKey("focusPreviousSurface", "navigation", { key: "[", meta: true });
+  expectKey("historyBack", "navigation", { key: "[", meta: true });
+  expectKey("historyForward", "navigation", { key: "]", meta: true });
+  expectKey("focusPreviousSurface", "navigation", { key: "[", meta: true, shift: true });
   expectKey("focusNextSurface", "navigation", { key: "]", meta: true, shift: true });
   expectKey("togglePin", "thread", { key: "s" });
   expectKey("toggleMute", "thread", { key: "m" });
@@ -711,21 +740,29 @@ test("sidebar, account switcher, and context menu chords do not collide", () => 
     assert.equal(findShortcutConflict(id, getBinding(id)), null, id);
   };
 
-  expectInspector("focusInspector", { key: "]", meta: true });
-  assert.equal(findShortcutConflict("indent", getBinding("indent")), null);
-  assert.equal(findShortcutConflict("outdent", getBinding("outdent")), null);
-  assert.equal(formatShortcut(getBinding("indent")), "⌘]");
-  assert.equal(formatShortcut(getBinding("outdent")), "⌘[");
   expectInspector("inspectorNext", { key: "arrowdown" });
   expectInspector("inspectorPrevious", { key: "arrowup" });
   expectInspector("inspectorOpen", { key: "enter" });
-  assert.equal(formatShortcut(getBinding("focusInspector")), "⌘]");
-  assert.deepEqual(shortcutKeyParts(getBinding("focusInspector")), ["⌘", "]"]);
+  const focusInspector = SHORTCUTS.find((item) => item.id === "focusInspector");
+  assert.ok(focusInspector);
+  assert.equal(focusInspector.section, "inspector");
+  assert.deepEqual(focusInspector.default, { key: "i", meta: true, shift: true });
+  assert.equal(findShortcutConflict("focusInspector", getBinding("focusInspector")), null);
+  assert.equal(findShortcutConflict("indent", getBinding("indent")), null);
+  assert.equal(findShortcutConflict("outdent", getBinding("outdent")), null);
+  assert.equal(findShortcutConflict("historyBack", getBinding("historyBack")), null);
+  assert.equal(findShortcutConflict("historyForward", getBinding("historyForward")), null);
+  assert.equal(formatShortcut(getBinding("indent")), "⌘]");
+  assert.equal(formatShortcut(getBinding("outdent")), "⌘[");
+  assert.equal(formatShortcut(getBinding("focusInspector")), "⇧⌘I");
+  assert.deepEqual(shortcutKeyParts(getBinding("focusInspector")), ["⇧", "⌘", "I"]);
   assert.match(SHORTCUTS.find((item) => item.id === "focusInspector")?.description ?? "", /⎋/);
   assert.match(SHORTCUTS.find((item) => item.id === "inspectorNext")?.description ?? "", /J does the same/);
   assert.match(SHORTCUTS.find((item) => item.id === "inspectorPrevious")?.description ?? "", /K does the same/);
-  assert.equal(eventMatchesBinding(press({ key: "]", metaKey: true }), getBinding("focusInspector")), true);
-  assert.equal(eventMatchesBinding(press({ key: "]" }), getBinding("focusInspector")), false);
+  assert.equal(eventMatchesBinding(press({ key: "i", metaKey: true, shiftKey: true }), getBinding("focusInspector")), true);
+  assert.equal(eventMatchesBinding(press({ key: "]", metaKey: true }), getBinding("focusInspector")), false);
+  assert.equal(eventMatchesBinding(press({ key: "[", metaKey: true }), getBinding("historyBack")), true);
+  assert.equal(eventMatchesBinding(press({ key: "]", metaKey: true }), getBinding("historyForward")), true);
   assert.equal(eventMatchesBinding(press({ key: "F10", shiftKey: true }), getBinding("openContextMenu")), true);
   assert.equal(eventMatchesBinding(press({ key: "f10", shiftKey: true }), getBinding("openContextMenu")), true);
 });

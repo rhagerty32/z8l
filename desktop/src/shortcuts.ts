@@ -120,6 +120,8 @@ export type ShortcutId =
   | "toggleConversationList"
   | "toggleInspector"
   | "toggleVerticalLayout"
+  | "historyBack"
+  | "historyForward"
   | "focusPreviousSurface"
   | "focusNextSurface"
   | "openSettings"
@@ -346,7 +348,7 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     section: "composer",
     label: "Indent list",
     description:
-      "Indent the list item under the caret. A bullet becomes an open circle, and a number becomes a letter. ⇥ does the same inside a list. ⌘] still focuses the inspector when you are not writing.",
+      "Indent the list item under the caret. A bullet becomes an open circle, and a number becomes a letter. ⇥ does the same inside a list. When the caret is not in a list, ⌘] goes forward through threads you opened.",
     default: { key: "]", meta: true },
   },
   {
@@ -354,7 +356,7 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     section: "composer",
     label: "Outdent list",
     description:
-      "Outdent the list item under the caret. ⇧⇥ does the same inside a list. ⌘[ still moves to the previous surface when you are not writing.",
+      "Outdent the list item under the caret. ⇧⇥ does the same inside a list. When the caret is not in a list, ⌘[ goes back through threads you opened.",
     default: { key: "[", meta: true },
   },
   {
@@ -901,7 +903,7 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     section: "inspector",
     label: "Focus inspector",
     description: "Move focus into the inspector, opening it if it is hidden. Press again to focus the thread list. ⎋ returns to where you came from.",
-    default: { key: "]", meta: true },
+    default: { key: "i", meta: true, shift: true },
   },
   {
     id: "inspectorNext",
@@ -953,11 +955,27 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     default: { key: "v", meta: true, alt: true },
   },
   {
+    id: "historyBack",
+    section: "navigation",
+    label: "Back",
+    description:
+      "Go back to the previous list, thread, or settings page. The mouse back button does the same. In a list, ⌘[ still outdents.",
+    default: { key: "[", meta: true },
+  },
+  {
+    id: "historyForward",
+    section: "navigation",
+    label: "Forward",
+    description:
+      "Go forward to the next list, thread, or settings page. The mouse forward button does the same. In a list, ⌘] still indents.",
+    default: { key: "]", meta: true },
+  },
+  {
     id: "focusPreviousSurface",
     section: "navigation",
     label: "Previous surface",
     description: "Focus the mailbox, list, thread, or inspector to the left.",
-    default: { key: "[", meta: true },
+    default: { key: "[", meta: true, shift: true },
   },
   {
     id: "focusNextSurface",
@@ -1234,6 +1252,8 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   toggleConversationList: ["global"],
   toggleInspector: ["global"],
   toggleVerticalLayout: ["global"],
+  historyBack: ["global"],
+  historyForward: ["global"],
   focusPreviousSurface: ["global"],
   focusNextSurface: ["global"],
   openSettings: ["global"],
@@ -1396,7 +1416,13 @@ function migrateShortcutDefaults(next: Record<ShortcutId, ShortcutBinding>): Rec
     { key: "i", meta: true, shift: true },
     { key: "i", meta: true },
   );
-  next.focusPreviousSurface = migratedChord(next.focusPreviousSurface, defaults.focusPreviousSurface, { key: "[" });
+  next.focusPreviousSurface = migratedChord(
+    next.focusPreviousSurface,
+    defaults.focusPreviousSurface,
+    { key: "[" },
+    { key: "[", meta: true },
+  );
+  next.focusInspector = migratedChord(next.focusInspector, defaults.focusInspector, { key: "]", meta: true });
   next.focusNextSurface = migratedChord(next.focusNextSurface, defaults.focusNextSurface, { key: "]" });
   next.focusReply = migratedChord(next.focusReply, defaults.focusReply, { key: "r", meta: true });
   next.refresh = migratedChord(next.refresh, defaults.refresh, { key: "r", meta: true, alt: true });
@@ -1623,8 +1649,8 @@ export function setBinding(id: ShortcutId, binding: ShortcutBinding) {
  * Rebinding either one must not clear the other.
  */
 const CHORD_PEERS: ReadonlyArray<readonly [ShortcutId, ShortcutId]> = [
-  ["indent", "focusInspector"],
-  ["outdent", "focusPreviousSurface"],
+  ["indent", "historyForward"],
+  ["outdent", "historyBack"],
 ];
 
 function areChordPeers(a: ShortcutId, b: ShortcutId): boolean {

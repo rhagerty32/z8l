@@ -1952,7 +1952,6 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   border-top: 0;
 }
 
-
 .sidebar-update {
   display: flex;
   flex-direction: column;
@@ -3522,20 +3521,22 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   gap: 6px;
   height: 28px;
   padding: 0 5px 0 6px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 7px;
-  background: var(--bg-elev);
+  background: transparent;
   font-size: var(--type-caption);
   font-weight: 500;
   line-height: 1;
   color: var(--text);
   cursor: pointer;
   -webkit-app-region: no-drag;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
-.thread-single-back-btn:hover {
+.thread-single-back-btn:hover,
+.thread-single-back-btn:focus-visible {
   background: var(--hover);
-  border-color: color-mix(in srgb, var(--text) 12%, var(--border));
+  color: var(--text);
 }
 
 .thread-single-back-hint {
@@ -9105,10 +9106,18 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text);
 }
 
-.thread-actions .thread-todo.is-on {
-  border-color: color-mix(in srgb, var(--action) 45%, var(--border));
-  background: var(--action-wash);
+.thread-actions .thread-todo.is-on,
+.thread-actions .thread-todo.is-on:hover,
+.thread-actions .thread-todo.is-on:focus,
+.thread-actions .thread-todo.is-on:focus-visible {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--action) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 62%, transparent);
   color: var(--action-text);
+}
+
+.thread-actions .thread-todo.is-on:hover {
+  background: color-mix(in srgb, var(--action) 28%, transparent);
 }
 
 .thread-actions .thread-todo.is-on .thread-todo-label {
@@ -9119,16 +9128,32 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-2);
 }
 
-.thread-actions .thread-todo.is-on > svg {
-  color: var(--accent);
+.thread-actions .thread-todo.is-on > svg,
+.thread-actions .thread-todo.is-on:focus > svg,
+.thread-actions .thread-todo.is-on:focus-visible > svg {
+  color: var(--action-text);
+}
+
+.thread-actions .thread-todo.is-on > svg circle {
+  fill: color-mix(in srgb, var(--action) 34%, transparent);
 }
 
 .thread-actions .thread-todo:focus,
 .thread-actions .thread-todo:focus-visible {
   outline: none;
-  background: var(--point);
   box-shadow: var(--focus-ring);
+}
+
+.thread-actions .thread-todo:focus:not(.is-on),
+.thread-actions .thread-todo:focus-visible:not(.is-on) {
+  background: var(--point);
   color: var(--text);
+}
+
+.thread-actions .thread-todo.is-on .shortcut-keycap {
+  border-color: color-mix(in srgb, var(--action) 42%, transparent);
+  background: color-mix(in srgb, var(--action) 14%, transparent);
+  color: var(--action-text);
 }
 
 .thread-actions .thread-todo .shortcut-keycap {
@@ -14929,7 +14954,7 @@ html.is-thread-scrolling .bubble-row::before {
 
 .recipient-typeahead {
   position: fixed;
-  z-index: 45;
+  z-index: 240;
   width: min(340px, calc(100vw - 24px));
   min-width: 260px;
   display: flex;
@@ -14987,7 +15012,7 @@ html.is-thread-scrolling .bubble-row::before {
 
 .recipient-typeahead-list {
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   min-height: 0;
   overflow: visible;
   border: 0;
@@ -15012,7 +15037,7 @@ html.is-thread-scrolling .bubble-row::before {
   text-align: left;
 }
 
-.recipient-typeahead-item:last-child {
+.recipient-typeahead-item:first-child {
   border-bottom: 0;
 }
 
@@ -15060,17 +15085,6 @@ html.is-thread-scrolling .bubble-row::before {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.recipient-typeahead-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 0;
-  padding: 6px 2px 0;
-  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
 .reply-mode {
@@ -23009,6 +23023,98 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   left: var(--shell-inset);
 }
 
+/* Single pane docks the pile in the sidebar, just above the account button. */
+.sidebar-toast-anchor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  z-index: 4;
+  display: flex;
+  justify-content: center;
+  padding: 0 8px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.sidebar-toast-anchor .action-toasts.is-sidebar-dock {
+  position: static;
+  left: auto;
+  bottom: auto;
+  width: auto;
+  max-width: 100%;
+  padding: 0;
+  justify-content: center;
+  z-index: auto;
+}
+
+.sidebar-toast-anchor .action-toast-stack {
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.sidebar-toast-anchor .action-toast {
+  width: max-content;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-height: 26px;
+  overflow: hidden;
+  padding: 0 3px 0 7px;
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.22);
+}
+
+.sidebar-toast-anchor .action-toast:has(.action-toast-undo):not(.is-todo-removed),
+.sidebar-toast-anchor .action-toast.is-todo-removed {
+  gap: 4px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 4px 0 7px;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.22);
+}
+
+.sidebar-toast-anchor .action-toast-copy,
+.sidebar-toast-anchor .action-toast-undo {
+  font-size: 11px;
+}
+
+.sidebar-toast-anchor .action-toast-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-toast-anchor .action-toast-undo {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0;
+  justify-content: center;
+  border-radius: 5px;
+}
+
+.sidebar-toast-anchor .shortcut-keycap,
+.sidebar-toast-anchor .action-toast-divider {
+  display: none;
+}
+
+.sidebar-toast-anchor .action-toast-lead svg {
+  width: 12px;
+  height: 12px;
+}
+
+.sidebar-toast-anchor .action-toast-stack:not(:hover):not(:focus-within) .action-toast + .action-toast {
+  margin-top: -20px;
+}
+
 .action-toast-stack {
   display: flex;
   flex-direction: column;
@@ -23087,6 +23193,14 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   border-radius: 6px;
   color: var(--accent);
   font-weight: 600;
+}
+
+.sidebar-toast-anchor .action-toast.is-todo-removed .action-toast-undo {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--text-2, var(--text));
 }
 
 .action-toast[data-depth="0"] { z-index: 3; }

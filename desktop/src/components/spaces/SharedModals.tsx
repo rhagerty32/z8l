@@ -29,7 +29,7 @@ import {
 import type { Conversation, Person } from "../../types";
 import { useAppSelector } from "../../store";
 import { useAppPrefs } from "../../appPrefs";
-import { rankedPeople } from "../RecipientEditor";
+import { rankedPeople } from "../../recipientRank";
 import type { Space, SpaceThumb } from "../../spaces/spaceTypes";
 import { getSpacesState, spaceSource, useSpaces } from "../../spaces/spacesStore";
 import { matchSpace } from "../../spaces/spaceMatch";

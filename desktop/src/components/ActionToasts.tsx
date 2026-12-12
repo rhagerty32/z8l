@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   dismissActionToast,
   toastCopy,
@@ -11,6 +12,8 @@ import {
 import { Icon } from "../icons";
 import { getBinding, shortcutKeyParts, useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
+import { popThreadQuery } from "../popThread";
+import { useAppPrefs } from "../appPrefs";
 import { Keycaps } from "./ShortcutHint";
 
 let returnTo: HTMLElement | null = null;
@@ -71,9 +74,19 @@ export function ActionToasts() {
   const live = useActionToasts();
   const [shown, setShown] = useState<ShownToast[]>([]);
   const announcement = useToastAnnouncement();
+  const prefs = useAppPrefs();
+  const [sidebarAnchor, setSidebarAnchor] = useState<HTMLElement | null>(null);
   useShortcutBindings();
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (prefs.layoutMode !== "single" || !prefs.sidebarOpen || popThreadQuery()) {
+      setSidebarAnchor(null);
+      return;
+    }
+    setSidebarAnchor(document.querySelector<HTMLElement>(".sidebar-toast-anchor"));
+  }, [prefs.layoutMode, prefs.sidebarOpen]);
 
   const syncPause = () => {
     if (hoverRef.current || focusRef.current) pauseActionToasts();
@@ -115,130 +128,138 @@ export function ActionToasts() {
     return () => window.clearTimeout(timer);
   }, [shown]);
 
+  const pile = shown.length === 0 ? null : (
+    <div className={sidebarAnchor ? "action-toasts is-sidebar-dock" : "action-toasts"}>
+      <div
+        className="action-toast-stack"
+        onMouseEnter={() => {
+          hoverRef.current = true;
+          syncPause();
+        }}
+        onMouseLeave={() => {
+          hoverRef.current = false;
+          syncPause();
+        }}
+        onFocusCapture={(event) => {
+          focusRef.current = true;
+          rememberReturn(event.relatedTarget);
+          syncPause();
+        }}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget;
+          if (next instanceof Node && event.currentTarget.contains(next)) return;
+          focusRef.current = false;
+          syncPause();
+        }}
+      >
+      {shown.map(({ toast, leaving }, index) => (
+        <div
+          key={toast.id}
+          className={[
+            leaving ? "action-toast is-leaving" : "action-toast",
+            toast.layout === "todo-removed" ? "is-todo-removed" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-toast-id={toast.id}
+          data-depth={shown.length - 1 - index}
+          data-tone={toast.tone}
+          role={toast.tone === "error" ? "alert" : toast.tone === "busy" ? "status" : undefined}
+          aria-busy={toast.tone === "busy" ? true : undefined}
+          tabIndex={-1}
+          onClick={(event) => {
+            if (leaving) return;
+            const target = event.target;
+            if (target instanceof Element && target.closest(".action-toast-undo")) return;
+            dismissActionToast(toast.id);
+            restoreReturn();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              dismissActionToast(toast.id);
+              restoreReturn();
+              return;
+            }
+            if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+              event.stopPropagation();
+              if (event.target !== event.currentTarget) return;
+              event.preventDefault();
+              returnTo = null;
+              if (toast.action) {
+                dismissActionToast(toast.id);
+                toast.action.run();
+                return;
+              }
+              actions().undoToast(toast.id);
+            }
+          }}
+        >
+          {toast.layout === "todo-removed" ? (
+            <span className="action-toast-lead" aria-hidden>
+              <Icon name="todoCircleCheck" size={15} />
+            </span>
+          ) : null}
+          <p className="action-toast-copy">
+            {toast.tone === "busy" && toast.progress !== "indeterminate" ? <ToastSpinner /> : null}
+            {toastCopy(toast.verb, toast.count)}
+          </p>
+          {toast.layout === "todo-removed" && (toast.action || toast.undoable) ? (
+            <span className="action-toast-divider" aria-hidden />
+          ) : null}
+          {toast.action ? (
+            <button
+              type="button"
+              className="action-toast-undo"
+              data-toast-retry=""
+              aria-label={sidebarAnchor ? toast.action.label : undefined}
+              title={sidebarAnchor ? toast.action.label : undefined}
+              onClick={(event) => {
+                event.stopPropagation();
+                returnTo = null;
+                dismissActionToast(toast.id);
+                toast.action?.run();
+              }}
+            >
+              {sidebarAnchor ? <Icon name="undo" size={13} /> : toast.action.label}
+              {toast.layout === "todo-removed" && !sidebarAnchor ? (
+                <Keycaps parts={shortcutKeyParts(getBinding("undo"))} />
+              ) : null}
+            </button>
+          ) : toast.undoable ? (
+            <button
+              type="button"
+              className="action-toast-undo"
+              data-toast-undo=""
+              aria-label={sidebarAnchor ? "Undo" : undefined}
+              title={sidebarAnchor ? "Undo" : undefined}
+              onClick={(event) => {
+                event.stopPropagation();
+                returnTo = null;
+                actions().undoToast(toast.id);
+              }}
+            >
+              {sidebarAnchor ? <Icon name="undo" size={13} /> : "Undo"}
+            </button>
+          ) : null}
+          {toast.progress === "indeterminate" ? (
+            <div className="action-toast-bar" role="progressbar" aria-label={toastCopy(toast.verb, toast.count)}>
+              <span />
+            </div>
+          ) : null}
+        </div>
+      ))}
+      </div>
+    </div>
+  );
+
   return (
     <>
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
-      {shown.length > 0 ? (
-        <div className="action-toasts">
-          <div
-            className="action-toast-stack"
-            onMouseEnter={() => {
-              hoverRef.current = true;
-              syncPause();
-            }}
-            onMouseLeave={() => {
-              hoverRef.current = false;
-              syncPause();
-            }}
-            onFocusCapture={(event) => {
-              focusRef.current = true;
-              rememberReturn(event.relatedTarget);
-              syncPause();
-            }}
-            onBlurCapture={(event) => {
-              const next = event.relatedTarget;
-              if (next instanceof Node && event.currentTarget.contains(next)) return;
-              focusRef.current = false;
-              syncPause();
-            }}
-          >
-          {shown.map(({ toast, leaving }, index) => (
-            <div
-              key={toast.id}
-              className={[
-                leaving ? "action-toast is-leaving" : "action-toast",
-                toast.layout === "todo-removed" ? "is-todo-removed" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              data-toast-id={toast.id}
-              data-depth={shown.length - 1 - index}
-              data-tone={toast.tone}
-              role={toast.tone === "error" ? "alert" : toast.tone === "busy" ? "status" : undefined}
-              aria-busy={toast.tone === "busy" ? true : undefined}
-              tabIndex={-1}
-              onClick={(event) => {
-                if (leaving) return;
-                const target = event.target;
-                if (target instanceof Element && target.closest(".action-toast-undo")) return;
-                dismissActionToast(toast.id);
-                restoreReturn();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  dismissActionToast(toast.id);
-                  restoreReturn();
-                  return;
-                }
-                if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) {
-                  event.stopPropagation();
-                  if (event.target !== event.currentTarget) return;
-                  event.preventDefault();
-                  returnTo = null;
-                  if (toast.action) {
-                    dismissActionToast(toast.id);
-                    toast.action.run();
-                    return;
-                  }
-                  actions().undoToast(toast.id);
-                }
-              }}
-            >
-              {toast.layout === "todo-removed" ? (
-                <span className="action-toast-lead" aria-hidden>
-                  <Icon name="todoCircleCheck" size={15} />
-                </span>
-              ) : null}
-              <p className="action-toast-copy">
-                {toast.tone === "busy" && toast.progress !== "indeterminate" ? <ToastSpinner /> : null}
-                {toastCopy(toast.verb, toast.count)}
-              </p>
-              {toast.layout === "todo-removed" && (toast.action || toast.undoable) ? (
-                <span className="action-toast-divider" aria-hidden />
-              ) : null}
-              {toast.action ? (
-                <button
-                  type="button"
-                  className="action-toast-undo"
-                  data-toast-retry=""
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    returnTo = null;
-                    dismissActionToast(toast.id);
-                    toast.action?.run();
-                  }}
-                >
-                  {toast.action.label}
-                  {toast.layout === "todo-removed" ? <Keycaps parts={shortcutKeyParts(getBinding("undo"))} /> : null}
-                </button>
-              ) : toast.undoable ? (
-                <button
-                  type="button"
-                  className="action-toast-undo"
-                  data-toast-undo=""
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    returnTo = null;
-                    actions().undoToast(toast.id);
-                  }}
-                >
-                  Undo
-                </button>
-              ) : null}
-              {toast.progress === "indeterminate" ? (
-                <div className="action-toast-bar" role="progressbar" aria-label={toastCopy(toast.verb, toast.count)}>
-                  <span />
-                </div>
-              ) : null}
-            </div>
-          ))}
-          </div>
-        </div>
-      ) : null}
+      {pile && sidebarAnchor ? createPortal(pile, sidebarAnchor) : pile}
     </>
   );
 }

@@ -5,6 +5,7 @@ import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "
 import { focusComposerField } from "../composerFields";
 import { givenNameFrom, initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
+import { rankedPeople } from "../recipientRank";
 import type { Person } from "../types";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
@@ -126,49 +127,6 @@ export function personForEmail(email: string, people: Record<string, Person> | P
     initials: initialsFrom(local),
     color: "gray",
   };
-}
-
-export function rankedPeople(query: string, people: Person[], excluding: Set<string>): Person[] {
-  const skipped = new Set([...excluding].map((item) => item.toLowerCase()));
-  const candidates = people.filter((person) => !skipped.has(person.email.toLowerCase()));
-  const q = query.trim().toLowerCase();
-  if (!q) {
-    return [...candidates].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })).slice(0, 8);
-  }
-  const tokens = q.split(/\s+/).filter(Boolean);
-  return candidates
-    .map((person) => {
-      const rank = rankPerson(person, tokens);
-      return rank == null ? null : { rank, person };
-    })
-    .filter((item): item is { rank: number; person: Person } => Boolean(item))
-    .sort((a, b) => {
-      if (a.rank !== b.rank) return a.rank - b.rank;
-      return a.person.name.localeCompare(b.person.name, undefined, { sensitivity: "base" });
-    })
-    .slice(0, 8)
-    .map((item) => item.person);
-}
-
-function rankPerson(person: Person, tokens: string[]): number | null {
-  let worst = 0;
-  for (const token of tokens) {
-    const score = tokenRank(token, person.name.toLowerCase(), person.email.toLowerCase());
-    if (score == null) return null;
-    worst = Math.max(worst, score);
-  }
-  return worst;
-}
-
-function tokenRank(token: string, name: string, email: string): number | null {
-  if (email === token) return 0;
-  if (name === token) return 1;
-  if (email.startsWith(token)) return 2;
-  if (name.startsWith(token)) return 3;
-  if (name.split(/\s+/).some((part) => part.startsWith(token))) return 4;
-  if (email.includes(token)) return 5;
-  if (name.includes(token)) return 6;
-  return null;
 }
 
 function optionId(typeaheadId: string, email: string): string {
@@ -577,14 +535,12 @@ export function RecipientEditor({
       const rect = field.getBoundingClientRect();
       const gap = 6;
       const edge = 8;
-      const below = window.innerHeight - rect.bottom - edge - gap;
-      const above = rect.top - edge - gap;
-      const openAbove = below < 160 && above > below;
+      const above = Math.max(120, rect.top - edge - gap);
       setMenuBox({
         left: Math.max(edge, rect.left),
-        top: openAbove ? rect.top - gap : rect.bottom + gap,
-        maxHeight: Math.max(96, Math.min(320, openAbove ? above : below)),
-        above: openAbove,
+        top: rect.top - gap,
+        maxHeight: Math.min(320, above),
+        above: true,
       });
     };
     place();
@@ -595,6 +551,19 @@ export function RecipientEditor({
       window.removeEventListener("scroll", place, true);
     };
   }, [showPicker, matches.length]);
+
+  useLayoutEffect(() => {
+    if (!showPicker) return;
+    const person = matches[highlight];
+    if (!person) return;
+    const item = document.getElementById(optionId(typeaheadId, person.email));
+    const menu = item?.closest(".recipient-typeahead");
+    if (!(item instanceof HTMLElement) || !(menu instanceof HTMLElement)) return;
+    const top = item.offsetTop;
+    const bottom = top + item.offsetHeight;
+    if (top < menu.scrollTop) menu.scrollTop = top;
+    else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+  }, [showPicker, highlight, matches, typeaheadId]);
 
   useEffect(() => {
     setHighlight((index) => (matches.length ? Math.min(index, matches.length - 1) : 0));
@@ -797,22 +766,19 @@ export function RecipientEditor({
                 const last = parts.pop() ?? "";
                 for (const part of parts) commitRaw(part);
                 setQuery(last);
-                setListOpen(last.trim().length > 0);
               } else {
                 setQuery(next);
-                setListOpen(next.trim().length > 0);
               }
+              setListOpen(true);
               setHighlight(0);
             }}
             onFocus={() => {
               setFocused(true);
-              if (query.trim()) setListOpen(true);
+              setListOpen(true);
             }}
             onBlur={() => {
-              window.setTimeout(() => {
-                setFocused(false);
-                setListOpen(false);
-              }, 120);
+              setFocused(false);
+              setListOpen(false);
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.key === "Process") return;
@@ -826,8 +792,9 @@ export function RecipientEditor({
               }
 
               if (event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey) {
-                if (!event.shiftKey && (showPicker || query.trim())) {
+                if (!event.shiftKey && showPicker && matches[highlight]) {
                   event.preventDefault();
+                  event.stopPropagation();
                   commitHighlighted();
                   return;
                 }
@@ -847,26 +814,27 @@ export function RecipientEditor({
                 return;
               }
 
-              if (showPicker && matches.length) {
-                if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                  event.preventDefault();
-                  setHighlight((index) => stepPersonItem(matches.length, index, event.key));
-                  return;
-                }
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitHighlighted();
-                  return;
-                }
-              }
-
-              if (!query) {
-                if (event.key === "ArrowDown" && matches.length) {
-                  event.preventDefault();
+              if ((showPicker || !query) && matches.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!showPicker) {
                   setListOpen(true);
                   setHighlight(0);
                   return;
                 }
+                const key = event.key === "ArrowDown" ? "ArrowUp" : "ArrowDown";
+                setHighlight((index) => stepPersonItem(matches.length, index, key));
+                return;
+              }
+
+              if (showPicker && matches.length && event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                commitHighlighted();
+                return;
+              }
+
+              if (!query) {
                 if (event.key === "ArrowLeft" && emails.length) {
                   event.preventDefault();
                   focusChip(emails.length - 1);
@@ -890,7 +858,7 @@ export function RecipientEditor({
           ? createPortal(
           <div
             id={typeaheadId}
-            className={menuBox.above ? "recipient-typeahead is-above" : "recipient-typeahead"}
+            className="recipient-typeahead is-above"
             role="listbox"
             aria-label="People"
             style={{ left: menuBox.left, top: menuBox.top, maxHeight: menuBox.maxHeight }}
@@ -925,8 +893,6 @@ export function RecipientEditor({
                 })}
               </div>
             </div>
-            <footer className="recipient-typeahead-footer">
-            </footer>
           </div>,
           document.body,
         )

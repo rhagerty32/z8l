@@ -116,6 +116,37 @@ test("sqlite stores the mailbox and rewrites only changed rows", { skip: sqliteO
   }
 });
 
+test("sent headers stamp the people you emailed", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const { applySentStamps } = await import("./recentRecipients.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const original = cache();
+    original.people["b@x.com"] = person("b@x.com");
+    original.messages.t1 = [
+      {
+        ...message("m1", "t1"),
+        from: "me@x.com",
+        sentAt: "2026-04-02T00:00:00.000Z",
+        recipientEmails: ["b@x.com"],
+      },
+    ];
+    db.apply(original);
+    assert.equal(db.emailedBackfillDone(), false);
+    const self = new Set(["me@x.com"]);
+    const applied = applySentStamps(original.people, db.outgoingRecipientRows([...self]), self);
+    const changedKeys = Object.keys(applied.people).filter((key) => applied.people[key] !== original.people[key]);
+    db.finishEmailedBackfill(applied.people, changedKeys);
+    assert.equal(db.emailedBackfillDone(), true);
+    assert.equal(db.load().people["b@x.com"]?.lastEmailedAt, "2026-04-02T00:00:00.000Z");
+    assert.equal(db.outgoingRecipientRows([...self]).length > 0, true);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a mail.json import becomes sqlite and the backup is removed on the next open", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
   const { MailDatabase, normalizeMailCache } = await import("./mailDb.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-json-"));

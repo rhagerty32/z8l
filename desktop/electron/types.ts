@@ -41,6 +41,8 @@ export type Person = {
   extraAddresses?: string[];
   /** True when the user has edited this contact in the popover. */
   hasUserEdits?: boolean;
+  /** Newest time you sent mail to this address. Absent until a sent message is seen. */
+  lastEmailedAt?: string;
 };
 
 /** Weakest to strongest: address local part, a name someone else typed in To/Cc, a name read from a signature, Google "Other contacts", the sender's own From header, a saved Google contact. */

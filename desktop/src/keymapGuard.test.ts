@@ -158,7 +158,8 @@ test("the Electron main process has no literal accelerators or global shortcuts"
     const text = stripComments(fs.readFileSync(file, "utf8"));
     if (/globalShortcut/.test(text)) offenders.push(`${rel}: globalShortcut`);
     if (/\baccelerator\s*:\s*["'`]/.test(text)) offenders.push(`${rel}: literal accelerator`);
-    if (/before-input-event/.test(text)) offenders.push(`${rel}: before-input-event`);
+    // editorKeyBridge.ts sees Option+Up before the page does and forwards the raw key.
+    if (/before-input-event/.test(text) && rel !== "editorKeyBridge.ts") offenders.push(`${rel}: before-input-event`);
   }
   assert.deepEqual(offenders, []);
 });

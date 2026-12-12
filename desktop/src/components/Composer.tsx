@@ -40,7 +40,7 @@ import {
 } from "../slashCommands";
 import type { Attachment, Person } from "../types";
 import { LabelTagIcon } from "./LabelTag";
-import { moveComposerLines } from "../composerLines";
+import { moveFocusedComposerLine } from "../editorKeys";
 import { adjustComposerLists, continueComposerList } from "../composerLists";
 import { applySelectionWrap, selectionWrapFromBeforeInput, selectionWrapFromKey } from "../composerSurround";
 import { createComposerHistory } from "../composerHistory";
@@ -2038,15 +2038,7 @@ export function Composer({
               if (eventMatchesShortcut(e, "moveLineUp") || eventMatchesShortcut(e, "moveLineDown")) {
                 e.preventDefault();
                 e.stopPropagation();
-                const root = ref.current;
-                const restore = root
-                  ? moveComposerLines(root, eventMatchesShortcut(e, "moveLineUp") ? -1 : 1)
-                  : null;
-                if (restore) {
-                  emitChange();
-                  restore();
-                  window.requestAnimationFrame(restore);
-                }
+                moveFocusedComposerLine(eventMatchesShortcut(e, "moveLineUp") ? -1 : 1);
                 return;
               }
               const markdownKey = markdownCharFromKey(e.key, {

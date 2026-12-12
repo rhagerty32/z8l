@@ -105,6 +105,25 @@ test("a name someone else typed in To does not rename a person who wrote as them
   assert.equal(jen.nameSource, "header");
 });
 
+test("a sent message records when you last emailed each recipient", () => {
+  const sentAt = new Date(1_700_000_000_000).toISOString();
+  const out = map([
+    {
+      id: "t",
+      messages: [
+        msg("m1", 1_700_000_000_000, { From: `Ryan <${SELF}>`, To: "Ada <ada@x.com>", Cc: "Bea <bea@x.com>" }, ["SENT"]),
+        msg("m2", 1_800_000_000_000, { From: "Cam <cam@x.com>", To: SELF }, ["INBOX"]),
+        msg("m3", 1_600_000_000_000, { From: `Ryan <${SELF}>`, To: "Draft <draft@x.com>" }, ["DRAFT"]),
+      ],
+    },
+  ]);
+  assert.equal(out.people.find((item) => item.email === "ada@x.com")?.lastEmailedAt, sentAt);
+  assert.equal(out.people.find((item) => item.email === "bea@x.com")?.lastEmailedAt, sentAt);
+  assert.equal(out.people.find((item) => item.email === "cam@x.com")?.lastEmailedAt, undefined);
+  assert.equal(out.people.find((item) => item.email === "draft@x.com")?.lastEmailedAt, undefined);
+  assert.equal(out.people.find((item) => item.email === SELF)?.lastEmailedAt, undefined);
+});
+
 test("a To-line name is used when nothing better is known", () => {
   const out = map([{ id: "t", messages: [msg("m", 1, { From: "Bo <bo@x.com>", To: `"Jen Park" <jen@acme.com>` })] }]);
   const jen = out.people.find((p) => p.email === "jen@acme.com")!;

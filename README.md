@@ -170,7 +170,7 @@ All of these are optional and off until you set them up.
 | --- | --- |
 | **Slack** | A Slack app with user-token scopes and the redirect `http://127.0.0.1:53821/slack/oauth`. Put `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` in `desktop/.env`, then **Settings → Plugins → Slack → Connect** |
 | **HubSpot** | Your HubSpot BCC address, plus a private app token (contacts, companies and deals read, emails write) in **Settings → Plugins** |
-| **Review Window and Send later** | Deploy `workers/scheduled-mail` with Wrangler (see its README), then set `SCHEDULE_WORKER_URL` and `SCHEDULE_INGEST_KEY` in `desktop/.env` |
+| **Review Window and Send later** | Deploy the Supabase Edge Function `scheduled-mail` and its `pg_cron` job (see `supabase/README.md`). The app finds it from `Z8L_SUPABASE_URL` |
 | **Grok Bot** | A routine webhook URL and its key in **Settings → Plugins** (z8l sends the key as `Authorization: Bearer`). The page has the setup message to copy and a **Send test** button |
 | **Jev tone chips** | A TypeSafe key in **Settings → Plugins** (or `TYPESAFE_API_KEY`). Without one, threads stay in plain time order |
 
@@ -185,7 +185,7 @@ Run these from `desktop/`. CI runs the same four on every pull request.
 | `npm run build` | Production build |
 | `npm run size` | Fails if the bundle grows past `bundle-budget.json` |
 
-The app lives in `desktop/` (Electron, React and Vite). `workers/` holds the scheduled-mail Worker. On-device Swift helpers used at build time live in `desktop/helpers/`; app icons ship from `Resources/AppIcons/`.
+The app lives in `desktop/` (Electron, React and Vite). Supabase Edge Functions and migrations live in `supabase/`. On-device Swift helpers used at build time live in `desktop/helpers/`; app icons ship from `Resources/AppIcons/`.
 
 ## Contributing
 

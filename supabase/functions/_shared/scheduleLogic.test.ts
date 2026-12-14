@@ -25,7 +25,7 @@ import {
   type Kv,
   type ScheduleRecord,
   type WorkerCtx,
-} from "./logic.ts";
+} from "./scheduleLogic.ts";
 
 const NOW = Date.parse("2026-09-27T18:00:00.000Z");
 const SECRET = "test-review-secret";

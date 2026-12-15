@@ -416,14 +416,17 @@ function SharedMessageView({
             </MenuItem>
           </MenuSubmenu>
           <MenuDivider />
-          <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
-            <div className="menu-kicker">Raw</div>
-            <MenuItem onClick={() => { setRaw("headers"); closeMenu(); }}>Headers</MenuItem>
-            <MenuItem onClick={() => { setRaw("plain"); closeMenu(); }}>Plain body</MenuItem>
-            <MenuItem disabled={!html} onClick={() => { if (!html) return; setRaw("html"); closeMenu(); }}>
-              Rendered HTML
-            </MenuItem>
-          </MenuSubmenu>
+          <MenuItem
+            icon={<FileCode size={14} strokeWidth={1.75} />}
+            disabled={!html}
+            onClick={() => {
+              if (!html) return;
+              setRaw("html");
+              closeMenu();
+            }}
+          >
+            View HTML
+          </MenuItem>
         </ContextMenu>
       ) : null}
       {raw ? (

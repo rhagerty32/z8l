@@ -147,16 +147,14 @@ test("a forwarded outlook chain becomes separate messages, oldest first, and kee
   assert.doesNotMatch(bubble, /339-1051/);
   assert.doesNotMatch(bubble, /cid:image002/);
   const notes = parseForwardedThread(raw);
-  assert.equal(notes.length, 3);
+  assert.equal(notes.length, 2);
   assert.equal(notes[0]?.name, "Lisa Marlett");
   assert.match(notes[0]?.html ?? "", /second time/);
   assert.equal(notes[1]?.name, "Ana Prado");
   assert.equal(notes[1]?.email, "aprado@twresort.com");
   assert.match(notes[1]?.html ?? "", /Could you help me with this/);
   assert.match(notes[1]?.html ?? "", /z8l-blob:\/\/local\/shot\.png/);
-  assert.equal(notes[2]?.name, "Kyle Jones");
-  assert.match(notes[2]?.html ?? "", /calling in the big guns/);
-  assert.doesNotMatch(notes[2]?.html ?? "", /shot\.png/);
+  assert.doesNotMatch(notes.map((note) => note.html).join("\n"), /calling in the big guns/);
   assert.doesNotMatch(notes.map((note) => note.html).join("\n"), /339-1051/);
   for (const note of notes) {
     assert.doesNotMatch(note.html, /\bSent:/);
@@ -164,6 +162,17 @@ test("a forwarded outlook chain becomes separate messages, oldest first, and kee
     assert.doesNotMatch(note.html, /\bTo:/);
     assert.doesNotMatch(note.html, /@twresort\.com/);
   }
+});
+
+test("an outlook reply quote stays out of the forwarded row", () => {
+  const raw = `<div>I'm not sure a discount makes sense.</div><div id="divRplyFwdMsg"><font><b>From:</b> Cooper Young &lt;cooper@spotparking.com&gt;<br><b>Sent:</b> Tuesday, December 15, 2026 9:58 AM<br><b>To:</b> Moiz Ali<br><b>Subject:</b> Re: ACTION NEEDED: Final Report</font><div>I hope there is some remedy for that.</div></div>`;
+  assert.equal(parseForwardedThread(raw).length, 0);
+  const bubble = messageBubbleHtml(
+    { id: "re-1", from: "cooper@spotparking.com", body: "I'm not sure a discount makes sense.", htmlBody: raw },
+    { hideSignature: true },
+  );
+  assert.match(bubble, /discount makes sense/);
+  assert.doesNotMatch(bubble, /remedy for that/);
 });
 
 test("a gmail forward keeps the whole letter, including the list and a quoted reply", () => {

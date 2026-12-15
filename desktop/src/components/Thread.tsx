@@ -29,7 +29,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
@@ -2828,13 +2828,11 @@ function Bubble({
         if (target) restoreContextMenuFocus(target);
         return;
       }
-      if (action === "raw-headers") onViewRaw(message, "headers", target);
-      if (action === "raw-plain") onViewRaw(message, "plain", target);
-      if (action === "raw-mime") onViewRaw(message, "mime", target);
-      if (action === "raw-html") {
+      if (action === "raw-headers" || action === "raw-plain" || action === "raw-html") {
         if (htmlAvailable) onViewRaw(message, "html", target);
         return;
       }
+      if (action === "raw-mime") onViewRaw(message, "mime", target);
       if (action === "delete") actions().deleteMessage(message);
       if (action === "unsend" && queued) actions().unsend(message.id);
       if (action === "cancel-send" && scheduled) actions().cancelScheduled(message.id);
@@ -3272,27 +3270,31 @@ function Bubble({
                 if (target) restoreContextMenuFocus(target);
               }}
             />
-          </MenuSubmenu>
-          <MenuDivider />
-          <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
-            <div className="menu-kicker">Raw</div>
-            <MenuItem onClick={() => { onViewRaw(message, "headers", bubbleRef.current); close(); }}>
-              Headers
-            </MenuItem>
-            <MenuItem onClick={() => { onViewRaw(message, "plain", bubbleRef.current); close(); }}>
-              Plain body
-            </MenuItem>
+            <MenuDivider />
             <MenuItem
-              disabled={!htmlAvailable}
+              icon={<Hash size={14} strokeWidth={1.75} />}
               onClick={() => {
-                if (!htmlAvailable) return;
-                onViewRaw(message, "html", bubbleRef.current);
+                void navigator.clipboard.writeText(message.id);
+                const target = bubbleRef.current;
                 close();
+                if (target) restoreContextMenuFocus(target);
               }}
             >
-              Rendered HTML
+              Copy database ID
             </MenuItem>
           </MenuSubmenu>
+          <MenuDivider />
+          <MenuItem
+            icon={<FileCode size={14} strokeWidth={1.75} />}
+            disabled={!htmlAvailable}
+            onClick={() => {
+              if (!htmlAvailable) return;
+              onViewRaw(message, "html", bubbleRef.current);
+              close();
+            }}
+          >
+            View HTML
+          </MenuItem>
           <MenuDivider />
           {scheduled ? (
             <MenuItem
@@ -3591,33 +3593,17 @@ function ForwardedBubble({
             </MenuItem>
           </MenuSubmenu>
           <MenuDivider />
-          <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
-            <div className="menu-kicker">Raw</div>
-            <MenuItem
-              onClick={() => {
-                setRawSection("headers");
-                closeMenu();
-              }}
-            >
-              Headers
-            </MenuItem>
-            <MenuItem
-              onClick={() => {
-                setRawSection("plain");
-                closeMenu();
-              }}
-            >
-              Plain body
-            </MenuItem>
-            <MenuItem
-              onClick={() => {
-                setRawSection("html");
-                closeMenu();
-              }}
-            >
-              Rendered HTML
-            </MenuItem>
-          </MenuSubmenu>
+          <MenuItem
+            icon={<FileCode size={14} strokeWidth={1.75} />}
+            disabled={!note.html}
+            onClick={() => {
+              if (!note.html) return;
+              setRawSection("html");
+              closeMenu();
+            }}
+          >
+            View HTML
+          </MenuItem>
         </ContextMenu>
       ) : null}
       {rawSection ? (
@@ -3972,12 +3958,6 @@ function escapeHtml(value: string) {
     .replaceAll('"', "&quot;");
 }
 
-const RAW_SECTIONS: { key: RawSection; label: string }[] = [
-  { key: "headers", label: "Headers" },
-  { key: "plain", label: "Plain body" },
-  { key: "html", label: "Rendered HTML" },
-];
-
 const RAW_SECTION_TITLE: Record<RawSection, string> = {
   headers: "Headers",
   plain: "Plain body",
@@ -4007,6 +3987,60 @@ function orderedMessages(messages: Message[]): Message[] {
 
 function rawDate(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "long", timeStyle: "medium" });
+}
+
+function headerBlockText(groups: [string, string][][]): string {
+  return groups.map((rows) => rows.map(([label, value]) => `${label}: ${value}`).join("\n")).join("\n\n");
+}
+
+function RawHeadersPopover({ groups }: { groups: [string, string][][] }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <div className="raw-headers-anchor">
+      <button
+        type="button"
+        className="ghost-chip raw-headers-trigger"
+        data-raw-item=""
+        data-raw-key="header-list"
+      >
+        Headers
+      </button>
+      <div className="raw-headers-popover" role="region" aria-label="Headers">
+        <div className="raw-headers-popover-card">
+        <div className="raw-headers-popover-bar">
+          <button
+            type="button"
+            className="ghost-chip"
+            data-raw-item=""
+            data-raw-key="copy-headers"
+            onClick={() => {
+              void navigator.clipboard.writeText(headerBlockText(groups));
+              setCopied(true);
+              window.clearTimeout(timer.current);
+              timer.current = window.setTimeout(() => setCopied(false), 1200);
+            }}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+        <div className="raw-thread">
+          {groups.map((rows, index) => (
+            <dl key={index} className="raw-headers">
+              {rows.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ))}
+        </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function messageHeaderRows(
@@ -4124,7 +4158,11 @@ export function RawMessageSheet({
   useLayoutEffect(() => {
     const chips = rawSheetChips(dialogRef.current);
     const wanted = focusKey || section;
-    const match = chips.find((el) => el.dataset.rawKey === wanted) ?? chips[0] ?? dialogRef.current;
+    const match =
+      chips.find((el) => el.dataset.rawKey === wanted) ??
+      chips.find((el) => el.dataset.rawKey === "close") ??
+      chips[0] ??
+      dialogRef.current;
     match?.focus({ preventScroll: true });
     if (match instanceof HTMLElement && match.dataset.rawKey) setSelectedKey(match.dataset.rawKey);
     const id = window.requestAnimationFrame(() => {
@@ -4215,8 +4253,9 @@ export function RawMessageSheet({
         <header className="attach-preview-header">
           <div className="attach-preview-heading">
             <span className="attach-preview-kicker">{thread ? "Whole thread" : "View raw"}</span>
-            <strong id="raw-preview-title">{RAW_SECTION_TITLE[section]}</strong>
+            <strong id="raw-preview-title">{section === "html" ? "HTML" : RAW_SECTION_TITLE[section]}</strong>
           </div>
+          {section === "html" && headerGroups.length > 0 ? <RawHeadersPopover groups={headerGroups} /> : null}
           <button
             className={chipClass("close")}
             type="button"
@@ -4229,28 +4268,6 @@ export function RawMessageSheet({
             Close
           </button>
         </header>
-        <div className="raw-section-row" role="tablist" aria-label="Raw section">
-          {RAW_SECTIONS.map((item) => {
-            const disabled = item.key === "html" && !html;
-            return (
-              <button
-                key={item.key}
-                className={chipClass(item.key, section === item.key)}
-                type="button"
-                role="tab"
-                data-raw-item=""
-                data-raw-key={item.key}
-                aria-selected={section === item.key}
-                disabled={disabled}
-                onClick={() => onSection(item.key)}
-                onFocus={() => setSelectedKey(item.key)}
-                onPointerEnter={() => !disabled && setSelectedKey(item.key)}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
         <div className={htmlFrame ? "attach-preview-body html-preview-body" : "attach-preview-body raw-preview-body"}>
           {section === "headers" ? (
             <div className="raw-thread">
@@ -4268,7 +4285,7 @@ export function RawMessageSheet({
           ) : null}
           {section === "plain" ? <pre>{plain}</pre> : null}
           {section === "mime" && message ? <pre>{message.body}</pre> : null}
-          {section === "html" && html ? <RawHtmlViewer html={html} /> : null}
+          {section === "html" && html ? <RawHtmlViewer html={html} variant="fill" /> : null}
           {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
         </div>
         <footer className="attach-preview-footer">

@@ -1,4 +1,4 @@
-import { AppWindow, Bell, BellOff, Copy, FileCode, Pencil, RotateCcw } from "lucide-react";
+import { AppWindow, Bell, BellOff, Copy, FileCode, Hash, Pencil, RotateCcw } from "lucide-react";
 import { isThreadMuted } from "../appPrefs";
 import { looksLikeHtml } from "../emailHtml";
 import { Icon } from "../icons";
@@ -227,22 +227,28 @@ export function ConversationActionsMenu({
           details
           onDone={onClose}
         />
-      </MenuSubmenu>
-      <MenuDivider />
-      <MenuSubmenu label="View raw" icon={<FileCode size={14} strokeWidth={1.75} />}>
-        <div className="menu-kicker">Whole thread</div>
-        <MenuItem onClick={() => run(() => onViewRaw("headers"))}>Headers</MenuItem>
-        <MenuItem onClick={() => run(() => onViewRaw("plain"))}>Plain body</MenuItem>
+        <MenuDivider />
         <MenuItem
-          disabled={!htmlAvailable}
+          icon={<Hash size={14} strokeWidth={1.75} />}
           onClick={() => {
-            if (!htmlAvailable) return;
-            run(() => onViewRaw("html"));
+            void navigator.clipboard.writeText(conversation.id);
+            onClose();
           }}
         >
-          Rendered HTML
+          Copy database ID
         </MenuItem>
       </MenuSubmenu>
+      <MenuDivider />
+      <MenuItem
+        icon={<FileCode size={14} strokeWidth={1.75} />}
+        disabled={!htmlAvailable}
+        onClick={() => {
+          if (!htmlAvailable) return;
+          run(() => onViewRaw("html"));
+        }}
+      >
+        View HTML
+      </MenuItem>
       <MenuDivider />
       <MenuItem
         danger

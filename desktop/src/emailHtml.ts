@@ -263,7 +263,7 @@ function parsePlainForwarded(text: string): ForwardedNote[] {
       cuts.push(index);
       continue;
     }
-    if (/^from\s*:/i.test(trimmed) && headerWindow(lines, index)) cuts.push(index);
+    if (/^from\s*:/i.test(trimmed) && headerWindow(lines, index) && !replySubject(lines, index)) cuts.push(index);
   }
   if (!cuts.length) return [];
   const notes: ForwardedNote[] = [];
@@ -289,6 +289,13 @@ function parsePlainForwarded(text: string): ForwardedNote[] {
 function headerWindow(lines: string[], index: number): boolean {
   const window = lines.slice(index, index + 8).join("\n").toLowerCase();
   return (window.includes("sent:") || window.includes("date:")) && (window.includes("to:") || window.includes("subject:"));
+}
+
+/** Outlook writes Re: on a normal reply quote. That quote is not a forwarded letter. */
+function replySubject(lines: string[], index: number): boolean {
+  const window = lines.slice(index, index + 12).join("\n");
+  const subject = window.match(/subject\s*:\s*(.+)/i)?.[1]?.trim() ?? "";
+  return /^re\s*:/i.test(subject);
 }
 
 function bodyLinesAfterHeader(lines: string[]): string {
@@ -374,7 +381,10 @@ function forwardLabelElements(doc: Document): HTMLElement[] {
 
 function headerFollows(el: HTMLElement): boolean {
   const text = followingText(el, 900);
-  return /(?:sent|date)\s*:/i.test(text) && /(?:to|cc|subject)\s*:/i.test(text);
+  if (!/(?:sent|date)\s*:/i.test(text) || !/(?:to|cc|subject)\s*:/i.test(text)) return false;
+  // A Re: header is the quoted reply. It is already a message in the thread.
+  const subject = text.match(/subject\s*:\s*([^\n\r]{0,300})/i)?.[1]?.trim() ?? "";
+  return subject.length > 0 && !/^re\s*:/i.test(subject);
 }
 
 function followingText(el: HTMLElement, max: number): string {

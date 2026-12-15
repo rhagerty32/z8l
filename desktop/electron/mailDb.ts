@@ -74,6 +74,8 @@ type Snap = {
   messages: Map<string, Map<string, MsgSnap>>;
   labelsJson: string;
   historyID: string;
+  pendingJson: string;
+  catchUpJson: string;
   pageCursorsJson: string;
   listPrefixesJson: string;
   lastSyncedAt: number | null;
@@ -98,6 +100,21 @@ export function emptyMailCache(): MailCache {
     accountUnread: null,
     labelCounts: null,
   };
+}
+
+function readStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ids = raw.filter((id): id is string => typeof id === "string" && id.length > 0);
+  return ids.length > 0 ? ids : undefined;
+}
+
+function readCatchUpTokens(raw: unknown): { inbox?: string; sent?: string } | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const value = raw as { inbox?: unknown; sent?: unknown };
+  const tokens: { inbox?: string; sent?: string } = {};
+  if (typeof value.inbox === "string" && value.inbox) tokens.inbox = value.inbox;
+  if (typeof value.sent === "string" && value.sent) tokens.sent = value.sent;
+  return tokens.inbox || tokens.sent ? tokens : undefined;
 }
 
 function readListPrefixes(raw: unknown): Record<string, string[]> {
@@ -164,6 +181,8 @@ export function normalizeMailCache(raw: unknown): MailCache {
     messages,
     gmailLabels: readCachedLabels(value.gmailLabels),
     historyID: typeof value.historyID === "string" ? value.historyID : "",
+    pendingThreadIDs: readStringList(value.pendingThreadIDs),
+    catchUpTokens: readCatchUpTokens(value.catchUpTokens),
     pageCursors,
     listPrefixes: readListPrefixes(value.listPrefixes),
     lastSyncedAt: typeof value.lastSyncedAt === "number" && Number.isFinite(value.lastSyncedAt) ? value.lastSyncedAt : null,
@@ -187,6 +206,8 @@ function indexCache(cache: MailCache): Snap {
     messages,
     labelsJson: JSON.stringify(cache.gmailLabels),
     historyID: cache.historyID,
+    pendingJson: JSON.stringify(cache.pendingThreadIDs ?? []),
+    catchUpJson: JSON.stringify(cache.catchUpTokens ?? {}),
     pageCursorsJson: JSON.stringify(cache.pageCursors),
     listPrefixesJson: JSON.stringify(cache.listPrefixes ?? {}),
     lastSyncedAt: cache.lastSyncedAt,
@@ -829,6 +850,16 @@ export class MailDatabase {
       this.setMeta("historyID", cache.historyID);
       stats.written += 1;
     }
+    const pendingJson = JSON.stringify(cache.pendingThreadIDs ?? []);
+    if (pendingJson !== this.snap.pendingJson) {
+      this.setMeta("pendingThreadIDs", pendingJson);
+      stats.written += 1;
+    }
+    const catchUpJson = JSON.stringify(cache.catchUpTokens ?? {});
+    if (catchUpJson !== this.snap.catchUpJson) {
+      this.setMeta("catchUpTokens", catchUpJson);
+      stats.written += 1;
+    }
     const pageCursorsJson = JSON.stringify(cache.pageCursors);
     if (pageCursorsJson !== this.snap.pageCursorsJson) {
       this.setMeta("pageCursors", pageCursorsJson);
@@ -908,6 +939,8 @@ export class MailDatabase {
       messages,
       gmailLabels,
       historyID,
+      pendingThreadIDs: readStringList(parseJson<unknown>(this.meta("pendingThreadIDs") ?? "[]", [])),
+      catchUpTokens: readCatchUpTokens(parseJson<unknown>(this.meta("catchUpTokens") ?? "{}", {})),
       pageCursors,
       listPrefixes,
       lastSyncedAt: lastSyncedAt !== null && Number.isFinite(lastSyncedAt) ? lastSyncedAt : null,

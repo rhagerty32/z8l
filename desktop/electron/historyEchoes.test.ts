@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GmailHistoryRecord } from "./gmailApi.js";
-import { changedThreadIDs, ECHO_TTL_MS, WriteEchoes } from "./historyEchoes.js";
+import { changedThreadIDs, classifyHistoryThreads, ECHO_TTL_MS, missingThreadAction, WriteEchoes } from "./historyEchoes.js";
 
 const ref = (id: string, threadId: string) => ({ id, threadId });
 const removed = (id: string, threadId: string, labelIds: string[]): GmailHistoryRecord => ({
@@ -70,6 +70,33 @@ test("an echo expires, and an entry with no label list is never treated as one",
 
 test("a record with only a bare messages list still counts, so older response shapes keep working", () => {
   assert.deepEqual(changedThreadIDs([{ messages: [ref("m1", "t1")] }]), ["t1"]);
+});
+
+test("a message added to a thread this mailbox does not have yet is retried when the fetch misses", () => {
+  const records: GmailHistoryRecord[] = [{ messagesAdded: [{ message: ref("m1", "t-new") }] }];
+  assert.equal(classifyHistoryThreads(records)[0]?.fate, "land");
+  assert.equal(missingThreadAction("land", false), "retry");
+  assert.equal(missingThreadAction("land", true), "remove");
+});
+
+test("a delete is the last word, and a later add brings the thread back", () => {
+  const deleted = classifyHistoryThreads([
+    { messagesAdded: [{ message: ref("m1", "t1") }] },
+    { messagesDeleted: [{ message: ref("m1", "t1") }] },
+  ]);
+  assert.equal(deleted[0]?.fate, "gone");
+  assert.equal(missingThreadAction("gone", false), "remove");
+  const addedAgain = classifyHistoryThreads([
+    { messagesDeleted: [{ message: ref("m1", "t1") }] },
+    { messagesAdded: [{ message: ref("m2", "t1") }] },
+  ]);
+  assert.equal(addedAgain[0]?.fate, "land");
+});
+
+test("a label change on an unknown thread is not parked, and a bare history row still has to land", () => {
+  assert.equal(missingThreadAction("touch", false), "skip");
+  assert.equal(missingThreadAction(undefined, false), "retry");
+  assert.equal(classifyHistoryThreads([{ messages: [ref("m1", "t1")] }])[0]?.fate, "land");
 });
 
 test("old entries are pruned when new ones are noted", () => {

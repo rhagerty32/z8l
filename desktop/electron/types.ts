@@ -255,6 +255,16 @@ export type MailCache = {
   messages: Record<string, Message[]>;
   gmailLabels: GmailLabel[];
   historyID: string;
+  /**
+   * Gmail thread ids history said had arrived, whose threads.get was not ready yet.
+   * Kept until the thread is stored. A 404 on a brand-new thread is not a delete.
+   */
+  pendingThreadIDs?: string[];
+  /**
+   * Next page token while catching the Inbox or Sent list up to mail already stored.
+   * Set when a history gap is wider than one pass. Absent once the lists overlap.
+   */
+  catchUpTokens?: { inbox?: string; sent?: string };
   pageCursors: Record<string, string>;
   /**
    * Gmail thread ids already walked, newest first, for each list key.
@@ -288,6 +298,8 @@ export type SyncedDelta = {
   people: Person[];
   removedConversationIDs: string[];
   historyID: string;
+  /** Gmail thread ids that still have to be fetched. Empty when every new thread landed. */
+  pendingThreadIDs: string[];
 };
 
 export type SyncProgress = {

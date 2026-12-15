@@ -48,17 +48,36 @@ export class WriteEchoes {
 }
 
 /**
- * Thread ids in first-seen order whose history needs a re-read. Without `echoes` this is every
- * thread any record mentions. Each record's `messages` list is redundant when it carries typed
- * entries, so it only counts for records that have none.
+ * What the latest history event says about a thread.
+ * `land` — a message or label arrived, so the thread has to end up in this mailbox.
+ * `gone` — the last event deleted the message.
+ * `touch` — labels changed on a thread that should already exist.
  */
-export function changedThreadIDs(records: GmailHistoryRecord[], echoes?: WriteEchoes, now = Date.now()): string[] {
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  const take = (id: string | undefined) => {
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    ordered.push(id);
+export type ThreadFate = "land" | "gone" | "touch";
+
+/**
+ * Thread ids in first-seen order whose history needs a re-read, with the fate of each.
+ * Without `echoes` this is every thread any record mentions. Each record's `messages` list is
+ * redundant when it carries typed entries, so it only counts for records that have none.
+ * A later add or delete replaces the fate. A label removal does not.
+ */
+export function classifyHistoryThreads(
+  records: GmailHistoryRecord[],
+  echoes?: WriteEchoes,
+  now = Date.now(),
+): { id: string; fate: ThreadFate }[] {
+  const ordered: { id: string; fate: ThreadFate }[] = [];
+  const index = new Map<string, number>();
+  const take = (id: string | undefined, fate: ThreadFate) => {
+    if (!id) return;
+    const at = index.get(id);
+    if (at === undefined) {
+      index.set(id, ordered.length);
+      ordered.push({ id, fate });
+      return;
+    }
+    if (fate === "touch") return;
+    ordered[at] = { id, fate };
   };
   for (const record of records) {
     const added = record.messagesAdded ?? [];
@@ -66,23 +85,40 @@ export function changedThreadIDs(records: GmailHistoryRecord[], echoes?: WriteEc
     const labelsAdded = record.labelsAdded ?? [];
     const labelsRemoved = record.labelsRemoved ?? [];
     if (added.length + deleted.length + labelsAdded.length + labelsRemoved.length === 0) {
-      for (const message of record.messages ?? []) take(message.threadId);
+      for (const message of record.messages ?? []) take(message.threadId, "land");
       continue;
     }
-    for (const item of added) take(item.message?.threadId);
-    for (const item of deleted) take(item.message?.threadId);
+    for (const item of added) take(item.message?.threadId, "land");
+    for (const item of deleted) take(item.message?.threadId, "gone");
     for (const item of labelsAdded) {
       const id = item.message?.threadId;
-      if (!id) continue;
-      if (echoes?.isEcho("added", id, item.labelIds, now)) continue;
-      take(id);
+      if (!id || echoes?.isEcho("added", id, item.labelIds, now)) continue;
+      take(id, "land");
     }
     for (const item of labelsRemoved) {
       const id = item.message?.threadId;
-      if (!id) continue;
-      if (echoes?.isEcho("removed", id, item.labelIds, now)) continue;
-      take(id);
+      if (!id || echoes?.isEcho("removed", id, item.labelIds, now)) continue;
+      take(id, "touch");
     }
   }
   return ordered;
+}
+
+/** Thread ids in first-seen order whose history needs a re-read. */
+export function changedThreadIDs(records: GmailHistoryRecord[], echoes?: WriteEchoes, now = Date.now()): string[] {
+  return classifyHistoryThreads(records, echoes, now).map((row) => row.id);
+}
+
+/**
+ * A threads.get 404 on a thread this mailbox does not have yet.
+ * `retry` keeps the id until Gmail returns the thread. A new message often 404s for a moment
+ * after history names it; treating that as a delete drops the mail forever.
+ * `remove` is a thread we already stored, or one history says was deleted.
+ * `skip` is a label change for a thread we never stored.
+ */
+export function missingThreadAction(fate: ThreadFate | undefined, known: boolean): "remove" | "retry" | "skip" {
+  if (known) return "remove";
+  if (fate === "gone") return "remove";
+  if (fate === "touch") return "skip";
+  return "retry";
 }

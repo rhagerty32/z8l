@@ -1,7 +1,7 @@
 import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { type OlderQuery } from "./olderMail.js";
 import { decodeBase64Url } from "./pkce.js";
-import { changedThreadIDs, type WriteEchoes } from "./historyEchoes.js";
+import { classifyHistoryThreads, missingThreadAction, type WriteEchoes } from "./historyEchoes.js";
 import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
 import {
   applyCidDataToMessages,
@@ -14,13 +14,24 @@ import type { SyncedDelta, SyncedMail } from "./types.js";
 
 const MAX_FETCH_INLINE_BYTES = 2_000_000;
 /**
- * A delta touching more threads than a full sync fetches is not worth replaying.
- * Past this we fall back to the (bounded) full sync instead of fetching thread by thread.
+ * A delta touching more threads than a full sync fetches is not worth replaying inline.
+ * The thread ids travel on the error so the caller can fetch them after the resync.
  */
 export const MAX_DELTA_THREADS = 120;
 
+/** Parked threads fetched on one poll. The rest stay parked for the next poll. */
+const PENDING_BATCH = 40;
+
+/** Inbox and Sent pages walked in one catch-up pass after a history gap. */
+const CATCH_UP_PAGES = 4;
+const CATCH_UP_PAGE = 50;
+
 export class GmailSyncError extends Error {
-  constructor(readonly kind: "historyExpired") {
+  /** Thread ids from a history batch that was too large to fetch inline. The caller keeps them. */
+  constructor(
+    readonly kind: "historyExpired",
+    readonly threadIDs: readonly string[] = [],
+  ) {
     super(kind);
     this.name = "GmailSyncError";
   }
@@ -204,63 +215,138 @@ export const GmailSync = {
     email: string,
     accessToken: string,
     startHistoryId: string,
-    options: { echoes?: WriteEchoes } = {},
+    options: {
+      echoes?: WriteEchoes;
+      /** Thread ids from an earlier poll that Gmail was not ready to return. */
+      pendingThreadIDs?: readonly string[];
+      /** Gmail thread ids already stored. A 404 for one of these is a real delete. */
+      knownThreadIDs?: ReadonlySet<string>;
+      /** Retry parked threads only. Does not read history or move the cursor. */
+      pendingOnly?: boolean;
+    } = {},
   ): Promise<SyncedDelta> {
     const client = new GmailAPIClient(accessToken);
-    let records: GmailHistoryRecord[];
-    let historyID: string;
-    try {
-      ({ records, historyId: historyID } = await client.history(startHistoryId));
-    } catch (error) {
-      if (error instanceof GmailAPIError && error.isNotFound) {
-        throw new GmailSyncError("historyExpired");
+    const parked = [...new Set((options.pendingThreadIDs ?? []).filter((id) => id.length > 0))];
+    let records: GmailHistoryRecord[] = [];
+    let historyID = startHistoryId;
+    let fate = new Map<string, "land" | "gone" | "touch">();
+    if (!options.pendingOnly) {
+      try {
+        ({ records, historyId: historyID } = await client.history(startHistoryId));
+      } catch (error) {
+        if (error instanceof GmailAPIError && error.isNotFound) {
+          throw new GmailSyncError("historyExpired");
+        }
+        if (
+          error instanceof GmailAPIError &&
+          error.status === 400 &&
+          error.message.toLowerCase().includes("history")
+        ) {
+          throw new GmailSyncError("historyExpired");
+        }
+        if (error instanceof GmailHistoryTooLargeError) {
+          throw new GmailSyncError("historyExpired");
+        }
+        throw error;
       }
-      if (
-        error instanceof GmailAPIError &&
-        error.status === 400 &&
-        error.message.toLowerCase().includes("history")
-      ) {
-        throw new GmailSyncError("historyExpired");
+      const classified = classifyHistoryThreads(records, options.echoes);
+      if (classified.length > MAX_DELTA_THREADS) {
+        throw new GmailSyncError(
+          "historyExpired",
+          classified.map((row) => row.id),
+        );
       }
-      if (error instanceof GmailHistoryTooLargeError) {
-        throw new GmailSyncError("historyExpired");
-      }
-      throw error;
+      fate = new Map(classified.map((row) => [row.id, row.fate]));
     }
 
-    const orderedIDs = changedThreadIDs(records, options.echoes);
-
-    if (orderedIDs.length > MAX_DELTA_THREADS) {
-      throw new GmailSyncError("historyExpired");
-    }
-
-    if (orderedIDs.length === 0) {
+    const fromHistory = [...fate.keys()];
+    const retryNow = parked.filter((id) => !fate.has(id)).slice(0, PENDING_BATCH);
+    const deferred = parked.filter((id) => !fate.has(id) && !retryNow.includes(id));
+    const fetchIDs = [...retryNow, ...fromHistory];
+    if (fetchIDs.length === 0) {
       return {
         conversations: [],
         messages: {},
         people: [],
         removedConversationIDs: [],
         historyID,
+        pendingThreadIDs: deferred,
       };
     }
 
     const found: GmailThread[] = [];
     const missing: string[] = [];
-    await mapPool(orderedIDs, 4, async (id) => {
+    await mapPool(fetchIDs, 4, async (id) => {
       const thread = await client.threadIfExists(id, "metadata");
       if (thread) found.push(thread);
       else missing.push(id);
     });
 
+    const known = options.knownThreadIDs ?? new Set<string>();
+    const pending = new Set(deferred);
+    const removedIDs: string[] = [];
+    for (const id of missing) {
+      const action = missingThreadAction(fate.get(id), known.has(id));
+      if (action === "retry") pending.add(id);
+      else if (action === "remove") removedIDs.push(stableUuid("thread", email, id));
+    }
     const mapped = mapThreads(found, email, true);
-    const removedIDs = missing.map((id) => stableUuid("thread", email, id));
     return {
       conversations: mapped.conversations,
       messages: mapped.messages,
       people: mapped.people,
       removedConversationIDs: [...new Set(removedIDs)],
       historyID,
+      pendingThreadIDs: [...pending],
     };
+  },
+
+  /**
+   * Newest Inbox and Sent threads that this mailbox does not have yet.
+   * Stops at the first page that is already stored, so a history gap cannot skip new mail.
+   * `restart` walks from the newest page. Otherwise it continues from `cursors`.
+   */
+  async catchUpNew(
+    email: string,
+    accessToken: string,
+    knownThreadIDs: ReadonlySet<string>,
+    cursors: { inbox?: string; sent?: string } | undefined,
+    restart: boolean,
+    /** Threads stored before this gap. A page made only of these means the gap is closed. */
+    overlap?: ReadonlySet<string>,
+  ): Promise<{ mail: SyncedMail; catchUpTokens?: { inbox?: string; sent?: string } }> {
+    const client = new GmailAPIClient(accessToken, { priority: Priority.background });
+    const fresh: string[] = [];
+    const seen = new Set<string>();
+    const left: { inbox?: string; sent?: string } = {};
+    const stopAt = overlap ?? knownThreadIDs;
+    const lists = [
+      ["inbox", ["INBOX"]],
+      ["sent", ["SENT"]],
+    ] as const;
+    for (const [key, labelIds] of lists) {
+      let token = restart ? undefined : cursors?.[key];
+      if (!restart && !token) continue;
+      let unfinished: string | undefined;
+      for (let page = 0; page < CATCH_UP_PAGES; page += 1) {
+        const result = await client.threadPage({ labelIds: [...labelIds], maxResults: CATCH_UP_PAGE, pageToken: token });
+        const unknown = result.ids.filter((id) => !knownThreadIDs.has(id) && !seen.has(id));
+        for (const id of unknown) {
+          seen.add(id);
+          fresh.push(id);
+        }
+        const overlapped = result.ids.length === 0 || result.ids.every((id) => stopAt.has(id));
+        if (overlapped || !result.nextPageToken) {
+          unfinished = undefined;
+          break;
+        }
+        token = result.nextPageToken;
+        unfinished = token;
+      }
+      if (unfinished) left[key] = unfinished;
+    }
+    const mail = fresh.length === 0 ? { conversations: [], messages: {}, people: [] } : await this.hydrate(email, accessToken, fresh, "metadata", Priority.background);
+    return { mail, ...(left.inbox || left.sent ? { catchUpTokens: left } : {}) };
   },
 
   /**

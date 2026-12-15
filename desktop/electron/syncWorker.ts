@@ -147,6 +147,7 @@ import type {
   ScheduleMailPayload,
   ScheduleMailResult,
   SyncProgress,
+  SyncedDelta,
   SyncedMail,
   WriteFailure,
   WriteFailureOp,
@@ -2623,16 +2624,21 @@ class SyncWorker {
   /** History, and a peek when that history did not already rebuild the mailbox. */
   private async syncMailboxChanges(email: string, token: string, userVisible: boolean): Promise<boolean> {
     let didFull = false;
+    if (this.cache.catchUpTokens) await this.runCatchUp(email, token, false);
     if (this.cache.historyID) {
       try {
         await this.runIncrementalSync(email, token);
       } catch (error) {
         if (error instanceof GmailSyncError && error.kind === "historyExpired") {
+          if (error.threadIDs.length > 0) this.rememberPending(error.threadIDs);
           if (!this.resyncGate.tryAcquire()) {
             console.log(`[z8l] history expired for ${email}; next full resync in ${Math.round(this.resyncGate.retryInMs() / 1000)}s`);
           } else {
             console.log(`[z8l] history expired for ${email}, full sync`);
+            const overlap = this.knownThreadIDs();
             await this.runFullSync(email, token, userVisible);
+            await this.runCatchUp(email, token, true, overlap);
+            await this.drainPending(email, token);
             didFull = true;
           }
         } else {
@@ -2642,6 +2648,11 @@ class SyncWorker {
     } else {
       await this.runFullSync(email, token, userVisible);
       didFull = true;
+    }
+    if ((this.cache.pendingThreadIDs?.length ?? 0) > 0) await this.drainPending(email, token);
+    // Walk Inbox and Sent until a page this mailbox already has. A thread history skipped still lands.
+    if (!didFull && !this.cache.catchUpTokens && this.knownThreadIDs().size > 0) {
+      await this.runCatchUp(email, token, true, this.knownThreadIDs());
     }
     if (!didFull) await this.runPeekNew(email, token);
     return didFull;
@@ -2737,16 +2748,51 @@ class SyncWorker {
   }
 
   private async runIncrementalSync(email: string, token: string): Promise<void> {
-    const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, { echoes: this.echoes });
-    if (
-      delta.conversations.length === 0 &&
-      delta.removedConversationIDs.length === 0 &&
-      delta.people.length === 0
-    ) {
-      // Nothing changed: no upsert (it stamps lastSyncedAt), no push. Remember a
-      // newer history id so the next poll starts there, written lazily.
-      if (delta.historyID && delta.historyID !== this.cache.historyID) {
-        this.cache = { ...this.cache, historyID: delta.historyID };
+    const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, {
+      echoes: this.echoes,
+      pendingThreadIDs: this.cache.pendingThreadIDs,
+      knownThreadIDs: this.knownThreadIDs(),
+    });
+    this.applyHistoryDelta(email, delta);
+  }
+
+  /** Gmail thread ids already in this mailbox. A 404 for one of these is a delete, not a retry. */
+  private knownThreadIDs(): Set<string> {
+    return new Set(this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)));
+  }
+
+  /** Keep thread ids that history named and this poll could not fetch. */
+  private rememberPending(threadIDs: readonly string[]): void {
+    const next = [...new Set([...(this.cache.pendingThreadIDs ?? []), ...threadIDs].filter((id) => id.length > 0))];
+    if (next.length === (this.cache.pendingThreadIDs?.length ?? 0)) return;
+    console.log(`[z8l] holding ${next.length} threads until Gmail returns them`);
+    this.cache = { ...this.cache, pendingThreadIDs: next };
+    this.persist();
+  }
+
+  /**
+   * Apply one history result. A thread that was not ready stays in `pendingThreadIDs`
+   * and the history cursor still moves, so the next poll retries that thread instead of
+   * the whole history list.
+   */
+  private applyHistoryDelta(email: string, delta: SyncedDelta): void {
+    const pending = delta.pendingThreadIDs;
+    const had = new Set(this.cache.pendingThreadIDs ?? []);
+    const parked = pending.filter((id) => !had.has(id));
+    if (parked.length > 0) {
+      console.log(`[z8l] ${parked.length} threads were not ready; retrying until Gmail returns them`);
+    }
+    const quiet =
+      delta.conversations.length === 0 && delta.removedConversationIDs.length === 0 && delta.people.length === 0;
+    if (quiet) {
+      const historyMoved = Boolean(delta.historyID) && delta.historyID !== this.cache.historyID;
+      const pendingMoved = pending.join("\0") !== (this.cache.pendingThreadIDs ?? []).join("\0");
+      if (historyMoved || pendingMoved) {
+        this.cache = {
+          ...this.cache,
+          ...(historyMoved ? { historyID: delta.historyID } : {}),
+          pendingThreadIDs: pending.length > 0 ? pending : undefined,
+        };
         this.persist();
       }
       this.inviteBackground();
@@ -2759,6 +2805,7 @@ class SyncWorker {
       removedIDs: delta.removedConversationIDs,
     });
     this.admit(delta.conversations);
+    this.cache = { ...this.cache, pendingThreadIDs: pending.length > 0 ? pending : undefined };
     this.persist();
     this.push();
     if (delta.conversations.length || delta.removedConversationIDs.length) {
@@ -2769,6 +2816,46 @@ class SyncWorker {
       void this.refreshPhotos();
     }
     this.inviteBackground();
+  }
+
+  /** Fetch parked threads without reading history again. A few batches per poll, then the next poll continues. */
+  private async drainPending(email: string, token: string): Promise<void> {
+    for (let batch = 0; batch < 5 && (this.cache.pendingThreadIDs?.length ?? 0) > 0; batch += 1) {
+      const before = this.cache.pendingThreadIDs?.length ?? 0;
+      const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, {
+        echoes: this.echoes,
+        pendingThreadIDs: this.cache.pendingThreadIDs,
+        knownThreadIDs: this.knownThreadIDs(),
+        pendingOnly: true,
+      });
+      this.applyHistoryDelta(email, delta);
+      const after = this.cache.pendingThreadIDs?.length ?? 0;
+      if (after >= before) return;
+    }
+  }
+
+  /**
+   * Walk Inbox and Sent from the newest page until a page is already stored.
+   * `restart` begins at the top after a history gap. A saved token continues a gap that was too wide for one pass.
+   */
+  private async runCatchUp(email: string, token: string, restart: boolean, overlap?: ReadonlySet<string>): Promise<void> {
+    const known = this.knownThreadIDs();
+    if (restart && known.size === 0) return;
+    const result = await GmailSync.catchUpNew(email, token, known, this.cache.catchUpTokens, restart, overlap);
+    if (result.mail.conversations.length > 0) {
+      this.ingest({ ...result.mail, replaceMessages: true });
+      this.admit(result.mail.conversations);
+      console.log(`[z8l] catch-up ${email}: ${result.mail.conversations.length} threads`);
+    }
+    const next = result.catchUpTokens;
+    const same = JSON.stringify(next ?? {}) === JSON.stringify(this.cache.catchUpTokens ?? {});
+    if (result.mail.conversations.length === 0 && same) return;
+    this.cache = { ...this.cache, catchUpTokens: next };
+    this.persist();
+    if (result.mail.conversations.length > 0) {
+      this.push();
+      this.warmNewestBodies(result.mail.conversations.map((c) => c.id));
+    }
   }
 
   /** Drafts already in Gmail that this mailbox has not stored, plus the Drafts list order. */

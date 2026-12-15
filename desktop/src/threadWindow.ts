@@ -20,3 +20,9 @@ export function threadOpenRange(length: number, targetIndex: number, cap = THREA
   if (targetIndex < 0 || targetIndex >= length - cap) return { start: length - cap, end: length };
   return { start: targetIndex, end: targetIndex + cap };
 }
+
+/** Widen a window so one row is mounted. Index -1 leaves the window as it is. */
+export function includeRow(range: { start: number; end: number }, index: number): { start: number; end: number } {
+  if (index < 0) return range;
+  return { start: Math.min(range.start, index), end: Math.max(range.end, index + 1) };
+}

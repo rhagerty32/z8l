@@ -8728,8 +8728,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   transform: translateY(0);
 }
 
-.thread-stage.has-sub .thread-split-above,
-.thread-stage.has-sub .thread-split-below {
+.thread-stage.has-sub:not(.is-closing) .thread-split-above,
+.thread-stage.has-sub:not(.is-closing) .thread-split-below {
   box-sizing: border-box;
   width: calc(100% + 40px);
   margin-left: -20px;
@@ -8778,8 +8778,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   transition-duration: 720ms;
 }
 
-.thread-stage.has-sub .forward-break.is-open-target,
-.thread-stage.is-lifted .forward-break.is-return {
+.thread-stage.has-sub:not(.is-closing) .forward-break.is-open-target,
+.thread-stage.is-lifted:not(.is-closing) .forward-break.is-return {
   padding-bottom: 10px;
 }
 
@@ -8817,6 +8817,18 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   margin-top: 50px;
   height: calc(100% - 50px);
   transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+/* During the lift, the card and the subthread both take the wheel.
+   The main scroller stays transparent so the open gap still hits the subthread. */
+.thread-stage.is-motion .thread-depth-main {
+  pointer-events: none;
+}
+
+.thread-stage.is-motion .thread-split-above,
+.thread-stage.is-motion .thread-split-below,
+.thread-stage.is-motion .thread-depth-sub {
   pointer-events: auto;
 }
 

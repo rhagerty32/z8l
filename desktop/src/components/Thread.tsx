@@ -10,8 +10,8 @@ import { UnsubscribeBar } from "./UnsubscribeBar";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads } from "./ForwardPanel";
 import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph";
-import { consumeForwardOpen, getForwardOpenRequest, subscribeForwardOpen } from "../forwardOpenRequest";
-import { setForwardListFocus } from "../forwardListFocus";
+import { consumeForwardClose, consumeForwardOpen, getForwardNavigation, getForwardOpenRequest, subscribeForwardOpen } from "../forwardOpenRequest";
+import { setForwardListFocus, setForwardOpenParent } from "../forwardListFocus";
 import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, type ForwardedNote } from "../emailHtml";
 import { emailFromLinkClick } from "../messageLinks";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
@@ -149,7 +149,7 @@ import { isHubSpotLoggingBccEmail } from "../hubspotStore";
 import { replyAllFromMessage, replyFromMessage } from "../replyRecipients";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
-import { presentedHasMessage, THREAD_OPEN_ROWS, threadOpenRange } from "../threadWindow";
+import { includeRow, presentedHasMessage, THREAD_OPEN_ROWS, threadOpenRange } from "../threadWindow";
 import { NewMessagePill } from "./NewMessagePill";
 import { loadThreadMotion, threadMotionRuntime } from "../threadMotionLoader";
 import { useInlineImageZoom } from "./InlineImageZoom";
@@ -544,83 +544,80 @@ export function Thread({
   const [forwardPanel, setForwardPanel] = useState<{ sourceIDs: string[] } | null>(null);
   const [forwardArmed, setForwardArmed] = useState(false);
   const [forwardLift, setForwardLift] = useState(false);
+  const [forwardClosing, setForwardClosing] = useState(false);
+  const [forwardMotion, setForwardMotion] = useState(false);
   const liftGen = useRef(0);
+  const closingForward = useRef(false);
   const liftTimer = useRef<number | undefined>(undefined);
+  const motionTimer = useRef<number | undefined>(undefined);
   const scrollHold = useRef<(() => void) | null>(null);
+  const userTookMainScroll = useRef(false);
   const stickToBottom = useRef(true);
   const blockResizePin = useRef(false);
   const forwardOpenRef = useRef(false);
   forwardOpenRef.current = forwardPanel != null;
   const showForward = (sourceIDs: string[]) => {
     window.clearTimeout(liftTimer.current);
+    window.clearTimeout(motionTimer.current);
     scrollHold.current?.();
     scrollHold.current = null;
+    closingForward.current = false;
     liftGen.current += 1;
-    const gen = liftGen.current;
     stickToBottom.current = false;
     blockResizePin.current = true;
+    userTookMainScroll.current = false;
     setForwardArmed(false);
     setForwardLift(false);
+    setForwardClosing(false);
+    setForwardMotion(false);
     setForwardPanel({ sourceIDs });
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setForwardArmed(true);
       setForwardLift(true);
-      return;
     }
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        if (liftGen.current !== gen) return;
-          setForwardArmed(true);
-        window.requestAnimationFrame(() => {
-          if (liftGen.current !== gen) return;
-          const before = shotForwardChrome();
-          const stage = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-stage");
-          const seam = stage?.querySelector<HTMLElement>(".forward-break.is-open-target");
-          if (stage && seam) {
-            const park = 12;
-            const main = stage.querySelector<HTMLElement>(".thread-depth-main");
-            let seamBox = seam.getBoundingClientRect();
-            let stageBox = stage.getBoundingClientRect();
-            if (main && seamBox.top < stageBox.top + park) {
-              main.scrollTop -= stageBox.top + park - seamBox.top;
-              seamBox = seam.getBoundingClientRect();
-              stageBox = stage.getBoundingClientRect();
-            }
-            stage.style.setProperty("--split-above", `${Math.max(0, seamBox.top - stageBox.top - park)}px`);
-            stage.style.setProperty("--split-below", `${Math.max(0, stageBox.bottom - seamBox.bottom)}px`);
-          }
-          setForwardLift(true);
-          window.requestAnimationFrame(() => {
-            if (liftGen.current !== gen) return;
-            playForwardChromeMorph(before, "in", 720);
-          });
-        });
-      });
-    });
   };
   const openForward = (scope: "message" | "latest" | "thread", message?: Message) => {
     const picked = pickForwardMessages(conversation.id, scope, message);
     if (picked.length === 0) return;
     showForward(picked.map((item) => item.id));
   };
+  const forwardLiftRef = useRef(false);
+  forwardLiftRef.current = forwardLift;
   const closeForward = () => {
     window.clearTimeout(liftTimer.current);
     scrollHold.current?.();
     scrollHold.current = null;
+    closingForward.current = true;
     liftGen.current += 1;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest(".composer-wrap")) focused.blur();
+    if (!forwardLiftRef.current) {
+      setForwardLift(false);
+      setForwardArmed(false);
+      setForwardPanel(null);
+      closingForward.current = false;
+      return;
+    }
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setForwardLift(false);
       setForwardArmed(false);
       setForwardPanel(null);
+      closingForward.current = false;
       return;
     }
     const before = shotForwardChrome();
     const main = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-depth-main");
-    const frozenScroll = main?.scrollTop ?? null;
+    const stage = main?.closest<HTMLElement>(".thread-stage");
+    const seam = stage?.querySelector<HTMLElement>(".forward-break.is-open-target");
+    const heldVisual = stage && seam
+      ? seam.getBoundingClientRect().top - stage.getBoundingClientRect().top
+      : null;
+    const frozen = { top: main?.scrollTop ?? 0 };
     stickToBottom.current = false;
     blockResizePin.current = true;
     const holdScroll = () => {
-      if (main && frozenScroll != null && main.scrollTop !== frozenScroll) main.scrollTop = frozenScroll;
+      if (userTookMainScroll.current) return;
+      if (main && main.scrollTop !== frozen.top) main.scrollTop = frozen.top;
     };
     main?.addEventListener("scroll", holdScroll);
     const releaseScroll = () => {
@@ -628,16 +625,44 @@ export function Thread({
       if (scrollHold.current === releaseScroll) scrollHold.current = null;
     };
     scrollHold.current = releaseScroll;
+    // Drop the open-only size before the slide. The bar stays put, then lands
+    // on the closed letter instead of stopping high and snapping down.
+    userTookMainScroll.current = false;
+    window.clearTimeout(motionTimer.current);
+    motionTimer.current = window.setTimeout(() => setForwardMotion(false), 740);
+    flushSync(() => {
+      setForwardClosing(true);
+      setForwardMotion(true);
+    });
+    if (main) {
+      const maxScroll = Math.max(0, main.scrollHeight - main.clientHeight);
+      if (main.scrollTop > maxScroll) main.scrollTop = maxScroll;
+      frozen.top = main.scrollTop;
+    }
+    const split = stage?.querySelector<HTMLElement>(".thread-split-above");
+    if (stage && seam && split && heldVisual != null) {
+      split.style.transition = "none";
+      const layoutVisible = seamVisibleY(seam, stage);
+      stage.style.setProperty("--split-above", `${Math.max(0, layoutVisible - heldVisual)}px`);
+      void split.offsetHeight;
+      split.style.transition = "";
+    }
     flushSync(() => setForwardLift(false));
     playForwardChromeMorph(before, "out", 720);
     liftTimer.current = window.setTimeout(() => {
+      releaseScroll();
+      closingForward.current = false;
+      const atEnd = main != null && threadScrolledToEnd(main);
+      stickToBottom.current = atEnd;
+      blockResizePin.current = !atEnd;
+      setForwardClosing(false);
       setForwardPanel(null);
       setForwardArmed(false);
-      window.setTimeout(releaseScroll, 50);
     }, 740);
   };
   useEffect(() => () => {
     window.clearTimeout(liftTimer.current);
+    window.clearTimeout(motionTimer.current);
     scrollHold.current?.();
   }, []);
   const forwardChild = forwardPanel
@@ -697,54 +722,104 @@ export function Thread({
   }, [conversation.id]);
   useLayoutEffect(() => {
     const el = forwardScroller.current;
-    if (!el || !forwardPanel) return;
+    if (!el || !forwardPanel || closingForward.current) return;
+    let followBottom = true;
     const pin = () => {
+      if (!followBottom) return;
       el.scrollTop = el.scrollHeight;
+    };
+    const release = () => {
+      followBottom = false;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (isThreadScrollKey(event)) release();
     };
     pin();
     const observer = new ResizeObserver(pin);
     observer.observe(el);
     const stop = window.setTimeout(() => observer.disconnect(), 780);
+    el.addEventListener("wheel", release, { passive: true });
+    el.addEventListener("touchmove", release, { passive: true });
+    el.addEventListener("keydown", onKey);
     return () => {
       observer.disconnect();
       window.clearTimeout(stop);
+      el.removeEventListener("wheel", release);
+      el.removeEventListener("touchmove", release);
+      el.removeEventListener("keydown", onKey);
     };
   }, [forwardPanel, forwardLift, forwardChild?.id, forwardNoteCount]);
   useEffect(() => {
+    if (!forwardMotion) return;
+    const main = scroller.current;
+    const stage = main?.closest<HTMLElement>(".thread-stage");
+    if (!main || !stage) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      const hit = event.target;
+      if (!(hit instanceof Element)) return;
+      const pane = threadScrollPane(hit, stage);
+      if (!pane || pane.scrollHeight <= pane.clientHeight + 1) return;
+      if (pane.classList.contains("thread-depth-main")) userTookMainScroll.current = true;
+      pane.scrollTop += wheelDeltaY(event, pane.clientHeight);
+      event.preventDefault();
+    };
+    stage.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => stage.removeEventListener("wheel", onWheel, { capture: true });
+  }, [forwardMotion]);
+  useEffect(() => {
+    liftGen.current += 1;
+    window.clearTimeout(motionTimer.current);
+    setForwardMotion(false);
+    if (getForwardOpenRequest()?.parentID === conversation.id) return;
     setForwardPanel(null);
     setForwardArmed(false);
     setForwardLift(false);
   }, [conversation.id]);
   useEffect(() => {
     if (!active) return;
+    setForwardOpenParent(forwardPanel ? conversation.id : null);
     if (!forwardLift) {
       setForwardListFocus(null);
-      return;
+      return () => {
+        setForwardOpenParent(null);
+        setForwardListFocus(null);
+      };
     }
     setForwardListFocus(forwardChild?.id ?? null);
-    return () => setForwardListFocus(null);
-  }, [active, forwardLift, forwardChild?.id]);
+    return () => {
+      setForwardOpenParent(null);
+      setForwardListFocus(null);
+    };
+  }, [active, forwardPanel, forwardLift, forwardChild?.id, conversation.id]);
   useEffect(() => {
     if (!forwardLift || !forwardChild?.unread) return;
     actions().markRead(forwardChild.id);
   }, [forwardLift, forwardChild?.id, forwardChild?.unread]);
-  const forwardRequest = useSyncExternalStore(subscribeForwardOpen, getForwardOpenRequest, getForwardOpenRequest);
+  const forwardNav = useSyncExternalStore(subscribeForwardOpen, getForwardNavigation, getForwardNavigation);
+  const forwardRequest = forwardNav.open;
   const showForwardRef = useRef(showForward);
   showForwardRef.current = showForward;
+  const closeForwardRef = useRef(closeForward);
+  closeForwardRef.current = closeForward;
+  useEffect(() => {
+    if (forwardNav.closeParentID !== conversation.id || !forwardOpenRef.current) return;
+    if (!consumeForwardClose(conversation.id)) return;
+    closeForwardRef.current();
+  }, [forwardNav, conversation.id]);
   useEffect(() => {
     if (!forwardRequest || forwardRequest.parentID !== conversation.id) return;
-    const ids = forwardRequest.sourceIDs;
-    const haveSeam = ids.some((id) => messages.some((message) => message.id === id));
-    const open = () => {
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      if (!alive) return;
       const taken = consumeForwardOpen(conversation.id);
       if (taken?.length) showForwardRef.current(taken);
+    }, 0);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
     };
-    if (!haveSeam) {
-      const timer = window.setTimeout(open, 700);
-      return () => window.clearTimeout(timer);
-    }
-    open();
-  }, [forwardRequest, conversation.id, messages]);
+  }, [forwardRequest, conversation.id]);
   const workspaceFind = useWorkspaceFind();
   const findOpen = workspaceFind.open;
   const findQuery = workspaceFind.query;
@@ -901,8 +976,18 @@ export function Thread({
     ? presentedAll.findIndex((item) => presentedHasMessage(item, unreadAnchor))
     : -1;
   const openRange = threadOpenRange(presentedAll.length, openTarget);
-  const rangeStart = showAllRows ? 0 : Math.max(0, openRange.start - extraOlder);
-  const rangeEnd = showAllRows ? presentedAll.length : Math.min(presentedAll.length, openRange.end + extraNewer);
+  const seamIndex = forwardPanel
+    ? presentedAll.findIndex((item) => forwardPanel.sourceIDs.some((id) => presentedHasMessage(item, id)))
+    : -1;
+  const visibleRange = includeRow(
+    {
+      start: showAllRows ? 0 : Math.max(0, openRange.start - extraOlder),
+      end: showAllRows ? presentedAll.length : Math.min(presentedAll.length, openRange.end + extraNewer),
+    },
+    showAllRows ? -1 : seamIndex,
+  );
+  const rangeStart = visibleRange.start;
+  const rangeEnd = visibleRange.end;
   const presented = useMemo(
     () => (rangeStart === 0 && rangeEnd === presentedAll.length ? presentedAll : presentedAll.slice(rangeStart, rangeEnd)),
     [presentedAll, rangeStart, rangeEnd],
@@ -1026,7 +1111,11 @@ export function Thread({
   useLayoutEffect(() => {
     const pending = openScrollPending.current;
     const el = scroller.current;
-    if (!el || findOpenRef.current || forwardOpenRef.current) return;
+    const openingForward = forwardOpenRef.current || getForwardOpenRequest()?.parentID === conversation.id;
+    if (!el || findOpenRef.current || openingForward) {
+      if (openingForward && pending?.threadID === conversation.id) pending.done = true;
+      return;
+    }
     if (personSeed.mode !== "off" && personSeed.surface === "thread") return;
     if (attachSeed.mode !== "off") return;
     if (htmlSeed.mode !== "off") return;
@@ -1099,9 +1188,57 @@ export function Thread({
     growing.current = false;
     if (!el) return;
     const prev = rangeAnchor.current;
-    if (rangeStart < prev.start && prev.height > 0) el.scrollTop += el.scrollHeight - prev.height;
+    if (rangeStart !== prev.start && prev.height > 0) el.scrollTop += el.scrollHeight - prev.height;
     rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
   }, [rangeStart, rangeEnd]);
+
+  // Park the return bar from layout, not from the screen position. A transform is already
+  // applied while the subthread is open, and the letter below the bar can still grow.
+  useLayoutEffect(() => {
+    if (!forwardPanel || closingForward.current) return;
+    const stage = scroller.current?.closest<HTMLElement>(".thread-stage");
+    if (!stage || !parkForwardSeam(stage)) return;
+    if (forwardLift || forwardArmed) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setForwardArmed(true);
+  }, [forwardPanel, forwardArmed, forwardLift, messages, presented]);
+
+  useEffect(() => {
+    if (!forwardPanel || !forwardArmed || forwardLift || closingForward.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const gen = liftGen.current;
+    const frame = window.requestAnimationFrame(() => {
+      if (liftGen.current !== gen) return;
+      const stage = scroller.current?.closest<HTMLElement>(".thread-stage");
+      if (!stage || !parkForwardSeam(stage)) return;
+      const before = shotForwardChrome();
+      setForwardLift(true);
+      window.clearTimeout(motionTimer.current);
+      userTookMainScroll.current = false;
+      setForwardMotion(true);
+      motionTimer.current = window.setTimeout(() => setForwardMotion(false), 740);
+      window.requestAnimationFrame(() => {
+        if (liftGen.current !== gen) return;
+        playForwardChromeMorph(before, "in", 720);
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [forwardPanel, forwardArmed, forwardLift]);
+
+  useEffect(() => {
+    const main = scroller.current;
+    const inner = main?.firstElementChild;
+    if (!forwardPanel || !main || !(inner instanceof HTMLElement)) return;
+    const stage = main.closest<HTMLElement>(".thread-stage");
+    if (!stage) return;
+    const observer = new ResizeObserver(() => {
+      if (closingForward.current || !stage.classList.contains("is-lifted")) return;
+      if (userTookMainScroll.current) return;
+      parkForwardSeam(stage);
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [forwardPanel]);
 
   // Six short rows can leave empty space. Pull in older rows until the pane is full.
   // Tall mail already fills the pane, so this does not run.
@@ -1134,6 +1271,11 @@ export function Thread({
     };
     const onWheel = () => {
       noteThreadScrolling();
+      if (el.closest(".thread-stage")?.classList.contains("is-motion")) userTookMainScroll.current = true;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!isThreadScrollKey(event)) return;
+      if (el.closest(".thread-stage")?.classList.contains("is-motion")) userTookMainScroll.current = true;
     };
     const pinIfStuck = () => {
       if (forwardOpenRef.current) return;
@@ -1154,11 +1296,13 @@ export function Thread({
     if (inner instanceof HTMLElement) ro.observe(inner);
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("keydown", onKey);
     el.addEventListener("load", pinIfStuck, true);
     return () => {
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("keydown", onKey);
       el.removeEventListener("load", pinIfStuck, true);
       window.clearTimeout(threadScrollIdle);
       threadScrolling = false;
@@ -1614,15 +1758,16 @@ export function Thread({
       </header>
       <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
       <div
-        className={
-          !forwardPanel
-            ? "thread-stage"
-            : forwardLift
-              ? "thread-stage has-sub is-armed is-lifted"
-              : forwardArmed
-                ? "thread-stage has-sub is-armed"
-                : "thread-stage has-sub"
-        }
+        className={[
+          "thread-stage",
+          forwardPanel ? "has-sub" : "",
+          forwardPanel && (forwardArmed || forwardLift) ? "is-armed" : "",
+          forwardPanel && forwardLift ? "is-lifted" : "",
+          forwardPanel && forwardClosing ? "is-closing" : "",
+          forwardMotion ? "is-motion" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
       <div ref={scroller} className="thread-scroll thread-depth-main">
         <div className="thread-scroll-inner">
@@ -1764,7 +1909,7 @@ export function Thread({
         onAddressingChange={(next) => actions().setReplyAddressing(composerID, next)}
         focusRecipients={Boolean(forwardLift && !forwardChild)}
         focusBody={Boolean(forwardLift && forwardChild)}
-        addressMotion={forwardLift ? "forward" : forwardPanel ? "back" : null}
+        addressMotion={forwardLift ? "forward" : forwardClosing ? "back" : null}
         replyMode={forwardLift ? forwardReplyMode : replyMode}
         onForward={(scope) => {
           openForward(scope);
@@ -1885,6 +2030,88 @@ function noteThreadScrolling() {
     threadScrolling = false;
     document.documentElement.classList.remove("is-thread-scrolling");
   }, THREAD_SCROLL_IDLE_MS);
+}
+
+function translateY(node: HTMLElement): number {
+  const value = getComputedStyle(node).transform;
+  if (!value || value === "none") return 0;
+  return new DOMMatrix(value).m42;
+}
+
+/** Distance from the stage top to the seam, with the open-state slide removed. */
+function seamVisibleY(seam: HTMLElement, stage: HTMLElement): number {
+  let shift = 0;
+  for (let node = seam.parentElement; node && node !== stage; node = node.parentElement) {
+    shift += translateY(node);
+  }
+  return seam.getBoundingClientRect().top - shift - stage.getBoundingClientRect().top;
+}
+
+/** Bottom of the return bar in the scroller, with the open-state slide removed. */
+function seamBottomInScroller(seam: HTMLElement, main: HTMLElement): number {
+  let shift = 0;
+  for (let node = seam.parentElement; node && node !== main; node = node.parentElement) {
+    shift += translateY(node);
+  }
+  return seam.getBoundingClientRect().bottom - shift - main.getBoundingClientRect().top + main.scrollTop;
+}
+
+/** Keep the return bar at the bottom of the main thread, just above the composer. */
+function pinSeamToBottom(seam: HTMLElement, main: HTMLElement) {
+  const maxScroll = Math.max(0, main.scrollHeight - main.clientHeight);
+  const seamEnd = seamBottomInScroller(seam, main);
+  const atEnd = main.scrollHeight - seamEnd < 80;
+  const next = atEnd ? maxScroll : Math.max(0, Math.min(maxScroll, seamEnd - main.clientHeight));
+  const delta = next - main.scrollTop;
+  // Open styles add a few pixels below the bar. Do not scroll that away.
+  // The letter would jump up, and then the slide would start.
+  if (delta > 0 && delta < 32) return;
+  if (Math.abs(delta) > 1) main.scrollTop = next;
+}
+
+/** Place the return bar 12px from the top of the stage. Returns false when the bar is not laid out yet. */
+function parkForwardSeam(stage: HTMLElement): boolean {
+  const seam = stage.querySelector<HTMLElement>(".forward-break.is-open-target");
+  const main = stage.querySelector<HTMLElement>(".thread-depth-main");
+  if (!seam || !main || seam.offsetHeight < 2) return false;
+  // The slide only moves the bar. The scroll stays on the bottom of the letter,
+  // including while the bar is already lifted.
+  pinSeamToBottom(seam, main);
+  const park = 12;
+  const visible = seamVisibleY(seam, stage);
+  stage.style.setProperty("--split-above", `${Math.max(0, visible - park)}px`);
+  stage.style.setProperty("--split-below", `${Math.max(0, main.clientHeight - visible - seam.offsetHeight)}px`);
+  return true;
+}
+
+function wheelDeltaY(event: WheelEvent, viewport: number) {
+  if (event.deltaMode === 1) return event.deltaY * 16;
+  if (event.deltaMode === 2) return event.deltaY * viewport;
+  return event.deltaY;
+}
+
+/** The thread pane under the pointer. A nested scroller keeps the wheel. */
+function threadScrollPane(node: Element, stage: HTMLElement): HTMLElement | null {
+  let current: Element | null = node;
+  while (current && current !== stage) {
+    if (!(current instanceof HTMLElement)) return null;
+    if (current.classList.contains("thread-depth-main") || current.classList.contains("thread-depth-sub")) return current;
+    const overflowY = getComputedStyle(current).overflowY;
+    if ((overflowY === "auto" || overflowY === "scroll") && current.scrollHeight > current.clientHeight + 1) return null;
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function isThreadScrollKey(event: KeyboardEvent) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  return event.key === "ArrowUp"
+    || event.key === "ArrowDown"
+    || event.key === "PageUp"
+    || event.key === "PageDown"
+    || event.key === "Home"
+    || event.key === "End"
+    || event.key === " ";
 }
 
 function scrollThreadToEnd(el: HTMLElement) {

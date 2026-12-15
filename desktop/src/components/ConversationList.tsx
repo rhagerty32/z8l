@@ -75,8 +75,8 @@ import { ReviewBadge } from "./ReviewSurfaces";
 import { listFocusAction } from "../listFocus";
 import { focusReadingAfterThreadChange, rememberSurfaceFocus } from "../surfaceFocus";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
-import { requestForwardOpen } from "../forwardOpenRequest";
-import { getForwardListFocus, subscribeForwardListFocus } from "../forwardListFocus";
+import { requestForwardClose, requestForwardOpen } from "../forwardOpenRequest";
+import { getForwardListFocus, getForwardOpenParent, subscribeForwardListFocus } from "../forwardListFocus";
 import { isMultiLayout, splitSlotFor } from "../threadLayout";
 
 type Menu = {
@@ -1084,7 +1084,10 @@ const PinCell = memo(function PinCell({
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
-  const open = () => actions().selectConversation(conversation.id);
+  const open = () => {
+    if (closeOpenForward(conversation.id)) return;
+    actions().selectConversation(conversation.id);
+  };
   const openFromKeys = () => {
     open();
     focusReadingAfterThreadChange();
@@ -1230,7 +1233,7 @@ const ConversationRow = memo(function ConversationRow({
   const face = subPerson ?? (tl.avatars ? (pinPeopleFor(state, conversation)[0] ?? null) : null);
   const open = () => {
     if (conversation.forwardParentID) openForwardFromList(conversation);
-    else actions().selectConversation(conversation.id);
+    else if (!closeOpenForward(conversation.id)) actions().selectConversation(conversation.id);
   };
   const openFromKeys = () => {
     open();
@@ -1488,6 +1491,12 @@ function forwardRowLabel(
   return { lead, to, preview: text };
 }
 
+function closeOpenForward(id: string): boolean {
+  if (getForwardOpenParent() !== id) return false;
+  requestForwardClose(id);
+  return true;
+}
+
 function clickConversation(
   event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; currentTarget: HTMLElement },
   id: string,
@@ -1495,7 +1504,7 @@ function clickConversation(
   if (consumeSplitDragClick()) return;
   if (event.shiftKey) event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
   const result = applyRowClick(event, id);
-  if (result === "open") actions().selectConversation(id);
+  if (result === "open" && !closeOpenForward(id)) actions().selectConversation(id);
   event.currentTarget.focus({ preventScroll: true });
 }
 

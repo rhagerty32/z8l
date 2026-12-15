@@ -1,5 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import { forwardChildrenByParent } from "./components/ForwardPanel";
+import { retainForwardNav } from "./forwardOpenRequest";
 import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
@@ -3115,6 +3116,7 @@ export function actions() {
     },
 
     selectConversation(id: string, options?: { immediate?: boolean }) {
+      retainForwardNav(id);
       if (openStoredComposeDraft(id)) return;
       endSearchResultsLayout();
       noteOpenedThread(id);

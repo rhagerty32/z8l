@@ -82,6 +82,7 @@ export function useInlineImageZoom(
     const onError = (event: Event) => {
       const img = event.target;
       if (!(img instanceof HTMLImageElement) || !root.contains(img)) return;
+      if (img.naturalWidth > 0) return;
       markBroken(img);
       schedule();
     };

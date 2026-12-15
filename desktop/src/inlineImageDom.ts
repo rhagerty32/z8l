@@ -176,11 +176,12 @@ export function retryBroken(tile: HTMLElement): HTMLImageElement | null {
   return img;
 }
 
-/** A picture that failed (or never could load) before we got to it. */
+/** A picture that failed (or never could load) before we got to it. A picture that already painted stays. */
 export function looksBroken(img: HTMLImageElement): boolean {
+  if (img.naturalWidth > 0) return false;
   const src = img.getAttribute("src") ?? "";
   if (isUnresolvedCid(src)) return true;
-  return img.complete && img.naturalWidth === 0 && Boolean(src);
+  return img.complete && Boolean(src);
 }
 
 export type MeasureImage = (img: HTMLImageElement) => { width: number; height: number };

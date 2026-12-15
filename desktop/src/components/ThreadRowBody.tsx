@@ -23,6 +23,10 @@ export type ThreadRowBodyProps = {
   /** Label chips. Always shown when the thread has labels. */
   labels?: ReactNode;
   avatar?: ReactNode;
+  /** Draw the avatar even when the list setting has faces off. Used for a child thread. */
+  showAvatar?: boolean;
+  /** A mark before the avatar, such as the child-thread elbow. */
+  mark?: ReactNode;
   more?: ReactNode;
   /**
    * The thread's calendar invite. Its time line (mark + "Thu, Dec 10 · 2:00 PM") takes the preview
@@ -131,7 +135,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
       {withTime ? timeEl(false) : null}
     </span>
   );
-  const avatar = tl.avatars && props.avatar ? <span className="tl-avatar">{props.avatar}</span> : null;
+  const avatar = (tl.avatars || props.showAvatar) && props.avatar ? <span className="tl-avatar">{props.avatar}</span> : null;
 
   if (wide && senderTop) {
     // One row: sender column, then the other field and the preview, counts, and the time column.
@@ -151,6 +155,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
       );
     return (
       <div className={`tl-body is-wide is-one-line${face?.state === "canceled" ? " is-invite-canceled" : ""}`} data-tl-shape="wide-columns">
+        {props.mark}
         {avatar}
         <div className="tl-wide-grid">
           <span className="tl-col-sender">{senderEl}</span>
@@ -166,6 +171,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
     // Subject on top, then sender (· time) and a one-line preview.
     return (
       <div className={`tl-body is-wide${face?.state === "canceled" ? " is-invite-canceled" : ""}`} data-tl-shape="wide-subject">
+        {props.mark}
         {avatar}
         <div className="tl-lines">
           <div className="tl-line is-top">
@@ -243,6 +249,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
       className={[shape.oneLine ? "tl-body is-one-line" : "tl-body", face?.state === "canceled" ? "is-invite-canceled" : ""].filter(Boolean).join(" ")}
       data-tl-shape={shape.oneLine ? "one-line" : `${shape.lines}-lines`}
     >
+      {props.mark}
       {avatar}
       <div className="tl-lines">
         <div className={tl.topLine === "subject" ? "tl-line is-top is-headline" : "tl-line is-top"}>{top}</div>

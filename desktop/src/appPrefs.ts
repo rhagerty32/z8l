@@ -116,6 +116,8 @@ export type AppPrefs = {
   verticalSplitRatio: number;
   /** How far back the mailbox on screen keeps downloading. */
   backfill: BackfillPref;
+  /** Deleting an @ name that added someone also removes that address from Cc. */
+  mentionDropCc: boolean;
 };
 
 /** Appearance › Thread list switches before Settings › Thread list. Read once to migrate, never written. */
@@ -165,6 +167,7 @@ export const PREF_KEYS = {
   layoutWidthBreakpoint: "z8l.layoutWidthBreakpoint",
   verticalSplitRatio: "z8l.verticalSplitRatio",
   backfill: "z8l.backfill",
+  mentionDropCc: "z8l.mentionDropCc",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -252,11 +255,14 @@ const DEFAULTS: AppPrefs = {
   layoutWidthBreakpoint: VERTICAL_LAYOUT.breakpointDefault,
   verticalSplitRatio: VERTICAL_LAYOUT.defaultRatio,
   backfill: DEFAULT_BACKFILL,
+  mentionDropCc: true,
 };
 
 const listeners = new Set<() => void>();
 let prefs: AppPrefs = loadPrefs();
 publishMailWatchPrefs(prefs);
+/** Layout to restore after a search list. Null means the user was already in single pane. */
+let searchLayoutReturn: LayoutMode | null = null;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -401,6 +407,7 @@ function loadPrefs(): AppPrefs {
     layoutWidthBreakpoint: readStoredBreakpoint(PREF_KEYS.layoutWidthBreakpoint),
     verticalSplitRatio: readStoredVerticalRatio(PREF_KEYS.verticalSplitRatio),
     backfill: sanitizeBackfill(readJSON(PREF_KEYS.backfill, DEFAULT_BACKFILL)),
+    mentionDropCc: readBool(PREF_KEYS.mentionDropCc, DEFAULTS.mentionDropCc),
   };
 }
 
@@ -598,12 +605,13 @@ function commit(next: AppPrefs) {
   persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
   persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
   persistJSON(PREF_KEYS.rowQuickActions, next.rowQuickActions);
-  persistString(PREF_KEYS.layoutMode, next.layoutMode);
+  persistString(PREF_KEYS.layoutMode, searchLayoutReturn ?? next.layoutMode);
   persistString(PREF_KEYS.layoutTrigger, next.layoutTrigger);
   persistBool(PREF_KEYS.layoutManualVertical, next.layoutManualVertical);
   persistNumber(PREF_KEYS.layoutWidthBreakpoint, next.layoutWidthBreakpoint);
   persistFloat(PREF_KEYS.verticalSplitRatio, next.verticalSplitRatio);
   persistJSON(PREF_KEYS.backfill, next.backfill);
+  persistBool(PREF_KEYS.mentionDropCc, next.mentionDropCc);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();
@@ -633,7 +641,30 @@ export function useAppPrefs() {
 
 export function patchAppPrefs(patch: Partial<AppPrefs> | ((prev: AppPrefs) => AppPrefs)) {
   const next = typeof patch === "function" ? patch(prefs) : { ...prefs, ...patch };
+  if (typeof patch !== "function" && Object.prototype.hasOwnProperty.call(patch, "layoutMode")) {
+    searchLayoutReturn = null;
+  }
   commit(next);
+}
+
+/** Search results use the full-width list. A split layout comes back when a result opens. */
+export function beginSearchResultsLayout(): void {
+  if (searchLayoutReturn != null) return;
+  const mode = readLayoutMode(prefs.layoutMode);
+  if (mode === "single") return;
+  searchLayoutReturn = mode;
+  prefs = { ...prefs, layoutMode: "single" };
+  emit();
+}
+
+/** Put the saved layout back. No-op when the search list did not change it. */
+export function endSearchResultsLayout(): void {
+  const restore = searchLayoutReturn;
+  if (!restore) return;
+  searchLayoutReturn = null;
+  if (readLayoutMode(prefs.layoutMode) !== "single") return;
+  prefs = { ...prefs, layoutMode: restore };
+  emit();
 }
 
 export function setSidebarOpen(open: boolean) {

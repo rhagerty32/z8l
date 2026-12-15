@@ -565,19 +565,42 @@ export function ComposerAttachmentChip({
   file: Attachment;
   onRemove: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLButtonElement>(null);
+  const src = attachmentPreviewSrc(file);
   return (
-    <div className="attach-card is-mini" data-ext={attachmentTypeLabel(file).toLowerCase()}>
-      <AttachmentThumb file={file} compact />
-      <AttachmentCardBody file={file} meta={attachmentMetaLine(file)} compact />
-      <button
-        type="button"
-        className="attach-card-remove"
-        aria-label={`Remove ${file.filename}`}
-        onClick={onRemove}
-      >
-        ×
-      </button>
-    </div>
+    <>
+      <div className="attach-card is-mini" data-ext={attachmentTypeLabel(file).toLowerCase()}>
+        <button
+          ref={openerRef}
+          type="button"
+          className="attach-card-open"
+          data-attach-opener=""
+          aria-label={`Preview ${file.filename}`}
+          title={file.filename}
+          onClick={() => setOpen(true)}
+        >
+          <AttachmentThumb file={file} compact />
+          <AttachmentCardBody file={file} meta={attachmentMetaLine(file)} compact />
+        </button>
+        <button
+          type="button"
+          className="attach-card-remove"
+          aria-label={`Remove ${file.filename}`}
+          onClick={onRemove}
+        >
+          ×
+        </button>
+      </div>
+      {open ? (
+        <AttachmentPreview
+          attachment={file}
+          src={src}
+          returnFocus={openerRef.current}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }
 

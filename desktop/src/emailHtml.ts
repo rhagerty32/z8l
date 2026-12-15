@@ -1,8 +1,9 @@
 import { BoundedCache } from "./boundedCache.ts";
 import { editorPlainText } from "./editorSettings.ts";
+import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
 import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
-import { htmlToText, peelEmail, peelHtmlSignature, type PeelHints } from "./emailPeel.ts";
-import type { Message } from "./types";
+import { htmlToText, peelDisplayChrome, peelEmail, peelHtmlSignature, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
+import type { Message } from "./types.ts";
 
 export { isRichLayoutEmail, type RichLayoutHints };
 export type { PeelHints };
@@ -135,12 +136,26 @@ export function messageUsesRichPreview(message: Message, subject?: string): bool
 }
 
 /** Strip Gmail/Outlook layout so a message can sit in a chat bubble. */
-export function emailHtmlForBubble(html: string, hints?: PeelHints): string {
-  const peeled = peelEmail(html, hints);
-  const source = peeled.visibleHtml.trim() || html;
+export function emailHtmlForBubble(
+  html: string,
+  hints?: PeelHints,
+  options?: { keepQuotes?: boolean },
+): string {
+  let source = html;
+  if (options?.keepQuotes) {
+    source = peelDisplayChrome(html, hints);
+    if (!source.trim()) return "";
+  } else {
+    const peeled = peelEmail(html, hints);
+    source = peeled.visibleHtml.trim();
+    if (!source) {
+      if (peeled.signature.trim()) return "";
+      source = html;
+    }
+  }
   const doc = new DOMParser().parseFromString(source, "text/html");
   dropTags(doc, DROP_TAGS);
-  dropQuotedSubtrees(doc);
+  if (!options?.keepQuotes) dropQuotedSubtrees(doc);
   dropBannersAndNotices(doc);
   flattenTables(doc);
   dropDecorativeImages(doc.body);
@@ -158,17 +173,72 @@ export type ForwardedNote = {
   sent: string;
   subject: string;
   html: string;
+  /** The note was only a signature. The bubble says they forwarded the thread. */
+  signatureOnly?: boolean;
 };
 
 /**
  * Outlook and mail-client forwards inside one message, oldest first.
  * Each note is one earlier message. The sender's own reply stays out.
+ * Gmail puts the letter in a quote block (`gmail_attr`). That block is a message, not trimmed history.
  */
 export function parseForwardedThread(rawHtml: string): ForwardedNote[] {
   const html = rawHtml.trim();
-  if (!html || !/from:/i.test(html)) return [];
+  if (!html || !/from\s*:/i.test(html)) return [];
+  if (looksLikeHtml(html)) {
+    const notes = parseHtmlForwarded(html);
+    if (notes.length) return notes;
+  }
+  return parsePlainForwarded(htmlToText(html));
+}
+
+/**
+ * Notes for the thread. Wait until the message body is the one that will stay.
+ * A text body, or HTML that still has cid: images, can look like a forward.
+ * The full HTML then replaces it and the rule vanishes.
+ */
+export function forwardedNotesForMessage(message: {
+  isPartial?: boolean;
+  htmlBody?: string;
+  rawHtmlBody?: string;
+  body?: string;
+  quotedBody?: string;
+  invite?: unknown;
+  inviteHint?: unknown;
+}): ForwardedNote[] {
+  if (message.isPartial) return [];
+  if (message.inviteHint && !message.invite) return [];
+  const raw = message.rawHtmlBody?.trim() ?? "";
+  const html = message.htmlBody?.trim() ?? "";
+  if (/\bcid:/i.test(`${raw}\n${html}`)) return [];
+  if (html && !raw) return [];
+  if (raw) return parseForwardedThread(raw);
+  if (html) return [];
+  return parseForwardedThread(messageForwardSource(message));
+}
+
+/** HTML or text that still holds a forwarded letter, including when the visible bubble was peeled empty. */
+export function messageForwardSource(message: {
+  rawHtmlBody?: string;
+  htmlBody?: string;
+  body?: string;
+  quotedBody?: string;
+}): string {
+  const raw = message.rawHtmlBody?.trim();
+  if (raw) return raw;
+  const html = message.htmlBody?.trim() ?? "";
+  const body = message.body?.trim() ?? "";
+  const quoted = message.quotedBody?.trim() ?? "";
+  if (html && /forwarded message|original message|gmail_attr|divRplyFwdMsg/i.test(html)) return html;
+  if (quoted && /forwarded message|original message|\bfrom\s*:/i.test(`${body}\n${quoted}`)) {
+    return [body, quoted].filter(Boolean).join("\n");
+  }
+  return html || body;
+}
+
+function parseHtmlForwarded(html: string): ForwardedNote[] {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  const labels = forwardLabelElements(doc);
+  const labels = forwardSplitElements(doc);
   if (!labels.length) return [];
   labels.forEach((label, index) => {
     const marker = doc.createElement("span");
@@ -182,6 +252,116 @@ export function parseForwardedThread(rawHtml: string): ForwardedNote[] {
     if (note) notes.push(note);
   }
   return oldestFirst(notes);
+}
+
+function parsePlainForwarded(text: string): ForwardedNote[] {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const cuts: number[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const trimmed = (lines[index] ?? "").trim();
+    if (isForwardBanner(trimmed)) {
+      cuts.push(index);
+      continue;
+    }
+    if (/^from\s*:/i.test(trimmed) && headerWindow(lines, index)) cuts.push(index);
+  }
+  if (!cuts.length) return [];
+  const notes: ForwardedNote[] = [];
+  for (let index = 0; index < cuts.length; index++) {
+    const start = cuts[index]!;
+    const end = cuts[index + 1] ?? lines.length;
+    const chunk = lines.slice(start, end);
+    const meta = readForwardHeader(chunk.join("\n").slice(0, 1600));
+    if (!meta) continue;
+    const body = bodyLinesAfterHeader(chunk);
+    if (body.length < 2) continue;
+    const html = emailHtmlForBubble(`<div>${escapeForwardText(body).replaceAll("\n", "<br>")}</div>`, {
+      senderName: meta.name,
+      senderEmail: meta.email,
+      peelSignature: true,
+    }, { keepQuotes: true });
+    if (!html.trim() || htmlToText(html).trim().length < 2) continue;
+    notes.push({ name: meta.name, email: meta.email, sent: meta.sent, subject: meta.subject, html });
+  }
+  return oldestFirst(notes);
+}
+
+function headerWindow(lines: string[], index: number): boolean {
+  const window = lines.slice(index, index + 8).join("\n").toLowerCase();
+  return (window.includes("sent:") || window.includes("date:")) && (window.includes("to:") || window.includes("subject:"));
+}
+
+function bodyLinesAfterHeader(lines: string[]): string {
+  let seenField = false;
+  let index = 0;
+  for (; index < lines.length; index++) {
+    const trimmed = (lines[index] ?? "").trim();
+    if (!trimmed) {
+      if (seenField) {
+        index += 1;
+        break;
+      }
+      continue;
+    }
+    if (isForwardBanner(trimmed)) continue;
+    if (/^(from|sent|to|cc|bcc|date|subject)\s*:/i.test(trimmed)) {
+      seenField = true;
+      continue;
+    }
+    if (!seenField) continue;
+    break;
+  }
+  return lines.slice(index).join("\n").trim();
+}
+
+function isForwardBanner(text: string): boolean {
+  const core = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z:\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return core === "forwarded message" || core === "begin forwarded message:" || core === "original message";
+}
+
+function escapeForwardText(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function forwardSplitElements(doc: Document): HTMLElement[] {
+  const banners = bannerElements(doc);
+  const outlook = forwardLabelElements(doc).filter((el) => !banners.some((banner) => banner.contains(el)));
+  const all = [...banners, ...outlook].sort((a, b) => {
+    if (a === b) return 0;
+    const pos = a.compareDocumentPosition(b);
+    if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+    if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+    return 0;
+  });
+  const kept: HTMLElement[] = [];
+  for (const el of all) {
+    if (kept.some((prev) => prev.contains(el))) continue;
+    kept.push(el);
+  }
+  return kept;
+}
+
+function bannerElements(doc: Document): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  for (const node of doc.body.querySelectorAll("div, p, span, font, blockquote")) {
+    if (!(node instanceof HTMLElement)) continue;
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    const attr = [...node.classList].some((name) => name === "gmail_attr" || name.endsWith("gmail_attr"));
+    if (attr && /forwarded message/i.test(text) && /from\s*:/i.test(text)) {
+      found.push(node);
+      continue;
+    }
+    if (isForwardBanner(text) && text.length < 80) found.push(node);
+  }
+  return found;
 }
 
 function forwardLabelElements(doc: Document): HTMLElement[] {
@@ -232,20 +412,59 @@ function noteFromPart(part: string): ForwardedNote | null {
   const meta = readForwardHeader(htmlToText(part).slice(0, 1200));
   if (!meta) return null;
   const body = rescueContentImages(stripForwardHeader(part));
-  const html = emailHtmlForBubble(body, {
-    senderName: meta.name,
-    senderEmail: meta.email,
-    peelSignature: true,
-  });
-  if (!html.trim() || !/<img\b/i.test(html) && htmlToText(html).trim().length < 2) return null;
+  const hints = { senderName: meta.name, senderEmail: meta.email, peelSignature: true };
+  const html = emailHtmlForBubble(body, hints, { keepQuotes: true });
+  if (!html.trim() || (!/<img\b/i.test(html) && htmlToText(html).trim().length < 2)) {
+    const plain = htmlToText(body).trim();
+    const peeled = plain ? peelPlainSignature(plain, hints) : { body: plain, signature: "" };
+    if (peeled.signature && !peeled.body.trim()) {
+      return { name: meta.name, email: meta.email, sent: meta.sent, subject: meta.subject, html: "", signatureOnly: true };
+    }
+    return null;
+  }
   return { name: meta.name, email: meta.email, sent: meta.sent, subject: meta.subject, html };
 }
 
 function stripForwardHeader(part: string): string {
   const doc = new DOMParser().parseFromString(part, "text/html");
+  dropLeadingForwardChrome(doc.body);
   stripHeaderNodes(doc.body);
   dropLeadingBlanks(doc.body);
   return doc.body.innerHTML;
+}
+
+function dropLeadingForwardChrome(root: HTMLElement): void {
+  let guard = 0;
+  while (root.firstChild && guard++ < 16) {
+    const node = root.firstChild;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.textContent ?? "").replace(/\u00a0/g, " ").trim();
+      if (!text || isForwardBanner(text)) {
+        node.remove();
+        continue;
+      }
+      break;
+    }
+    if (!(node instanceof HTMLElement)) {
+      node.remove();
+      continue;
+    }
+    if (node.tagName === "BR" || node.tagName === "HR") {
+      node.remove();
+      continue;
+    }
+    const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
+    const attr = [...node.classList].some((name) => name === "gmail_attr" || name.endsWith("gmail_attr"));
+    if (attr && /forwarded message/i.test(text)) {
+      node.remove();
+      continue;
+    }
+    if (isForwardBanner(text) && !node.querySelector("img, table")) {
+      node.remove();
+      continue;
+    }
+    break;
+  }
 }
 
 const HEADER_LABEL = /^(from|sent|to|cc|bcc|date|subject)\s*:$/i;
@@ -671,8 +890,14 @@ function copySafe(from: Node, into: Element, sourceDoc: Document) {
     if (tag === "A") {
       const href = safeHref(child.getAttribute("href"));
       if (href) next.setAttribute("href", href);
-      next.setAttribute("target", "_blank");
-      next.setAttribute("rel", "noreferrer noopener");
+      if (isMentionLink(child)) {
+        next.className = MENTION_CLASS;
+        const email = mentionAddress(child);
+        if (email) next.setAttribute("data-mention", email);
+      } else {
+        next.setAttribute("target", "_blank");
+        next.setAttribute("rel", "noreferrer noopener");
+      }
     } else if (tag === "TABLE") {
       next.className = "z8l-grid";
     } else if (tag === "TR" && child.classList.contains("z8l-grid-head")) {

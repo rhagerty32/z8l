@@ -19,7 +19,7 @@ try {
   // Another suite already installed a localStorage mock.
 }
 
-const { fuzzyMatch, paletteContextLabel, readPaletteRecent, recentRank, rememberPaletteCommand, scoreFields } = await import(
+const { fuzzyMatch, mailRowScore, paletteContextLabel, readPaletteRecent, recentRank, rememberPaletteCommand, scoreFields } = await import(
   "./commandPaletteMatch.ts"
 );
 
@@ -85,6 +85,14 @@ test("recent commands stay newest-first and capped", () => {
   assert.deepEqual(readPaletteRecent(), ["compose", "archive-thread"]);
   for (const id of ["a", "b", "c", "d", "e"]) rememberPaletteCommand(id);
   assert.deepEqual(readPaletteRecent(), ["e", "d", "c", "b"]);
+});
+
+test("equal title matches share a score and a body-only list keeps rank order", () => {
+  assert.equal(mailRowScore(58, 0, true), mailRowScore(58, 4, true));
+  assert.ok(mailRowScore(58, 0, true) > mailRowScore(0, 1, true));
+  assert.ok(mailRowScore(0, 0, true) > mailRowScore(0, 1, true));
+  assert.equal(mailRowScore(0, 0, false), 40);
+  assert.ok(mailRowScore(0, 0, false) > mailRowScore(0, 1, false));
 });
 
 test("recentRank puts the latest command first and unseen commands last", () => {

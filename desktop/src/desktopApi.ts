@@ -723,6 +723,13 @@ export type DesktopAPI = {
   }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
   cancelSnoozeNotification?: (conversationID: string) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
   cancelAllSnoozeNotifications?: () => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  /** Ids on delivered mail banners. Snooze reminders are left out. */
+  deliveredMailNotificationIDs?: () => Promise<string[]>;
+  /** Remove mail banners. `clearAll` removes every delivered banner except a snooze reminder. */
+  dismissMailNotifications?: (payload: {
+    clearAll?: boolean;
+    conversationIDs?: string[];
+  }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
   postWebhook?: (payload: {
     url: string;
     key: string;

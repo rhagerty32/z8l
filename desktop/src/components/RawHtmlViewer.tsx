@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { emailHtmlForRawDocument } from "../emailHtml";
+import { emailFromLinkClick } from "../messageLinks";
+import { actions } from "../store";
 import { threadMotionRuntime } from "../threadMotionLoader";
 import { highlightHtmlTerms } from "../threadFind";
 import { useSearchTerms } from "./HighlightedText";
@@ -183,8 +185,19 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
         measure();
         threadMotionRuntime()?.animateQuoteFrame(frame, before, scroller, buttonTop);
       };
+      const onMailLink = (event: Event) => {
+        const email = emailFromLinkClick(event.target);
+        if (!email) return;
+        event.preventDefault();
+        event.stopPropagation();
+        actions().beginCompose({ to: email, toEmails: [email] });
+      };
       doc.addEventListener("click", onQuoteToggle);
-      cleanups.push(() => doc.removeEventListener("click", onQuoteToggle));
+      doc.addEventListener("click", onMailLink);
+      cleanups.push(() => {
+        doc.removeEventListener("click", onQuoteToggle);
+        doc.removeEventListener("click", onMailLink);
+      });
       const waiting = Array.from(doc.images).filter((img) => !img.complete);
       const cap = window.setTimeout(settle, 6000);
       cleanups.push(() => window.clearTimeout(cap));

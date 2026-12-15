@@ -1,4 +1,4 @@
-import type { Message, Person } from "./types";
+import type { Message, Person } from "./types.ts";
 
 const CREDENTIAL = /^(md|m\.d\.|phd|ph\.d\.|dds|dmd|cpa|esq|esq\.|jd|j\.d\.|mba|pe|rn|np|pa|cfa|cfp|pmp|jr|jr\.|sr|sr\.|ii|iii|iv)$/i;
 const HONORIFICS = new Set(["dr", "mr", "mrs", "ms", "miss", "mx", "prof", "professor", "sir", "rev"]);

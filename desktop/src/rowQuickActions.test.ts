@@ -146,22 +146,26 @@ test("layout: the stack is absolutely placed in the gutter and no hover rule cha
     assert.doesNotMatch(m[2], geometry, `${m[1].trim()} must not change geometry`);
   }
   // The dot hides by opacity, so its column never collapses.
-  assert.match(css, /\.conv-row:hover > \.unread-dot\s*\{\s*opacity:\s*0/);
+  assert.match(css, /\.conv-row:hover > \.unread-dot,\s*\.conv-row\.is-quick-hot > \.unread-dot\s*\{\s*opacity:\s*0/);
 });
 
 test("reveal: hover only, hidden on the j/k focused row while the keyboard is the last input", () => {
   const css = strip(read("index.css"));
-  assert.match(css, /@media \(hover: hover\)\s*\{[^@]*?\.conv-row:hover > \.conv-quick\s*\{\s*opacity:\s*1/);
+  assert.match(css, /@media \(hover: hover\)\s*\{[^@]*?\.conv-row:hover > \.conv-quick,\s*\.conv-row\.is-quick-hot > \.conv-quick\s*\{\s*opacity:\s*1/);
+  assert.match(css, /\.conv-row\.is-quick-hot > \.conv-quick\s*\{[^}]*pointer-events:\s*auto/);
+  assert.doesNotMatch(css, /is-quick-cooldown/);
   assert.match(css, /:root\[data-list-input="key"\] \.conv-row:hover:focus-visible > \.conv-quick\s*\{\s*opacity:\s*0/);
   assert.doesNotMatch(css, /\.conv-row:focus-visible > \.conv-quick\s*\{[^}]*opacity:\s*1/);
   assert.match(css, /\.conv-quick:focus-within\s*\{\s*opacity:\s*1/);
   assert.match(css, /\.conv-row:has\(\.name-rename\) > \.conv-quick/);
-  assert.match(css, /\.list-rows\.is-quick-cooldown \.conv-quick/);
   assert.match(css, /prefers-reduced-motion: reduce\)\s*\{\s*\.conv-quick,/);
   const input = read("rowQuickInput.ts");
   assert.match(input, /dataset\.listInput/);
   assert.match(input, /"keydown"/);
   assert.match(input, /"pointermove"/);
+  assert.match(input, /holdQuickRow/);
+  assert.match(read("components/RowQuickActions.tsx"), /holdQuickRow\(event\.clientX, event\.clientY\)/);
+  assert.doesNotMatch(read("components/RowQuickActions.tsx"), /is-quick-cooldown/);
 });
 
 test("settings: hover actions and double-click sit on Threads", () => {

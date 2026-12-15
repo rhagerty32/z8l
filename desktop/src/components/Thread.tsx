@@ -1,14 +1,19 @@
 import { SharedThreadBadge } from "./spaces/SharedLite";
 import { inviteRowTitle } from "../invites/inviteFormat";
 import { partialSnippetText } from "../partialSnippet";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { desktopAPI } from "../desktopApi";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { CopyLinkItems } from "./CopyLinkItems";
-import { emailHtmlForBubble, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, parseForwardedThread, type ForwardedNote } from "../emailHtml";
+import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads } from "./ForwardPanel";
+import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph";
+import { consumeForwardOpen, getForwardOpenRequest, subscribeForwardOpen } from "../forwardOpenRequest";
+import { setForwardListFocus } from "../forwardListFocus";
+import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, type ForwardedNote } from "../emailHtml";
+import { emailFromLinkClick } from "../messageLinks";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
@@ -24,7 +29,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { ArrowLeft, Check, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
+import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
@@ -119,7 +124,7 @@ import {
   useUniqueThreadFiles,
 } from "./AttachmentViews";
 import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useThreadDedupe } from "../attachmentDedupeState";
-import { Avatar, AvatarStack } from "./Avatar";
+import { Avatar } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
@@ -144,6 +149,7 @@ import { isHubSpotLoggingBccEmail } from "../hubspotStore";
 import { replyAllFromMessage, replyFromMessage } from "../replyRecipients";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
+import { presentedHasMessage, THREAD_OPEN_ROWS, threadOpenRange } from "../threadWindow";
 import { NewMessagePill } from "./NewMessagePill";
 import { loadThreadMotion, threadMotionRuntime } from "../threadMotionLoader";
 import { useInlineImageZoom } from "./InlineImageZoom";
@@ -206,6 +212,271 @@ function SubjectCopyButton({ text }: { text: string }) {
   );
 }
 
+function forwardReplyFace(
+  thread: Conversation,
+  messages: Message[],
+  people: Record<string, Person>,
+  self: Set<string>,
+): { person: Person; unread: boolean } | null {
+  const visible = messages.filter((message) => !(message.isDraft && !message.scheduledAt));
+  let email = "";
+  for (let index = visible.length - 1; index >= 0; index -= 1) {
+    const from = visible[index]?.from ?? "";
+    if (from && !self.has(from.toLowerCase())) {
+      email = from;
+      break;
+    }
+  }
+  if (!email && visible.length === 0) {
+    const last = thread.lastFrom?.trim() ?? "";
+    if (last && !self.has(last.toLowerCase())) email = last;
+    else if ((thread.messageCount ?? 0) > 1) {
+      email = thread.participantEmails.find((item) => item && !self.has(item.toLowerCase())) ?? "";
+    }
+  }
+  if (!email) return null;
+  const known = personForEmail(people, email);
+  const name = known?.name || email.split("@")[0] || email;
+  const person: Person = known ?? { name, email, initials: initialsFrom(name), color: "gray" };
+  return { person, unread: thread.unread };
+}
+
+function latestForwardMessageID(messages: Message[], sourceIDs: string[]): string | null {
+  const ids = new Set(sourceIDs);
+  let best: Message | null = null;
+  for (const message of messages) {
+    if (!ids.has(message.id)) continue;
+    if (!best || message.sentAt >= best.sentAt) best = message;
+  }
+  return best?.id ?? null;
+}
+
+function presentedMessageIDs(item: PresentedItem): string[] {
+  if (item.kind === "message") return [item.message.id];
+  if (item.kind === "senderDigest") return item.messages.map((message) => message.id);
+  if (item.kind === "branchCluster") return item.cluster.runs.flatMap((run) => run.messageIDs);
+  return [];
+}
+
+type ForwardSeam = {
+  id: string;
+  sourceIDs: string[];
+  afterID: string;
+  label: string;
+  reply: { person: Person; unread: boolean } | null;
+};
+
+function renderSplitTimeline({
+  entries,
+  seams,
+  openSeamID,
+  lifted,
+  row,
+  onOpen,
+  onClose,
+  typers,
+}: {
+  entries: { key: string; item: PresentedItem }[];
+  seams: ForwardSeam[];
+  openSeamID: string | null;
+  lifted: boolean;
+  row: (entry: { key: string; item: PresentedItem }) => ReactNode;
+  onOpen: (sourceIDs: string[]) => void;
+  onClose: () => void;
+  typers: ReactNode;
+}) {
+  const above: ReactNode[] = [];
+  const below: ReactNode[] = [];
+  let passed = false;
+  for (const entry of entries) {
+    const bucket = passed ? below : above;
+    bucket.push(row(entry));
+    const ids = presentedMessageIDs(entry.item);
+    for (const seam of seams) {
+      if (!ids.includes(seam.afterID)) continue;
+      const open = seam.afterID === openSeamID;
+      const parked = lifted && open;
+      bucket.push(
+        <button
+          key={`forward-break-${seam.id}`}
+          type="button"
+          className={[
+            "forward-break",
+            open ? "is-open-target" : "",
+            parked ? "is-return" : "",
+            seam.reply ? "has-reply" : "",
+            seam.reply?.unread ? "is-unread-reply" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          onClick={() => (parked ? onClose() : onOpen(seam.sourceIDs))}
+        >
+          {seam.reply ? (
+            <span className="forward-break-face">
+              <Avatar person={seam.reply.person} size={22} title="" />
+              {seam.reply.unread ? <span className="forward-break-dot" /> : null}
+            </span>
+          ) : null}
+          <span className="forward-break-labels">
+            <span className="forward-break-label is-thread" aria-hidden={parked ? true : undefined}>
+              {seam.label}
+            </span>
+            <span className="forward-break-label is-back" aria-hidden={parked ? undefined : true}>
+              Back to main thread
+            </span>
+          </span>
+          {seam.reply ? (
+            <span className="forward-break-jump" aria-hidden="true">
+              <ChevronUp size={14} strokeWidth={1.75} />
+            </span>
+          ) : null}
+        </button>,
+      );
+      if (open) passed = true;
+    }
+  }
+  const tail = passed ? below : above;
+  tail.push(typers);
+  if (seams.length === 0) return <>{above}</>;
+  return (
+    <>
+      <div className="thread-split-above">{above}</div>
+      <div className="thread-split-below">{below}</div>
+    </>
+  );
+}
+
+const HEADER_FACE = 22;
+const HEADER_FACE_LIMIT = 6;
+
+function HeaderFaceList({
+  people,
+  terms,
+  onOpen,
+}: {
+  people: Person[];
+  terms: readonly string[];
+  onOpen: (person: Person, opener: HTMLElement) => void;
+}) {
+  const shown = people.slice(0, HEADER_FACE_LIMIT);
+  const rest = people.slice(HEADER_FACE_LIMIT);
+  return (
+    <>
+      {shown.map((person) => (
+        <button
+          key={person.email}
+          type="button"
+          className="thread-face"
+          data-profile-toggle=""
+          data-person-email={person.email}
+          onClick={(event) => onOpen(person, event.currentTarget)}
+        >
+          <Avatar person={person} size={HEADER_FACE} title="" />
+          <span className="thread-face-tip" role="tooltip">
+            <strong>
+              <HighlightedText text={person.name} terms={terms} />
+            </strong>
+            {person.email && person.email.toLowerCase() !== person.name.trim().toLowerCase() ? (
+              <em>{person.email}</em>
+            ) : null}
+          </span>
+        </button>
+      ))}
+      {rest.length > 0 ? (
+        <span className="thread-face thread-face-more">
+          <span className="thread-face-count">+{rest.length}</span>
+          <span className="thread-face-tip" role="tooltip">
+            {rest.map((person) => person.name).join(", ")}
+          </span>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+function HeaderPeople({
+  people,
+  empty,
+  pose,
+  terms,
+  onOpen,
+}: {
+  people: Person[];
+  empty: string;
+  pose: "under" | "away" | null;
+  terms: readonly string[];
+  onOpen: (person: Person, opener: HTMLElement) => void;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  const [spread, setSpread] = useState<{ top: number; right: number; open: boolean; closing: boolean } | null>(null);
+  const canSpread = pose == null && people.length > 0;
+
+  const armSpread = () => {
+    if (!canSpread) return;
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    setSpread((prev) => {
+      if (prev && !prev.closing) return prev;
+      if (prev) return { ...prev, open: true, closing: false };
+      const rect = rowRef.current?.getBoundingClientRect();
+      if (!rect) return prev;
+      return { top: rect.top, right: window.innerWidth - rect.right, open: false, closing: false };
+    });
+  };
+
+  const disarmSpread = (event: { relatedTarget: EventTarget | null }) => {
+    const next = event.relatedTarget;
+    if (next instanceof Element && next.closest(".thread-faces")) return;
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    setSpread((prev) => (prev ? { ...prev, open: false, closing: true } : prev));
+    closeTimer.current = window.setTimeout(() => setSpread(null), 220);
+  };
+
+  useEffect(() => {
+    if (!spread || spread.open || spread.closing) return;
+    const id = window.requestAnimationFrame(() => {
+      setSpread((prev) => (prev && !prev.closing ? { ...prev, open: true } : prev));
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [spread]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    };
+  }, []);
+
+  return (
+    <div className={pose ? `thread-people is-${pose}` : "thread-people"}>
+      {people.length === 0 ? (
+        <span>{empty}</span>
+      ) : (
+        <div
+          ref={rowRef}
+          className={spread ? "thread-faces is-covered" : "thread-faces"}
+          onMouseEnter={armSpread}
+          onMouseLeave={disarmSpread}
+        >
+          <HeaderFaceList people={people} terms={terms} onOpen={onOpen} />
+        </div>
+      )}
+      {spread
+        ? createPortal(
+            <div
+              className={spread.open ? "thread-faces is-spread is-open" : "thread-faces is-spread"}
+              style={{ top: spread.top, right: spread.right }}
+              onMouseEnter={armSpread}
+              onMouseLeave={disarmSpread}
+            >
+              <HeaderFaceList people={people} terms={terms} onOpen={onOpen} />
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
 export function Thread({
   conversation,
   active = true,
@@ -264,11 +535,216 @@ export function Thread({
     [conversation.gmailThreadID, messages],
   );
   const scroller = useRef<HTMLDivElement>(null);
+  const forwardScroller = useRef<HTMLDivElement>(null);
   const [suggestedHTML, setSuggestedHTML] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [forwardPanel, setForwardPanel] = useState<{ sourceIDs: string[] } | null>(null);
+  const [forwardArmed, setForwardArmed] = useState(false);
+  const [forwardLift, setForwardLift] = useState(false);
+  const liftGen = useRef(0);
+  const liftTimer = useRef<number | undefined>(undefined);
+  const scrollHold = useRef<(() => void) | null>(null);
+  const stickToBottom = useRef(true);
+  const blockResizePin = useRef(false);
+  const forwardOpenRef = useRef(false);
+  forwardOpenRef.current = forwardPanel != null;
+  const showForward = (sourceIDs: string[]) => {
+    window.clearTimeout(liftTimer.current);
+    scrollHold.current?.();
+    scrollHold.current = null;
+    liftGen.current += 1;
+    const gen = liftGen.current;
+    stickToBottom.current = false;
+    blockResizePin.current = true;
+    setForwardArmed(false);
+    setForwardLift(false);
+    setForwardPanel({ sourceIDs });
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setForwardArmed(true);
+      setForwardLift(true);
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (liftGen.current !== gen) return;
+          setForwardArmed(true);
+        window.requestAnimationFrame(() => {
+          if (liftGen.current !== gen) return;
+          const before = shotForwardChrome();
+          const stage = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-stage");
+          const seam = stage?.querySelector<HTMLElement>(".forward-break.is-open-target");
+          if (stage && seam) {
+            const park = 12;
+            const main = stage.querySelector<HTMLElement>(".thread-depth-main");
+            let seamBox = seam.getBoundingClientRect();
+            let stageBox = stage.getBoundingClientRect();
+            if (main && seamBox.top < stageBox.top + park) {
+              main.scrollTop -= stageBox.top + park - seamBox.top;
+              seamBox = seam.getBoundingClientRect();
+              stageBox = stage.getBoundingClientRect();
+            }
+            stage.style.setProperty("--split-above", `${Math.max(0, seamBox.top - stageBox.top - park)}px`);
+            stage.style.setProperty("--split-below", `${Math.max(0, stageBox.bottom - seamBox.bottom)}px`);
+          }
+          setForwardLift(true);
+          window.requestAnimationFrame(() => {
+            if (liftGen.current !== gen) return;
+            playForwardChromeMorph(before, "in", 720);
+          });
+        });
+      });
+    });
+  };
+  const openForward = (scope: "message" | "latest" | "thread", message?: Message) => {
+    const picked = pickForwardMessages(conversation.id, scope, message);
+    if (picked.length === 0) return;
+    showForward(picked.map((item) => item.id));
+  };
+  const closeForward = () => {
+    window.clearTimeout(liftTimer.current);
+    scrollHold.current?.();
+    scrollHold.current = null;
+    liftGen.current += 1;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setForwardLift(false);
+      setForwardArmed(false);
+      setForwardPanel(null);
+      return;
+    }
+    const before = shotForwardChrome();
+    const main = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .thread-depth-main");
+    const frozenScroll = main?.scrollTop ?? null;
+    stickToBottom.current = false;
+    blockResizePin.current = true;
+    const holdScroll = () => {
+      if (main && frozenScroll != null && main.scrollTop !== frozenScroll) main.scrollTop = frozenScroll;
+    };
+    main?.addEventListener("scroll", holdScroll);
+    const releaseScroll = () => {
+      main?.removeEventListener("scroll", holdScroll);
+      if (scrollHold.current === releaseScroll) scrollHold.current = null;
+    };
+    scrollHold.current = releaseScroll;
+    flushSync(() => setForwardLift(false));
+    playForwardChromeMorph(before, "out", 720);
+    liftTimer.current = window.setTimeout(() => {
+      setForwardPanel(null);
+      setForwardArmed(false);
+      window.setTimeout(releaseScroll, 50);
+    }, 740);
+  };
+  useEffect(() => () => {
+    window.clearTimeout(liftTimer.current);
+    scrollHold.current?.();
+  }, []);
+  const forwardChild = forwardPanel
+    ? findForwardChild(state.conversations, conversation.id, forwardPanel.sourceIDs)
+    : null;
+  const forwardKey = forwardPanel ? forwardDraftID(conversation.id, forwardPanel.sourceIDs) : null;
+  const composerID = forwardLift ? (forwardChild?.id ?? forwardKey ?? conversation.id) : conversation.id;
+  const forwardSeams = listForwardThreads(state.conversations, conversation.id).flatMap((thread) => {
+    const sourceIDs = thread.forwardSourceIDs ?? [];
+    const afterID = latestForwardMessageID(messages, sourceIDs);
+    if (!afterID) return [];
+    const names = thread.participantEmails
+      .filter((email) => !selfEmails.has(email.toLowerCase()))
+      .map((email) => personForEmail(state.people, email)?.name || email.split("@")[0] || email);
+    const kind = sourceIDs.length > 1 ? "thread" : "message";
+    const who = names.join(", ");
+    const label = who ? `Forwarded ${kind} to ${who}` : `Forwarded ${kind}`;
+    const reply = forwardReplyFace(thread, state.messages[thread.id] ?? [], state.people, selfEmails);
+    return [{ id: thread.id, sourceIDs, afterID, label, reply }];
+  });
+  const openSeamID = forwardPanel ? latestForwardMessageID(messages, forwardPanel.sourceIDs) : null;
+  const forwardLoadKey = useMemo(
+    () => listForwardThreads(state.conversations, conversation.id).map((thread) => thread.id).join("|"),
+    [state.conversations, conversation.id],
+  );
+  const forwardNoteCount = useMemo(() => {
+    if (!forwardLoadKey) return 0;
+    return forwardLoadKey.split("|").reduce((sum, id) => sum + (state.messages[id]?.length ?? 0), 0);
+  }, [forwardLoadKey, state.messages]);
+  useEffect(() => {
+    if (!forwardLoadKey) return;
+    const api = desktopAPI();
+    if (!api) return;
+    for (const id of forwardLoadKey.split("|")) void api.hydrateThread(id);
+  }, [forwardLoadKey]);
+  const [forwardNotesReadyFor, setForwardNotesReadyFor] = useState<string | null>(null);
+  useEffect(() => {
+    let cancel = false;
+    const api = desktopAPI();
+    const finish = () => {
+      if (!cancel) setForwardNotesReadyFor(conversation.id);
+    };
+    if (!api) {
+      finish();
+      return () => {
+        cancel = true;
+      };
+    }
+    // The first body can look like a forward. The fetch then replaces it.
+    // Draw the rule only after that fetch, so a false rule never appears.
+    void api.hydrateThread(conversation.id).finally(() => {
+      requestAnimationFrame(finish);
+    });
+    return () => {
+      cancel = true;
+    };
+  }, [conversation.id]);
+  useLayoutEffect(() => {
+    const el = forwardScroller.current;
+    if (!el || !forwardPanel) return;
+    const pin = () => {
+      el.scrollTop = el.scrollHeight;
+    };
+    pin();
+    const observer = new ResizeObserver(pin);
+    observer.observe(el);
+    const stop = window.setTimeout(() => observer.disconnect(), 780);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(stop);
+    };
+  }, [forwardPanel, forwardLift, forwardChild?.id, forwardNoteCount]);
+  useEffect(() => {
+    setForwardPanel(null);
+    setForwardArmed(false);
+    setForwardLift(false);
+  }, [conversation.id]);
+  useEffect(() => {
+    if (!active) return;
+    if (!forwardLift) {
+      setForwardListFocus(null);
+      return;
+    }
+    setForwardListFocus(forwardChild?.id ?? null);
+    return () => setForwardListFocus(null);
+  }, [active, forwardLift, forwardChild?.id]);
+  useEffect(() => {
+    if (!forwardLift || !forwardChild?.unread) return;
+    actions().markRead(forwardChild.id);
+  }, [forwardLift, forwardChild?.id, forwardChild?.unread]);
+  const forwardRequest = useSyncExternalStore(subscribeForwardOpen, getForwardOpenRequest, getForwardOpenRequest);
+  const showForwardRef = useRef(showForward);
+  showForwardRef.current = showForward;
+  useEffect(() => {
+    if (!forwardRequest || forwardRequest.parentID !== conversation.id) return;
+    const ids = forwardRequest.sourceIDs;
+    const haveSeam = ids.some((id) => messages.some((message) => message.id === id));
+    const open = () => {
+      const taken = consumeForwardOpen(conversation.id);
+      if (taken?.length) showForwardRef.current(taken);
+    };
+    if (!haveSeam) {
+      const timer = window.setTimeout(open, 700);
+      return () => window.clearTimeout(timer);
+    }
+    open();
+  }, [forwardRequest, conversation.id, messages]);
   const workspaceFind = useWorkspaceFind();
   const findOpen = workspaceFind.open;
   const findQuery = workspaceFind.query;
@@ -412,14 +888,30 @@ export function Thread({
     [state.people, state.account?.email],
   );
   const items = useMemo(() => timelineItems(messages, names), [messages, names]);
-  const presented = useMemo(
+  const presentedAll = useMemo(
     () => presentTimeline(items, digestMinCount(prefs.threadRunStyle, prefs.threadAutoDigest)),
     [items, prefs.threadRunStyle, prefs.threadAutoDigest],
   );
+  // Build the rows on screen first. Older and newer rows mount when the reader scrolls to them.
+  const [extraOlder, setExtraOlder] = useState(0);
+  const [extraNewer, setExtraNewer] = useState(0);
+  const showAllRows = findOpen || searchQuery.trim().length > 0;
+  const unreadAnchor = firstUnreadMessageId(messages, allMessages);
+  const openTarget = unreadAnchor
+    ? presentedAll.findIndex((item) => presentedHasMessage(item, unreadAnchor))
+    : -1;
+  const openRange = threadOpenRange(presentedAll.length, openTarget);
+  const rangeStart = showAllRows ? 0 : Math.max(0, openRange.start - extraOlder);
+  const rangeEnd = showAllRows ? presentedAll.length : Math.min(presentedAll.length, openRange.end + extraNewer);
+  const presented = useMemo(
+    () => (rangeStart === 0 && rangeEnd === presentedAll.length ? presentedAll : presentedAll.slice(rangeStart, rangeEnd)),
+    [presentedAll, rangeStart, rangeEnd],
+  );
+  const windowRef = useRef({ start: rangeStart, end: rangeEnd, length: presentedAll.length });
+  windowRef.current = { start: rangeStart, end: rangeEnd, length: presentedAll.length };
+  const growing = useRef(false);
   const currentHit =
     workspaceFind.current?.conversationID === conversation.id ? workspaceFind.current : null;
-  const stickToBottom = useRef(true);
-  const blockResizePin = useRef(false);
   const openScrollPending = useRef<{
     threadID: string;
     firstUnreadID: string | null;
@@ -534,7 +1026,7 @@ export function Thread({
   useLayoutEffect(() => {
     const pending = openScrollPending.current;
     const el = scroller.current;
-    if (!el || findOpenRef.current) return;
+    if (!el || findOpenRef.current || forwardOpenRef.current) return;
     if (personSeed.mode !== "off" && personSeed.surface === "thread") return;
     if (attachSeed.mode !== "off") return;
     if (htmlSeed.mode !== "off") return;
@@ -601,6 +1093,25 @@ export function Thread({
     rawSeed,
   ]);
 
+  const rangeAnchor = useRef({ start: rangeStart, height: 0 });
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    growing.current = false;
+    if (!el) return;
+    const prev = rangeAnchor.current;
+    if (rangeStart < prev.start && prev.height > 0) el.scrollTop += el.scrollHeight - prev.height;
+    rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
+  }, [rangeStart, rangeEnd]);
+
+  // Six short rows can leave empty space. Pull in older rows until the pane is full.
+  // Tall mail already fills the pane, so this does not run.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || rangeStart === 0 || showAllRows) return;
+    if (el.scrollHeight > el.clientHeight + 8) return;
+    setExtraOlder((count) => count + THREAD_OPEN_ROWS);
+  }, [rangeStart, rangeEnd, showAllRows, presented]);
+
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -609,11 +1120,23 @@ export function Thread({
       stickToBottom.current = atEnd;
       if (atEnd) blockResizePin.current = false;
       noteThreadScrolling();
+      if (growing.current) return;
+      const pane = windowRef.current;
+      if (el.scrollTop < 280 && pane.start > 0) {
+        growing.current = true;
+        setExtraOlder((count) => count + THREAD_OPEN_ROWS);
+        return;
+      }
+      if (pane.end < pane.length && el.scrollHeight - el.clientHeight - el.scrollTop < 280) {
+        growing.current = true;
+        setExtraNewer((count) => count + THREAD_OPEN_ROWS);
+      }
     };
     const onWheel = () => {
       noteThreadScrolling();
     };
     const pinIfStuck = () => {
+      if (forwardOpenRef.current) return;
       if (
         !shouldPinThreadOnResize({
           stickToBottom: stickToBottom.current,
@@ -859,6 +1382,59 @@ export function Thread({
       }
     : defaultAddressing;
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
+  const childOthers = forwardChild
+    ? uniquedEmails(
+        forwardChild.participantEmails.filter((email) => !selfEmails.has(email.toLowerCase())),
+      )
+    : [];
+  const forwardAddressing = forwardChild
+    ? Object.hasOwn(state.replyToEmailsByThread, forwardChild.id)
+      ? {
+          to: uniquedEmails(state.replyToEmailsByThread[forwardChild.id] ?? []),
+          cc: uniquedEmails(state.replyCcByThread?.[forwardChild.id] ?? []),
+          bcc: uniquedEmails(state.replyBccByThread?.[forwardChild.id] ?? []),
+        }
+      : { to: childOthers, cc: [] as string[], bcc: [] as string[] }
+    : forwardKey
+      ? {
+          to: uniquedEmails(state.replyToEmailsByThread[forwardKey] ?? []),
+          cc: uniquedEmails(state.replyCcByThread?.[forwardKey] ?? []),
+          bcc: uniquedEmails(state.replyBccByThread?.[forwardKey] ?? []),
+        }
+      : addressing;
+  const childAddressingCustomized = forwardChild
+    ? Object.hasOwn(state.replyToEmailsByThread, forwardChild.id)
+    : false;
+  const forwardReplyMode = forwardChild
+    ? childAddressingCustomized
+      ? inferReplyMode(forwardAddressing, childOthers)
+      : "replyAll"
+    : "forward";
+  const composerAddressing = forwardLift ? forwardAddressing : addressing;
+  const zoomPeople = forwardPanel
+    ? uniquedEmails([...composerAddressing.to, ...composerAddressing.cc])
+        .filter((email) => !selfEmails.has(email.toLowerCase()))
+        .map((email) => {
+          const known = personForEmail(state.people, email);
+          if (known) return known;
+          const name = email.split("@")[0] || email;
+          return { name, email, initials: initialsFrom(name), color: "gray" as const };
+        })
+    : others;
+  const sendForwardNote = () => {
+    if (!forwardPanel || !forwardKey || forwardChild) return;
+    const note = editorPlainText(getReplyDraft(forwardKey)).trim();
+    actions().sendForward({
+      parentID: conversation.id,
+      sourceIDs: forwardPanel.sourceIDs,
+      to: composerAddressing.to,
+      cc: composerAddressing.cc,
+      bcc: composerAddressing.bcc,
+      note,
+      draftID: forwardKey,
+    });
+    replyDrafts.clear(forwardKey);
+  };
   const threadActions = (
     <div className="thread-actions">
       {threadFiles.length > 0 ? (
@@ -920,9 +1496,11 @@ export function Thread({
   return (
     <DedupeContext.Provider value={dedupeValue}>
     <SearchTermsProvider terms={searchTerms}>
+    <ForwardNotesReady.Provider value={forwardNotesReadyFor === conversation.id}>
     <section
       className={[
         active ? "thread-pane" : "thread-pane is-inactive",
+        forwardLift ? "is-forward-open" : "",
         splitSource ? "is-split-source" : "",
         attachDrop.over ? "is-attach-drop" : "",
         attachLanded ? "is-attach-landed" : "",
@@ -959,7 +1537,7 @@ export function Thread({
           });
         }}
       >
-        {prefs.layoutMode === "single" && active && !popThreadQuery() ? (
+        {forwardPanel ? null : prefs.layoutMode === "single" && active && !popThreadQuery() ? (
           <button
             type="button"
             className="thread-single-back-btn"
@@ -981,7 +1559,11 @@ export function Thread({
             title={canDragPane ? "Drag to move this pane" : undefined}
             onPointerDown={startPaneDrag}
           >
-            {conversation.invite && conversation.invite.state !== "reply" ? "Invitation" : "Conversation"}
+            {forwardPanel
+              ? "Thread"
+              : conversation.invite && conversation.invite.state !== "reply"
+                ? "Invitation"
+                : "Conversation"}
           </span>
           <h2>
             {canDragPane ? (
@@ -1006,45 +1588,23 @@ export function Thread({
             {renaming ? null : <SubjectCopyButton text={title} />}
           </h2>
         </div>
-        <div className="thread-people">
-          {others.length === 0 ? (
-            <span>Just you</span>
-          ) : others.length === 1 ? (
-            <button
-              type="button"
-              className="thread-people-btn"
-              data-profile-toggle=""
-              title={`Profile · ${others[0]!.name}`}
-              onClick={(event) => openHeaderProfile(others[0]!, event.currentTarget)}
-            >
-              <AvatarStack people={others} />
-              <span>
-                <HighlightedText text={others[0]!.name} terms={searchTerms} />
-              </span>
-            </button>
-          ) : (
-            <>
-              <AvatarStack
-                people={others}
-                onPersonClick={(person, event) => openHeaderProfile(person, event.currentTarget)}
-              />
-              <span className="thread-people-names">
-                {others.map((person, index) => (
-                  <button
-                    key={person.email}
-                    type="button"
-                    className="thread-person-name"
-                    data-profile-toggle=""
-                    title={`Profile · ${person.name}`}
-                    onClick={(event) => openHeaderProfile(person, event.currentTarget)}
-                  >
-                    {index > 0 ? ", " : null}
-                    <HighlightedText text={person.name} terms={searchTerms} />
-                  </button>
-                ))}
-              </span>
-            </>
-          )}
+        <div className="thread-people-swap">
+          <HeaderPeople
+            people={others}
+            empty="Just you"
+            pose={forwardLift ? "away" : null}
+            terms={searchTerms}
+            onOpen={openHeaderProfile}
+          />
+          {forwardPanel ? (
+            <HeaderPeople
+              people={zoomPeople}
+              empty="Add people below"
+              pose={forwardLift ? null : "under"}
+              terms={searchTerms}
+              onOpen={openHeaderProfile}
+            />
+          ) : null}
         </div>
         {popActionsSlot
           ? createPortal(threadActions, popActionsSlot)
@@ -1053,7 +1613,18 @@ export function Thread({
             : threadActions}
       </header>
       <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
-      <div ref={scroller} className="thread-scroll">
+      <div
+        className={
+          !forwardPanel
+            ? "thread-stage"
+            : forwardLift
+              ? "thread-stage has-sub is-armed is-lifted"
+              : forwardArmed
+                ? "thread-stage has-sub is-armed"
+                : "thread-stage has-sub"
+        }
+      >
+      <div ref={scroller} className="thread-scroll thread-depth-main">
         <div className="thread-scroll-inner">
           <ReviewDetail state={state} conversationId={conversation.id} />
           {threadView === "files" ? (
@@ -1065,58 +1636,105 @@ export function Thread({
             />
           ) : (
             <>
-          {motion.entries.map((entry) => (
-            <TimelineRow
-              key={entry.key}
-              item={entry.item}
-              motionKey={entry.key}
-              state={state}
-              expandedBranchIDs={expandedBranchIDs}
-              expandedDigestIDs={expandedDigestIDs}
-              findQuery={findQueryActive}
-              findHit={findOpen ? currentHit : null}
-              runStyle={prefs.threadRunStyle}
-              compact={prefs.threadDensity === "compact"}
-              onToggle={toggleBranch}
-              onToggleDigest={toggleDigest}
-              onFork={conversation.forkParentID ? undefined : (run) => actions().forkBranch(run, conversation.id)}
-              onReply={(message, mode) => replyAround(state, conversation, message, mode, items)}
-              onForward={(message) => forwardMessage(state, conversation, message)}
-              onViewRaw={(message, section, returnTo) =>
-                setRawView({ message, section, returnTo: returnTo ?? null })
-              }
-            />
-          ))}
-          {typers.map((typer) => (
-            <TypingBubble
-              key={typer.email}
-              compact={prefs.threadDensity === "compact"}
-              person={personForTyper(state, typer)}
-              label={typerLabel(typer)}
-            />
-          ))}
+          {renderSplitTimeline({
+            entries: motion.entries,
+            seams: forwardSeams,
+            openSeamID,
+            lifted: forwardLift,
+            row: (entry) => (
+              <TimelineRow
+                key={entry.key}
+                item={entry.item}
+                motionKey={entry.key}
+                state={state}
+                expandedBranchIDs={expandedBranchIDs}
+                expandedDigestIDs={expandedDigestIDs}
+                findQuery={findQueryActive}
+                findHit={findOpen ? currentHit : null}
+                runStyle={prefs.threadRunStyle}
+                compact={prefs.threadDensity === "compact"}
+                onToggle={toggleBranch}
+                onToggleDigest={toggleDigest}
+                onFork={conversation.forkParentID ? undefined : (run) => actions().forkBranch(run, conversation.id)}
+                onReply={(message, mode) => replyAround(state, conversation, message, mode, items)}
+                onForward={(message, scope) => {
+                  openForward(scope ?? "message", message);
+                }}
+                onViewRaw={(message, section, returnTo) =>
+                  setRawView({ message, section, returnTo: returnTo ?? null })
+                }
+              />
+            ),
+            onOpen: showForward,
+            onClose: closeForward,
+            typers: typers.map((typer) => (
+              <TypingBubble
+                key={typer.email}
+                compact={prefs.threadDensity === "compact"}
+                person={personForTyper(state, typer)}
+                label={typerLabel(typer)}
+              />
+            )),
+          })}
             </>
           )}
         </div>
         <NewMessagePill count={motion.pill} label={motion.pillLabel} onJump={motion.jumpToLatest} />
       </div>
+      {forwardPanel ? (
+        <div ref={forwardScroller} className="thread-scroll thread-depth-sub">
+          <div className="thread-scroll-inner">
+            <ForwardMessages
+              parentID={conversation.id}
+              sourceIDs={forwardPanel.sourceIDs}
+              childID={forwardChild?.id ?? null}
+              state={state}
+              compact={prefs.threadDensity === "compact"}
+              runStyle={prefs.threadRunStyle}
+              findQuery={findQueryActive}
+              findHit={findOpen ? currentHit : null}
+              onReply={(message, mode) => {
+                if (forwardChild) replyAround(state, forwardChild, message, mode, items);
+                else {
+                  allowReplyFieldFocus();
+                  requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
+                }
+              }}
+              onViewRaw={(message, section, returnTo) =>
+                setRawView({ message, section, returnTo: returnTo ?? null })
+              }
+            />
+          </div>
+        </div>
+      ) : null}
+      </div>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
       <ReplyComposer
-        conversationId={conversation.id}
-        placeholder={replyPlaceholder(others)}
-        onSend={() => actions().sendReply(conversation.id)}
-        reviewKey={conversation.id}
+        key={composerID}
+        conversationId={composerID}
+        placeholder={forwardPanel ? "Add a message" : replyPlaceholder(others)}
+        sendWithoutBody={Boolean(forwardPanel && !forwardChild)}
+        onSend={() => {
+          if (forwardPanel && !forwardChild) sendForwardNote();
+          else actions().sendReply(composerID);
+        }}
+        reviewKey={composerID}
         accountId={state.account?.email}
-        onSendReviewed={() => actions().sendReviewedReply(conversation.id)}
+        onSendReviewed={() => {
+          if (forwardPanel && !forwardChild) sendForwardNote();
+          else actions().sendReviewedReply(composerID);
+        }}
         scheduleHelp={scheduleHelpFor(state)}
-        onScheduleLater={(sendAt) => actions().scheduleReply(conversation.id, sendAt)}
-        hubspotDraftId={conversation.id}
-        onDraftReply={() => void runDraft()}
+        onScheduleLater={
+          forwardPanel && !forwardChild ? undefined : (sendAt) => actions().scheduleReply(composerID, sendAt)
+        }
+        hubspotDraftId={forwardChild?.id ?? conversation.id}
+        onDraftReply={forwardPanel && !forwardChild ? undefined : () => void runDraft()}
         isDraftingReply={drafting}
-        draftReplyEnabled={state.draftReplyAvailable}
+        draftReplyEnabled={forwardPanel && !forwardChild ? false : state.draftReplyAvailable}
         draftReplyHelp={state.draftReplyHelp}
-        suggestionHtml={showsSuggestion ? suggestedHTML : null}
-        suggestionPending={showsSuggestion && suggesting}
+        suggestionHtml={!forwardPanel && showsSuggestion ? suggestedHTML : null}
+        suggestionPending={!forwardPanel && showsSuggestion && suggesting}
         onAcceptSuggestion={() => {
           if (!suggestedHTML) return;
           actions().setThreadDraft(conversation.id, suggestedHTML);
@@ -1126,40 +1744,49 @@ export function Thread({
         labels={state.gmailLabels}
         quotedBody={(email) => quotedBodyFrom(messages, email, state.account?.email)}
         mergeContext={{
-          recipient: state.people[addressing.to[0] ?? ""] ?? others[0] ?? null,
+          recipient: state.people[composerAddressing.to[0] ?? ""] ?? zoomPeople[0] ?? null,
           sender: senderPerson(state),
           subject: conversation.subject,
         }}
-        pendingLabels={state.pendingLabelsByThread[conversation.id] ?? []}
-        onPendingLabelsChange={(labels) => actions().setPendingLabels(conversation.id, labels)}
-        pendingAttachments={state.draftAttachmentsByThread[conversation.id] ?? []}
-        onPendingAttachmentsChange={(files) => actions().setDraftAttachments(conversation.id, files)}
-        replyToEmails={state.replyToEmailsByThread[conversation.id]}
+        pendingLabels={state.pendingLabelsByThread[composerID] ?? []}
+        onPendingLabelsChange={(labels) => actions().setPendingLabels(composerID, labels)}
+        pendingAttachments={state.draftAttachmentsByThread[composerID] ?? []}
+        onPendingAttachmentsChange={(files) => actions().setDraftAttachments(composerID, files)}
+        replyToEmails={state.replyToEmailsByThread[composerID]}
         onSolo={(person) =>
-          actions().setReplyAddressing(conversation.id, { to: [person.email], cc: [], bcc: [] })
+          actions().setReplyAddressing(composerID, { to: [person.email], cc: [], bcc: [] })
         }
-        onReplyAll={() => actions().applyReplyMode(conversation.id, "replyAll")}
-        addressing={addressing}
-        onAddressingChange={(next) => actions().setReplyAddressing(conversation.id, next)}
-        replyMode={replyMode}
+        onReplyAll={() => {
+          if (forwardChild) actions().applyReplyMode(forwardChild.id, "replyAll");
+          else if (!forwardPanel) actions().applyReplyMode(conversation.id, "replyAll");
+        }}
+        addressing={composerAddressing}
+        onAddressingChange={(next) => actions().setReplyAddressing(composerID, next)}
+        focusRecipients={Boolean(forwardLift && !forwardChild)}
+        focusBody={Boolean(forwardLift && forwardChild)}
+        addressMotion={forwardLift ? "forward" : forwardPanel ? "back" : null}
+        replyMode={forwardLift ? forwardReplyMode : replyMode}
+        onForward={(scope) => {
+          openForward(scope);
+        }}
         onReplyModeChange={(mode) => {
           if (mode === "forward") {
-            const message = messages.at(-1);
-            if (message) forwardMessage(state, conversation, message);
+            openForward("latest");
             return;
           }
+          if (forwardPanel) closeForward();
           actions().applyReplyMode(conversation.id, mode);
         }}
         dock="reply"
         canDiscard={Boolean(
-          draftHasText ||
-            state.draftAttachmentsByThread[conversation.id]?.length ||
-            state.pendingLabelsByThread[conversation.id]?.length ||
-            addressingCustomized,
+          (forwardPanel ? false : draftHasText) ||
+            state.draftAttachmentsByThread[composerID]?.length ||
+            state.pendingLabelsByThread[composerID]?.length ||
+            (forwardPanel ? composerAddressing.to.length > 0 : addressingCustomized),
         )}
-        onDiscard={() => actions().clearReplyDraft(conversation.id)}
-        sending={(state.messages[conversation.id] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
-        noticeKey={conversation.id}
+        onDiscard={() => actions().clearReplyDraft(composerID)}
+        sending={(state.messages[composerID] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
+        noticeKey={forwardChild?.id ?? conversation.id}
       />
       {headerProfile ? (
         <PersonProfilePopover
@@ -1236,6 +1863,7 @@ export function Thread({
         />
       ) : null}
     </section>
+    </ForwardNotesReady.Provider>
     </SearchTermsProvider>
     </DedupeContext.Provider>
   );
@@ -1340,7 +1968,7 @@ function TimelineRow({
   onToggleDigest: (id: string) => void;
   onFork?: (run: BranchRun) => void;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
-  onForward: (message: Message) => void;
+  onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   if (item.kind === "date") {
@@ -1399,6 +2027,7 @@ function TimelineRow({
         onReply={onReply}
         onForward={onForward}
         onViewRaw={onViewRaw}
+        state={state}
       />
       </>
     );
@@ -1483,6 +2112,7 @@ function TimelineRow({
                     onReply={onReply}
                     onForward={onForward}
                     onViewRaw={onViewRaw}
+                    state={state}
                   />
                   </Fragment>
                 );
@@ -1519,7 +2149,7 @@ function SenderDigest({
   compact: boolean;
   onToggle: () => void;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
-  onForward: (message: Message) => void;
+  onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   const person = personForEmail(state.people, item.from);
@@ -1586,6 +2216,7 @@ function SenderDigest({
               onReply={onReply}
               onForward={onForward}
               onViewRaw={onViewRaw}
+              state={state}
             />
             </Fragment>
           ))
@@ -1766,7 +2397,9 @@ function Bubble({
   findQuery,
   findHit,
   compact,
+  forcePeeled = false,
   subject,
+  state,
   onReply,
   onForward,
   onViewRaw,
@@ -1783,9 +2416,12 @@ function Bubble({
   findQuery: string;
   findHit: ThreadFindHit | null;
   compact?: boolean;
+  /** Chat peel only. Skip the full-email card so signatures and notices stay hidden. */
+  forcePeeled?: boolean;
   subject?: string;
+  state: StableState;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
-  onForward: (message: Message) => void;
+  onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
   // On a shared sender (a list, a notification service) the name comes from this message's own From header.
@@ -1836,8 +2472,8 @@ function Bubble({
   const inviteLike = invitePlan.card !== "none";
   const inviteCoversBody = inviteLike && inviteNote == null;
   const richLayout = useMemo(
-    () => !message.invite && !holdForInvite && messageUsesRichPreview(message, subject),
-    [message, subject, holdForInvite],
+    () => !forcePeeled && !message.invite && !holdForInvite && messageUsesRichPreview(message, subject),
+    [forcePeeled, message, subject, holdForInvite],
   );
   const shownFiles = useMemo(
     () =>
@@ -1857,21 +2493,20 @@ function Bubble({
   const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
   const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
   const bubbleRef = useRef<HTMLDivElement>(null);
-  const reactionState = useAppStable();
   const reactionViewer = useMemo<ReactionViewer>(
     () => ({
-      selfEmails: [reactionState.account?.email, ...(reactionState.account?.selfEmails ?? [])].filter(
+      selfEmails: [state.account?.email, ...(state.account?.selfEmails ?? [])].filter(
         (email): email is string => Boolean(email),
       ),
     }),
-    [reactionState.account],
+    [state.account],
   );
   const reactionNameFor = useCallback(
     (email: string, item: Message) =>
-      reactionState.people[email.toLowerCase()]?.name || item.fromName || email.split("@")[0] || email,
-    [reactionState.people],
+      state.people[email.toLowerCase()]?.name || item.fromName || email.split("@")[0] || email,
+    [state.people],
   );
-  const reactionThread = reactionState.messages[message.conversationID] ?? threadMessages;
+  const reactionThread = state.messages[message.conversationID] ?? threadMessages;
   const reactionChips = useReactionChips(message, reactionThread, reactionViewer, reactionNameFor);
   const reactionBlock = reactionBlockFor(message, reactionThread, reactionViewer);
   const react = (emoji: string) => {
@@ -1881,7 +2516,7 @@ function Bubble({
       return;
     }
     const recipients = reactionRecipients(message, reactionViewer);
-    const conversation = reactionState.conversations.find((item) => item.id === message.conversationID);
+    const conversation = state.conversations.find((item) => item.id === message.conversationID);
     const target = message.rfcMessageID!;
     reactToMessage({
       messageID: message.id,
@@ -2356,15 +2991,26 @@ function Bubble({
           >
             Reply all
           </MenuItem>
-          <MenuItem
-            icon={<Forward size={14} strokeWidth={1.75} />}
-            onClick={() => {
-              onForward(message);
-              close();
-            }}
-          >
-            Forward
-          </MenuItem>
+          <MenuSubmenu label="Forward" icon={<Forward size={14} strokeWidth={1.75} />}>
+            <MenuItem
+              icon={<Forward size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                onForward(message, "latest");
+                close();
+              }}
+            >
+              Latest message
+            </MenuItem>
+            <MenuItem
+              icon={<Forward size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                onForward(message, "thread");
+                close();
+              }}
+            >
+              Entire thread
+            </MenuItem>
+          </MenuSubmenu>
           <MenuDivider />
           <MenuSubmenu label="Copy" icon={<Copy size={14} strokeWidth={1.75} />}>
             <MenuItem
@@ -2501,7 +3147,11 @@ function MessageBody({
     );
   }
   const plain = messageBubblePlain(message, bodyHints);
-  if (!plain) return null;
+  if (!plain) {
+    if (!forwardedNotesForMessage(message).length) return null;
+    const name = senderName?.trim() || "Someone";
+    return <p className="forward-only-note">{name} forwarded this thread.</p>;
+  }
   const bodyHit = findHit?.field === "body" && findHit.messageID === message.id ? findHit : null;
   const parts = findQuery.trim()
     ? highlightPlain(plain, findQuery, bodyHit, "body", message.id)
@@ -2522,6 +3172,20 @@ function MessageBody({
   );
 }
 
+/** A mailto link in a message opens a new compose to that address. */
+function openComposeForMailto(event: {
+  target: EventTarget | null;
+  preventDefault(): void;
+  stopPropagation(): void;
+}): boolean {
+  const email = emailFromLinkClick(event.target);
+  if (!email) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  actions().beginCompose({ to: email, toEmails: [email] });
+  return true;
+}
+
 function LinkedParts({
   parts,
 }: {
@@ -2531,7 +3195,15 @@ function LinkedParts({
     const segments = linkSegments(part.value);
     const nodes = segments.map((segment, j) =>
       segment.href ? (
-        <a key={j} href={segment.href} target="_blank" rel="noreferrer noopener">
+        <a
+          key={j}
+          href={segment.href}
+          target="_blank"
+          rel="noreferrer noopener"
+          onClick={(event) => {
+            openComposeForMailto(event);
+          }}
+        >
           {segment.text}
         </a>
       ) : (
@@ -2549,6 +3221,8 @@ function LinkedParts({
   });
 }
 
+const ForwardNotesReady = createContext(true);
+
 function ForwardedNotes({
   message,
   people,
@@ -2562,9 +3236,10 @@ function ForwardedNotes({
   findQuery: string;
   findHit: ThreadFindHit | null;
 }) {
+  const notesReady = useContext(ForwardNotesReady);
   const notes = useMemo(
-    () => parseForwardedThread(message.rawHtmlBody ?? ""),
-    [message.rawHtmlBody],
+    () => (notesReady ? forwardedNotesForMessage(message) : []),
+    [notesReady, message],
   );
   if (!notes.length) return null;
   return (
@@ -2652,14 +3327,18 @@ function ForwardedBubble({
           role="group"
           aria-label={`Forwarded message from ${name}`}
         >
-          <HtmlBody
-            html={note.html}
-            findQuery={findQuery}
-            findHit={findHit}
-            messageID={source.id}
-            terms={searchTerms}
-            senderName={name}
-          />
+          {note.signatureOnly ? (
+            <p className="forward-only-note">{name} forwarded this thread.</p>
+          ) : (
+            <HtmlBody
+              html={note.html}
+              findQuery={findQuery}
+              findHit={findHit}
+              messageID={source.id}
+              terms={searchTerms}
+              senderName={name}
+            />
+          )}
         </div>
       </div>
       {menu ? (
@@ -2839,6 +3518,7 @@ function HtmlBody({
         className="bubble-body is-html"
         dangerouslySetInnerHTML={markup}
         onClick={(event) => {
+          if (openComposeForMailto(event)) return;
           const target = event.target;
           if (!(target instanceof Element)) return;
           const button = target.closest("[data-z8l-grid-full]");
@@ -2909,38 +3589,118 @@ function replyAround(
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
 }
 
-function forwardMessage(state: StableState, conversation: Conversation, message: Message) {
-  const name = bubbleName(message, state.people[message.from.toLowerCase()]);
-  const date = new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
-  const to = message.recipientEmails.join(", ");
-  const bodyText = plainBody(message);
-  const html = [
-    "<p></p>",
-    "<p>---------- Forwarded message ---------</p>",
-    `<p>From: ${escapeHtml(message.from.includes("@") ? `${name} <${message.from}>` : name)}</p>`,
-    `<p>Date: ${escapeHtml(date)}</p>`,
-    `<p>Subject: ${escapeHtml(conversation.subject)}</p>`,
-    `<p>To: ${escapeHtml(to)}</p>`,
-    "<p></p>",
-    `<p>${escapeHtml(bodyText).replaceAll("\n", "<br>")}</p>`,
-  ].join("");
-  actions().beginCompose({
-    subject: forwardSubject(conversation.subject),
-    body: html,
-    attachments: message.attachments.map((file) => ({ ...file })),
-    to: "",
-    toEmails: [],
-    cc: [],
-    bcc: [],
-  });
+function pickForwardMessages(
+  conversationID: string,
+  scope: "message" | "latest" | "thread",
+  message?: Message,
+): Message[] {
+  const all = (getState().messages[conversationID] ?? []).filter((item) => !item.isDraft);
+  if (scope === "thread") return all;
+  if (scope === "latest") return all.slice(-1);
+  if (message) {
+    const match = all.find((item) => item.id === message.id) ?? message;
+    return [match];
+  }
+  return all.slice(-1);
 }
 
-function forwardSubject(subject: string) {
-  const trimmed = subject.trim();
-  if (!trimmed) return "";
-  const folded = trimmed.toLowerCase();
-  if (folded.startsWith("fwd:") || folded.startsWith("fw:")) return trimmed;
-  return `Fwd: ${trimmed}`;
+function ForwardMessages({
+  parentID,
+  sourceIDs,
+  childID,
+  state,
+  compact,
+  runStyle,
+  findQuery,
+  findHit,
+  onReply,
+  onViewRaw,
+}: {
+  parentID: string;
+  sourceIDs: string[];
+  childID: string | null;
+  state: StableState;
+  compact: boolean;
+  runStyle: ThreadRunStyle;
+  findQuery: string;
+  findHit: ThreadFindHit | null;
+  onReply: (message: Message, mode: "reply" | "replyAll") => void;
+  onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
+}) {
+  const byID = new Map((state.messages[parentID] ?? []).map((message) => [message.id, message]));
+  const source = sourceIDs.flatMap((id) => {
+    const message = byID.get(id);
+    return message ? [message] : [];
+  });
+  const seen = new Set<string>();
+  const threadIDs = forwardThreadIDs(state.conversations, parentID, sourceIDs);
+  if (childID && !threadIDs.includes(childID)) threadIDs.push(childID);
+  const notes = threadIDs
+    .flatMap((id) => state.messages[id] ?? [])
+    .filter((message) => {
+      if (message.isDraft && !message.scheduledAt) return false;
+      if (seen.has(message.id)) return false;
+      seen.add(message.id);
+      return true;
+    })
+    .sort((a, b) => (a.sentAt < b.sentAt ? -1 : a.sentAt > b.sentAt ? 1 : 0));
+  const quietForward = () => undefined;
+  return (
+    <>
+      {source.map((message) => (
+        <Fragment key={message.id}>
+          <ForwardedNotes
+            message={message}
+            people={state.people}
+            compact={compact}
+            findQuery={findQuery}
+            findHit={findHit}
+          />
+          <Bubble
+            message={message}
+            person={personForEmail(state.people, message.from)}
+            threadMessages={source}
+            outgoing={isOwnMessage(message, selfEmailSet(state.account))}
+            queued={state.queuedSendIDs.includes(message.id)}
+            grouped={false}
+            runRole="solo"
+            runStyle={runStyle}
+            findQuery={findQuery}
+            findHit={findHit}
+            compact={compact}
+            forcePeeled
+            subject={conversationSubject(state, message.conversationID)}
+            onReply={onReply}
+            onForward={quietForward}
+            onViewRaw={onViewRaw}
+            state={state}
+          />
+        </Fragment>
+      ))}
+      {notes.map((message) => (
+        <Bubble
+          key={message.id}
+          message={message}
+          person={personForEmail(state.people, message.from)}
+          threadMessages={notes}
+          outgoing={isOwnMessage(message, selfEmailSet(state.account))}
+          queued={state.queuedSendIDs.includes(message.id)}
+          grouped={false}
+          runRole="solo"
+          runStyle={runStyle}
+          findQuery={findQuery}
+          findHit={findHit}
+          compact={compact}
+          forcePeeled
+          subject={conversationSubject(state, message.conversationID)}
+          onReply={onReply}
+          onForward={quietForward}
+          onViewRaw={onViewRaw}
+          state={state}
+        />
+      ))}
+    </>
+  );
 }
 
 function copySenderName(state: StableState, message: Message): string {

@@ -97,6 +97,17 @@ export function localIndexActivity(caps: Capabilities): IndexActivity | null {
   return { threads, goal, percent };
 }
 
+/**
+ * The sidebar may play "Indexing complete" only after the pass is finished and the embedding
+ * backlog is small. A catch-up to the threads stored so far is not finished: sync is still
+ * saving mail, and that gap used to flash complete and then bring the percent back.
+ */
+export function indexPassSettled(caps: Capabilities): boolean {
+  if (!caps.fts || !caps.backfillDone) return false;
+  const chunksLeft = Math.max(0, Math.floor(caps.chunksTotal) - Math.floor(caps.chunksEmbedded));
+  return chunksLeft <= INDEX_BAR_MIN;
+}
+
 export function onLocalResults(listener: (message: ResultsMsg) => void): () => void {
   ensureSubscribed();
   resultListeners.add(listener);

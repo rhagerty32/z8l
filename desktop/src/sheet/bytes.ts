@@ -1,5 +1,7 @@
 /** Little-endian readers over a byte range. Reads past the end throw, which the callers turn into "corrupt". */
 
+import { decodeWindows1252 } from "./encoding";
+
 export class ByteReader {
   readonly bytes: Uint8Array;
   readonly view: DataView;
@@ -72,12 +74,11 @@ export function startsWith(bytes: Uint8Array, sig: number[]): boolean {
 export const ZIP_SIG = [0x50, 0x4b, 0x03, 0x04];
 export const CFB_SIG = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-const latin1 = new TextDecoder("windows-1252");
 const utf16 = new TextDecoder("utf-16le");
 
 /** BIFF "compressed" 8-bit strings are Latin-1 / Windows-1252 bytes. */
 export function decodeLatin1(bytes: Uint8Array): string {
-  return latin1.decode(bytes);
+  return decodeWindows1252(bytes);
 }
 
 export function decodeUtf16(bytes: Uint8Array): string {

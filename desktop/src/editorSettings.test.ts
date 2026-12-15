@@ -43,6 +43,18 @@ test("a blank line the composer shows is a break Gmail keeps", () => {
   assert.equal(editorPlainText(html), "Do drafts look good?\n\nThis is a test");
 });
 
+test("a mention chip becomes a mailto link without editor attributes", () => {
+  const html = emailHtmlFromEditor(
+    `<a class="z8l-mention" contenteditable="false" spellcheck="false" href="mailto:maya@northline.co" data-mention="maya@northline.co">Maya Chen</a> please`,
+  );
+  assert.match(html, /mailto:maya@northline.co/);
+  assert.match(html, /class="z8l-mention"/);
+  assert.match(html, /data-mention="maya@northline.co"/);
+  assert.match(html, /Maya Chen/);
+  assert.doesNotMatch(html, /contenteditable/i);
+  assert.doesNotMatch(html, /spellcheck/i);
+});
+
 test("paragraphs become divs so Gmail does not join the lines", () => {
   const html = emailHtmlFromEditor("<p>Do drafts look good?</p><p><br></p><p>This is a test</p>");
   assert.equal(html.includes("<p"), false);

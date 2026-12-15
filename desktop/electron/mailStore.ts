@@ -449,6 +449,8 @@ export function upsertCache(
       pinnedAt: next.pinnedAt ?? prev?.pinnedAt ?? null,
       forkParentID: next.forkParentID ?? prev?.forkParentID,
       forkMessageIDs: next.forkMessageIDs ?? prev?.forkMessageIDs,
+      forwardParentID: next.forwardParentID ?? prev?.forwardParentID,
+      forwardSourceIDs: next.forwardSourceIDs ?? prev?.forwardSourceIDs,
     });
   }
 

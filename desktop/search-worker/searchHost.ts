@@ -147,6 +147,7 @@ async function prepareModel(): Promise<void> {
   const status = await verifyModel(modelDir);
   if (status === "ready") {
     try {
+      // One CPU thread. All cores and CoreML were slower on this quantized model.
       engine.embedder = await Embedder.load(modelDir, { threads: 1 });
       engine.loadAllVectors();
       toIndexer({ type: "model-ready", modelDir });

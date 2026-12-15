@@ -29,7 +29,7 @@ import { desktopAPI, type GmailUsage, type SyncPart } from "../desktopApi";
 import { SidebarUpdateCard } from "./SidebarUpdateCard";
 import { bulkMarkRead } from "../threadBulk";
 import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
-import { localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
+import { indexPassSettled, localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
 import { snoozedCount } from "../snooze";
 import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfillPlan";
 import { defaultInboxNav, resolveNav } from "../inboxSort";
@@ -225,13 +225,21 @@ function BlurValue({ text }: { text: string }) {
 const INDEX_DONE_HOLD_MS = 700;
 const INDEX_DONE_SHOW_MS = 3200;
 
-/** Keeps the bar up through a brief finish/restart, then plays the completion state once it stays finished. */
-function useIndexChrome(activity: IndexActivity | null): { kind: "progress"; activity: IndexActivity } | { kind: "done" } | { kind: "off" } {
+/**
+ * Keeps the bar up through a brief finish/restart, then plays the completion state once the pass
+ * stays finished. `settled` is false while the pass is open or mail is still arriving, so a
+ * catch-up to the current on-disk count does not flash "Indexing complete".
+ */
+function useIndexChrome(
+  activity: IndexActivity | null,
+  settled: boolean,
+  connected: boolean,
+): { kind: "progress"; activity: IndexActivity } | { kind: "done" } | { kind: "off" } {
   const last = useRef<IndexActivity | null>(null);
   const [phase, setPhase] = useState<"off" | "settling" | "done">("off");
   if (activity) last.current = activity;
   useLayoutEffect(() => {
-    if (activity) {
+    if (activity || !settled) {
       setPhase("off");
       return;
     }
@@ -246,15 +254,16 @@ function useIndexChrome(activity: IndexActivity | null): { kind: "progress"; act
       window.clearTimeout(toDone);
       window.clearTimeout(toOff);
     };
-  }, [activity]);
+  }, [activity, settled]);
   if (activity) return { kind: "progress", activity };
+  if (!settled && connected && last.current) return { kind: "progress", activity: last.current };
   if (phase === "settling" && last.current) return { kind: "progress", activity: last.current };
-  if (phase === "done") return { kind: "done" };
+  if (phase === "done" && settled) return { kind: "done" };
   return { kind: "off" };
 }
 
-function SidebarIndexSlot({ activity }: { activity: IndexActivity | null }) {
-  const chrome = useIndexChrome(activity);
+function SidebarIndexSlot({ activity, settled, connected }: { activity: IndexActivity | null; settled: boolean; connected: boolean }) {
+  const chrome = useIndexChrome(activity, settled, connected);
   if (chrome.kind === "progress") return <SidebarIndex activity={chrome.activity} />;
   if (chrome.kind === "done") return <SidebarIndexDone />;
   return null;
@@ -469,7 +478,10 @@ export const Sidebar = memo(function Sidebar() {
   const self = accountAvatarPerson(account, state.google, state.people);
   const headerName = account?.displayName ?? (state.google?.displayName || "z8l");
   const indexCaps = useSyncExternalStore(subscribeCapabilities, localCapabilities, localCapabilities);
+  const indexConnected = !state.uiPreview && indexCaps.fts;
   const indexActivity = state.uiPreview ? null : localIndexActivity(indexCaps);
+  // Mail still arriving (the sync label, or the older-mail bar) will raise the index goal again.
+  const indexSettled = indexConnected && indexPassSettled(indexCaps) && !state.syncLabel && state.listFill == null;
   const headerEmail =
     state.syncLabel ||
     account?.email ||
@@ -1443,7 +1455,7 @@ export const Sidebar = memo(function Sidebar() {
               <span className="sidebar-typeahead-text">{typed.toUpperCase()}</span>
             </div>
           ) : null}
-          <SidebarIndexSlot activity={indexActivity} />
+          <SidebarIndexSlot activity={indexActivity} settled={indexSettled} connected={indexConnected} />
           {state.listFill ? (
             <SidebarSync fill={state.listFill} />
           ) : null}

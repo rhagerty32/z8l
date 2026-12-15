@@ -19,9 +19,13 @@ import "./index.css";
 import "./invites/invites.css";
 import { initScrollFade } from "./scrollFade";
 import { installOsFileDragGuard } from "./localFileDrop";
+import { installProfile } from "./profile";
+import { installGridPinch } from "./gridPinch";
 
 initScrollFade();
 installOsFileDragGuard();
+installProfile();
+installGridPinch();
 
 void boot();
 startGmailDraftSync();

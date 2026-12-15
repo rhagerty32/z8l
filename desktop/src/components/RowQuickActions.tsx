@@ -6,7 +6,7 @@ import { formatShortcut, getBinding } from "../shortcuts";
 import { popOutThread } from "../popThread";
 import { openThreadPicker } from "../threadPicker";
 import { alignMute, alignPin, bulkArchive, bulkMarkRead, bulkMarkUnread, bulkSpam, bulkToggleTodo, bulkTrash, idsTouching } from "../threadBulk";
-import { installListInputMode } from "../rowQuickInput";
+import { holdQuickRow, installListInputMode } from "../rowQuickInput";
 import { subscribeThreadMultiSelect } from "../threadMultiSelect";
 import type { Conversation } from "../types";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
@@ -121,11 +121,9 @@ function QuickButton({
         const list = event.currentTarget.closest<HTMLElement>(".list-rows");
         // Read the check set at click time, exactly as the right-click menu does.
         r.run(idsTouching(conversation.id), event.currentTarget);
-        // A removed row slides the next one under the pointer. Hold its buttons until the pointer moves.
+        // The next row slides under a still pointer. :hover stays on the row that left.
         if (list && (action === "archive" || action === "trash" || action === "spam")) {
-          list.classList.add("is-quick-cooldown");
-          const clear = () => list.classList.remove("is-quick-cooldown");
-          window.addEventListener("pointermove", clear, { once: true });
+          holdQuickRow(event.clientX, event.clientY);
         }
       }}
     >

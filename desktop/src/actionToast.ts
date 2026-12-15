@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 
 /** Visible stack. Newest stays, older toasts drop off the top. */
 export const TOAST_CAP = 3;
-/** Calm auto-dismiss. Matches the undo-send window. */
-export const TOAST_MS = 5000;
+/** Auto-dismiss. Long enough to hit Undo, short enough that a pile does not linger. */
+export const TOAST_MS = 3500;
 /** Failures give you time to read and retry. */
 export const ERROR_TOAST_MS = 10_000;
 

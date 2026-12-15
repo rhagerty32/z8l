@@ -57,6 +57,8 @@ import {
   admitToPrefixes,
   contiguousPrefix,
   extendPrefix,
+  FIRST_LIST_ROWS,
+  firstListQuery,
   OLDER_PREFETCH_THREADS,
   forwardFill,
   listFillProgress,
@@ -352,6 +354,7 @@ class SyncWorker {
   /** Creates a list in flight would miss. Kept until labels.list returns the id. */
   private pendingCreated: GmailLabel[] = [];
   private peekedAt = 0;
+  private sentHeadAt = 0;
   private quotaQuietUntil = 0;
   private quotaStrikes = 0;
   private quotaLogged = false;
@@ -730,9 +733,11 @@ class SyncWorker {
         console.log("[z8l] sent, but refresh failed:", messageOf(error));
       }
       if (ingestedID) {
+        this.stampForwardLink(payload, ingestedID);
         this.dropOptimistic(payload);
         this.persist();
-        this.push(ingestedID);
+        const stayInParent = Boolean(payload.kind === "new" && payload.conversation?.forwardParentID);
+        this.push(stayInParent ? undefined : ingestedID);
         return { conversationID: ingestedID };
       }
       this.persist();
@@ -1181,10 +1186,44 @@ class SyncWorker {
     this.prefetchRequest = request;
     const length = this.cache.listPrefixes?.[query.key]?.length ?? 0;
     this.prefetchLimit = readPrefetchLimit(request);
+    const capped = this.prefetchLimit.beforeMs == null && length >= this.prefetchLimit.threads;
+    if (capped) {
+      this.publishListFill(query, true);
+      if (query.key !== "box:sent") {
+        this.prefetchRequest = null;
+        return;
+      }
+      // The long fill is done. Opening Sent still checks the newest page for mail that just went out.
+      this.prefetchTail = this.prefetchTail
+        .then(async () => {
+          if (this.prefetchGen !== gen) return;
+          await this.refreshSentHead().catch((error) => {
+            console.log("[z8l] sent head refresh failed:", messageOf(error));
+          });
+        })
+        .catch((error) => {
+          console.log("[z8l] older prefetch failed:", messageOf(error));
+        });
+      return;
+    }
     console.log(`[z8l] older ${query.key}: filling the local list toward ${this.prefetchLimit.goal} (have ${length})`);
     this.publishListFill(query, true);
+    // Twenty rows is enough to paint the list. The long fill stays in the background,
+    // so opening another mailbox is not stuck behind a thousand-thread page.
+    if (length < FIRST_LIST_ROWS && this.cache.pageCursors[query.key] !== "") {
+      console.log(`[z8l] older ${query.key}: first ${FIRST_LIST_ROWS}`);
+      void this.startOlder(firstListQuery(query), Priority.interactive);
+    }
     this.prefetchTail = this.prefetchTail
-      .then(() => this.runOlderPrefetch(query, gen))
+      .then(async () => {
+        if (query.key === "box:sent") {
+          await this.refreshSentHead().catch((error) => {
+            console.log("[z8l] sent head refresh failed:", messageOf(error));
+          });
+        }
+        if (this.prefetchGen !== gen) return;
+        await this.runOlderPrefetch(query, gen);
+      })
       .catch((error) => {
         console.log("[z8l] older prefetch failed:", messageOf(error));
       });
@@ -2888,6 +2927,7 @@ class SyncWorker {
     const mail = await GmailSync.hydrate(email, token, [threadID], "full");
     if (mail.conversations.length === 0) return undefined;
     this.ingest({ ...mail, replaceMessages: true });
+    this.admit(mail.conversations);
     return mail.conversations[0]?.id;
   }
 
@@ -2918,6 +2958,21 @@ class SyncWorker {
       messages: { ...this.cache.messages, [id]: [...existing, message] },
       conversations: this.cache.conversations.map((item) =>
         item.id === id ? { ...item, lastMessageAt: message.sentAt, unread: false } : item,
+      ),
+    };
+  }
+
+  /** Keep the side thread attached to its parent after Gmail replaces the optimistic row. */
+  private stampForwardLink(payload: SendMailPayload, ingestedID: string): void {
+    const parentID = payload.kind === "new" ? payload.conversation?.forwardParentID : undefined;
+    if (!parentID) return;
+    const sourceIDs = payload.conversation?.forwardSourceIDs;
+    this.cache = {
+      ...this.cache,
+      conversations: this.cache.conversations.map((item) =>
+        item.id === ingestedID
+          ? { ...item, forwardParentID: parentID, forwardSourceIDs: sourceIDs }
+          : item,
       ),
     };
   }
@@ -3527,6 +3582,48 @@ class SyncWorker {
       else console.log("[z8l] notification thread fetch failed:", messageOf(error));
       void this.queueSync("automatic", false);
     }
+  }
+
+  /**
+   * The newest Sent page from Gmail. A send in another window is already in Gmail
+   * and may be missing from this saved page. Unknown threads are stored, then the
+   * page ids go at the front of the list. The older-page cursor stays put.
+   */
+  private async refreshSentHead(): Promise<void> {
+    if (!this.live || this.inQuotaBackoff()) return;
+    if (Date.now() - this.sentHeadAt < 20_000) return;
+    const email = this.cache.account?.email;
+    if (!email) return;
+    this.sentHeadAt = Date.now();
+    const token = await validAccessToken();
+    const page = await new GmailAPIClient(token, { priority: Priority.background }).threadPage({
+      labelIds: ["SENT"],
+      maxResults: GmailSync.sentLimit,
+    });
+    const known = new Set(
+      this.cache.conversations.map((conversation) => conversation.gmailThreadID).filter((id): id is string => Boolean(id)),
+    );
+    const missing = page.ids.filter((id) => !known.has(id));
+    if (missing.length > 0) {
+      const mail = await GmailSync.hydrate(email, token, missing, "metadata", Priority.background);
+      if (mail.conversations.length > 0) {
+        this.ingest({ ...mail, replaceMessages: true });
+        this.admit(mail.conversations);
+      }
+    }
+    const current = this.cache.listPrefixes?.["box:sent"] ?? [];
+    const next = page.ids.slice();
+    for (const id of current) {
+      if (!next.includes(id)) next.push(id);
+    }
+    const same = next.length === current.length && next.every((id, index) => id === current[index]);
+    if (same && missing.length === 0) return;
+    this.cache = {
+      ...this.cache,
+      listPrefixes: { ...(this.cache.listPrefixes ?? {}), "box:sent": next },
+    };
+    this.persist();
+    this.push();
   }
 
   /** New mail belongs at the top of the lists it is on. A list with no prefix yet is unchanged. */

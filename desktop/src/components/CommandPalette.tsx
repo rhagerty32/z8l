@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useCacheUncached, useLocalSearch } from "../localSearch/useLocalSearch.ts";
 import { toLocalMail, type LocalMail } from "../localSearch/toPaletteMail.ts";
 import { createPortal } from "react-dom";
@@ -57,10 +57,12 @@ import {
   readPaletteRecent,
   recentRank,
   rememberPaletteCommand,
+  mailRowScore,
   scoreFields,
 } from "../commandPaletteMatch";
 import {
   MAIL_SEARCH_RECENT_LIMIT,
+  emailCompletion,
   mailMatches,
   mailOperatorSuggestions,
   mailSearchDirectory,
@@ -376,6 +378,91 @@ export function restoreCommandPaletteFocus(target: HTMLElement | null) {
 type CommandPaletteProps = Omit<Parameters<typeof CommandPaletteView>[0], "state">;
 
 /** Mounted only while the palette is open, so it can subscribe to the whole store without costing the closed app anything. */
+const TYPE_PAUSE_MS = 160;
+const EMPTY_FILES: { hits: FileHit[]; total: number } = { hits: [], total: 0 };
+
+/** The text field. A key updates this field only. The list waits until typing pauses. */
+const PaletteSearchField = memo(function PaletteSearchField({
+  sync,
+  settled,
+  suffix,
+  email,
+  inputRef,
+  activeId,
+  onLive,
+  onPaused,
+}: {
+  sync: { n: number; text: string };
+  settled: string;
+  suffix: string | null;
+  email: string | null;
+  inputRef: RefObject<HTMLInputElement | null>;
+  activeId: string | undefined;
+  onLive: (text: string) => void;
+  onPaused: (text: string) => void;
+}) {
+  const [text, setText] = useState(sync.text);
+  const timer = useRef<number | null>(null);
+  useEffect(() => {
+    if (timer.current != null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    setText(sync.text);
+    onLive(sync.text);
+    // `onLive` is stable. The sync counter is the signal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sync.n]);
+  useEffect(
+    () => () => {
+      if (timer.current != null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  const shown = suffix && text === settled ? suffix : null;
+  return (
+    <>
+      <span className="command-palette-input-shell">
+        <input
+          ref={inputRef}
+          value={text}
+          onChange={(event) => {
+            const next = event.target.value;
+            setText(next);
+            onLive(next);
+            if (timer.current != null) window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => onPaused(next), TYPE_PAUSE_MS);
+          }}
+          placeholder="Search mail and commands"
+          spellCheck={false}
+          role="combobox"
+          aria-autocomplete={shown ? "both" : "list"}
+          aria-expanded
+          aria-controls="command-palette-list"
+          aria-activedescendant={activeId}
+          aria-label="Search mail and commands"
+        />
+        {shown ? (
+          <span className="command-palette-ghost" aria-hidden="true">
+            <span className="command-palette-ghost-typed">{text}</span>
+            <span className="command-palette-ghost-rest">{shown}</span>
+          </span>
+        ) : null}
+      </span>
+      {shown && email ? (
+        <>
+          <span className="shortcut-keycap">tab</span>
+          <span className="sr-only">{`Tab accepts ${email}`}</span>
+        </>
+      ) : text.trim() && text === settled ? (
+        <span className="command-palette-search-all">
+          <span>All mail</span>
+        </span>
+      ) : null}
+    </>
+  );
+});
+
 export function CommandPalette(props: CommandPaletteProps) {
   const state = useAppState();
   return <CommandPaletteView state={state} {...props} />;
@@ -398,6 +485,8 @@ function CommandPaletteView({
 }) {
   const openingQuery = initialQuery || state.search;
   const [query, setQuery] = useState(openingQuery);
+  const [fieldSync, setFieldSync] = useState({ n: 0, text: openingQuery });
+  const liveQuery = useRef(openingQuery);
   const [active, setActive] = useState(initialActive);
   const inputRef = useRef<HTMLInputElement>(null);
   const clearRef = useRef<HTMLButtonElement>(null);
@@ -411,25 +500,83 @@ function CommandPaletteView({
   const previewReturn = useRef<HTMLElement | null>(null);
   const hashes = useAttachmentHashes();
   const vertical = useVerticalLayout();
-  // The input binds to `query`; everything derived reads the deferred value so a keystroke paints first.
-  const deferredQuery = useDeferredValue(query);
-  const local = useLocalSearch(deferredQuery);
+  // The field keeps each character. Search, the list, and the ghost run after a short pause.
+  const local = useLocalSearch(query);
   const localHits = local.finalHits ?? local.exactHits;
   const localMail = useMemo(
     () => (local.ready ? toLocalMail(state.conversations, localHits ?? [], local.postFilters, isSnoozed) : null),
     [local.ready, localHits, local.postFilters, state.conversations],
   );
   useCacheUncached(localMail?.uncached ?? []);
-  const rows = useMemo(
-    () => buildRows(state, deferredQuery, onShowKeyboardHelp, onOpenGo, multi.ids, filesExpanded, localMail),
-    // `hashes` re-dedupes files when a content hash arrives. `vertical` refreshes the layout command.
+  const peopleDirectory = useMemo(
+    () => mailSearchDirectory(state),
+    [state.people, state.conversations, state.messages],
+  );
+  const helpRef = useRef(onShowKeyboardHelp);
+  const goRef = useRef(onOpenGo);
+  helpRef.current = onShowKeyboardHelp;
+  goRef.current = onOpenGo;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const queryKey = query.trim();
+  // The command catalog allocates every icon. Build it when mail or the selection changes, not on each character.
+  const commands = useMemo(
+    () => paletteCommands(state, () => helpRef.current(), () => goRef.current(), multi.ids),
+    // Callbacks are read from refs so a new function identity does not rebuild the catalog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, deferredQuery, onShowKeyboardHelp, onOpenGo, multiKey, filesExpanded, hashes, vertical, localMail],
+    [state, multiKey, vertical],
+  );
+  const [fileHeld, setFileHeld] = useState<{ key: string; hits: FileHit[]; total: number } | null>(null);
+  const [mailHeld, setMailHeld] = useState<{
+    key: string;
+    rows: { score: number; titleIndexes: number[]; item: PaletteMail }[];
+  } | null>(null);
+  const needScan = Boolean(queryKey) && !local.ready;
+  useEffect(() => {
+    if (!queryKey) return;
+    let cancel = false;
+    const run = () => {
+      if (cancel) return;
+      const found = searchFiles(stateRef.current, queryKey, uniqueFilesNow, getAttachmentHashes());
+      if (!cancel) setFileHeld({ key: queryKey, hits: found.hits, total: found.total });
+    };
+    const idleId = window.requestIdleCallback?.(run, { timeout: 200 });
+    const timer = idleId == null ? window.setTimeout(run, 0) : 0;
+    return () => {
+      cancel = true;
+      if (idleId != null) window.cancelIdleCallback(idleId);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [queryKey, hashes]);
+  useEffect(() => {
+    if (!needScan) return;
+    let cancel = false;
+    const run = () => {
+      if (cancel) return;
+      const rows = searchMail(stateRef.current, queryKey);
+      if (!cancel) setMailHeld({ key: queryKey, rows });
+    };
+    const idleId = window.requestIdleCallback?.(run, { timeout: 200 });
+    const timer = idleId == null ? window.setTimeout(run, 0) : 0;
+    return () => {
+      cancel = true;
+      if (idleId != null) window.cancelIdleCallback(idleId);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [queryKey, needScan]);
+  const fileFound = fileHeld?.key === queryKey ? fileHeld : EMPTY_FILES;
+  const filesPending = Boolean(queryKey) && fileHeld?.key !== queryKey;
+  const fallbackMail = needScan && mailHeld?.key === queryKey ? mailHeld.rows : null;
+  const mailPending = needScan && mailHeld?.key !== queryKey;
+  const rows = useMemo(
+    () => buildRows(state, query, commands, filesExpanded, localMail, peopleDirectory, fileFound, fallbackMail),
+    [state, query, commands, filesExpanded, localMail, peopleDirectory, fileFound, fallbackMail],
   );
   const fileQuery = parseFileQuery(query);
   const remoteFiles = useRemoteFiles(query, state);
   const contextLabel = useMemo(() => paletteTarget(state, multi.ids)?.label ?? "", [state, multiKey]);
   const searching = Boolean(query.trim());
+  const completion = useMemo(() => emailCompletion(query, peopleDirectory), [query, peopleDirectory]);
   const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
 
   useEffect(() => {
@@ -464,8 +611,20 @@ function CommandPaletteView({
     local.anchor.current = activeIndex > 0 && row?.kind === "mail" ? row.item.id : null;
   }, [activeIndex, rows, local.anchor]);
 
-  const focusQuery = (next: string) => {
+  const onLiveQuery = useCallback((next: string) => {
+    liveQuery.current = next;
+  }, []);
+  const onPausedQuery = useCallback((next: string) => {
+    startTransition(() => setQuery(next));
+  }, []);
+  const enterAfterFlush = useRef(false);
+  const pushField = (next: string) => {
+    liveQuery.current = next;
+    setFieldSync((prev) => ({ n: prev.n + 1, text: next }));
     setQuery(next);
+  };
+  const focusQuery = (next: string) => {
+    pushField(next);
     window.requestAnimationFrame(() => {
       const el = inputRef.current;
       if (!el) return;
@@ -479,6 +638,7 @@ function CommandPaletteView({
     const trimmed = next.trim();
     if (!trimmed) return;
     rememberRecentSearch(trimmed);
+    actions().showSearchResultsList();
     actions().searchGmail(trimmed);
     onClose({ restore: false });
     window.setTimeout(() => {
@@ -524,6 +684,12 @@ function CommandPaletteView({
     } else actions().openConversation(row.item.conversation.id);
   };
 
+  useEffect(() => {
+    if (!enterAfterFlush.current) return;
+    enterAfterFlush.current = false;
+    run(0);
+  }, [query, rows]);
+
   const activeRow = rows[activeIndex];
   const activeId = activeRow ? rowDomId(activeRow) : undefined;
   const canClear = searching && rows.length === 0;
@@ -537,6 +703,7 @@ function CommandPaletteView({
   };
   const setType = (type: (typeof FILE_TYPES)[number] | null) => focusQuery(withType(query, type));
   const typeEmpty = rows.length === 0 && Boolean(fileQuery.type);
+  const scanPending = searching && rows.length === 0 && (filesPending || mailPending);
   // Nothing found yet, and Gmail may still have it: wait instead of saying “No matches”.
   const remoteLoading = remoteFiles.status === "loading" && rows.length === 0;
   const remoteFailed = remoteFiles.status === "error" && rows.length === 0;
@@ -551,7 +718,7 @@ function CommandPaletteView({
       : undefined;
 
   const clearSearch = () => {
-    setQuery("");
+    pushField("");
     inputRef.current?.focus();
   };
 
@@ -578,7 +745,7 @@ function CommandPaletteView({
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
-            if (query.trim()) {
+            if (liveQuery.current.trim()) {
               clearSearch();
               return;
             }
@@ -587,6 +754,13 @@ function CommandPaletteView({
           }
           if (e.key === "Tab") {
             e.preventDefault();
+            if (!e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+              const hit = emailCompletion(liveQuery.current, peopleDirectory);
+              if (hit) {
+                applyQuery(hit.apply);
+                return;
+              }
+            }
             if (!canClear) {
               inputRef.current?.focus();
               return;
@@ -636,6 +810,11 @@ function CommandPaletteView({
           }
           if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
             e.preventDefault();
+            if (liveQuery.current !== query) {
+              enterAfterFlush.current = true;
+              pushField(liveQuery.current);
+              return;
+            }
             if (canClear) {
               if (typeEmpty) focusQuery(withoutTypeToken(query) + " ");
               else clearSearch();
@@ -648,32 +827,24 @@ function CommandPaletteView({
         <div className="command-palette-body">
           <label className="command-palette-search">
             <Icon name="search" size={15} />
-            <input
-              ref={inputRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search mail and commands"
-              spellCheck={false}
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded
-              aria-controls="command-palette-list"
-              aria-activedescendant={activeId}
-              aria-label="Search mail and commands"
+            <PaletteSearchField
+              sync={fieldSync}
+              settled={query}
+              suffix={completion?.suffix ?? null}
+              email={completion?.email ?? null}
+              inputRef={inputRef}
+              activeId={activeId}
+              onLive={onLiveQuery}
+              onPaused={onPausedQuery}
             />
-            {query.trim() ? (
-              <span className="command-palette-search-all">
-                <span>All mail</span>
-              </span>
-            ) : null}
           </label>
           {rows.length === 0 ? (
             <EmptyState
               id="command-palette-list"
               className="command-palette-empty"
-              tone={(state.syncLabel || remoteLoading) && searching ? "loading" : "default"}
+              tone={(scanPending || state.syncLabel || remoteLoading) && searching ? "loading" : "default"}
               title={
-                state.syncLabel && searching
+                (scanPending || state.syncLabel) && searching
                   ? "Looking through mail"
                   : remoteLoading && searching
                     ? FILE_SEARCH_LOADING
@@ -685,14 +856,14 @@ function CommandPaletteView({
                           ? "No matches"
                           : "Nothing to run"
               }
-              detail={remoteLoading ? undefined : emptyDetail}
+              detail={remoteLoading || scanPending ? undefined : emptyDetail}
               art={
-                (state.syncLabel || remoteLoading) && searching ? undefined : (
+                (scanPending || state.syncLabel || remoteLoading) && searching ? undefined : (
                   <EmptyIllustration name={searching ? "no-matches" : "no-shortcuts"} />
                 )
               }
               hint={
-                canClear && !remoteLoading ? (
+                canClear && !remoteLoading && !scanPending ? (
                   <SurfaceHint
                     label={typeEmpty ? "Search all file types" : "Clear"}
                     buttonRef={clearRef}
@@ -1655,18 +1826,18 @@ function commandMatch(item: PaletteCommand, query: string) {
 function buildRows(
   state: AppState,
   rawQuery: string,
-  showKeyboardHelp: () => void,
-  onOpenGo: () => void,
-  multiIds: string[],
+  commands: PaletteCommand[],
   filesExpanded = false,
   local: LocalMail | null = null,
+  people: { name: string; email: string }[] = [],
+  found: { hits: FileHit[]; total: number } = EMPTY_FILES,
+  fallbackMail: { score: number; titleIndexes: number[]; item: PaletteMail }[] | null = null,
 ): PaletteRow[] {
   const query = rawQuery.trim();
   const fileQuery = parseFileQuery(query);
-  const found = query ? searchFiles(state, query, uniqueFilesNow, getAttachmentHashes()) : { hits: [], total: 0 };
   const fileHits = found.hits;
   const recentIds = readPaletteRecent();
-  const matched = paletteCommands(state, showKeyboardHelp, onOpenGo, multiIds)
+  const matched = commands
     .map((item) => {
       const hit = commandMatch(item, query);
       return hit ? { item, score: hit.score, titleIndexes: query ? hit.indexes : [] } : null;
@@ -1676,7 +1847,7 @@ function buildRows(
 
   const suggestions: PaletteRow[] = query
     ? mailOperatorSuggestions(query, {
-        people: mailSearchDirectory(state),
+        people,
         labels: state.gmailLabels.map((label) => label.name),
         self: state.account ? { name: state.account.displayName, email: state.account.email } : null,
       }).map((item) => ({ kind: "suggestion", item }))
@@ -1684,7 +1855,7 @@ function buildRows(
 
   // Local search ready: rows come from the index (same row kind and limit); the in-memory scan is skipped.
   const mail = query
-    ? (local ? localMailRows(state, local, query) : searchMail(state, query))
+    ? (local ? localMailRows(state, local, query) : (fallbackMail ?? []))
         .slice(0, MAIL_LIMIT)
         .map((entry) => ({
           kind: "mail" as const,
@@ -2830,8 +3001,8 @@ function paletteMailItem(state: AppState, conversation: Conversation, self: Set<
 }
 
 /**
- * Local-index hits as palette rows, in the index's rank order. Title highlights use the same matcher
- * as before; scores only decrease so the existing sort keeps the index's order.
+ * Local-index hits as palette rows. Equal title matches share a score.
+ * The palette sort then prefers the newer thread. A weaker match stays ahead of that tie.
  */
 function localMailRows(state: AppState, local: LocalMail, query: string): { score: number; titleIndexes: number[]; item: PaletteMail }[] {
   const self = selfEmailSet(state.account, state.google?.email);
@@ -2844,8 +3015,12 @@ function localMailRows(state: AppState, local: LocalMail, query: string): { scor
     const hit = words ? scoreFields([{ text: item.title, weight: 1, highlight: true }], words) : null;
     return { item, titleScore: hit?.score ?? 0, titleIndexes: hit?.indexes ?? [] };
   });
-  const base = Math.max(40, ...rows.map((row) => row.titleScore));
-  return rows.map((row, index) => ({ score: base - index * 0.001, titleIndexes: row.titleIndexes, item: row.item }));
+  const hasTitleMatch = rows.some((row) => row.titleScore > 0);
+  return rows.map((row, index) => ({
+    score: mailRowScore(row.titleScore, index, hasTitleMatch),
+    titleIndexes: row.titleIndexes,
+    item: row.item,
+  }));
 }
 
 function searchMail(

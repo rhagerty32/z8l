@@ -1,4 +1,4 @@
-import type { Person } from "./types";
+import type { Person } from "./types.ts";
 
 /** People you emailed more recently come first. Everyone else stays in name order. */
 export function compareRecentPeople(a: Person, b: Person): number {

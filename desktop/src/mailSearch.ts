@@ -1,5 +1,6 @@
 import { scoreFields } from "./commandPaletteMatch.ts";
 import { conversationTitle } from "./format.ts";
+import { rankedPeople } from "./recipientRank.ts";
 import type { Conversation, GmailLabel, Message, Person } from "./types";
 import { FILE_TYPES, FILE_TYPE_HINT, fileTypeFromValue, fileTypeOf } from "./fileSearch.ts";
 
@@ -201,6 +202,57 @@ function personSuggestions(
     icon: "search",
   };
   return [meRow, ...ranked].slice(0, 6);
+}
+
+/**
+ * The rest of `email` when `typed` is a prefix of that address.
+ * A trailing space means the token is finished, so there is no completion.
+ */
+export function emailGhostSuffix(typed: string, email: string): string | null {
+  if (!typed || typed !== typed.trim()) return null;
+  const address = email.trim();
+  if (address.length <= typed.length) return null;
+  if (!address.toLowerCase().startsWith(typed.toLowerCase())) return null;
+  return address.slice(typed.length);
+}
+
+export type EmailCompletion = {
+  /** Characters drawn after the current query. */
+  suffix: string;
+  email: string;
+  /** The search Tab runs. */
+  apply: string;
+};
+
+/**
+ * Inline completion for a single search token.
+ * A bare name completes as `from:`. `from:` and `to:` keep that operator.
+ */
+export function emailCompletion(
+  query: string,
+  people: { name: string; email: string }[],
+): EmailCompletion | null {
+  if (!query || query !== query.trim()) return null;
+  const parts = query.split(/\s+/);
+  if (parts.length !== 1) return null;
+  const token = parts[0] ?? "";
+  const split = /^(from|to):(.*)$/i.exec(token);
+  let op: "from" | "to" = "from";
+  let value = token;
+  if (split) {
+    op = split[1]!.toLowerCase() as "from" | "to";
+    value = split[2] ?? "";
+  } else if (/^[a-z]+:/i.test(token)) {
+    return null;
+  }
+  if (!value) return null;
+  const ranked = rankedPeople(value, people as Person[], new Set());
+  for (const person of ranked) {
+    const suffix = emailGhostSuffix(value, person.email);
+    if (!suffix) continue;
+    return { suffix, email: person.email, apply: `${op}:${person.email}` };
+  }
+  return null;
 }
 
 function personRank(person: { name: string; email: string }, value: string): number {

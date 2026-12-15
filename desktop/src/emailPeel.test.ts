@@ -114,6 +114,48 @@ test("an Outlook signature of job lines, offices, and a print footer is peeled",
   assert.match(peeled.signature, /Warm Regards/);
 });
 
+test("a short sign-off above a disclaimer is peeled with the logo", () => {
+  const html = [
+    "<div>I appreciate your time and assistance with this. Looking forward to your feedback!</div>",
+    "<div>Best,</div>",
+    "<table><tr><td>Alberto&nbsp;Uribe</td><td><img src=\"https://cdn.example/logo.png\" alt=\"Coastal Construction\"></td></tr></table>",
+    "<div>Estimator</div>",
+    "<div>201 East Kennedy Blvd. Suite 450, Tampa, FL 33602</div>",
+    "<div>t 813-393-4690</div>",
+    "<div>c 814-400-1155</div>",
+    "<div>Build Better Lives</div>",
+    "<div>www.coastalconstruction.com</div>",
+    "<div>Disclaimer</div>",
+    "<div>This email and any files transmitted with it are confidential and intended solely for the addressee.</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Alberto Uribe", senderEmail: "alberto@coastalconstruction.com" });
+  assert.match(peeled.visibleText, /Looking forward to your feedback/);
+  assert.doesNotMatch(peeled.visibleText, /Best,/);
+  assert.doesNotMatch(peeled.visibleText, /Estimator/);
+  assert.doesNotMatch(peeled.visibleText, /813-393-4690/);
+  assert.doesNotMatch(peeled.visibleText, /Disclaimer/);
+  assert.doesNotMatch(peeled.visibleHtml, /<img/i);
+  assert.match(peeled.signature, /Estimator/);
+});
+
+test("a message that is only a signature peels to an empty body", () => {
+  const html = [
+    "<div>Jack Kane</div>",
+    "<div>SVP of Business Development and Client Solutions</div>",
+    "<div>Evolution Parking &amp; Guest Services</div>",
+    "<div>4350 W. Cypress St., Ste 250</div>",
+    "<div>Tampa, Florida 33607</div>",
+    "<div>Mobile: (860) 817-3134</div>",
+    "<div>Office: (813) 553-5419</div>",
+    "<div>www.EvolutionPGS.com</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Jack Kane", senderEmail: "jack@evolutionpgs.com" });
+  assert.equal(peeled.visibleText, "");
+  assert.equal(peeled.visibleHtml, "");
+  assert.match(peeled.signature, /SVP of Business Development/);
+  assert.match(peeled.signature, /817-3134/);
+});
+
 test("peelEmail returns the remembered result for the same body and hints", () => {
   const body = "<div>Sounds good, see you then.</div><div>Thanks,<br>Maya</div>";
   const hints = { senderEmail: "maya@example.com", senderName: "Maya" };

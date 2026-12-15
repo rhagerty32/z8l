@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { emailHtmlForBubble, emailHtmlForRawDocument, messageBubbleHtml, messageBubblePlain, parseForwardedThread } from "./emailHtml.ts";
+import { emailHtmlForBubble, emailHtmlForRawDocument, forwardedNotesForMessage, messageBubbleHtml, messageBubblePlain, messageForwardSource, parseForwardedThread } from "./emailHtml.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -11,6 +11,18 @@ Object.assign(globalThis, {
   Node: win.Node,
   HTMLElement: win.HTMLElement,
   HTMLBRElement: win.HTMLBRElement,
+});
+
+test("a person mention stays a chip link in the bubble", () => {
+  const html = emailHtmlForBubble(
+    `<div>Ask <a class="z8l-mention" contenteditable="false" href="mailto:maya@northline.co" data-mention="maya@northline.co">Maya Chen</a> tomorrow.</div>`,
+  );
+  assert.match(html, /class="z8l-mention"/);
+  assert.match(html, /href="mailto:maya@northline.co"/);
+  assert.match(html, /data-mention="maya@northline.co"/);
+  assert.match(html, /Maya Chen/);
+  assert.doesNotMatch(html, /target=/i);
+  assert.doesNotMatch(html, /contenteditable/i);
 });
 
 test("a marketing stack drops logos, the hero, and the duplicate mobile copy", () => {
@@ -152,6 +164,102 @@ test("a forwarded outlook chain becomes separate messages, oldest first, and kee
     assert.doesNotMatch(note.html, /\bTo:/);
     assert.doesNotMatch(note.html, /@twresort\.com/);
   }
+});
+
+test("a gmail forward keeps the whole letter, including the list and a quoted reply", () => {
+  const raw = `<div dir="ltr"><br><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>From: <strong class="gmail_sendername" dir="auto">Brandon Mendoza</strong> <span dir="auto">&lt;<a href="mailto:brandon@wavefx.com">brandon@wavefx.com</a>&gt;</span><br>Date: Mon, Dec 14, 2026 at 1:47 PM<br>Subject: AI Parking Camera System — 19 Tenant Parking Spaces<br>To: &lt;<a href="mailto:support@spotparking.app">support@spotparking.app</a>&gt;<br></div><br><br><div dir="ltr"><div>Hello,</div><div>My name is Brandon, and I'm reaching out on behalf of a property management company in New Bedford, Massachusetts.</div><div>We're looking into installing an automated parking monitoring system for 19 individually assigned tenant parking spaces.</div><ul><li>License plate recognition, along with vehicle make, model, and color.</li><li>Automatic alerts when an unauthorized vehicle occupies a reserved space.</li></ul><div>We're currently researching options before presenting a proposal to ownership.</div><div class="gmail_quote"><div class="gmail_attr">On Sat, Dec 5, 2026 Pat wrote:<br></div><blockquote class="gmail_quote">The gate was open.</blockquote></div></div></div></div>`;
+  const bubble = messageBubbleHtml(
+    { id: "gmail-fwd", from: "support@spotparking.com", body: "---------- Forwarded message ---------", htmlBody: raw },
+    { hideSignature: true },
+  );
+  assert.doesNotMatch(bubble, /New Bedford/);
+  const notes = parseForwardedThread(raw);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.name, "Brandon Mendoza");
+  assert.equal(notes[0]?.email, "brandon@wavefx.com");
+  const html = notes[0]?.html ?? "";
+  assert.match(html, /New Bedford/);
+  assert.match(html, /19 individually assigned/);
+  assert.match(html, /License plate recognition/);
+  assert.match(html, /unauthorized vehicle/);
+  assert.match(html, /proposal to ownership/);
+  assert.match(html, /The gate was open/);
+  assert.doesNotMatch(html, /Forwarded message/);
+  assert.doesNotMatch(html, /gmail_attr/);
+});
+
+test("a forwarded note that is only a signature is marked as a forward", () => {
+  const sig = `<div>${[
+    "<div>Jack Kane</div>",
+    "<div>SVP of Business Development and Client Solutions</div>",
+    "<div>Evolution Parking &amp; Guest Services</div>",
+    "<div>4350 W. Cypress St., Ste 250</div>",
+    "<div>Tampa, Florida 33607</div>",
+    "<div>Mobile: (860) 817-3134</div>",
+    "<div>www.EvolutionPGS.com</div>",
+    "<img src=\"https://cdn.example/logo.png\" alt=\"Evolution\">",
+  ].join("")}</div>`;
+  const raw = `<div dir="ltr"><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>From: <strong class="gmail_sendername" dir="auto">Jack Kane</strong> <span dir="auto">&lt;<a href="mailto:jack@evolutionpgs.com">jack@evolutionpgs.com</a>&gt;</span><br>Date: Tue, Dec 9, 2026 at 2:17 PM<br>Subject: Exhibit A<br>To: cooper@spotparking.com<br></div><br><br>${sig}</div></div>`;
+  const notes = parseForwardedThread(raw);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.name, "Jack Kane");
+  assert.equal(notes[0]?.signatureOnly, true);
+  assert.equal(notes[0]?.html, "");
+});
+
+test("a note above a gmail forward stays out of the forwarded letter", () => {
+  const raw = `<div>Can you look at this one?</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: <strong>Brandon Mendoza</strong> &lt;brandon@wavefx.com&gt;<br>Date: Mon, Dec 14, 2026 at 1:47 PM<br>Subject: Cameras<br>To: support@spotparking.app<br></div><div>Hello from the lot.</div></div>`;
+  const notes = parseForwardedThread(raw);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]?.html ?? "", /Hello from the lot/);
+  assert.doesNotMatch(notes[0]?.html ?? "", /Can you look/);
+});
+
+test("the thread waits for settled HTML before it draws a forwarded rule", () => {
+  const raw = `<div>Can you look at this one?</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: <strong>Brandon Mendoza</strong> &lt;brandon@wavefx.com&gt;<br>Date: Mon, Dec 14, 2026 at 1:47 PM<br>Subject: Cameras<br>To: support@spotparking.app<br></div><div>Hello from the lot.</div></div>`;
+  assert.equal(forwardedNotesForMessage({ isPartial: true, body: "From: Bob\nSent: Monday\nTo: Ana\nSubject: Hi\n\nHello there." }).length, 0);
+  assert.equal(forwardedNotesForMessage({ htmlBody: raw }).length, 0);
+  assert.equal(forwardedNotesForMessage({ rawHtmlBody: raw.replace("Hello", `<img src="cid:shot">Hello`) }).length, 0);
+  assert.equal(forwardedNotesForMessage({ inviteHint: { via: "part" }, rawHtmlBody: raw }).length, 0);
+  const notes = forwardedNotesForMessage({ rawHtmlBody: raw });
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.name, "Brandon Mendoza");
+  const plain = forwardedNotesForMessage({
+    body: "",
+    quotedBody: [
+      "---------- Forwarded message ---------",
+      "From: Brandon Mendoza <brandon@wavefx.com>",
+      "Date: Mon, Dec 14, 2026 at 1:47 PM",
+      "Subject: AI Parking Camera System",
+      "To: support@spotparking.app",
+      "",
+      "Hello,",
+      "",
+      "We need 19 cameras.",
+    ].join("\n"),
+  });
+  assert.equal(plain.length, 1);
+  assert.equal(plain[0]?.name, "Brandon Mendoza");
+});
+
+test("a plain forward with an empty visible body still parses from the quoted part", () => {
+  const quoted = [
+    "---------- Forwarded message ---------",
+    "From: Brandon Mendoza <brandon@wavefx.com>",
+    "Date: Mon, Dec 14, 2026 at 1:47 PM",
+    "Subject: AI Parking Camera System",
+    "To: support@spotparking.app",
+    "",
+    "Hello,",
+    "",
+    "We need 19 cameras.",
+  ].join("\n");
+  const source = messageForwardSource({ body: "", quotedBody: quoted });
+  const notes = parseForwardedThread(source);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.name, "Brandon Mendoza");
+  assert.match(notes[0]?.html ?? "", /19 cameras/);
+  assert.doesNotMatch(notes[0]?.html ?? "", /Forwarded message/);
 });
 
 test("plain shared text drops the signature and the extra outlook breaks", () => {

@@ -225,6 +225,10 @@ export type Conversation = {
   userLabelIDs?: string[];
   forkParentID?: string;
   forkMessageIDs?: string[];
+  /** This thread lives inside another thread, like a Slack thread. It stays off the mailbox list. */
+  forwardParentID?: string;
+  /** Messages in the parent thread that this forward started from. */
+  forwardSourceIDs?: string[];
   /** List row, so the window does not need this thread's messages loaded. */
   preview?: string;
   messageCount?: number;

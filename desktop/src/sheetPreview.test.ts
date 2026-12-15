@@ -6,7 +6,7 @@ import { decodeDelimitedBytes } from "./sheet/encoding.ts";
 import { sheetKind } from "./sheet/detect.ts";
 import { parseSpreadsheet } from "./sheet/parse.ts";
 import { formatNumber } from "./sheet/numfmt.ts";
-import { capNotice, computeColumnWidths, findCells, normalizeRange, rangeToTsv } from "./sheet/gridModel.ts";
+import { capNotice, computeColumnWidths, findCells, normalizeRange, overflowWidth, rangeToTsv } from "./sheet/gridModel.ts";
 import { columnLetters } from "./sheet/xml.ts";
 import type { SheetData } from "./sheet/model.ts";
 
@@ -136,13 +136,13 @@ function crc32(bytes: Uint8Array): number {
 }
 
 /** Build a zip (deflate) from name -> text. */
-function zipOf(files: Record<string, string>): Uint8Array {
+function zipOf(files: Record<string, string | Uint8Array>): Uint8Array {
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
   let offset = 0;
   for (const [name, text] of Object.entries(files)) {
     const nameBytes = enc.encode(name);
-    const raw = enc.encode(text);
+    const raw = typeof text === "string" ? enc.encode(text) : text;
     const comp = new Uint8Array(deflateRawSync(raw));
     const crc = crc32(raw);
     const local = new Uint8Array(30 + nameBytes.length + comp.length);
@@ -214,6 +214,73 @@ function workbookFiles(options: { rows?: number; sheets?: string[]; formula?: bo
   });
   return files;
 }
+
+test("xlsx: fills, bold, alignment, merged cells and column widths are kept", async () => {
+  const files = workbookFiles();
+  files["xl/styles.xml"] = `<styleSheet ${NS}><fonts count="2"><font><sz val="11"/><color theme="1"/><name val="Calibri"/></font><font><b/><i/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F7A4D"/></patternFill></fill></fills><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="center"/></xf></cellXfs></styleSheet>`;
+  files["xl/theme/theme1.xml"] = `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Office"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F4E79"/></a:dk2><a:lt2><a:srgbClr val="EEECE1"/></a:lt2><a:accent1><a:srgbClr val="5B9BD5"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A9D08E"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4><a:accent5><a:srgbClr val="4472C4"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme></a:themeElements></a:theme>`;
+  files["xl/_rels/workbook.xml.rels"] = files["xl/_rels/workbook.xml.rels"].replace(
+    "</Relationships>",
+    `<Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>`,
+  );
+  files["xl/worksheets/sheet1.xml"] = `<worksheet ${NS}><cols><col min="1" max="1" width="40" customWidth="1"/></cols><sheetData><row r="1"><c r="A1" t="inlineStr" s="1"><is><t>Title</t></is></c><c r="B1" s="1"/></row><row r="2"><c r="A2" t="inlineStr" s="0"><is><t>Body</t></is></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>`;
+  const r = await parseSpreadsheet(zipOf(files), "styled.xlsx");
+  assert.ok(r.ok, JSON.stringify(r));
+  const s = r.workbook.sheets[0];
+  const title = s.rows.get(0)?.get(0);
+  const look = s.looks?.[title?.s ?? -1];
+  assert.equal(title?.t, "Title");
+  assert.equal(look?.b, 1);
+  assert.equal(look?.i, 1);
+  assert.equal(look?.c, "#FFFFFF");
+  assert.equal(look?.f, "#1F7A4D");
+  assert.equal(look?.a, "center");
+  assert.deepEqual(s.merges, [{ r: 0, c: 0, rows: 1, cols: 2 }]);
+  assert.ok((s.colPx?.[0] ?? 0) >= 280);
+  assert.equal(s.rows.get(1)?.get(0)?.t, "Body");
+  assert.equal(s.rows.get(1)?.get(0)?.s, undefined);
+  assert.equal(look?.z, 19);
+});
+
+test("xlsx: wrapped text, row height, pictures and empty styled rows", async () => {
+  const png = Uint8Array.from([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 8, 215, 99, 248, 207, 192, 0, 0, 0, 3, 0, 1, 0, 5, 254, 2, 254, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const files = workbookFiles();
+  files["xl/styles.xml"] = `<styleSheet ${NS}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><u/><sz val="9"/><color rgb="FF2F5496"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFC5E0B3"/></patternFill></fill></fills><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0"/><xf numFmtId="0" fontId="1" fillId="1"><alignment horizontal="left" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="0"/></cellXfs></styleSheet>`;
+  files["xl/worksheets/sheet1.xml"] = `<worksheet ${NS} ${RNS}><sheetFormatPr defaultRowHeight="15"/><cols><col min="1" max="1" width="5"/></cols><sheetData><row r="1" ht="30" customHeight="1"><c r="A1" t="inlineStr" s="1"><is><t>Wrapped note</t></is></c></row><row r="80"><c r="A80" s="2"/></row></sheetData><drawing r:id="rId1"/></worksheet>`;
+  files["xl/worksheets/_rels/sheet1.xml.rels"] = `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`;
+  files["xl/drawings/drawing1.xml"] = `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>914400</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="1828800" cy="914400"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="logo.png"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
+  files["xl/drawings/_rels/drawing1.xml.rels"] = `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/></Relationships>`;
+  files["xl/media/logo.png"] = png;
+  const r = await parseSpreadsheet(zipOf(files), "layout.xlsx");
+  assert.ok(r.ok, JSON.stringify(r));
+  const s = r.workbook.sheets[0];
+  assert.equal(s.rowCount, 1);
+  assert.equal(s.rowPx?.[0], 40);
+  const look = s.looks?.[s.rows.get(0)?.get(0)?.s ?? -1];
+  assert.equal(look?.w, 1);
+  assert.equal(look?.u, 1);
+  assert.equal(look?.b, 1);
+  assert.equal(look?.z, 12);
+  assert.equal(look?.c, "#2F5496");
+  assert.equal(look?.f, "#C5E0B3");
+  assert.equal(s.images?.length, 1);
+  assert.equal(s.images?.[0].c, 1);
+  assert.equal(s.images?.[0].w, 192);
+  assert.equal(s.images?.[0].x, 96);
+  assert.ok(s.images?.[0].src.startsWith("data:image/png;base64,"));
+  const widths = computeColumnWidths(s);
+  assert.ok(widths[0] < 56);
+  const wide = {
+    ...s,
+    colCount: 3,
+    rows: new Map([[0, new Map([[0, { t: "Hello there" }], [2, { t: "X" }]])]]),
+    merges: undefined,
+    looks: undefined,
+  };
+  assert.equal(overflowWidth(wide, [40, 40, 200], 0, 0), 80);
+});
 
 test("xlsx: shared strings, rich text runs, entities, currency and date formats", async () => {
   const r = await parseSpreadsheet(zipOf(workbookFiles()), "book.xlsx");

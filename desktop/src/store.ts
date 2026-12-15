@@ -1,10 +1,12 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
-import { createKeyedMemo, createLastValueMemo, type MemoInputs } from "./memoInputs.ts";
+import { forwardChildrenByParent } from "./components/ForwardPanel";
+import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
-import { getAppPrefs, subscribeAppPrefs } from "./appPrefs";
+import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
+import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { noteOpenedThread } from "./viewHistory";
@@ -127,6 +129,7 @@ import {
 import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
+import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
 import { remoteNavCount, type LabelCounts } from "./sidebarCounts";
 import {
   findTodoLabel,
@@ -165,6 +168,7 @@ import {
 import { dismissActionToast, pushActionToast, updateActionToast } from "./actionToast";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
 import { createHoverPrefetcher, createPrefetcher } from "./prefetch";
+import { messagesForOpenThread, rememberThreadBody, threadBodyReady } from "./threadBodyCache";
 import { writeFailureToast } from "./writeFailure";
 import {
   focusListRow,
@@ -574,8 +578,24 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
+/** False until the first snapshot is applied. The window shows the mark instead of the empty inbox. */
+let shellReady = false;
+
+export function isShellReady(): boolean {
+  return shellReady;
+}
+
+function markShellReady() {
+  if (shellReady) return;
+  shellReady = true;
+  emit();
+}
+
 /** User closed the reading pane with ⌘W. Snapshots must not open the first thread again. */
 let readingClosed = false;
+
+/** Drops a mailbox switch that a newer click already replaced. */
+let navApplyGen = 0;
 
 function singlePaneLayout(): boolean {
   return readLayoutMode(getAppPrefs().layoutMode) === "single";
@@ -962,10 +982,10 @@ function applyPaneRemoval(prev: AppState, id: string): AppState {
 
 function markThreadOpened(id: string) {
   dismissSnoozeUnread(id);
-  if (showsMail(state)) {
-    void desktopAPI()?.markRead(id);
-    void desktopAPI()?.hydrateThread(id);
-  }
+  if (!showsMail(state)) return;
+  void desktopAPI()?.markRead(id);
+  const list = messagesForOpenThread(state.messages[id], id);
+  if (!threadBodyReady(list)) void desktopAPI()?.hydrateThread(id);
 }
 
 function navIsUnread(nav: Nav = state.nav): boolean {
@@ -1129,6 +1149,40 @@ function listInputs(s: CountState & Partial<Pick<AppState, "people" | "gmailLabe
 }
 
 const listedMemo = createLastValueMemo<Conversation[]>();
+const EMPTY_LIST: Conversation[] = [];
+const EMPTY_FORWARDS: Map<string, Conversation[]> = new Map();
+/** More edits than this, and a full rebuild is cheaper than patching each thread. */
+const LIST_PATCH_LIMIT = 40;
+
+type ListCache = {
+  structure: MemoInputs;
+  conversations: Conversation[];
+  messages: ListState["messages"];
+  prefixes: ListState["listPrefixes"] | undefined;
+  minute: number;
+  bulk: boolean;
+  lists: Map<string, Conversation[]>;
+  memberOf: Map<string, string[]>;
+  byId: Map<string, Conversation>;
+  gmailToId: Map<string, string>;
+  prefixSets: Map<string, Set<string> | null>;
+  forwardChildren: Conversation[];
+  forwards: Map<string, Conversation[]>;
+};
+
+let navCache: ListCache | null = null;
+
+type TodoListCache = { inputs: MemoInputs; linger: string | null; selected: string | null; list: Conversation[] };
+let todoListCache: TodoListCache | null = null;
+
+/** Stable id for a sidebar list. z8l buckets share the Gmail tab they open. */
+function navListKey(nav: Nav): string {
+  const resolved = resolveNav(nav, getAppPrefs().inboxSortMode);
+  if (resolved.kind === "mailbox") return `mailbox:${resolved.mailbox}`;
+  if (resolved.kind === "tab") return `tab:${resolved.tab}`;
+  if (resolved.kind === "label") return `label:${resolved.id}`;
+  return resolved.kind;
+}
 
 /** Counts for one set of list inputs, keyed by what is counted. */
 const countMemo = createKeyedMemo<number>();
@@ -1142,11 +1196,60 @@ function memoCount(s: CountState, key: string, compute: () => number): number {
 export const listedStats = listedMemo.stats;
 
 export function listedConversations(s: ListState = state): Conversation[] {
-  const remote = s.remoteSearch;
-  return listedMemo.get(
-    [...listInputs(s), s.nav, s.search, remote?.query ?? "", remote?.ids.join("\n") ?? "", JSON.stringify(s.listPrefixes ?? {})],
-    () => computeListedConversations(s),
-  );
+  const query = s.search.trim();
+  if (query) {
+    const remote = s.remoteSearch;
+    return listedMemo.get(
+      [...listInputs(s), s.nav, s.search, remote?.query ?? "", remote?.ids.join("\n") ?? ""],
+      () => computeListedConversations(s),
+    );
+  }
+  return cachedNavList(s);
+}
+
+/**
+ * One walk places every thread into each mailbox, tab, and label it belongs to.
+ * A later change moves only the threads that actually changed. A sidebar click reads the saved array.
+ * People, label colors, and the minute do not rebuild Sent, Primary, or All mail.
+ */
+function cachedNavList(s: ListState): Conversation[] {
+  const timing = profileEnabled();
+  const started = timing ? performance.now() : 0;
+  const rebuilt = ensureNavLists(s);
+  if (rebuilt) listedStats.computed += 1;
+  else listedStats.reused += 1;
+  if (timing) {
+    profileNote("list", rebuilt ? "rebuild" : "patch", performance.now() - started, `${s.conversations.length} threads`);
+  }
+  if (navListKey(s.nav) === "todo") {
+    return cachedTodoList(s, [...listStructureInputs(s), s.conversations, s.messages, s.listPrefixes]);
+  }
+  return navCache?.lists.get(navListKey(s.nav)) ?? EMPTY_LIST;
+}
+
+/** Forwarded rows for the list on screen. Reuses the index from the last list build. */
+export function listedForwardIndex(conversations: Conversation[]): Map<string, Conversation[]> {
+  if (navCache && navCache.conversations === conversations) return navCache.forwards;
+  const started = profileEnabled() ? performance.now() : 0;
+  const index = forwardChildrenByParent(conversations);
+  if (started) profileNote("forward", "scan", performance.now() - started, `${conversations.length} threads`);
+  return index;
+}
+
+function cachedTodoList(s: ListState, inputs: MemoInputs): Conversation[] {
+  const linger = state.todoLingerId;
+  const selected = state.selectedID;
+  if (
+    todoListCache &&
+    sameInputs(todoListCache.inputs, inputs) &&
+    todoListCache.linger === linger &&
+    todoListCache.selected === selected
+  ) {
+    return todoListCache.list;
+  }
+  const list = computeListedConversations({ ...s, nav: { kind: "todo" }, search: "" });
+  todoListCache = { inputs, linger, selected, list };
+  return list;
 }
 
 function hasOpenDraft(c: Conversation, s: CountState): boolean {
@@ -1161,6 +1264,8 @@ function onPrefixList(c: Conversation, prefix: Set<string> | null, key: string |
   if (prefix.has(c.gmailThreadID)) return true;
   // Sent is folded into Inbox. Those threads are not pages of Gmail's inbox list.
   if (key === "box:inbox" && c.mailbox === "sent") return true;
+  // A send stores the thread before the Sent page names it. Keep that thread on the list.
+  if (key === "box:sent" && c.mailbox === "sent") return true;
   // A draft this mailbox already has stays on the Drafts list when this page of Gmail does not name it.
   return key === "box:drafts" && (c.mailbox === "drafts" || hasOpenDraft(c, s));
 }
@@ -1181,6 +1286,330 @@ function listedInDrafts(c: Conversation, s: CountState & { listPrefixes?: Record
   return inNav(c, { kind: "mailbox", mailbox: "drafts" }, s) && onPrefixList(c, onPrefix, "box:drafts", s);
 }
 
+function listStructureInputs(s: ListState): MemoInputs {
+  return [s.account, s.google, getAppPrefs(), listScheduledSends(), externalListVersion];
+}
+
+function prefixSetOf(cache: ListCache, key: string): Set<string> | null {
+  if (cache.prefixSets.has(key)) return cache.prefixSets.get(key) ?? null;
+  const ids = cache.prefixes?.[key];
+  const set = ids ? new Set(ids) : null;
+  cache.prefixSets.set(key, set);
+  return set;
+}
+
+function sortList(key: string, list: Conversation[], s: ListState) {
+  if (key === "snoozed") {
+    list.sort((a, b) => (getSnoozedUntil(a.id) ?? "").localeCompare(getSnoozedUntil(b.id) ?? ""));
+    return;
+  }
+  if (key === "scheduled") {
+    list.sort((a, b) =>
+      (soonestScheduledAt(a.id, messagesForList(a, s.messages[a.id])) ?? "").localeCompare(
+        soonestScheduledAt(b.id, messagesForList(b, s.messages[b.id])) ?? "",
+      ),
+    );
+    return;
+  }
+  const times = new Map<Conversation, number>();
+  const timeOf = (conversation: Conversation) => {
+    const known = times.get(conversation);
+    if (known !== undefined) return known;
+    const value = conversationSortTime(conversation);
+    times.set(conversation, value);
+    return value;
+  };
+  list.sort((a, b) => {
+    if (Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) return a.pinnedAt ? -1 : 1;
+    return timeOf(b) - timeOf(a);
+  });
+}
+
+function comesBefore(key: string, a: Conversation, b: Conversation, s: ListState): boolean {
+  if (key === "snoozed") return (getSnoozedUntil(a.id) ?? "").localeCompare(getSnoozedUntil(b.id) ?? "") < 0;
+  if (key === "scheduled") {
+    const am = soonestScheduledAt(a.id, messagesForList(a, s.messages[a.id])) ?? "";
+    const bm = soonestScheduledAt(b.id, messagesForList(b, s.messages[b.id])) ?? "";
+    return am < bm;
+  }
+  const aPinned = Boolean(a.pinnedAt);
+  const bPinned = Boolean(b.pinnedAt);
+  if (aPinned !== bPinned) return aPinned;
+  return conversationSortTime(a) > conversationSortTime(b);
+}
+
+function insertSorted(key: string, list: Conversation[], conversation: Conversation, s: ListState) {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (comesBefore(key, list[mid]!, conversation, s)) lo = mid + 1;
+    else hi = mid;
+  }
+  list.splice(lo, 0, conversation);
+}
+
+function rebuildForwardIndex(cache: ListCache) {
+  cache.forwards = forwardChildrenByParent(cache.forwardChildren);
+}
+
+/** List keys this thread belongs on. Forwarded children stay off the mailbox lists. */
+function placeConversation(cache: ListCache, conversation: Conversation, s: ListState): string[] {
+  if (conversation.forwardParentID) {
+    if ((conversation.forwardSourceIDs?.length ?? 0) > 0) cache.forwardChildren.push(conversation);
+    return [];
+  }
+  const prefs = getAppPrefs();
+  const foldSent = !prefs.legacySentMailbox;
+  const waitingOn = prefs.waitingEnabled;
+  const keys: string[] = [];
+  const add = (key: string) => {
+    keys.push(key);
+    let list = cache.lists.get(key);
+    if (!list) {
+      list = [];
+      cache.lists.set(key, list);
+    }
+    if (cache.bulk) list.push(conversation);
+    else insertSorted(key, list, conversation, s);
+  };
+  const messages = messagesForList(conversation, s.messages[conversation.id]);
+  if (conversationHasScheduled(conversation.id, messages)) add("scheduled");
+  if (isSnoozed(conversation.id)) {
+    add("snoozed");
+    return keys;
+  }
+  if (conversationIsOnlyScheduled(messages)) return keys;
+
+  const mailbox = conversation.mailbox;
+  if (mailbox !== "spam" && mailbox !== "trash") {
+    if (onPrefixList(conversation, prefixSetOf(cache, "q:all"), "q:all", s)) add("all");
+    if (conversation.unread && onPrefixList(conversation, prefixSetOf(cache, "q:unread"), "q:unread", s)) add("unread");
+  }
+  if (mailbox !== "drafts" && onPrefixList(conversation, prefixSetOf(cache, `box:${mailbox}`), `box:${mailbox}`, s)) {
+    add(`mailbox:${mailbox}`);
+  }
+  if (listedInDrafts(conversation, s, prefixSetOf(cache, "box:drafts"))) add("mailbox:drafts");
+  if (mailbox === "inbox" && conversation.inboxTab) {
+    const key = `box:tab:${conversation.inboxTab}`;
+    if (onPrefixList(conversation, prefixSetOf(cache, key), key, s)) add(`tab:${conversation.inboxTab}`);
+  }
+  if (foldSent && mailbox === "sent" && onPrefixList(conversation, prefixSetOf(cache, "box:tab:primary"), "box:tab:primary", s)) {
+    add("tab:primary");
+  }
+  const seenLabels = new Set<string>();
+  for (const label of conversation.userLabelIDs ?? []) {
+    if (seenLabels.has(label)) continue;
+    seenLabels.add(label);
+    const key = `label:${label}`;
+    if (onPrefixList(conversation, prefixSetOf(cache, key), key, s)) add(key);
+  }
+  if (waitingOn && isWaiting(conversation, s)) add("waiting");
+  return keys;
+}
+
+function rememberPlaced(cache: ListCache, conversation: Conversation, keys: string[]) {
+  cache.byId.set(conversation.id, conversation);
+  cache.memberOf.set(conversation.id, keys);
+  if (conversation.gmailThreadID) cache.gmailToId.set(conversation.gmailThreadID, conversation.id);
+}
+
+function unplace(cache: ListCache, id: string) {
+  const keys = cache.memberOf.get(id);
+  if (keys) {
+    for (const key of keys) {
+      const list = cache.lists.get(key);
+      if (!list) continue;
+      const index = list.findIndex((item) => item.id === id);
+      if (index >= 0) list.splice(index, 1);
+    }
+    cache.memberOf.delete(id);
+  }
+  const prev = cache.byId.get(id);
+  if (prev?.gmailThreadID && cache.gmailToId.get(prev.gmailThreadID) === id) cache.gmailToId.delete(prev.gmailThreadID);
+  cache.byId.delete(id);
+  if (prev?.forwardParentID) {
+    const index = cache.forwardChildren.findIndex((item) => item.id === id);
+    if (index >= 0) cache.forwardChildren.splice(index, 1);
+    rebuildForwardIndex(cache);
+  }
+}
+
+function relocate(cache: ListCache, conversation: Conversation, s: ListState) {
+  unplace(cache, conversation.id);
+  const keys = placeConversation(cache, conversation, s);
+  rememberPlaced(cache, conversation, keys);
+  if (conversation.forwardParentID) rebuildForwardIndex(cache);
+}
+
+function rebuildNavCache(s: ListState, structure: MemoInputs) {
+  const cache: ListCache = {
+    structure,
+    conversations: s.conversations,
+    messages: s.messages,
+    prefixes: s.listPrefixes,
+    minute: Math.floor(Date.now() / 60_000),
+    bulk: true,
+    lists: new Map(),
+    memberOf: new Map(),
+    byId: new Map(),
+    gmailToId: new Map(),
+    prefixSets: new Map(),
+    forwardChildren: [],
+    forwards: EMPTY_FORWARDS,
+  };
+  for (const conversation of s.conversations) {
+    const keys = placeConversation(cache, conversation, s);
+    rememberPlaced(cache, conversation, keys);
+  }
+  for (const [key, list] of cache.lists) sortList(key, list, s);
+  rebuildForwardIndex(cache);
+  cache.bulk = false;
+  navCache = cache;
+  todoListCache = null;
+}
+
+/** True when the whole index was rebuilt. */
+function ensureNavLists(s: ListState): boolean {
+  const structure = listStructureInputs(s);
+  if (!navCache || !sameInputs(navCache.structure, structure)) {
+    rebuildNavCache(s, structure);
+    return true;
+  }
+  const cache = navCache;
+  if (cache.conversations !== s.conversations && !patchConversations(cache, s)) {
+    rebuildNavCache(s, structure);
+    return true;
+  }
+  if (cache.messages !== s.messages && !patchMessages(cache, s)) {
+    rebuildNavCache(s, structure);
+    return true;
+  }
+  if (cache.prefixes !== s.listPrefixes && !patchPrefixes(cache, s)) {
+    rebuildNavCache(s, structure);
+    return true;
+  }
+  refreshWaiting(cache, s);
+  return false;
+}
+
+function patchConversations(cache: ListCache, s: ListState): boolean {
+  const seen = new Set<string>();
+  const changed: Conversation[] = [];
+  for (const conversation of s.conversations) {
+    seen.add(conversation.id);
+    if (cache.byId.get(conversation.id) !== conversation) changed.push(conversation);
+    if (changed.length > LIST_PATCH_LIMIT) return false;
+  }
+  const removeIds: string[] = [];
+  for (const id of cache.byId.keys()) {
+    if (seen.has(id)) continue;
+    removeIds.push(id);
+    if (changed.length + removeIds.length > LIST_PATCH_LIMIT) return false;
+  }
+  for (const id of removeIds) unplace(cache, id);
+  for (const conversation of changed) relocate(cache, conversation, s);
+  cache.conversations = s.conversations;
+  return true;
+}
+
+function patchMessages(cache: ListCache, s: ListState): boolean {
+  const prev = cache.messages;
+  const next = s.messages;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const consider = (id: string) => {
+    if (seen.has(id) || prev[id] === next[id]) return;
+    seen.add(id);
+    ids.push(id);
+  };
+  for (const id of Object.keys(next)) {
+    consider(id);
+    if (ids.length > LIST_PATCH_LIMIT) return false;
+  }
+  for (const id of Object.keys(prev)) {
+    consider(id);
+    if (ids.length > LIST_PATCH_LIMIT) return false;
+  }
+  for (const id of ids) {
+    const conversation = cache.byId.get(id);
+    if (conversation) relocate(cache, conversation, s);
+  }
+  cache.messages = next;
+  return true;
+}
+
+function prefixExtends(prev: readonly string[], next: readonly string[]): boolean {
+  if (next.length < prev.length) return false;
+  for (let i = 0; i < prev.length; i += 1) if (prev[i] !== next[i]) return false;
+  return true;
+}
+
+function patchPrefixes(cache: ListCache, s: ListState): boolean {
+  const prev = cache.prefixes ?? {};
+  const next = s.listPrefixes ?? {};
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  const gmailIds: string[] = [];
+  for (const key of keys) {
+    const before = prev[key] ?? [];
+    const after = next[key] ?? [];
+    if (before === after) continue;
+    if (prefixExtends(before, after)) {
+      for (let i = before.length; i < after.length; i += 1) gmailIds.push(after[i]!);
+    } else {
+      const beforeSet = new Set(before);
+      const afterSet = new Set(after);
+      for (const id of after) if (!beforeSet.has(id)) gmailIds.push(id);
+      for (const id of before) if (!afterSet.has(id)) gmailIds.push(id);
+    }
+    if (gmailIds.length > LIST_PATCH_LIMIT) return false;
+  }
+  cache.prefixes = s.listPrefixes;
+  cache.prefixSets = new Map();
+  const seen = new Set<string>();
+  for (const gmailId of gmailIds) {
+    if (seen.has(gmailId)) continue;
+    seen.add(gmailId);
+    const id = cache.gmailToId.get(gmailId);
+    const conversation = id ? cache.byId.get(id) : undefined;
+    if (conversation) relocate(cache, conversation, s);
+  }
+  return true;
+}
+
+/** Waiting membership follows the clock. The other lists do not. */
+function refreshWaiting(cache: ListCache, s: ListState) {
+  const minute = Math.floor(Date.now() / 60_000);
+  if (cache.minute === minute) return;
+  cache.minute = minute;
+  const waitingOn = getAppPrefs().waitingEnabled;
+  const next: Conversation[] = [];
+  for (const conversation of s.conversations) {
+    if (conversation.forwardParentID || isSnoozed(conversation.id)) continue;
+    const messages = messagesForList(conversation, s.messages[conversation.id]);
+    if (conversationIsOnlyScheduled(messages)) continue;
+    const keys = cache.memberOf.get(conversation.id) ?? [];
+    const was = keys.includes("waiting");
+    const now = waitingOn && isWaiting(conversation, s);
+    if (now === was) {
+      if (now) next.push(conversation);
+      continue;
+    }
+    if (now) {
+      keys.push("waiting");
+      cache.memberOf.set(conversation.id, keys);
+      next.push(conversation);
+    } else {
+      cache.memberOf.set(
+        conversation.id,
+        keys.filter((key) => key !== "waiting"),
+      );
+    }
+  }
+  sortList("waiting", next, s);
+  cache.lists.set("waiting", next);
+}
+
 function computeListedConversations(s: ListState): Conversation[] {
   const query = s.search.trim();
   if (query) {
@@ -1190,13 +1619,14 @@ function computeListedConversations(s: ListState): Conversation[] {
       const ordered: Conversation[] = [];
       for (const id of remote.ids) {
         const conversation = byId.get(id);
-        if (conversation) ordered.push(conversation);
+        if (conversation && !conversation.forwardParentID) ordered.push(conversation);
       }
       return ordered;
     }
     const selfEmails = [s.account?.email, s.google?.email].filter((email): email is string => Boolean(email));
     return s.conversations
       .map((conversation) => {
+        if (conversation.forwardParentID) return null;
         const hit = mailMatches(conversation, messagesForList(conversation, s.messages[conversation.id]), {
           people: s.people,
           labels: s.gmailLabels,
@@ -1251,6 +1681,7 @@ export function navForConversation(c: Conversation): Nav {
 }
 
 function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
+  if (c.forwardParentID) return false;
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
   const resolved = resolveNav(nav, prefs.inboxSortMode);
@@ -1577,10 +2008,15 @@ function residentMessageIds(
   messages: Record<string, Message[]>,
   selectedID: string | null,
   layout: ThreadLayout | null,
+  conversations: Conversation[] = [],
 ): Set<string> {
   const keep = new Set<string>();
   if (selectedID) keep.add(selectedID);
   for (const id of layout?.ids ?? []) keep.add(id);
+  for (const conversation of conversations) {
+    if (selectedID && conversation.forwardParentID === selectedID) keep.add(conversation.id);
+    if (layout?.ids.some((id) => conversation.forwardParentID === id)) keep.add(conversation.id);
+  }
   for (const [id, list] of Object.entries(messages)) {
     if (list.some((message) => message.isDraft || message.scheduledAt || message.scheduleId)) keep.add(id);
   }
@@ -1592,8 +2028,9 @@ function pruneMessages(
   messages: Record<string, Message[]>,
   selectedID: string | null,
   layout: ThreadLayout | null,
+  conversations: Conversation[] = [],
 ): Record<string, Message[]> {
-  const keep = residentMessageIds(messages, selectedID, layout);
+  const keep = residentMessageIds(messages, selectedID, layout, conversations);
   let dropped = false;
   const next: Record<string, Message[]> = {};
   for (const [id, list] of Object.entries(messages)) {
@@ -1650,11 +2087,23 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     !boot.focusConversationID &&
     !locked &&
     (resetSelection || (state.conversations.length === 0 && !state.selectedID));
+  const focusId =
+    boot.focusConversationID && conversations.some((item) => item.id === boot.focusConversationID)
+      ? boot.focusConversationID
+      : null;
+  const openStillPresent = Boolean(state.selectedID && conversations.some((item) => item.id === state.selectedID));
+  const followFocus = followSyncFocus({
+    focusId,
+    openId: state.selectedID,
+    readingClosed,
+    composing: state.composing,
+    openStillPresent,
+  });
   let selectedID: string | null;
   if (locked) {
     selectedID = locked;
-  } else if (boot.focusConversationID && conversations.some((item) => item.id === boot.focusConversationID)) {
-    selectedID = boot.focusConversationID;
+  } else if (followFocus && focusId) {
+    selectedID = focusId;
   } else if (cold) {
     const saved = readOpenThread(boot.account?.email ?? "");
     if (saved.known && saved.id && conversations.some((item) => item.id === saved.id)) {
@@ -1667,12 +2116,15 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   } else if (state.spacesOpen && state.selectedID && conversations.some((item) => item.id === state.selectedID)) {
     selectedID = state.selectedID;
   } else {
-    selectedID = pickSelected(conversations, state.nav, state.selectedID);
+    selectedID = selectedIdAfterSync({
+      openId: state.selectedID,
+      readingClosed,
+      stillPresent: Boolean(state.selectedID && conversations.some((item) => item.id === state.selectedID)),
+      listedPick: pickSelected(conversations, state.nav, state.selectedID),
+    });
   }
-  if (boot.focusConversationID || locked) readingClosed = false;
-  const focused = boot.focusConversationID
-    ? conversations.find((item) => item.id === boot.focusConversationID)
-    : undefined;
+  if (followFocus || locked) readingClosed = false;
+  const focused = followFocus && focusId ? conversations.find((item) => item.id === focusId) : undefined;
   const openedPop = Boolean(locked && locked !== state.selectedID);
   const drafted = overlayComposeDrafts(
     conversations,
@@ -1683,10 +2135,10 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   const shownID = locked ?? openThreadID(selectedID);
   const keptLayout = locked
     ? null
-    : !resetSelection && !boot.focusConversationID
+    : !resetSelection
       ? retainLayout(state.threadLayout, (id) => drafted.conversations.some((item) => item.id === id))
       : null;
-  const messages = pruneMessages(drafted.messages, shownID, keptLayout);
+  const messages = pruneMessages(drafted.messages, shownID, keptLayout, drafted.conversations);
   if (rawMail) rawMail = { ...rawMail, messages };
   set({
     ...flags,
@@ -1940,15 +2392,24 @@ function applyDelta(delta: MailDelta) {
     Boolean(current) && !state.search.trim() && (state.spacesOpen || inNav(current!, state.nav, next));
   const popped = popThreadQuery();
   const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
-  const picked = keepSelected ? state.selectedID : pickSelected(conversations, state.nav, state.selectedID);
+  // A sync used to treat "left this list" as "open the first row". That replaced the email
+  // on screen while a reply was in progress (Unread after mark-read, a category change, a label).
+  const picked = selectedIdAfterSync({
+    openId: state.selectedID,
+    readingClosed,
+    stillPresent: Boolean(current),
+    listedPick: keepSelected ? state.selectedID : pickSelected(conversations, state.nav, state.selectedID),
+  });
   const selectedID = locked ? locked : storedSelectedID(picked);
   const threadLayout = readingClosed
     ? null
     : state.threadLayout
       ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
       : state.threadLayout;
-  const messages = pruneMessages(incomingMessages, openThreadID(locked ?? picked), threadLayout);
+  const messages = pruneMessages(incomingMessages, openThreadID(locked ?? picked), threadLayout, conversations);
   if (rawMail) rawMail = { ...rawMail, messages };
+  const shownThread = locked ?? picked;
+  if (shownThread) rememberThreadBody(shownThread, messages[shownThread]);
   set({
     ...snapshotFlags(delta),
     account: delta.account,
@@ -2343,6 +2804,7 @@ export async function boot() {
     applyDueSnoozes();
     startSnoozeClock();
     syncAllSnoozeNotifications();
+    markShellReady();
     return;
   }
   api.onSnapshot((next) => applySnapshot(next));
@@ -2436,6 +2898,7 @@ export async function boot() {
     notifyPref = on;
     syncAllSnoozeNotifications();
   });
+  markShellReady();
 }
 
 let remoteSearchGen = 0;
@@ -2602,50 +3065,69 @@ export function actions() {
     },
 
     selectNav(nav: Nav, options?: { landOnFirst?: boolean }) {
+      endSearchResultsLayout();
       noteOpenedThread(null);
       if (nav.kind === "waiting" && !getAppPrefs().waitingEnabled) {
         nav = defaultInboxNav(getAppPrefs().inboxSortMode);
       }
-      const next = { ...state, nav, composing: false, settingsOpen: false };
-      const listed = listedConversations(next);
-      const preserveSelection = !options?.landOnFirst && listed.some((c) => c.id === state.selectedID);
-      const selectedID = isMultiLayout(state.threadLayout)
-        ? state.selectedID
-        : preserveSelection
-          ? state.selectedID
-          : (listed[0]?.id ?? null);
-      if (selectedID) dismissSnoozeUnread(selectedID);
-      const clearIDs = readClearsOnNav({
-        fromUnread: navIsUnread(),
-        toUnread: navIsUnread(nav),
-        fromID: state.selectedID,
-        toID: selectedID,
-      });
+      const fromUnread = navIsUnread();
+      const fromID = state.selectedID;
+      const landOnFirst = Boolean(options?.landOnFirst);
+      const multi = isMultiLayout(state.threadLayout);
       if (singlePaneLayout()) readingClosed = true;
+      const profileNav = profileEnabled();
+      const profileStarted = profileNav ? performance.now() : 0;
+      const profileName =
+        nav.kind === "mailbox" ? nav.mailbox : nav.kind === "tab" ? nav.tab : nav.kind === "label" ? nav.id : nav.kind;
       set({
         nav,
         composing: false,
         spacesOpen: false,
-        selectedID,
         todoLingerId: nav.kind === "todo" ? state.todoLingerId : null,
-        conversations: conversationsMarkingRead(state.conversations, clearIDs),
-        messages: state.messages,
       });
-      markReadNow(clearIDs);
-      if (selectedID && showsMail(state)) void desktopAPI()?.hydrateThread(selectedID);
+      if (profileNav) {
+        requestAnimationFrame(() => {
+          profileNote("nav", profileName, performance.now() - profileStarted, "until paint");
+        });
+        profileGmailSwitch(profileName);
+      }
+      const gen = ++navApplyGen;
+      // The sidebar updates on this turn. The row scan and the open thread follow after paint.
+      setTimeout(() => {
+        if (gen !== navApplyGen) return;
+        const listed = listedConversations(state);
+        const preserveSelection = !landOnFirst && listed.some((c) => c.id === fromID);
+        const selectedID = multi ? state.selectedID : preserveSelection ? fromID : (listed[0]?.id ?? null);
+        if (selectedID) dismissSnoozeUnread(selectedID);
+        const clearIDs = readClearsOnNav({
+          fromUnread,
+          toUnread: navIsUnread(nav),
+          fromID,
+          toID: selectedID,
+        });
+        set({
+          selectedID,
+          conversations: conversationsMarkingRead(state.conversations, clearIDs),
+          messages: state.messages,
+        });
+        markReadNow(clearIDs);
+      }, 0);
     },
 
     selectConversation(id: string, options?: { immediate?: boolean }) {
       if (openStoredComposeDraft(id)) return;
+      endSearchResultsLayout();
       noteOpenedThread(id);
+      const previousID = state.selectedID;
+      rememberThreadBody(previousID, previousID ? state.messages[previousID] : undefined);
+      const openedMessages = messagesForOpenThread(state.messages[id], id);
       if (isMultiLayout(state.threadLayout)) {
         actions().focusPane(id);
         return;
       }
       readingClosed = false;
-      if (id !== state.selectedID || state.composing) noteThreadOpened();
+      if (id !== previousID || state.composing) noteThreadOpened();
       dismissSnoozeUnread(id);
-      const previousID = state.selectedID;
       const from = state.conversations.find((c) => c.id === previousID);
       const to = state.conversations.find((c) => c.id === id);
       const clearID = readClearOnSelect({
@@ -2661,7 +3143,10 @@ export function actions() {
           todoLingerId:
             prev.todoLingerId && prev.todoLingerId === prev.selectedID && id !== prev.selectedID ? null : prev.todoLingerId,
           conversations: conversationsMarkingRead(prev.conversations, clearID ? [clearID] : []),
-          messages: prev.messages,
+          messages:
+            openedMessages && openedMessages !== prev.messages[id]
+              ? { ...prev.messages, [id]: openedMessages }
+              : prev.messages,
         }));
       };
       // The fork animation snapshots the page after this click returns. A Space tab change in
@@ -2671,10 +3156,8 @@ export function actions() {
       if (state.spacesOpen || options?.immediate) applySelection();
       else runWithForkTransition(from, to, applySelection);
       if (clearID) markReadNow([clearID]);
-      if (showsMail(state)) {
-        void desktopAPI()?.hydrateThread(id);
-        threadPrefetcher.schedule(id, from?.id ?? null);
-      }
+      if (showsMail(state) && !threadBodyReady(openedMessages)) void desktopAPI()?.hydrateThread(id);
+      threadPrefetcher.schedule(id, from?.id ?? null);
     },
 
     placeThread(id: string, zone: PlaceZone) {
@@ -2682,13 +3165,19 @@ export function actions() {
       if (!state.conversations.some((c) => c.id === id)) return;
       const result = placePane(state.threadLayout, state.selectedID, id, zone);
       if (!result) return;
+      rememberThreadBody(state.selectedID, state.selectedID ? state.messages[state.selectedID] : undefined);
+      const openedMessages = messagesForOpenThread(state.messages[id], id);
+      const messages =
+        openedMessages && openedMessages !== state.messages[id]
+          ? { ...state.messages, [id]: openedMessages }
+          : state.messages;
       readingClosed = false;
       set({
         threadLayout: result.layout,
         selectedID: result.selectedID,
         composing: false,
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-        messages: state.messages,
+        messages,
       });
       markThreadOpened(id);
     },
@@ -2696,6 +3185,12 @@ export function actions() {
     focusPane(id: string) {
       if (openStoredComposeDraft(id)) return;
       if (!state.conversations.some((c) => c.id === id)) return;
+      rememberThreadBody(state.selectedID, state.selectedID ? state.messages[state.selectedID] : undefined);
+      const openedMessages = messagesForOpenThread(state.messages[id], id);
+      const messages =
+        openedMessages && openedMessages !== state.messages[id]
+          ? { ...state.messages, [id]: openedMessages }
+          : state.messages;
       noteOpenedThread(id);
       if (id !== state.selectedID || state.composing) noteThreadOpened();
       const reopenList = readingClosed;
@@ -2710,7 +3205,7 @@ export function actions() {
           selectedID: id,
           composing: false,
           conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-          messages: state.messages,
+          messages,
         });
         markThreadOpened(id);
         return;
@@ -2722,7 +3217,7 @@ export function actions() {
           selectedID: id,
           composing: false,
           conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-          messages: state.messages,
+          messages,
         });
         markThreadOpened(id);
         return;
@@ -2731,7 +3226,7 @@ export function actions() {
         selectedID: id,
         composing: false,
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, unread: false } : c)),
-        messages: state.messages,
+        messages,
       });
       markThreadOpened(id);
     },
@@ -2788,7 +3283,15 @@ export function actions() {
 
     setSearch(search: string) {
       cancelRemoteSearch();
+      if (!search.trim()) endSearchResultsLayout();
       set({ search, remoteSearch: null });
+    },
+
+    /** Full-width result list. The previous layout returns when a result opens. */
+    showSearchResultsList() {
+      beginSearchResultsLayout();
+      readingClosed = true;
+      set({ composing: false, threadLayout: null, spacesOpen: false });
     },
 
     /** Filter the list and search the whole mailbox through Gmail. */
@@ -3254,6 +3757,121 @@ export function actions() {
                 finishComposeSend(parkedComposeKey, false);
                 restoreNew();
                 noteComposerSendFailure("compose");
+              },
+            },
+          );
+        },
+      });
+      recordSendUndo(message.id);
+    },
+
+    sendForward(input: {
+      parentID: string;
+      sourceIDs: string[];
+      to: string[];
+      cc?: string[];
+      bcc?: string[];
+      note: string;
+      draftID?: string;
+    }) {
+      const account = state.account;
+      if (!account) return;
+      const parent = state.conversations.find((item) => item.id === input.parentID);
+      if (!parent) return;
+      const toList = uniqueMailAddresses(input.to).filter((email) => email !== account.email.toLowerCase());
+      const ccList = uniqueMailAddresses(input.cc ?? []).filter((email) => email !== account.email.toLowerCase() && !toList.includes(email));
+      const bccList = uniqueMailAddresses(input.bcc ?? []).filter((email) => email !== account.email.toLowerCase());
+      if (toList.length === 0) return;
+      const source = (state.messages[input.parentID] ?? []).filter((message) => input.sourceIDs.includes(message.id));
+      if (source.length === 0) return;
+      const note = input.note.trim();
+      const html = forwardThreadMail(note, parent, source, state.people);
+      if (!editorCanSend(html, 0)) return;
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const nextPeople = { ...state.people };
+      for (const email of [...toList, ...ccList, ...bccList]) {
+        if (nextPeople[email]) continue;
+        const name = email.split("@")[0] ?? email;
+        nextPeople[email] = { name, email, initials: initialsFrom(name), color: "gray" };
+      }
+      const subject = forwardMailSubject(parent.subject);
+      const conversation: Conversation = {
+        id,
+        accountID: account.email,
+        mailbox: "sent",
+        inboxTab: null,
+        subject,
+        participantEmails: uniqueMailAddresses([...toList, ...ccList, account.email]),
+        lastMessageAt: now,
+        unread: false,
+        localTitle: null,
+        pinnedAt: null,
+        forwardParentID: parent.id,
+        forwardSourceIDs: source.map((message) => message.id),
+      };
+      const signed = signForSend(account.email, html, false);
+      const noteHtml = note ? `<p>${escapeMail(note).replaceAll("\n", "<br>")}</p>` : "<p>Forwarded</p>";
+      const extraFiles = input.draftID ? (state.draftAttachmentsByThread[input.draftID] ?? []) : [];
+      const attachments = [
+        ...source.flatMap((item) => item.attachments.map(copyAttachment)),
+        ...extraFiles.map(copyAttachment),
+      ];
+      const message: Message = {
+        id: crypto.randomUUID(),
+        conversationID: id,
+        from: account.email,
+        sentAt: now,
+        body: note,
+        htmlBody: note ? noteHtml : undefined,
+        recipientEmails: uniqueMailAddresses([...toList, ...ccList]),
+        toEmails: toList,
+        ccEmails: ccList,
+        attachments,
+      };
+      const peoplePatch = Object.fromEntries(
+        [...toList, ...ccList, ...bccList]
+          .filter((email) => !state.people[email])
+          .map((email) => [email, nextPeople[email]!]),
+      );
+      const lanes = partitionRecipientLanes({ to: toList, cc: ccList, bcc: bccList }, hubspotSendBcc());
+      readingClosed = false;
+      const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
+      if (input.draftID) delete draftAttachmentsByThread[input.draftID];
+      set({
+        people: nextPeople,
+        conversations: [conversation, ...state.conversations],
+        messages: { ...state.messages, [id]: [message] },
+        draftAttachmentsByThread,
+      });
+      const restore = () => dropQueuedMessage(id, message.id, true);
+      enqueueSend({
+        messageID: message.id,
+        conversationID: id,
+        createdConversation: true,
+        restore,
+        flush: () => {
+          if (!showsMail(getState())) return;
+          fireGmailSend(
+            {
+              kind: "new",
+              optimisticConversationID: id,
+              optimisticMessage: slimOutgoingMessage({ ...message, body: signed, htmlBody: signed }),
+              conversation,
+              people: Object.values(peoplePatch),
+              to: lanes.to,
+              cc: lanes.cc,
+              bcc: lanes.bcc,
+              subject,
+              text: editorPlainText(signed),
+              html: signed,
+              attachments: outgoingAttachments(attachments),
+            },
+            {
+              onSuccess: () => undefined,
+              onFail: () => {
+                restore();
+                noteComposerSendFailure(parent.id);
               },
             },
           );
@@ -3953,10 +4571,13 @@ export function actions() {
       const idSet = new Set(ids);
       const conversations = state.conversations.map((c) => (idSet.has(c.id) ? { ...c, unread: true } : c));
       const listed = listedConversations({ ...state, conversations });
-      const selectedID =
-        state.nav.kind === "snoozed" && state.selectedID && idSet.has(state.selectedID)
-          ? (listed[0]?.id ?? null)
-          : state.selectedID;
+      const leftSnoozed = state.nav.kind === "snoozed" && state.selectedID && idSet.has(state.selectedID);
+      const selectedID = selectedIdAfterSync({
+        openId: state.selectedID,
+        readingClosed,
+        stillPresent: Boolean(state.selectedID && conversations.some((item) => item.id === state.selectedID)),
+        listedPick: leftSnoozed ? (listed[0]?.id ?? null) : state.selectedID,
+      });
       set({ conversations, selectedID });
       if (showsMail(state)) {
         for (const id of ids) void desktopAPI()?.markUnread(id);
@@ -5252,6 +5873,7 @@ function fireGmailSend(
     .sendMail(payload)
     .then((result) => {
       pendingSends.delete(payload.optimisticConversationID);
+      dropReplacedOptimistic(payload.optimisticConversationID, result.conversationID);
       hooks.onSuccess?.(result.conversationID);
     })
     .catch((error: unknown) => {
@@ -5259,6 +5881,18 @@ function fireGmailSend(
       console.warn("[z8l] send failed", error);
       hooks.onFail();
     });
+}
+
+/** Gmail replaced the local send. Drop that copy so it does not sit beside the real thread. */
+function dropReplacedOptimistic(optimisticID: string, ingestedID: string) {
+  if (!optimisticID || optimisticID === ingestedID) return;
+  if (!state.conversations.some((item) => item.id === optimisticID)) return;
+  const messages = { ...state.messages };
+  delete messages[optimisticID];
+  set({
+    conversations: state.conversations.filter((item) => item.id !== optimisticID),
+    messages,
+  });
 }
 
 function overlayPendingSends(boot: Bootstrap): {
@@ -5434,6 +6068,44 @@ function slimOutgoingMessage(message: Message): Message {
   };
 }
 
+function forwardMailSubject(subject: string): string {
+  const trimmed = subject.trim();
+  if (!trimmed) return "Fwd:";
+  if (/^(fwd|fw):/i.test(trimmed)) return trimmed;
+  return `Fwd: ${trimmed}`;
+}
+
+function escapeMail(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function forwardThreadMail(
+  note: string,
+  parent: Conversation,
+  messages: Message[],
+  people: Record<string, Person>,
+): string {
+  const intro = note ? `<p>${escapeMail(note).replaceAll("\n", "<br>")}</p>` : "";
+  const blocks = messages.map((message) => {
+    const person = people[message.from.toLowerCase()];
+    const name = person?.name || message.fromName || message.from;
+    const from = message.from.includes("@") ? `${name} <${message.from}>` : name;
+    const date = new Date(message.sentAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
+    const body = editorPlainText(message.htmlBody?.trim() || message.body).trim() || message.body.trim();
+    return [
+      '<div class="gmail_quote">',
+      "<p>---------- Forwarded message ---------</p>",
+      `<p>From: ${escapeMail(from)}</p>`,
+      `<p>Date: ${escapeMail(date)}</p>`,
+      `<p>Subject: ${escapeMail(parent.subject)}</p>`,
+      `<p>To: ${escapeMail(message.recipientEmails.join(", "))}</p>`,
+      `<p>${escapeMail(body).replaceAll("\n", "<br>")}</p>`,
+      "</div>",
+    ].join("");
+  });
+  return `${intro}${blocks.join("")}`;
+}
+
 function uniqueMailAddresses(emails: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -5479,10 +6151,17 @@ function removeConversation(id: string) {
     delete messages[id];
     const next = applyPaneRemoval({ ...prev, conversations, messages, composing: false }, id);
     const listed = listedConversations(next);
-    if (next.selectedID && !listed.some((c) => c.id === next.selectedID) && !isMultiLayout(next.threadLayout)) {
-      return { ...next, selectedID: listed[0]?.id ?? null };
-    }
-    return next;
+    const offList = Boolean(
+      next.selectedID && !listed.some((item) => item.id === next.selectedID) && !isMultiLayout(next.threadLayout),
+    );
+    const selectedID = selectedIdAfterSync({
+      openId: next.selectedID,
+      readingClosed,
+      stillPresent: Boolean(next.selectedID && next.conversations.some((item) => item.id === next.selectedID)),
+      listedPick: offList ? (listed[0]?.id ?? null) : next.selectedID,
+    });
+    if (selectedID === next.selectedID) return next;
+    return { ...next, selectedID };
   });
 }
 

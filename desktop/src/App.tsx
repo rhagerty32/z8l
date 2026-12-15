@@ -23,6 +23,7 @@ import { composeNestedOverlayOpen } from "./components/ComposeNew";
 import { requestComposerCommand } from "./composerCommands";
 import { allowReplyFieldFocus } from "./replyFocus";
 import { GoHint } from "./components/GoHint";
+import { BootScreen } from "./components/BootScreen";
 import { SignedOutScreen } from "./components/SignedOutScreen";
 import { isSignedOut } from "./signedOut";
 import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "./conversationActions";
@@ -80,8 +81,9 @@ import { toggleVerticalFromShortcut, useLayoutMode, useVerticalLayout } from "./
 import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
+import { syncMailBanners } from "./mailNotificationCenter";
 import { installEditorKeyHandler } from "./editorKeys";
-import { actions, getState, isMailboxListOnly, subscribe, unreadCount, useAppPick } from "./store";
+import { actions, getState, isMailboxListOnly, isShellReady, subscribe, unreadCount, useAppPick } from "./store";
 import { beginHistoryGesture, installThreadTrail } from "./viewHistory";
 import { installViewHistory, travelView } from "./viewHistorySync";
 import { getSpacesState, spacesActions } from "./spaces/spacesStore";
@@ -158,10 +160,11 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "conversations", "messages", "composing", "selectedID", "electron", "google", "accountUnread"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "conversations", "messages", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
+  const shellReady = useSyncExternalStore(subscribe, isShellReady, () => false);
   const prefs = useAppPrefs();
   const paletteSeed = palettePreview();
   const findSeed = useRef(findPreview()).current;
@@ -329,8 +332,15 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applyDockBadge(unreadCount(getState(), { kind: "unread" }));
-  }, [state.conversations, state.accountUnread, prefs.dockUnreadBadge]);
+    const current = getState();
+    const count = unreadCount(current, { kind: "unread" });
+    applyDockBadge(count);
+    syncMailBanners({
+      badgeCount: count,
+      accountEmail: current.account?.email ?? null,
+      conversations: current.conversations,
+    });
+  }, [state.conversations, state.accountUnread, state.labelCounts, state.account, prefs.dockUnreadBadge]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1003,6 +1013,8 @@ export function App() {
   ]
     .filter(Boolean)
     .join(" ");
+
+  if (!shellReady) return <BootScreen />;
 
   if (state.uiPreview && reviewSeed === "confirm") {
     return <ReviewConfirmScreen />;

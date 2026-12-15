@@ -5,7 +5,9 @@ import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "
 import { focusComposerField } from "../composerFields";
 import { givenNameFrom, initialsFrom } from "../person";
 import { stepPersonItem } from "../personPopoverNav";
+import { emailGhostSuffix } from "../mailSearch";
 import { rankedPeople } from "../recipientRank";
+import { placeRecipientTypeahead } from "../recipientTypeaheadPlace";
 import type { Person } from "../types";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
@@ -525,6 +527,8 @@ export function RecipientEditor({
 
   const sourceKey = draggingEmail?.toLowerCase() ?? null;
   const showPicker = focused && listOpen && matches.length > 0;
+  const ghostPerson = showPicker ? matches[highlight] : undefined;
+  const ghostSuffix = ghostPerson ? emailGhostSuffix(query, ghostPerson.email) : null;
   const [menuBox, setMenuBox] = useState({ left: 0, top: 0, maxHeight: 320, above: false });
 
   useLayoutEffect(() => {
@@ -533,15 +537,12 @@ export function RecipientEditor({
       const field = inputRef.current?.closest(".recipient-field");
       if (!(field instanceof HTMLElement)) return;
       const rect = field.getBoundingClientRect();
-      const gap = 6;
-      const edge = 8;
-      const above = Math.max(120, rect.top - edge - gap);
-      setMenuBox({
-        left: Math.max(edge, rect.left),
-        top: rect.top - gap,
-        maxHeight: Math.min(320, above),
-        above: true,
-      });
+      setMenuBox(
+        placeRecipientTypeahead(
+          { left: rect.left, top: rect.top, bottom: rect.bottom },
+          { width: window.innerWidth, height: window.innerHeight },
+        ),
+      );
     };
     place();
     window.addEventListener("resize", place);
@@ -557,7 +558,7 @@ export function RecipientEditor({
     const person = matches[highlight];
     if (!person) return;
     const item = document.getElementById(optionId(typeaheadId, person.email));
-    const menu = item?.closest(".recipient-typeahead");
+    const menu = item?.closest(".recipient-typeahead-list");
     if (!(item instanceof HTMLElement) || !(menu instanceof HTMLElement)) return;
     const top = item.offsetTop;
     const bottom = top + item.offsetHeight;
@@ -745,6 +746,8 @@ export function RecipientEditor({
               </span>
             );
           })}
+          <span className="recipient-input-shell">
+          <span className="recipient-input-ghostbox">
           <input
             ref={inputRef}
             className="recipient-input"
@@ -758,7 +761,7 @@ export function RecipientEditor({
             aria-activedescendant={
               showPicker && matches[highlight] ? optionId(typeaheadId, matches[highlight].email) : undefined
             }
-            aria-autocomplete="list"
+            aria-autocomplete={ghostSuffix ? "both" : "list"}
             onChange={(event) => {
               const next = event.target.value;
               if (next.includes(",")) {
@@ -792,10 +795,10 @@ export function RecipientEditor({
               }
 
               if (event.key === "Tab" && !event.altKey && !event.metaKey && !event.ctrlKey) {
-                if (!event.shiftKey && showPicker && matches[highlight]) {
+                if (!event.shiftKey && ghostPerson && ghostSuffix) {
                   event.preventDefault();
                   event.stopPropagation();
-                  commitHighlighted();
+                  commitPerson(ghostPerson);
                   return;
                 }
                 if (focusComposerField(event.currentTarget, event.shiftKey ? -1 : 1)) {
@@ -822,7 +825,11 @@ export function RecipientEditor({
                   setHighlight(0);
                   return;
                 }
-                const key = event.key === "ArrowDown" ? "ArrowUp" : "ArrowDown";
+                const key = menuBox.above
+                  ? event.key === "ArrowDown"
+                    ? "ArrowUp"
+                    : "ArrowDown"
+                  : event.key;
                 setHighlight((index) => stepPersonItem(matches.length, index, key));
                 return;
               }
@@ -853,12 +860,24 @@ export function RecipientEditor({
               }
             }}
           />
+          {ghostSuffix ? (
+            <span className="recipient-ghost" aria-hidden="true">
+              <span className="recipient-ghost-typed">{query}</span>
+              <span className="recipient-ghost-rest">{ghostSuffix}</span>
+            </span>
+          ) : null}
+          </span>
+          {ghostSuffix ? <span className="shortcut-keycap recipient-ghost-tab">tab</span> : null}
+          {ghostSuffix && ghostPerson ? (
+            <span className="sr-only">{`Tab accepts ${ghostPerson.email}`}</span>
+          ) : null}
+          </span>
         </div>
         {showPicker
           ? createPortal(
           <div
             id={typeaheadId}
-            className="recipient-typeahead is-above"
+            className={menuBox.above ? "recipient-typeahead is-above" : "recipient-typeahead"}
             role="listbox"
             aria-label="People"
             style={{ left: menuBox.left, top: menuBox.top, maxHeight: menuBox.maxHeight }}

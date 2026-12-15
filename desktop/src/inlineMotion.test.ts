@@ -31,6 +31,22 @@ test("animations run with fill both and are cancelled once they finish", async (
   assert.equal(runs[0]!.cancelled, true);
 });
 
+test("the end keyframe stays after the fill is cancelled", async () => {
+  const written: [string, string][] = [];
+  const { el, runs } = fakeElement();
+  (el as unknown as { style: { setProperty: (name: string, value: string) => void } }).style = {
+    setProperty: (name, value) => written.push([name, value]),
+  };
+  const done = animateOnce(el, [{ opacity: 1 }, { opacity: 0, transform: "scale(0.96)" }], { duration: 120 });
+  runs[0]!.finish();
+  await done;
+  assert.deepEqual(written, [
+    ["opacity", "0"],
+    ["transform", "scale(0.96)"],
+  ]);
+  assert.equal(runs[0]!.cancelled, true);
+});
+
 test("an interrupted animation is cancelled too, and still resolves", async () => {
   const { el, runs } = fakeElement();
   const done = animateOnce(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 });

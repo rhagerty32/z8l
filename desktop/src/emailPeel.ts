@@ -76,12 +76,17 @@ function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
         knownSignature: taught,
       });
       if (peeled.signature) {
-        const cut = indexOfPlainText(firstDistinctLine(peeled.signature) ?? peeled.signature, visibleHtml);
-        if (cut > 0 && htmlToText(visibleHtml.slice(0, cut)).trim().length >= MIN_VISIBLE) {
-          visibleHtml = visibleHtml.slice(0, cut);
+        if (!peeled.body.trim()) {
+          visibleHtml = "";
+          visibleText = "";
+        } else {
+          const cut = indexOfPlainText(signatureNeedle(peeled.signature), visibleHtml);
+          if (cut > 0 && htmlToText(visibleHtml.slice(0, cut)).trim().length >= MIN_VISIBLE) {
+            visibleHtml = visibleHtml.slice(0, cut);
+          }
+          visibleText = tidy(peeled.body);
         }
         signature = peeled.signature;
-        visibleText = tidy(peeled.body);
       }
     }
 
@@ -178,6 +183,23 @@ export function splitPlainQuote(text: string): { visible: string; quoted: string
   return { visible, quoted };
 }
 
+/** Drop cautions, legal footers, and signatures. Leave quoted replies in place. */
+export function peelDisplayChrome(html: string, hints: PeelHints = {}): string {
+  let visible = stripLeadingCautionHtml(html);
+  visible = stripTrailingLegalHtml(visible);
+  if (hints.peelSignature === false) return visible;
+  visible = peelHtmlSignature(visible).visible;
+  const peeled = peelPlainSignature(stripLegalAndBanners(htmlToText(visible)), hints);
+  if (peeled.signature) {
+    if (!peeled.body.trim()) return "";
+    const cut = indexOfPlainText(signatureNeedle(peeled.signature), visible);
+    if (cut > 0 && htmlToText(visible.slice(0, cut)).trim().length >= MIN_VISIBLE) {
+      visible = visible.slice(0, cut);
+    }
+  }
+  return stripTrailingLegalHtml(visible);
+}
+
 export function peelHtmlSignature(html: string): { visible: string; signature: string } {
   const markers = [
     "z8l-signature",
@@ -248,7 +270,12 @@ export function peelPlainSignature(
     }
   }
 
-  if (start <= 0 || start >= lines.length) return { body: text.trim(), signature: "" };
+  if (start >= lines.length) return { body: text.trim(), signature: "" };
+  if (start <= 0) {
+    const signature = lines.join("\n").trim();
+    if (signatureScore(lines, senderName, senderEmail) < 3) return { body: text.trim(), signature: "" };
+    return { body: "", signature };
+  }
   const signatureLines = lines.slice(start);
   if (signatureScore(signatureLines, senderName, senderEmail) < 3) {
     return { body: text.trim(), signature: "" };
@@ -351,6 +378,8 @@ function trailingLegalStart(text: string): number {
   consider(text.search(/CONFIDENTIALITY NOTICE\s*:/i));
   consider(text.search(/The information contained in this communication[\s\S]{0,80}confidential/i));
   consider(text.search(/This e-?mail has been scanned for viruses/i));
+  consider(text.search(/(?:^|\n)\s*disclaimer\s*(?:\n|$)/i));
+  consider(text.search(/This e-?mail and any files transmitted with it are confidential/i));
   consider(text.search(/IMPORTANT:\s*This e-?mail may discuss privileged/i));
   consider(text.search(/\bNOTE:\s*This (?:e-?mail|email|message)[\s\S]{0,900}?(confidential|attorney-client|privileged)/i));
   consider(text.search(/Electronic Communications Privacy Act[,\s]+18\s*U\.?S\.?C/i));
@@ -680,6 +709,7 @@ function isTitle(line: string): boolean {
     "analyst",
     "specialist",
     "coordinator",
+    "estimator",
     "consultant",
     "architect",
     "lead",
@@ -761,6 +791,18 @@ function isClosing(line: string): boolean {
 function isDeviceFooter(line: string): boolean {
   const folded = line.toLowerCase();
   return folded.startsWith("sent from my ") || folded.startsWith("get outlook for ") || folded === "sent from gmail";
+}
+
+/** Enough of the signature to find it in HTML. A short sign-off such as "Best," is included with the next line. */
+function signatureNeedle(signature: string): string {
+  const lines = signature.split("\n").map((line) => line.trim()).filter(Boolean);
+  let needle = "";
+  for (const line of lines) {
+    needle = needle ? `${needle} ${line}` : line;
+    const compact = [...needle].filter((ch) => !/\s/.test(ch) && ch !== "\u00a0");
+    if (compact.length >= 6) return needle;
+  }
+  return lines[0] ?? signature;
 }
 
 function firstDistinctLine(text: string): string | null {

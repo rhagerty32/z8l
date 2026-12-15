@@ -13,13 +13,16 @@ import {
   formatCount,
   inRange,
   normalizeRange,
+  overflowWidth,
   rangeToTsv,
   rowHeaderWidth,
+  rowHeights,
+  rowOffsets,
   type CellPos,
   type CellRange,
 } from "../sheet/gridModel";
 import { bytesFromSrc, parseSpreadsheetBytes, releaseSheetWorker } from "../sheet/sheetClient";
-import type { SheetData, SheetParseError, Workbook } from "../sheet/model";
+import type { CellLook, SheetData, SheetMerge, SheetParseError, Workbook } from "../sheet/model";
 import { columnLetters } from "../sheet/xml";
 import "./sheetPreview.css";
 
@@ -139,9 +142,11 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
   const findRef = useRef<HTMLInputElement>(null);
   const widths = useMemo(() => computeColumnWidths(sheet), [sheet]);
   const offsets = useMemo(() => columnOffsets(widths), [widths]);
+  const heights = useMemo(() => rowHeights(sheet), [sheet]);
+  const rowOff = useMemo(() => rowOffsets(heights), [heights]);
   const rowHeadW = rowHeaderWidth(sheet.rowCount);
   const totalW = offsets[offsets.length - 1] ?? 0;
-  const totalH = sheet.rowCount * ROW_HEIGHT;
+  const totalH = rowOff[rowOff.length - 1] ?? 0;
   const [viewport, setViewport] = useState({ w: 0, h: 0, left: 0, top: 0 });
   const [selection, setSelection] = useState<Selection>({ anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } });
   const [findOpen, setFindOpen] = useState(false);
@@ -214,8 +219,8 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
     (pos: CellPos) => {
       const el = scrollRef.current;
       if (!el) return;
-      const top = pos.row * ROW_HEIGHT;
-      const bottom = top + ROW_HEIGHT;
+      const top = rowOff[pos.row] ?? 0;
+      const bottom = rowOff[pos.row + 1] ?? top + ROW_HEIGHT;
       const viewTop = el.scrollTop;
       const viewBottom = viewTop + el.clientHeight - HEADER_HEIGHT;
       if (top < viewTop) el.scrollTop = top;
@@ -227,7 +232,7 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
       if (left < viewLeft) el.scrollLeft = left;
       else if (right > viewRight) el.scrollLeft = right - (el.clientWidth - rowHeadW);
     },
-    [offsets, rowHeadW],
+    [offsets, rowHeadW, rowOff],
   );
 
   const select = useCallback(
@@ -265,7 +270,7 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
     const x = event.clientX - rect.left + el.scrollLeft - rowHeadW;
     const y = event.clientY - rect.top + el.scrollTop - HEADER_HEIGHT;
     if (x < 0 || y < 0) return null;
-    const row = Math.floor(y / ROW_HEIGHT);
+    const row = columnAt(rowOff, y);
     const col = columnAt(offsets, x);
     if (row >= sheet.rowCount || col >= sheet.colCount) return null;
     return { row, col };
@@ -402,8 +407,8 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
   };
 
   // Visible window
-  const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN_ROWS);
-  const lastRow = Math.min(sheet.rowCount - 1, Math.ceil((viewport.top + viewport.h) / ROW_HEIGHT) + OVERSCAN_ROWS);
+  const firstRow = Math.max(0, columnAt(rowOff, viewport.top) - OVERSCAN_ROWS);
+  const lastRow = Math.min(sheet.rowCount - 1, columnAt(rowOff, viewport.top + viewport.h) + OVERSCAN_ROWS);
   const firstCol = Math.max(0, columnAt(offsets, viewport.left) - OVERSCAN_COLS);
   const lastCol = Math.min(sheet.colCount - 1, columnAt(offsets, viewport.left + viewport.w) + OVERSCAN_COLS);
 
@@ -411,6 +416,14 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
   for (let r = firstRow; r <= lastRow; r++) rows.push(r);
   const cols: number[] = [];
   for (let c = firstCol; c <= lastCol; c++) cols.push(c);
+  const covered = useMemo(() => coveredCells(sheet.merges), [sheet]);
+  const spans = (sheet.merges ?? []).filter(
+    (merge) =>
+      merge.r <= lastRow &&
+      merge.r + merge.rows - 1 >= firstRow &&
+      merge.c <= lastCol &&
+      merge.c + merge.cols - 1 >= firstCol,
+  );
 
   const selRows = range.r2 - range.r1 + 1;
   const selCols = range.c2 - range.c1 + 1;
@@ -525,20 +538,28 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
           {rows.map((r) => {
             const row = sheet.rows.get(r);
             const rowSelected = r >= range.r1 && r <= range.r2;
+            const height = heights[r] ?? ROW_HEIGHT;
             return (
-              <div key={r} className="sheet-row" style={{ top: HEADER_HEIGHT + r * ROW_HEIGHT, height: ROW_HEIGHT }}>
+              <div key={r} className="sheet-row" style={{ top: HEADER_HEIGHT + (rowOff[r] ?? 0), height }}>
                 <div
                   className={["sheet-row-head", rowSelected ? "is-in-selection" : ""].filter(Boolean).join(" ")}
                   data-row-head={r}
-                  style={{ width: rowHeadW, height: ROW_HEIGHT, transform: `translateX(${viewport.left}px)` }}
+                  style={{ width: rowHeadW, height, transform: `translateX(${viewport.left}px)` }}
                 >
                   {r + 1}
                 </div>
                 {cols.map((c) => {
+                  if (covered.has(`${r}:${c}`) || spanOrigin(sheet, r, c)) return null;
                   const cell = row?.get(c);
                   const selected = inRange(range, r, c);
                   const active = r === selection.focus.row && c === selection.focus.col;
                   const hit = hitSet.has(`${r}:${c}`);
+                  const look = cell?.s != null ? sheet.looks?.[cell.s] : undefined;
+                  const colW = widths[c] ?? 0;
+                  const wrap = !!look?.w && colW >= 96;
+                  const spanW = wrap ? colW : overflowWidth(sheet, widths, r, c);
+                  const wide = spanW > colW + 1;
+                  const quiet = selected || hit;
                   return (
                     <div
                       key={c}
@@ -547,15 +568,18 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
                       className={[
                         "sheet-cell",
                         cell?.n ? "is-number" : "",
+                        wrap ? "is-wrap" : "",
+                        wide ? "is-overflow" : "",
                         selected ? "is-selected" : "",
                         active ? "is-active" : "",
                         hit ? "is-hit" : "",
                       ]
                         .filter(Boolean)
                         .join(" ")}
-                      style={{ left: rowHeadW + offsets[c], width: widths[c], height: ROW_HEIGHT }}
+                      style={{ left: rowHeadW + offsets[c], width: spanW, height, ...lookStyle(look, quiet || wide) }}
                       title={cell && cell.t.length > 40 ? cell.t : undefined}
                     >
+                      {wide && !quiet && look?.f ? <span className="sheet-cell-fill" style={{ width: colW, background: look.f }} /> : null}
                       {cell?.t ?? ""}
                     </div>
                   );
@@ -563,8 +587,83 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
               </div>
             );
           })}
+          {spans.map((merge) => {
+            const cell = sheet.rows.get(merge.r)?.get(merge.c);
+            const look = cell?.s != null ? sheet.looks?.[cell.s] : undefined;
+            const selected = inRange(range, merge.r, merge.c);
+            const active = merge.r === selection.focus.row && merge.c === selection.focus.col;
+            const hit = hitSet.has(`${merge.r}:${merge.c}`);
+            const endCol = Math.min(sheet.colCount, merge.c + merge.cols);
+            const endRow = Math.min(sheet.rowCount, merge.r + merge.rows);
+            const width = (offsets[endCol] ?? totalW) - (offsets[merge.c] ?? 0);
+            const top = rowOff[merge.r] ?? 0;
+            const height = (rowOff[endRow] ?? top) - top;
+            return (
+              <div
+                key={`span-${merge.r}:${merge.c}`}
+                role="gridcell"
+                className={["sheet-cell", "is-span", look?.w ? "is-wrap" : "", cell?.n ? "is-number" : "", selected ? "is-selected" : "", active ? "is-active" : "", hit ? "is-hit" : ""].filter(Boolean).join(" ")}
+                style={{
+                  top: HEADER_HEIGHT + top,
+                  left: rowHeadW + (offsets[merge.c] ?? 0),
+                  width,
+                  height,
+                  ...lookStyle(look, selected || hit),
+                }}
+                title={cell && cell.t.length > 40 ? cell.t : undefined}
+              >
+                {cell?.t ?? ""}
+              </div>
+            );
+          })}
+          {(sheet.images ?? []).map((image, index) => (
+            <img
+              key={`pic-${index}`}
+              className="sheet-pic"
+              alt=""
+              src={image.src}
+              style={{
+                top: HEADER_HEIGHT + (rowOff[image.r] ?? 0) + image.y,
+                left: rowHeadW + (offsets[image.c] ?? 0) + image.x,
+                width: image.w,
+                height: image.h,
+              }}
+            />
+          ))}
         </div>
       </div>
     </>
   );
+}
+
+function coveredCells(merges: SheetMerge[] | undefined): Set<string> {
+  const covered = new Set<string>();
+  for (const merge of merges ?? []) {
+    for (let r = merge.r; r < merge.r + merge.rows; r++) {
+      for (let c = merge.c; c < merge.c + merge.cols; c++) {
+        if (r === merge.r && c === merge.c) continue;
+        covered.add(`${r}:${c}`);
+      }
+    }
+  }
+  return covered;
+}
+
+function spanOrigin(sheet: SheetData, row: number, col: number): boolean {
+  return (sheet.merges ?? []).some((merge) => merge.r === row && merge.c === col && (merge.rows > 1 || merge.cols > 1));
+}
+
+function lookStyle(look: CellLook | undefined, quiet: boolean): { background?: string; color?: string; fontWeight?: number; fontStyle?: string; fontSize?: number; textDecoration?: "underline"; textAlign?: "left" | "center" | "right"; justifyContent?: "flex-start" | "center" | "flex-end" } {
+  if (!look) return {};
+  const align = look.a === "center" ? "center" : look.a === "right" ? "flex-end" : look.a === "left" ? "flex-start" : undefined;
+  return {
+    background: quiet ? undefined : look.f,
+    color: look.c,
+    fontWeight: look.b ? 700 : undefined,
+    fontStyle: look.i ? "italic" : undefined,
+    textDecoration: look.u ? "underline" : undefined,
+    fontSize: look.z,
+    textAlign: look.a,
+    justifyContent: align,
+  };
 }

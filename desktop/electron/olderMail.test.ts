@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admitToPrefixes, contiguousPrefix, extendPrefix, fileSearchRequest, forwardFill, gmailFileSearchText, gmailSearchText, listFillProgress, listUntilNew, olderPrefetchRoom, olderQuery, readyPrefixLength, searchCursorKey, searchQuery, OLDER_PREFETCH_THREADS, type ThreadIdPage } from "./olderMail.js";
+import { admitToPrefixes, contiguousPrefix, extendPrefix, fileSearchRequest, firstListQuery, forwardFill, gmailFileSearchText, gmailSearchText, listFillProgress, listUntilNew, olderPrefetchRoom, olderQuery, readyPrefixLength, searchCursorKey, searchQuery, FIRST_LIST_ROWS, OLDER_PREFETCH_THREADS, type ThreadIdPage } from "./olderMail.js";
 
 function pages(list: ThreadIdPage[]) {
   const seen: (string | undefined)[] = [];
@@ -115,6 +115,18 @@ test("a finished list and a hole on the first page both have an obvious cursor",
 
 test("extending a prefix keeps Gmail's order and does not duplicate", () => {
   assert.deepEqual(extendPrefix(["a", "b"], ["b", "c"]), ["a", "b", "c"]);
+});
+
+test("the first screen of a list is a short page", () => {
+  assert.equal(FIRST_LIST_ROWS, 20);
+  const full = olderQuery({ kind: "mailbox", mailbox: "drafts" });
+  assert.equal(full?.pageSize, 50);
+  assert.equal(firstListQuery(full!).pageSize, 20);
+  assert.equal(firstListQuery(full!).key, "box:drafts");
+  const search = { key: "q:search", query: "lease", pageSize: 30 };
+  assert.equal(firstListQuery(search).pageSize, 20);
+  const short = { key: "box:drafts", labelIds: ["DRAFT"], pageSize: 10 };
+  assert.equal(firstListQuery(short), short);
 });
 
 test("background fill stops at the cap and when Gmail has no more", () => {

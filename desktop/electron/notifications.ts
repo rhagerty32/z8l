@@ -23,6 +23,8 @@ export type NotificationAccess = {
 
 /** Keep native Notification objects alive; GC would dismiss them before macOS delivers. */
 const live = new Set<Notification>();
+/** Mail banners still on screen, keyed by conversation id, so a read thread can dismiss its banner. */
+const byConversation = new Map<string, Notification>();
 
 function extraIcon(dataURL: string | undefined): NativeImage | undefined {
   if (!dataURL?.startsWith("data:image/")) return undefined;
@@ -191,7 +193,13 @@ function postNotification(
     ...(senderIcon ? { icon: senderIcon } : {}),
   });
   live.add(notification);
-  const drop = () => live.delete(notification);
+  if (conversationID) byConversation.set(conversationID, notification);
+  const drop = () => {
+    live.delete(notification);
+    if (conversationID && byConversation.get(conversationID) === notification) {
+      byConversation.delete(conversationID);
+    }
+  };
 
   notification.on("click", () => {
     log("click", { title });
@@ -254,4 +262,30 @@ export async function showDesktopNotification(
   }
   log("retry without icon");
   return postNotification(payload, false);
+}
+
+function closeNotification(notification: Notification) {
+  try {
+    notification.close();
+  } catch {
+    /* already gone */
+  }
+}
+
+/** Dismiss the on-screen banner for each conversation. Notification Center removal is separate. */
+export function dismissMailNotifications(conversationIDs: readonly string[]) {
+  const wanted = new Set(conversationIDs);
+  for (const [id, notification] of byConversation) {
+    if (!wanted.has(id)) continue;
+    closeNotification(notification);
+    byConversation.delete(id);
+    live.delete(notification);
+  }
+}
+
+/** Dismiss every mail banner this process still holds. Snooze reminders are not in this set. */
+export function dismissAllMailNotifications() {
+  for (const notification of live) closeNotification(notification);
+  live.clear();
+  byConversation.clear();
 }

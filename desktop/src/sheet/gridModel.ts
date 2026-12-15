@@ -9,6 +9,8 @@ export const ROW_HEIGHT = 26;
 export const HEADER_HEIGHT = 26;
 export const MIN_COL_WIDTH = 56;
 export const MAX_COL_WIDTH = 360;
+/** A width written in the file can be wider than a guessed column. */
+export const FILE_COL_WIDTH = 960;
 
 export function rowHeaderWidth(rowCount: number): number {
   const digits = String(Math.max(1, rowCount)).length;
@@ -42,6 +44,13 @@ export function approxTextWidth(text: string): number {
 /** Column widths from a sample of rows (the first N and a stride through the rest). */
 export function computeColumnWidths(sheet: SheetData, sampleRows = 400): number[] {
   const widths = new Array<number>(sheet.colCount).fill(MIN_COL_WIDTH);
+  const fromFile = new Set<number>();
+  for (let c = 0; c < sheet.colCount; c++) {
+    const fileW = sheet.colPx?.[c];
+    if (!fileW) continue;
+    widths[c] = Math.min(FILE_COL_WIDTH, Math.max(14, fileW));
+    fromFile.add(c);
+  }
   const rowsToCheck = new Set<number>();
   const stride = Math.max(1, Math.floor(sheet.rowCount / sampleRows));
   for (let r = 0; r < sheet.rowCount; r += stride) rowsToCheck.add(r);
@@ -50,7 +59,7 @@ export function computeColumnWidths(sheet: SheetData, sampleRows = 400): number[
     const row = sheet.rows.get(r);
     if (!row) continue;
     for (const [c, cell] of row) {
-      if (c >= sheet.colCount) continue;
+      if (c >= sheet.colCount || fromFile.has(c)) continue;
       const firstLine = cell.t.length > 80 ? cell.t.slice(0, 80) : cell.t.split("\n")[0];
       const w = Math.ceil(approxTextWidth(firstLine)) + 26;
       if (w > widths[c]) widths[c] = Math.min(MAX_COL_WIDTH, w);
@@ -64,6 +73,58 @@ export function columnOffsets(widths: number[]): number[] {
   offsets[0] = 0;
   for (let i = 0; i < widths.length; i++) offsets[i + 1] = offsets[i] + widths[i];
   return offsets;
+}
+
+export function rowHeights(sheet: SheetData): number[] {
+  const heights = new Array<number>(sheet.rowCount);
+  for (let r = 0; r < sheet.rowCount; r++) heights[r] = sheet.rowPx?.[r] || ROW_HEIGHT;
+  return heights;
+}
+
+export function rowOffsets(heights: number[]): number[] {
+  const offsets = new Array<number>(heights.length + 1);
+  offsets[0] = 0;
+  for (let i = 0; i < heights.length; i++) offsets[i + 1] = offsets[i] + heights[i];
+  return offsets;
+}
+
+function cellHasText(sheet: SheetData, row: number, col: number): boolean {
+  return !!sheet.rows.get(row)?.get(col)?.t;
+}
+
+function blocksOverflow(sheet: SheetData, row: number, col: number): boolean {
+  if (cellHasText(sheet, row, col)) return true;
+  for (const merge of sheet.merges ?? []) {
+    const inRow = row >= merge.r && row < merge.r + merge.rows;
+    const inCol = col >= merge.c && col < merge.c + merge.cols;
+    if (inRow && inCol) return true;
+  }
+  return false;
+}
+
+/**
+ * Width a single-line cell may paint across. Excel draws that text over empty cells to the right
+ * until it hits a value or a merged block.
+ */
+export function overflowWidth(sheet: SheetData, widths: number[], row: number, col: number): number {
+  const own = widths[col] ?? 0;
+  const cell = sheet.rows.get(row)?.get(col);
+  if (!cell?.t || cell.n) return own;
+  const look = cell.s != null ? sheet.looks?.[cell.s] : undefined;
+  if (look?.w || look?.a === "right" || look?.a === "center") return own;
+  for (const merge of sheet.merges ?? []) {
+    if (merge.r === row && merge.c === col && (merge.rows > 1 || merge.cols > 1)) return own;
+  }
+  const size = look?.z ?? 13;
+  const need = approxTextWidth(cell.t) * (size / 12.5) * (look?.b ? 1.08 : 1) + 18;
+  let width = own;
+  let next = col + 1;
+  while (width < need && next < sheet.colCount && next < col + 8) {
+    if (blocksOverflow(sheet, row, next)) break;
+    width += widths[next] ?? 0;
+    next++;
+  }
+  return width;
 }
 
 /** First column whose right edge is past `x`. */

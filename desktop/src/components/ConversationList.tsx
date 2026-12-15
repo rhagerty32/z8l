@@ -2,6 +2,7 @@ import { inviteRowTitle } from "../invites/inviteFormat";
 import { visibleAttachments } from "../invites/inviteAttachments";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { CornerDownRight } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { getAppPrefs, useAppPrefs, type ThreadDoubleClick } from "../appPrefs";
 import {
@@ -12,7 +13,7 @@ import {
   relativeListTime,
   snippet,
 } from "../format";
-import { selfEmailSet } from "../person";
+import { initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
@@ -22,7 +23,7 @@ import { backfillWire } from "../backfillPlan";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
-import { actions, leaveThreadHover, listedConversations, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
+import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
@@ -74,6 +75,8 @@ import { ReviewBadge } from "./ReviewSurfaces";
 import { listFocusAction } from "../listFocus";
 import { focusReadingAfterThreadChange, rememberSurfaceFocus } from "../surfaceFocus";
 import { beginSplitDrag, consumeSplitDragClick, setSplitListTarget, useSplitDrag } from "../threadSplitDrag";
+import { requestForwardOpen } from "../forwardOpenRequest";
+import { getForwardListFocus, subscribeForwardListFocus } from "../forwardListFocus";
 import { isMultiLayout, splitSlotFor } from "../threadLayout";
 
 type Menu = {
@@ -84,6 +87,11 @@ type Menu = {
   seeded?: boolean;
   submenu?: string | null;
 };
+
+function rowIsActive(id: string, selectedID: string | null, forwardRowID: string | null): boolean {
+  if (forwardRowID) return id === forwardRowID;
+  return id === selectedID;
+}
 
 function rowById(list: ParentNode, id: string | null): HTMLElement | null {
   if (!id) return null;
@@ -182,6 +190,8 @@ function handleRowChromeKeys(
   }
 }
 
+const EMPTY_TIMES: number[] = [];
+
 const LIST_KEYS = [
   "conversations",
   "messages",
@@ -209,15 +219,20 @@ type RowPeople = Pick<AppState, "account" | "google" | "people">;
 
 export const ConversationList = memo(function ConversationList({ onSearch }: { onSearch: () => void }) {
   const state = useAppPick(LIST_KEYS);
+  const forwardRowID = useSyncExternalStore(subscribeForwardListFocus, getForwardListFocus, () => null);
   useListInputsVersion();
   const prefs = useAppPrefs();
   const listState = useRef(listStatePreview()).current;
-  // `listedConversations` remembers its answer per input set, so this is a lookup unless something changed.
+  // Each mailbox already has a saved row list. This is a lookup unless the mail changed.
   const listed = listState === "off" ? listedConversations(state) : NO_CONVERSATIONS;
   const multi = useThreadMultiSelect();
   const checkedIds = useMemo(() => new Set(multi.ids), [multi.ids]);
-  const pinned = useMemo(() => listed.filter((c) => c.pinnedAt), [listed]);
-  const rest = useMemo(() => listed.filter((c) => !c.pinnedAt), [listed]);
+  const rows = useMemo(
+    () => rowsWithForwardChildren(listed, state.conversations),
+    [listed, state.conversations],
+  );
+  const pinned = rows.pinned;
+  const rest = rows.rest;
   const olderKey = useMemo(() => {
     const query = state.search.trim();
     const remote =
@@ -455,7 +470,10 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     if (!request || request.kind === "search") return;
     const prefixKey = listPrefixKey(state.nav);
     const have = prefixKey ? (state.listPrefixes?.[prefixKey]?.length ?? 0) : 0;
-    const times = state.conversations.map((conversation) => Date.parse(conversation.lastMessageAt));
+    const times =
+      backfill.mode === "days"
+        ? state.conversations.map((conversation) => Date.parse(conversation.lastMessageAt))
+        : EMPTY_TIMES;
     void desktopAPI()?.prefetchOlder?.({
       ...request,
       backfill: backfillWire(backfill, have, times, Date.now()),
@@ -695,6 +713,10 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       rowFocusEl.current = null;
     }
   }, [listedKey, state.selectedID]);
+  useLayoutEffect(() => {
+    if (!forwardRowID || !listRef.current) return;
+    rowById(listRef.current, forwardRowID)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [forwardRowID]);
 
   const navResolved = resolveNav(state.nav, prefs.inboxSortMode);
   const remoteHere = remoteNavCount(state.labelCounts, navResolved);
@@ -828,7 +850,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                   <PinCell
                     key={c.id}
                     conversation={c}
-                    selected={state.selectedID === c.id}
+                    selected={rowIsActive(c.id, state.selectedID, forwardRowID)}
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
                     actionsOpen={menu?.id === c.id}
@@ -851,7 +873,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                     conversation={c}
                     messages={state.messages[c.id] ?? NO_MESSAGES}
                     top={index * rowHeightRef.current}
-                    selected={state.selectedID === c.id}
+                    selected={rowIsActive(c.id, state.selectedID, forwardRowID)}
                     slot={slots.get(c.id) ?? null}
                     checked={checkedIds.has(c.id)}
                     actionsOpen={menu?.id === c.id}
@@ -1181,9 +1203,15 @@ const ConversationRow = memo(function ConversationRow({
   const loaded = messages.length > 0;
   const preview = loaded ? snippet(messages) : (conversation.preview ?? "");
   const last = loaded ? visibleThreadMessages(messages).at(-1) : undefined;
-  const sender = listSenderName(state, conversation);
+  const sub = Boolean(conversation.forwardParentID);
+  const subLabel = sub ? forwardRowLabel(state, conversation, messages, last) : null;
+  const sender = subLabel?.lead ?? listSenderName(state, conversation);
   const subject = conversation.invite ? inviteRowTitle(conversation) : conversation.localTitle?.trim() || conversation.subject.trim();
-  const detail = terms.length > 0 ? searchListLine(subject, preview, messages, terms) : subject || preview || "(no subject)";
+  const detail = subLabel
+    ? subLabel.preview || subject || "(no subject)"
+    : terms.length > 0
+      ? searchListLine(subject, preview, messages, terms)
+      : subject || preview || "(no subject)";
   const attachCount = loaded
     ? messages.reduce((count, message) => count + visibleAttachments(message).length, 0)
     : (conversation.attachmentCount ?? 0);
@@ -1197,8 +1225,13 @@ const ConversationRow = memo(function ConversationRow({
   const todoLinger = todoLingerId === conversation.id;
   const geo = threadRowGeometry(tl, wide);
   const geometry = { avatar: ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1] };
-  const face = tl.avatars ? (pinPeopleFor(state, conversation)[0] ?? null) : null;
-  const open = () => actions().selectConversation(conversation.id);
+  const fromEmail = (last?.from || conversation.lastFrom || "").trim();
+  const subPerson = sub ? forwardSenderFace(state, fromEmail) : null;
+  const face = subPerson ?? (tl.avatars ? (pinPeopleFor(state, conversation)[0] ?? null) : null);
+  const open = () => {
+    if (conversation.forwardParentID) openForwardFromList(conversation);
+    else actions().selectConversation(conversation.id);
+  };
   const openFromKeys = () => {
     open();
     focusReadingAfterThreadChange();
@@ -1219,6 +1252,7 @@ const ConversationRow = memo(function ConversationRow({
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
         conversation.unread ? "is-unread" : "",
+        sub ? "is-forward-sub" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
         todoLinger ? "is-todo-linger" : "",
@@ -1227,11 +1261,31 @@ const ConversationRow = memo(function ConversationRow({
       role="button"
       tabIndex={0}
       aria-selected={checked}
-      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, preview)}
-      onPointerEnter={() => warmThreadOnHover(conversation.id)}
+      onPointerDown={(event) => {
+        if (sub) return;
+        beginRowSplitDrag(event, state, conversation, preview);
+      }}
+      onPointerEnter={() => {
+        warmThreadOnHover(conversation.id);
+        if (conversation.forwardParentID) warmThreadOnHover(conversation.forwardParentID);
+      }}
       onPointerLeave={() => leaveThreadHover(conversation.id)}
-      onClick={(event) => clickConversation(event, conversation.id)}
-      onDoubleClick={(event) => runThreadDoubleClick(conversation.id, event.currentTarget)}
+      onClick={(event) => {
+        if (sub) {
+          if (consumeSplitDragClick()) return;
+          open();
+          event.currentTarget.focus({ preventScroll: true });
+          return;
+        }
+        clickConversation(event, conversation.id);
+      }}
+      onDoubleClick={(event) => {
+        if (sub) {
+          open();
+          return;
+        }
+        runThreadDoubleClick(conversation.id, event.currentTarget);
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         const opener = contextMenuReturnTarget(e.currentTarget);
@@ -1248,7 +1302,16 @@ const ConversationRow = memo(function ConversationRow({
       <ThreadRowBody
         tl={tl}
         wide={wide}
-        sender={<HighlightedText text={sender} terms={terms} />}
+        sender={
+          subLabel ? (
+            <>
+              <HighlightedText text={subLabel.lead} terms={terms} />
+              {subLabel.to ? <span className="conv-forward-mark"> in Fwd to {subLabel.to}</span> : <span className="conv-forward-mark"> in Fwd</span>}
+            </>
+          ) : (
+            <HighlightedText text={sender} terms={terms} />
+          )
+        }
         senderMarks={
           <>
             {conversation.forkParentID ? (
@@ -1275,8 +1338,8 @@ const ConversationRow = memo(function ConversationRow({
           )
         }
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
-        preview={preview}
-        hasPreview={Boolean(preview) && preview !== detail}
+        preview={subLabel ? "" : preview}
+        hasPreview={!subLabel && Boolean(preview) && preview !== detail}
         invite={conversation.invite}
         timeClassName={last?.scheduledAt || faceScheduled ? "is-scheduled" : last?.isDraft || faceDraft ? "is-draft" : undefined}
         timeTitle={
@@ -1322,6 +1385,14 @@ const ConversationRow = memo(function ConversationRow({
           ) : undefined
         }
         avatar={face ? <Avatar person={face} size={geometry.avatar} /> : null}
+        showAvatar={Boolean(subPerson)}
+        mark={
+          sub ? (
+            <span className="conv-forward-elbow" title="Forwarded from the thread above" aria-hidden>
+              <CornerDownRight size={14} strokeWidth={1.75} />
+            </span>
+          ) : null
+        }
         more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />}
       />
     </div>
@@ -1351,6 +1422,70 @@ function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
       {extra > 0 ? <span className="conv-count">+{extra}</span> : null}
     </span>
   );
+}
+
+function rowsWithForwardChildren(listed: Conversation[], conversations: Conversation[]): {
+  pinned: Conversation[];
+  rest: Conversation[];
+} {
+  const kidsByParent = listedForwardIndex(conversations);
+  const pinned: Conversation[] = [];
+  const rest: Conversation[] = [];
+  const pinnedKids: Conversation[] = [];
+  for (const parent of listed) {
+    const kids = kidsByParent.get(parent.id) ?? [];
+    if (parent.pinnedAt) {
+      pinned.push(parent);
+      pinnedKids.push(...kids);
+      continue;
+    }
+    rest.push(parent, ...kids);
+  }
+  return { pinned, rest: [...pinnedKids, ...rest] };
+}
+
+function openForwardFromList(conversation: Conversation) {
+  const parentID = conversation.forwardParentID;
+  const sourceIDs = conversation.forwardSourceIDs ?? [];
+  if (!parentID || sourceIDs.length === 0) return;
+  requestForwardOpen(parentID, sourceIDs);
+  if (getState().selectedID !== parentID) actions().selectConversation(parentID);
+}
+
+function forwardSenderFace(state: RowPeople, fromEmail: string): Person | null {
+  const email = fromEmail.trim();
+  if (!email) return null;
+  const self = selfEmailSet(state.account, state.google?.email);
+  if (self.has(email.toLowerCase()) && state.account) {
+    return personForEmail(state.people, email, accountPerson(state.account)) ?? accountPerson(state.account);
+  }
+  const known = personForEmail(state.people, email);
+  if (known) return known;
+  const name = email.split("@")[0] || email;
+  return { name, email, initials: initialsFrom(name), color: "gray" };
+}
+
+function forwardRowLabel(
+  state: RowPeople,
+  conversation: Conversation,
+  messages: Message[],
+  last: Message | undefined,
+): { lead: string; to: string; preview: string } {
+  const self = selfEmailSet(state.account);
+  const fromEmail = (last?.from || conversation.lastFrom || "").trim();
+  const fromKey = fromEmail.toLowerCase();
+  const lead = !fromEmail
+    ? listSenderName(state, conversation)
+    : self.has(fromKey)
+      ? "You"
+      : personForEmail(state.people, fromEmail)?.name.split(/\s+/)[0] || fromEmail.split("@")[0] || fromEmail;
+  const to = conversation.participantEmails
+    .filter((email) => !self.has(email.toLowerCase()) && email.toLowerCase() !== fromKey)
+    .map((email) => personForEmail(state.people, email)?.name.split(/\s+/)[0] || email.split("@")[0])
+    .filter(Boolean)
+    .join(", ");
+  const text = messages.length > 0 ? snippet(messages) : (conversation.preview ?? "");
+  return { lead, to, preview: text };
 }
 
 function clickConversation(

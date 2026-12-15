@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   AlignLeft,
   Bold,
@@ -17,6 +18,7 @@ import {
   User,
   Users,
 } from "lucide-react";
+import { Avatar } from "./Avatar";
 import { ComposerAttachmentChip } from "./AttachmentViews";
 import { ComposerColorMenus } from "./ComposerColorMenus";
 import { ComposerLinkMenu } from "./ComposerLinkMenu";
@@ -110,6 +112,15 @@ import {
   matchesAnyShortcut,
   type ShortcutId,
 } from "../shortcuts";
+import { useAppPrefs } from "../appPrefs";
+import {
+  addressBookWithMention,
+  ccAfterMentionEdit,
+  mentionChipHtml,
+  mentionChoices,
+  mentionQueryAtCaret,
+  removeMentionBesideCaret,
+} from "../mentions";
 import { allowReplyFieldFocus, replyFocusShouldStick, shouldFocusReplyOnButtonClick } from "../replyFocus";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { isUiPreviewEnv } from "../uiPreview";
@@ -372,6 +383,7 @@ export function Composer({
   value,
   onChange,
   onSend,
+  sendWithoutBody = false,
   onScheduleLater,
   scheduleHelp = null,
   onDraftReply,
@@ -398,6 +410,10 @@ export function Composer({
   onAddressingChange,
   replyMode,
   onReplyModeChange,
+  onForward,
+  focusRecipients = false,
+  focusBody = false,
+  addressMotion = null,
   hubspotDraftId = "compose",
   reviewKey,
   accountId,
@@ -413,6 +429,8 @@ export function Composer({
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  /** A forward can go out with only the original messages and no new note. */
+  sendWithoutBody?: boolean;
   onScheduleLater?: (sendAt: string) => void;
   scheduleHelp?: string | null;
   onDraftReply?: () => void;
@@ -439,6 +457,13 @@ export function Composer({
   onAddressingChange?: (next: AddressBook) => void;
   replyMode?: ReplyMode;
   onReplyModeChange?: (mode: ReplyMode) => void;
+  onForward?: (scope: "latest" | "thread") => void;
+  /** Open the To field and put the caret there. Used when a forward starts. */
+  focusRecipients?: boolean;
+  /** Put the caret in the message field. Used when a forward thread is reopened. */
+  focusBody?: boolean;
+  /** Plays the recipient line in or out with the forward thread. */
+  addressMotion?: "forward" | "back" | null;
   hubspotDraftId?: string;
   reviewKey?: string;
   accountId?: string;
@@ -475,6 +500,9 @@ export function Composer({
   const slashMenuRef = useRef<HTMLDivElement>(null);
   const slashActiveRef = useRef<HTMLButtonElement>(null);
   const slashDismissedQuery = useRef<string | null>(null);
+  const mentionMenuRef = useRef<HTMLDivElement>(null);
+  const mentionActiveRef = useRef<HTMLButtonElement>(null);
+  const mentionDismissedQuery = useRef<string | null>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const attachPrimaryRef = useRef<HTMLButtonElement>(null);
   const markdownPrimaryRef = useRef<HTMLButtonElement>(null);
@@ -488,6 +516,7 @@ export function Composer({
   /** Color and highlight stay on new characters until Default, a none swatch, or ⌘\. */
   const paintLocked = useRef(false);
   const editorSettings = useEditorSettings();
+  const mentionDropCc = useAppPrefs().mentionDropCc;
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
   const showHubSpot = hubspotAddressConfigured(hubspot.bccAddress) || hubspot.apiConfigured;
@@ -502,7 +531,41 @@ export function Composer({
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
   const [slashHighlight, setSlashHighlight] = useState(0);
-  const [addressingExpanded, setAddressingExpanded] = useState(false);
+  const [mentionQueryText, setMentionQueryText] = useState<string | null>(null);
+  const [mentionHighlight, setMentionHighlight] = useState(0);
+  const [mentionTip, setMentionTip] = useState<{ email: string; x: number; y: number } | null>(null);
+  const [addressingExpanded, setAddressingExpanded] = useState(focusRecipients);
+  useLayoutEffect(() => {
+    if (!focusRecipients) return;
+    const focusTo = () => {
+      const input = wrapRef.current?.querySelector<HTMLInputElement>("[data-recipient-key='to']");
+      if (!input || document.activeElement === input) return;
+      input.focus({ preventScroll: true });
+    };
+    focusTo();
+    const frame = window.requestAnimationFrame(focusTo);
+    const again = window.setTimeout(focusTo, 50);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(again);
+    };
+  }, [focusRecipients]);
+  useLayoutEffect(() => {
+    if (!focusBody || focusRecipients) return;
+    const focusEditor = () => {
+      const editor = ref.current;
+      if (!editor || document.activeElement === editor) return;
+      allowReplyFieldFocus();
+      editor.focus({ preventScroll: true });
+    };
+    focusEditor();
+    const frame = window.requestAnimationFrame(focusEditor);
+    const again = window.setTimeout(focusEditor, 50);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(again);
+    };
+  }, [focusBody, focusRecipients]);
   const [parked, setParked] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -631,6 +694,7 @@ export function Composer({
     emitHtmlChange();
     syncFormatStateNow();
     refreshSlash();
+    refreshMention();
   };
 
   const applyMarkdownTrigger = (root: HTMLElement, ch: string): boolean => {
@@ -645,6 +709,7 @@ export function Composer({
     emitHtmlChange();
     syncFormatStateNow();
     refreshSlash();
+    refreshMention();
     return true;
   };
 
@@ -664,8 +729,13 @@ export function Composer({
     if (!el) return;
     if (noticeKey) clearComposerSendFailure(noticeKey);
     const html = normalizeHtml(el.innerHTML);
+    const previous = lastValue.current;
     lastValue.current = html;
     onChange(html);
+    if (mentionDropCc && addressing && onAddressingChange && previous != null) {
+      const next = ccAfterMentionEdit(addressing, previous, html);
+      if (next !== addressing) onAddressingChange(next);
+    }
     resize();
   };
 
@@ -802,14 +872,17 @@ export function Composer({
 
   useEffect(() => {
     const onSel = () => {
-      if (!slashEnabled) return;
       const root = ref.current;
       if (!root) return;
       const selection = window.getSelection();
       if (!selection?.rangeCount) return;
       if (!root.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
-      const found = slashQueryAtCaret(root);
-      setSlashQueryText(found?.query ?? null);
+      if (slashEnabled) {
+        const found = slashQueryAtCaret(root);
+        setSlashQueryText(found?.query ?? null);
+      }
+      const mention = mentionQueryAtCaret(root);
+      setMentionQueryText(mention?.query ?? null);
     };
     document.addEventListener("selectionchange", onSel);
     return () => document.removeEventListener("selectionchange", onSel);
@@ -819,6 +892,7 @@ export function Composer({
     emitHtmlChange();
     syncFormatState();
     refreshSlash();
+    refreshMention();
   };
 
   const slashItems = slashEnabled && slashQueryText != null
@@ -835,6 +909,14 @@ export function Composer({
     slashItems.length > 0 && slashDismissedQuery.current !== slashQueryText;
   const slashActiveItem = slashItems[slashHighlight];
   const slashActiveId = slashActiveItem ? `slash-item-${slashActiveItem.id}` : undefined;
+  const mentionPeople =
+    mentionQueryText != null && !slashOpen && (people.length > 0 || Boolean(addressing))
+      ? mentionChoices(mentionQueryText, people, new Set(accountId ? [accountId] : []))
+      : [];
+  const mentionOpen = mentionPeople.length > 0 && mentionDismissedQuery.current !== mentionQueryText;
+  const mentionIndex = mentionPeople.length ? Math.min(mentionHighlight, mentionPeople.length - 1) : 0;
+  const mentionActive = mentionPeople[mentionIndex];
+  const mentionActiveId = mentionActive ? `mention-item-${mentionActive.email}` : undefined;
 
   const dismissSlash = () => {
     slashDismissedQuery.current = slashQueryText;
@@ -855,10 +937,23 @@ export function Composer({
     }
   }, [slashQueryText]);
 
+  useEffect(() => {
+    setMentionHighlight(0);
+    if (mentionQueryText == null) return;
+    if (mentionDismissedQuery.current != null && mentionDismissedQuery.current !== mentionQueryText) {
+      mentionDismissedQuery.current = null;
+    }
+  }, [mentionQueryText]);
+
   useLayoutEffect(() => {
     if (!slashOpen) return;
     slashActiveRef.current?.scrollIntoView({ block: "nearest" });
   }, [slashOpen, slashHighlight, slashItems.length]);
+
+  useLayoutEffect(() => {
+    if (!mentionOpen) return;
+    mentionActiveRef.current?.scrollIntoView({ block: "nearest" });
+  }, [mentionOpen, mentionIndex, mentionPeople.length]);
 
   const refreshSlash = () => {
     if (!slashEnabled) {
@@ -873,6 +968,16 @@ export function Composer({
     const found = slashQueryAtCaret(root);
     setSlashQueryText(found?.query ?? null);
     setSlashHighlight(0);
+  };
+
+  const refreshMention = () => {
+    const root = ref.current;
+    if (!root) {
+      setMentionQueryText(null);
+      return;
+    }
+    const found = mentionQueryAtCaret(root);
+    setMentionQueryText(found?.query ?? null);
   };
 
   const insertedOnKey = useRef(false);
@@ -908,6 +1013,7 @@ export function Composer({
     emitHtmlChange();
     syncFormatStateNow();
     refreshSlash();
+    refreshMention();
     return true;
   };
 
@@ -954,6 +1060,36 @@ export function Composer({
     }
     if (item.payload.kind === "draftReply") onDraftReply?.();
     slashDismissedQuery.current = null;
+  };
+
+  const dismissMention = () => {
+    mentionDismissedQuery.current = mentionQueryText;
+    setMentionQueryText(null);
+    setMentionTip(null);
+    ref.current?.focus();
+  };
+
+  const applyMention = (person: Person) => {
+    const root = ref.current;
+    if (!root || !person.email.includes("@")) return;
+    const found = mentionQueryAtCaret(root);
+    if (!found) return;
+    const range = rangeFromTextOffsets(root, found.start, found.end);
+    if (!range) return;
+    const email = person.email.trim().toLowerCase();
+    const self = accountId?.trim().toLowerCase();
+    const addedCc = Boolean(
+      addressing && onAddressingChange && email !== self && addressBookWithMention(addressing, email) !== addressing,
+    );
+    insertHtmlAtRange(root, range, mentionChipHtml(person, addedCc));
+    setMentionQueryText(null);
+    mentionDismissedQuery.current = null;
+    setMentionTip(null);
+    emitHtmlChange();
+    syncFormatStateNow();
+    if (addedCc && addressing && onAddressingChange) {
+      onAddressingChange(addressBookWithMention(addressing, email));
+    }
   };
 
   useEffect(() => {
@@ -1030,6 +1166,69 @@ export function Composer({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [slashOpen, slashItems, slashHighlight, slashQueryText]);
+
+  useEffect(() => {
+    if (!mentionOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (eventMatchesShortcut(e, "moveLineUp") || eventMatchesShortcut(e, "moveLineDown")) return;
+      const editor = ref.current;
+      const menu = mentionMenuRef.current;
+      const target = e.target;
+      const inside =
+        (target instanceof Node && (editor?.contains(target) || menu?.contains(target))) ||
+        document.activeElement === editor;
+      if (!inside && target instanceof Node && document.body.contains(target) && target !== document.body) {
+        if (e.key !== "Tab" && e.key !== "Escape") return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionHighlight((i) => (i + 1) % mentionPeople.length);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionHighlight((i) => (i - 1 + mentionPeople.length) % mentionPeople.length);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "Home") {
+        e.preventDefault();
+        setMentionHighlight(0);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "End") {
+        e.preventDefault();
+        setMentionHighlight(mentionPeople.length === 0 ? 0 : mentionPeople.length - 1);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "Tab" && e.shiftKey) {
+        e.preventDefault();
+        setMentionHighlight((i) => (i - 1 + mentionPeople.length) % mentionPeople.length);
+        editor?.focus();
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        const person = mentionPeople[mentionIndex];
+        if (!person) return;
+        e.preventDefault();
+        e.stopPropagation();
+        applyMention(person);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        dismissMention();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [mentionOpen, mentionPeople, mentionIndex, mentionQueryText, addressing, accountId]);
 
   const insertMergeTag = (token: string) => {
     const el = ref.current;
@@ -1234,7 +1433,8 @@ export function Composer({
       if (eventMatchesShortcut(event, "sendWithReview")) {
         event.preventDefault();
         event.stopPropagation();
-        if (!editorCanSend(value, pendingAttachments.length) || !hasRecipient(addressing)) return;
+        const bodyReady = sendWithoutBody || editorCanSend(value, pendingAttachments.length);
+        if (!bodyReady || !hasRecipient(addressing)) return;
         const current = composerReview(reviewKey, accountId);
         if (!reviewReady(accountId, current)) return;
         if (!current.enabled) setComposerReview(reviewKey, accountId, { enabled: true });
@@ -1243,9 +1443,10 @@ export function Composer({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [reviewKey, accountId, onSendReviewed, value, addressing, pendingAttachments.length]);
+  }, [reviewKey, accountId, onSendReviewed, value, addressing, pendingAttachments.length, sendWithoutBody]);
 
-  const sendReady = editorCanSend(value, pendingAttachments.length) && hasRecipient(addressing);
+  const sendReady =
+    (sendWithoutBody || editorCanSend(value, pendingAttachments.length)) && hasRecipient(addressing);
 
   const deliver = () => {
     if (!sendReady) return;
@@ -1422,7 +1623,14 @@ export function Composer({
 
   return (
     <div
-      className={expanded && dock === "reply" ? "composer-wrap is-expanded" : "composer-wrap"}
+      className={[
+        "composer-wrap",
+        expanded && dock === "reply" ? "is-expanded" : "",
+        addressMotion === "forward" ? "is-address-forward" : "",
+        addressMotion === "back" ? "is-address-back" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       ref={wrapRef}
       onFocusCapture={rememberOrigin}
       onClickCapture={(event) => {
@@ -1430,7 +1638,7 @@ export function Composer({
         const button = event.target instanceof Element ? event.target.closest("button") : null;
         if (!button) return;
         const ignored = Boolean(
-          button.closest(".composer-editor, .composer-confirm, .composer-prompt, .slash-menu, [data-z8l-menu]"),
+          button.closest(".composer-editor, .composer-confirm, .composer-prompt, .composer-pending, .slash-menu, [data-z8l-menu]"),
         );
         const focus = shouldFocusReplyOnButtonClick(
           {
@@ -1526,7 +1734,7 @@ export function Composer({
             {onReplyModeChange || dock === "reply" ? (
               <div className="composer-address-actions">
                 {onReplyModeChange ? (
-                  <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} />
+                  <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} onForward={onForward} />
                 ) : null}
                 {dock === "reply" ? (
                   <button
@@ -1739,6 +1947,60 @@ export function Composer({
               </div>
             </div>
           ) : null}
+          {mentionOpen ? (
+            <div
+              ref={mentionMenuRef}
+              id="mention-menu"
+              className="slash-menu mention-menu"
+              role="listbox"
+              aria-label="Mention a person"
+              aria-activedescendant={mentionActiveId}
+            >
+              <div className="slash-menu-head">
+                <span className="slash-menu-kicker">People</span>
+                <span className="mention-menu-note">Adds to Cc</span>
+              </div>
+              <div className="slash-menu-well">
+                <div className="slash-menu-list">
+                  {mentionPeople.map((person, index) => {
+                    const active = index === mentionIndex;
+                    const optionId = `mention-item-${person.email}`;
+                    return (
+                      <button
+                        key={person.email}
+                        id={optionId}
+                        ref={active ? mentionActiveRef : undefined}
+                        type="button"
+                        role="option"
+                        tabIndex={-1}
+                        aria-selected={active}
+                        className={active ? "slash-menu-item is-active" : "slash-menu-item"}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onMouseEnter={() => setMentionHighlight(index)}
+                        onClick={() => applyMention(person)}
+                      >
+                        <span className="slash-menu-icon">
+                          <Avatar person={person} size={16} title="" />
+                        </span>
+                        <span className="slash-menu-copy">
+                          <strong>{person.name}</strong>
+                          <em>{person.email}</em>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {mentionTip
+            ? createPortal(
+                <div className="mention-tip" style={{ left: mentionTip.x, top: mentionTip.y }} role="tooltip">
+                  {mentionTip.email}
+                </div>,
+                document.body,
+              )
+            : null}
           {suggestionPlaceholder ? (
             <span className="composer-ai-ph" key={suggestionPlaceholder} aria-hidden>
               <span className="composer-ai-ph-blur">{suggestionPlaceholder}</span>
@@ -1754,9 +2016,30 @@ export function Composer({
             lang="en"
             role="textbox"
             aria-multiline="true"
-            aria-expanded={slashOpen}
-            aria-controls={slashOpen ? "slash-menu" : undefined}
-            aria-activedescendant={slashOpen ? slashActiveId : undefined}
+            aria-expanded={slashOpen || mentionOpen}
+            aria-controls={slashOpen ? "slash-menu" : mentionOpen ? "mention-menu" : undefined}
+            aria-activedescendant={slashOpen ? slashActiveId : mentionOpen ? mentionActiveId : undefined}
+            onClick={(e) => {
+              const link = e.target instanceof Element ? e.target.closest("a.z8l-mention") : null;
+              if (link && e.currentTarget.contains(link)) e.preventDefault();
+            }}
+            onMouseOver={(e) => {
+              const link = e.target instanceof Element ? e.target.closest("a.z8l-mention") : null;
+              if (!link || !e.currentTarget.contains(link)) {
+                setMentionTip(null);
+                return;
+              }
+              const email = link.getAttribute("data-mention") ?? "";
+              if (!email) {
+                setMentionTip(null);
+                return;
+              }
+              const box = link.getBoundingClientRect();
+              const x = box.left + box.width / 2;
+              const y = box.top;
+              setMentionTip((prev) => (prev && prev.email === email && prev.x === x && prev.y === y ? prev : { email, x, y }));
+            }}
+            onMouseLeave={() => setMentionTip(null)}
             data-placeholder={suggestionPlaceholder ? "" : shownPlaceholder}
             suppressContentEditableWarning
             onPointerDown={() => {
@@ -1781,7 +2064,7 @@ export function Composer({
                 }
                 return;
               }
-              if (markdownPasteOpen || attachWarn || slashOpen) return;
+              if (markdownPasteOpen || attachWarn || slashOpen || mentionOpen) return;
               if (!editor) return;
               const tab = e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey;
               const indenting = eventMatchesShortcut(e, "indent");
@@ -1802,6 +2085,13 @@ export function Composer({
             onBeforeInput={(e) => {
               const root = ref.current;
               const native = e.nativeEvent;
+              if (
+                mentionOpen &&
+                (native.inputType === "insertParagraph" || native.inputType === "insertLineBreak")
+              ) {
+                e.preventDefault();
+                return;
+              }
               if (native.inputType === "historyUndo" || native.inputType === "historyRedo") {
                 e.preventDefault();
                 return;
@@ -1932,6 +2222,7 @@ export function Composer({
                 emitHtmlChange();
                 syncFormatStateNow();
                 refreshSlash();
+                refreshMention();
                 return;
               }
               emitChange();
@@ -1980,6 +2271,20 @@ export function Composer({
               syncFormatState();
             }}
             onKeyDown={(e) => {
+              if (
+                (e.key === "Backspace" || e.key === "Delete") &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !mentionOpen
+              ) {
+                const editor = ref.current;
+                if (editor && removeMentionBesideCaret(editor, e.key === "Backspace" ? "back" : "forward")) {
+                  e.preventDefault();
+                  emitChange();
+                  return;
+                }
+              }
               if (markdownPasteOpen) {
                 if (e.key === "Enter" || e.key === "Tab") {
                   e.preventDefault();
@@ -2060,7 +2365,8 @@ export function Composer({
                 !e.ctrlKey &&
                 !e.altKey &&
                 !e.nativeEvent.isComposing &&
-                !slashOpen
+                !slashOpen &&
+                !mentionOpen
               ) {
                 const editor = ref.current;
                 if (editor && continueComposerList(editor)) {
@@ -2072,6 +2378,7 @@ export function Composer({
               if (
                 eventMatchesShortcut(e, "acceptSuggestion") &&
                 !slashOpen &&
+                !mentionOpen &&
                 !markdownPasteOpen &&
                 !attachWarn &&
                 suggestionReady &&
@@ -2089,6 +2396,7 @@ export function Composer({
                 !e.ctrlKey &&
                 !e.defaultPrevented &&
                 !slashOpen &&
+                !mentionOpen &&
                 !markdownPasteOpen &&
                 !attachWarn
               ) {
@@ -2140,7 +2448,11 @@ export function Composer({
                 return;
               }
               if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-                if (e.nativeEvent.isComposing || slashOpen || markdownPasteOpen || attachWarn) return;
+                if (mentionOpen || slashOpen) {
+                  e.preventDefault();
+                  return;
+                }
+                if (e.nativeEvent.isComposing || markdownPasteOpen || attachWarn) return;
                 const editor = ref.current;
                 if (!editor || caretKeepsBrowserBreak(editor)) return;
                 e.preventDefault();

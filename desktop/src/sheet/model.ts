@@ -10,7 +10,38 @@ export type SheetCell = {
   t: string;
   /** Right-align numbers, dates and times. */
   n?: 1;
+  /** Index into `SheetData.looks` when this cell has a fill, font, or alignment. */
+  s?: number;
 };
+
+/** Visual style taken from the workbook. Colors are `#rrggbb`. */
+export type CellLook = {
+  b?: 1;
+  i?: 1;
+  /** Underline. */
+  u?: 1;
+  c?: string;
+  f?: string;
+  a?: "left" | "center" | "right";
+  /** Font size in pixels when it differs from the default. */
+  z?: number;
+  /** The cell wraps text onto extra lines. */
+  w?: 1;
+};
+
+/** A picture anchored to a cell. Offsets and size are pixels. `src` is a data URL. */
+export type SheetImage = {
+  r: number;
+  c: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  src: string;
+};
+
+/** A merged block. `r` and `c` are the top-left cell. `rows` and `cols` include that cell. */
+export type SheetMerge = { r: number; c: number; rows: number; cols: number };
 
 /** Row index -> (column index -> cell). Row and column indexes are 0-based. */
 export type SheetRows = Map<number, Map<number, SheetCell>>;
@@ -27,6 +58,14 @@ export type SheetData = {
   colCount: number;
   /** True for Excel files: the viewer shows column letters. */
   letters: boolean;
+  /** Parallel to the file's cell style list. Missing entries have no extra look. */
+  looks?: (CellLook | undefined)[];
+  merges?: SheetMerge[];
+  /** Excel column width in pixels, by column. Missing entries use the text width. */
+  colPx?: number[];
+  /** Row height in pixels. Missing when every row uses the viewer default. */
+  rowPx?: number[];
+  images?: SheetImage[];
 };
 
 export type Workbook = {

@@ -225,6 +225,17 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           ) : null}
         </GeneralSection>
 
+        <GeneralSection
+          kicker="Compose"
+          note="An @ name adds that person to Cc. With this on, deleting that name removes them from Cc. A person who was already on Cc stays."
+        >
+          <ToggleRow
+            label="Remove from Cc when the @ name is deleted"
+            on={prefs.mentionDropCc}
+            onChange={(on) => patchAppPrefs({ mentionDropCc: on })}
+          />
+        </GeneralSection>
+
         <DownloadFolderSetting />
 
         <LocalSearchSetting />

@@ -111,3 +111,14 @@ export function scoreFields(fields: ScoreField[], query: string): { score: numbe
   }
   return { score, indexes: [...indexes].sort((a, b) => a - b) };
 }
+
+/**
+ * Palette score for one mail row.
+ * Equal title matches share a score, so the palette can put the newer thread first.
+ * A body-only row keeps its index order. A floor of 40 keeps that group visible.
+ */
+export function mailRowScore(titleScore: number, index: number, hasTitleMatch: boolean): number {
+  if (titleScore > 0) return titleScore;
+  const base = hasTitleMatch ? 0 : 40;
+  return base - index * 0.001;
+}

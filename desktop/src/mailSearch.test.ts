@@ -24,6 +24,8 @@ const {
   activeMailToken,
   includeInSearch,
   mailMatches,
+  emailCompletion,
+  emailGhostSuffix,
   mailOperatorSuggestions,
   readRecentSearches,
   rememberRecentSearch,
@@ -167,6 +169,32 @@ test("type: and filename: are operators with their own suggestions", () => {
   // A finished type needs no suggestion: the Files section already shows the result.
   assert.deepEqual(mailOperatorSuggestions("invoice type:pdf", input), []);
   assert.deepEqual(mailOperatorSuggestions("filename:lease", input), []);
+});
+
+test("a typed prefix completes the rest of the email", () => {
+  assert.equal(emailGhostSuffix("vivian", "vivianyan@milesight.com"), "yan@milesight.com");
+  assert.equal(emailGhostSuffix("Vivian", "vivianyan@milesight.com"), "yan@milesight.com");
+  assert.equal(emailGhostSuffix("vivian ", "vivianyan@milesight.com"), null);
+  assert.equal(emailGhostSuffix("yan", "vivianyan@milesight.com"), null);
+  assert.equal(emailGhostSuffix("vivianyan@milesight.com", "vivianyan@milesight.com"), null);
+  assert.equal(emailGhostSuffix("", "vivianyan@milesight.com"), null);
+});
+
+test("search completes one address and Tab runs from: or to:", () => {
+  const people = [
+    { name: "Vivian Yan", email: "vivianyan@milesight.com" },
+    { name: "Vivian Cole", email: "vivian.cole@example.com" },
+    { name: "Sam", email: "sam@example.com" },
+  ];
+  const hit = emailCompletion("vivian", people);
+  assert.equal(hit?.email, "vivian.cole@example.com");
+  assert.equal(hit?.suffix, ".cole@example.com");
+  assert.equal(hit?.apply, "from:vivian.cole@example.com");
+  assert.equal(emailCompletion("from:vivianyan", people)?.apply, "from:vivianyan@milesight.com");
+  assert.equal(emailCompletion("to:sam", people)?.apply, "to:sam@example.com");
+  assert.equal(emailCompletion("vivian budget", people), null);
+  assert.equal(emailCompletion("label:vivian", people), null);
+  assert.equal(emailCompletion("sam@", people)?.suffix, "example.com");
 });
 
 test("⌘↵ filters the thread list by the files a thread holds", () => {

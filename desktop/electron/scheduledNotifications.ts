@@ -45,6 +45,15 @@ function nativePath() {
   return helperBinary("libz8l_snooze_notify.dylib");
 }
 
+function bind(loaded: KoffiLib, definition: string): KoffiFn | undefined {
+  try {
+    return loaded.func(definition);
+  } catch {
+    log("missing helper symbol", { definition });
+    return undefined;
+  }
+}
+
 function loadLibrary() {
   if (process.platform !== "darwin") return null;
   const file = nativePath();
@@ -64,6 +73,9 @@ function loadLibrary() {
       ),
       cancel: loaded.func("int z8l_cancel_snooze(const char *id)"),
       cancelAll: loaded.func("int z8l_cancel_all_snoozes()"),
+      cancelMail: bind(loaded, "int z8l_cancel_mail(const char *ids)"),
+      cancelAllMail: bind(loaded, "int z8l_cancel_all_mail()"),
+      writeDelivered: bind(loaded, "int z8l_write_delivered_mail(const char *path)"),
       take: loaded.func("int z8l_take_activation(char *out, int length)"),
       recent: loaded.func("int z8l_recent_delivered(double maxAge, char *out, int length)"),
     };
@@ -229,6 +241,53 @@ export async function cancelAllSnoozeNotifications(): Promise<SnoozeScheduleResu
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, reason: "failed", detail };
+  }
+}
+
+/** Remove delivered mail banners for these conversation or Gmail thread ids. */
+export async function cancelMailNotifications(conversationIDs: readonly string[]): Promise<SnoozeScheduleResult> {
+  const api = native();
+  if (!api?.cancelMail) return { ok: false, reason: "unavailable" };
+  const ids = [...new Set(conversationIDs.map((id) => id.trim()).filter((id) => id.length > 0 && !id.includes("\n")))];
+  if (ids.length === 0) return { ok: true };
+  try {
+    await callAsync(api.cancelMail, ids.join("\n"));
+    log("cleared mail banners", { count: ids.length });
+    return { ok: true };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: "failed", detail };
+  }
+}
+
+/** Remove every delivered banner except a snooze reminder. */
+export async function cancelAllMailNotifications(): Promise<SnoozeScheduleResult> {
+  const api = native();
+  if (!api?.cancelAllMail) return { ok: false, reason: "unavailable" };
+  try {
+    await callAsync(api.cancelAllMail);
+    log("cleared every mail banner");
+    return { ok: true };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: "failed", detail };
+  }
+}
+
+/** Ids of delivered mail banners. Snooze reminders are left out. Empty when the helper is missing. */
+export async function deliveredMailNotificationIDs(): Promise<string[]> {
+  const api = native();
+  if (!api?.writeDelivered) return [];
+  const file = path.join(app.getPath("userData"), "delivered-mail-ids");
+  try {
+    const code = await callAsync(api.writeDelivered, file);
+    if (code !== 0) return [];
+    const text = fs.readFileSync(file, "utf8");
+    return [...new Set(text.split("\n").map((line) => line.trim()).filter(Boolean))];
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    log("delivered list failed", { detail });
+    return [];
   }
 }
 

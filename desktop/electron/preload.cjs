@@ -232,6 +232,8 @@ contextBridge.exposeInMainWorld("z8l", {
   scheduleSnoozeNotification: (payload) => ipcRenderer.invoke("z8l:schedule-snooze-notification", payload),
   cancelSnoozeNotification: (id) => ipcRenderer.invoke("z8l:cancel-snooze-notification", id),
   cancelAllSnoozeNotifications: () => ipcRenderer.invoke("z8l:cancel-all-snooze-notifications"),
+  deliveredMailNotificationIDs: () => ipcRenderer.invoke("z8l:delivered-mail-notifications"),
+  dismissMailNotifications: (payload) => ipcRenderer.invoke("z8l:dismiss-mail-notifications", payload),
   postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
   typing: () => ipcRenderer.invoke("z8l:typing"),
   setTyping: (payload) => ipcRenderer.send("z8l:typing-set", payload),

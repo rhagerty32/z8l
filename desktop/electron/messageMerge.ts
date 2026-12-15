@@ -4,7 +4,10 @@ import type { Message } from "./types.js";
 function keepFullBody(prev: Message | undefined, next: Message): Message {
   if (!prev) return next;
   // A full fetch whose .ics is a named attachment (no inline data) keeps the invite parsed earlier.
-  if (!next.isPartial) return prev.invite && !next.invite ? { ...next, invite: prev.invite } : next;
+  if (!next.isPartial) {
+    const full = prev.invite && !next.invite ? { ...next, invite: prev.invite } : next;
+    return keepResolvedInlineHtml(prev, full);
+  }
   if (prev.isPartial) return keepKnownFiles(prev, next);
   return {
     ...prev,
@@ -37,6 +40,33 @@ export function mergeMessages(
  * A Gmail message's parts never change. A later metadata sync has none, so it keeps the file list an
  * earlier attachment-search fetch found, and the files stay findable.
  */
+function hasResolvedImage(html: string): boolean {
+  return /(?:z8l-blob:\/\/|data:image\/)/i.test(html);
+}
+
+function hasUnresolvedCid(html: string): boolean {
+  return /\bcid:/i.test(html);
+}
+
+/**
+ * A text-first fetch still carries `cid:` until the image bytes arrive. That pass must not replace
+ * HTML that already shows those pictures, or the bubble paints them and then swaps in the broken tile.
+ * A later pass whose images resolved has no `cid:` left, so it still wins.
+ */
+function preferResolvedHtml(prev: string | undefined, next: string | undefined): string | undefined {
+  if (!prev || !next) return next;
+  if (!hasUnresolvedCid(next) || !hasResolvedImage(prev)) return next;
+  return prev;
+}
+
+function keepResolvedInlineHtml(prev: Message, next: Message): Message {
+  if (next.isDraft) return next;
+  const htmlBody = preferResolvedHtml(prev.htmlBody, next.htmlBody);
+  const rawHtmlBody = preferResolvedHtml(prev.rawHtmlBody, next.rawHtmlBody);
+  if (htmlBody === next.htmlBody && rawHtmlBody === next.rawHtmlBody) return next;
+  return { ...next, htmlBody, rawHtmlBody };
+}
+
 function keepKnownFiles(prev: Message | undefined, next: Message): Message {
   let merged = next;
   if (prev?.attachments.length && !next.attachments.length && next.isPartial) {

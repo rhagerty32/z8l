@@ -1,4 +1,5 @@
 import { BoundedCache } from "./boundedCache.ts";
+import { settleMentionLinks } from "./mentions.ts";
 
 export type HeadingTag = "p" | "h1" | "h2" | "h3" | "h4";
 
@@ -167,6 +168,7 @@ export function emailHtmlFromEditor(html: string): string {
     if (!text && !div.querySelector("br")) div.appendChild(doc.createElement("br"));
     paragraph.replaceWith(div);
   }
+  settleMentionLinks(doc.body);
   const inner = doc.body.innerHTML.trim();
   if (!inner) return "";
   return `<div dir="ltr">${inner}</div>`;

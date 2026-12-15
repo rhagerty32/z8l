@@ -12,7 +12,11 @@ import type { ReplyMode } from "./RecipientEditor";
 const OPTIONS: { value: ReplyMode; label: string; icon: typeof Reply }[] = [
   { value: "replyAll", label: "Reply all", icon: ReplyAll },
   { value: "reply", label: "Reply", icon: Reply },
-  { value: "forward", label: "Forward", icon: Forward },
+];
+
+const FORWARD_OPTIONS: { value: "latest" | "thread"; label: string }[] = [
+  { value: "latest", label: "Latest message" },
+  { value: "thread", label: "Entire thread" },
 ];
 
 
@@ -35,9 +39,11 @@ function menuItems(root: ParentNode | null): HTMLButtonElement[] {
 export function ReplyModeMenu({
   value,
   onChange,
+  onForward,
 }: {
   value: ReplyMode;
   onChange: (mode: ReplyMode) => void;
+  onForward?: (scope: "latest" | "thread") => void;
 }) {
   const previewSeed = useRef(isUiPreviewEnv() ? replyPreview() : REPLY_PREVIEW_OFF).current;
   const [open, setOpen] = useState(() => previewSeed.mode === "home" || previewSeed.mode === "focus");
@@ -49,6 +55,8 @@ export function ReplyModeMenu({
   const restoreFocus = useRef(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onForwardRef = useRef(onForward);
+  onForwardRef.current = onForward;
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
   const current = value === "reply" ? "Reply" : value === "forward" ? "Forward" : "Reply all";
 
@@ -218,6 +226,12 @@ export function ReplyModeMenu({
         const item = active >= 0 ? list[active] : list.find((el) => el.getAttribute("aria-checked") === "true");
         const mode = item?.getAttribute("data-reply-mode-value");
         if (mode === "reply" || mode === "replyAll" || mode === "forward") select(mode);
+        if (mode === "forward-latest" || mode === "forward-thread") {
+          const scope = mode === "forward-thread" ? "thread" : "latest";
+          if (onForwardRef.current) onForwardRef.current(scope);
+          else select("forward");
+          if (onForwardRef.current) close(true);
+        }
       }
     };
     window.addEventListener("mousedown", onPointerDown);
@@ -320,6 +334,33 @@ export function ReplyModeMenu({
                     </button>
                   );
                 })}
+              </div>
+              <div className="reply-mode-kicker is-next">Forward</div>
+              <div className="reply-mode-list">
+                {FORWARD_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="menuitem"
+                    data-reply-mode-item=""
+                    data-reply-mode-value={`forward-${option.value}`}
+                    tabIndex={-1}
+                    className="reply-mode-option"
+                    onClick={() => {
+                      if (onForwardRef.current) {
+                        onForwardRef.current(option.value);
+                        close(true);
+                        return;
+                      }
+                      select("forward");
+                    }}
+                  >
+                    <span className="reply-mode-option-icon">
+                      <Forward size={14} strokeWidth={1.75} />
+                    </span>
+                    <span className="reply-mode-option-label">{option.label}</span>
+                  </button>
+                ))}
               </div>
             </div>,
             document.body,

@@ -41,6 +41,7 @@ export const UI_SETTING_KEYS = [
   "z8l.layoutWidthBreakpoint",
   "z8l.verticalSplitRatio",
   "z8l.backfill",
+  "z8l.mentionDropCc",
   "z8l.unreadShowDot",
   "z8l.unreadShowBackground",
   "z8l.unreadBold",

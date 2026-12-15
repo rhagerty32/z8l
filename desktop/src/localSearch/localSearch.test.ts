@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Conversation } from "../types.ts";
-import { localIndexActivity, type Hit } from "./port.ts";
+import { indexPassSettled, localIndexActivity, type Hit } from "./port.ts";
 import { localFirstIds, mergeAfter } from "./remoteMerge.ts";
 import { stableMerge, toLocalMail } from "./toPaletteMail.ts";
 
@@ -64,6 +64,29 @@ test("the sidebar index bar is a percentage of the mailbox, and stays hidden for
   const embedding = localIndexActivity({ ...base, backfillDone: true, recentPassComplete: true, threadsIndexed: 4200, chunksEmbedded: 50, chunksTotal: 200 });
   assert.equal(embedding?.percent, 25);
   assert.equal(localIndexActivity({ ...base, backfillDone: true, recentPassComplete: true, threadsIndexed: 4200, chunksEmbedded: 150, chunksTotal: 200 }), null);
+});
+
+test("the complete state waits until the pass is finished, not until the indexer catches the mail stored so far", () => {
+  const base = {
+    type: "capabilities" as const,
+    fts: true,
+    semantic: false,
+    recentPassComplete: false,
+    backfillDone: false,
+    threadsIndexed: 900,
+    threadsGoal: 1000,
+    chunksEmbedded: 0,
+    chunksTotal: 0,
+  };
+  assert.equal(indexPassSettled(base), false, "an open pass is still indexing");
+  assert.equal(indexPassSettled({ ...base, threadsIndexed: 990, threadsGoal: 1000 }), false, "100 threads left is not complete");
+  assert.equal(indexPassSettled({ ...base, fts: false, backfillDone: true }), false);
+  assert.equal(indexPassSettled({ ...base, backfillDone: true, recentPassComplete: true, threadsIndexed: 1000 }), true);
+  assert.equal(
+    indexPassSettled({ ...base, backfillDone: true, recentPassComplete: true, threadsIndexed: 1000, chunksEmbedded: 50, chunksTotal: 200 }),
+    false,
+    "a large embedding backlog is still work",
+  );
 });
 
 test("localFirstIds is a no-op when the local index isn't connected (Gmail search unchanged)", async () => {

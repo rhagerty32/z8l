@@ -209,6 +209,100 @@ public func z8l_cancel_all_snoozes() -> Int32 {
   return 0
 }
 
+private func mailTokens(_ packed: String) -> Set<String> {
+  Set(
+    packed
+      .split(whereSeparator: { $0 == "\n" || $0 == "\0" })
+      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+  )
+}
+
+private func matchesMailToken(_ note: UNNotification, tokens: Set<String>) -> Bool {
+  let identifier = note.request.identifier
+  if identifier.hasPrefix(prefix) { return false }
+  if tokens.contains(identifier) { return true }
+  if identifier.hasPrefix(mailPrefix) {
+    let bare = String(identifier.dropFirst(mailPrefix.count))
+    if tokens.contains(bare) { return true }
+  }
+  let info = note.request.content.userInfo
+  for key in ["conversationID", "threadId", "threadID", "gmailThreadID"] {
+    if let value = info[key] as? String, tokens.contains(value) { return true }
+  }
+  return false
+}
+
+/// Remove delivered mail banners for these conversation or thread ids. Snooze reminders stay.
+@_cdecl("z8l_cancel_mail")
+public func z8l_cancel_mail(_ packed: UnsafePointer<CChar>?) -> Int32 {
+  let tokens = mailTokens(cString(packed))
+  if tokens.isEmpty { return 0 }
+  DispatchQueue.global(qos: .userInitiated).async {
+    let center = UNUserNotificationCenter.current()
+    let identifiers = tokens.flatMap { ["\(mailPrefix)\($0)", $0] }
+    center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    center.getDeliveredNotifications { notes in
+      let extra = notes.filter { matchesMailToken($0, tokens: tokens) }.map(\.request.identifier)
+      if !extra.isEmpty {
+        center.removeDeliveredNotifications(withIdentifiers: extra)
+      }
+    }
+  }
+  return 0
+}
+
+/// Remove every delivered banner except a snooze reminder. Pending snooze requests stay.
+@_cdecl("z8l_cancel_all_mail")
+public func z8l_cancel_all_mail() -> Int32 {
+  DispatchQueue.global(qos: .userInitiated).async {
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { notes in
+      let ids = notes.map(\.request.identifier).filter { !$0.hasPrefix(prefix) }
+      if !ids.isEmpty {
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+      }
+    }
+  }
+  return 0
+}
+
+/// Write one token per line: the mail id, plus any conversation or thread id stored on the banner.
+@_cdecl("z8l_write_delivered_mail")
+public func z8l_write_delivered_mail(_ path: UnsafePointer<CChar>?) -> Int32 {
+  let file = cString(path)
+  if file.isEmpty { return -1 }
+  let sem = DispatchSemaphore(value: 0)
+  var lines: [String] = []
+  let center = UNUserNotificationCenter.current()
+  center.getDeliveredNotifications { notes in
+    for note in notes {
+      let identifier = note.request.identifier
+      if identifier.hasPrefix(prefix) { continue }
+      if identifier.hasPrefix(mailPrefix) {
+        lines.append(String(identifier.dropFirst(mailPrefix.count)))
+      } else {
+        lines.append(identifier)
+      }
+      let info = note.request.content.userInfo
+      for key in ["conversationID", "threadId", "threadID", "gmailThreadID"] {
+        if let value = info[key] as? String {
+          let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmed.isEmpty { lines.append(trimmed) }
+        }
+      }
+    }
+    sem.signal()
+  }
+  if sem.wait(timeout: .now() + 4) == .timedOut { return -1 }
+  do {
+    try lines.joined(separator: "\n").write(to: URL(fileURLWithPath: file), atomically: true, encoding: .utf8)
+    return 0
+  } catch {
+    return -1
+  }
+}
+
 @_cdecl("z8l_take_activation")
 public func z8l_take_activation(_ out: UnsafeMutablePointer<CChar>?, _ length: Int32) -> Int32 {
   let path = lock.withLock { activationPath }

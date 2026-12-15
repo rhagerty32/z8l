@@ -1,0 +1,30 @@
+/**
+ * A finished send names the thread it landed in.
+ * Follow that thread when it is the one on screen, or when the one on screen is gone.
+ * Leave a different open email, and a new message the user already started, alone.
+ */
+export function followSyncFocus(input: {
+  focusId: string | null;
+  openId: string | null;
+  readingClosed: boolean;
+  composing: boolean;
+  openStillPresent: boolean;
+}): boolean {
+  if (!input.focusId || input.composing) return false;
+  if (input.readingClosed || !input.openId || !input.openStillPresent) return true;
+  return input.openId === input.focusId;
+}
+
+/**
+ * A mailbox sync may move the list cursor. It must not replace the email on screen.
+ * The cursor moves only when the reading pane is closed, or when that email is gone.
+ */
+export function selectedIdAfterSync(input: {
+  openId: string | null;
+  readingClosed: boolean;
+  stillPresent: boolean;
+  listedPick: string | null;
+}): string | null {
+  if (!input.readingClosed && input.openId && input.stillPresent) return input.openId;
+  return input.listedPick;
+}

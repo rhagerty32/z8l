@@ -130,6 +130,14 @@ test("click and keys on a plain picture open it", () => {
   root.remove();
 });
 
+test("a cid src that already painted is left alone", () => {
+  const src = "cid:a399c97f-2809-40c5-b801-ed2ea3ce9654";
+  const { root, measure } = body(`<img src="${src}">`, { [src]: { width: 640, height: 360 } });
+  assert.equal(syncInlineImages(root, "Ana", measure).length, 1);
+  assert.equal(root.querySelector("[data-inline-img-broken]"), null);
+  root.remove();
+});
+
 test("a cid that isn't in the message becomes the quiet tile, without retry", () => {
   const { root, measure } = body(`<p>x</p><img src="cid:image002.png@01DA"><p>y</p>`, {});
   assert.equal(syncInlineImages(root, "Theo", measure).length, 0);

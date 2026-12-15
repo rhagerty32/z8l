@@ -37,12 +37,17 @@ import {
   primeNotificationCenter,
   requestNotificationPermission,
   setNotificationOpenHandler,
+  dismissAllMailNotifications,
+  dismissMailNotifications,
   showDesktopNotification,
   type DesktopNotificationPayload,
 } from "./notifications.js";
 import {
+  cancelAllMailNotifications,
   cancelAllSnoozeNotifications,
+  cancelMailNotifications,
   cancelSnoozeNotification,
+  deliveredMailNotificationIDs,
   followSnoozeNotificationClick,
   installClickRecorder,
   notificationActivationPath,
@@ -801,6 +806,19 @@ function registerIpc() {
     return cancelSnoozeNotification(String(conversationID ?? ""));
   });
   ipcMain.handle("z8l:cancel-all-snooze-notifications", () => cancelAllSnoozeNotifications());
+  ipcMain.handle("z8l:delivered-mail-notifications", () => deliveredMailNotificationIDs());
+  ipcMain.handle("z8l:dismiss-mail-notifications", (_event, payload: { clearAll?: boolean; conversationIDs?: unknown }) => {
+    const clearAll = payload?.clearAll === true;
+    const ids = Array.isArray(payload?.conversationIDs)
+      ? payload.conversationIDs.filter((id): id is string => typeof id === "string")
+      : [];
+    if (clearAll) {
+      dismissAllMailNotifications();
+      return cancelAllMailNotifications();
+    }
+    dismissMailNotifications(ids);
+    return cancelMailNotifications(ids);
+  });
   ipcMain.handle("z8l:mail-watch-prefs", (_event, payload: MailWatchPrefs) => {
     const next: MailWatchPrefs = {
       enabled: payload?.enabled !== false,
@@ -888,6 +906,10 @@ function installAppMenu() {
       ],
     },
     ...keymapMenus(),
+    {
+      label: "View",
+      submenu: [{ role: "toggleDevTools" }],
+    },
     {
       label: "Window",
       submenu: isMac

@@ -19,6 +19,15 @@ export type ThreadIdPage = {
 
 const PAGE_SIZE = 50;
 
+/** First screen of a list the user just opened. The rest of the fill follows at `PAGE_SIZE`. */
+export const FIRST_LIST_ROWS = 20;
+
+/** A short first page so the list on screen can paint before the long fill. */
+export function firstListQuery(query: OlderQuery): OlderQuery {
+  if (query.pageSize <= FIRST_LIST_ROWS) return query;
+  return { ...query, pageSize: FIRST_LIST_ROWS };
+}
+
 /**
  * Threads of one list to download before the user scrolls there. This is metadata
  * only (headers and a snippet). Full bodies stay on open. At about 1KB a message,

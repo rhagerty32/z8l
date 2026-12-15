@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   cacheUncachedThreads,
   localCapabilities,
@@ -42,14 +42,16 @@ export function useLocalSearch(deferredQuery: string): LocalSearchState {
     () =>
       onLocalResults((message) => {
         if (message.requestId !== latest.current) return;
-        setHeld((prev) => {
-          const base: Held =
-            prev && prev.requestId === message.requestId
-              ? prev
-              : { requestId: message.requestId, query: sentQuery.current, exact: null, final: null };
-          if (message.stage === "exact") return { ...base, exact: message.hits, postFilters: message.postFilters };
-          const merged = stableMerge(base.exact ?? prev?.final ?? [], message.hits, anchor.current);
-          return { ...base, final: merged, postFilters: message.postFilters };
+        startTransition(() => {
+          setHeld((prev) => {
+            const base: Held =
+              prev && prev.requestId === message.requestId
+                ? prev
+                : { requestId: message.requestId, query: sentQuery.current, exact: null, final: null };
+            if (message.stage === "exact") return { ...base, exact: message.hits, postFilters: message.postFilters };
+            const merged = stableMerge(base.exact ?? prev?.final ?? [], message.hits, anchor.current);
+            return { ...base, final: merged, postFilters: message.postFilters };
+          });
         });
       }),
     [],

@@ -121,6 +121,35 @@ test("a later metadata sync keeps the file list the search found; a full load st
   assert.equal(mergeMessages([withFiles!], [full], true)[0]!.attachments[0]!.id, "full-att");
 });
 
+test("a text-first refetch keeps HTML whose images already resolved", () => {
+  const prev: Message = {
+    id: "m1",
+    conversationID: "c1",
+    from: "ana@example.com",
+    sentAt: "2026-12-10T21:35:00.000Z",
+    body: "Could you help me with this?",
+    recipientEmails: ["me@example.com"],
+    attachments: [],
+    isPartial: false,
+    htmlBody: '<p>Could you help me with this?</p><img src="z8l-blob://local/abc.png">',
+    rawHtmlBody: '<p>Could you help me with this?</p><img src="z8l-blob://local/abc.png">',
+  };
+  const textFirst: Message = {
+    ...prev,
+    htmlBody: '<p>Could you help me with this?</p><img src="cid:a399c97f-2809-40c5-b801-ed2ea3ce9654">',
+    rawHtmlBody: '<p>Could you help me with this?</p><img src="cid:a399c97f-2809-40c5-b801-ed2ea3ce9654">',
+  };
+  const kept = mergeMessages([prev], [textFirst], true)[0]!;
+  assert.match(kept.htmlBody ?? "", /z8l-blob:\/\/local\/abc\.png/);
+  assert.match(kept.rawHtmlBody ?? "", /z8l-blob:\/\/local\/abc\.png/);
+  const resolved: Message = {
+    ...prev,
+    htmlBody: '<p>Could you help me with this?</p><img src="z8l-blob://local/def.png">',
+    rawHtmlBody: '<p>Could you help me with this?</p><img src="z8l-blob://local/def.png">',
+  };
+  assert.match(mergeMessages([prev], [resolved], true)[0]!.htmlBody ?? "", /z8l-blob:\/\/local\/def\.png/);
+});
+
 test("threadsNeedingFiles: new threads and cached partial ones, not full ones or ones already fetched", () => {
   const cache = {
     conversations: [

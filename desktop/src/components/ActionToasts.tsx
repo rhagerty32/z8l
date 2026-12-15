@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   dismissActionToast,
@@ -44,6 +44,60 @@ export function focusLatestActionToast(): boolean {
 
 const LEAVE_MS = 320;
 
+type ToastFrame = { left: number; width: number };
+
+/** The list card, not the grid track. The track includes the gutter beside the thread. */
+function listToastFrame(): ToastFrame | null {
+  const pane = document.querySelector<HTMLElement>(".list-pane");
+  if (!pane || pane.getClientRects().length === 0) return null;
+  const rect = pane.getBoundingClientRect();
+  if (rect.width < 40) return null;
+  return { left: rect.left, width: rect.width };
+}
+
+function useListToastFrame(active: boolean): ToastFrame | null {
+  const [frame, setFrame] = useState<ToastFrame | null>(null);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    let pane: HTMLElement | null = null;
+    const measure = () => {
+      const next = document.querySelector<HTMLElement>(".list-pane");
+      if (next !== pane) {
+        if (pane) observer.unobserve(pane);
+        pane = next;
+        if (pane) observer.observe(pane);
+      }
+      const nextFrame = listToastFrame();
+      setFrame((prev) => {
+        if (!nextFrame && !prev) return prev;
+        if (
+          nextFrame &&
+          prev &&
+          Math.abs(prev.left - nextFrame.left) < 0.5 &&
+          Math.abs(prev.width - nextFrame.width) < 0.5
+        ) {
+          return prev;
+        }
+        return nextFrame;
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    const shell = document.querySelector(".shell");
+    const gap = document.querySelector('[data-slot="sidebar-gap"]');
+    if (shell) observer.observe(shell);
+    if (gap) observer.observe(gap);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [active]);
+
+  return frame;
+}
+
 function ToastSpinner() {
   return (
     <span className="action-toast-spinner" aria-hidden="true">
@@ -79,6 +133,7 @@ export function ActionToasts() {
   useShortcutBindings();
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
+  const listFrame = useListToastFrame(prefs.layoutMode !== "single" && shown.length > 0);
 
   useLayoutEffect(() => {
     if (prefs.layoutMode !== "single" || !prefs.sidebarOpen || popThreadQuery()) {
@@ -129,7 +184,17 @@ export function ActionToasts() {
   }, [shown]);
 
   const pile = shown.length === 0 ? null : (
-    <div className={sidebarAnchor ? "action-toasts is-sidebar-dock" : "action-toasts"}>
+    <div
+      className={sidebarAnchor ? "action-toasts is-sidebar-dock" : "action-toasts"}
+      style={
+        !sidebarAnchor && listFrame
+          ? ({
+              "--toast-left": `${listFrame.left}px`,
+              "--toast-width": `${listFrame.width}px`,
+            } as CSSProperties)
+          : undefined
+      }
+    >
       <div
         className="action-toast-stack"
         onMouseEnter={() => {

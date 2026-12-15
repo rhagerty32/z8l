@@ -164,6 +164,24 @@ test("a forwarded outlook chain becomes separate messages, oldest first, and kee
   }
 });
 
+test("an outlook reply that quotes the first message is not a forward", () => {
+  const raw = `<div>Can you please remove the discount?</div><div id="divRplyFwdMsg"><font><b>From:</b> Lorenzo Melone &lt;LMelone@evolutionpgs.com&gt;<br><b>Sent:</b> Tuesday, December 8, 2026 5:15 PM<br><b>To:</b> Ryan Hagerty<br><b>Subject:</b> RevPass – Site Revenue Share</font><div>Below is the current breakdown.</div></div>`;
+  assert.equal(parseForwardedThread(raw).length, 0);
+  const chain = `<div>The split is wrong.</div><div id="divRplyFwdMsg"><font><b>From:</b> Lorenzo Melone &lt;LMelone@evolutionpgs.com&gt;<br><b>Sent:</b> Thursday, December 10, 2026 1:15 PM<br><b>To:</b> Ryan Hagerty<br><b>Subject:</b> Re: RevPass – Site Revenue Share</font><div>Please remove the allowance.</div><div id="x_divRplyFwdMsg"><font><b>From:</b> Lorenzo Melone &lt;LMelone@evolutionpgs.com&gt;<br><b>Sent:</b> Tuesday, December 8, 2026 5:15 PM<br><b>To:</b> Ryan Hagerty<br><b>Subject:</b> RevPass – Site Revenue Share</font><div>Below is the current breakdown.</div></div></div>`;
+  assert.equal(parseForwardedThread(chain).length, 0);
+  const plain = [
+    "Can you please remove the discount?",
+    "",
+    "From: Lorenzo Melone <LMelone@evolutionpgs.com>",
+    "Sent: Tuesday, December 8, 2026 5:15 PM",
+    "To: Ryan Hagerty",
+    "Subject: RevPass – Site Revenue Share",
+    "",
+    "Below is the current breakdown.",
+  ].join("\n");
+  assert.equal(parseForwardedThread(plain).length, 0);
+});
+
 test("an outlook reply quote stays out of the forwarded row", () => {
   const raw = `<div>I'm not sure a discount makes sense.</div><div id="divRplyFwdMsg"><font><b>From:</b> Cooper Young &lt;cooper@spotparking.com&gt;<br><b>Sent:</b> Tuesday, December 15, 2026 9:58 AM<br><b>To:</b> Moiz Ali<br><b>Subject:</b> Re: ACTION NEEDED: Final Report</font><div>I hope there is some remedy for that.</div></div>`;
   assert.equal(parseForwardedThread(raw).length, 0);

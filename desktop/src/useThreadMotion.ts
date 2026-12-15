@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { MotionRow, PresenceEntry } from "./threadMotion";
-import type { ScrollAnchor } from "./threadMotionAnchor";
+import { releaseAnchor, type ScrollAnchor } from "./threadMotionAnchor";
 import { reducedMotion, threadMotionRuntime } from "./threadMotionLoader";
 import type { PresentedItem } from "./threadDisplay";
 import type { Message } from "./types";
@@ -50,8 +50,10 @@ export function useThreadMotion(args: {
   findOpen: boolean;
   filesView: boolean;
   isOwn: (message: Message) => boolean;
+  /** Row captured before this render. Holding it keeps a scroll-up in place. */
+  readingAnchor: RefObject<{ key: string; offset: number } | null>;
 }) {
-  const { threadID, presented, scroller, stickToBottom, findOpen, filesView, isOwn } = args;
+  const { threadID, presented, scroller, stickToBottom, findOpen, filesView, isOwn, readingAnchor } = args;
   const liveEntries = presented.map((item) => ({ key: item.id, item, exiting: false }));
   const [presence, setPresence] = useState<{ threadID: string; entries: ThreadPresenceEntry[] }>(() => ({
     threadID,
@@ -100,13 +102,19 @@ export function useThreadMotion(args: {
     committed.current = { threadID, presented, filesView };
     if (!plan) return;
     if (!root || !rt || !plan.animate) {
+      // A bulk sync update does not animate. Drop a bottom hold so it cannot
+      // pull a reader who already scrolled up.
+      if (root && !stickToBottom.current) releaseAnchor(root);
       if (plan.showNewMessagePill) setPill((count) => count + plan.newMessageCount);
       return;
     }
     const find = (key: string) => root.querySelector<HTMLElement>(motionSelector(key));
     const rowsNow = [...root.querySelectorAll<HTMLElement>(`[${MOTION_ROW_ATTR}]`)];
     let anchor: ScrollAnchor;
-    if (plan.pinToBottom) anchor = { kind: "bottom" };
+    const saved = readingAnchor.current;
+    // Re-read the flag. The reader may have scrolled up after this render decided to pin.
+    if (plan.pinToBottom && stickToBottom.current) anchor = { kind: "bottom" };
+    else if (saved) anchor = { kind: "element", key: saved.key, offset: saved.offset };
     else {
       const picked = rt.pickViewportAnchor(root, rowsNow, (el) => el.getAttribute(MOTION_ROW_ATTR));
       anchor = picked ? { kind: "element", key: picked.key, offset: picked.offset } : { kind: "none" };
@@ -146,7 +154,7 @@ export function useThreadMotion(args: {
     }
     rt.holdAnchor(root, anchor, rt.THREAD_MOTION_MS + 40, find);
     if (plan.showNewMessagePill) setPill((count) => count + plan.newMessageCount);
-  }, [threadID, presented, filesView, entries, scroller]);
+  }, [threadID, presented, filesView, entries, scroller, readingAnchor, stickToBottom]);
 
   // Reaching the bottom clears the pill.
   useEffect(() => {

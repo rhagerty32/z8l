@@ -20,6 +20,7 @@ import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortc
 import { defaultInboxNav, mailboxListTitle, resolveNav } from "../inboxSort";
 import { desktopAPI } from "../desktopApi";
 import { backfillWire } from "../backfillPlan";
+import { backTopWanted } from "../listBackTop";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
@@ -313,10 +314,35 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const rowHeightRef = useRef(rowHeight);
   rowHeightRef.current = rowHeight;
 
+  const backTopShown = useRef(false);
+  const backTopLeaveTimer = useRef(0);
+  const [backTop, setBackTop] = useState<"off" | "on" | "leaving">("off");
+
+  const syncBackTop = useCallback((scrollTop: number) => {
+    const wanted = backTopWanted(scrollTop, rowHeightRef.current, backTopShown.current);
+    if (wanted === backTopShown.current) return;
+    backTopShown.current = wanted;
+    window.clearTimeout(backTopLeaveTimer.current);
+    if (wanted) {
+      setBackTop("on");
+      return;
+    }
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) {
+      setBackTop("off");
+      return;
+    }
+    setBackTop("leaving");
+    backTopLeaveTimer.current = window.setTimeout(() => {
+      if (!backTopShown.current) setBackTop("off");
+    }, 420);
+  }, []);
+
   const measureWindow = useCallback(() => {
     const scroller = scrollRef.current;
     const rows = rowsRef.current;
     if (!scroller) return;
+    syncBackTop(scroller.scrollTop);
     const rowHeight = rowHeightRef.current;
     const rowsTop = rows ? rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : 0;
     geometry.current = { offset: rowsTop, viewport: scroller.clientHeight };
@@ -333,7 +359,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     const row = list[index];
     if (!row) return;
     scrollAnchor.current = { id: row.id, offset: rowsTop + index * rowHeight - scroller.scrollTop };
-  }, []);
+  }, [syncBackTop]);
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -361,6 +387,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   useLayoutEffect(() => {
     measureWindow();
   }, [measureWindow, rowHeight]);
+
+  useEffect(() => () => window.clearTimeout(backTopLeaveTimer.current), []);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -829,6 +857,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
         </div>
       ) : null}
       {multi.ids.length > 0 ? <SelectionBar ids={multi.ids} /> : null}
+      <div className="list-scroll-wrap">
       <div className="list-scroll" ref={scrollRef}>
         {listed.length === 0 ? (
           firstSyncFailed ? null : listStillRemote || vacant.tone === "loading" ? (
@@ -897,6 +926,24 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             )}
           </div>
         ) : null}
+      </div>
+      {backTop !== "off" ? (
+        <div className="list-back-top-slot">
+          <button
+            className={backTop === "leaving" ? "list-back-top is-leaving" : "list-back-top"}
+            type="button"
+            onClick={() => {
+              const scroller = scrollRef.current;
+              if (!scroller) return;
+              const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+              scroller.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+            }}
+          >
+            <Icon name="chevronUp" size={14} />
+            Back to top
+          </button>
+        </div>
+      ) : null}
       </div>
       {menu ? (
         (() => {
@@ -1451,6 +1498,8 @@ function openForwardFromList(conversation: Conversation) {
   const parentID = conversation.forwardParentID;
   const sourceIDs = conversation.forwardSourceIDs ?? [];
   if (!parentID || sourceIDs.length === 0) return;
+  // The row is already the open subthread. Another click would replay the lift.
+  if (getForwardListFocus() === conversation.id && getForwardOpenParent() === parentID) return;
   requestForwardOpen(parentID, sourceIDs);
   if (getState().selectedID !== parentID) actions().selectConversation(parentID);
 }

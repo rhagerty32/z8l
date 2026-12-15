@@ -95,7 +95,14 @@ import {
 } from "./mailWatchMain.js";
 import { NotificationOpenRouter } from "./notificationOpenRouter.js";
 import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
-import { contactOverridesPath } from "./paths.js";
+import { contactOverridesPath, prefsPath } from "./paths.js";
+import {
+  capturePlacement,
+  launchFrame,
+  readWindowPlacement,
+  writeWindowPlacement,
+  type DisplayBox,
+} from "./windowPlacement.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
 import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
@@ -310,11 +317,75 @@ function attachHistorySwipe(win: BrowserWindow) {
   });
 }
 
+function currentDisplays(): DisplayBox[] {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((display) => ({
+    id: display.id,
+    primary: display.id === primaryId,
+    bounds: display.bounds,
+    workArea: display.workArea,
+  }));
+}
+
+function saveMainWindowPlacement() {
+  const win = liveMainWindow();
+  if (!win) return;
+  const displays = currentDisplays();
+  // A minimized window reports a dock-sized frame. Match the display from the normal frame instead.
+  const visible = win.isMinimized() ? win.getNormalBounds() : win.getBounds();
+  const matched = screen.getDisplayMatching(visible);
+  const display = displays.find((item) => item.id === matched.id) ?? {
+    id: matched.id,
+    primary: matched.id === screen.getPrimaryDisplay().id,
+    bounds: matched.bounds,
+    workArea: matched.workArea,
+  };
+  try {
+    writeWindowPlacement(
+      prefsPath(),
+      capturePlacement({
+        normal: win.getNormalBounds(),
+        maximized: win.isMaximized(),
+        fullscreen: win.isFullScreen(),
+        display,
+      }),
+    );
+  } catch (error) {
+    console.log("[z8l] window placement save failed:", error instanceof Error ? error.message : error);
+  }
+}
+
+/** Keep the last frame on disk. Quit and "Restart to update" read it on the next launch. */
+function attachWindowPlacement(win: BrowserWindow) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      saveMainWindowPlacement();
+    }, 400);
+    timer.unref?.();
+  };
+  win.on("move", schedule);
+  win.on("resize", schedule);
+  win.on("maximize", schedule);
+  win.on("unmaximize", schedule);
+  win.on("enter-full-screen", schedule);
+  win.on("leave-full-screen", schedule);
+  win.on("close", () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    saveMainWindowPlacement();
+  });
+}
+
 function createWindow() {
   const icon = loadAppIcon(prefsStore.load().appIcon);
+  const frame = launchFrame(readWindowPlacement(prefsPath()), currentDisplays());
   const win = new BrowserWindow({
-    width: 1280,
-    height: 840,
+    width: frame.width,
+    height: frame.height,
+    ...(frame.x != null && frame.y != null ? { x: frame.x, y: frame.y } : {}),
     minWidth: 880,
     minHeight: 560,
     title: "z8l",
@@ -333,6 +404,8 @@ function createWindow() {
   }
 
   mainWindow = win;
+  if (frame.fullscreen) win.setFullScreen(true);
+  else if (frame.maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
   // A load or reload drops the renderer's listeners. It says when it is listening again.
   // Only a main-frame document load counts; email iframes and in-page navigations do not.
@@ -354,6 +427,7 @@ function createWindow() {
   });
   ignoreDroppedFileNavigation(win);
   closeKeepsAppRunning(win);
+  attachWindowPlacement(win);
   attachDisplayWatch(win);
   attachHistorySwipe(win);
   attachEditorKeyBridge(win);
@@ -1053,6 +1127,7 @@ let apnsQuietSent = false;
 
 app.on("before-quit", (event) => {
   markQuitting();
+  saveMainWindowPlacement();
   if (mailWatchProcess) return;
   prepareQuitWithStagedUpdate();
   for (const timer of dragReleaseTimers.values()) clearTimeout(timer);

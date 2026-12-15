@@ -447,8 +447,6 @@ export function KeyboardHelp({
             ))}
           </div>
         )}
-        <footer className="keyboard-help-footer">
-        </footer>
       </div>
     </div>,
     document.body,

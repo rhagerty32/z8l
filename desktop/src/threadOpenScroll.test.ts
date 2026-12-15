@@ -5,6 +5,7 @@ import {
   decideThreadOpenScrollTarget,
   firstUnreadMessageId,
   scrollTopForFirstUnread,
+  settleThreadStick,
   shouldPinThreadOnResize,
 } from "./threadOpenScroll.ts";
 
@@ -68,6 +69,37 @@ test("short trailing unread can stay pinned to the bottom", () => {
 test("scroll top for first unread aligns the message top", () => {
   assert.equal(scrollTopForFirstUnread(320), 320);
   assert.equal(scrollTopForFirstUnread(12, 8), 4);
+});
+
+test("an upward move leaves the bottom inside the slack", () => {
+  const next = settleThreadStick({ distanceFromBottom: 24, movedUp: true, detached: false });
+  assert.equal(next.stickToBottom, false);
+  assert.equal(next.detached, true);
+  assert.equal(next.blockResizePin, true);
+});
+
+test("a detached reader stays up until the floor", () => {
+  const mid = settleThreadStick({ distanceFromBottom: 24, movedUp: false, detached: true });
+  assert.equal(mid.stickToBottom, false);
+  assert.equal(mid.detached, true);
+  const floor = settleThreadStick({ distanceFromBottom: 0, movedUp: false, detached: true });
+  assert.equal(floor.stickToBottom, true);
+  assert.equal(floor.detached, false);
+  assert.equal(floor.blockResizePin, false);
+});
+
+test("near the bottom without an upward move still sticks", () => {
+  const next = settleThreadStick({ distanceFromBottom: 24, movedUp: false, detached: false });
+  assert.equal(next.stickToBottom, true);
+  assert.equal(next.detached, false);
+  assert.equal(next.blockResizePin, false);
+});
+
+test("far from the bottom does not stick", () => {
+  const next = settleThreadStick({ distanceFromBottom: 80, movedUp: false, detached: false });
+  assert.equal(next.stickToBottom, false);
+  assert.equal(next.detached, false);
+  assert.equal(next.blockResizePin, true);
 });
 
 test("resize pin is blocked while anchored on first unread", () => {

@@ -10,7 +10,7 @@ import { UnsubscribeBar } from "./UnsubscribeBar";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads } from "./ForwardPanel";
 import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph";
-import { consumeForwardClose, consumeForwardOpen, getForwardNavigation, getForwardOpenRequest, subscribeForwardOpen } from "../forwardOpenRequest";
+import { consumeForwardClose, consumeForwardOpen, getForwardNavigation, getForwardOpenRequest, sameForwardSources, subscribeForwardOpen } from "../forwardOpenRequest";
 import { setForwardListFocus, setForwardOpenParent } from "../forwardListFocus";
 import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, type ForwardedNote } from "../emailHtml";
 import { emailFromLinkClick } from "../messageLinks";
@@ -96,8 +96,10 @@ import {
   elementOffsetInScroller,
   firstUnreadMessageId,
   scrollTopForFirstUnread,
+  settleThreadStick,
   shouldPinThreadOnResize,
 } from "../threadOpenScroll";
+import { anchorHeld, applyAnchor, isApplyingAnchor, pickViewportAnchor, releaseAnchor } from "../threadMotionAnchor";
 import type { Conversation, Message, Person } from "../types";
 import { inviteBodyPlan } from "../invites/inviteBody";
 import { isCalendarAttachment } from "../invites/inviteAttachments";
@@ -554,9 +556,39 @@ export function Thread({
   const userTookMainScroll = useRef(false);
   const stickToBottom = useRef(true);
   const blockResizePin = useRef(false);
+  /** The reader moved up. Mail updates must not pull the pane back to the latest message. */
+  const userDetached = useRef(false);
+  const readingAnchor = useRef<{ key: string; offset: number } | null>(null);
+  const lastScrollTop = useRef(0);
+  const programmaticScroll = useRef(false);
+  const detachFromBottom = (el: HTMLElement) => {
+    userDetached.current = true;
+    stickToBottom.current = false;
+    blockResizePin.current = true;
+    releaseAnchor(el);
+  };
+  const assignScrollTop = (el: HTMLElement, top: number) => {
+    programmaticScroll.current = true;
+    el.scrollTop = top;
+    programmaticScroll.current = false;
+    lastScrollTop.current = el.scrollTop;
+  };
+  const captureReadingAnchor = (el: HTMLElement) => {
+    const rows = [...el.querySelectorAll<HTMLElement>("[data-motion-row]")];
+    readingAnchor.current = pickViewportAnchor(el, rows, (node) => node.getAttribute("data-motion-row"));
+  };
+  const restoreReadingPlace = (el: HTMLElement) => {
+    const saved = readingAnchor.current;
+    if (!saved) return;
+    applyAnchor(el, { kind: "element", key: saved.key, offset: saved.offset }, (key) =>
+      el.querySelector<HTMLElement>(`[data-motion-row="${CSS.escape(key)}"]`),
+    );
+  };
   const forwardOpenRef = useRef(false);
   forwardOpenRef.current = forwardPanel != null;
   const showForward = (sourceIDs: string[]) => {
+    // A second click on the subthread that is already open must not replay the lift.
+    if (forwardPanel && !closingForward.current && sameForwardSources(forwardPanel.sourceIDs, sourceIDs)) return;
     window.clearTimeout(liftTimer.current);
     window.clearTimeout(motionTimer.current);
     scrollHold.current?.();
@@ -629,7 +661,7 @@ export function Thread({
     // on the closed letter instead of stopping high and snapping down.
     userTookMainScroll.current = false;
     window.clearTimeout(motionTimer.current);
-    motionTimer.current = window.setTimeout(() => setForwardMotion(false), 740);
+    motionTimer.current = window.setTimeout(() => setForwardMotion(false), 500);
     flushSync(() => {
       setForwardClosing(true);
       setForwardMotion(true);
@@ -648,7 +680,7 @@ export function Thread({
       split.style.transition = "";
     }
     flushSync(() => setForwardLift(false));
-    playForwardChromeMorph(before, "out", 720);
+    playForwardChromeMorph(before, "out", 480);
     liftTimer.current = window.setTimeout(() => {
       releaseScroll();
       closingForward.current = false;
@@ -658,7 +690,7 @@ export function Thread({
       setForwardClosing(false);
       setForwardPanel(null);
       setForwardArmed(false);
-    }, 740);
+    }, 500);
   };
   useEffect(() => () => {
     window.clearTimeout(liftTimer.current);
@@ -760,7 +792,10 @@ export function Thread({
       if (!(hit instanceof Element)) return;
       const pane = threadScrollPane(hit, stage);
       if (!pane || pane.scrollHeight <= pane.clientHeight + 1) return;
-      if (pane.classList.contains("thread-depth-main")) userTookMainScroll.current = true;
+      if (pane.classList.contains("thread-depth-main")) {
+        userTookMainScroll.current = true;
+        if (wheelDeltaY(event, pane.clientHeight) < 0 && pane.scrollTop > 0) detachFromBottom(pane);
+      }
       pane.scrollTop += wheelDeltaY(event, pane.clientHeight);
       event.preventDefault();
     };
@@ -917,12 +952,20 @@ export function Thread({
     if (!el) return;
     if (threadView === "files") {
       messagesScrollTop.current = el.scrollTop;
-      el.scrollTop = 0;
+      detachFromBottom(el);
+      assignScrollTop(el, 0);
       return;
     }
     if (messagesScrollTop.current !== null) {
-      el.scrollTop = messagesScrollTop.current;
+      assignScrollTop(el, messagesScrollTop.current);
       messagesScrollTop.current = null;
+      if (threadScrolledToEnd(el)) {
+        userDetached.current = false;
+        stickToBottom.current = true;
+        blockResizePin.current = false;
+      } else {
+        captureReadingAnchor(el);
+      }
     }
   }, [threadView]);
   useEffect(() => {
@@ -1002,19 +1045,30 @@ export function Thread({
     firstUnreadID: string | null;
     done: boolean;
   } | null>(null);
-  const openedThreadID = useRef(conversation.id);
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
-  if (openedThreadID.current !== conversation.id) {
-    openedThreadID.current = conversation.id;
-    stickToBottom.current = true;
+  const filesViewRef = useRef(false);
+  filesViewRef.current = threadView === "files";
+  // Each open starts with an empty pending value. This pass runs once.
+  // Later mail updates see done and leave the scroll position alone.
+  if (openScrollPending.current?.threadID !== conversation.id) {
     const firstUnreadID = firstUnreadMessageId(messages, allMessages);
     openScrollPending.current = {
       threadID: conversation.id,
       firstUnreadID,
       done: false,
     };
+    stickToBottom.current = true;
     blockResizePin.current = firstUnreadID !== null;
+    userDetached.current = false;
+    readingAnchor.current = null;
+    lastScrollTop.current = 0;
+  } else if (openScrollPending.current && !openScrollPending.current.done && openScrollPending.current.firstUnreadID === null) {
+    const lateUnread = firstUnreadMessageId(messages, allMessages);
+    if (lateUnread) {
+      openScrollPending.current.firstUnreadID = lateUnread;
+      blockResizePin.current = true;
+    }
   }
   const motion = useThreadMotion({
     threadID: conversation.id,
@@ -1024,6 +1078,7 @@ export function Thread({
     findOpen,
     filesView: threadView === "files",
     isOwn: (message) => isOwnMessage(message, selfEmails),
+    readingAnchor,
   });
 
   const searchTerms = useMemo(() => {
@@ -1120,11 +1175,13 @@ export function Thread({
     if (attachSeed.mode !== "off") return;
     if (htmlSeed.mode !== "off") return;
     if (rawSeed.mode !== "off" && rawSeed.mode !== "return") return;
-    if (!pending || pending.threadID !== conversation.id) {
-      scrollThreadToEnd(el);
+    if (!pending || pending.threadID !== conversation.id || pending.done) return;
+    // Motion may have pinned this commit already. The open pass owns the scroll until it finishes.
+    releaseAnchor(el);
+    if (userDetached.current) {
+      pending.done = true;
       return;
     }
-    if (pending.done) return;
 
     const firstUnreadID = pending.firstUnreadID;
     if (firstUnreadID) {
@@ -1134,22 +1191,19 @@ export function Thread({
       if (branch && branch.entries.length >= 3 && !expandedBranchIDs.has(branch.id)) return;
     }
 
-    pending.done = true;
-
     if (!firstUnreadID) {
+      if (messages.length === 0) return;
+      pending.done = true;
       stickToBottom.current = true;
       blockResizePin.current = false;
-      scrollThreadToEnd(el);
+      assignScrollTop(el, el.scrollHeight);
       return;
     }
 
     const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(firstUnreadID)}"]`);
-    if (!messageEl) {
-      stickToBottom.current = true;
-      blockResizePin.current = false;
-      scrollThreadToEnd(el);
-      return;
-    }
+    if (!messageEl) return;
+
+    pending.done = true;
 
     const scrollerBox = el.getBoundingClientRect();
     const messageBox = messageEl.getBoundingClientRect();
@@ -1163,19 +1217,23 @@ export function Thread({
     if (scrollTarget === "bottom") {
       stickToBottom.current = true;
       blockResizePin.current = false;
-      scrollThreadToEnd(el);
+      userDetached.current = false;
+      assignScrollTop(el, el.scrollHeight);
       return;
     }
 
     stickToBottom.current = false;
     blockResizePin.current = true;
-    el.scrollTop = scrollTopForFirstUnread(offsetTop);
+    userDetached.current = true;
+    assignScrollTop(el, scrollTopForFirstUnread(offsetTop));
+    captureReadingAnchor(el);
   }, [
     conversation.id,
     expandedDigestIDs,
     expandedBranchIDs,
     presented,
     items,
+    messages,
     personSeed,
     attachSeed,
     htmlSeed,
@@ -1187,17 +1245,39 @@ export function Thread({
     const el = scroller.current;
     growing.current = false;
     if (!el) return;
+    if (threadView === "files") {
+      rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
+      return;
+    }
+    const pending = openScrollPending.current;
+    const opening = Boolean(pending && pending.threadID === conversation.id && !pending.done);
     const prev = rangeAnchor.current;
-    if (rangeStart !== prev.start && prev.height > 0) el.scrollTop += el.scrollHeight - prev.height;
+    const startChanged = rangeStart !== prev.start && prev.height > 0;
+    const followBottom =
+      !opening &&
+      !anchorHeld(el) &&
+      !forwardOpenRef.current &&
+      shouldPinThreadOnResize({
+        stickToBottom: stickToBottom.current,
+        blockResizePin: blockResizePin.current,
+        findOpen: findOpenRef.current,
+      });
+    if (followBottom) {
+      assignScrollTop(el, el.scrollHeight);
+    } else if (!anchorHeld(el)) {
+      if (startChanged) assignScrollTop(el, el.scrollTop + el.scrollHeight - prev.height);
+      if (!opening && !stickToBottom.current) restoreReadingPlace(el);
+    }
     rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
-  }, [rangeStart, rangeEnd]);
+  }, [rangeStart, rangeEnd, presented, conversation.id, threadView]);
 
   // Park the return bar from layout, not from the screen position. A transform is already
   // applied while the subthread is open, and the letter below the bar can still grow.
   useLayoutEffect(() => {
     if (!forwardPanel || closingForward.current) return;
     const stage = scroller.current?.closest<HTMLElement>(".thread-stage");
-    if (!stage || !parkForwardSeam(stage)) return;
+    const pinScroll = !userDetached.current && !userTookMainScroll.current;
+    if (!stage || !parkForwardSeam(stage, pinScroll)) return;
     if (forwardLift || forwardArmed) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     setForwardArmed(true);
@@ -1216,10 +1296,10 @@ export function Thread({
       window.clearTimeout(motionTimer.current);
       userTookMainScroll.current = false;
       setForwardMotion(true);
-      motionTimer.current = window.setTimeout(() => setForwardMotion(false), 740);
+      motionTimer.current = window.setTimeout(() => setForwardMotion(false), 500);
       window.requestAnimationFrame(() => {
         if (liftGen.current !== gen) return;
-        playForwardChromeMorph(before, "in", 720);
+        playForwardChromeMorph(before, "in", 480);
       });
     });
     return () => window.cancelAnimationFrame(frame);
@@ -1233,7 +1313,7 @@ export function Thread({
     if (!stage) return;
     const observer = new ResizeObserver(() => {
       if (closingForward.current || !stage.classList.contains("is-lifted")) return;
-      if (userTookMainScroll.current) return;
+      if (userTookMainScroll.current || userDetached.current) return;
       parkForwardSeam(stage);
     });
     observer.observe(inner);
@@ -1253,9 +1333,30 @@ export function Thread({
     const el = scroller.current;
     if (!el) return;
     const onScroll = () => {
-      const atEnd = threadScrolledToEnd(el);
-      stickToBottom.current = atEnd;
-      if (atEnd) blockResizePin.current = false;
+      if (programmaticScroll.current || isApplyingAnchor()) {
+        lastScrollTop.current = el.scrollTop;
+        return;
+      }
+      const distance = el.scrollHeight - el.clientHeight - el.scrollTop;
+      const movedUp = el.scrollTop < lastScrollTop.current - 1;
+      lastScrollTop.current = el.scrollTop;
+      if (movedUp) releaseAnchor(el);
+      const next = settleThreadStick({
+        distanceFromBottom: distance,
+        movedUp,
+        detached: userDetached.current,
+      });
+      userDetached.current = next.detached;
+      stickToBottom.current = next.stickToBottom;
+      blockResizePin.current = next.blockResizePin;
+      if (next.detached) {
+        const pending = openScrollPending.current;
+        if (pending?.threadID === conversation.id) pending.done = true;
+        captureReadingAnchor(el);
+      } else if (next.stickToBottom) {
+        readingAnchor.current = null;
+        releaseAnchor(el);
+      }
       noteThreadScrolling();
       if (growing.current) return;
       const pane = windowRef.current;
@@ -1269,39 +1370,57 @@ export function Thread({
         setExtraNewer((count) => count + THREAD_OPEN_ROWS);
       }
     };
-    const onWheel = () => {
+    const onWheel = (event: WheelEvent) => {
       noteThreadScrolling();
-      if (el.closest(".thread-stage")?.classList.contains("is-motion")) userTookMainScroll.current = true;
+      const stage = el.closest<HTMLElement>(".thread-stage");
+      const pane = event.target instanceof Element && stage ? threadScrollPane(event.target, stage) : el;
+      if (pane === el && event.deltaY < 0 && el.scrollTop > 0) detachFromBottom(el);
+      if (stage?.classList.contains("is-motion")) userTookMainScroll.current = true;
     };
     const onKey = (event: KeyboardEvent) => {
       if (!isThreadScrollKey(event)) return;
+      if (
+        (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home") &&
+        el.scrollTop > 0
+      ) {
+        detachFromBottom(el);
+      }
       if (el.closest(".thread-stage")?.classList.contains("is-motion")) userTookMainScroll.current = true;
     };
+    const onTouchMove = () => {
+      // Stop a bottom hold before the touch scroll lands. The scroll event detaches if it moved up.
+      releaseAnchor(el);
+    };
     const pinIfStuck = () => {
-      if (forwardOpenRef.current) return;
+      if (filesViewRef.current || anchorHeld(el)) return;
+      if (forwardOpenRef.current && !userDetached.current && !userTookMainScroll.current) return;
       if (
-        !shouldPinThreadOnResize({
+        shouldPinThreadOnResize({
           stickToBottom: stickToBottom.current,
           blockResizePin: blockResizePin.current,
           findOpen: findOpenRef.current,
         })
       ) {
+        assignScrollTop(el, el.scrollHeight);
         return;
       }
-      scrollThreadToEnd(el);
+      if (!stickToBottom.current) restoreReadingPlace(el);
     };
+    lastScrollTop.current = el.scrollTop;
     const inner = el.firstElementChild;
     const ro = new ResizeObserver(pinIfStuck);
     ro.observe(el);
     if (inner instanceof HTMLElement) ro.observe(inner);
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("keydown", onKey);
     el.addEventListener("load", pinIfStuck, true);
     return () => {
       ro.disconnect();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("keydown", onKey);
       el.removeEventListener("load", pinIfStuck, true);
       window.clearTimeout(threadScrollIdle);
@@ -2070,13 +2189,13 @@ function pinSeamToBottom(seam: HTMLElement, main: HTMLElement) {
 }
 
 /** Place the return bar 12px from the top of the stage. Returns false when the bar is not laid out yet. */
-function parkForwardSeam(stage: HTMLElement): boolean {
+function parkForwardSeam(stage: HTMLElement, pinScroll = true): boolean {
   const seam = stage.querySelector<HTMLElement>(".forward-break.is-open-target");
   const main = stage.querySelector<HTMLElement>(".thread-depth-main");
   if (!seam || !main || seam.offsetHeight < 2) return false;
   // The slide only moves the bar. The scroll stays on the bottom of the letter,
-  // including while the bar is already lifted.
-  pinSeamToBottom(seam, main);
+  // including while the bar is already lifted. A reader who scrolled up keeps that place.
+  if (pinScroll) pinSeamToBottom(seam, main);
   const park = 12;
   const visible = seamVisibleY(seam, stage);
   stage.style.setProperty("--split-above", `${Math.max(0, visible - park)}px`);
@@ -2112,10 +2231,6 @@ function isThreadScrollKey(event: KeyboardEvent) {
     || event.key === "Home"
     || event.key === "End"
     || event.key === " ";
-}
-
-function scrollThreadToEnd(el: HTMLElement) {
-  el.scrollTop = el.scrollHeight;
 }
 
 function threadScrolledToEnd(el: HTMLElement) {

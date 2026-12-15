@@ -263,7 +263,9 @@ function parsePlainForwarded(text: string): ForwardedNote[] {
       cuts.push(index);
       continue;
     }
-    if (/^from\s*:/i.test(trimmed) && headerWindow(lines, index) && !replySubject(lines, index)) cuts.push(index);
+    if (/^from\s*:/i.test(trimmed) && headerWindow(lines, index) && forwardHeaderCut(lines, index)) {
+      cuts.push(index);
+    }
   }
   if (!cuts.length) return [];
   const notes: ForwardedNote[] = [];
@@ -291,11 +293,41 @@ function headerWindow(lines: string[], index: number): boolean {
   return (window.includes("sent:") || window.includes("date:")) && (window.includes("to:") || window.includes("subject:"));
 }
 
-/** Outlook writes Re: on a normal reply quote. That quote is not a forwarded letter. */
-function replySubject(lines: string[], index: number): boolean {
+/**
+ * A From/Sent/To block is a forwarded letter when its subject is Fw: or Fwd:,
+ * or when it sits under such a letter. A bare subject is the quoted reply.
+ * Outlook leaves Re: off the first message in a thread.
+ */
+function forwardHeaderCut(lines: string[], index: number): boolean {
+  const subject = headerSubject(lines, index);
+  if (!subject || isReplySubject(subject)) return false;
+  if (isForwardSubject(subject)) return true;
+  return earlierForward(lines, index);
+}
+
+function headerSubject(lines: string[], index: number): string {
   const window = lines.slice(index, index + 12).join("\n");
-  const subject = window.match(/subject\s*:\s*(.+)/i)?.[1]?.trim() ?? "";
+  return window.match(/subject\s*:\s*(.+)/i)?.[1]?.trim() ?? "";
+}
+
+function isReplySubject(subject: string): boolean {
   return /^re\s*:/i.test(subject);
+}
+
+function isForwardSubject(subject: string): boolean {
+  return /^(?:fw|fwd)\s*:/i.test(subject);
+}
+
+/** A forward banner or an Fw: header above this line opens the chain. */
+function earlierForward(lines: string[], index: number): boolean {
+  for (let cursor = 0; cursor < index; cursor++) {
+    const trimmed = (lines[cursor] ?? "").trim();
+    if (isForwardBanner(trimmed)) return true;
+    if (/^from\s*:/i.test(trimmed) && headerWindow(lines, cursor) && isForwardSubject(headerSubject(lines, cursor))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function bodyLinesAfterHeader(lines: string[]): string {
@@ -382,9 +414,28 @@ function forwardLabelElements(doc: Document): HTMLElement[] {
 function headerFollows(el: HTMLElement): boolean {
   const text = followingText(el, 900);
   if (!/(?:sent|date)\s*:/i.test(text) || !/(?:to|cc|subject)\s*:/i.test(text)) return false;
-  // A Re: header is the quoted reply. It is already a message in the thread.
   const subject = text.match(/subject\s*:\s*([^\n\r]{0,300})/i)?.[1]?.trim() ?? "";
-  return subject.length > 0 && !/^re\s*:/i.test(subject);
+  // A Re: header is the quoted reply. It is already a message in the thread.
+  // A bare subject is that reply too, unless it sits inside an Fw: letter.
+  if (!subject || isReplySubject(subject)) return false;
+  if (isForwardSubject(subject)) return true;
+  return nestedInForward(el);
+}
+
+function nestedInForward(el: HTMLElement): boolean {
+  let parent = el.parentElement;
+  while (parent) {
+    for (const label of parent.querySelectorAll("b, strong")) {
+      if (!(label instanceof HTMLElement) || label === el || label.contains(el)) continue;
+      const position = label.compareDocumentPosition(el);
+      if (!(position & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (!/^from:$/i.test((label.textContent ?? "").replace(/\s+/g, " ").trim())) continue;
+      const subject = followingText(label, 900).match(/subject\s*:\s*([^\n\r]{0,300})/i)?.[1]?.trim() ?? "";
+      if (isForwardSubject(subject)) return true;
+    }
+    parent = parent.parentElement;
+  }
+  return false;
 }
 
 function followingText(el: HTMLElement, max: number): string {

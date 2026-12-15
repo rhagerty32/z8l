@@ -7,7 +7,13 @@ import {
   requestForwardClose,
   requestForwardOpen,
   retainForwardNav,
+  sameForwardSources,
 } from "./forwardOpenRequest.ts";
+
+test("the same forwarded letter matches in either id order", () => {
+  assert.equal(sameForwardSources(["b", "a"], ["a", "b"]), true);
+  assert.equal(sameForwardSources(["a"], ["a", "b"]), false);
+});
 
 test("a close request cancels a pending open for the same thread", () => {
   requestForwardOpen("parent", ["m1"]);

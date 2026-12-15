@@ -54,6 +54,30 @@ export function shouldPinThreadOnResize(input: {
   return true;
 }
 
+/** Subpixel remainder. The reader is on the floor. */
+export const THREAD_STICK_FLOOR_PX = 1;
+
+/**
+ * Decide whether the next scroll event is still glued to the latest message.
+ * An upward move leaves the floor at once. Later events stay detached until
+ * the reader returns to the floor. The 40px slack applies only when the
+ * reader has not moved up.
+ */
+export function settleThreadStick(input: {
+  distanceFromBottom: number;
+  movedUp: boolean;
+  detached: boolean;
+}): { stickToBottom: boolean; detached: boolean; blockResizePin: boolean } {
+  if (input.distanceFromBottom <= THREAD_STICK_FLOOR_PX) {
+    return { stickToBottom: true, detached: false, blockResizePin: false };
+  }
+  if (input.movedUp || input.detached) {
+    return { stickToBottom: false, detached: true, blockResizePin: true };
+  }
+  const stickToBottom = input.distanceFromBottom <= THREAD_OPEN_BOTTOM_SLACK_PX;
+  return { stickToBottom, detached: false, blockResizePin: !stickToBottom };
+}
+
 export function elementOffsetInScroller(scrollerTop: number, scrollerScrollTop: number, elementTop: number): number {
   return elementTop - scrollerTop + scrollerScrollTop;
 }

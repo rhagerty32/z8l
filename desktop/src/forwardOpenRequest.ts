@@ -15,6 +15,14 @@ function publish() {
   for (const listener of listeners) listener();
 }
 
+/** Same forwarded letter, ignoring the order the ids arrived in. */
+export function sameForwardSources(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((id, index) => id === right[index]);
+}
+
 export function requestForwardOpen(parentID: string, sourceIDs: string[]) {
   closeParentID = null;
   request = { parentID, sourceIDs: [...sourceIDs] };

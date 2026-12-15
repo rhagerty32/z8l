@@ -17,9 +17,40 @@ type Loop = {
   raf: number;
   until: number;
   findAnchor: (key: string) => HTMLElement | null;
+  stopResize: (() => void) | null;
 };
 
 const loops = new WeakMap<HTMLElement, Loop>();
+
+let applyingAnchor = false;
+
+/** True while applyAnchor is writing scrollTop. The scroll event is not a user move. */
+export function isApplyingAnchor(): boolean {
+  return applyingAnchor;
+}
+
+/** True while a motion loop is still correcting this scroller. */
+export function anchorHeld(scroller: HTMLElement): boolean {
+  return loops.has(scroller);
+}
+
+function writeScrollTop(el: HTMLElement, top: number) {
+  if (Math.abs(el.scrollTop - top) <= 0.5) return;
+  applyingAnchor = true;
+  try {
+    el.scrollTop = top;
+  } finally {
+    applyingAnchor = false;
+  }
+}
+
+function finishLoop(scroller: HTMLElement, loop: Loop) {
+  loop.stopResize?.();
+  loop.stopResize = null;
+  if (loop.raf) cancelAnimationFrame(loop.raf);
+  loop.raf = 0;
+  if (loops.get(scroller) === loop) loops.delete(scroller);
+}
 
 function maxScroll(el: HTMLElement) {
   return Math.max(0, el.scrollHeight - el.clientHeight);
@@ -28,15 +59,14 @@ function maxScroll(el: HTMLElement) {
 export function applyAnchor(scroller: HTMLElement, anchor: ScrollAnchor, findAnchor: (key: string) => HTMLElement | null) {
   if (anchor.kind === "none") return;
   if (anchor.kind === "bottom") {
-    const target = maxScroll(scroller);
-    if (Math.abs(scroller.scrollTop - target) > 0.5) scroller.scrollTop = target;
+    writeScrollTop(scroller, maxScroll(scroller));
     return;
   }
   const el = findAnchor(anchor.key);
   if (!el || !el.isConnected) return;
   const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   const drift = offset - anchor.offset;
-  if (Math.abs(drift) > 0.5) scroller.scrollTop = Math.min(maxScroll(scroller), Math.max(0, scroller.scrollTop + drift));
+  if (Math.abs(drift) > 0.5) writeScrollTop(scroller, Math.min(maxScroll(scroller), Math.max(0, scroller.scrollTop + drift)));
 }
 
 /** Start (or extend) holding `anchor` for `durationMs`. */
@@ -46,11 +76,14 @@ export function holdAnchor(
   durationMs: number,
   findAnchor: (key: string) => HTMLElement | null,
 ) {
-  if (anchor.kind === "none") return;
+  if (anchor.kind === "none") {
+    releaseAnchor(scroller);
+    return;
+  }
   const now = performance.now();
   let loop = loops.get(scroller);
   if (!loop) {
-    loop = { anchor, raf: 0, until: 0, findAnchor };
+    loop = { anchor, raf: 0, until: 0, findAnchor, stopResize: null };
     loops.set(scroller, loop);
   }
   loop.anchor = anchor;
@@ -65,8 +98,7 @@ export function holdAnchor(
     if (performance.now() < current.until) {
       current.raf = requestAnimationFrame(tick);
     } else {
-      current.raf = 0;
-      loops.delete(scroller);
+      finishLoop(scroller, current);
     }
   };
   loop.raf = requestAnimationFrame(tick);
@@ -91,16 +123,14 @@ function startResizeWatch(scroller: HTMLElement, loop: Loop) {
   });
   if (inner) ro.observe(inner);
   for (const child of inner ? [...inner.children] : []) ro.observe(child);
-  const stop = () => ro.disconnect();
-  (loop as Loop & { stopResize?: () => void }).stopResize = stop;
+  loop.stopResize?.();
+  loop.stopResize = () => ro.disconnect();
 }
 
 export function releaseAnchor(scroller: HTMLElement) {
   const loop = loops.get(scroller);
   if (!loop) return;
-  (loop as Loop & { stopResize?: () => void }).stopResize?.();
-  if (loop.raf) cancelAnimationFrame(loop.raf);
-  loops.delete(scroller);
+  finishLoop(scroller, loop);
 }
 
 /**

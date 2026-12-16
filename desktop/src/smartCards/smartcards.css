@@ -312,7 +312,7 @@
   flex: none;
 }
 .sc-pill.is-review .sc-pill-dot {
-  background: rgba(224, 146, 0, 0.5);
+  background: #e09200;
 }
 .sc-pill.is-open .sc-pill-dot {
   background: var(--action);

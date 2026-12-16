@@ -3151,7 +3151,8 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 .color-mode-picker {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 16px;
+  padding-top: 4px;
 }
 
 .color-mode-picker .theme-option {
@@ -3163,24 +3164,24 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  padding: 6px;
+  padding: 2px 2px 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 12px;
   background: transparent;
   box-shadow: none;
   color: var(--text-2);
   text-align: left;
+  cursor: pointer;
 }
 
 .color-mode-card:hover {
-  background: var(--hover);
   color: var(--text);
 }
 
 .color-mode-card.is-active {
-  background: var(--point);
+  background: transparent;
   color: var(--text);
 }
 
@@ -3196,8 +3197,16 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 }
 
 .color-mode-meta svg:last-child {
-  margin-left: auto;
-  color: var(--accent);
+  color: var(--text);
+}
+
+.color-mode-check {
+  flex: none;
+  color: var(--text);
+}
+
+.color-mode-check.is-off {
+  visibility: hidden;
 }
 
 .layout-mode-picker {
@@ -3643,102 +3652,179 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 .color-mode-thumb {
   display: flex;
   flex-direction: column;
-  height: 64px;
-  border-radius: 7px;
+  height: 104px;
+  border-radius: 10px;
   overflow: hidden;
-  border: 1px solid rgb(0 0 0 / 0.22);
+  border: 1px solid rgb(0 0 0 / 0.14);
+  background: #f4f2ed;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.45) inset,
+    0 10px 22px rgb(0 0 0 / 0.08);
 }
 
-.color-mode-thumb-bar {
+.color-mode-card.is-active .color-mode-thumb {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--text) 78%, transparent),
+    0 1px 0 rgb(255 255 255 / 0.45) inset,
+    0 10px 22px rgb(0 0 0 / 0.08);
+}
+
+.color-mode-card:hover:not(.is-active) .color-mode-thumb {
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.45) inset,
+    0 14px 28px rgb(0 0 0 / 0.12);
+}
+
+.color-mode-thumb.is-system {
+  flex-direction: row;
+}
+
+.color-mode-half {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.color-mode-half + .color-mode-half {
+  box-shadow: inset 1px 0 0 rgb(255 255 255 / 0.16);
+}
+
+.color-mode-chrome {
   display: flex;
   align-items: center;
-  gap: 3px;
-  height: 12px;
-  padding: 0 6px;
+  gap: 4px;
+  height: 18px;
+  padding: 0 8px;
   flex: none;
 }
 
-.color-mode-thumb-bar i {
-  width: 5px;
-  height: 5px;
+.color-mode-chrome i {
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
+  box-shadow: inset 0 -0.5px 0 rgb(0 0 0 / 0.18);
 }
 
-.color-mode-thumb-bar i:nth-child(1) {
+.color-mode-chrome i:nth-child(1) {
   background: #ff5f57;
 }
 
-.color-mode-thumb-bar i:nth-child(2) {
+.color-mode-chrome i:nth-child(2) {
   background: #febc2e;
 }
 
-.color-mode-thumb-bar i:nth-child(3) {
+.color-mode-chrome i:nth-child(3) {
   background: #28c840;
 }
 
-.color-mode-thumb-panes {
+.color-mode-chrome.is-light {
+  background: #eceae4;
+}
+
+.color-mode-chrome.is-dark {
+  background: #1c1c1e;
+}
+
+.color-mode-body {
   display: grid;
-  grid-template-columns: 14px 22px minmax(0, 1fr);
+  grid-template-columns: 14px minmax(0, 1.05fr) minmax(0, 1.25fr);
   flex: 1;
   min-height: 0;
 }
 
-.color-mode-thumb.is-light {
-  background: #f4f2ed;
+.color-mode-list,
+.color-mode-read {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 7px;
+  min-width: 0;
 }
 
-.color-mode-thumb.is-light .color-mode-thumb-bar {
-  background: #e4e4e4;
+.color-mode-list i,
+.color-mode-read i {
+  display: block;
+  height: 4px;
+  border-radius: 99px;
 }
 
-.color-mode-thumb.is-light .is-nav {
-  background: #d8d8d8;
+.color-mode-list i {
+  width: 72%;
 }
 
-.color-mode-thumb.is-light .is-list {
+.color-mode-list i.is-on {
+  width: 88%;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.color-mode-read i:nth-child(1) {
+  width: 42%;
+  height: 6px;
+}
+
+.color-mode-read i:nth-child(2) {
+  width: 86%;
+}
+
+.color-mode-read i:nth-child(3) {
+  width: 64%;
+}
+
+.color-mode-body.is-light .color-mode-nav {
+  background: #e4e2db;
+}
+
+.color-mode-body.is-light .color-mode-list {
   background: #fff;
   box-shadow: inset -1px 0 0 rgb(0 0 0 / 0.06);
 }
 
-.color-mode-thumb.is-light .is-thread {
-  background: #f6f6f6;
+.color-mode-body.is-light .color-mode-list i {
+  background: #e4e2db;
+}
+
+.color-mode-body.is-light .color-mode-list i.is-on {
+  background: #d5e4da;
+}
+
+.color-mode-body.is-light .color-mode-read {
+  background: #f7f6f2;
+}
+
+.color-mode-body.is-light .color-mode-read i {
+  background: #d9d6ce;
+}
+
+.color-mode-body.is-dark .color-mode-nav {
+  background: #09090a;
+}
+
+.color-mode-body.is-dark .color-mode-list {
+  background: #141416;
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.06);
+}
+
+.color-mode-body.is-dark .color-mode-list i {
+  background: #2a2a2c;
+}
+
+.color-mode-body.is-dark .color-mode-list i.is-on {
+  background: #2c4036;
+}
+
+.color-mode-body.is-dark .color-mode-read {
+  background: #101012;
+}
+
+.color-mode-body.is-dark .color-mode-read i {
+  background: #3a3a3c;
 }
 
 .color-mode-thumb.is-dark {
   background: #09090a;
-}
-
-.color-mode-thumb.is-dark .color-mode-thumb-bar {
-  background: #141414;
-}
-
-.color-mode-thumb.is-dark .is-nav {
-  background: #09090a;
-}
-
-.color-mode-thumb.is-dark .is-list {
-  background: #121213;
-  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.06);
-}
-
-.color-mode-thumb.is-dark .is-thread {
-  background: #121213;
-}
-
-.color-mode-thumb.is-system .color-mode-thumb-bar {
-  background: linear-gradient(90deg, #e4e4e4 50%, #141414 50%);
-}
-
-.color-mode-thumb.is-system .is-nav {
-  background: linear-gradient(90deg, #d8d8d8 50%, #111 50%);
-}
-
-.color-mode-thumb.is-system .is-list {
-  background: linear-gradient(90deg, #fff 50%, #1c1c1c 50%);
-}
-
-.color-mode-thumb.is-system .is-thread {
-  background: linear-gradient(90deg, #f6f6f6 50%, #161616 50%);
+  border-color: rgb(255 255 255 / 0.08);
 }
 
 .pref-segment {
@@ -4286,8 +4372,7 @@ button.theme-color-swatch:focus-visible {
   color: var(--text);
 }
 
-/* Color mode, theme presets, and the app icon sit on the section. No second card. */
-.settings-theme .color-mode-card,
+/* Theme presets and the app icon sit on the section. No second card. */
 .settings-theme .theme-preset,
 .settings-theme .app-icon-option {
   position: relative;
@@ -4297,7 +4382,6 @@ button.theme-color-swatch:focus-visible {
   box-shadow: none;
 }
 
-.settings-theme .color-mode-card.is-active,
 .settings-theme .theme-preset.is-active,
 .settings-theme .app-icon-option.is-active {
   outline: none;
@@ -4306,7 +4390,6 @@ button.theme-color-swatch:focus-visible {
   color: var(--text);
 }
 
-.settings-theme .color-mode-card:hover:not(.is-active):not(:focus-visible),
 .settings-theme .theme-preset:hover:not(.is-active):not(:focus-visible),
 .settings-theme .app-icon-option:hover:not(.is-active):not(:focus-visible) {
   background-color: var(--hover);
@@ -4318,7 +4401,6 @@ button.theme-color-swatch:focus-visible {
   gap: 10px;
 }
 
-.settings-theme .color-mode-card + .color-mode-card::before,
 .settings-theme .app-icon-option + .app-icon-option::before {
   content: "";
   position: absolute;
@@ -4351,15 +4433,6 @@ button.theme-color-swatch:focus-visible {
 }
 
 @media (max-width: 640px) {
-  .settings-theme .color-mode-card + .color-mode-card::before {
-    left: 8px;
-    right: 8px;
-    top: -6px;
-    bottom: auto;
-    width: auto;
-    height: 1px;
-  }
-
   .settings-theme .theme-preset:nth-child(n + 2)::before {
     content: "";
     position: absolute;
@@ -4388,7 +4461,7 @@ button.theme-color-swatch:focus-visible {
   z-index: 1;
 }
 
-.settings-theme .color-mode-meta svg:last-child {
+.settings-theme .color-mode-check {
   color: var(--text);
 }
 
@@ -7058,6 +7131,72 @@ button.theme-color-swatch:focus-visible {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--point) 50%, transparent);
 }
 
+.thread-scroll.is-body-pending .thread-scroll-inner {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.thread-body-skeleton {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 22px;
+  padding: 18px 22px 12px;
+}
+
+.thread-skeleton-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 720px;
+}
+
+.thread-skeleton-avatar,
+.thread-skeleton-line {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  animation: list-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+.thread-skeleton-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.thread-skeleton-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.thread-skeleton-line {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+}
+
+.thread-skeleton-row:nth-child(2) .thread-skeleton-avatar,
+.thread-skeleton-row:nth-child(2) .thread-skeleton-line {
+  animation-delay: 0.2s;
+}
+
+.thread-skeleton-row:nth-child(3) .thread-skeleton-avatar,
+.thread-skeleton-row:nth-child(3) .thread-skeleton-line {
+  animation-delay: 0.4s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-skeleton-avatar,
+  .thread-skeleton-line {
+    animation: none;
+  }
+}
+
 .attach-drop {
   position: absolute;
   inset: 0;
@@ -8369,6 +8508,9 @@ html.is-thread-splitting iframe {
   overflow: hidden;
   border-radius: var(--well-radius);
   background: var(--bg-thread);
+}
+
+html[data-fork-dir] .thread-pane {
   view-transition-name: z8l-thread;
 }
 
@@ -8852,6 +8994,16 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   transition-duration: 480ms;
 }
 
+/* After the lift, the return bar stays put. Recipient rows must not slide it. */
+.thread-stage.is-lifted:not(.is-motion) .thread-split-above,
+.thread-stage.is-lifted:not(.is-motion) .thread-split-below,
+.thread-stage.is-lifted:not(.is-motion) .forward-break,
+.thread-stage.is-lifted:not(.is-motion) .forward-break::before,
+.thread-stage.is-lifted:not(.is-motion) .forward-break::after,
+.thread-stage.is-lifted:not(.is-motion) .forward-break-label {
+  transition: none;
+}
+
 .thread-stage.is-lifted .thread-split-above {
   border-bottom-left-radius: 18px;
   border-bottom-right-radius: 18px;
@@ -8903,6 +9055,21 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .thread-stage.is-lifted .forward-break.is-return:hover .forward-break-label.is-back {
   color: #f08e8e;
+}
+
+.forward-break.forward-break-ghost {
+  position: fixed;
+  z-index: 40;
+  margin: 0;
+  pointer-events: none;
+  transition:
+    opacity 420ms cubic-bezier(0.22, 0.9, 0.28, 1),
+    transform 420ms cubic-bezier(0.22, 0.9, 0.28, 1);
+}
+
+.forward-break.forward-break-ghost.is-out {
+  opacity: 0;
+  transform: translateY(-8px);
 }
 
 .thread-stage.is-lifted .thread-depth-sub {
@@ -11186,21 +11353,70 @@ mark.thread-find.is-current {
   padding-top: 1px;
 }
 
+.person-popover-email-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
 .person-popover-email {
   display: block;
-  margin-top: 2px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-2);
+  font: inherit;
   font-size: var(--type-caption);
   line-height: 1.35;
+  text-align: left;
   text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-radius: 4px;
+  cursor: pointer;
 }
 
+.person-popover-email-line:hover .person-popover-email,
 .person-popover-email:hover,
 .person-popover-email.is-selected {
+  color: var(--text);
+}
+
+.person-popover-email-copy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  min-width: 0;
+  height: 18px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.person-popover-email-line:hover .person-popover-email-copy,
+.person-popover-email-copy:focus-visible,
+.person-popover-email-copy.is-copied,
+.person-popover-email-copy.is-selected {
+  width: 18px;
+  opacity: 1;
+}
+
+.person-popover-email-copy:hover,
+.person-popover-email-copy.is-selected {
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -11611,7 +11827,7 @@ a.person-popover-row:hover span {
   box-shadow: none;
 }
 
-html.is-thread-scrolling .bubble {
+.thread-scroll.is-scrolling .bubble {
   transition: none;
 }
 
@@ -11646,7 +11862,29 @@ html.is-thread-scrolling .bubble {
   display: block;
 }
 
-html.is-thread-scrolling .bubble-row::before {
+.bubble-html-open {
+  position: absolute;
+  top: 6px;
+  right: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bubble-row:hover .bubble-html-open,
+.bubble-row:focus-within .bubble-html-open,
+.bubble-html-open:focus,
+.bubble-html-open:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.thread-scroll.is-scrolling .bubble-html-open {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.thread-scroll.is-scrolling .bubble-row::before {
   display: none;
 }
 
@@ -13077,10 +13315,10 @@ html.is-thread-scrolling .bubble-row::before {
   overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
-  transition:
-    height 320ms cubic-bezier(0.22, 1, 0.36, 1),
-    --scroll-fade-top 140ms ease,
-    --scroll-fade-bottom 140ms ease;
+  /* The draft is text you are writing. A scroll fade masks the line under the caret. */
+  -webkit-mask-image: none;
+  mask-image: none;
+  transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .composer-editor:focus,
@@ -13648,6 +13886,7 @@ html.is-thread-scrolling .bubble-row::before {
   right: auto;
   bottom: calc(100% + 8px);
   z-index: 40;
+  -webkit-app-region: no-drag;
   width: min(360px, 100%);
   min-width: 260px;
   display: flex;
@@ -14155,6 +14394,15 @@ html.is-thread-scrolling .bubble-row::before {
   height: auto !important;
   margin: 8px 0;
   border-radius: 6px;
+}
+
+/* A picture with no size yet keeps this box, so the bytes do not move the bubble. */
+.bubble-body.is-html img.z8l-img-reserve {
+  width: 100%;
+  height: 160px !important;
+  max-height: 160px !important;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--hover) 80%, transparent);
 }
 
 /* Remote marketing art that slipped the filter stays a picture, not a poster. */
@@ -15577,7 +15825,11 @@ html.is-thread-scrolling .bubble-row::before {
 
 .composer-addressing .recipient-summary {
   align-items: center;
+  flex-wrap: nowrap;
+  height: 36px;
   min-height: 36px;
+  max-height: 36px;
+  overflow: hidden;
   padding: 6px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 0;
@@ -16019,6 +16271,7 @@ html.is-thread-scrolling .bubble-row::before {
 .recipient-typeahead {
   position: fixed;
   z-index: 240;
+  -webkit-app-region: no-drag;
   width: min(340px, calc(100vw - 24px));
   min-width: 260px;
   display: flex;
@@ -16885,6 +17138,24 @@ html.is-thread-scrolling .bubble-row::before {
   box-sizing: border-box;
   text-align: center;
   padding: 0;
+  background: color-mix(in srgb, var(--text) 10%, var(--bg-elev));
+  color: var(--text);
+}
+
+/* A company mark brings its own color. The disk stays plain so two senders do not wear two paints. */
+.avatar.is-logo {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+}
+
+.avatar.is-logo.is-fill {
+  background: transparent;
+  border: 0;
+}
+
+.avatar.is-logo.is-fill img.is-mark {
+  object-fit: cover;
+  padding: 0;
 }
 
 .avatar img {
@@ -16894,6 +17165,12 @@ html.is-thread-scrolling .bubble-row::before {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+}
+
+.avatar img.is-mark {
+  object-fit: contain;
+  padding: 18%;
+  box-sizing: border-box;
 }
 
 .avatar-stack {
@@ -19905,6 +20182,228 @@ mark.attach-find-hit.is-current {
 
 .ghost-chip.is-download-busy {
   position: relative;
+}
+
+/* Success green stays moss even when a theme sets --accent to gray. */
+:root {
+  --dl-ok: #1f7a4d;
+  --dl-ok-ink: #ffffff;
+  --dl-ok-wash: color-mix(in srgb, #1f7a4d 14%, transparent);
+  --dl-ok-hover: color-mix(in srgb, #1f7a4d 24%, transparent);
+}
+
+:root[data-theme="dark"] {
+  --dl-ok: #8dbe9f;
+  --dl-ok-ink: #102117;
+  --dl-ok-wash: color-mix(in srgb, #8dbe9f 22%, transparent);
+  --dl-ok-hover: color-mix(in srgb, #8dbe9f 34%, transparent);
+}
+
+/* Download confirmation stays inside the button. The sizer holds the widest label. */
+.dl-morph {
+  display: inline-grid;
+  position: relative;
+  place-items: center;
+  justify-items: center;
+  transition: background 240ms var(--ease-out), color 240ms var(--ease-out);
+}
+
+.dl-morph-sizer {
+  display: inline-grid;
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.dl-morph-sizer > span {
+  grid-area: 1 / 1;
+}
+
+.dl-morph .dl-morph-stack {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.menu .dl-morph-stack {
+  position: relative;
+  display: grid;
+  height: 1.25em;
+  min-width: 0;
+}
+
+.dl-morph-layer {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.menu .dl-morph-layer {
+  justify-content: flex-start;
+}
+
+.dl-morph-stack[data-phase="idle"] .is-label,
+.dl-morph-stack[data-phase="saving"] .is-label,
+.dl-morph-stack[data-phase="check"] .is-check,
+.dl-morph-stack[data-phase="finder"] .is-finder,
+.dl-morph-stack[data-phase="failed"] .is-fail {
+  opacity: 1;
+}
+
+.ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]),
+.ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):is(:disabled, :focus-visible, .is-selected),
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]),
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):is(:disabled, :focus-visible, .is-selected) {
+  background: var(--dl-ok-wash);
+  color: var(--dl-ok);
+  opacity: 1;
+  box-shadow: none;
+}
+
+.ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):hover:not(:disabled),
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):hover:not(:disabled) {
+  background: var(--dl-ok-hover);
+  color: var(--dl-ok);
+}
+
+.ghost-chip.dl-morph[data-phase="failed"],
+.ghost-chip.dl-morph[data-phase="failed"]:is(:hover, :disabled, .is-selected),
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph[data-phase="failed"],
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph[data-phase="failed"]:is(:hover, :disabled, .is-selected) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  opacity: 1;
+}
+
+.dl-check-svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  overflow: visible;
+}
+
+.dl-check-svg .ring {
+  fill: var(--dl-ok);
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.4);
+}
+
+.dl-check-svg .tick {
+  fill: none;
+  stroke: var(--dl-ok-ink);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 12;
+  stroke-dashoffset: 12;
+}
+
+.dl-morph-stack[data-phase="check"] .dl-check-svg .ring,
+.dl-icon-stack[data-phase="check"] .dl-check-svg .ring,
+.menu-icon .dl-check-svg .ring {
+  animation: dl-badge 380ms var(--ease-out) forwards;
+}
+
+.dl-morph-stack[data-phase="check"] .dl-check-svg .tick,
+.dl-icon-stack[data-phase="check"] .dl-check-svg .tick,
+.menu-icon .dl-check-svg .tick {
+  animation: dl-draw 220ms var(--ease-out) 150ms forwards;
+}
+
+@keyframes dl-badge {
+  0% { transform: scale(0.4); }
+  62% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+@keyframes dl-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.dl-icon-stack {
+  width: 14px;
+  height: 14px;
+  display: grid;
+}
+
+.dl-icon-stack > * {
+  grid-area: 1 / 1;
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out);
+}
+
+.dl-icon-stack[data-phase="idle"] > :first-child,
+.dl-icon-stack[data-phase="saving"] > :first-child,
+.dl-icon-stack[data-phase="failed"] > :first-child,
+.dl-icon-stack[data-phase="check"] > .dl-check-svg,
+.dl-icon-stack[data-phase="finder"] > :last-child {
+  opacity: 1;
+}
+
+.hidden-popover-act:is([data-phase="check"], [data-phase="finder"]),
+.hidden-popover-act:is([data-phase="check"], [data-phase="finder"]):is(:disabled, :focus-visible) {
+  background: var(--dl-ok-wash);
+  color: var(--dl-ok);
+  opacity: 1;
+}
+
+.hidden-popover-act:is([data-phase="check"], [data-phase="finder"]):hover:not(:disabled) {
+  background: var(--dl-ok-hover);
+  color: var(--dl-ok);
+}
+
+.hidden-popover-act[data-phase="failed"],
+.hidden-popover-act[data-phase="failed"]:disabled {
+  color: var(--danger);
+  opacity: 1;
+}
+
+.menu-icon .dl-check-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.menu button.dl-menu-item {
+  transition: background 240ms var(--ease-out), color 240ms var(--ease-out);
+}
+
+.menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot),
+.menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot):hover,
+.menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot):focus-visible,
+.menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot).is-active {
+  background: var(--dl-ok-wash);
+  color: var(--dl-ok);
+}
+
+.menu button.dl-menu-item.is-dl-fail:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot),
+.menu button.dl-menu-item.is-dl-fail:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot):hover,
+.menu button.dl-menu-item.is-dl-fail:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot).is-active {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-morph,
+  .dl-morph-layer,
+  .dl-icon-stack > *,
+  .menu button.dl-menu-item {
+    transition: none;
+  }
+
+  .dl-check-svg .ring,
+  .dl-check-svg .tick {
+    animation: none;
+    transform: none;
+    stroke-dashoffset: 0;
+  }
 }
 
 .attach-download-bar {
@@ -25510,10 +26009,22 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   display: grid;
   place-items: center;
   flex: none;
+  width: 16px;
+  height: 16px;
   color: var(--action-text);
 }
 
-.grok-bot-preset:hover:not(:disabled):not(.is-selected) {
+.grok-bot-preset-state > * {
+  grid-area: 1 / 1;
+  opacity: 0;
+}
+
+.grok-bot-preset-state[data-phase="sending"] > .grok-bot-spinner,
+.grok-bot-preset-state[data-phase="sent"] > .grok-send-check {
+  opacity: 1;
+}
+
+.grok-bot-preset:hover:not(:disabled):not(.is-selected):not(.is-sent) {
   background: var(--hover);
 }
 
@@ -25532,6 +26043,20 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .grok-bot-preset.is-active {
   background: var(--action-wash);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 70%, transparent);
+}
+
+.grok-bot-preset.is-sent,
+.grok-bot-preset.is-sent:hover,
+.grok-bot-preset.is-sent:focus,
+.grok-bot-preset.is-sent:focus-visible,
+.grok-bot-preset.is-sent.is-selected {
+  background: var(--dl-ok-wash);
+  color: var(--dl-ok);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dl-ok) 50%, transparent);
+}
+
+.grok-bot-preset.is-sent .grok-bot-preset-copy span {
+  color: color-mix(in srgb, var(--dl-ok) 72%, var(--text-3));
 }
 
 .grok-bot-field {
@@ -25594,13 +26119,114 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   -webkit-app-region: no-drag;
 }
 
-.grok-bot-actions .primary-chip:hover:not(.is-empty):not(.is-sending),
+.grok-bot-actions .primary-chip.grok-bot-send {
+  display: inline-grid;
+  position: relative;
+  padding: 0 12px;
+}
+
+.grok-send-sizer,
+.grok-send-stack {
+  grid-area: 1 / 1;
+}
+
+.grok-send-sizer {
+  visibility: hidden;
+  white-space: nowrap;
+}
+
+.grok-send-stack {
+  display: grid;
+  place-items: center;
+}
+
+.grok-send-stack > span {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out);
+}
+
+.grok-send-stack[data-phase="idle"] .is-label,
+.grok-send-stack[data-phase="sending"] .is-busy,
+.grok-send-stack[data-phase="sent"] .is-sent {
+  opacity: 1;
+}
+
+.grok-bot-actions .primary-chip.grok-bot-send.is-sent,
+.grok-bot-actions .primary-chip.grok-bot-send.is-sent:hover,
+.grok-bot-actions .primary-chip.grok-bot-send.is-sent:focus,
+.grok-bot-actions .primary-chip.grok-bot-send.is-sent:focus-visible,
+.grok-bot-actions .primary-chip.grok-bot-send.is-sent.is-selected {
+  background: var(--dl-ok);
+  color: var(--dl-ok-ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.grok-send-check {
+  width: 16px;
+  height: 16px;
+  display: block;
+  overflow: visible;
+}
+
+.grok-send-check circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.grok-send-check path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 12;
+  stroke-dashoffset: 12;
+}
+
+.grok-send-stack[data-phase="sent"] .grok-send-check circle,
+.grok-bot-preset.is-sent .grok-send-check circle {
+  animation: grok-sent-pop 380ms var(--ease-out) forwards;
+}
+
+.grok-send-stack[data-phase="sent"] .grok-send-check path,
+.grok-bot-preset.is-sent .grok-send-check path {
+  animation: grok-sent-draw 220ms var(--ease-out) 140ms forwards;
+}
+
+.grok-bot-preset.is-sent .grok-send-check circle {
+  fill: var(--dl-ok);
+  stroke: none;
+}
+
+.grok-bot-preset.is-sent .grok-send-check path {
+  stroke: var(--dl-ok-ink);
+}
+
+@keyframes grok-sent-pop {
+  0% { transform: scale(0.4); }
+  62% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+@keyframes grok-sent-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.grok-bot-actions .primary-chip:hover:not(.is-empty):not(.is-sending):not(.is-sent),
 .grok-copy-btn:hover:not(.is-copied) {
   background: var(--action-hover);
   color: var(--action-ink);
 }
 
-.grok-bot-actions .primary-chip:active:not(.is-empty):not(.is-sending),
+.grok-bot-actions .primary-chip:active:not(.is-empty):not(.is-sending):not(.is-sent),
 .grok-copy-btn:active:not(.is-copied) {
   background: var(--action-press);
   box-shadow: none;
@@ -25657,6 +26283,18 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 @media (prefers-reduced-motion: reduce) {
   .grok-bot-spinner {
     animation-duration: 2.4s;
+  }
+
+  .grok-send-stack > span,
+  .grok-bot-preset-state > * {
+    transition: none;
+  }
+
+  .grok-send-check circle,
+  .grok-send-check path {
+    animation: none;
+    transform: none;
+    stroke-dashoffset: 0;
   }
 }
 
@@ -28165,6 +28803,18 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .tl-static-rows .conv-row.tl-row:last-child {
   border-bottom: 0;
+}
+
+.tl-preview-list .conv-row.is-quick-shown {
+  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+}
+
+.tl-preview-list .conv-row.is-quick-shown > .conv-quick {
+  opacity: 1;
+}
+
+.tl-preview-list .conv-row.is-quick-shown > .unread-dot {
+  opacity: 0;
 }
 
 /* ───────────── Settings › Thread list: page ───────────── */

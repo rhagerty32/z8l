@@ -56,7 +56,10 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
   const searchTermsRef = useRef(searchTerms);
   searchTermsRef.current = searchTerms;
   const srcDoc = useMemo(() => {
-    const doc = emailHtmlForRawDocument(html, { gmailQuotes: variant !== "inline" });
+    const doc = emailHtmlForRawDocument(
+      html,
+      variant === "inline" ? { inlineQuotes: true } : { gmailQuotes: true },
+    );
     if (!frameHidesOwnScroll(variant)) return doc;
     return doc.replace(
       "</head>",

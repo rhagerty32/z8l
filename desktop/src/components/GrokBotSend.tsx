@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Check } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import { desktopAPI } from "../desktopApi";
 import {
@@ -21,6 +20,15 @@ import { restoreContextMenuFocus } from "./ContextMenu";
 
 const PAD = 12;
 const PREVIEW_THREAD_ID = "preview-thread";
+
+function GrokSentMark() {
+  return (
+    <svg className="grok-send-check" viewBox="0 0 16 16" aria-hidden>
+      <circle cx="8" cy="8" r="7" />
+      <path d="M5.05 8.15 7.05 10.15 11.05 6.05" />
+    </svg>
+  );
+}
 
 function previewThreadReady(mode: GrokPreviewMode): boolean {
   return mode === "on" || mode === "error" || mode === "home" || mode === "focus" || mode === "sending" || mode === "sending-custom" || mode === "sent";
@@ -356,8 +364,10 @@ function GrokBotSendModal({
   };
 
   const sendingCustom = state.phase === "sending" && state.key === "custom";
-  const sendLabel = sendingCustom ? "Sending…" : "Send";
-  const sendState = sendingCustom ? " is-sending" : typed && !busy ? " is-ready" : " is-empty";
+  const sentCustom = state.phase === "sent" && state.key === "custom";
+  const customPhase = sendingCustom ? "sending" : sentCustom ? "sent" : "idle";
+  const sendState = sendingCustom ? " is-sending" : sentCustom ? " is-sent" : typed && !busy ? " is-ready" : " is-empty";
+  const sendName = sentCustom ? "Sent" : sendingCustom ? "Sending" : "Send";
   const sendChord = formatShortcutLabel(getBinding("send"));
 
   return createPortal(
@@ -410,11 +420,15 @@ function GrokBotSendModal({
             >
               {GROK_BOT_PRESETS.map((preset) => {
                 const mine = (state.phase === "sending" || state.phase === "sent") && state.key === preset.id;
+                const sent = state.phase === "sent" && state.key === preset.id;
                 return (
                   <button
                     key={preset.id}
                     className={
-                      "grok-bot-preset" + (selectedKey === preset.id ? " is-selected" : "") + (mine ? " is-active" : "")
+                      "grok-bot-preset" +
+                      (selectedKey === preset.id ? " is-selected" : "") +
+                      (mine ? " is-active" : "") +
+                      (sent ? " is-sent" : "")
                     }
                     type="button"
                     data-grok-preset=""
@@ -429,33 +443,19 @@ function GrokBotSendModal({
                       <strong>{preset.label}</strong>
                       <span>{preset.detail}</span>
                     </span>
-                    {mine ? (
-                      <span className="grok-bot-preset-state" aria-hidden>
-                        {state.phase === "sending" ? (
-                          <span className="grok-bot-spinner" />
-                        ) : (
-                          <Check size={14} strokeWidth={2.4} />
-                        )}
-                      </span>
-                    ) : null}
+                    <span className="grok-bot-preset-state" data-phase={mine ? state.phase : "idle"} aria-hidden>
+                      <span className="grok-bot-spinner" />
+                      <GrokSentMark />
+                    </span>
                   </button>
                 );
               })}
             </div>
           </>
         ) : null}
-        {state.phase === "sending" ? (
-          <div className="grok-bot-callout is-busy" role="status">
-            <strong>Sending</strong>
-            <span>Handing this thread to Grok Bot…</span>
-          </div>
-        ) : null}
-        {state.phase === "sent" ? (
-          <div className="grok-bot-callout is-ok" role="status">
-            <strong>Sent</strong>
-            <span>Grok Bot has it. The reply will show up in your Grok Bot chat.</span>
-          </div>
-        ) : null}
+        <span className="grok-bot-sr-only" role="status">
+          {state.phase === "sending" ? "Sending." : state.phase === "sent" ? "Sent. Grok Bot has it." : ""}
+        </span>
         {state.phase === "error" ? (
           <div className="grok-bot-callout is-error" role="alert">
             <strong>Could not send</strong>
@@ -484,11 +484,12 @@ function GrokBotSendModal({
               className={"primary-chip grok-bot-send" + sendState + (selectedKey === "send" ? " is-selected" : "")}
               type="button"
               data-grok-key="send"
+              aria-label={sendName}
               aria-disabled={!typed || busy}
               aria-busy={sendingCustom || undefined}
               aria-describedby={typed ? undefined : "grok-bot-send-hint"}
               aria-keyshortcuts="Meta+Enter"
-              title={typed ? (sendChord && sendChord !== "None" ? `Send (${sendChord})` : "Send") : "Write a prompt or pick an example to send."}
+              title={typed ? (sendChord && sendChord !== "None" ? `${sendName} (${sendChord})` : sendName) : "Write a prompt or pick an example to send."}
               onClick={() => {
                 if (typed && !busy) void send(prompt, "custom");
                 else if (!typed) field.current?.focus();
@@ -496,8 +497,18 @@ function GrokBotSendModal({
               onFocus={() => markKey("send")}
               onPointerEnter={() => markKey("send")}
             >
-              {sendingCustom ? <span className="grok-bot-spinner" aria-hidden /> : null}
-              {sendLabel}
+              <span className="grok-send-sizer" aria-hidden>
+                Send
+              </span>
+              <span className="grok-send-stack" data-phase={customPhase}>
+                <span className="is-label">Send</span>
+                <span className="is-busy">
+                  <span className="grok-bot-spinner" />
+                </span>
+                <span className="is-sent">
+                  <GrokSentMark />
+                </span>
+              </span>
             </button>
           ) : !ready || rejection ? (
             <button

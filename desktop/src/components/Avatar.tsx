@@ -1,5 +1,7 @@
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
-import { personSwatch } from "../format";
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useAppPrefs } from "../appPrefs";
+import { iconHost } from "../contactDomain";
+import { ensureDomainIcon, useSpaces } from "../spaces/spacesStore";
 import type { Person } from "../types";
 
 export function Avatar({
@@ -13,9 +15,16 @@ export function Avatar({
   onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   title?: string;
 }) {
-  const swatch = personSwatch(person.color);
   const [failed, setFailed] = useState<string | null>(null);
-  const src = person.pictureURL && failed !== person.pictureURL ? person.pictureURL : undefined;
+  const googleSrc = person.pictureURL && failed !== person.pictureURL ? person.pictureURL : undefined;
+  const host = iconHost(person.displayEmail || person.email, person.website);
+  const domainIcon = useSpaces((state) => (host ? state.domainIcons[host] : undefined));
+  useEffect(() => {
+    if (!googleSrc && host) ensureDomainIcon(host);
+  }, [googleSrc, host]);
+  const mark = !googleSrc && domainIcon && failed !== domainIcon ? domainIcon : undefined;
+  const src = googleSrc || mark;
+  const fillMark = useAppPrefs().avatarMarkFill;
   const label = title ?? `${person.name} <${person.email}>`;
   const style = {
     width: size,
@@ -26,20 +35,26 @@ export function Avatar({
     maxHeight: size,
     // Two initials have to fit the diameter. A fixed 11px floor overflows the 16px chip.
     fontSize: size <= 18 ? Math.max(7, Math.round(size * 0.46)) : Math.max(11, Math.round(size * 0.36)),
-    background: swatch.fill,
-    color: swatch.on,
   };
+  const faceClass = mark && src === mark ? (fillMark ? "avatar is-logo is-fill" : "avatar is-logo") : "avatar";
   const inner = src ? (
-    <img src={src} alt="" referrerPolicy="no-referrer" draggable={false} onError={() => setFailed(src)} />
+    <img
+      src={src}
+      alt=""
+      className={mark && src === mark ? "is-mark" : undefined}
+      referrerPolicy="no-referrer"
+      draggable={false}
+      onError={() => setFailed(src)}
+    />
   ) : (
     person.initials
   );
   const face = onClick ? (
-    <button type="button" className="avatar avatar-btn" style={style} title={label} onClick={onClick}>
+    <button type="button" className={`${faceClass} avatar-btn`} style={style} title={label} onClick={onClick}>
       {inner}
     </button>
   ) : (
-    <span className="avatar" style={style} title={label}>
+    <span className={faceClass} style={style} title={label}>
       {inner}
     </span>
   );

@@ -12,6 +12,7 @@ import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
 import { ThreadSplitOverlay } from "./ThreadSplitOverlay";
+import { threadPaneMode, threadTextReady } from "../threadWarm";
 import type { Conversation } from "../types";
 
 const WORKSPACE_KEYS = [
@@ -124,12 +125,7 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
           workspaceRef={workspaceRef}
         />
       ) : conversation ? (
-        <Thread
-          key={conversation.id}
-          conversation={conversation}
-          active
-          dataPaneId={conversation.id}
-        />
+        <HeldThread conversation={conversation} active dataPaneId={conversation.id} />
       ) : (
         empty
       )}
@@ -214,6 +210,53 @@ function FirstSyncError({ authError }: { authError: string }) {
   );
 }
 
+const THREAD_HOLD_MS = 2500;
+
+/**
+ * Switch to the new thread at once. A skeleton stands in until the text is local,
+ * then the messages replace it with no fade.
+ */
+function HeldThread({
+  conversation,
+  active,
+  onActivate,
+  canDragPane,
+  dataPaneId,
+  slot,
+  restIndex,
+}: {
+  conversation: Conversation;
+  active?: boolean;
+  onActivate?: () => void;
+  canDragPane?: boolean;
+  dataPaneId?: string;
+  slot?: string;
+  restIndex?: number;
+}) {
+  const messages = useAppPick(["messages"]).messages[conversation.id];
+  const ready = threadTextReady(messages, conversation);
+  const [gaveUpID, setGaveUpID] = useState<string | null>(null);
+  useEffect(() => {
+    if (ready) return;
+    const timer = window.setTimeout(() => setGaveUpID(conversation.id), THREAD_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [conversation.id, ready]);
+  const pending = threadPaneMode(ready, gaveUpID === conversation.id) === "skeleton";
+  return (
+    <Thread
+      key={conversation.id}
+      conversation={conversation}
+      active={active}
+      onActivate={onActivate}
+      canDragPane={canDragPane}
+      dataPaneId={dataPaneId}
+      slot={slot}
+      restIndex={restIndex}
+      bodyPending={pending}
+    />
+  );
+}
+
 function LayoutPanes({
   selectedID,
   layout,
@@ -228,8 +271,8 @@ function LayoutPanes({
   const drag = useSplitDrag();
   const rest = drag.active && drag.conversationID ? layout.ids.filter((id) => id !== drag.conversationID) : [];
   const renderPane = (conversation: Conversation, slot: string) => (
-    <Thread
-      key={conversation.id}
+    <HeldThread
+      key={slot}
       conversation={conversation}
       active={selectedID === conversation.id}
       canDragPane

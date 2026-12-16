@@ -40,6 +40,21 @@ export function decideThreadOpenScrollTarget(
   return "first-unread-top";
 }
 
+/**
+ * Open at the bottom. A newest message taller than the pane, or a long body whose
+ * frame has not been measured yet, opens at the start of that message.
+ */
+export function newestOpenScroll(input: {
+  messageHeight: number;
+  clientHeight: number;
+  textLength: number;
+}): "bottom" | "message-top" {
+  if (input.clientHeight <= 0) return "bottom";
+  if (input.messageHeight > input.clientHeight) return "message-top";
+  if (input.textLength > 1200) return "message-top";
+  return "bottom";
+}
+
 export function scrollTopForFirstUnread(offsetTop: number, slack = 0): number {
   return Math.max(0, offsetTop - slack);
 }

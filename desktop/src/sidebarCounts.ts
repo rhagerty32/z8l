@@ -51,3 +51,19 @@ export function remoteNavCount(counts: LabelCounts | null | undefined, nav: Nav)
   if (nav.kind === "todo") return null;
   return null;
 }
+
+/**
+ * Unread threads Gmail reports for a row.
+ * Drafts' sidebar badge is every draft. This count is only the unread ones.
+ */
+export function remoteUnreadForNav(counts: LabelCounts | null | undefined, nav: Nav): number | null {
+  if (!counts) return null;
+  if (nav.kind === "mailbox" && nav.mailbox === "drafts") {
+    const row = counts.DRAFT;
+    return row ? row.threadsUnread : null;
+  }
+  if (nav.kind === "tab" || (nav.kind === "mailbox" && nav.mailbox !== "archive") || nav.kind === "label") {
+    return remoteNavCount(counts, nav);
+  }
+  return null;
+}

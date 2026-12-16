@@ -91,3 +91,59 @@ export function createHoverPrefetcher(options: {
     },
   };
 }
+
+/** How many on-screen rows to warm in one background batch. */
+export const VISIBLE_PREFETCH_CAP = 6;
+
+/**
+ * The first `cap` ids that still need a body, in list order. Duplicates are skipped.
+ * The row that is already open is the caller's job to leave out.
+ */
+export function visiblePrefetchIDs(
+  ids: readonly string[],
+  needs: (id: string) => boolean,
+  cap = VISIBLE_PREFETCH_CAP,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id || seen.has(id) || !needs(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/**
+ * Debounced warm of the rows on screen. A fling through the list fetches nothing.
+ * The batch that remains after `delayMs` is capped and sent at background priority.
+ */
+export function createVisiblePrefetcher(options: {
+  delayMs?: number;
+  cap?: number;
+  needs: (id: string) => boolean;
+  fetch: (ids: string[]) => void;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+}) {
+  const delay = options.delayMs ?? 180;
+  const cap = options.cap ?? VISIBLE_PREFETCH_CAP;
+  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let timer: unknown = null;
+  return {
+    schedule(ids: readonly string[]) {
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(() => {
+        timer = null;
+        const batch = visiblePrefetchIDs(ids, options.needs, cap);
+        if (batch.length > 0) options.fetch(batch);
+      }, delay);
+    },
+    cancel() {
+      if (timer !== null) clearTimer(timer);
+      timer = null;
+    },
+  };
+}

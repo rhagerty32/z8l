@@ -4,6 +4,7 @@ import type { Message } from "./types.ts";
 import {
   decideThreadOpenScrollTarget,
   firstUnreadMessageId,
+  newestOpenScroll,
   scrollTopForFirstUnread,
   settleThreadStick,
   shouldPinThreadOnResize,
@@ -64,6 +65,18 @@ test("short trailing unread can stay pinned to the bottom", () => {
     firstUnreadHeight: 120,
   };
   assert.equal(decideThreadOpenScrollTarget("m1", metrics), "bottom");
+});
+
+test("a short newest message opens at the bottom", () => {
+  assert.equal(newestOpenScroll({ messageHeight: 180, clientHeight: 600, textLength: 80 }), "bottom");
+});
+
+test("a newest message taller than the pane opens at its start", () => {
+  assert.equal(newestOpenScroll({ messageHeight: 900, clientHeight: 600, textLength: 80 }), "message-top");
+});
+
+test("a long body opens at its start before the frame has a real height", () => {
+  assert.equal(newestOpenScroll({ messageHeight: 180, clientHeight: 600, textLength: 2000 }), "message-top");
 });
 
 test("scroll top for first unread aligns the message top", () => {

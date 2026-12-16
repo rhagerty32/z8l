@@ -2,8 +2,8 @@ import { desktopAPI, type NotificationShowResult } from "./desktopApi";
 import {
   conversationTitle,
   initialsFrom,
-  personSwatch,
 } from "./format";
+import { esignDocumentTitle, esignListLine, esignSenderName, parseEsignNotice } from "./esign/parse";
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
 import { z8lBucketFor } from "./inboxSort";
 import { shouldShowLocalMailBanner } from "./mailNotificationPolicy";
@@ -71,12 +71,11 @@ export function personAvatarDataURL(person: Person, size = 128): string | undefi
   canvas.height = size;
   const ctx = canvas.getContext("2d");
   if (!ctx) return undefined;
-  const swatch = personSwatch(person.color);
-  ctx.fillStyle = swatch.fill;
+  ctx.fillStyle = "#e8e6e0";
   ctx.beginPath();
   ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = swatch.on;
+  ctx.fillStyle = "#1f2124";
   ctx.font = `600 ${Math.round(size * 0.36)}px system-ui, -apple-system, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -181,13 +180,21 @@ async function notifyNewMail(
     }, null);
     if (!latest) continue;
     const sender = personFor(latest.from, input.people);
+    const esign = parseEsignNotice({
+      from: latest.from,
+      fromName: latest.fromName,
+      subject: conversation.subject,
+      body: latest.body,
+      html: latest.rawHtmlBody || latest.htmlBody,
+    });
     const extra = fresh.length - 1;
-    let body = previewFor(latest);
+    let body = esign ? esignListLine(esign) : previewFor(latest);
     if (extra === 1) body = `${body}\n+1 more message`;
     else if (extra > 1) body = `${body}\n+${extra} more messages`;
+    const docTitle = conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
     await showNativeNotification({
-      title: sender.name,
-      subtitle: conversationTitle(conversation, input.people, selfEmails),
+      title: esign ? esignSenderName(latest.fromName, latest.from) : sender.name,
+      subtitle: docTitle || conversationTitle(conversation, input.people, selfEmails),
       body,
       iconDataURL: personAvatarDataURL(sender),
       conversationID: conversation.id,

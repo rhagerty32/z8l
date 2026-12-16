@@ -1,8 +1,16 @@
-import { memo } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { toggleFilterNav } from "../inboxSort";
-import { actions, unreadCount, useAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
+import { pulseStops, pulseUnreadCount } from "../pulseUnread";
+import { remoteUnreadForNav } from "../sidebarCounts";
+import { sidebarItemOn } from "../sidebarOrder";
+import { getSidebarSections, subscribeSidebarSections } from "../sidebarSections";
+import { liveSpaces } from "../spaces/spaceCloud";
+import { matchSpace } from "../spaces/spaceMatch";
+import { spaceSource, useSpaces } from "../spaces/spacesStore";
+import { actions, unreadConversationIds, useAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
+import { sidebarUserLabels } from "../todo";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey } from "../uiPreview";
 import { ThreadFindBar } from "./ThreadFindBar";
@@ -14,7 +22,7 @@ import {
   useWorkspaceFind,
 } from "../workspaceFind";
 
-const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google", "accountUnread"] as const;
+const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
 type ShellState = Pick<AppState, (typeof SHELL_KEYS)[number]>;
 
 export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: boolean }) {
@@ -99,7 +107,32 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
 
 function InboxPulse({ state }: { state: ShellState }) {
   const prefs = useAppPrefs();
-  const unread = unreadCount(state, { kind: "unread" });
+  const sections = useSyncExternalStore(subscribeSidebarSections, getSidebarSections, getSidebarSections);
+  const liveSpaceList = useSpaces((spaces) => spaces.spaces);
+  const labels = sidebarUserLabels(state.gmailLabels);
+  const stops = pulseStops({
+    sidebarItems: prefs.sidebarItems,
+    legacySentMailbox: prefs.legacySentMailbox,
+    labelsOpen: !sections.labelsCollapsed,
+    labelIds: labels.map((label) => label.id),
+  });
+  const sources = stops.map((stop) => ({
+    localIds: unreadConversationIds(stop.nav, state),
+    remoteUnread: stop.overlaps ? null : remoteUnreadForNav(state.labelCounts, stop.nav),
+    overlaps: stop.overlaps,
+  }));
+  const spacesShowing = sidebarItemOn(prefs.sidebarItems, "group:spaces") && !sections.spacesCollapsed;
+  if (spacesShowing && state.conversations.some((conversation) => conversation.unread)) {
+    const source = spaceSource();
+    const ids: string[] = [];
+    for (const space of liveSpaces(liveSpaceList)) {
+      for (const thread of matchSpace(space, source).threads) {
+        if (thread.unread && !thread.forwardParentID) ids.push(thread.id);
+      }
+    }
+    sources.push({ localIds: ids, remoteUnread: null, overlaps: true });
+  }
+  const unread = pulseUnreadCount(sources);
   const waiting = waitingCount(state);
   const showWaiting = prefs.waitingEnabled;
   const caughtUp = unread === 0 && (!showWaiting || waiting === 0);

@@ -54,8 +54,20 @@ test("removing the override goes back to detected and drops edit markers", () =>
   const reset = applyContactOverride(jordan, undefined);
   assert.equal(reset.name, "Jordan");
   assert.equal(reset.initials, "J");
-  assert.equal(reset.website, undefined);
+  assert.equal(reset.website, "https://brightpath.example");
   assert.equal(reset.hasUserEdits, undefined);
+});
+
+test("a company domain fills an empty website, and a cleared website stays empty", () => {
+  assert.equal(applyContactOverride(jordan, undefined).website, "https://brightpath.example");
+  const cleared = applyContactOverride({ ...jordan, website: "https://brightpath.example" }, { websites: [] });
+  assert.equal(cleared.website, undefined);
+  const gmail = applyContactOverride({ ...jordan, email: "a@gmail.com" }, undefined);
+  assert.equal(gmail.website, undefined);
+  const signed = applyContactOverride({ ...jordan, website: "https://www.leehayes.com" }, undefined);
+  assert.equal(signed.website, "https://www.leehayes.com");
+  const mailHost = applyContactOverride({ ...jordan, email: "steven.philbin@mail.leehayes.com" }, undefined);
+  assert.equal(mailHost.website, "https://leehayes.com");
 });
 
 test("overrides are kept in localStorage so they survive restarts", () => {

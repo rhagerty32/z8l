@@ -101,6 +101,12 @@ contextBridge.exposeInMainWorld("z8l", {
   downloadFolder: () => ipcRenderer.invoke("z8l:download-folder"),
   chooseDownloadFolder: () => ipcRenderer.invoke("z8l:choose-download-folder"),
   resetDownloadFolder: () => ipcRenderer.invoke("z8l:reset-download-folder"),
+  showInFolder: (filePath) => ipcRenderer.invoke("z8l:show-in-folder", filePath),
+  onDownloadSaved: (cb) => {
+    const handler = (_event, payload) => cb(payload);
+    ipcRenderer.on("z8l:download-saved", handler);
+    return () => ipcRenderer.removeListener("z8l:download-saved", handler);
+  },
   attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
   hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
@@ -118,6 +124,7 @@ contextBridge.exposeInMainWorld("z8l", {
   unarchive: (id) => ipcRenderer.invoke("z8l:unarchive", id),
   trash: (id) => ipcRenderer.invoke("z8l:trash", id),
   markRead: (id) => ipcRenderer.invoke("z8l:mark-read", id),
+  markQueryRead: (query, labelIds) => ipcRenderer.invoke("z8l:mark-query-read", query, labelIds),
   autoReadFilters: () => ipcRenderer.invoke("z8l:auto-read-filters"),
   spacesLoad: () => ipcRenderer.invoke("z8l:spaces-load"),
   spacesSave: (spaces) => ipcRenderer.invoke("z8l:spaces-save", spaces),

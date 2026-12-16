@@ -47,6 +47,63 @@ test("message face keeps a short preview and the queued send", () => {
   assert.ok(face.preview.length <= 180);
 });
 
+test("a reaction preview quotes the message and drops the channel", () => {
+  const face = messageFace([
+    message({ id: "1", body: "This is another test", rfcMessageID: "<target@x>" }),
+    message({
+      id: "2",
+      body: "😃\n\nRyan Hagerty reacted via Gmail",
+      from: "ryan@b.co",
+      reaction: { emoji: "😃", to: "<target@x>" },
+    }),
+  ]);
+  assert.equal(face.preview, "😃 “This is another test”");
+  assert.equal(face.lastFrom, "ryan@b.co");
+});
+
+test("a signature thread stores the real pie and a snippet does not wipe it", () => {
+  const subject = 'eSignature request for "Hyatt House Order Form MSA.docx - 12/16/26, 12:35 PM"';
+  const link = '<a href="https://drive.google.com/file/d/FILE1/view">Open</a>';
+  const thread = withMessageFace({ ...conversation, subject }, [
+    message({
+      id: "request",
+      sentAt: "2026-12-16T19:35:00.000Z",
+      from: "esignature-noreply@google.com",
+      body: "New eSignature request You requested an eSignature on this document",
+      htmlBody: `<p>New eSignature request</p><div aria-label="Cooper Young (cooper@spotparking.com) signature pending"></div><div aria-label="jgatt@evolutionpgs.com signature pending"></div>${link}`,
+    }),
+    message({
+      id: "done",
+      sentAt: "2026-12-16T20:42:00.000Z",
+      from: "esignature-noreply@google.com",
+      body: "eSignature completed Cooper Young has completed the eSignature request on this document",
+      htmlBody: `<p>eSignature completed</p><div aria-label="Cooper Young (cooper@spotparking.com) signed"></div><div aria-label="jgatt@evolutionpgs.com signed"></div>${link}`,
+    }),
+  ]);
+  assert.equal(thread.esign?.label, "2 of 2");
+  assert.equal(thread.esign?.signed, 2);
+  assert.equal(thread.esign?.total, 2);
+  assert.equal(thread.esign?.through, "done");
+  const culled = withMessageFace(thread, [
+    message({
+      id: "request",
+      sentAt: "2026-12-16T19:35:00.000Z",
+      from: "esignature-noreply@google.com",
+      body: "New eSignature request",
+      isPartial: true,
+    }),
+    message({
+      id: "done",
+      sentAt: "2026-12-16T20:42:00.000Z",
+      from: "esignature-noreply@google.com",
+      body: "Cooper Young signed. This request is complete.",
+      isPartial: true,
+    }),
+  ]);
+  assert.equal(culled.esign?.label, "2 of 2");
+  assert.equal(culled.esign?.through, "done");
+});
+
 test("withMessageFace keeps the same object when nothing changed", () => {
   const once = withMessageFace(conversation, [message({ id: "1", body: "Hello" })]);
   const twice = withMessageFace(once, [message({ id: "1", body: "Hello" })]);

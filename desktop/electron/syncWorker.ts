@@ -27,6 +27,7 @@ import {
   setInlineImageSink,
   stableUuid,
 } from "./gmailMap.js";
+import { smartCardFields } from "./smartCardParse.js";
 import {
   buildRfc822,
   exclusiveRecipientLanes,
@@ -35,7 +36,8 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { buildReactionRfc822 } from "./emailReaction.js";
-import { GmailPartialFetchError, GmailSync, GmailSyncError } from "./gmailSync.js";
+import { GmailPartialFetchError, GmailSync, GmailSyncError, listMailboxPage } from "./gmailSync.js";
+import { sentThreadOrder, threadsMissingSentMessages } from "./sentReconcile.js";
 import {
   autoReadChanges,
   autoReadStatus,
@@ -85,6 +87,7 @@ import {
   type CalendarStatus,
 } from "./calendarApi.js";
 import { withMessageFace } from "./conversationFace.js";
+import { esignDocumentTitle } from "./esignParse.js";
 import { InviteSync, type InviteDayResult, type InviteRsvpResult } from "./inviteSync.js";
 import { BackgroundSyncs, combineSyncIndicator, type BackgroundSync } from "./syncActivity.js";
 import type { ConversationInvite } from "./types.js";
@@ -260,6 +263,28 @@ function oldestPrefixMs(cache: MailCache, key: string): number | null {
   return oldest;
 }
 
+const MARK_READ_QUERY =
+  /^is:unread(?: (?:category:(?:primary|social|promotions|updates|forums)|in:(?:inbox|sent|drafts|spam|trash)|-in:(?:inbox|spam|trash|drafts)|label:Label_[A-Za-z0-9_-]{1,80}))+$/;
+
+const COUNT_LABEL =
+  /^(?:INBOX|SENT|DRAFT|SPAM|TRASH|UNREAD|CATEGORY_(?:PERSONAL|SOCIAL|PROMOTIONS|UPDATES|FORUMS)|Label_[A-Za-z0-9_-]{1,80})$/;
+
+function isMarkReadQuery(query: string): boolean {
+  return query.length <= 160 && MARK_READ_QUERY.test(query);
+}
+
+function isCountLabel(id: string): boolean {
+  return COUNT_LABEL.test(id);
+}
+
+const ESIGN_FROM = "esignature-noreply@google.com";
+
+function isEsignConversation(conversation: Conversation): boolean {
+  if (conversation.esign) return true;
+  if (esignDocumentTitle(conversation.subject)) return true;
+  return conversation.participantEmails.some((email) => email.toLowerCase() === ESIGN_FROM);
+}
+
 class SyncWorker {
   /** Attachment parts being hashed right now, so reopening a thread never starts the same download twice. */
   private hashing = new Set<string>();
@@ -338,6 +363,8 @@ class SyncWorker {
     goal: OLDER_PREFETCH_THREADS,
   };
   private bodyCullTimer: ReturnType<typeof setTimeout> | null = null;
+  /** One background pass that fills signature threads so the list pie stays current. */
+  private esignWarming = false;
   private searchGen = new Map<string, number>();
   /** Newest command-bar file search. An older one that finishes later reports `stale` and adds nothing. */
   private fileSearchGen = 0;
@@ -356,6 +383,11 @@ class SyncWorker {
   private pendingCreated: GmailLabel[] = [];
   private peekedAt = 0;
   private sentHeadAt = 0;
+  /** Short Sent reads of one message. Past the cap we stop asking Gmail for that id. */
+  private sentGapTries = new Map<string, number>();
+  /** Message ids a parked thread must contain before a short read may replace it. */
+  private pendingRequired = new Map<string, string[]>();
+  private pendingMisses = new Map<string, number>();
   private quotaQuietUntil = 0;
   private quotaStrikes = 0;
   private quotaLogged = false;
@@ -403,6 +435,7 @@ class SyncWorker {
     this.ensureAccountPerson(session);
     this.hydratePhotos();
     this.persist();
+    this.warmEsignThreads();
     // Archives that were still waiting for Gmail when the app last quit go out now.
     this.kickOutbox();
     if (this.inQuotaBackoff()) {
@@ -727,13 +760,22 @@ class SyncWorker {
       const threadId = sent.threadId || payload.threadId || sent.id;
       console.log(`[z8l] sent ${sent.id} thread ${threadId}`);
       await this.discardSentDraft(payload.gmailDraftId);
-      let ingestedID: string | undefined;
+      let refreshed: { conversationID?: string; confirmed: boolean } = { confirmed: false };
       try {
-        ingestedID = await this.ingestSentThread(account.email, threadId);
+        refreshed = await this.ingestSentThread(account.email, threadId, sent.id);
       } catch (error) {
         console.log("[z8l] sent, but refresh failed:", messageOf(error));
       }
-      if (ingestedID) {
+      if (!refreshed.confirmed && payload.kind === "new") {
+        this.cache = {
+          ...this.cache,
+          conversations: this.cache.conversations.map((item) =>
+            item.id === payload.optimisticConversationID ? { ...item, gmailThreadID: threadId } : item,
+          ),
+        };
+      }
+      const ingestedID = refreshed.conversationID;
+      if (ingestedID && refreshed.confirmed) {
         this.stampForwardLink(payload, ingestedID);
         this.dropOptimistic(payload);
         this.persist();
@@ -850,7 +892,7 @@ class SyncWorker {
     const threadId = sent.threadId || payload.threadId;
     if (threadId) {
       try {
-        await this.ingestSentThread(account.email, threadId);
+        await this.ingestSentThread(account.email, threadId, sent.id);
         this.persist();
         this.push();
       } catch (error) {
@@ -1161,6 +1203,46 @@ class SyncWorker {
       for (const id of ids) {
         if (this.spaceWorkPending()) return;
         await this.hydrateThread(id, Priority.background).catch(() => undefined);
+      }
+    })();
+  }
+
+  /** Signature threads: stamp the list pie from local bodies, and fetch any thread that is still a snippet. */
+  private warmEsignThreads(): void {
+    if (!this.live) return;
+    const fetchIDs: string[] = [];
+    let changed = false;
+    for (const conversation of this.cache.conversations) {
+      if (!isEsignConversation(conversation)) continue;
+      const list = this.readThreadQuiet(conversation.id);
+      const partial = list.length === 0 || list.some((message) => message.isPartial);
+      const newest = [...list].sort((a, b) => a.sentAt.localeCompare(b.sentAt) || a.id.localeCompare(b.id)).at(-1);
+      if (!partial) {
+        const prev = conversation;
+        this.stampFace(conversation.id, list);
+        const next = this.cache.conversations.find((item) => item.id === conversation.id);
+        if (next && next !== prev) changed = true;
+        continue;
+      }
+      // The face already includes this newest message. A later cull leaves the same id.
+      if (conversation.esign?.through && newest && conversation.esign.through === newest.id) continue;
+      if (conversation.forkParentID || !conversation.gmailThreadID) continue;
+      fetchIDs.push(conversation.id);
+    }
+    if (changed) {
+      this.persist();
+      this.push();
+    }
+    if (fetchIDs.length === 0 || this.esignWarming || this.inQuotaBackoff()) return;
+    this.esignWarming = true;
+    void (async () => {
+      try {
+        for (const id of fetchIDs) {
+          if (this.inQuotaBackoff()) return;
+          await this.hydrateThread(id, Priority.background).catch(() => undefined);
+        }
+      } finally {
+        this.esignWarming = false;
       }
     })();
   }
@@ -1656,13 +1738,7 @@ class SyncWorker {
       const client = new GmailAPIClient(token, { priority });
       const established = await contiguousPrefix(
         known(),
-        (pageToken) =>
-          client.threadPage({
-            labelIds: query.labelIds,
-            query: query.query,
-            maxResults: query.pageSize,
-            pageToken,
-          }),
+        (pageToken) => listMailboxPage(client, query, pageToken),
         40,
         (ids) => {
           this.cache = {
@@ -1819,7 +1895,9 @@ class SyncWorker {
    */
   async prefetchThreads(ids: string[]): Promise<void> {
     if (!this.live) return;
-    for (const id of ids.slice(0, 2)) {
+    // j/k sends two. The on-screen warm sends up to six. Eight is the hard cap
+    // so a long list cannot fill the background queue.
+    for (const id of ids.slice(0, 8)) {
       if (typeof id !== "string") continue;
       await this.hydrateThread(id, Priority.background);
     }
@@ -2250,6 +2328,80 @@ class SyncWorker {
     await this.modify("markUnread", conversationID, ["UNREAD"], [], undo);
   }
 
+  /**
+   * Clear UNREAD on every message Gmail still lists for this sidebar search.
+   * The threads stored in this window are not the whole row. A second pass catches a message the first pass missed.
+   */
+  async markQueryRead(query: unknown, labelIds: unknown): Promise<void> {
+    if (typeof query !== "string" || !isMarkReadQuery(query)) return;
+    const labels = Array.isArray(labelIds) ? labelIds.filter((id): id is string => typeof id === "string" && isCountLabel(id)) : [];
+    if (!this.live) return;
+    await this.labelBatcher.drain();
+    const first = await this.clearUnreadQuery(query);
+    const second = await this.clearUnreadQuery(query);
+    this.readCachedThreads(new Set([...first.threadIDs, ...second.threadIDs]));
+    if (second.messageIDs.length === 0) this.zeroLabelUnread(labels);
+    const session = tokenStore.load();
+    if (session) {
+      try {
+        const token = await validAccessToken();
+        await this.refreshLabelCounts(token, Priority.interactive);
+      } catch {
+        /* the zeroed badges stay until the next count sync */
+      }
+    }
+    if (second.messageIDs.length === 0) this.zeroLabelUnread(labels);
+    this.persist();
+    this.push();
+  }
+
+  private async clearUnreadQuery(query: string): Promise<{ messageIDs: string[]; threadIDs: string[] }> {
+    const found = { messageIDs: [] as string[], threadIDs: [] as string[] };
+    const failure = await this.tryClient(async (client) => {
+      const page = await client.listMatchingMessages(query, 2000);
+      found.messageIDs = page.messageIDs;
+      found.threadIDs = page.threadIDs;
+      if (page.threadIDs.length > 0) this.echoes.note(page.threadIDs, [], ["UNREAD"]);
+      for (let index = 0; index < page.messageIDs.length; index += 1000) {
+        await client.batchModifyMessages(page.messageIDs.slice(index, index + 1000), [], ["UNREAD"]);
+      }
+    });
+    if (failure) console.log("[z8l] mark query read:", failure);
+    return found;
+  }
+
+  /** Threads this window already has. Gmail's search can include them before the per-thread write lands. */
+  private readCachedThreads(threadIDs: Set<string>): void {
+    if (threadIDs.size === 0) return;
+    for (const conversation of this.cache.conversations) {
+      if (!conversation.unread || !conversation.gmailThreadID || !threadIDs.has(conversation.gmailThreadID)) continue;
+      this.countChange(conversation, { ...countSnap(conversation), unread: false });
+      this.cache = setConversationMessagesUnread(
+        patchConversation(this.cache, conversation.id, { unread: false }),
+        conversation.id,
+        false,
+      );
+    }
+  }
+
+  private zeroLabelUnread(labelIds: string[]): void {
+    if (!this.cache.labelCounts || labelIds.length === 0) return;
+    const labelCounts = { ...this.cache.labelCounts };
+    let changed = false;
+    for (const id of labelIds) {
+      const row = labelCounts[id];
+      if (!row || row.threadsUnread === 0) continue;
+      labelCounts[id] = { ...row, threadsUnread: 0 };
+      changed = true;
+    }
+    if (!changed) return;
+    this.cache = {
+      ...this.cache,
+      labelCounts,
+      accountUnread: accountUnreadFromCounts(labelCounts) ?? this.cache.accountUnread ?? null,
+    };
+  }
+
   /** Which of our mark-read filters are on. Empty when filter access has not been granted yet. */
   async autoReadFilters(): Promise<AutoReadStatus> {
     const empty: AutoReadStatus = { categories: [], labelIds: [] };
@@ -2654,7 +2806,12 @@ class SyncWorker {
     if (!didFull && !this.cache.catchUpTokens && this.knownThreadIDs().size > 0) {
       await this.runCatchUp(email, token, true, this.knownThreadIDs());
     }
-    if (!didFull) await this.runPeekNew(email, token);
+    if (!didFull) {
+      await this.refreshSentHead().catch((error) => {
+        console.log("[z8l] sent head refresh failed:", messageOf(error));
+      });
+      await this.runPeekNew(email, token);
+    }
     return didFull;
   }
 
@@ -2743,6 +2900,7 @@ class SyncWorker {
     this.push();
     console.log(`[z8l] synced ${mail.conversations.length} threads for ${email}`);
     this.warmNewestBodies();
+    this.warmEsignThreads();
     this.inviteBackground();
     void this.refreshPhotos();
   }
@@ -2751,6 +2909,7 @@ class SyncWorker {
     const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, {
       echoes: this.echoes,
       pendingThreadIDs: this.cache.pendingThreadIDs,
+      requiredByThread: this.pendingRequired,
       knownThreadIDs: this.knownThreadIDs(),
     });
     this.applyHistoryDelta(email, delta);
@@ -2775,7 +2934,33 @@ class SyncWorker {
    * and the history cursor still moves, so the next poll retries that thread instead of
    * the whole history list.
    */
+  /** Keep the message ids a short read still owes us. After several misses, accept the thread. */
+  private notePendingRequired(delta: SyncedDelta): void {
+    const still = new Set(delta.pendingThreadIDs);
+    const giveUp = new Set<string>();
+    for (const id of delta.withheldThreadIDs ?? []) {
+      const misses = (this.pendingMisses.get(id) ?? 0) + 1;
+      if (misses >= 6) {
+        giveUp.add(id);
+        this.pendingMisses.delete(id);
+        console.log(`[z8l] giving up on a short read of ${id} after ${misses} tries`);
+        continue;
+      }
+      this.pendingMisses.set(id, misses);
+    }
+    for (const id of [...this.pendingRequired.keys()]) {
+      if (!still.has(id) || giveUp.has(id)) this.pendingRequired.delete(id);
+    }
+    for (const [id, ids] of Object.entries(delta.pendingRequired ?? {})) {
+      if (!giveUp.has(id) && ids.length > 0) this.pendingRequired.set(id, ids);
+    }
+    for (const id of [...this.pendingMisses.keys()]) {
+      if (!still.has(id)) this.pendingMisses.delete(id);
+    }
+  }
+
   private applyHistoryDelta(email: string, delta: SyncedDelta): void {
+    this.notePendingRequired(delta);
     const pending = delta.pendingThreadIDs;
     const had = new Set(this.cache.pendingThreadIDs ?? []);
     const parked = pending.filter((id) => !had.has(id));
@@ -2796,6 +2981,7 @@ class SyncWorker {
         this.persist();
       }
       this.inviteBackground();
+      this.warmEsignThreads();
       return;
     }
     this.ingest({
@@ -2816,6 +3002,7 @@ class SyncWorker {
       void this.refreshPhotos();
     }
     this.inviteBackground();
+    this.warmEsignThreads();
   }
 
   /** Fetch parked threads without reading history again. A few batches per poll, then the next poll continues. */
@@ -2825,6 +3012,7 @@ class SyncWorker {
       const delta = await GmailSync.pullChanges(email, token, this.cache.historyID, {
         echoes: this.echoes,
         pendingThreadIDs: this.cache.pendingThreadIDs,
+        requiredByThread: this.pendingRequired,
         knownThreadIDs: this.knownThreadIDs(),
         pendingOnly: true,
       });
@@ -2932,8 +3120,13 @@ class SyncWorker {
     if (!threadID) return;
     // Bulk actions arrive as one call per thread. Queue them so a burst becomes a few batchModify calls.
     const cached = this.messagesOf(conversationID);
-    const messageIDs =
-      cached.length > 0 && cached.every((message) => Boolean(message.gmailMessageID))
+    // UNREAD is per message. A cached id list misses a newer message, and that message stays unread.
+    const unreadOnly =
+      (add.length === 0 && remove.length === 1 && remove[0] === "UNREAD") ||
+      (remove.length === 0 && add.length === 1 && add[0] === "UNREAD");
+    const messageIDs = unreadOnly
+      ? null
+      : cached.length > 0 && cached.every((message) => Boolean(message.gmailMessageID))
         ? cached.map((message) => message.gmailMessageID as string)
         : null;
     await this.labelBatcher.submit({ threadID, add, remove, messageIDs, meta: { op, conversationID, undo } });
@@ -3009,13 +3202,56 @@ class SyncWorker {
     };
   }
 
-  private async ingestSentThread(email: string, threadID: string): Promise<string | undefined> {
-    const token = await validAccessToken();
-    const mail = await GmailSync.hydrate(email, token, [threadID], "full");
-    if (mail.conversations.length === 0) return undefined;
-    this.ingest({ ...mail, replaceMessages: true });
-    this.admit(mail.conversations);
-    return mail.conversations[0]?.id;
+  /**
+   * Gmail often omits a message from threads.get for a second after send.
+   * Saving that short thread, then dropping the local copy, loses the send.
+   */
+  private async ingestSentThread(
+    email: string,
+    threadID: string,
+    mustInclude?: string,
+  ): Promise<{ conversationID?: string; confirmed: boolean }> {
+    const delays = [0, 400, 900, 1600];
+    for (const delay of delays) {
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      const token = await validAccessToken();
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full");
+      const conversationID = mail.conversations[0]?.id;
+      const list = conversationID ? (mail.messages[conversationID] ?? []) : [];
+      const confirmed = !mustInclude || list.some((message) => message.gmailMessageID === mustInclude);
+      if (!confirmed || mail.conversations.length === 0) continue;
+      this.ingest({ ...mail, replaceMessages: true });
+      this.admit(mail.conversations);
+      return { conversationID, confirmed: true };
+    }
+    this.rememberPending([threadID]);
+    return { confirmed: false };
+  }
+
+  /** A local new-mail row and Gmail's thread share an id once the send has a thread. Drop the shell. */
+  private dropShadowThreads(): void {
+    const byGmail = new Map<string, { id: string }[]>();
+    for (const conversation of this.cache.conversations) {
+      const threadID = conversation.gmailThreadID;
+      if (!threadID) continue;
+      const group = byGmail.get(threadID) ?? [];
+      group.push(conversation);
+      byGmail.set(threadID, group);
+    }
+    const remove: string[] = [];
+    for (const group of byGmail.values()) {
+      if (group.length < 2) continue;
+      const real = group.find((conversation) =>
+        (this.cache.messages[conversation.id] ?? []).some((message) => message.gmailMessageID),
+      );
+      if (!real) continue;
+      for (const conversation of group) {
+        if (conversation.id === real.id) continue;
+        const list = this.cache.messages[conversation.id] ?? [];
+        if (list.length === 0 || list.every((message) => !message.gmailMessageID)) remove.push(conversation.id);
+      }
+    }
+    if (remove.length > 0) this.cache = removeConversations(this.cache, remove);
   }
 
   private stageOptimistic(payload: SendMailPayload): void {
@@ -3127,6 +3363,7 @@ class SyncWorker {
     }
     const mail = this.deletedLabelIDs.size === 0 ? incoming : this.withoutDeletedLabels(incoming);
     this.cache = upsertCache(this.cache, mail);
+    this.dropShadowThreads();
     try {
       const removed = incoming.removedIDs;
       if (removed?.length) this.invites.forget(removed);
@@ -3226,12 +3463,33 @@ class SyncWorker {
     const stored = mailStore.readThread(id);
     // Parsed invites live in their own table. Fold them in at load, synchronously, so no push (and
     // no reader frame) ever sees a message from SQLite without the invite the tables already have.
-    const list = this.hydrateInvites(id, stored);
+    const list = this.withSmartCards(id, this.hydrateInvites(id, stored));
     this.cache = { ...this.cache, messages: { ...this.cache.messages, [id]: list } };
     // Baseline is what is on disk, so a hydrated message is written back on the next spill.
     mailStore.adoptThread(id, stored);
     if (list !== stored) this.stampFace(id, list);
     return list;
+  }
+
+  /** Mail already on disk never goes through map again. Read a card from the stored text. */
+  private withSmartCards(id: string, list: Message[]): Message[] {
+    if (list.length === 0) return list;
+    const subject = this.cache.conversations.find((item) => item.id === id)?.subject ?? "";
+    let changed = false;
+    const next = list.map((message) => {
+      if (message.smartCard || message.invite || message.inviteHint) return message;
+      const from = message.fromName ? `${message.fromName} <${message.from}>` : message.from;
+      const card = smartCardFields({
+        from,
+        subject,
+        body: message.body,
+        html: message.htmlBody || message.rawHtmlBody,
+      }).smartCard;
+      if (!card) return message;
+      changed = true;
+      return { ...message, smartCard: card };
+    });
+    return changed ? next : list;
   }
 
   private hydrateInvites(id: string, list: Message[]): Message[] {
@@ -3672,9 +3930,10 @@ class SyncWorker {
   }
 
   /**
-   * The newest Sent page from Gmail. A send in another window is already in Gmail
-   * and may be missing from this saved page. Unknown threads are stored, then the
-   * page ids go at the front of the list. The older-page cursor stays put.
+   * The newest Sent messages from Gmail (`in:sent`, not `threads.list`).
+   * A new message on a thread we already have is fetched too. A read that still
+   * lacks that message is not saved, so the next poll can try again.
+   * The older-page cursor stays put.
    */
   private async refreshSentHead(): Promise<void> {
     if (!this.live || this.inQuotaBackoff()) return;
@@ -3682,42 +3941,114 @@ class SyncWorker {
     const email = this.cache.account?.email;
     if (!email) return;
     this.sentHeadAt = Date.now();
-    const token = await validAccessToken();
-    const page = await new GmailAPIClient(token, { priority: Priority.background }).threadPage({
-      labelIds: ["SENT"],
-      maxResults: GmailSync.sentLimit,
-    });
-    const known = new Set(
-      this.cache.conversations.map((conversation) => conversation.gmailThreadID).filter((id): id is string => Boolean(id)),
-    );
-    const missing = page.ids.filter((id) => !known.has(id));
-    if (missing.length > 0) {
-      const mail = await GmailSync.hydrate(email, token, missing, "metadata", Priority.background);
-      if (mail.conversations.length > 0) {
-        this.ingest({ ...mail, replaceMessages: true });
-        this.admit(mail.conversations);
+    try {
+      const token = await validAccessToken();
+      const page = await new GmailAPIClient(token, { priority: Priority.background }).messageIdPage({
+        query: "in:sent",
+        maxResults: 50,
+      });
+      const rows = page.messages
+        .filter((message) => message.id)
+        .map((message) => ({ messageId: message.id, threadId: message.threadId || message.id }));
+      const knownIds = new Set<string>();
+      for (const list of Object.values(this.cache.messages)) {
+        for (const message of list) if (message.gmailMessageID) knownIds.add(message.gmailMessageID);
       }
+      const newest = new Map<string, string>();
+      for (const row of rows) {
+        if (!newest.has(row.threadId)) newest.set(row.threadId, row.messageId);
+      }
+      const byThread = new Map(
+        this.cache.conversations.flatMap((conversation) =>
+          conversation.gmailThreadID ? ([[conversation.gmailThreadID, conversation]] as const) : [],
+        ),
+      );
+      const missing: string[] = [];
+      for (const threadId of threadsMissingSentMessages(rows, knownIds)) {
+        const messageId = newest.get(threadId);
+        if (!messageId || (this.sentGapTries.get(messageId) ?? 0) >= 6) continue;
+        const conversation = byThread.get(threadId);
+        if (conversation && this.messagesOf(conversation.id).some((message) => message.gmailMessageID === messageId)) continue;
+        missing.push(threadId);
+      }
+      let fetched = 0;
+      if (missing.length > 0) {
+        const mail = await GmailSync.hydrate(email, token, missing, "metadata", Priority.background);
+        const ready = [];
+        const readyMessages: typeof mail.messages = {};
+        const returned = new Set(mail.conversations.map((conversation) => conversation.gmailThreadID));
+        for (const threadId of missing) {
+          const messageId = newest.get(threadId);
+          if (!messageId || returned.has(threadId)) continue;
+          this.noteSentGap(messageId, threadId);
+        }
+        for (const conversation of mail.conversations) {
+          const threadId = conversation.gmailThreadID;
+          const messageId = threadId ? newest.get(threadId) : undefined;
+          const list = mail.messages[conversation.id] ?? [];
+          if (messageId && !list.some((message) => message.gmailMessageID === messageId)) {
+            this.noteSentGap(messageId, threadId ?? messageId);
+            continue;
+          }
+          if (messageId) this.sentGapTries.delete(messageId);
+          ready.push(conversation);
+          readyMessages[conversation.id] = list;
+        }
+        fetched = ready.length;
+        if (ready.length > 0) {
+          this.ingest({ conversations: ready, messages: readyMessages, people: mail.people, replaceMessages: true });
+          this.admit(ready);
+        }
+      }
+      const order = sentThreadOrder(rows);
+      const current = this.cache.listPrefixes?.["box:sent"] ?? [];
+      const next = order.slice();
+      for (const id of current) {
+        if (!next.includes(id)) next.push(id);
+      }
+      const same = next.length === current.length && next.every((id, index) => id === current[index]);
+      if (same && fetched === 0 && missing.length === 0) return;
+      this.cache = {
+        ...this.cache,
+        listPrefixes: { ...(this.cache.listPrefixes ?? {}), "box:sent": next },
+      };
+      this.persist();
+      this.push();
+    } catch (error) {
+      this.sentHeadAt = 0;
+      throw error;
     }
-    const current = this.cache.listPrefixes?.["box:sent"] ?? [];
-    const next = page.ids.slice();
-    for (const id of current) {
-      if (!next.includes(id)) next.push(id);
-    }
-    const same = next.length === current.length && next.every((id, index) => id === current[index]);
-    if (same && missing.length === 0) return;
-    this.cache = {
-      ...this.cache,
-      listPrefixes: { ...(this.cache.listPrefixes ?? {}), "box:sent": next },
-    };
-    this.persist();
-    this.push();
+  }
+
+  private noteSentGap(messageId: string, threadId: string): void {
+    const tries = (this.sentGapTries.get(messageId) ?? 0) + 1;
+    this.sentGapTries.set(messageId, tries);
+    if (tries === 6) console.log(`[z8l] sent message ${messageId} is still missing from ${threadId}`);
+  }
+
+  /** True when this thread holds a message the user sent, including a reply that is still in the inbox. */
+  private threadHasSentMessage(id: string): boolean {
+    const self = this.cache.account?.email.trim().toLowerCase() ?? "";
+    const aliases = new Set((this.cache.account?.selfEmails ?? []).map((email) => email.trim().toLowerCase()));
+    const list = this.cache.messages[id];
+    if (!list) return false;
+    return list.some((message) => {
+      if (message.isDraft || message.scheduledAt) return false;
+      if (message.fromSelf) return true;
+      const from = message.from.trim().toLowerCase();
+      return (self.length > 0 && from === self) || aliases.has(from);
+    });
   }
 
   /** New mail belongs at the top of the lists it is on. A list with no prefix yet is unchanged. */
-  private admit(conversations: { gmailThreadID?: string; mailbox: string; inboxTab?: string | null; unread?: boolean; userLabelIDs?: string[] }[]): void {
+  private admit(conversations: { id?: string; gmailThreadID?: string; mailbox: string; inboxTab?: string | null; unread?: boolean; userLabelIDs?: string[] }[]): void {
     const prefixes = this.cache.listPrefixes;
     if (!prefixes || conversations.length === 0) return;
-    const next = admitToPrefixes(prefixes, conversations);
+    const enriched = conversations.map((conversation) => ({
+      ...conversation,
+      inSent: conversation.mailbox === "sent" || (conversation.id ? this.threadHasSentMessage(conversation.id) : false),
+    }));
+    const next = admitToPrefixes(prefixes, enriched);
     if (next === prefixes) return;
     this.cache = { ...this.cache, listPrefixes: next };
   }

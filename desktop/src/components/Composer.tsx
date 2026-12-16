@@ -122,6 +122,7 @@ import {
   removeMentionBesideCaret,
 } from "../mentions";
 import { allowReplyFieldFocus, replyFocusShouldStick, shouldFocusReplyOnButtonClick } from "../replyFocus";
+import { beginOverlayGesture, overlayPointerHeld } from "../recipientGesture";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
@@ -348,6 +349,38 @@ function caretKeepsBrowserBreak(root: HTMLElement): boolean {
   return false;
 }
 
+/** Scroll the draft so the caret stays inside the editor. A collapsed line has no caret rect, so a probe measures it. */
+function revealCaretInEditor(root: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.startContainer)) return;
+
+  const marker = document.createElement("span");
+  marker.setAttribute("data-z8l-caret", "");
+  marker.textContent = "\u200b";
+  marker.style.cssText = "display:inline-block;width:0;height:1em;overflow:hidden;line-height:1;padding:0;margin:0;border:0;";
+  const probe = range.cloneRange();
+  probe.collapse(true);
+  probe.insertNode(marker);
+  const rect = marker.getBoundingClientRect();
+  const box = root.getBoundingClientRect();
+  const pad = 8;
+  let next = root.scrollTop;
+  if (rect.height > 0 || rect.width > 0) {
+    if (rect.bottom > box.bottom - pad) next += rect.bottom - (box.bottom - pad);
+    else if (rect.top < box.top + pad) next -= box.top + pad - rect.top;
+  }
+  const after = document.createRange();
+  after.setStartAfter(marker);
+  after.collapse(true);
+  marker.remove();
+  selection.removeAllRanges();
+  selection.addRange(after);
+  if (next < 0) next = 0;
+  if (Math.abs(next - root.scrollTop) > 0.5) root.scrollTop = next;
+}
+
 function placeCaretAtStart(root: HTMLElement) {
   const selection = window.getSelection();
   if (!selection) return;
@@ -503,6 +536,8 @@ export function Composer({
   const mentionMenuRef = useRef<HTMLDivElement>(null);
   const mentionActiveRef = useRef<HTMLButtonElement>(null);
   const mentionDismissedQuery = useRef<string | null>(null);
+  const mentionAnchor = useRef<{ start: number; end: number } | null>(null);
+  const mentionPicked = useRef(false);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const attachPrimaryRef = useRef<HTMLButtonElement>(null);
   const markdownPrimaryRef = useRef<HTMLButtonElement>(null);
@@ -528,6 +563,8 @@ export function Composer({
   const lastValue = useRef<string | null>(null);
   const history = useRef(createComposerHistory());
   const acceptedSuggestion = useRef(false);
+  const lineScroll = useRef<number | null>(null);
+  const lineScrollFrame = useRef(0);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
   const [slashHighlight, setSlashHighlight] = useState(0);
@@ -790,9 +827,11 @@ export function Composer({
     const el = ref.current;
     if (!el) return;
     if (el.closest(".compose-new")) {
+      const scrollTop = el.scrollTop;
       el.style.height = "";
       el.style.maxHeight = "";
       el.style.overflowY = "auto";
+      if (el.scrollTop !== scrollTop) el.scrollTop = scrollTop;
       return;
     }
     const from = el.getBoundingClientRect().height;
@@ -802,30 +841,68 @@ export function Composer({
           Math.min(Math.round((el.closest(".thread-pane, .thread-workspace")?.clientHeight ?? window.innerHeight) * 0.62), 640),
         )
       : maxComposerHeight;
-    el.style.transition = "none";
-    el.style.maxHeight = "none";
-    el.style.overflowY = "hidden";
-    el.style.height = "auto";
-    const natural = Math.max(el.scrollHeight, 36);
+    const scrollTop = el.scrollTop;
+    // A capped draft already reports its full height through scrollHeight.
+    // Setting height to auto here resets scrollTop to 0.
+    const scrolling = el.scrollHeight > el.clientHeight + 1;
+    let natural: number;
+    if (scrolling) {
+      natural = Math.max(el.scrollHeight, 36);
+    } else {
+      el.style.transition = "none";
+      el.style.maxHeight = "none";
+      el.style.overflowY = "hidden";
+      el.style.height = "auto";
+      natural = Math.max(el.scrollHeight, 36);
+    }
     const next = expanded ? cap : Math.min(natural, cap);
-    el.style.height = `${from}px`;
+    const overflowY = natural > next + 1 ? "overlay" : "hidden";
+    if (scrolling && Math.abs(from - next) <= 0.5 && el.style.overflowY === overflowY) {
+      if (Math.abs(el.scrollTop - scrollTop) > 1) el.scrollTop = scrollTop;
+      return;
+    }
+    if (scrolling) {
+      el.style.transition = "none";
+      el.style.maxHeight = "none";
+    } else {
+      el.style.height = `${from}px`;
+    }
     if (animate && Math.abs(from - next) > 0.5) {
       void el.offsetHeight;
       el.style.transition = "";
     }
     el.style.height = `${next}px`;
-    el.style.overflowY = natural > next + 1 ? "overlay" : "hidden";
+    el.style.overflowY = overflowY;
+    if (Math.abs(el.scrollTop - scrollTop) > 1) el.scrollTop = scrollTop;
     if (!animate) {
       void el.offsetHeight;
       el.style.transition = "";
     }
   };
 
+  const restoreLineScroll = () => {
+    const el = ref.current;
+    if (!el || lineScroll.current == null) return;
+    revealCaretInEditor(el);
+  };
+
+  const finishLineScroll = () => {
+    restoreLineScroll();
+    window.cancelAnimationFrame(lineScrollFrame.current);
+    lineScrollFrame.current = window.requestAnimationFrame(() => {
+      restoreLineScroll();
+      lineScroll.current = null;
+    });
+  };
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     history.current.attach(el);
-    return () => history.current.detach();
+    return () => {
+      history.current.detach();
+      window.cancelAnimationFrame(lineScrollFrame.current);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -872,6 +949,7 @@ export function Composer({
 
   useEffect(() => {
     const onSel = () => {
+      if (overlayPointerHeld()) return;
       const root = ref.current;
       if (!root) return;
       const selection = window.getSelection();
@@ -882,6 +960,7 @@ export function Composer({
         setSlashQueryText(found?.query ?? null);
       }
       const mention = mentionQueryAtCaret(root);
+      mentionAnchor.current = mention ? { start: mention.start, end: mention.end } : null;
       setMentionQueryText(mention?.query ?? null);
     };
     document.addEventListener("selectionchange", onSel);
@@ -1069,27 +1148,40 @@ export function Composer({
     ref.current?.focus();
   };
 
-  const applyMention = (person: Person) => {
+  const closeMentionMenu = () => {
+    mentionDismissedQuery.current = null;
+    mentionAnchor.current = null;
+    setMentionQueryText(null);
+    setMentionTip(null);
+  };
+
+  const applyMention = (person: Person, mode: "key" | "pointer" = "key") => {
     const root = ref.current;
-    if (!root || !person.email.includes("@")) return;
-    const found = mentionQueryAtCaret(root);
-    if (!found) return;
-    const range = rangeFromTextOffsets(root, found.start, found.end);
-    if (!range) return;
+    const found = root ? (mentionQueryAtCaret(root) ?? mentionAnchor.current) : null;
+    const range = root && found ? rangeFromTextOffsets(root, found.start, found.end) : null;
+    if (!root || !person.email.includes("@") || !found || !range) {
+      if (mode === "pointer") mentionPicked.current = false;
+      return;
+    }
     const email = person.email.trim().toLowerCase();
     const self = accountId?.trim().toLowerCase();
-    const addedCc = Boolean(
-      addressing && onAddressingChange && email !== self && addressBookWithMention(addressing, email) !== addressing,
-    );
+    const nextBook =
+      addressing && onAddressingChange ? addressBookWithMention(addressing, email) : addressing;
+    const addedCc = Boolean(nextBook && nextBook !== addressing && email !== self);
+    if (mode === "pointer") {
+      beginOverlayGesture(() => {
+        closeMentionMenu();
+        root.focus();
+        window.setTimeout(() => {
+          mentionPicked.current = false;
+        }, 0);
+      });
+    }
     insertHtmlAtRange(root, range, mentionChipHtml(person, addedCc));
-    setMentionQueryText(null);
-    mentionDismissedQuery.current = null;
-    setMentionTip(null);
+    if (mode === "key") closeMentionMenu();
     emitHtmlChange();
     syncFormatStateNow();
-    if (addedCc && addressing && onAddressingChange) {
-      onAddressingChange(addressBookWithMention(addressing, email));
-    }
+    if (addedCc && nextBook && onAddressingChange) onAddressingChange(nextBook);
   };
 
   useEffect(() => {
@@ -1955,6 +2047,22 @@ export function Composer({
               role="listbox"
               aria-label="Mention a person"
               aria-activedescendant={mentionActiveId}
+              onPointerDownCapture={(event) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                const target = event.target;
+                if (!(target instanceof Element)) return;
+                const raw = target.closest("[data-mention-option]")?.getAttribute("data-mention-option");
+                if (!raw) {
+                  beginOverlayGesture(() => ref.current?.focus());
+                  return;
+                }
+                if (mentionPicked.current) return;
+                const person = mentionPeople.find((item) => item.email.toLowerCase() === raw.toLowerCase());
+                if (!person) return;
+                mentionPicked.current = true;
+                applyMention(person, "pointer");
+              }}
             >
               <div className="slash-menu-head">
                 <span className="slash-menu-kicker">People</span>
@@ -1973,11 +2081,15 @@ export function Composer({
                         type="button"
                         role="option"
                         tabIndex={-1}
+                        data-mention-option={person.email}
                         aria-selected={active}
                         className={active ? "slash-menu-item is-active" : "slash-menu-item"}
                         onMouseDown={(e) => e.preventDefault()}
                         onMouseEnter={() => setMentionHighlight(index)}
-                        onClick={() => applyMention(person)}
+                        onClick={() => {
+                          if (mentionPicked.current) return;
+                          applyMention(person);
+                        }}
                       >
                         <span className="slash-menu-icon">
                           <Avatar person={person} size={16} title="" />
@@ -2085,6 +2197,13 @@ export function Composer({
             onBeforeInput={(e) => {
               const root = ref.current;
               const native = e.nativeEvent;
+              if (
+                (native.inputType === "insertLineBreak" || native.inputType === "insertParagraph") &&
+                root &&
+                lineScroll.current == null
+              ) {
+                lineScroll.current = root.scrollTop;
+              }
               if (
                 mentionOpen &&
                 (native.inputType === "insertParagraph" || native.inputType === "insertLineBreak")
@@ -2223,9 +2342,11 @@ export function Composer({
                 syncFormatStateNow();
                 refreshSlash();
                 refreshMention();
+                lineScroll.current = null;
                 return;
               }
               emitChange();
+              if (lineScroll.current != null) finishLineScroll();
             }}
             onFocus={(event) => {
               const fromPointer = pointerFocus.current;
@@ -2369,10 +2490,15 @@ export function Composer({
                 !mentionOpen
               ) {
                 const editor = ref.current;
-                if (editor && continueComposerList(editor)) {
-                  e.preventDefault();
-                  emitChange();
-                  return;
+                if (editor) {
+                  const top = editor.scrollTop;
+                  if (continueComposerList(editor)) {
+                    e.preventDefault();
+                    if (lineScroll.current == null) lineScroll.current = top;
+                    emitChange();
+                    finishLineScroll();
+                    return;
+                  }
                 }
               }
               if (
@@ -2456,15 +2582,20 @@ export function Composer({
                 const editor = ref.current;
                 if (!editor || caretKeepsBrowserBreak(editor)) return;
                 e.preventDefault();
+                if (lineScroll.current == null) lineScroll.current = editor.scrollTop;
                 if (!document.execCommand("insertLineBreak")) document.execCommand("insertHTML", false, "<br>");
                 emitChange();
+                finishLineScroll();
                 return;
               }
               if (eventMatchesShortcut(e, "newLine")) {
                 e.preventDefault();
-                ref.current?.focus();
+                const editor = ref.current;
+                if (editor && lineScroll.current == null) lineScroll.current = editor.scrollTop;
+                editor?.focus();
                 document.execCommand("insertLineBreak");
                 emitChange();
+                finishLineScroll();
               }
             }}
           />

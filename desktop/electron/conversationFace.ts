@@ -1,6 +1,8 @@
 import type { Conversation, ConversationInvite, Message } from "./types.js";
+import { conversationEsignFace, type ConversationEsign } from "./esignParse.js";
 import { conversationInviteFace, sameInviteFace } from "./inviteFace.js";
 import { isCalendarFile } from "./inviteDetect.js";
+import { listPreviewText } from "./reactionPreview.js";
 
 const PREVIEW_CHARS = 180;
 
@@ -13,10 +15,24 @@ export type MessageFace = {
   hasScheduled: boolean;
   scheduledAt?: string;
   invite?: ConversationInvite;
+  esign?: ConversationEsign;
 };
 
+function sameEsign(a: ConversationEsign | undefined, b: ConversationEsign | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.signed === b.signed &&
+    a.total === b.total &&
+    a.kind === b.kind &&
+    a.label === b.label &&
+    (a.title ?? "") === (b.title ?? "") &&
+    (a.through ?? "") === (b.through ?? "")
+  );
+}
+
 /** Fields the thread list needs from a conversation whose messages stay in SQLite. */
-export function messageFace(messages: readonly Message[]): MessageFace {
+export function messageFace(messages: readonly Message[], subject = ""): MessageFace {
   const last = messages.at(-1);
   let scheduledAt: string | undefined;
   let hasDraft = false;
@@ -31,7 +47,7 @@ export function messageFace(messages: readonly Message[]): MessageFace {
       if (message.scheduledAt && (!scheduledAt || message.scheduledAt < scheduledAt)) scheduledAt = message.scheduledAt;
     }
   }
-  const text = (last?.body ?? "").replace(/\s+/g, " ").trim();
+  const text = listPreviewText(messages);
   const preview = text.length <= PREVIEW_CHARS ? text : `${text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…`;
   return {
     preview,
@@ -42,6 +58,7 @@ export function messageFace(messages: readonly Message[]): MessageFace {
     hasScheduled,
     scheduledAt,
     invite: conversationInviteFace(messages),
+    esign: conversationEsignFace(messages, subject),
   };
 }
 
@@ -60,8 +77,10 @@ function carriedInvite(prev: ConversationInvite | undefined, next: ConversationI
 
 /** Same conversation object when the face is already current. */
 export function withMessageFace<T extends Conversation>(conversation: T, messages: readonly Message[]): T {
-  const face = messageFace(messages);
+  const face = messageFace(messages, conversation.subject);
   const invite = carriedInvite(conversation.invite, face.invite);
+  // A snippet sync must not wipe a count that was built from the full mail.
+  const esign = face.esign ?? (messages.some((message) => message.isPartial) ? conversation.esign : undefined);
   if (
     (conversation.preview ?? "") === face.preview &&
     conversation.messageCount === face.messageCount &&
@@ -70,7 +89,8 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     Boolean(conversation.hasDraft) === face.hasDraft &&
     Boolean(conversation.hasScheduled) === face.hasScheduled &&
     (conversation.scheduledAt ?? "") === (face.scheduledAt ?? "") &&
-    sameInviteFace(conversation.invite, invite)
+    sameInviteFace(conversation.invite, invite) &&
+    sameEsign(conversation.esign, esign)
   ) {
     return conversation;
   }
@@ -84,5 +104,6 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     hasScheduled: face.hasScheduled || undefined,
     scheduledAt: face.scheduledAt,
     invite,
+    esign,
   };
 }

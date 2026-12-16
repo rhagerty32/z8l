@@ -64,13 +64,14 @@ export function parseProfile(signature: string, senderName: string, senderEmail:
       const phone = phoneFromLine(line);
       if (phone) {
         profile.phone = phone;
+        const site = websiteFromLine(line, senderEmail);
+        if (site && !profile.website) profile.website = site;
         continue;
       }
     }
-    if (!profile.website && isWebsite(line)) {
-      profile.website = normalizeWebsite(line);
-      continue;
-    }
+    const site = profile.website ? "" : websiteFromLine(line, senderEmail);
+    if (site) profile.website = site;
+    if (site && (isWebsite(line) || line.replace(/https?:\/\/\S+|www\.\S+/gi, "").trim().length < 3)) continue;
     if (isEmailLine(line, senderEmail)) continue;
     if (isAddress(line)) {
       addressParts.push(line);
@@ -163,10 +164,67 @@ function isPhone(line: string): boolean {
   return phoneFromLine(line) !== null;
 }
 
+const SKIP_HOSTS = [
+  "linkedin.com",
+  "lnkd.in",
+  "twitter.com",
+  "x.com",
+  "facebook.com",
+  "instagram.com",
+  "tiktok.com",
+  "youtube.com",
+  "youtu.be",
+  "calendly.com",
+  "google.com",
+  "goo.gl",
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "yahoo.com",
+  "icloud.com",
+];
+
+function hostOfUrl(value: string): string {
+  try {
+    return new URL(value).hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function skippedHost(host: string): boolean {
+  return SKIP_HOSTS.some((item) => host === item || host.endsWith(`.${item}`));
+}
+
+function sameOrg(host: string, emailDomain: string): boolean {
+  if (!host || !emailDomain) return false;
+  return host === emailDomain || host.endsWith(`.${emailDomain}`) || emailDomain.endsWith(`.${host}`);
+}
+
+/** A website written in a signature line. Social and mailbox hosts are skipped. */
+function websiteFromLine(line: string, senderEmail: string): string {
+  const found: string[] = [];
+  for (const match of line.matchAll(/https?:\/\/[^\s<>"']+|www\.[^\s<>"']+/gi)) {
+    const url = normalizeWebsite(match[0].replace(/[),.;]+$/g, ""));
+    const host = hostOfUrl(url);
+    if (!host || skippedHost(host)) continue;
+    found.push(url);
+  }
+  if (!found.length && isWebsite(line)) {
+    const url = normalizeWebsite(line.replace(/[),.;]+$/g, ""));
+    const host = hostOfUrl(url);
+    if (host && !skippedHost(host)) found.push(url);
+  }
+  if (!found.length) return "";
+  const domain = senderEmail.split("@")[1]?.trim().toLowerCase().replace(/\.$/, "") ?? "";
+  return found.find((url) => sameOrg(hostOfUrl(url), domain)) ?? found[0]!;
+}
+
 function isWebsite(line: string): boolean {
   const folded = line.trim().toLowerCase();
   if (folded.startsWith("http://") || folded.startsWith("https://") || folded.startsWith("www.")) return true;
-  return /^[a-z0-9.-]+\.(com|org|net|io|co|ai|app|us|biz|edu)(\/[^\s]*)?$/.test(folded);
+  return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:\/[^\s]*)?$/.test(folded);
 }
 
 function normalizeWebsite(line: string): string {

@@ -15,6 +15,8 @@ import { animateOnce } from "../inlineMotion";
 import { stepPersonItem } from "../personPopoverNav";
 import { eventMatchesShortcut, matchesAnyShortcut } from "../shortcuts";
 import { actions } from "../store";
+import { DownloadMorphButton, useDownloadMorph } from "./DownloadMorph";
+import { saveDownloadedFile } from "../downloadSave";
 import { attachPreview, attachPreviewFocusKey } from "../uiPreview";
 import type { Attachment, Message } from "../types";
 import {
@@ -190,26 +192,19 @@ async function copyImageToClipboard(src: string): Promise<void> {
 }
 
 /** Download a picture. data: and blob: save as they are; anything else is re-drawn locally, or opens in the browser. */
-async function downloadImage(src: string, filename: string): Promise<void> {
+async function downloadImage(src: string, filename: string): Promise<string | null> {
   if (src.startsWith("data:") || src.startsWith("blob:")) {
-    downloadLocal(src, filename);
-    return;
+    return saveDownloadedFile(src, filename);
   }
   try {
     const url = URL.createObjectURL(await pngFromImage(src));
-    downloadLocal(url, filename.replace(/\.[a-z0-9]+$/i, "") + ".png");
+    const saved = await saveDownloadedFile(url, filename.replace(/\.[a-z0-9]+$/i, "") + ".png");
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    return saved;
   } catch {
     if (/^https?:/i.test(src)) window.open(src, "_blank", "noopener,noreferrer");
+    return null;
   }
-}
-
-function downloadLocal(src: string, filename: string) {
-  const a = document.createElement("a");
-  a.href = src;
-  a.download = filename;
-  a.rel = "noreferrer";
-  a.click();
 }
 
 
@@ -386,7 +381,7 @@ export function AttachmentPreview({
   const hiddenSourceRef = useRef<HTMLElement | null>(null);
   const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null; size: { width: number; height: number } | null } | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const [downloadState, setDownloadState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const downloadMorph = useDownloadMorph();
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -973,18 +968,12 @@ export function AttachmentPreview({
   }, [attachment, message, src]);
 
   const download = () => {
-    if (!previewSrc || downloadState === "saving") return;
+    if (!previewSrc) return;
     const local = previewSrc.startsWith("data:") || previewSrc.startsWith("blob:");
-    if (!inline || local) {
-      downloadLocal(previewSrc, attachment.filename);
-      setDownloadState("saved");
-      return;
-    }
-    setDownloadState("saving");
-    void downloadImage(previewSrc, attachment.filename).then(
-      () => setDownloadState("saved"),
-      () => setDownloadState("failed"),
-    );
+    void downloadMorph.save(() => {
+      if (!inline || local) return saveDownloadedFile(previewSrc, attachment.filename);
+      return downloadImage(previewSrc, attachment.filename);
+    });
   };
 
   const copyImage = () => {
@@ -1000,12 +989,6 @@ export function AttachmentPreview({
     const id = window.setTimeout(() => setCopyState("idle"), 1600);
     return () => window.clearTimeout(id);
   }, [copyState]);
-
-  useEffect(() => {
-    if (downloadState !== "saved" && downloadState !== "failed") return;
-    const id = window.setTimeout(() => setDownloadState("idle"), 1600);
-    return () => window.clearTimeout(id);
-  }, [downloadState]);
 
   const page = (delta: number) => {
     const mode = inlineRef.current;
@@ -1126,9 +1109,7 @@ export function AttachmentPreview({
     ["attach-preview-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   const actionClass = (key: string) =>
-    ["ghost-chip", selectedKey === key ? "is-selected" : "", key === "download" && downloadState === "saving" ? "is-download-busy" : ""].filter(Boolean).join(" ");
-  const downloadLabel =
-    downloadState === "saving" ? "Downloading" : downloadState === "saved" ? "Downloaded" : downloadState === "failed" ? "Couldn't download" : "Download";
+    ["ghost-chip", selectedKey === key ? "is-selected" : ""].filter(Boolean).join(" ");
 
   const meta = attachmentMetaLine(attachment);
   const pagerInfo = inline ? pagerState(inline.index, inline.count) : null;
@@ -1384,23 +1365,16 @@ export function AttachmentPreview({
           ) : null}
           {inline ? (
             <div className="attach-preview-actions">
-              <button
-                className={actionClass("download")}
-                type="button"
-                data-attach-item=""
-                data-attach-key="download"
-                disabled={!canDownload || downloadState === "saving"}
+              <DownloadMorphButton
+                phase={downloadMorph.phase}
+                disabled={!canDownload}
+                title={canDownload ? undefined : missingLabel}
+                selected={selectedKey === "download"}
                 onClick={download}
                 onFocus={() => canDownload && setSelectedKey("download")}
                 onPointerEnter={() => canDownload && setSelectedKey("download")}
-              >
-                <span className="inline-zoom-copy-label">{downloadLabel}</span>
-                {downloadState === "saving" ? (
-                  <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
-                    <span />
-                  </span>
-                ) : null}
-              </button>
+                onPointerLeave={() => setSelectedKey((key) => (key === "download" ? null : key))}
+              />
               <button
                 className={actionClass("copy")}
                 type="button"
@@ -1418,24 +1392,16 @@ export function AttachmentPreview({
             </div>
           ) : (
             <div className="attach-preview-actions">
-              <button
-                className={actionClass("download")}
-                type="button"
-                data-attach-item=""
-                data-attach-key="download"
-                disabled={!canDownload || downloadState === "saving"}
-                title={canDownload ? downloadLabel : missingLabel}
+              <DownloadMorphButton
+                phase={downloadMorph.phase}
+                disabled={!canDownload}
+                title={canDownload ? undefined : missingLabel}
+                selected={selectedKey === "download"}
                 onClick={download}
                 onFocus={() => canDownload && setSelectedKey("download")}
                 onPointerEnter={() => canDownload && setSelectedKey("download")}
-              >
-                <span className="inline-zoom-copy-label">{downloadLabel}</span>
-                {downloadState === "saving" ? (
-                  <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
-                    <span />
-                  </span>
-                ) : null}
-              </button>
+                onPointerLeave={() => setSelectedKey((key) => (key === "download" ? null : key))}
+              />
               <button
                 className={actionClass("forward")}
                 type="button"

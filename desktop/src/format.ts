@@ -1,24 +1,9 @@
 import { editorPlainText } from "./editorSettings.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 import { initialsFrom } from "./person.ts";
+import { listPreviewText, presentReactionPreview } from "./reactionPreview.ts";
 import { visibleThreadMessages } from "./reactionRules.ts";
 import type { Account, Conversation, Message, Person } from "./types";
-
-const COLORS: Record<Person["color"], { fill: string; on: string }> = {
-  gray: { fill: "#8e8e93", on: "#1c1c1e" },
-  purple: { fill: "#af52de", on: "#fff" },
-  green: { fill: "#34c759", on: "#1c1c1e" },
-  yellow: { fill: "#ffcc00", on: "#1c1c1e" },
-  cyan: { fill: "#32ade6", on: "#1c1c1e" },
-  pink: { fill: "#ff2d55", on: "#fff" },
-  blue: { fill: "#007aff", on: "#fff" },
-  orange: { fill: "#ff9500", on: "#fff" },
-  red: { fill: "#ff3b30", on: "#fff" },
-};
-
-export function personSwatch(color: Person["color"]) {
-  return COLORS[color];
-}
 
 export function accountPerson(account: Account, extras?: Partial<Person>): Person {
   return {
@@ -139,11 +124,15 @@ export function dateSeparator(iso: string): string {
 }
 
 export function snippet(allMessages: Message[]): string {
+  const last = allMessages.at(-1);
+  if (last?.reaction?.emoji) return listPreviewText(allMessages);
   const messages = visibleThreadMessages(allMessages);
-  const last = messages.at(-1);
-  if (!last) return "";
-  return decodeHtmlEntities(editorPlainText(last.body)).replace(/\s+/g, " ").trim();
+  const visible = messages.at(-1);
+  if (!visible) return "";
+  return decodeHtmlEntities(editorPlainText(visible.body)).replace(/\s+/g, " ").trim();
 }
+
+export { presentReactionPreview };
 
 function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();

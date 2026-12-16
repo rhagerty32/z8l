@@ -24,6 +24,16 @@ export function resolveDownloadDir(
   return downloads;
 }
 
+/** True when `target` is a file inside `root`, not the folder itself and not outside it. */
+export function downloadPathAllowed(root: string, target: string): boolean {
+  const base = path.resolve(root);
+  const file = path.resolve(target);
+  const rel = path.relative(base, file);
+  if (!rel || rel === ".") return false;
+  if (rel.startsWith(`..${path.sep}`) || rel === ".." || path.isAbsolute(rel)) return false;
+  return true;
+}
+
 /** `report.pdf`, then `report (1).pdf`, when that name is already in the folder. */
 export function uniqueSavePath(dir: string, filename: string, exists: (candidate: string) => boolean): string {
   const safe = safeDownloadName(filename);

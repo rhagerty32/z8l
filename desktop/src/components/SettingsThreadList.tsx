@@ -1,5 +1,7 @@
-import type { ConversationInvite, InboxSortMode, Nav, Person, PersonColor } from "../types";
+import type { Conversation, ConversationInvite, InboxSortMode, Nav, Person, PersonColor } from "../types";
 import { inviteRowTitle } from "../invites/inviteFormat";
+import { presentEsignList } from "../esign/parse";
+import { EsignListStatus } from "../esign/SignatureCard";
 import { visibleAttachments } from "../invites/inviteAttachments";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { THREAD_DOUBLE_CLICKS, patchAppPrefs, patchThreadListPrefs, resetThreadListPrefs, setThreadListPreset, useAppPrefs } from "../appPrefs";
@@ -24,6 +26,7 @@ import {
 import { Avatar } from "./Avatar";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
 import { ReviewFieldMenu } from "./ReviewBar";
+import { resolveQuick } from "./RowQuickActions";
 import { SettingsRowQuick } from "./SettingsRowQuick";
 import { ThreadRowBody } from "./ThreadRowBody";
 
@@ -33,7 +36,7 @@ export type PreviewThread = {
   sender: string;
   person: Person;
   subject: string;
-  preview: string;
+  preview: ReactNode;
   time: string;
   unread: boolean;
   attachCount: number;
@@ -125,12 +128,20 @@ export function newestPreviewThreads(state: Pick<AppState, "conversations" | "me
             ? `${first(others[0])}, ${first(others[1])}`
             : `${first(others[0])}, ${first(others[1])} +${others.length - 2}`;
     const messages = state.messages[c.id] ?? [];
+    const rawPreview = messages.length > 0 ? snippet(messages) : (c.preview ?? "");
+    const esignList = presentEsignList({
+      subject: c.subject,
+      preview: rawPreview,
+      localTitle: c.localTitle,
+      messages: messages.length > 0 ? messages : undefined,
+      stored: c.esign,
+    });
     return {
       id: c.id,
-      sender,
+      sender: esignList ? sender.replace(/\s*\(via Google Workspace eSignatures\)\s*$/i, "") : sender,
       person: others[0] ?? me,
-      subject: (c.invite ? inviteRowTitle(c) : c.localTitle?.trim() || c.subject.trim()) || "(no subject)",
-      preview: messages.length > 0 ? snippet(messages) : (c.preview ?? ""),
+      subject: (c.invite ? inviteRowTitle(c) : esignList?.title || c.localTitle?.trim() || c.subject.trim()) || "(no subject)",
+      preview: esignList ? <EsignListStatus mark={esignList.mark} /> : rawPreview,
       time: relativeListTime(c.lastMessageAt),
       unread: c.unread,
       attachCount: messages.length > 0 ? messages.reduce((n, m) => n + visibleAttachments(m).length, 0) : (c.attachmentCount ?? 0),
@@ -141,18 +152,30 @@ export function newestPreviewThreads(state: Pick<AppState, "conversations" | "me
 }
 
 /** A static copy of a list row (settings preview). Same renderer and CSS as the inbox. */
-export function StaticThreadRow({ tl, wide = false, thread }: { tl: ThreadListRow; wide?: boolean; thread: PreviewThread }) {
+export function StaticThreadRow({
+  tl,
+  wide = false,
+  thread,
+  showQuick = false,
+}: {
+  tl: ThreadListRow;
+  wide?: boolean;
+  thread: PreviewThread;
+  showQuick?: boolean;
+}) {
   const geo = threadRowGeometry(tl, wide);
   const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   return (
     <div
-      className={["conv-row", "tl-row", wide ? "is-wide" : "", thread.unread ? "is-unread" : ""].filter(Boolean).join(" ")}
+      className={["conv-row", "tl-row", wide ? "is-wide" : "", thread.unread ? "is-unread" : "", showQuick ? "is-quick-shown" : ""].filter(Boolean).join(" ")}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
+      data-tl-quick={showQuick ? geo.quick : undefined}
       style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
       aria-hidden="true"
     >
       <span className={thread.unread ? "unread-dot" : "unread-dot is-off"} />
+      {showQuick ? <PreviewQuick thread={thread} /> : null}
       <ThreadRowBody
         tl={tl}
         wide={wide}
@@ -167,6 +190,26 @@ export function StaticThreadRow({ tl, wide = false, thread }: { tl: ThreadListRo
         messageCount={thread.messageCount}
         avatar={<Avatar person={thread.person} size={size} />}
       />
+    </div>
+  );
+}
+
+/** The first preview row, frozen in the hover state, so the gutter buttons sit on a real thread. */
+function PreviewQuick({ thread }: { thread: PreviewThread }) {
+  const slots = useAppPrefs().rowQuickActions;
+  if (slots.top === "none" && slots.bottom === "none") return null;
+  const conversation = {
+    id: thread.id,
+    unread: thread.unread,
+    mailbox: "inbox",
+    pinnedAt: null,
+  } as Conversation;
+  const top = resolveQuick(slots.top, conversation, null);
+  const bottom = resolveQuick(slots.bottom, conversation, null);
+  return (
+    <div className="conv-quick">
+      <span className={top ? `conv-quick-btn${top.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"}>{top?.icon}</span>
+      <span className={bottom ? `conv-quick-btn${bottom.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"}>{bottom?.icon}</span>
     </div>
   );
 }
@@ -424,8 +467,8 @@ export function SettingsThreadList({ state }: { state: AppState }) {
           <SectionHead title="Preview" aside="Your three newest threads" />
           <div className="tl-preview-card">
             <div className="tl-preview-list tl-static-rows">
-              {threads.map((thread) => (
-                <StaticThreadRow key={thread.id} tl={tl} thread={thread} />
+              {threads.map((thread, index) => (
+                <StaticThreadRow key={thread.id} tl={tl} thread={thread} showQuick={index === 0} />
               ))}
             </div>
             <div className="tl-preview-info">

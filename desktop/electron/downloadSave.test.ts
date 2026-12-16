@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isSilentDownloadURL, resolveDownloadDir, safeDownloadName, uniqueSavePath } from "./downloadSave.js";
+import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, safeDownloadName, uniqueSavePath } from "./downloadSave.js";
 
 test("only attachment urls skip the save dialog", () => {
   assert.equal(isSilentDownloadURL("data:application/pdf;base64,abc"), true);
@@ -20,6 +20,15 @@ test("a missing custom folder falls back to Downloads", () => {
   assert.equal(resolveDownloadDir("/Users/ryan/Desktop", downloads, (p) => p === "/Users/ryan/Desktop"), "/Users/ryan/Desktop");
   assert.equal(resolveDownloadDir("/gone", downloads, () => false), downloads);
   assert.equal(resolveDownloadDir(null, downloads, () => false), downloads);
+});
+
+test("reveal stays inside the download folder", () => {
+  const root = "/Users/ryan/Downloads";
+  assert.equal(downloadPathAllowed(root, "/Users/ryan/Downloads/notes.pdf"), true);
+  assert.equal(downloadPathAllowed(root, "/Users/ryan/Downloads/nested/notes.pdf"), true);
+  assert.equal(downloadPathAllowed(root, root), false);
+  assert.equal(downloadPathAllowed(root, "/Users/ryan/Desktop/notes.pdf"), false);
+  assert.equal(downloadPathAllowed(root, "/Users/ryan/Downloads/../Desktop/notes.pdf"), false);
 });
 
 test("a name already in the folder gets a number", () => {

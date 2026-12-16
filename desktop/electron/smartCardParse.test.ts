@@ -2,6 +2,25 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseSmartCard } from "./smartCardParse.js";
 
+test("reads a Google Docs share instead of the sample card", () => {
+  const card = parseSmartCard({
+    from: "Robert Zorabedian (via Google Docs) <drive-shares-dm-noreply@google.com>",
+    subject: 'Document shared with you: "TEZ VALET. United Parking. Spot Parking"',
+    body: "Robert Zorabedian (rmz@unitedparkingvalet.com) has invited you to edit the following document: TEZ VALET. United Parking. Spot Parking Robert Zorabedian is outside your organization.",
+    html: '<a href="https://docs.google.com/document/d/FILE1/edit?usp=sharing">Open</a>',
+  });
+  assert.equal(card?.kind, "drive");
+  if (card?.kind !== "drive") return;
+  assert.equal(card.fileName, "TEZ VALET. United Parking. Spot Parking");
+  assert.equal(card.sharerName, "Robert Zorabedian");
+  assert.equal(card.sharerInitials, "RZ");
+  assert.equal(card.permission, "Can edit");
+  assert.equal(card.fileMeta, "Google Docs");
+  assert.equal(card.shareScope, "Outside your organization");
+  assert.equal(card.note, undefined);
+  assert.equal(card.openUrl, "https://docs.google.com/document/d/FILE1/edit?usp=sharing");
+});
+
 test("detects GitHub review request notifications", () => {
   const card = parseSmartCard({
     from: "Dean Smith <notifications@github.com>",

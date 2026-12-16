@@ -3,14 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./atomicFile.js";
 import { redistributeForks } from "./forks.js";
-import { hashedColor, initialsFrom, threadUnreadWithoutReactions } from "./gmailMap.js";
+import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { applySentStamps } from "./recentRecipients.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { healContactSignatures } from "./contactSignature.js";
+import { withoutReactionUnread } from "./reactionUnread.js";
 import { withMessageFace } from "./conversationFace.js";
+import { previewLooksLikeReactionNotice } from "./reactionPreview.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
 import { sanitizeUiSettings } from "./uiSettings.js";
 import type { Conversation, MailCache, Message } from "./types.js";
@@ -218,7 +220,7 @@ export const mailStore = {
     const stored = loadStoredCache();
     const stamped = stampMissingFaces(stampEmailedPeople(stored));
     const cache = loadHotThreads(stamped);
-    const healed = healLoadedCache(cache);
+    const healed = repairReactionPreviews(repairLoadedReactions(healLoadedCache(cache)));
     if (healed !== stored) mailStore.schedule(healed);
     return healed;
   },
@@ -407,6 +409,39 @@ function loadHotThreads(cache: MailCache): MailCache {
   return { ...cache, messages };
 }
 
+/** Replace "reacted via Gmail" previews with the emoji and the message that was reacted to. */
+function repairReactionPreviews(cache: MailCache): MailCache {
+  const db = databaseOrOpen();
+  if (!db.isReady()) return cache;
+  let changed = false;
+  const conversations = cache.conversations.map((conversation) => {
+    if (!previewLooksLikeReactionNotice(conversation.preview ?? "")) return conversation;
+    const loaded = cache.messages[conversation.id];
+    const list = loaded?.length ? loaded : db.readThread(conversation.id);
+    if (!list.length) return conversation;
+    const next = withMessageFace(conversation, list);
+    if (next === conversation) return conversation;
+    changed = true;
+    return next;
+  });
+  return changed ? { ...cache, conversations } : cache;
+}
+
+function repairLoadedReactions(cache: MailCache): MailCache {
+  const db = databaseOrOpen();
+  const messages = { ...cache.messages };
+  if (db.isReady()) {
+    for (const conversation of cache.conversations) {
+      if (!conversation.forwardParentID || messages[conversation.id]?.length) continue;
+      const list = db.readThread(conversation.id);
+      if (list.length) messages[conversation.id] = list;
+    }
+  }
+  const conversations = withoutReactionUnread(cache.conversations, messages);
+  if (conversations.every((conversation, index) => conversation === cache.conversations[index])) return cache;
+  return { ...cache, conversations };
+}
+
 /**
  * Repair contact details that older builds read from signatures in the quoted history.
  * Runs on every load; it is idempotent, so a healed cache comes back unchanged.
@@ -451,6 +486,8 @@ export function upsertCache(
       forkMessageIDs: next.forkMessageIDs ?? prev?.forkMessageIDs,
       forwardParentID: next.forwardParentID ?? prev?.forwardParentID,
       forwardSourceIDs: next.forwardSourceIDs ?? prev?.forwardSourceIDs,
+      // A metadata sync has no full body, so it must not drop a pie already computed.
+      ...(next.esign || prev?.esign ? { esign: next.esign ?? prev?.esign } : {}),
     });
   }
 
@@ -551,14 +588,4 @@ export function removeConversations(cache: MailCache, ids: string[]): MailCache 
     conversations: cache.conversations.filter((c) => !drop.has(c.id)),
     messages,
   };
-}
-
-/** Reaction emails do not make a thread unread, whichever sync wrote the thread last. */
-function withoutReactionUnread(conversations: Conversation[], messages: Record<string, Message[]>): Conversation[] {
-  return conversations.map((conversation) => {
-    if (!conversation.unread) return conversation;
-    const list = messages[conversation.id];
-    if (!list?.some((message) => message.reaction?.emoji)) return conversation;
-    return threadUnreadWithoutReactions(list, true) ? conversation : { ...conversation, unread: false };
-  });
 }

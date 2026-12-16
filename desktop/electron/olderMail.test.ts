@@ -75,6 +75,12 @@ test("mailbox, tab, and label lists map to a cursor key", () => {
   assert.deepEqual(olderQuery({ kind: "tab", tab: "promotions" })?.labelIds, ["INBOX", "CATEGORY_PROMOTIONS"]);
   assert.equal(olderQuery({ kind: "label", id: "Label_42" })?.key, "label:Label_42");
   assert.equal(olderQuery({ kind: "mailbox", mailbox: "archive" })?.query, "-in:inbox -in:sent -in:draft -in:spam -in:trash");
+  assert.deepEqual(olderQuery({ kind: "mailbox", mailbox: "sent" }), {
+    key: "box:sent",
+    query: "in:sent",
+    pageSize: 50,
+    useMessages: true,
+  });
   assert.deepEqual(olderQuery({ kind: "unread" }), {
     key: "q:unread",
     query: "is:unread -in:spam -in:trash",
@@ -176,6 +182,12 @@ test("new mail is added at the front of lists that already have a prefix", () =>
   assert.deepEqual(next["box:tab:primary"], undefined);
   const withTab = admitToPrefixes(next, [{ gmailThreadID: "new", mailbox: "inbox", inboxTab: "primary", unread: true }]);
   assert.equal(withTab["box:tab:primary"], undefined);
+  const sentReply = admitToPrefixes(
+    { "box:sent": ["old"] },
+    [{ gmailThreadID: "reply", mailbox: "inbox", inSent: true }],
+  );
+  assert.deepEqual(sentReply["box:sent"], ["reply", "old"]);
+  assert.equal(sentReply["box:inbox"], undefined);
 });
 
 test("a search query is Gmail q, unchanged, with a stable cursor key", () => {

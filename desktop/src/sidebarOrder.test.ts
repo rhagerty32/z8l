@@ -100,10 +100,9 @@ test("Inbox can never be turned off", () => {
   assert.deepEqual(sanitizeSidebarItems({ "view:primary": false }), {});
 });
 
-test("a hidden row stays visible while it has a count", () => {
-  assert.equal(sidebarRowShown(false, 1), true);
-  assert.equal(sidebarRowShown(false, 0), false);
-  assert.equal(sidebarRowShown(true, 0), true);
+test("a hidden row stays hidden while it has a count", () => {
+  assert.equal(sidebarRowShown(false), false);
+  assert.equal(sidebarRowShown(true), true);
 });
 
 test("sidebarItems only stores what differs from default", () => {

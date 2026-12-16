@@ -1,0 +1,53 @@
+import type { Nav } from "./types.ts";
+
+/** Gmail search that holds every unread thread behind one sidebar row, plus the badge labels to clear. */
+export type MarkReadSweep = {
+  query: string;
+  labelIds: string[];
+};
+
+const CATEGORY: Record<string, { query: string; labelId: string }> = {
+  primary: { query: "is:unread category:primary", labelId: "CATEGORY_PERSONAL" },
+  social: { query: "is:unread category:social", labelId: "CATEGORY_SOCIAL" },
+  promotions: { query: "is:unread category:promotions", labelId: "CATEGORY_PROMOTIONS" },
+  updates: { query: "is:unread category:updates", labelId: "CATEGORY_UPDATES" },
+  forums: { query: "is:unread category:forums", labelId: "CATEGORY_FORUMS" },
+};
+
+const MAILBOX: Record<string, { query: string; labelId: string }> = {
+  inbox: { query: "is:unread in:inbox", labelId: "INBOX" },
+  sent: { query: "is:unread in:sent", labelId: "SENT" },
+  drafts: { query: "is:unread in:drafts", labelId: "DRAFT" },
+  spam: { query: "is:unread in:spam", labelId: "SPAM" },
+  trash: { query: "is:unread in:trash", labelId: "TRASH" },
+};
+
+const LABEL_ID = /^Label_[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * The Gmail search for Mark all as read on this row.
+ * Snoozed, Scheduled, and Waiting have no Gmail mailbox, so they stay on the threads stored here.
+ */
+export function markReadSweep(nav: Nav, todoLabelId: string | null): MarkReadSweep | null {
+  if (nav.kind === "tab") {
+    const row = CATEGORY[nav.tab];
+    return row ? { query: row.query, labelIds: [row.labelId] } : null;
+  }
+  if (nav.kind === "mailbox" && nav.mailbox === "archive") {
+    return { query: "is:unread -in:inbox -in:spam -in:trash -in:drafts", labelIds: [] };
+  }
+  if (nav.kind === "mailbox") {
+    const row = MAILBOX[nav.mailbox];
+    return row ? { query: row.query, labelIds: [row.labelId] } : null;
+  }
+  if (nav.kind === "all" || nav.kind === "unread") {
+    return { query: "is:unread -in:spam -in:trash", labelIds: [] };
+  }
+  if (nav.kind === "label" && LABEL_ID.test(nav.id)) {
+    return { query: `is:unread label:${nav.id}`, labelIds: [nav.id] };
+  }
+  if (nav.kind === "todo" && todoLabelId && LABEL_ID.test(todoLabelId)) {
+    return { query: `is:unread label:${todoLabelId}`, labelIds: [todoLabelId] };
+  }
+  return null;
+}

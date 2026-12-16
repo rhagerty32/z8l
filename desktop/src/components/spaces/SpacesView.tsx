@@ -1,4 +1,6 @@
 import { calendarDayUrl, inviteRowTitle, joinDisplay } from "../../invites/inviteFormat";
+import { presentEsignList } from "../../esign/parse";
+import { EsignListStatus } from "../../esign/SignatureCard";
 import { visibleAttachments } from "../../invites/inviteAttachments";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -595,8 +597,16 @@ function SpaceMailRow({
 }) {
   const messages = data.messages[conv.id] ?? [];
   const loaded = messages.length > 0;
-  const preview = loaded ? snippet(messages) : (conv.preview ?? "");
-  const subject = conv.invite ? inviteRowTitle(conv) : conv.localTitle?.trim() || conv.subject.trim();
+  const rawPreview = loaded ? snippet(messages) : (conv.preview ?? "");
+  const esignList = presentEsignList({
+    subject: conv.subject,
+    preview: rawPreview,
+    localTitle: conv.localTitle,
+    messages: loaded ? messages : undefined,
+    stored: conv.esign,
+  });
+  const preview = esignList?.preview ?? rawPreview;
+  const subject = conv.invite ? inviteRowTitle(conv) : esignList?.title || conv.localTitle?.trim() || conv.subject.trim();
   const detail = subject || preview || "(no subject)";
   const faces = loopFaces(conv, data.people, mail.account, mail.google?.email);
   const geo = threadRowGeometry(tl, false);
@@ -627,8 +637,8 @@ function SpaceMailRow({
         senderMarks={marks}
         subject={renaming ? <ThreadRenameField id={conv.id} value={conv.localTitle?.trim() || conv.subject.trim() || detail} wellClassName="conv-rename-well" /> : detail}
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
-        preview={preview}
-        hasPreview={Boolean(preview) && preview !== detail}
+        preview={esignList ? <EsignListStatus mark={esignList.mark} /> : preview}
+        hasPreview={Boolean(esignList) || (Boolean(preview) && preview !== detail)}
         invite={conv.invite}
         time={relativeListTime(conv.lastMessageAt)}
         attachCount={attachCount}

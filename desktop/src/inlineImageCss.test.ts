@@ -27,7 +27,7 @@ test("message hover is a ::before wash on the row: --hover, radius 10, 10 px ble
   assert.match(body, /z-index:\s*-1/);
   assert.doesNotMatch(body, /transition/);
   assert.match(bodiesFor(".bubble-row:hover::before").join(";"), /display:\s*block/);
-  assert.match(bodiesFor("html.is-thread-scrolling .bubble-row::before").join(";"), /display:\s*none/);
+  assert.match(bodiesFor(".thread-scroll.is-scrolling .bubble-row::before").join(";"), /display:\s*none/);
 });
 
 test("the old explicit clear-hover rule on bubbles is gone", () => {

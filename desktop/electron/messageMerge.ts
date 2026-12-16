@@ -18,6 +18,42 @@ function keepFullBody(prev: Message | undefined, next: Message): Message {
   };
 }
 
+const PENDING_SEND_SLACK_MS = 120_000;
+
+/**
+ * A send is shown before Gmail's thread includes it. That copy has no Gmail id.
+ * A short threads.get must not delete it. Once Gmail's own copy is in the list, the copy goes.
+ */
+function pendingSendsToKeep(existing: Message[] | undefined, incoming: Message[]): Message[] {
+  if (!existing?.length) return [];
+  const incomingIds = new Set(incoming.map((message) => message.id));
+  const covers = incoming.filter((message) => message.gmailMessageID && !message.isDraft);
+  const used = new Set<string>();
+  const kept: Message[] = [];
+  for (const local of existing) {
+    if (local.gmailMessageID || local.isDraft || incomingIds.has(local.id)) continue;
+    const from = local.from.trim().toLowerCase();
+    const at = Date.parse(local.sentAt);
+    const cover = covers.find((message) => {
+      if (used.has(message.id) || message.from.trim().toLowerCase() !== from) return false;
+      const sent = Date.parse(message.sentAt);
+      return Number.isFinite(at) && Number.isFinite(sent) && sent >= at - PENDING_SEND_SLACK_MS;
+    });
+    if (cover) {
+      used.add(cover.id);
+      continue;
+    }
+    kept.push(local);
+  }
+  return kept;
+}
+
+function withPendingSends(existing: Message[] | undefined, incoming: Message[]): Message[] {
+  const extra = pendingSendsToKeep(existing, incoming);
+  if (extra.length === 0) return incoming;
+  return [...incoming, ...extra].sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt));
+}
+
 export function mergeMessages(
   existing: Message[] | undefined,
   incoming: Message[],
@@ -27,13 +63,19 @@ export function mergeMessages(
   if (!existing?.length) return incoming;
   if (replace) {
     const prevById = new Map(existing.map((message) => [message.id, message]));
-    return incoming.map((next) => keepFullBody(prevById.get(next.id), next));
+    return withPendingSends(
+      existing,
+      incoming.map((next) => keepFullBody(prevById.get(next.id), next)),
+    );
   }
   const incomingPartial = incoming.every((m) => m.isPartial);
   const existingFull = existing.some((m) => !m.isPartial);
   if (incomingPartial && existingFull) return existing;
   const prevById = new Map(existing.map((message) => [message.id, message]));
-  return incoming.map((next) => keepKnownFiles(prevById.get(next.id), next));
+  return withPendingSends(
+    existing,
+    incoming.map((next) => keepKnownFiles(prevById.get(next.id), next)),
+  );
 }
 
 /**

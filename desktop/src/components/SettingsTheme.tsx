@@ -186,7 +186,7 @@ export function SettingsTheme() {
                   <span className="color-mode-meta">
                     <Icon size={14} strokeWidth={1.75} aria-hidden />
                     {option.label}
-                    {active ? <Check size={12} strokeWidth={2.4} aria-hidden /> : null}
+                    <Check className={active ? "color-mode-check" : "color-mode-check is-off"} size={12} strokeWidth={2.4} aria-hidden />
                   </span>
                 </button>
               );
@@ -209,6 +209,18 @@ export function SettingsTheme() {
           kicker="Window traffic lights"
           note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons."
           extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
+        />
+
+        <AppearanceWell
+          kicker="Profile pictures"
+          note="When someone has no photo, their site icon is the picture. On, that icon fills the circle. Off, it sits in the middle."
+          extra={
+            <PrefSwitch
+              label="Site icon fills the circle"
+              on={prefs.avatarMarkFill}
+              onChange={(on) => patchAppPrefs({ avatarMarkFill: on })}
+            />
+          }
         />
 
         <AppearanceWell
@@ -1267,19 +1279,58 @@ function AppIconPicker() {
   );
 }
 
+function ModeChrome({ tone, lights }: { tone: "light" | "dark"; lights: boolean }) {
+  return (
+    <span className={`color-mode-chrome is-${tone}`}>
+      {lights ? (
+        <>
+          <i />
+          <i />
+          <i />
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+function ModeBody({ tone }: { tone: "light" | "dark" }) {
+  return (
+    <span className={`color-mode-body is-${tone}`}>
+      <span className="color-mode-nav" />
+      <span className="color-mode-list">
+        <i />
+        <i className="is-on" />
+        <i />
+      </span>
+      <span className="color-mode-read">
+        <i />
+        <i />
+        <i />
+      </span>
+    </span>
+  );
+}
+
 function ColorModeThumb({ mode }: { mode: Theme }) {
+  if (mode === "system") {
+    return (
+      <span className="color-mode-thumb is-system" aria-hidden>
+        <span className="color-mode-half">
+          <ModeChrome tone="light" lights />
+          <ModeBody tone="light" />
+        </span>
+        <span className="color-mode-half">
+          <ModeChrome tone="dark" lights={false} />
+          <ModeBody tone="dark" />
+        </span>
+      </span>
+    );
+  }
+  const tone = mode === "dark" ? "dark" : "light";
   return (
     <span className={`color-mode-thumb is-${mode}`} aria-hidden>
-      <span className="color-mode-thumb-bar">
-        <i />
-        <i />
-        <i />
-      </span>
-      <span className="color-mode-thumb-panes">
-        <i className="is-nav" />
-        <i className="is-list" />
-        <i className="is-thread" />
-      </span>
+      <ModeChrome tone={tone} lights />
+      <ModeBody tone={tone} />
     </span>
   );
 }

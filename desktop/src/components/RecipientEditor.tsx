@@ -8,6 +8,12 @@ import { stepPersonItem } from "../personPopoverNav";
 import { emailGhostSuffix } from "../mailSearch";
 import { rankedPeople } from "../recipientRank";
 import { placeRecipientTypeahead } from "../recipientTypeaheadPlace";
+import {
+  beginOverlayGesture,
+  overlayPointerHeld,
+  recipientHeaderShouldClose,
+  type RecipientFocus,
+} from "../recipientGesture";
 import type { Person } from "../types";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
@@ -390,11 +396,26 @@ export function RecipientHeader({
       onBlur={(event) => {
         const next = event.relatedTarget;
         if (next instanceof Node && event.currentTarget.contains(next)) return;
+        if (next instanceof Element && next.closest(".recipient-typeahead, .mention-menu, .slash-menu")) return;
         window.setTimeout(() => {
-          if (sessionRef.current) return;
-          const active = document.activeElement;
-          if (active instanceof Node && headerRef.current?.contains(active)) return;
-          if (active instanceof Element && active.closest(".recipient-typeahead")) return;
+          const active = document.activeElement instanceof Element ? document.activeElement : null;
+          const focus: RecipientFocus =
+            active && headerRef.current?.contains(active)
+              ? "header"
+              : active?.closest(".recipient-typeahead")
+                ? "typeahead"
+                : active?.closest(".mention-menu, .slash-menu")
+                  ? "menu"
+                  : "outside";
+          if (
+            !recipientHeaderShouldClose({
+              held: overlayPointerHeld(),
+              dragging: Boolean(sessionRef.current),
+              focus,
+            })
+          ) {
+            return;
+          }
           onExpandedChange(false);
         }, 0);
       }}
@@ -583,13 +604,32 @@ export function RecipientEditor({
     return () => window.cancelAnimationFrame(id);
   }, [seedTypeahead, seedFocus, typeaheadId]);
 
-  const commitPerson = (person: Person) => {
-    const email = person.email.toLowerCase();
+  const pointerPicked = useRef(false);
+
+  const commitPerson = (person: Person, mode: "now" | "pointer" = "now") => {
+    const email = person.email.trim().toLowerCase();
+    if (!email.includes("@")) {
+      if (mode === "pointer") pointerPicked.current = false;
+      return;
+    }
     if (!blocked.has(email)) onChange([...emails, email]);
-    setQuery("");
-    setHighlight(0);
-    setListOpen(false);
-    inputRef.current?.focus();
+    const closeMenu = () => {
+      setQuery("");
+      setHighlight(0);
+      setListOpen(false);
+      setFocused(true);
+      inputRef.current?.focus({ preventScroll: true });
+    };
+    if (mode === "now") {
+      closeMenu();
+      return;
+    }
+    beginOverlayGesture(() => {
+      closeMenu();
+      window.setTimeout(() => {
+        pointerPicked.current = false;
+      }, 0);
+    });
   };
 
   const commitRaw = (raw: string) => {
@@ -780,8 +820,16 @@ export function RecipientEditor({
               setListOpen(true);
             }}
             onBlur={() => {
-              setFocused(false);
-              setListOpen(false);
+              window.setTimeout(() => {
+                if (overlayPointerHeld() || pointerPicked.current) return;
+                if (document.activeElement === inputRef.current) return;
+                const active = document.activeElement;
+                if (active instanceof Element && active.closest(".recipient-typeahead, .mention-menu, .slash-menu")) {
+                  return;
+                }
+                setFocused(false);
+                setListOpen(false);
+              }, 0);
             }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.key === "Process") return;
@@ -881,6 +929,23 @@ export function RecipientEditor({
             role="listbox"
             aria-label="People"
             style={{ left: menuBox.left, top: menuBox.top, maxHeight: menuBox.maxHeight }}
+            onPointerDownCapture={(event) => {
+              if (event.button !== 0) return;
+              event.preventDefault();
+              const target = event.target;
+              if (!(target instanceof Element)) return;
+              const option = target.closest("[data-recipient-option]");
+              const raw = option?.getAttribute("data-recipient-option");
+              if (!raw) {
+                beginOverlayGesture(() => inputRef.current?.focus({ preventScroll: true }));
+                return;
+              }
+              if (pointerPicked.current) return;
+              const person = matches.find((item) => item.email.toLowerCase() === raw.toLowerCase());
+              if (!person) return;
+              pointerPicked.current = true;
+              commitPerson(person, "pointer");
+            }}
           >
             <div className="recipient-typeahead-head">
               <span className="recipient-typeahead-kicker">People</span>
@@ -896,11 +961,15 @@ export function RecipientEditor({
                       type="button"
                       role="option"
                       tabIndex={-1}
+                      data-recipient-option={person.email}
                       aria-selected={active}
                       className={active ? "recipient-typeahead-item is-active" : "recipient-typeahead-item"}
                       onMouseDown={(event) => event.preventDefault()}
                       onMouseEnter={() => setHighlight(index)}
-                      onClick={() => commitPerson(person)}
+                      onClick={() => {
+                        if (pointerPicked.current) return;
+                        commitPerson(person);
+                      }}
                     >
                       <Avatar person={person} size={22} />
                       <span className="recipient-typeahead-copy">

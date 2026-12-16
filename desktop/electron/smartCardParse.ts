@@ -6,6 +6,7 @@ export type SmartCardParseInput = {
   subject: string;
   body: string;
   snippet?: string;
+  html?: string;
 };
 
 function emailLocal(from: string): string {
@@ -20,31 +21,101 @@ function emailDomain(from: string): string {
   return addr.split("@")[1] ?? "";
 }
 
+function plainFromHtml(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&[a-z#0-9]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cardText(input: SmartCardParseInput): string {
+  const html = input.html && input.body.trim().length < 80 ? plainFromHtml(input.html) : "";
+  return `${input.from}\n${input.subject}\n${input.body}\n${input.snippet ?? ""}\n${html}`;
+}
+
 function hay(input: SmartCardParseInput): string {
-  return `${input.from}\n${input.subject}\n${input.body}\n${input.snippet ?? ""}`.toLowerCase();
+  return cardText(input).toLowerCase();
+}
+
+function displayName(from: string): string {
+  return from
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\(via Google Docs\)/gi, " ")
+    .replace(/["']/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function initialsOf(name: string): string {
+  const parts = name.split(/\s+/).filter((part) => /[A-Za-z]/.test(part));
+  const letters = parts.slice(0, 2).map((part) => part[0] ?? "");
+  return letters.join("").toUpperCase() || "?";
+}
+
+function shareUrl(text: string): string | undefined {
+  const raw = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  for (const hit of raw) {
+    const url = hit.replace(/&amp;/g, "&").replace(/[),.;]+$/, "");
+    if (!/docs\.google\.com|drive\.google\.com/i.test(url)) continue;
+    const cont = url.match(/[?&]continue=([^&]+)/i);
+    if (!cont?.[1]) return url;
+    try {
+      return decodeURIComponent(cont[1]);
+    } catch {
+      return url;
+    }
+  }
+  return undefined;
 }
 
 function parseDrive(input: SmartCardParseInput): MessageSmartCard | null {
-  const h = hay(input);
-  if (!h.includes("drive.google") && !emailDomain(input.from).includes("google.com")) return null;
-  if (!h.includes("shared with you") && !h.includes("drive")) return null;
-  const comment = h.includes("can comment");
-  const view = h.includes("can view");
-  const state = comment ? "comment-no-note" : view ? "view-no-note" : "edit-with-note";
+  const text = cardText(input);
+  const sender = input.from.toLowerCase();
+  const official =
+    sender.includes("via google docs") ||
+    sender.includes("drive-shares") ||
+    sender.includes("docs-noreply") ||
+    /docs\.google\.com|drive\.google\.com/i.test(text);
+  const share =
+    /shared with you/i.test(input.subject) ||
+    /shared (?:a|an|the) (?:document|file|folder|spreadsheet|presentation|item)/i.test(text) ||
+    /has invited you to (?:edit|comment|view)/i.test(text);
+  if (!official || !share) return null;
+  const quoted = input.subject.match(/shared with you:\s*"([^"]+)"/i)?.[1];
+  const trailing = input.subject.match(/shared with you:\s*(.+)$/i)?.[1];
+  const fileName = (quoted ?? trailing ?? "Shared file").replace(/^["'\s]+|["'\s]+$/g, "").trim() || "Shared file";
+  const sharerName = displayName(input.from) || "Someone";
+  const comment = /invited you to comment|can comment/i.test(text);
+  const view = !comment && /invited you to view|can view/i.test(text);
+  const edit = /invited you to edit|can edit/i.test(text);
+  const permission = comment ? "Can comment" : view ? "Can view" : edit ? "Can edit" : "Shared";
+  const fileMeta = /spreadsheet|google sheets/i.test(text)
+    ? "Google Sheets"
+    : /presentation|google slides/i.test(text)
+      ? "Google Slides"
+      : /folder/i.test(input.subject)
+        ? "Folder"
+        : /document|google docs|via google docs/i.test(text)
+          ? "Google Docs"
+          : "Google Drive";
+  const outside = /outside your organization/i.test(text);
   return {
     kind: "drive",
     confidence: "high",
     display: "card",
-    state,
+    state: comment ? "comment-no-note" : view ? "view-no-note" : "edit-with-note",
     brandLabel: "Google Drive",
     eventLabel: "Shared with you",
-    fileName: "Georgia lot rollout tracker",
-    fileMeta: "Google Sheets · edited 2 hours ago",
-    sharerInitials: "CY",
-    sharerName: "Cooper Young",
-    permission: comment ? "Can comment" : view ? "Can view" : "Can edit",
-    shareScope: "Shared with you and 3 others",
-    note: state === "edit-with-note" ? "Here's the tracker for the Georgia rollout. Can you fill in the lot counts by Friday?" : undefined,
+    fileName,
+    fileMeta,
+    sharerInitials: initialsOf(sharerName),
+    sharerName,
+    permission,
+    shareScope: outside ? "Outside your organization" : "Shared with you",
+    openUrl: shareUrl(`${text}\n${input.html ?? ""}`),
   };
 }
 
@@ -203,7 +274,9 @@ function parseOrder(input: SmartCardParseInput): MessageSmartCard | null {
 
 function parseFlight(input: SmartCardParseInput): MessageSmartCard | null {
   const h = hay(input);
+  if (/document shared with you|shared a document|via google docs/i.test(h)) return null;
   if (!h.includes("united") && !emailDomain(input.from).includes("united.com")) return null;
+  if (!emailDomain(input.from).includes("united.com") && !/flight|itinerary|boarding|check-in|check in/i.test(h)) return null;
   const checkIn = h.includes("check-in") || h.includes("check in");
   const delayed = h.includes("delayed");
   return {

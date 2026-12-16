@@ -1,5 +1,7 @@
 import { SharedThreadBadge } from "./spaces/SharedLite";
 import { inviteRowTitle } from "../invites/inviteFormat";
+import { esignDocumentTitle, esignInThread, esignSenderName } from "../esign/parse";
+import { SignatureCard } from "../esign/SignatureCard";
 import { partialSnippetText } from "../partialSnippet";
 import { Fragment, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
@@ -92,18 +94,19 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import {
-  decideThreadOpenScrollTarget,
   elementOffsetInScroller,
   firstUnreadMessageId,
+  newestOpenScroll,
   scrollTopForFirstUnread,
   settleThreadStick,
   shouldPinThreadOnResize,
 } from "../threadOpenScroll";
-import { anchorHeld, applyAnchor, isApplyingAnchor, pickViewportAnchor, releaseAnchor } from "../threadMotionAnchor";
+import { anchorHeld, applyAnchor, isApplyingAnchor, pickScrollAnchor, releaseAnchor } from "../threadMotionAnchor";
 import type { Conversation, Message, Person } from "../types";
 import { inviteBodyPlan } from "../invites/inviteBody";
 import { isCalendarAttachment } from "../invites/inviteAttachments";
 import { HiddenInviteFileNote, MessageInviteCard, PendingInviteCard } from "../invites/MessageInviteCard";
+import { parseSmartCard } from "../../electron/smartCardParse.ts";
 import { MessageSmartCardBlock } from "../smartCards/MessageSmartCard";
 import { smartCardBodyPlan } from "../smartCards/smartCardBody";
 import {
@@ -158,6 +161,28 @@ import { NewMessagePill } from "./NewMessagePill";
 import { loadThreadMotion, threadMotionRuntime } from "../threadMotionLoader";
 import { useInlineImageZoom } from "./InlineImageZoom";
 import { GridFullScreen } from "./GridFullScreen";
+
+const BODY_SKELETON_ROWS = [
+  { width: "78%", short: "46%" },
+  { width: "62%", short: "34%" },
+  { width: "70%", short: "40%" },
+];
+
+function ThreadBodySkeleton() {
+  return (
+    <div className="thread-body-skeleton" role="status" aria-label="Loading messages">
+      {BODY_SKELETON_ROWS.map((row) => (
+        <div className="thread-skeleton-row" key={row.width}>
+          <span className="thread-skeleton-avatar" />
+          <span className="thread-skeleton-lines">
+            <span className="thread-skeleton-line" style={{ width: row.width }} />
+            <span className="thread-skeleton-line" style={{ width: row.short }} />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & { conversationId: string };
 
@@ -268,6 +293,8 @@ type ForwardSeam = {
   afterID: string;
   label: string;
   reply: { person: Person; unread: boolean } | null;
+  /** Drawn for a forward that has not been sent. Closing removes it with the slide. */
+  pending?: boolean;
 };
 
 function renderSplitTimeline({
@@ -308,6 +335,7 @@ function renderSplitTimeline({
             "forward-break",
             open ? "is-open-target" : "",
             parked ? "is-return" : "",
+            seam.pending ? "is-pending" : "",
             seam.reply ? "has-reply" : "",
             seam.reply?.unread ? "is-unread-reply" : "",
           ]
@@ -489,6 +517,7 @@ export function Thread({
   dataPaneId,
   slot,
   restIndex,
+  bodyPending = false,
 }: {
   conversation: Conversation;
   active?: boolean;
@@ -497,6 +526,8 @@ export function Thread({
   dataPaneId?: string;
   slot?: string;
   restIndex?: number;
+  /** Message text is still on the way. The composer stays. The rows are shapes. */
+  bodyPending?: boolean;
 }) {
   const state = useAppStable();
   const navState = useAppPick(["nav", "gmailLabels", "search"]);
@@ -518,7 +549,8 @@ export function Thread({
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = selfEmailSet(state.account);
   // Invite threads read like the event ("Fees & Revenue Share · follow-up"), not "Invitation: … @ Thu …".
-  const title = conversation.invite ? inviteRowTitle(conversation) : conversationTitle(conversation, state.people, selfEmails);
+  const esignTitle = conversation.invite || conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
+  const title = conversation.invite ? inviteRowTitle(conversation) : esignTitle || conversationTitle(conversation, state.people, selfEmails);
   const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
   const renaming = rename?.id === conversation.id && rename.surface === "thread";
   const others = conversation.participantEmails
@@ -576,8 +608,8 @@ export function Thread({
     lastScrollTop.current = el.scrollTop;
   };
   const captureReadingAnchor = (el: HTMLElement) => {
-    const rows = [...el.querySelectorAll<HTMLElement>("[data-motion-row]")];
-    readingAnchor.current = pickViewportAnchor(el, rows, (node) => node.getAttribute("data-motion-row"));
+    const rows = el.querySelectorAll<HTMLElement>("[data-motion-row]");
+    readingAnchor.current = pickScrollAnchor(el, rows, (node) => node.getAttribute("data-motion-row"));
   };
   const restoreReadingPlace = (el: HTMLElement) => {
     const saved = readingAnchor.current;
@@ -674,6 +706,9 @@ export function Thread({
       frozen.top = main.scrollTop;
     }
     const split = stage?.querySelector<HTMLElement>(".thread-split-above");
+    // An unsent line is not part of the letter. Take it out of the layout before
+    // the return is measured, so the slide lands where the thread will rest.
+    if (seam?.classList.contains("is-pending")) releasePendingForwardLine(seam);
     if (stage && seam && split && heldVisual != null) {
       split.style.transition = "none";
       const layoutVisible = seamVisibleY(seam, stage);
@@ -704,7 +739,7 @@ export function Thread({
     : null;
   const forwardKey = forwardPanel ? forwardDraftID(conversation.id, forwardPanel.sourceIDs) : null;
   const composerID = forwardLift ? (forwardChild?.id ?? forwardKey ?? conversation.id) : conversation.id;
-  const forwardSeams = listForwardThreads(state.conversations, conversation.id).flatMap((thread) => {
+  const savedForwardSeams = listForwardThreads(state.conversations, conversation.id).flatMap((thread) => {
     const sourceIDs = thread.forwardSourceIDs ?? [];
     const afterID = latestForwardMessageID(messages, sourceIDs);
     if (!afterID) return [];
@@ -718,6 +753,21 @@ export function Thread({
     return [{ id: thread.id, sourceIDs, afterID, label, reply }];
   });
   const openSeamID = forwardPanel ? latestForwardMessageID(messages, forwardPanel.sourceIDs) : null;
+  // A new forward has no sent thread yet. The slide still needs a bar on the last included message.
+  const forwardSeams =
+    forwardPanel && openSeamID && !savedForwardSeams.some((seam) => seam.afterID === openSeamID)
+      ? [
+          ...savedForwardSeams,
+          {
+            id: forwardKey ?? `open:${openSeamID}`,
+            sourceIDs: forwardPanel.sourceIDs,
+            afterID: openSeamID,
+            label: forwardPanel.sourceIDs.length > 1 ? "Forwarded thread" : "Forwarded message",
+            reply: null,
+            pending: true,
+          },
+        ]
+      : savedForwardSeams;
   const forwardLoadKey = useMemo(
     () => listForwardThreads(state.conversations, conversation.id).map((thread) => thread.id).join("|"),
     [state.conversations, conversation.id],
@@ -1016,11 +1066,7 @@ export function Thread({
   const [extraOlder, setExtraOlder] = useState(0);
   const [extraNewer, setExtraNewer] = useState(0);
   const showAllRows = findOpen || searchQuery.trim().length > 0;
-  const unreadAnchor = firstUnreadMessageId(messages, allMessages);
-  const openTarget = unreadAnchor
-    ? presentedAll.findIndex((item) => presentedHasMessage(item, unreadAnchor))
-    : -1;
-  const openRange = threadOpenRange(presentedAll.length, openTarget);
+  const openRange = threadOpenRange(presentedAll.length, -1);
   const seamIndex = forwardPanel
     ? presentedAll.findIndex((item) => forwardPanel.sourceIDs.some((id) => presentedHasMessage(item, id)))
     : -1;
@@ -1044,7 +1090,6 @@ export function Thread({
     workspaceFind.current?.conversationID === conversation.id ? workspaceFind.current : null;
   const openScrollPending = useRef<{
     threadID: string;
-    firstUnreadID: string | null;
     done: boolean;
   } | null>(null);
   const findOpenRef = useRef(findOpen);
@@ -1054,23 +1099,15 @@ export function Thread({
   // Each open starts with an empty pending value. This pass runs once.
   // Later mail updates see done and leave the scroll position alone.
   if (openScrollPending.current?.threadID !== conversation.id) {
-    const firstUnreadID = firstUnreadMessageId(messages, allMessages);
     openScrollPending.current = {
       threadID: conversation.id,
-      firstUnreadID,
       done: false,
     };
     stickToBottom.current = true;
-    blockResizePin.current = firstUnreadID !== null;
+    blockResizePin.current = false;
     userDetached.current = false;
     readingAnchor.current = null;
     lastScrollTop.current = 0;
-  } else if (openScrollPending.current && !openScrollPending.current.done && openScrollPending.current.firstUnreadID === null) {
-    const lateUnread = firstUnreadMessageId(messages, allMessages);
-    if (lateUnread) {
-      openScrollPending.current.firstUnreadID = lateUnread;
-      blockResizePin.current = true;
-    }
   }
   const motion = useThreadMotion({
     threadID: conversation.id,
@@ -1177,6 +1214,7 @@ export function Thread({
     if (attachSeed.mode !== "off") return;
     if (htmlSeed.mode !== "off") return;
     if (rawSeed.mode !== "off" && rawSeed.mode !== "return") return;
+    if (bodyPending) return;
     if (!pending || pending.threadID !== conversation.id || pending.done) return;
     // Motion may have pinned this commit already. The open pass owns the scroll until it finishes.
     releaseAnchor(el);
@@ -1185,16 +1223,10 @@ export function Thread({
       return;
     }
 
-    const firstUnreadID = pending.firstUnreadID;
-    if (firstUnreadID) {
-      const digest = digestContaining(firstUnreadID, presented);
-      if (digest && !expandedDigestIDs.has(digest.id)) return;
-      const branch = runContaining(firstUnreadID, items);
-      if (branch && branch.entries.length >= 3 && !expandedBranchIDs.has(branch.id)) return;
-    }
-
-    if (!firstUnreadID) {
-      if (messages.length === 0) return;
+    const newest = messages.at(-1);
+    if (!newest) return;
+    const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(newest.id)}"]`);
+    if (!messageEl) {
       pending.done = true;
       stickToBottom.current = true;
       blockResizePin.current = false;
@@ -1202,19 +1234,15 @@ export function Thread({
       return;
     }
 
-    const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(firstUnreadID)}"]`);
-    if (!messageEl) return;
-
     pending.done = true;
-
     const scrollerBox = el.getBoundingClientRect();
     const messageBox = messageEl.getBoundingClientRect();
     const offsetTop = elementOffsetInScroller(scrollerBox.top, el.scrollTop, messageBox.top);
-    const scrollTarget = decideThreadOpenScrollTarget(firstUnreadID, {
-      scrollHeight: el.scrollHeight,
+    const textLength = `${newest.body ?? ""}\n${newest.htmlBody ?? ""}`.trim().length;
+    const scrollTarget = newestOpenScroll({
+      messageHeight: messageEl.offsetHeight,
       clientHeight: el.clientHeight,
-      firstUnreadOffsetTop: offsetTop,
-      firstUnreadHeight: messageEl.offsetHeight,
+      textLength,
     });
     if (scrollTarget === "bottom") {
       stickToBottom.current = true;
@@ -1236,6 +1264,7 @@ export function Thread({
     presented,
     items,
     messages,
+    bodyPending,
     personSeed,
     attachSeed,
     htmlSeed,
@@ -1313,11 +1342,20 @@ export function Thread({
     if (!forwardPanel || !main || !(inner instanceof HTMLElement)) return;
     const stage = main.closest<HTMLElement>(".thread-stage");
     if (!stage) return;
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((entries) => {
       if (closingForward.current || !stage.classList.contains("is-lifted")) return;
-      if (userTookMainScroll.current || userDetached.current) return;
-      parkForwardSeam(stage);
+      const stageResized = entries.some((entry) => entry.target === stage);
+      const innerResized = entries.some((entry) => entry.target === inner);
+      // The letter can still grow. Keep its bottom seated.
+      if (innerResized && !userTookMainScroll.current && !userDetached.current) {
+        parkForwardSeam(stage, true);
+        return;
+      }
+      // Composer recipient rows change the stage height. Re-park the bar only.
+      // Do not scroll, or the red return line follows the composer.
+      if (stageResized) parkForwardSeam(stage, false);
     });
+    observer.observe(stage);
     observer.observe(inner);
     return () => observer.disconnect();
   }, [forwardPanel]);
@@ -1334,14 +1372,19 @@ export function Thread({
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const onScroll = () => {
+    let scrolling = false;
+    let scrollIdle = 0;
+    let scrollFrame = 0;
+    const flushScroll = () => {
+      scrollFrame = 0;
       if (programmaticScroll.current || isApplyingAnchor()) {
         lastScrollTop.current = el.scrollTop;
         return;
       }
-      const distance = el.scrollHeight - el.clientHeight - el.scrollTop;
-      const movedUp = el.scrollTop < lastScrollTop.current - 1;
-      lastScrollTop.current = el.scrollTop;
+      const top = el.scrollTop;
+      const distance = el.scrollHeight - el.clientHeight - top;
+      const movedUp = top < lastScrollTop.current - 1;
+      lastScrollTop.current = top;
       if (movedUp) releaseAnchor(el);
       const next = settleThreadStick({
         distanceFromBottom: distance,
@@ -1359,21 +1402,31 @@ export function Thread({
         readingAnchor.current = null;
         releaseAnchor(el);
       }
-      noteThreadScrolling();
+      noteThreadScrolling(el);
+      scrolling = true;
+      window.clearTimeout(scrollIdle);
+      scrollIdle = window.setTimeout(() => {
+        scrolling = false;
+        pinIfStuck();
+      }, THREAD_SCROLL_IDLE_MS);
       if (growing.current) return;
       const pane = windowRef.current;
-      if (el.scrollTop < 280 && pane.start > 0) {
+      if (top < 280 && pane.start > 0) {
         growing.current = true;
         setExtraOlder((count) => count + THREAD_OPEN_ROWS);
         return;
       }
-      if (pane.end < pane.length && el.scrollHeight - el.clientHeight - el.scrollTop < 280) {
+      if (pane.end < pane.length && distance < 280) {
         growing.current = true;
         setExtraNewer((count) => count + THREAD_OPEN_ROWS);
       }
     };
+    const onScroll = () => {
+      if (scrollFrame) return;
+      scrollFrame = window.requestAnimationFrame(flushScroll);
+    };
     const onWheel = (event: WheelEvent) => {
-      noteThreadScrolling();
+      noteThreadScrolling(el);
       const stage = el.closest<HTMLElement>(".thread-stage");
       const pane = event.target instanceof Element && stage ? threadScrollPane(event.target, stage) : el;
       if (pane === el && event.deltaY < 0 && el.scrollTop > 0) detachFromBottom(el);
@@ -1394,7 +1447,7 @@ export function Thread({
       releaseAnchor(el);
     };
     const pinIfStuck = () => {
-      if (filesViewRef.current || anchorHeld(el)) return;
+      if (scrolling || filesViewRef.current || anchorHeld(el)) return;
       if (forwardOpenRef.current && !userDetached.current && !userTookMainScroll.current) return;
       if (
         shouldPinThreadOnResize({
@@ -1425,9 +1478,11 @@ export function Thread({
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("keydown", onKey);
       el.removeEventListener("load", pinIfStuck, true);
+      window.cancelAnimationFrame(scrollFrame);
+      window.clearTimeout(scrollIdle);
       window.clearTimeout(threadScrollIdle);
       threadScrolling = false;
-      document.documentElement.classList.remove("is-thread-scrolling");
+      el.classList.remove("is-scrolling");
     };
   }, [conversation.id]);
 
@@ -1772,6 +1827,7 @@ export function Thread({
       ]
         .filter(Boolean)
         .join(" ")}
+      aria-busy={bodyPending ? true : undefined}
       data-thread-run={prefs.threadRunStyle}
       data-thread-density={prefs.threadDensity}
       data-msg-preview={prefs.messagePreviewLength}
@@ -1890,8 +1946,12 @@ export function Thread({
           .filter(Boolean)
           .join(" ")}
       >
-      <div ref={scroller} className="thread-scroll thread-depth-main">
+      <div ref={scroller} className={bodyPending ? "thread-scroll thread-depth-main is-body-pending" : "thread-scroll thread-depth-main"}>
         <div className="thread-scroll-inner">
+          {bodyPending ? (
+            <ThreadBodySkeleton />
+          ) : (
+          <>
           <ReviewDetail state={state} conversationId={conversation.id} />
           {threadView === "files" ? (
             <ThreadAttachmentRail
@@ -1943,6 +2003,8 @@ export function Thread({
             )),
           })}
             </>
+          )}
+          </>
           )}
         </div>
         <NewMessagePill count={motion.pill} label={motion.pillLabel} onJump={motion.jumpToLatest} />
@@ -2141,15 +2203,15 @@ const THREAD_SCROLL_IDLE_MS = 140;
 let threadScrolling = false;
 let threadScrollIdle = 0;
 
-function noteThreadScrolling() {
+function noteThreadScrolling(el: HTMLElement) {
   if (!threadScrolling) {
     threadScrolling = true;
-    document.documentElement.classList.add("is-thread-scrolling");
+    el.classList.add("is-scrolling");
   }
   window.clearTimeout(threadScrollIdle);
   threadScrollIdle = window.setTimeout(() => {
     threadScrolling = false;
-    document.documentElement.classList.remove("is-thread-scrolling");
+    el.classList.remove("is-scrolling");
   }, THREAD_SCROLL_IDLE_MS);
 }
 
@@ -2166,6 +2228,29 @@ function seamVisibleY(seam: HTMLElement, stage: HTMLElement): number {
     shift += translateY(node);
   }
   return seam.getBoundingClientRect().top - shift - stage.getBoundingClientRect().top;
+}
+
+/** An unsent return line leaves the layout before the slide is measured, and fades in place. */
+function releasePendingForwardLine(seam: HTMLElement) {
+  const rect = seam.getBoundingClientRect();
+  if (rect.width > 1 && rect.height > 1) {
+    const ghost = seam.cloneNode(true) as HTMLElement;
+    ghost.classList.add("forward-break-ghost");
+    ghost.style.left = `${rect.left}px`;
+    ghost.style.top = `${rect.top}px`;
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.height = `${rect.height}px`;
+    document.body.appendChild(ghost);
+    window.requestAnimationFrame(() => ghost.classList.add("is-out"));
+    window.setTimeout(() => ghost.remove(), 520);
+  }
+  seam.style.margin = "0";
+  seam.style.padding = "0";
+  seam.style.height = "0";
+  seam.style.minHeight = "0";
+  seam.style.overflow = "hidden";
+  seam.style.visibility = "hidden";
+  seam.style.border = "0";
 }
 
 /** Bottom of the return bar in the scroller, with the open-state slide removed. */
@@ -2768,8 +2853,13 @@ function Bubble({
   onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
+  const esignView = useMemo(
+    () => esignInThread(message, threadMessages, subject),
+    [message, threadMessages, subject],
+  );
+  const esign = esignView.notice;
   // On a shared sender (a list, a notification service) the name comes from this message's own From header.
-  const shownName = bubbleName(message, person);
+  const shownName = esign ? esignSenderName(message.fromName, message.from) : bubbleName(message, person);
   const who: Person = person
     ? shownName === person.name
       ? person
@@ -2812,9 +2902,22 @@ function Bubble({
     () => inviteBodyPlan({ inviteTitle, holding: holdForInvite, isPartial: message.isPartial, body: visibleBody }),
     [inviteTitle, holdForInvite, message.isPartial, visibleBody],
   );
+  const liveCard = useMemo(() => {
+    if (message.smartCard) return message.smartCard;
+    if (message.invite || message.inviteHint || esign) return undefined;
+    const from = message.fromName ? `${message.fromName} <${message.from}>` : message.from;
+    return (
+      parseSmartCard({
+        from,
+        subject: subject ?? "",
+        body: visibleBody,
+        html: fullHtml || undefined,
+      }) ?? undefined
+    );
+  }, [message.smartCard, message.invite, message.inviteHint, message.fromName, message.from, esign, subject, visibleBody, fullHtml]);
   const smartPlan = useMemo(
-    () => smartCardBodyPlan({ smartCard: message.smartCard, body: visibleBody }),
-    [message.smartCard, visibleBody],
+    () => smartCardBodyPlan({ smartCard: liveCard, body: visibleBody }),
+    [liveCard, visibleBody],
   );
   const inviteNote = invitePlan.note;
   const inviteLike = invitePlan.card !== "none";
@@ -2828,23 +2931,31 @@ function Bubble({
       !message.invite &&
       !holdForInvite &&
       !message.smartCard &&
+      !esign &&
       messageUsesRichPreview(message, subject),
-    [forcePeeled, message, subject, holdForInvite],
+    [forcePeeled, message, subject, holdForInvite, esign],
   );
-  const shownFiles = useMemo(
-    () =>
-      invitePlan.hideCalendarFiles && !message.invite
-        ? { ...message, attachments: message.attachments.filter((file) => !isCalendarAttachment(file)) }
-        : message,
-    [message, invitePlan.hideCalendarFiles],
-  );
+  const shownFiles = useMemo(() => {
+    const siblingFiles = esignView.siblingIds.flatMap(
+      (id) => threadMessages.find((item) => item.id === id)?.attachments ?? [],
+    );
+    const attachments =
+      siblingFiles.length === 0
+        ? message.attachments
+        : [...message.attachments, ...siblingFiles.filter((file) => !message.attachments.some((have) => have.id === file.id))];
+    const withFiles = attachments === message.attachments ? message : { ...message, attachments };
+    if (invitePlan.hideCalendarFiles && !message.invite) {
+      return { ...withFiles, attachments: withFiles.attachments.filter((file) => !isCalendarAttachment(file)) };
+    }
+    return withFiles;
+  }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, threadMessages]);
   const [htmlPending, setHtmlPending] = useState(false);
   const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
-  const showName = !grouped;
+  const showName = !grouped || Boolean(esign);
   const showTime = true;
   const scheduled = Boolean(message.scheduledAt);
-  const showRail = runStyle === "spine" && (grouped || runRole === "first");
-  const showAvatar = !grouped;
+  const showRail = runStyle === "spine" && ((grouped && !esign) || runRole === "first");
+  const showAvatar = !grouped || Boolean(esign);
   const prefs = useAppPrefs();
   const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
   const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
@@ -3071,13 +3182,15 @@ function Bubble({
   const expandable = previewCap != null && bodyOverflows;
   const clamped = expandable && !bodyOpen;
 
+  if (esignView.hide) return null;
+
   return (
     <div
       className={[
         "bubble-row",
         outgoing ? "is-out" : "is-in",
         scheduled ? "is-scheduled" : "",
-        grouped ? "is-grouped" : "",
+        grouped && !esign ? "is-grouped" : "",
         compact ? "is-compact" : "",
         `is-run-${runStyle}`,
         `is-role-${runRole}`,
@@ -3186,12 +3299,14 @@ function Bubble({
             <HiddenRepeatsButton message={message} />
           </div>
         ) : null}
-        {message.invite ? (
+        {esign ? (
+          <SignatureCard notice={esign} />
+        ) : message.invite ? (
           <MessageInviteCard message={message} threadMessages={threadMessages} />
         ) : invitePlan.card === "pending" ? (
           <PendingInviteCard />
-        ) : message.smartCard ? (
-          <MessageSmartCardBlock message={message} />
+        ) : liveCard ? (
+          <MessageSmartCardBlock message={{ ...message, smartCard: liveCard }} />
         ) : null}
         <div
           ref={bubbleRef}
@@ -3254,7 +3369,7 @@ function Bubble({
               </button>
             </div>
           ) : null}
-          {templateCoversBody ? null : (
+          {esign || templateCoversBody ? null : (
             <MessageBody
               message={{
                 ...message,
@@ -3316,6 +3431,21 @@ function Bubble({
           />
         ) : null}
       </div>
+      {htmlAvailable ? (
+        <button
+          type="button"
+          className="icon-btn bubble-html-open"
+          title="View HTML"
+          aria-label="View HTML"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onViewRaw(message, "html", bubbleRef.current);
+          }}
+        >
+          <FileCode size={14} strokeWidth={1.75} />
+        </button>
+      ) : null}
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={close}>
           <MessageReactionRow
@@ -3508,6 +3638,7 @@ function MessageBody({
   }
   const plain = messageBubblePlain(message, bodyHints);
   if (!plain) {
+    if (message.reaction?.emoji) return null;
     if (!forwardedNotesForMessage(message).length) return null;
     const name = senderName?.trim() || "Someone";
     return <p className="forward-only-note">{name} forwarded this thread.</p>;
@@ -3598,7 +3729,7 @@ function ForwardedNotes({
 }) {
   const notesReady = useContext(ForwardNotesReady);
   const notes = useMemo(
-    () => (notesReady ? forwardedNotesForMessage(message) : []),
+    () => (notesReady && !message.reaction?.emoji ? forwardedNotesForMessage(message) : []),
     [notesReady, message],
   );
   if (!notes.length) return null;
@@ -3979,9 +4110,8 @@ function ForwardMessages({
   const seen = new Set<string>();
   const threadIDs = forwardThreadIDs(state.conversations, parentID, sourceIDs);
   if (childID && !threadIDs.includes(childID)) threadIDs.push(childID);
-  const notes = threadIDs
-    .flatMap((id) => state.messages[id] ?? [])
-    .filter((message) => {
+  // A reaction stays a chip on its message. The quoted history inside the reaction mail is not a forward.
+  const notes = visibleThreadMessages(threadIDs.flatMap((id) => state.messages[id] ?? [])).filter((message) => {
       if (message.isDraft && !message.scheduledAt) return false;
       if (seen.has(message.id)) return false;
       seen.add(message.id);

@@ -242,6 +242,19 @@ export type Conversation = {
   scheduledAt?: string;
   /** Newest calendar invite in the thread, for the row chip. */
   invite?: ConversationInvite;
+  /**
+   * Signature progress for the list row. Stamped from the full thread,
+   * so the pie does not wait for the thread to open.
+   */
+  esign?: {
+    signed: number;
+    total: number;
+    kind: "progress" | "complete" | "needs-you" | "rejected" | "canceled";
+    label: string;
+    title?: string;
+    /** Newest message id included in this rollup. */
+    through?: string;
+  };
 };
 
 export type Nav =

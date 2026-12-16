@@ -1,0 +1,274 @@
+.esign-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 480px;
+  margin: 4px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--text);
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.esign-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-card));
+}
+
+.esign-head svg {
+  flex: none;
+  color: var(--text-2);
+}
+
+.esign-brand {
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+}
+
+.esign-status {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 560;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text-2);
+}
+
+.esign-status.is-needs-you,
+.esign-status.is-reminder {
+  background: var(--sched-soft);
+  color: var(--sched);
+}
+
+.esign-status.is-complete,
+.esign-status.is-ready {
+  background: rgba(23, 138, 66, 0.12);
+  color: #178a42;
+}
+:root[data-theme="dark"] .esign-status.is-complete,
+:root[data-theme="dark"] .esign-status.is-ready {
+  background: rgba(61, 190, 110, 0.16);
+  color: #3dbe6e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .esign-status.is-complete,
+  :root:not([data-theme="light"]) .esign-status.is-ready {
+    background: rgba(61, 190, 110, 0.16);
+    color: #3dbe6e;
+  }
+}
+
+.esign-status.is-rejected {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
+.esign-title {
+  margin: 12px 14px 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.esign-summary {
+  margin: 6px 14px 0;
+  color: var(--text-2);
+}
+
+.esign-note {
+  margin: 10px 14px 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  border-radius: 0 8px 8px 0;
+}
+
+.esign-people {
+  list-style: none;
+  margin: 12px 8px 0;
+  padding: 0;
+}
+
+.esign-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 6px;
+}
+
+.esign-face {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.esign-face.is-letter {
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.esign-person-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.esign-person-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.esign-person-when {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.esign-person-role {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--text-3);
+}
+
+/* Fixed green. Color presets such as Monochrome rewrite --accent, and Signed stays green. */
+.esign-person.is-signed .esign-person-role {
+  color: #178a42;
+}
+:root[data-theme="dark"] .esign-person.is-signed .esign-person-role {
+  color: #3dbe6e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .esign-person.is-signed .esign-person-role {
+    color: #3dbe6e;
+  }
+}
+
+.esign-person.is-pending .esign-person-role,
+.esign-person.is-requester .esign-person-role {
+  color: var(--sched);
+}
+
+.esign-person.is-rejected .esign-person-role {
+  color: var(--danger);
+}
+
+.esign-drive {
+  margin: 10px 14px 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.esign-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 14px 14px;
+  padding: 0 14px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--action-ink);
+  font-size: 13px;
+  font-weight: 560;
+  text-decoration: none;
+}
+
+.esign-action:hover {
+  background: var(--action-hover);
+  text-decoration: none;
+}
+
+.esign-card:not(:has(.esign-action)) {
+  padding-bottom: 12px;
+}
+
+.esign-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+  color: var(--text-2);
+}
+
+.esign-pie {
+  flex: none;
+}
+
+.esign-pie-track,
+.esign-pie-fill {
+  fill: none;
+  stroke-width: 2.4;
+}
+
+.esign-pie-track {
+  stroke: currentColor;
+  opacity: 0.28;
+}
+
+.esign-pie-fill {
+  stroke: #178a42;
+  stroke-linecap: round;
+}
+
+.esign-list.is-rejected .esign-pie-fill,
+.esign-list.is-canceled .esign-pie-fill {
+  stroke: var(--danger);
+}
+
+.esign-list.is-complete .esign-list-label,
+.esign-list.is-progress .esign-list-label,
+.esign-list.is-needs-you .esign-list-label {
+  color: var(--text-2);
+}
+
+.esign-list-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+:root[data-theme="dark"] .esign-pie-fill {
+  stroke: #3dbe6e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .esign-pie-fill {
+    stroke: #3dbe6e;
+  }
+  :root:not([data-theme="light"]) .esign-list.is-rejected .esign-pie-fill,
+  :root:not([data-theme="light"]) .esign-list.is-canceled .esign-pie-fill {
+    stroke: var(--danger);
+  }
+}

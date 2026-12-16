@@ -18,6 +18,7 @@ import "./appPrefs";
 import "./index.css";
 import "./invites/invites.css";
 import "./smartCards/smartcards.css";
+import "./esign/esign.css";
 import { initScrollFade } from "./scrollFade";
 import { installOsFileDragGuard } from "./localFileDrop";
 import { installProfile } from "./profile";

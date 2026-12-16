@@ -103,6 +103,44 @@ test("a data table stays a grid inside the message, and a layout table does not"
   assert.match(html, /Thanks!/);
 });
 
+test("an inline message collapses the quote without the raw-sheet padding", () => {
+  const html = emailHtmlForRawDocument(
+    `<div>I think it's working</div><div class="gmail_quote"><blockquote class="gmail_quote">Older mail</blockquote></div><img src="cid:logo">`,
+    { inlineQuotes: true },
+  );
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  assert.equal(doc.querySelector(".gmail_quote")?.classList.contains("z8l-quote-collapsed"), true);
+  assert.equal(doc.querySelector("[data-z8l-quote-toggle]")?.getAttribute("aria-expanded"), "false");
+  assert.doesNotMatch(html, /padding:18px 22px 22px/);
+  const img = doc.querySelector("img");
+  assert.equal(img?.classList.contains("z8l-img-reserve"), true);
+  assert.match(img?.getAttribute("style") ?? "", /height:\s*160px/);
+});
+
+test("a sized picture keeps its box, and a cid picture gets a reserve box", () => {
+  const sized = messageBubbleHtml({
+    id: "img-sized",
+    from: "a@b.com",
+    body: "",
+    htmlBody: `<p>See this</p><img src="cid:shot" width="320" height="180" alt="shot">`,
+  });
+  const sizedDoc = new DOMParser().parseFromString(sized, "text/html");
+  const sizedImg = sizedDoc.querySelector("img");
+  assert.equal(sizedImg?.getAttribute("width"), "320");
+  assert.equal(sizedImg?.getAttribute("height"), "180");
+  assert.match(sizedImg?.getAttribute("style") ?? "", /aspect-ratio/);
+  assert.equal(sizedImg?.classList.contains("z8l-img-reserve"), false);
+
+  const open = messageBubbleHtml({
+    id: "img-open",
+    from: "a@b.com",
+    body: "",
+    htmlBody: `<p>Logo</p><img src="cid:logo">`,
+  });
+  const openImg = new DOMParser().parseFromString(open, "text/html").querySelector("img");
+  assert.equal(openImg?.classList.contains("z8l-img-reserve"), true);
+});
+
 test("a gmail quote starts collapsed behind the ellipsis, and the signature stays out", () => {
   const html = emailHtmlForRawDocument(
     `<div>I think it's working</div><div class="gmail_quote"><div class="gmail_attr">On Sat wrote:</div><blockquote class="gmail_quote">Yoooo how's it going?</blockquote></div><div class="gmail_signature">Ryan Hagerty</div>`,

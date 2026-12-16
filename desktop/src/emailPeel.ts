@@ -212,12 +212,16 @@ export function peelHtmlSignature(html: string): { visible: string; signature: s
   ];
   let earliest = -1;
   const lower = html.toLowerCase();
-  for (const marker of markers) {
-    const idx = lower.indexOf(marker.toLowerCase());
-    if (idx < 0) continue;
+  const consider = (idx: number) => {
+    if (idx < 0) return;
     const start = tagStartBefore(html, idx);
     if (earliest < 0 || start < earliest) earliest = start;
-  }
+  };
+  for (const marker of markers) consider(lower.indexOf(marker.toLowerCase()));
+  // Gmail prefixes an Outlook id on forward: id="m_-768...Signature".
+  const prefixed = /\bid\s*=\s*(?:"[^"]*signature"|'[^']*signature')/gi;
+  let match: RegExpExecArray | null;
+  while ((match = prefixed.exec(html))) consider(match.index);
   if (earliest < 0) return { visible: html, signature: "" };
   const visible = html.slice(0, earliest);
   const signature = html.slice(earliest);
@@ -237,53 +241,120 @@ export function peelPlainSignature(
     if (taughtPeel) return taughtPeel;
   }
 
-  const lines = reflowSignatureLines(normalize(text).split("\n"));
+  const senderName = hints.senderName ?? "";
+  const senderEmail = hints.senderEmail ?? "";
+  const lines = expandInlineSignatures(
+    reflowSignatureLines(normalize(text).split("\n")),
+    senderName,
+    senderEmail,
+  );
   const dash = peelDashSignature(lines);
   if (dash) return dash;
 
-  const senderName = hints.senderName ?? "";
-  const senderEmail = hints.senderEmail ?? "";
   let start = lines.length;
-  let weakRun = 0;
+  let seenAnchor = false;
+  let decorations = 0;
+  let gap = false;
   for (let index = lines.length - 1; index >= 0; index--) {
     const trimmed = (lines[index] ?? "").trim();
     if (!trimmed) {
-      if (start < lines.length) {
-        if (index + 1 < start) break;
-        start = index;
-      }
+      if (!seenAnchor) continue;
+      if (gap) break;
+      gap = true;
       continue;
     }
-    const kind = classifyLine(trimmed, senderName, senderEmail);
-    if (kind === "body") break;
-    if (kind === "closing") {
-      if (start < lines.length) start = index;
-      else break;
+    const role = lineRole(trimmed, senderName, senderEmail);
+    if (role === "anchor") {
+      seenAnchor = true;
+      start = index;
+      decorations = 0;
+      gap = false;
       continue;
     }
-    start = index;
-    if (kind === "weak") {
-      weakRun += 1;
-      if (weakRun > 4) break;
-    } else {
-      weakRun = 0;
+    if (!seenAnchor || role === "body") break;
+    if (gap && role !== "closing") break;
+    if (role === "closing") {
+      start = index;
+      decorations = 0;
+      gap = false;
+      continue;
     }
+    if (role === "decoration" && decorations < 3) {
+      start = index;
+      decorations += 1;
+      gap = false;
+      continue;
+    }
+    break;
   }
 
-  if (start >= lines.length) return { body: text.trim(), signature: "" };
-  if (start <= 0) {
-    const signature = lines.join("\n").trim();
-    if (signatureScore(lines, senderName, senderEmail) < 3) return { body: text.trim(), signature: "" };
-    return { body: "", signature };
-  }
-  const signatureLines = lines.slice(start);
-  if (signatureScore(signatureLines, senderName, senderEmail) < 3) {
-    return { body: text.trim(), signature: "" };
-  }
+  if (!seenAnchor || start >= lines.length) return { body: text.trim(), signature: "" };
   const body = lines.slice(0, start).join("\n").trim();
-  const signature = signatureLines.join("\n").trim();
-  if (body.length < MIN_VISIBLE) return { body: text.trim(), signature: "" };
+  const signature = lines.slice(start).join("\n").trim();
+  if (!signature) return { body: text.trim(), signature: "" };
   return { body, signature };
+}
+
+/** A contact block glued onto the last sentence. "Thanks! Jane Doe jane@co.com (509) 555-1212". */
+function expandInlineSignatures(lines: string[], senderName: string, senderEmail: string): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    const split = splitInlineSignature(line, senderName, senderEmail);
+    if (split) out.push(split[0], split[1]);
+    else out.push(line);
+  }
+  return out;
+}
+
+function splitInlineSignature(
+  line: string,
+  senderName: string,
+  senderEmail: string,
+): [string, string] | null {
+  const trimmed = line.trim();
+  if (trimmed.length < 24) return null;
+  const cuts: number[] = [];
+  const name = senderName.trim();
+  if (name.length >= 5 && !name.includes("@")) {
+    const idx = trimmed.toLowerCase().indexOf(name.toLowerCase());
+    if (idx > 0) cuts.push(idx);
+  }
+  const emailMatch = trimmed.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  if (emailMatch?.index && emailMatch.index > 0) cuts.push(emailMatch.index);
+  const phoneMatch = trimmed.match(/(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}/);
+  if (phoneMatch?.index && phoneMatch.index > 0) cuts.push(phoneMatch.index);
+  const nameCut = name.length >= 5 && !name.includes("@") ? trimmed.toLowerCase().indexOf(name.toLowerCase()) : -1;
+  const ordered = [
+    ...(nameCut > 0 ? [nameCut] : []),
+    ...cuts.filter((index) => index !== nameCut).sort((a, b) => b - a),
+  ];
+  for (const cut of ordered) {
+    const head = trimmed.slice(0, cut).trim();
+    const tail = trimmed.slice(cut).trim();
+    if (head.length < 2 || tail.length < 12) continue;
+    if (!inlineTailIsSignature(tail, senderName, senderEmail)) continue;
+    return [head, tail];
+  }
+  return null;
+}
+
+function inlineTailIsSignature(tail: string, senderName: string, senderEmail: string): boolean {
+  const hasEmail = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(tail);
+  const hasPhone = /(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}/.test(tail);
+  const name = senderName.trim().toLowerCase();
+  const hasName = name.length >= 5 && !name.includes("@") && tail.toLowerCase().includes(name);
+  if (Number(hasEmail) + Number(hasPhone) + Number(hasName) < 2) return false;
+  const senderEmailHit = senderEmail.trim();
+  let rest = tail;
+  if (hasName) rest = rest.replace(new RegExp(escapeRegExp(senderName.trim()), "i"), "");
+  rest = rest.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "");
+  rest = rest.replace(/(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}/g, "");
+  if (senderEmailHit) rest = rest.replace(new RegExp(escapeRegExp(senderEmailHit), "i"), "");
+  return !looksLikeSentence(rest.trim());
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function stripLegalAndBanners(text: string): string {
@@ -553,41 +624,30 @@ function peelTaughtSignature(text: string, known: string): { body: string; signa
   return { body, signature };
 }
 
-type LineKind = "strong" | "weak" | "closing" | "body";
+type LineRole = "anchor" | "closing" | "decoration" | "body";
 
-function classifyLine(line: string, senderName: string, senderEmail: string): LineKind {
-  if (isClosing(line) || isDeviceFooter(line)) return "closing";
-  if (isSignatureFooter(line)) return "strong";
-  if (isPhone(line) || isWebsite(line) || isAddress(line) || isCompactSignatureLine(line) || isSlogan(line)) return "strong";
-  if (namesMatch(line, senderName) || looksLikePersonName(line) || isTitle(line) || isLocationList(line)) {
-    return "strong";
-  }
-  if (isEmailLine(line, senderEmail) || looksLikeCompany(line) || isOfficeLabel(line)) return "weak";
+/** What a line can do at the bottom of a message. Only an anchor can start a signature. */
+function lineRole(line: string, senderName: string, senderEmail: string): LineRole {
+  if (isDeviceFooter(line) || isSignatureFooter(line) || isSlogan(line)) return "anchor";
+  if (isClosing(line)) return "closing";
+  if (isSectionHeading(line)) return "body";
+  if (isPhone(line) || isSignatureWebsite(line) || isAddress(line) || isCompactSignatureLine(line)) return "anchor";
+  if (namesMatch(line, senderName) || isTitle(line) || isLocationList(line) || isOfficeLabel(line)) return "anchor";
+  if (isEmailLine(line, senderEmail)) return "anchor";
   if (looksLikeSentence(line)) return "body";
-  if (line.length <= 42) return "weak";
+  if (line.length <= 80 && !line.includes("?")) return "decoration";
   return "body";
 }
 
-function signatureScore(lines: string[], senderName: string, senderEmail: string): number {
-  let score = 0;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (looksLikeSentence(line) && !isTitle(line) && !isSlogan(line) && !isSignatureFooter(line)) score -= 4;
-    if (isSignatureFooter(line)) score += 2;
-    if (isSlogan(line)) score += 2;
-    if (isPhone(line) || isCompactSignatureLine(line)) score += 4;
-    if (namesMatch(line, senderName)) score += 3;
-    if (looksLikePersonName(line)) score += 2;
-    if (isTitle(line)) score += 3;
-    if (isWebsite(line) || isAddress(line) || isLocationList(line)) score += 3;
-    if (looksLikeCompany(line)) score += 2;
-    if (isEmailLine(line, senderEmail) || isOfficeLabel(line) || isDeviceFooter(line)) score += 1;
-  }
-  return score;
+/** "Upcoming PTO:" is a section the sender wrote. Office and slogan labels are not. */
+function isSectionHeading(line: string): boolean {
+  if (!/:\s*$/.test(line)) return false;
+  if (isSlogan(line) || isOfficeLabel(line) || isLocationList(line)) return false;
+  return line.length <= 60;
 }
 
 function isCompactSignatureLine(line: string): boolean {
+  if (/^https?:\/\//i.test(line.trim())) return false;
   const parts = line.includes("//")
     ? line.split(/\s*\/\/\s*/).map((part) => part.trim()).filter(Boolean)
     : /\s\/\s/.test(line)
@@ -631,6 +691,8 @@ function isSignatureFooter(line: string): boolean {
   if (/\b(?:we['’]?re|we are) hiring\b|\bcareers page\b/.test(folded)) return true;
   if (/^important:\s*this e-?mail\b/.test(folded)) return true;
   if (/^confidentiality notice\b/.test(folded)) return true;
+  if (/^(?:copyright|\u00a9|©)\b/.test(folded) || folded.startsWith("©")) return true;
+  if (line.length <= 80 && /\bunsubscribe\b|\bemail preferences\b|\bprivacy policy\b/.test(folded)) return true;
   return false;
 }
 
@@ -639,12 +701,20 @@ function isSlogan(line: string): boolean {
 }
 
 function isPhone(line: string): boolean {
+  if (line.split(/\s+/).length > 8) return false;
   const digits = line.replace(/\D/g, "");
   if (digits.length < 10 || digits.length > 15) return false;
   const folded = line.toLowerCase();
   if (/privacy act|u\.?s\.?c\.?|notice:|confidential/i.test(folded)) return false;
   if (/(tel|phone|mobile|cell)\b/.test(folded) || folded.startsWith("m:") || folded.startsWith("o:")) return true;
   return /[()\-+.]/.test(line);
+}
+
+/** A bare company site. A long shared link stays in the message. */
+function isSignatureWebsite(line: string): boolean {
+  const folded = line.trim().toLowerCase();
+  if (/^https?:\/\//.test(folded) && folded.length > 48) return false;
+  return isWebsite(line);
 }
 
 function isWebsite(line: string): boolean {
@@ -654,9 +724,10 @@ function isWebsite(line: string): boolean {
 }
 
 function isEmailLine(line: string, senderEmail: string): boolean {
+  if (line.split(/\s+/).length > 6) return false;
   const match = line.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   if (!match) return false;
-  return match[0].toLowerCase() === senderEmail.toLowerCase() || line.split(/\s+/).length <= 3;
+  return match[0].toLowerCase() === senderEmail.toLowerCase() || line.split(/\s+/).length <= 4;
 }
 
 function isAddress(line: string): boolean {
@@ -667,6 +738,7 @@ function isAddress(line: string): boolean {
 }
 
 function isLocationList(line: string): boolean {
+  if (/https?:|www\.|[?=&]/i.test(line)) return false;
   const folded = line.toLowerCase().trim();
   if (folded.startsWith("offices:") || folded.startsWith("locations:") || folded.startsWith("office locations")) {
     return true;
@@ -734,32 +806,22 @@ function looksLikePersonName(line: string): boolean {
 }
 
 function namesMatch(line: string, senderName: string): boolean {
-  const folded = line.toLowerCase();
+  const folded = line.toLowerCase().replace(/[,.]+$/g, "").trim();
   const name = senderName.trim().toLowerCase();
   if (name.length < 3 || name.includes("@")) return false;
-  return folded === name || (name.includes(" ") && folded.startsWith(name));
-}
-
-function looksLikeCompany(line: string): boolean {
-  const words = line.split(/\s+/);
-  if (words.length < 1 || words.length > 6 || line.length > 48) return false;
-  if (looksLikeSentence(line) || isTitle(line) || isPhone(line) || isWebsite(line)) return false;
-  const small = new Set(["and", "of", "the", "at", "&", "+"]);
-  return words.every((word) => {
-    const token = word.replace(/[.,]/g, "");
-    const first = token[0];
-    return Boolean(first && (first === first.toUpperCase() || small.has(token.toLowerCase())));
-  });
+  if (folded === name || (name.includes(" ") && folded.startsWith(name))) return true;
+  const first = name.split(/\s+/)[0] ?? "";
+  return first.length >= 3 && folded === first;
 }
 
 function looksLikeSentence(line: string): boolean {
-  if (isLocationList(line)) return false;
-  if (line.length > 70) return true;
-  const words = line.split(/\s+/);
-  if (words.length >= 8) return true;
-  if (line.includes("!") && words.length >= 4) return true;
+  if (!line || isLocationList(line)) return false;
+  if (line.length > 90) return true;
+  const words = line.split(/\s+/).filter(Boolean);
+  if (words.length >= 10) return true;
   if (line.includes("?") && words.length >= 4) return true;
-  return line.endsWith(".") && words.length >= 5;
+  if (line.includes("!") && words.length >= 6) return true;
+  return /[.!?]$/.test(line) && words.length >= 3;
 }
 
 function isClosing(line: string): boolean {

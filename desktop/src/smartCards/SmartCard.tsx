@@ -179,9 +179,16 @@ function DriveCard({ card }: { card: DriveSmartCard }) {
         <>
           <span className="sc-foot-spacer" />
           <BtnGhost icon={<Link2 size={16} strokeWidth={1.75} />}>Copy link</BtnGhost>
-          <BtnPrimary tone="brand" icon={<ExternalLink size={16} strokeWidth={1.75} />}>
-            Open
-          </BtnPrimary>
+          {card.openUrl ? (
+            <a className="sc-btn sc-btn-primary is-brand" href={card.openUrl} target="_blank" rel="noreferrer">
+              <ExternalLink size={16} strokeWidth={1.75} />
+              Open
+            </a>
+          ) : (
+            <BtnPrimary tone="brand" icon={<ExternalLink size={16} strokeWidth={1.75} />}>
+              Open
+            </BtnPrimary>
+          )}
         </>
       }
     />

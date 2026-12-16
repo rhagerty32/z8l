@@ -369,6 +369,45 @@ export class GmailAPIClient {
     return { ids, nextPageToken: page.nextPageToken };
   }
 
+  /**
+   * Every message id that matches `query`, plus the thread ids.
+   * Mark all as read uses this so a message that never reached the cache still loses UNREAD.
+   */
+  async listMatchingMessages(query: string, cap = 2000): Promise<{ messageIDs: string[]; threadIDs: string[] }> {
+    const messageIDs: string[] = [];
+    const threadIDs: string[] = [];
+    const seenMessages = new Set<string>();
+    const seenThreads = new Set<string>();
+    let pageToken: string | undefined;
+    const limit = Math.min(5000, Math.max(1, cap));
+    for (let page = 0; page < 40 && messageIDs.length < limit; page += 1) {
+      const items = new URLSearchParams();
+      items.set("maxResults", String(Math.min(100, limit - messageIDs.length)));
+      items.set("q", query);
+      if (pageToken) items.set("pageToken", pageToken);
+      items.set("fields", "messages(id,threadId),nextPageToken");
+      const body = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
+        "users/me/messages",
+        items,
+        gmailUnits("messages.list"),
+      );
+      for (const message of body.messages ?? []) {
+        if (message.id && !seenMessages.has(message.id)) {
+          seenMessages.add(message.id);
+          messageIDs.push(message.id);
+        }
+        const threadID = message.threadId || message.id;
+        if (threadID && !seenThreads.has(threadID)) {
+          seenThreads.add(threadID);
+          threadIDs.push(threadID);
+        }
+      }
+      pageToken = body.nextPageToken || undefined;
+      if (!pageToken) break;
+    }
+    return { messageIDs, threadIDs };
+  }
+
   thread(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread> {
     const items = new URLSearchParams();
     const path = `users/me/threads/${encodeURIComponent(id)}`;

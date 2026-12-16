@@ -72,6 +72,20 @@ test("a record with only a bare messages list still counts, so older response sh
   assert.deepEqual(changedThreadIDs([{ messages: [ref("m1", "t1")] }]), ["t1"]);
 });
 
+test("a send that history records as a SENT label still has to be on the fetched thread", () => {
+  const added = classifyHistoryThreads([{ messagesAdded: [{ message: ref("m-new", "t1") }] }]);
+  assert.deepEqual(added[0]?.requireMessageIDs, ["m-new"]);
+  const labeled = classifyHistoryThreads([
+    { labelsAdded: [{ message: ref("m-sent", "t1"), labelIds: ["SENT"] }] },
+  ]);
+  assert.deepEqual(labeled[0]?.requireMessageIDs, ["m-sent"]);
+  const deleted = classifyHistoryThreads([
+    { messagesAdded: [{ message: ref("m-new", "t1") }] },
+    { messagesDeleted: [{ message: ref("m-new", "t1") }] },
+  ]);
+  assert.deepEqual(deleted[0]?.requireMessageIDs, []);
+});
+
 test("a message added to a thread this mailbox does not have yet is retried when the fetch misses", () => {
   const records: GmailHistoryRecord[] = [{ messagesAdded: [{ message: ref("m1", "t-new") }] }];
   assert.equal(classifyHistoryThreads(records)[0]?.fate, "land");

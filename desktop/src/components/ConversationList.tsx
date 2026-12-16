@@ -1,4 +1,6 @@
 import { inviteRowTitle } from "../invites/inviteFormat";
+import { esignDocumentTitle, presentEsignList } from "../esign/parse";
+import { EsignListStatus } from "../esign/SignatureCard";
 import { visibleAttachments } from "../invites/inviteAttachments";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -12,6 +14,7 @@ import {
   personForEmail,
   relativeListTime,
   snippet,
+  presentReactionPreview,
 } from "../format";
 import { initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
@@ -24,7 +27,7 @@ import { backTopWanted } from "../listBackTop";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
-import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useListInputsVersion, userLabelsOn, warmThreadOnHover, type AppState } from "../store";
+import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useListInputsVersion, userLabelsOn, warmThreadNow, warmThreadOnHover, warmVisibleThreads, type AppState } from "../store";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
@@ -308,9 +311,11 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   /** Row parked at the top of the viewport, so a page can sort in without moving what you're reading. */
   const scrollAnchor = useRef<{ id: string; offset: number } | null>(null);
   const [wideRows, setWideRows] = useState(false);
+  // A wide pane uses column rows. Search keeps the Thread list shape from Settings.
+  const rowsWide = wideRows && !searchQuery;
   // Settings › Thread list decides the row height, for normal and wide (vertical-mode) rows alike.
   const tl = prefs.threadList;
-  const rowHeight = threadRowHeight(tl, wideRows);
+  const rowHeight = threadRowHeight(tl, rowsWide);
   const rowHeightRef = useRef(rowHeight);
   rowHeightRef.current = rowHeight;
 
@@ -338,13 +343,20 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     }, 420);
   }, []);
 
-  const measureWindow = useCallback(() => {
+  const rowsTopRef = useRef(0);
+  const readRowsTop = () => {
     const scroller = scrollRef.current;
     const rows = rowsRef.current;
+    if (!scroller || !rows) return 0;
+    return rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  };
+  const measureWindow = useCallback((fromScroll = false) => {
+    const scroller = scrollRef.current;
     if (!scroller) return;
     syncBackTop(scroller.scrollTop);
+    if (!fromScroll) rowsTopRef.current = readRowsTop();
     const rowHeight = rowHeightRef.current;
-    const rowsTop = rows ? rows.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : 0;
+    const rowsTop = rowsTopRef.current;
     geometry.current = { offset: rowsTop, viewport: scroller.clientHeight };
     const next = rowWindow({
       scrollTop: scroller.scrollTop,
@@ -393,11 +405,21 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    scroller.addEventListener("scroll", measureWindow, { passive: true });
-    const observer = new ResizeObserver(measureWindow);
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        measureWindow(true);
+      });
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(() => measureWindow(false));
     observer.observe(scroller);
+    if (rowsRef.current?.parentElement) observer.observe(rowsRef.current.parentElement);
     return () => {
-      scroller.removeEventListener("scroll", measureWindow);
+      window.cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", onScroll);
       observer.disconnect();
     };
   }, [measureWindow]);
@@ -566,6 +588,27 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     rename?.surface === "list" ? rename.id : null,
   ].map((id) => (id ? restIndex.get(id) : undefined));
   const shown = renderedIndexes(win, keepAlive, rest.length);
+  const warmKey = [
+    ...pinned.map((conversation) => conversation.id),
+    ...shown.map((index) => rest[index]?.id ?? ""),
+  ]
+    .filter(Boolean)
+    .join("|");
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!warmKey) return;
+    let timer = 0;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => warmVisibleThreads(warmKey.split("|")), 420);
+    };
+    arm();
+    scroller?.addEventListener("scroll", arm, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      scroller?.removeEventListener("scroll", arm);
+    };
+  }, [warmKey]);
 
   const onMenu = useCallback((id: string, x: number, y: number, returnTo: HTMLElement) => {
     setMenu((open) => (open?.id === id ? null : { id, x, y, returnTo }));
@@ -758,7 +801,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
 
   const rowCommon = {
     tl,
-    wide: wideRows,
+    wide: rowsWide,
     people: rowPeople,
     labels: state.gmailLabels,
     onMenu,
@@ -770,7 +813,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   return (
     <section
       ref={listRef}
-      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", wideRows ? "is-wide" : ""].filter(Boolean).join(" ")}
+      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", rowsWide ? "is-wide" : ""].filter(Boolean).join(" ")}
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
@@ -1125,7 +1168,8 @@ const PinCell = memo(function PinCell({
   onMenu: openMenu,
 }: RowProps) {
   const self = selfEmailSet(state.account);
-  const title = conversationTitle(conversation, state.people, self);
+  const esignTitle = conversation.invite || conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
+  const title = esignTitle || conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
@@ -1157,7 +1201,10 @@ const PinCell = memo(function PinCell({
       role="button"
       tabIndex={0}
       aria-selected={checked}
-      onPointerDown={(event) => beginRowSplitDrag(event, state, conversation, "")}
+      onPointerDown={(event) => {
+        if (event.button === 0) warmThreadNow(conversation.id);
+        beginRowSplitDrag(event, state, conversation, "");
+      }}
       onPointerEnter={() => warmThreadOnHover(conversation.id)}
       onPointerLeave={() => leaveThreadHover(conversation.id)}
       onClick={(event) => clickConversation(event, conversation.id)}
@@ -1251,12 +1298,25 @@ const ConversationRow = memo(function ConversationRow({
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
   const loaded = messages.length > 0;
-  const preview = loaded ? snippet(messages) : (conversation.preview ?? "");
+  const rawPreview = loaded ? snippet(messages) : presentReactionPreview(conversation.preview ?? "");
+  const esignList = presentEsignList({
+    subject: conversation.subject,
+    preview: rawPreview,
+    localTitle: conversation.localTitle,
+    messages: loaded ? messages : undefined,
+    stored: conversation.esign,
+  });
+  const preview = esignList?.preview ?? rawPreview;
   const last = loaded ? visibleThreadMessages(messages).at(-1) : undefined;
   const sub = Boolean(conversation.forwardParentID);
+  const unreadReactionAt = sub ? newestUnreadReactionAt(messages, conversation.lastMessageAt) : 0;
+  const unread = conversation.unread || unreadReactionAt > 0;
   const subLabel = sub ? forwardRowLabel(state, conversation, messages, last) : null;
-  const sender = subLabel?.lead ?? listSenderName(state, conversation);
-  const subject = conversation.invite ? inviteRowTitle(conversation) : conversation.localTitle?.trim() || conversation.subject.trim();
+  const senderName = subLabel?.lead ?? listSenderName(state, conversation);
+  const sender = esignList ? senderName.replace(/\s*\(via Google Workspace eSignatures\)\s*$/i, "") : senderName;
+  const subject = conversation.invite
+    ? inviteRowTitle(conversation)
+    : esignList?.title || conversation.localTitle?.trim() || conversation.subject.trim();
   const detail = subLabel
     ? subLabel.preview || subject || "(no subject)"
     : terms.length > 0
@@ -1301,7 +1361,7 @@ const ConversationRow = memo(function ConversationRow({
         checked ? "is-checked" : "",
         splitOpen ? "is-split" : "",
         source ? "is-split-source" : "",
-        conversation.unread ? "is-unread" : "",
+        unread ? "is-unread" : "",
         sub ? "is-forward-sub" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
@@ -1312,6 +1372,7 @@ const ConversationRow = memo(function ConversationRow({
       tabIndex={0}
       aria-selected={checked}
       onPointerDown={(event) => {
+        if (event.button === 0) warmThreadNow(conversation.id);
         if (sub) return;
         beginRowSplitDrag(event, state, conversation, preview);
       }}
@@ -1347,7 +1408,7 @@ const ConversationRow = memo(function ConversationRow({
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
     >
-      {conversation.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
+      {unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
       <RowQuickActions conversation={conversation} />
       <ThreadRowBody
         tl={tl}
@@ -1388,8 +1449,8 @@ const ConversationRow = memo(function ConversationRow({
           )
         }
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
-        preview={subLabel ? "" : preview}
-        hasPreview={!subLabel && Boolean(preview) && preview !== detail}
+        preview={subLabel ? "" : esignList ? <EsignListStatus mark={esignList.mark} /> : preview}
+        hasPreview={!subLabel && (Boolean(esignList) || (Boolean(preview) && preview !== detail))}
         invite={conversation.invite}
         timeClassName={last?.scheduledAt || faceScheduled ? "is-scheduled" : last?.isDraft || faceDraft ? "is-draft" : undefined}
         timeTitle={
@@ -1413,7 +1474,7 @@ const ConversationRow = memo(function ConversationRow({
                 Draft
               </>
             ) : (
-              relativeListTime(conversation.lastMessageAt)
+              relativeListTime(rowTime(conversation.lastMessageAt, unreadReactionAt))
             )}
           </>
         }
@@ -1517,6 +1578,23 @@ function forwardSenderFace(state: RowPeople, fromEmail: string): Person | null {
   return { name, email, initials: initialsFrom(name), color: "gray" };
 }
 
+function newestUnreadReactionAt(messages: Message[], lastMessageAt: string): number {
+  let best = 0;
+  const currentAt = Date.parse(lastMessageAt) || 0;
+  for (const message of messages) {
+    if (!message.reaction?.emoji) continue;
+    const at = Date.parse(message.sentAt);
+    if (!message.unread && !(at > currentAt)) continue;
+    if (at > best) best = at;
+  }
+  return best;
+}
+
+function rowTime(lastMessageAt: string, reactionAt: number): string {
+  if (!reactionAt || reactionAt <= Date.parse(lastMessageAt)) return lastMessageAt;
+  return new Date(reactionAt).toISOString();
+}
+
 function forwardRowLabel(
   state: RowPeople,
   conversation: Conversation,
@@ -1536,8 +1614,15 @@ function forwardRowLabel(
     .map((email) => personForEmail(state.people, email)?.name.split(/\s+/)[0] || email.split("@")[0])
     .filter(Boolean)
     .join(", ");
-  const text = messages.length > 0 ? snippet(messages) : (conversation.preview ?? "");
-  return { lead, to, preview: text };
+  const text = messages.length > 0 ? snippet(messages) : presentReactionPreview(conversation.preview ?? "");
+  const esign = presentEsignList({
+    subject: conversation.subject,
+    preview: text,
+    localTitle: conversation.localTitle,
+    messages: messages.length > 0 ? messages : undefined,
+    stored: conversation.esign,
+  });
+  return { lead, to, preview: esign?.preview ?? text };
 }
 
 function closeOpenForward(id: string): boolean {

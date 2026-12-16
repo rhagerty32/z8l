@@ -156,6 +156,82 @@ test("a message that is only a signature peels to an empty body", () => {
   assert.match(peeled.signature, /817-3134/);
 });
 
+test("a Gmail-prefixed Outlook signature id peels the block and keeps the sign-off", () => {
+  const html = [
+    "<div>Cooper,</div>",
+    "<div>I just became aware that you have started sending letters for Florida.</div>",
+    "<div>Craig</div>",
+    '<div id="m_-7684039153740874473Signature">',
+    "<div>Craig Bagdon</div>",
+    "<div>President</div>",
+    "<div>c. 509-999-6313</div>",
+    "<div>enforcementassociates.com</div>",
+    '<div><img src="z8l-blob://local/seal.png" width="241" height="241"></div>',
+    "<div>LEGAL DISCLAIMER: Enforcement Associates is a non-attorney industry advocate.</div>",
+    "</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Craig Bagdon", senderEmail: "craig@enforcementassociates.com" });
+  assert.match(peeled.visibleText, /legally prepared|sending letters for Florida/);
+  assert.match(peeled.visibleText, /\nCraig$/m);
+  assert.doesNotMatch(peeled.visibleText, /President/);
+  assert.doesNotMatch(peeled.visibleText, /509-999-6313/);
+  assert.doesNotMatch(peeled.visibleHtml, /seal\.png/);
+  assert.match(peeled.signature, /Craig Bagdon/);
+});
+
+test("a paystand link before an Outlook signature stays in the message", () => {
+  const html = [
+    "<div>sorry, forgot to attach the updated invoice.</div>",
+    '<div><a href="https://checkout-v5.paystand.com/invoice">Checkout · Paystand</a></div>',
+    '<div id="Signature">',
+    "<p><b>Upcoming PTO:</b></p>",
+    "<div>Moiz Ali</div>",
+    "<div>Vice President of Audit Operations | CCSK</div>",
+    "<div>moiz.ali@prescientsecurity.com</div>",
+    "<div>Mobile 1+(630)765-1968</div>",
+    "</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Moiz Ali", senderEmail: "moiz.ali@prescientsecurity.com" });
+  assert.match(peeled.visibleText, /forgot to attach the updated invoice/);
+  assert.match(peeled.visibleText, /Checkout · Paystand/);
+  assert.doesNotMatch(peeled.visibleText, /Upcoming PTO/);
+  assert.doesNotMatch(peeled.visibleText, /765-1968/);
+  assert.match(peeled.signature, /Moiz Ali/);
+});
+
+test("a one-line contact block peels off the sentence, and a shared link stays", () => {
+  const signed = peelEmail(
+    "Hey Steve! Are we still good to meet this morning? Ryan Hagerty Spot Parking Ryan@SpotParking.app (509) 828-5653",
+    { senderName: "Ryan Hagerty", senderEmail: "ryan@spotparking.app" },
+  );
+  assert.match(signed.visibleText, /good to meet this morning/);
+  assert.doesNotMatch(signed.visibleText, /828-5653/);
+  assert.match(signed.signature, /Ryan Hagerty/);
+
+  const link = peelEmail(
+    "https://www.canva.com/design/DAGVj61gMuY/wXUNX1WXhpTwCrGBFN0hfw/view?utm_content=DAGVj61gMuY Ryan Hagerty Spot Parking Ryan@SpotParking.app (509) 828-5653",
+    { senderName: "Ryan Hagerty", senderEmail: "ryan@spotparking.app" },
+  );
+  assert.match(link.visibleText, /canva\.com\/design/);
+  assert.doesNotMatch(link.visibleText, /828-5653/);
+});
+
+test("a sentence above a sign-off stays, including a short fragment", () => {
+  const heads = peelEmail(
+    "Would love to hear how the year wrapped up.\nare heads down.\nBest,\nElla Steinhilber\nellas@volitioncapital.com\n(617) 555-0100",
+    { senderName: "Ella Steinhilber", senderEmail: "ellas@volitioncapital.com" },
+  );
+  assert.match(heads.visibleText, /are heads down/);
+  assert.doesNotMatch(heads.visibleText, /555-0100/);
+
+  const reach = peelEmail(
+    "Feel free to give me a call back, or let me know when is a better\ntime to reach you.\nVictor Ogden | Spectrum Equity | (M) 415.930.1507",
+    { senderName: "Victor Ogden", senderEmail: "vogden@spectrumequity.com" },
+  );
+  assert.match(reach.visibleText, /time to reach you/);
+  assert.doesNotMatch(reach.visibleText, /415\.930\.1507/);
+});
+
 test("peelEmail returns the remembered result for the same body and hints", () => {
   const body = "<div>Sounds good, see you then.</div><div>Thanks,<br>Maya</div>";
   const hints = { senderEmail: "maya@example.com", senderName: "Maya" };

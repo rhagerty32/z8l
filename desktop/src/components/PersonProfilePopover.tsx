@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Globe, MapPin, Pencil, Phone, Plus, X } from "lucide-react";
+import { Check, Copy, Globe, MapPin, Pencil, Phone, Plus, X } from "lucide-react";
 import {
   applyContactOverride,
   getContactOverrides,
@@ -17,7 +17,7 @@ import {
   type ContactEditDraft,
 } from "../contactEditDraft";
 import { pushActionToast } from "../actionToast";
-import { detectedPerson } from "../store";
+import { actions, detectedPerson } from "../store";
 import {
   addMutedSender,
   isSenderMuted,
@@ -139,6 +139,43 @@ function ContactEditForm({
         </button>
       </div>
     </div>
+  );
+}
+
+function EmailCopyButton({ text, selected, onSelect }: { text: string; selected: boolean; onSelect: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    setCopied(false);
+  }, [text]);
+  return (
+    <button
+      type="button"
+      className={["person-popover-email-copy", copied ? "is-copied" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      aria-label={copied ? "Copied email" : "Copy email"}
+      title={copied ? "Copied" : "Copy email"}
+      data-person-item=""
+      data-person-key="copy-email"
+      onFocus={onSelect}
+      onPointerEnter={onSelect}
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void navigator.clipboard.writeText(text).then(
+          () => {
+            setCopied(true);
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setCopied(false), 1200);
+          },
+          () => undefined,
+        );
+      }}
+    >
+      {copied ? <Check size={12} strokeWidth={2.2} aria-hidden /> : <Copy size={12} strokeWidth={1.75} aria-hidden />}
+    </button>
   );
 }
 
@@ -293,6 +330,7 @@ export function PersonProfilePopover({
     if (address) rows.push({ key: `address:${index}`, icon: <MapPin size={13} strokeWidth={1.75} />, text: address });
   }
   const role = [shown.title, shown.company].filter(Boolean).join(" · ");
+  const emailAddress = (shown.displayEmail ?? shown.email).trim();
 
   const toggleMute = () => {
     const key = normalizeEmail(person.email);
@@ -390,17 +428,33 @@ export function PersonProfilePopover({
         <Avatar person={shown} size={40} />
         <div className="person-popover-meta">
           <strong>{isSelf ? "You" : shown.name}</strong>
-          <a
-            className={["person-popover-email", selectedKey === "email" ? "is-selected" : ""].filter(Boolean).join(" ")}
-            href={`mailto:${shown.displayEmail ?? shown.email}`}
-            data-person-item=""
-            data-person-key="email"
-            onClick={(event) => event.stopPropagation()}
-            onFocus={() => setSelectedKey("email")}
-            onPointerEnter={() => setSelectedKey("email")}
-          >
-            {shown.displayEmail ?? shown.email}
-          </a>
+          <div className="person-popover-email-line">
+            <button
+              type="button"
+              className={["person-popover-email", selectedKey === "email" ? "is-selected" : ""].filter(Boolean).join(" ")}
+              data-person-item=""
+              data-person-key="email"
+              title="New message"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!emailAddress) return;
+                close(false);
+                actions().beginCompose({ to: emailAddress, toEmails: [emailAddress] });
+              }}
+              onFocus={() => setSelectedKey("email")}
+              onPointerEnter={() => setSelectedKey("email")}
+            >
+              {emailAddress}
+            </button>
+            {emailAddress ? (
+              <EmailCopyButton
+                text={emailAddress}
+                selected={selectedKey === "copy-email"}
+                onSelect={() => setSelectedKey("copy-email")}
+              />
+            ) : null}
+          </div>
           {role ? <span className="person-popover-role">{role}</span> : null}
         </div>
         {!editing ? (

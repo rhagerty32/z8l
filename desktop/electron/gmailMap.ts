@@ -735,7 +735,7 @@ export function inviteFields(
 
 function notificationCardFields(
   invite: Pick<Message, "invite" | "inviteHint">,
-  args: { from: string; subject: string; body: string; snippet?: string },
+  args: { from: string; subject: string; body: string; snippet?: string; html?: string },
 ): Pick<Message, "smartCard"> {
   if (invite.invite || invite.inviteHint) return {};
   return smartCardFields(args);
@@ -912,6 +912,7 @@ function mapThread(
         subject: headers.subject ?? "",
         body: clipped.body,
         snippet: gmail.snippet,
+        html: clipped.htmlBody || clipped.rawHtml,
       }),
     });
     if (clipped.signatureBody) {

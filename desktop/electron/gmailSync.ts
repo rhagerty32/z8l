@@ -2,6 +2,7 @@ import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { type OlderQuery } from "./olderMail.js";
 import { decodeBase64Url } from "./pkce.js";
 import { classifyHistoryThreads, missingThreadAction, type WriteEchoes } from "./historyEchoes.js";
+import { withheldThreadIDs } from "./sentReconcile.js";
 import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
 import {
   applyCidDataToMessages,
@@ -45,6 +46,23 @@ export class GmailPartialFetchError extends Error {
     super(failure instanceof Error ? failure.message : String(failure));
     this.name = "GmailPartialFetchError";
   }
+}
+
+/** Sent uses `messages.list` (`in:sent`). `threads.list` skips mail the Sent folder still shows. */
+export function listMailboxPage(
+  client: GmailAPIClient,
+  query: Pick<OlderQuery, "labelIds" | "query" | "pageSize" | "useMessages">,
+  pageToken?: string,
+) {
+  if (query.useMessages) {
+    return client.messageThreadPage({ query: query.query, maxResults: query.pageSize, pageToken });
+  }
+  return client.threadPage({
+    labelIds: query.labelIds,
+    query: query.query,
+    maxResults: query.pageSize,
+    pageToken,
+  });
 }
 
 function failureOf(error: unknown): unknown {
@@ -114,7 +132,7 @@ export const GmailSync = {
 
     const profileTask = client.profile();
     const inboxPageTask = client.threadPage({ labelIds: ["INBOX"], maxResults: this.inboxLimit });
-    const sentPageTask = client.threadPage({ labelIds: ["SENT"], maxResults: this.sentLimit });
+    const sentPageTask = client.messageThreadPage({ query: "in:sent", maxResults: this.sentLimit });
     const draftsPageTask = client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit });
     const trashPageTask = client.threadPage({ labelIds: ["TRASH"], maxResults: this.trashLimit });
     const spamPageTask = client.threadPage({ labelIds: ["SPAM"], maxResults: this.spamLimit });
@@ -219,6 +237,8 @@ export const GmailSync = {
       echoes?: WriteEchoes;
       /** Thread ids from an earlier poll that Gmail was not ready to return. */
       pendingThreadIDs?: readonly string[];
+      /** Message ids a parked thread must contain before it may be saved. */
+      requiredByThread?: ReadonlyMap<string, readonly string[]>;
       /** Gmail thread ids already stored. A 404 for one of these is a real delete. */
       knownThreadIDs?: ReadonlySet<string>;
       /** Retry parked threads only. Does not read history or move the cursor. */
@@ -227,6 +247,22 @@ export const GmailSync = {
   ): Promise<SyncedDelta> {
     const client = new GmailAPIClient(accessToken);
     const parked = [...new Set((options.pendingThreadIDs ?? []).filter((id) => id.length > 0))];
+    const required = new Map<string, string[]>();
+    for (const [id, ids] of options.requiredByThread ?? []) {
+      if (ids.length > 0) required.set(id, [...ids]);
+    }
+    const pendingState = (ids: Iterable<string>) => {
+      const pendingThreadIDs = [...ids];
+      const pendingRequired: Record<string, string[]> = {};
+      for (const id of pendingThreadIDs) {
+        const need = required.get(id);
+        if (need && need.length > 0) pendingRequired[id] = need;
+      }
+      return {
+        pendingThreadIDs,
+        ...(Object.keys(pendingRequired).length > 0 ? { pendingRequired } : {}),
+      };
+    };
     let records: GmailHistoryRecord[] = [];
     let historyID = startHistoryId;
     let fate = new Map<string, "land" | "gone" | "touch">();
@@ -257,6 +293,10 @@ export const GmailSync = {
         );
       }
       fate = new Map(classified.map((row) => [row.id, row.fate]));
+      for (const row of classified) {
+        if (row.fate === "land" && row.requireMessageIDs.length > 0) required.set(row.id, row.requireMessageIDs);
+        else if (row.fate === "gone") required.delete(row.id);
+      }
     }
 
     const fromHistory = [...fate.keys()];
@@ -270,7 +310,7 @@ export const GmailSync = {
         people: [],
         removedConversationIDs: [],
         historyID,
-        pendingThreadIDs: deferred,
+        ...pendingState(deferred),
       };
     }
 
@@ -290,14 +330,18 @@ export const GmailSync = {
       if (action === "retry") pending.add(id);
       else if (action === "remove") removedIDs.push(stableUuid("thread", email, id));
     }
-    const mapped = mapThreads(found, email, true);
+    const held = withheldThreadIDs(found, required);
+    for (const id of held) pending.add(id);
+    const heldSet = new Set(held);
+    const mapped = mapThreads(found.filter((thread) => !heldSet.has(thread.id)), email, true);
     return {
       conversations: mapped.conversations,
       messages: mapped.messages,
       people: mapped.people,
       removedConversationIDs: [...new Set(removedIDs)],
       historyID,
-      pendingThreadIDs: [...pending],
+      ...pendingState(pending),
+      ...(held.length > 0 ? { withheldThreadIDs: held } : {}),
     };
   },
 
@@ -321,15 +365,36 @@ export const GmailSync = {
     const left: { inbox?: string; sent?: string } = {};
     const stopAt = overlap ?? knownThreadIDs;
     const lists = [
-      ["inbox", ["INBOX"]],
-      ["sent", ["SENT"]],
-    ] as const;
-    for (const [key, labelIds] of lists) {
-      let token = restart ? undefined : cursors?.[key];
+      { key: "inbox" as const, messages: false },
+      { key: "sent" as const, messages: true },
+    ];
+    for (const list of lists) {
+      let token = restart ? undefined : cursors?.[list.key];
       if (!restart && !token) continue;
       let unfinished: string | undefined;
       for (let page = 0; page < CATCH_UP_PAGES; page += 1) {
-        const result = await client.threadPage({ labelIds: [...labelIds], maxResults: CATCH_UP_PAGE, pageToken: token });
+        let result;
+        try {
+          result = list.messages
+            ? await client.messageThreadPage({ query: "in:sent", maxResults: CATCH_UP_PAGE, pageToken: token })
+            : await client.threadPage({ labelIds: ["INBOX"], maxResults: CATCH_UP_PAGE, pageToken: token });
+        } catch (error) {
+          const staleToken =
+            Boolean(token) &&
+            error instanceof GmailAPIError &&
+            error.status === 400 &&
+            /page\s*token/i.test(error.message);
+          if (!staleToken) throw error;
+          token = undefined;
+          unfinished = undefined;
+          continue;
+        }
+        // An empty page that still has a next token is a Gmail glitch, not the end of the list.
+        if (result.ids.length === 0 && result.nextPageToken) {
+          token = result.nextPageToken;
+          unfinished = token;
+          continue;
+        }
         const unknown = result.ids.filter((id) => !knownThreadIDs.has(id) && !seen.has(id));
         for (const id of unknown) {
           seen.add(id);
@@ -343,7 +408,7 @@ export const GmailSync = {
         token = result.nextPageToken;
         unfinished = token;
       }
-      if (unfinished) left[key] = unfinished;
+      if (unfinished) left[list.key] = unfinished;
     }
     const mail = fresh.length === 0 ? { conversations: [], messages: {}, people: [] } : await this.hydrate(email, accessToken, fresh, "metadata", Priority.background);
     return { mail, ...(left.inbox || left.sent ? { catchUpTokens: left } : {}) };
@@ -366,12 +431,7 @@ export const GmailSync = {
     priority: PriorityValue = Priority.interactive,
   ): Promise<{ mail: SyncedMail; ids: string[]; cursor?: string; exhausted: boolean }> {
     const client = new GmailAPIClient(accessToken, { priority });
-    const page = await client.threadPage({
-      labelIds: query.labelIds,
-      query: query.query,
-      maxResults: query.pageSize,
-      pageToken: startToken,
-    });
+    const page = await listMailboxPage(client, query, startToken);
     const fresh = page.ids.filter((id) => !knownThreadIDs.has(id));
     const cursor = page.nextPageToken ?? "";
     const exhausted = cursor === "";
@@ -426,7 +486,7 @@ export const GmailSync = {
       }
     };
     take(await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 }));
-    take(await client.threadPage({ labelIds: ["SENT"], maxResults: 8 }));
+    take(await client.messageThreadPage({ query: "in:sent", maxResults: 20 }));
     take(await client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit }));
     const fresh = orderedIDs.filter((id) => !knownThreadIDs.has(id));
     if (fresh.length === 0) {

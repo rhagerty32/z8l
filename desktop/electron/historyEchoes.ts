@@ -55,6 +55,17 @@ export class WriteEchoes {
  */
 export type ThreadFate = "land" | "gone" | "touch";
 
+export type ClassifiedThread = {
+  id: string;
+  fate: ThreadFate;
+  /**
+   * Gmail message ids a fetch has to contain before the thread may be saved.
+   * A send often shows up only as a SENT label, and threads.get lags that record.
+   * Empty once the last event deleted the thread.
+   */
+  requireMessageIDs: string[];
+};
+
 /**
  * Thread ids in first-seen order whose history needs a re-read, with the fate of each.
  * Without `echoes` this is every thread any record mentions. Each record's `messages` list is
@@ -65,19 +76,26 @@ export function classifyHistoryThreads(
   records: GmailHistoryRecord[],
   echoes?: WriteEchoes,
   now = Date.now(),
-): { id: string; fate: ThreadFate }[] {
+): ClassifiedThread[] {
   const ordered: { id: string; fate: ThreadFate }[] = [];
   const index = new Map<string, number>();
+  const required = new Map<string, Set<string>>();
+  const requireMessage = (threadId: string | undefined, messageId: string | undefined) => {
+    if (!threadId || !messageId) return;
+    const set = required.get(threadId) ?? new Set<string>();
+    set.add(messageId);
+    required.set(threadId, set);
+  };
   const take = (id: string | undefined, fate: ThreadFate) => {
     if (!id) return;
     const at = index.get(id);
     if (at === undefined) {
       index.set(id, ordered.length);
       ordered.push({ id, fate });
-      return;
+    } else if (fate !== "touch") {
+      ordered[at] = { id, fate };
     }
-    if (fate === "touch") return;
-    ordered[at] = { id, fate };
+    if (fate === "gone") required.delete(id);
   };
   for (const record of records) {
     const added = record.messagesAdded ?? [];
@@ -85,15 +103,22 @@ export function classifyHistoryThreads(
     const labelsAdded = record.labelsAdded ?? [];
     const labelsRemoved = record.labelsRemoved ?? [];
     if (added.length + deleted.length + labelsAdded.length + labelsRemoved.length === 0) {
-      for (const message of record.messages ?? []) take(message.threadId, "land");
+      for (const message of record.messages ?? []) {
+        take(message.threadId, "land");
+        requireMessage(message.threadId, message.id);
+      }
       continue;
     }
-    for (const item of added) take(item.message?.threadId, "land");
+    for (const item of added) {
+      take(item.message?.threadId, "land");
+      requireMessage(item.message?.threadId, item.message?.id);
+    }
     for (const item of deleted) take(item.message?.threadId, "gone");
     for (const item of labelsAdded) {
       const id = item.message?.threadId;
       if (!id || echoes?.isEcho("added", id, item.labelIds, now)) continue;
       take(id, "land");
+      if (item.labelIds?.includes("SENT")) requireMessage(id, item.message?.id);
     }
     for (const item of labelsRemoved) {
       const id = item.message?.threadId;
@@ -101,7 +126,10 @@ export function classifyHistoryThreads(
       take(id, "touch");
     }
   }
-  return ordered;
+  return ordered.map((row) => ({
+    ...row,
+    requireMessageIDs: row.fate === "land" ? [...(required.get(row.id) ?? [])] : [],
+  }));
 }
 
 /** Thread ids in first-seen order whose history needs a re-read. */

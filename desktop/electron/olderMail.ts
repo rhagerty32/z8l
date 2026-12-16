@@ -10,6 +10,8 @@ export type OlderQuery = {
   labelIds?: string[];
   query?: string;
   pageSize: number;
+  /** `messages.list` instead of `threads.list`. Sent needs this. The thread list skips mail. */
+  useMessages?: boolean;
 };
 
 export type ThreadIdPage = {
@@ -187,6 +189,8 @@ type ListedThread = {
   inboxTab?: string | null;
   unread?: boolean;
   userLabelIDs?: string[];
+  /** A sent message on a thread that also stays in the inbox. */
+  inSent?: boolean;
 };
 
 /**
@@ -217,6 +221,7 @@ export function admitToPrefixes(
     ) {
       add(`box:${conversation.mailbox}`, id);
     }
+    if (conversation.inSent && conversation.mailbox !== "sent") add("box:sent", id);
     if (conversation.mailbox === "inbox" && conversation.inboxTab) add(`box:tab:${conversation.inboxTab}`, id);
     if (conversation.mailbox !== "spam" && conversation.mailbox !== "trash" && conversation.mailbox !== "drafts") {
       add("q:all", id);
@@ -246,6 +251,7 @@ function olderQueryFor(request: unknown): OlderQuery | null {
     if (mailbox === "archive") {
       return { key: "box:archive", query: "-in:inbox -in:sent -in:draft -in:spam -in:trash", pageSize: PAGE_SIZE };
     }
+    if (mailbox === "sent") return { key: "box:sent", query: "in:sent", pageSize: PAGE_SIZE, useMessages: true };
     if (typeof mailbox === "string" && mailbox in MAILBOX_LABEL) {
       const label = MAILBOX_LABEL[mailbox as Exclude<Mailbox, "archive">];
       return box(`box:${mailbox}`, [label]);

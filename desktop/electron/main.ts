@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
-import { isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
+import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
 import { registerSpacesIpc } from "./spacesIpc.js";
 import { registerSharedSpacesIpc } from "./sharedSpacesIpc.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
@@ -706,6 +706,9 @@ function registerIpc() {
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));
   ipcMain.handle("z8l:trash", (_event, id: string) => syncWorker.trash(id));
   ipcMain.handle("z8l:mark-read", (_event, id: string) => syncWorker.markRead(id));
+  ipcMain.handle("z8l:mark-query-read", (_event, query: unknown, labelIds: unknown) =>
+    syncWorker.markQueryRead(query, labelIds),
+  );
   ipcMain.handle("z8l:auto-read-filters", () => syncWorker.autoReadFilters());
   ipcMain.handle("z8l:set-auto-read", (_event, target: unknown, on: unknown) =>
     syncWorker.setAutoRead(target, on === true),
@@ -794,6 +797,14 @@ function registerIpc() {
   ipcMain.handle("z8l:reset-download-folder", () => {
     prefsStore.save({ downloadDir: null });
     return downloadFolderInfo();
+  });
+  ipcMain.handle("z8l:show-in-folder", (_event, filePath: unknown) => {
+    if (typeof filePath !== "string" || !filePath) return false;
+    const folder = downloadFolderInfo().path;
+    if (!downloadPathAllowed(folder, filePath)) return false;
+    if (!fs.existsSync(filePath)) return false;
+    shell.showItemInFolder(filePath);
+    return true;
   });
   ipcMain.handle("z8l:app-icon", () => prefsStore.load().appIcon);
   // What Settings needs to draw the picker: the Mac's real appearance (not the in-app light/dark
@@ -1009,12 +1020,16 @@ function downloadFolderInfo(): { path: string; custom: boolean } {
   return { path: folder, custom: Boolean(saved && folder === saved) };
 }
 
-/** Save attachment downloads into the chosen folder. No Save dialog. */
+/** Save attachment downloads into the chosen folder. No Save dialog. Tell the window the saved path. */
 function installSilentDownloads() {
-  session.defaultSession.on("will-download", (_event, item) => {
+  session.defaultSession.on("will-download", (_event, item, webContents) => {
     if (!isSilentDownloadURL(item.getURL())) return;
     const { path: folder } = downloadFolderInfo();
     item.setSavePath(uniqueSavePath(folder, item.getFilename(), (candidate) => fs.existsSync(candidate)));
+    item.once("done", (_done, state) => {
+      const saved = state === "completed" ? item.getSavePath() : "";
+      webContents.send("z8l:download-saved", { filename: item.getFilename(), path: saved });
+    });
   });
 }
 

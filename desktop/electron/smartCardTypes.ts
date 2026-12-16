@@ -35,6 +35,7 @@ export type DriveSmartCard = SmartCardBase & {
   permission: string;
   shareScope: string;
   note?: string;
+  openUrl?: string;
 };
 
 export type GithubSmartCard = SmartCardBase & {

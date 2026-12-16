@@ -118,6 +118,8 @@ export type AppPrefs = {
   backfill: BackfillPref;
   /** Deleting an @ name that added someone also removes that address from Cc. */
   mentionDropCc: boolean;
+  /** A site icon with no photo fills the profile circle. Off, the icon sits in the middle. */
+  avatarMarkFill: boolean;
 };
 
 /** Appearance › Thread list switches before Settings › Thread list. Read once to migrate, never written. */
@@ -168,6 +170,7 @@ export const PREF_KEYS = {
   verticalSplitRatio: "z8l.verticalSplitRatio",
   backfill: "z8l.backfill",
   mentionDropCc: "z8l.mentionDropCc",
+  avatarMarkFill: "z8l.avatarMarkFill",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -256,6 +259,7 @@ const DEFAULTS: AppPrefs = {
   verticalSplitRatio: VERTICAL_LAYOUT.defaultRatio,
   backfill: DEFAULT_BACKFILL,
   mentionDropCc: true,
+  avatarMarkFill: true,
 };
 
 const listeners = new Set<() => void>();
@@ -408,6 +412,7 @@ function loadPrefs(): AppPrefs {
     verticalSplitRatio: readStoredVerticalRatio(PREF_KEYS.verticalSplitRatio),
     backfill: sanitizeBackfill(readJSON(PREF_KEYS.backfill, DEFAULT_BACKFILL)),
     mentionDropCc: readBool(PREF_KEYS.mentionDropCc, DEFAULTS.mentionDropCc),
+    avatarMarkFill: readBool(PREF_KEYS.avatarMarkFill, DEFAULTS.avatarMarkFill),
   };
 }
 
@@ -612,6 +617,7 @@ function commit(next: AppPrefs) {
   persistFloat(PREF_KEYS.verticalSplitRatio, next.verticalSplitRatio);
   persistJSON(PREF_KEYS.backfill, next.backfill);
   persistBool(PREF_KEYS.mentionDropCc, next.mentionDropCc);
+  persistBool(PREF_KEYS.avatarMarkFill, next.avatarMarkFill);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

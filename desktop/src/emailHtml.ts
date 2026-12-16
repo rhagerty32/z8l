@@ -740,11 +740,15 @@ const RAW_QUOTE_SELECTOR = ".gmail_quote_container, .gmail_quote, .yahoo_quoted,
  * signature after the quote stays visible. The host page toggles it; this
  * document cannot run mail scripts.
  */
-export function emailHtmlForRawDocument(html: string, options?: { gmailQuotes?: boolean }): string {
+export function emailHtmlForRawDocument(
+  html: string,
+  options?: { gmailQuotes?: boolean; inlineQuotes?: boolean },
+): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   dropTags(doc, RAW_DROP_TAGS);
   sanitizeRawTree(doc.documentElement);
-  if (options?.gmailQuotes) installGmailQuoteToggles(doc);
+  if (options?.gmailQuotes || options?.inlineQuotes) installGmailQuoteToggles(doc);
+  reserveDocumentImages(doc);
   const head = doc.head ?? doc.createElement("head");
   if (!doc.head) doc.documentElement.prepend(head);
   if (!doc.querySelector("meta[charset], meta[http-equiv='content-type' i]")) {
@@ -759,7 +763,11 @@ export function emailHtmlForRawDocument(html: string, options?: { gmailQuotes?: 
     head.prepend(viewport);
   }
   const reset = doc.createElement("style");
-  reset.textContent = options?.gmailQuotes ? RAW_SHEET_CSS : RAW_INLINE_CSS;
+  reset.textContent = options?.gmailQuotes
+    ? RAW_SHEET_CSS
+    : options?.inlineQuotes
+      ? `${RAW_INLINE_CSS}${QUOTE_TOGGLE_CSS}`
+      : RAW_INLINE_CSS;
   head.prepend(reset);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }
@@ -767,11 +775,7 @@ export function emailHtmlForRawDocument(html: string, options?: { gmailQuotes?: 
 const RAW_INLINE_CSS =
   "html,body{margin:0;background:#fff;color-scheme:light;}a:focus,a:focus-visible{outline:2px solid #3d6f9c;outline-offset:2px;border-radius:2px;}";
 
-const RAW_SHEET_CSS = `${RAW_INLINE_CSS}
-body{padding:18px 22px 22px;box-sizing:border-box;}
-.z8l-thread-msg{margin:0;padding:2px 0 16px;}
-.z8l-thread-msg + .z8l-thread-msg{margin-top:8px;padding-top:18px;border-top:1px solid #ececec;}
-.z8l-thread-kicker{margin:0 0 12px;font:600 12px/1.4 ui-sans-serif,system-ui,sans-serif;color:#6b7280;}
+const QUOTE_TOGGLE_CSS = `
 .z8l-quote-collapsed{display:none !important;}
 .z8l-quote-toggle{
   display:inline-flex;align-items:center;justify-content:center;gap:3px;
@@ -782,6 +786,13 @@ body{padding:18px 22px 22px;box-sizing:border-box;}
 .z8l-quote-toggle:hover{background:#f1f3f4;}
 .z8l-quote-toggle:focus,.z8l-quote-toggle:focus-visible{outline:2px solid #3d6f9c;outline-offset:2px;}
 blockquote.gmail_quote{margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex;}`;
+
+const RAW_SHEET_CSS = `${RAW_INLINE_CSS}
+body{padding:18px 22px 22px;box-sizing:border-box;}
+.z8l-thread-msg{margin:0;padding:2px 0 16px;}
+.z8l-thread-msg + .z8l-thread-msg{margin-top:8px;padding-top:18px;border-top:1px solid #ececec;}
+.z8l-thread-kicker{margin:0 0 12px;font:600 12px/1.4 ui-sans-serif,system-ui,sans-serif;color:#6b7280;}
+${QUOTE_TOGGLE_CSS}`;
 
 /** Outermost quoted block only, so a nested quote stays inside the one toggle. */
 function installGmailQuoteToggles(doc: Document) {
@@ -995,7 +1006,49 @@ function safeImage(doc: Document, sourceDoc: Document, source: HTMLElement): HTM
   if (!isEmbeddedPhoto(src)) img.className = "mail-remote";
   const alt = (source.getAttribute("alt") ?? "").trim();
   if (alt) img.setAttribute("alt", alt);
+  const width = pixelLength(source.getAttribute("width"));
+  const height = pixelLength(source.getAttribute("height"));
+  if (width) img.setAttribute("width", String(width));
+  if (height) img.setAttribute("height", String(height));
+  reserveImageElement(img, "bubble");
   return img;
+}
+
+/** A box the picture keeps before its bytes arrive, so the bubble does not grow on load. */
+export const IMAGE_RESERVE_PX = 160;
+
+function pixelLength(value: string | null): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.endsWith("%")) return null;
+  const n = Number.parseFloat(trimmed);
+  if (!Number.isFinite(n) || n <= 2) return null;
+  return Math.round(n);
+}
+
+function reserveImageElement(img: HTMLImageElement, surface: "bubble" | "document") {
+  const width = pixelLength(img.getAttribute("width")) ?? pixelLength(styleValue(img, "width"));
+  const height = pixelLength(img.getAttribute("height")) ?? pixelLength(styleValue(img, "height"));
+  if (width && height) {
+    img.setAttribute("width", String(width));
+    img.setAttribute("height", String(height));
+    img.style.setProperty("aspect-ratio", `${width} / ${height}`, "important");
+    img.style.setProperty("max-width", "100%", "important");
+    img.style.setProperty("height", "auto", "important");
+    return;
+  }
+  img.classList.add("z8l-img-reserve");
+  if (surface !== "document") return;
+  img.style.setProperty("display", "block", "important");
+  img.style.setProperty("width", "100%", "important");
+  img.style.setProperty("max-width", "100%", "important");
+  img.style.setProperty("height", `${IMAGE_RESERVE_PX}px`, "important");
+  img.style.setProperty("object-fit", "contain", "important");
+  img.style.setProperty("background", "#f4f5f7", "important");
+}
+
+function reserveDocumentImages(doc: Document) {
+  for (const img of doc.querySelectorAll("img")) reserveImageElement(img as HTMLImageElement, "document");
 }
 
 function resolveImageSrc(doc: Document, src: string): string {

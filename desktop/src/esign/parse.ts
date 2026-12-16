@@ -1,0 +1,21 @@
+/** Renderer entry. The parser lives in electron so the list face and the cards share one copy. */
+export {
+  conversationEsignFace,
+  esignDocumentTitle,
+  esignInThread,
+  esignListLine,
+  esignMark,
+  esignSenderName,
+  esignThreadNotice,
+  parseEsignNotice,
+  presentEsignList,
+  type ConversationEsign,
+  type EsignMark,
+  type EsignNotice,
+  type EsignPerson,
+  type EsignRole,
+  type EsignSource,
+  type EsignState,
+  type EsignThreadMessage,
+  type EsignThreadView,
+} from "../../electron/esignParse.ts";

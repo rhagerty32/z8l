@@ -137,6 +137,60 @@ export function releaseAnchor(scroller: HTMLElement) {
  * Pick the anchor row: the first motion row whose bottom is below the top edge of the viewport.
  * Returns its key and offset from the viewport top.
  */
+/** Offset of `node` inside `scroller`, walking `offsetParent`. No viewport read. */
+export function offsetWithin(node: HTMLElement, scroller: HTMLElement): number {
+  let y = 0;
+  let current: HTMLElement | null = node;
+  for (let guard = 0; current && current !== scroller && guard < 12; guard += 1) {
+    y += current.offsetTop;
+    const parent: Element | null = current.offsetParent;
+    current = parent instanceof HTMLElement ? parent : null;
+  }
+  return y;
+}
+
+const scrollAnchorHint = new WeakMap<HTMLElement, number>();
+
+/**
+ * The row under the top edge, from scroll offsets. Starts at the last row so a
+ * scroll frame does not measure the whole thread.
+ */
+export function pickScrollAnchor(
+  scroller: HTMLElement,
+  rows: ArrayLike<HTMLElement>,
+  keyOf: (el: HTMLElement) => string | null,
+): { key: string; offset: number } | null {
+  const count = rows.length;
+  if (count === 0) return null;
+  const viewTop = scroller.scrollTop + 1;
+  const place = (index: number) => {
+    const row = rows[index]!;
+    const top = offsetWithin(row, scroller);
+    return { row, top, bottom: top + row.offsetHeight };
+  };
+  let index = scrollAnchorHint.get(scroller) ?? 0;
+  if (index >= count) index = count - 1;
+  let at = place(index);
+  if (at.bottom <= viewTop) {
+    while (index < count - 1 && at.bottom <= viewTop) {
+      index += 1;
+      at = place(index);
+    }
+  } else {
+    while (index > 0) {
+      const prev = place(index - 1);
+      if (prev.bottom <= viewTop) break;
+      index -= 1;
+      at = prev;
+    }
+  }
+  scrollAnchorHint.set(scroller, index);
+  if (at.bottom <= viewTop) return null;
+  const key = keyOf(at.row);
+  if (!key) return null;
+  return { key, offset: at.top - scroller.scrollTop };
+}
+
 export function pickViewportAnchor(
   scroller: HTMLElement,
   rows: readonly HTMLElement[],

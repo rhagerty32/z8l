@@ -4,6 +4,7 @@ import { desktopAPI } from "./desktopApi.ts";
 function bridge() {
   return typeof window === "undefined" ? null : desktopAPI();
 }
+import { websiteFromEmail } from "./contactDomain.ts";
 import { initialsFrom } from "./person.ts";
 import type { Person } from "./types";
 
@@ -152,14 +153,22 @@ export function hasContactOverride(email: string, all: ContactOverrides = overri
   return Boolean(all[email.trim().toLowerCase()]);
 }
 
+/** A company domain fills an empty website. A website the user cleared stays empty. */
+function presentWebsite(person: Person, override: ContactOverride | undefined): Person {
+  if (person.website || override?.websites !== undefined) return person;
+  const site = websiteFromEmail(person.displayEmail || person.email);
+  if (!site) return person;
+  return { ...person, website: site };
+}
+
 /** Lay one override on a person. Edited fields replace detected ones; an edited empty field clears it. */
 export function applyContactOverride(person: Person, override: ContactOverride | undefined): Person {
   if (!override) {
     if (!person.extraPhones && !person.extraWebsites && !person.extraAddresses && !person.displayEmail && !person.hasUserEdits) {
-      return person;
+      return presentWebsite(person, undefined);
     }
     const { extraPhones: _p, extraWebsites: _w, extraAddresses: _a, displayEmail: _d, hasUserEdits: _h, ...rest } = person;
-    return rest;
+    return presentWebsite(rest, undefined);
   }
   const next: Person = { ...person, hasUserEdits: true };
   if (override.name !== undefined && override.name) {
@@ -188,7 +197,7 @@ export function applyContactOverride(person: Person, override: ContactOverride |
     if (list.length > 1) next[extraKey] = list.slice(1);
     else delete next[extraKey];
   }
-  return next;
+  return presentWebsite(next, override);
 }
 
 /** Apply every override to a people map. Returns the same object when nothing changes. */

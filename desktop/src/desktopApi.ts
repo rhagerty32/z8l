@@ -537,6 +537,10 @@ export type DesktopAPI = {
   downloadFolder?: () => Promise<{ path: string; custom: boolean }>;
   chooseDownloadFolder?: () => Promise<{ path: string; custom: boolean }>;
   resetDownloadFolder?: () => Promise<{ path: string; custom: boolean }>;
+  /** Reveal a file saved by an attachment download. False when the path is outside that folder. */
+  showInFolder?: (filePath: string) => Promise<boolean>;
+  /** The main process reports the path after a silent attachment download finishes. */
+  onDownloadSaved?: (cb: (payload: { filename: string; path: string }) => void) => () => void;
   /** Saved content hashes for these Gmail messages, keyed `gmailMessageID|partKey`. A local read, no Gmail call. */
   attachmentHashes?: (gmailMessageIDs: string[]) => Promise<Record<string, string>>;
   /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
@@ -560,6 +564,8 @@ export type DesktopAPI = {
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
   markRead: (id: string) => Promise<void>;
+  /** Clear every unread message Gmail still has for one sidebar search, including mail this window has not stored. */
+  markQueryRead?: (query: string, labelIds: string[]) => Promise<void>;
   /** Spaces: local metadata in spaces.sqlite. */
   spacesLoad?: () => Promise<SpacesSnapshotWire>;
   spacesSave?: (spaces: unknown[]) => Promise<{ ok: true; saved: number } | { ok: false; error: string }>;

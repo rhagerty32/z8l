@@ -65,9 +65,16 @@ function needsFetch(email: string, maxAge: number): boolean {
   const key = email.toLowerCase();
   const record = loadIndex()[key];
   if (!record) return true;
+  if (Date.now() - record.fetchedAt >= maxAge) return true;
+  // A recorded miss has no file. Do not ask Google again until the record is old.
+  if (!record.fileName) return false;
   const file = path.join(avatarsDir(), record.fileName);
-  if (!fs.existsSync(file)) return true;
-  return Date.now() - record.fetchedAt >= maxAge;
+  return !fs.existsSync(file);
+}
+
+function rememberMiss(email: string): void {
+  const key = email.toLowerCase();
+  loadIndex()[key] = { fetchedAt: Date.now(), remoteURL: "", fileName: "" };
 }
 
 function savePhoto(email: string, data: Buffer, contentType: string, remoteURL: string): CachedPhoto | null {
@@ -155,6 +162,7 @@ export const ProfilePhotoSync = {
     const snapshot = loadIndex();
     const hits: CachedPhoto[] = [];
     for (const [email, record] of Object.entries(snapshot)) {
+      if (!record.fileName || !FILE_NAME.test(record.fileName)) continue;
       const file = path.join(avatarsDir(), record.fileName);
       if (!fs.existsSync(file)) continue;
       hits.push({
@@ -218,7 +226,29 @@ export const ProfilePhotoSync = {
       .filter((job): job is { email: string; remoteURL: string } => Boolean(job));
 
     const downloaded = await mapPool(jobs, 6, (job) => download(job.email, job.remoteURL));
-    return { photos: downloaded.filter((hit): hit is CachedPhoto => Boolean(hit)), names, saved };
+
+    // Contacts and Other contacts already listed above. Search covers an address the list did not return.
+    const missing = [...wanted].filter((email) => email !== own && !remote[email] && needsFetch(email, OTHER_MAX_AGE_MS)).slice(0, 12);
+    const looked = await mapPool(missing, 4, async (email) => ({ email, result: await client.lookupPhoto(email) }));
+    const extras: { email: string; remoteURL: string }[] = [];
+    let missed = false;
+    for (const item of looked) {
+      if (item.result.kind === "stop") break;
+      if (item.result.kind === "none") {
+        rememberMiss(item.email);
+        missed = true;
+        continue;
+      }
+      extras.push({ email: item.email, remoteURL: item.result.url });
+    }
+    if (missed) saveIndex();
+    const searched = await mapPool(extras, 4, (job) => download(job.email, job.remoteURL));
+
+    return {
+      photos: [...downloaded, ...searched].filter((hit): hit is CachedPhoto => Boolean(hit)),
+      names,
+      saved,
+    };
   },
 };
 

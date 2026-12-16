@@ -11,7 +11,6 @@ const SCROLLER_SELECTOR = [
   ".attach-preview-body",
   ".command-palette-list",
   ".keyboard-help-list",
-  ".composer-editor",
   ".composer-toolbar-groups",
   ".composer-toolbar-buttons",
 ].join(",");
@@ -77,7 +76,6 @@ export function initScrollFade() {
   new MutationObserver(schedule).observe(document.documentElement, {
     childList: true,
     subtree: true,
-    characterData: true,
   });
   refreshAll();
 }

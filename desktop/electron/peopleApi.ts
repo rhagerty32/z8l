@@ -65,8 +65,28 @@ function emailsOf(person: GooglePersonRecord): string[] {
 }
 
 function photoURLOf(person: GooglePersonRecord): string | undefined {
-  return (person.photos ?? []).find((photo) => photo.default !== true)?.url;
+  for (const photo of person.photos ?? []) {
+    if (photo.default === true) continue;
+    const url = photo.url;
+    if (!url || url.includes("default-user") || url.includes("/AAAAAAAAAAI/")) continue;
+    return url;
+  }
+  return undefined;
 }
+
+/** The non-default photo for this exact address in a People search result. */
+export function photoFromSearch(results: { person?: GooglePersonRecord }[], email: string): string | undefined {
+  const key = email.trim().toLowerCase();
+  for (const row of results) {
+    const person = row.person;
+    if (!person || !emailsOf(person).includes(key)) continue;
+    const photo = photoURLOf(person);
+    if (photo) return photo;
+  }
+  return undefined;
+}
+
+let searchPausedUntil = 0;
 
 function displayNameOf(person: GooglePersonRecord): string {
   return person.names?.[0]?.displayName?.trim() ?? "";
@@ -89,6 +109,37 @@ export class PeopleAPIClient {
       for (const email of emailsOf(person)) photos[email] = photo;
     }
     return { photos, ...directoryNames(connections, otherContacts) };
+  }
+
+  /**
+   * A photo for one address from saved contacts, then from Other contacts.
+   * `stop` means the People API refused the search. `none` means both searches succeeded with no photo.
+   */
+  async lookupPhoto(email: string): Promise<{ kind: "hit"; url: string } | { kind: "none" } | { kind: "stop" }> {
+    const key = email.trim().toLowerCase();
+    if (!key.includes("@")) return { kind: "none" };
+    if (Date.now() < searchPausedUntil) return { kind: "stop" };
+    const endpoints = [
+      "https://people.googleapis.com/v1/people:searchContacts",
+      "https://people.googleapis.com/v1/otherContacts:search",
+    ];
+    let okCount = 0;
+    for (const url of endpoints) {
+      let page: { results?: { person?: GooglePersonRecord }[] };
+      try {
+        page = await this.get(url, { query: key, readMask: "emailAddresses,photos", pageSize: "10" });
+      } catch (error) {
+        if (error instanceof GmailAPIError && (error.isUnauthorized || error.status === 403)) {
+          searchPausedUntil = Date.now() + 60 * 60 * 1000;
+          return { kind: "stop" };
+        }
+        return { kind: "stop" };
+      }
+      okCount += 1;
+      const photo = photoFromSearch(page.results ?? [], key);
+      if (photo) return { kind: "hit", url: photo };
+    }
+    return okCount === endpoints.length ? { kind: "none" } : { kind: "stop" };
   }
 
   private connections(): Promise<GooglePersonRecord[]> {

@@ -1,5 +1,5 @@
 import { isCalendarAttachment, visibleAttachments } from "../invites/inviteAttachments";
-import { ChevronDown, Download, Eye, Forward, ArrowUpToLine, Maximize2, X } from "lucide-react";
+import { ChevronDown, Eye, Forward, ArrowUpToLine, Maximize2, X } from "lucide-react";
 import { Icon } from "../icons";
 import { railMatches } from "../fileSearch.ts";
 import { thumbKind, wantsThumbDownload } from "../attachmentThumb";
@@ -13,6 +13,7 @@ import { filesPreview } from "../uiPreview";
 import { beginAttachmentDrag, endAttachmentDrag } from "../attachmentDrag";
 import { beginNativeAttachmentDrag, canStartNativeAttachmentDrag, primeAttachmentFileDrag } from "../attachmentFileDrag";
 import { downloadAttachment, forwardAttachment } from "../attachmentFileActions";
+import { DownloadIconMorph, DownloadMenuLabel, downloadMenuIcon, useDownloadMorph } from "./DownloadMorph";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
 import { bytes, relativeListTime } from "../format";
 import type { Attachment, Message } from "../types";
@@ -317,16 +318,19 @@ function AttachmentFileMenu({
   menu: { x: number; y: number; returnTo: HTMLElement | null };
   onClose: () => void;
 }) {
+  const morph = useDownloadMorph();
   return (
     <ContextMenu x={menu.x} y={menu.y} returnTo={menu.returnTo} onClose={onClose}>
       <MenuItem
-        icon={<Download size={14} strokeWidth={1.75} />}
+        className={["dl-menu-item", morph.phase === "check" || morph.phase === "finder" ? "is-dl-ok" : "", morph.phase === "failed" ? "is-dl-fail" : ""].filter(Boolean).join(" ")}
+        icon={downloadMenuIcon(morph.phase)}
         onClick={() => {
-          onClose();
-          void downloadAttachment(file, message);
+          const revealing = morph.phase === "finder";
+          void morph.save(() => downloadAttachment(file, message));
+          if (revealing) onClose();
         }}
       >
-        Download
+        <DownloadMenuLabel phase={morph.phase} />
       </MenuItem>
       <MenuItem
         icon={<Forward size={14} strokeWidth={1.75} />}
@@ -638,6 +642,20 @@ export function HiddenRepeatsButton({ message }: { message: Message }) {
   );
 }
 
+function HiddenDownloadButton({ file, message, name }: { file: Attachment; message: Message; name: string }) {
+  const morph = useDownloadMorph();
+  return (
+    <DownloadIconMorph
+      className="hidden-popover-act"
+      phase={morph.phase}
+      label={name}
+      onClick={() => {
+        void morph.save(() => downloadAttachment(file, message));
+      }}
+    />
+  );
+}
+
 function HiddenRepeatsPopover({ repeats, anchor, onClose }: { repeats: HiddenRepeat[]; anchor: HTMLElement; onClose: (restore: boolean) => void }) {
   const { firstName } = useDedupe();
   const ref = useRef<HTMLDivElement>(null);
@@ -723,9 +741,7 @@ function HiddenRepeatsPopover({ repeats, anchor, onClose }: { repeats: HiddenRep
                   <button type="button" className="hidden-popover-act" data-hidden-item="" aria-label={`Preview ${row.name}`} title="Preview" onClick={() => setPreview(row)}>
                     <Eye size={14} strokeWidth={1.75} />
                   </button>
-                  <button type="button" className="hidden-popover-act" data-hidden-item="" aria-label={`Download ${row.name}`} title="Download" onClick={() => void downloadAttachment(originalFile, originalMessage)}>
-                    <Download size={14} strokeWidth={1.75} />
-                  </button>
+                  <HiddenDownloadButton file={originalFile} message={originalMessage} name={row.name} />
                 </span>
               </li>
             );

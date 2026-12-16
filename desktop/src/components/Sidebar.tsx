@@ -14,7 +14,8 @@ import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
 import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, todoCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
-import { sidebarUserLabels } from "../todo";
+import { markReadSweep } from "../markReadQuery";
+import { resolveTodoLabelId, sidebarUserLabels } from "../todo";
 import { bindSidebarDragHover } from "../sidebarDragHover";
 import { pushActionToast } from "../actionToast";
 import {
@@ -30,6 +31,7 @@ import { SidebarUpdateCard } from "./SidebarUpdateCard";
 import { bulkMarkRead } from "../threadBulk";
 import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
 import { indexPassSettled, localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
+import { setSidebarSections } from "../sidebarSections";
 import { snoozedCount } from "../snooze";
 import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfillPlan";
 import { defaultInboxNav, resolveNav } from "../inboxSort";
@@ -497,6 +499,12 @@ export const Sidebar = memo(function Sidebar() {
         ? "Check for new mail"
         : "Sign in to sync";
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setSidebarSections({
+      labelsCollapsed: Boolean(collapsed.labels),
+      spacesCollapsed: Boolean(collapsed.spaces),
+    });
+  }, [collapsed.labels, collapsed.spaces]);
   const [autoRead, setAutoRead] = useState<AutoReadStatus>({ categories: [], labelIds: [] });
   const [sideMenu, setSideMenu] = useState<{
     x: number;
@@ -1202,7 +1210,7 @@ export const Sidebar = memo(function Sidebar() {
     prefs.sidebarMailboxOrder,
     (item) => item.id,
   )
-    .filter((item) => item.id === "box:sent" || sidebarRowShown(shown(item.id), item.count))
+    .filter((item) => item.id === "box:sent" || sidebarRowShown(shown(item.id)))
     .map((item) => (state.spacesOpen ? { ...item, active: false } : item));
   /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
   const hideRow = (stopId: string) => {
@@ -1578,7 +1586,10 @@ export const Sidebar = memo(function Sidebar() {
               onClick={() => {
                 const nav = sideMenu.nav;
                 setSideMenu(null);
-                if (nav) bulkMarkRead(unreadConversationIds(nav));
+                if (!nav) return;
+                bulkMarkRead(unreadConversationIds(nav));
+                const sweep = markReadSweep(nav, resolveTodoLabelId(state.gmailLabels));
+                if (sweep) void desktopAPI()?.markQueryRead?.(sweep.query, sweep.labelIds);
               }}
             >
               Mark all as read

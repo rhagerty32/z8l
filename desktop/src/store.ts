@@ -1,5 +1,6 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import { forwardChildrenByParent } from "./components/ForwardPanel";
+import { forwardChildSortTimes } from "./forwardUnreadSort.ts";
 import { retainForwardNav } from "./forwardOpenRequest";
 import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } from "./memoInputs.ts";
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
@@ -98,6 +99,7 @@ import {
 import type { BranchRun } from "./timeline";
 import { bindingsEqual, type ShortcutBinding } from "./shortcuts";
 import { initialsFrom, selfEmailSet } from "./person";
+import { belongsInSentBox } from "./sentList.ts";
 import { applyContactOverrides, subscribeContactOverrides, syncContactOverridesWithDisk } from "./contactOverrides";
 import { cutAtQuote } from "./signatureQuote";
 import { applyingProfile, parseProfile } from "./personProfile";
@@ -168,7 +170,8 @@ import {
 } from "./scheduledSends";
 import { dismissActionToast, pushActionToast, updateActionToast } from "./actionToast";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
-import { createHoverPrefetcher, createPrefetcher } from "./prefetch";
+import { createHoverPrefetcher, createPrefetcher, createVisiblePrefetcher } from "./prefetch";
+import { threadNeedsWarm } from "./threadWarm";
 import { messagesForOpenThread, rememberThreadBody, threadBodyReady } from "./threadBodyCache";
 import { writeFailureToast } from "./writeFailure";
 import {
@@ -1128,9 +1131,22 @@ function waitingCtx(s: Pick<AppState, "account" | "google" | "messages">): Waiti
 
 function conversationSortTime(c: Conversation): number {
   const at = new Date(c.lastMessageAt).getTime();
-  const bump = getResurfacedAt(c.id);
-  if (!bump) return at;
-  return Math.max(at, new Date(bump).getTime());
+  const base = Number.isFinite(at) ? at : 0;
+  const resurfaced = getResurfacedAt(c.id);
+  const withResurface = resurfaced ? Math.max(base, new Date(resurfaced).getTime()) : base;
+  if (c.forwardParentID) return withResurface;
+  return Math.max(withResurface, forwardBumpFor(c.id));
+}
+
+let bumpConversations: Conversation[] | null = null;
+let bumpMap = new Map<string, number>();
+
+function forwardBumpFor(parentId: string): number {
+  if (bumpConversations !== state.conversations) {
+    bumpConversations = state.conversations;
+    bumpMap = forwardChildSortTimes(state.conversations);
+  }
+  return bumpMap.get(parentId) ?? 0;
 }
 
 function listInputs(s: CountState & Partial<Pick<AppState, "people" | "gmailLabels">>): MemoInputs {
@@ -1265,8 +1281,8 @@ function onPrefixList(c: Conversation, prefix: Set<string> | null, key: string |
   if (prefix.has(c.gmailThreadID)) return true;
   // Sent is folded into Inbox. Those threads are not pages of Gmail's inbox list.
   if (key === "box:inbox" && c.mailbox === "sent") return true;
-  // A send stores the thread before the Sent page names it. Keep that thread on the list.
-  if (key === "box:sent" && c.mailbox === "sent") return true;
+  // A send stores the thread before the Sent page names it. A reply still in the inbox belongs here too.
+  if (key === "box:sent" && belongsInSentBox(c, messagesForList(c, s.messages[c.id]), selfEmailSet(s.account, s.google?.email))) return true;
   // A draft this mailbox already has stays on the Drafts list when this page of Gmail does not name it.
   return key === "box:drafts" && (c.mailbox === "drafts" || hasOpenDraft(c, s));
 }
@@ -1313,6 +1329,7 @@ function sortList(key: string, list: Conversation[], s: ListState) {
     return;
   }
   const times = new Map<Conversation, number>();
+  bumpConversations = null;
   const timeOf = (conversation: Conversation) => {
     const known = times.get(conversation);
     if (known !== undefined) return known;
@@ -1390,6 +1407,16 @@ function placeConversation(cache: ListCache, conversation: Conversation, s: List
   if (mailbox !== "drafts" && onPrefixList(conversation, prefixSetOf(cache, `box:${mailbox}`), `box:${mailbox}`, s)) {
     add(`mailbox:${mailbox}`);
   }
+  const sentPrefix = prefixSetOf(cache, "box:sent");
+  const onSentPrefix = Boolean(conversation.gmailThreadID && sentPrefix?.has(conversation.gmailThreadID));
+  if (
+    mailbox !== "sent" &&
+    mailbox !== "trash" &&
+    mailbox !== "spam" &&
+    (onSentPrefix || belongsInSentBox(conversation, messages, selfEmailSet(s.account, s.google?.email)))
+  ) {
+    add("mailbox:sent");
+  }
   if (listedInDrafts(conversation, s, prefixSetOf(cache, "box:drafts"))) add("mailbox:drafts");
   if (mailbox === "inbox" && conversation.inboxTab) {
     const key = `box:tab:${conversation.inboxTab}`;
@@ -1437,10 +1464,26 @@ function unplace(cache: ListCache, id: string) {
 }
 
 function relocate(cache: ListCache, conversation: Conversation, s: ListState) {
+  const parentId = conversation.forwardParentID;
   unplace(cache, conversation.id);
   const keys = placeConversation(cache, conversation, s);
   rememberPlaced(cache, conversation, keys);
   if (conversation.forwardParentID) rebuildForwardIndex(cache);
+  if (parentId) resortConversation(cache, parentId, s);
+}
+
+function resortConversation(cache: ListCache, id: string, s: ListState) {
+  bumpConversations = null;
+  const conversation = cache.byId.get(id);
+  const keys = cache.memberOf.get(id);
+  if (!conversation || !keys) return;
+  for (const key of keys) {
+    const list = cache.lists.get(key);
+    if (!list) continue;
+    const index = list.findIndex((item) => item.id === id);
+    if (index >= 0) list.splice(index, 1);
+    insertSorted(key, list, conversation, s);
+  }
 }
 
 function rebuildNavCache(s: ListState, structure: MemoInputs) {
@@ -1719,6 +1762,11 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
     return c.mailbox === "inbox" && c.inboxTab === resolved.tab;
   }
   if (resolved.kind === "label") return (c.userLabelIDs ?? []).includes(resolved.id);
+  if (resolved.kind === "mailbox" && resolved.mailbox === "sent") {
+    if (c.mailbox === "trash" || c.mailbox === "spam") return false;
+    const onSentPrefix = Boolean(c.gmailThreadID && state.listPrefixes["box:sent"]?.includes(c.gmailThreadID));
+    return onSentPrefix || belongsInSentBox(c, messagesForList(c, s.messages[c.id]), selfEmailSet(s.account, s.google?.email));
+  }
   if (resolved.kind === "mailbox" && resolved.mailbox === "drafts") {
     if (c.mailbox === "trash" || c.mailbox === "spam") return false;
     if (c.mailbox === "drafts") return true;
@@ -1955,16 +2003,34 @@ const threadPrefetcher = createPrefetcher({
 });
 
 const hoverPrefetcher = createHoverPrefetcher({
-  needsBody: (id) =>
-    showsMail(state) &&
-    id !== state.selectedID &&
-    (state.messages[id] ?? []).some((message) => message.isPartial),
+  needsBody: (id) => showsMail(state) && id !== state.selectedID && threadNeedsWarm(state.messages[id]),
+  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
+});
+
+/** Rows on screen. Background priority, and only after the list stops moving. */
+const visiblePrefetcher = createVisiblePrefetcher({
+  needs: (id) => showsMail(state) && id !== state.selectedID && threadNeedsWarm(state.messages[id]),
   fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
 });
 
 /** Pointer rested on a list row: warm that thread's full body before the click. */
 export function warmThreadOnHover(id: string) {
   hoverPrefetcher.enter(id);
+}
+
+/**
+ * Pointer went down on a row. A press is a real open, so the fetch starts now,
+ * at interactive priority, and does not wait for the hover dwell.
+ */
+export function warmThreadNow(id: string) {
+  hoverPrefetcher.leave(id);
+  if (!showsMail(state) || !threadNeedsWarm(state.messages[id])) return;
+  void desktopAPI()?.hydrateThread(id);
+}
+
+/** Warm the threads currently on screen. The open row is left to the click. */
+export function warmVisibleThreads(ids: readonly string[]) {
+  visiblePrefetcher.schedule(ids);
 }
 
 export function leaveThreadHover(id: string) {

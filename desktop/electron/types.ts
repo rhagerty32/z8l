@@ -230,6 +230,19 @@ export type Conversation = {
   scheduledAt?: string;
   /** Newest calendar invite in the thread, for the row chip. */
   invite?: ConversationInvite;
+  /**
+   * Signature progress for the list row. Stamped from the full thread,
+   * so the pie does not wait for the thread to open.
+   */
+  esign?: {
+    signed: number;
+    total: number;
+    kind: "progress" | "complete" | "needs-you" | "rejected" | "canceled";
+    label: string;
+    title?: string;
+    /** Newest message id included in this rollup. */
+    through?: string;
+  };
 };
 
 export type GmailLabelColor = {
@@ -302,6 +315,13 @@ export type SyncedDelta = {
   historyID: string;
   /** Gmail thread ids that still have to be fetched. Empty when every new thread landed. */
   pendingThreadIDs: string[];
+  /**
+   * Message ids the parked thread must contain. A short threads.get stays parked instead of
+   * replacing the thread and dropping the message.
+   */
+  pendingRequired?: Record<string, string[]>;
+  /** Parked because the fetch was missing a message, not because the thread 404ed. */
+  withheldThreadIDs?: string[];
 };
 
 export type SyncProgress = {

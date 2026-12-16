@@ -219,7 +219,7 @@ function readFormatState(root: HTMLElement, typing: InlineFlags, paint: TypingPa
   const range = selection.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return fromTyping();
 
-  const inline = range.collapsed || pinned ? typing : flagsForSelection(root, range);
+  const inline = range.collapsed ? (pinned ? typing : flagsAtNode(range.startContainer, root)) : flagsForSelection(root, range);
   const shown = range.collapsed || pinned ? paint : paintAtNode(range.startContainer, root);
   return {
     ...inline,
@@ -925,6 +925,12 @@ export function Composer({
 
   useEffect(() => {
     const sync = () => {
+      const root = ref.current;
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      if (root && range && root.contains(range.commonAncestorContainer) && !range.collapsed) {
+        stylePinned.current = false;
+      }
       if (stylePinned.current) {
         syncFormatState();
         return;
@@ -1060,6 +1066,7 @@ export function Composer({
   };
 
   const insertedOnKey = useRef(false);
+  const formatCommandAt = useRef(0);
 
   /** Put the next character in ourselves. The browser otherwise drops a styled insert and types plain text. */
   const insertPendingText = (text: string): boolean => {
@@ -2197,6 +2204,21 @@ export function Composer({
             onBeforeInput={(e) => {
               const root = ref.current;
               const native = e.nativeEvent;
+              const formatKind =
+                native.inputType === "formatBold"
+                  ? "bold"
+                  : native.inputType === "formatItalic"
+                    ? "italic"
+                    : native.inputType === "formatUnderline"
+                      ? "underline"
+                      : native.inputType === "formatStrikeThrough"
+                        ? "strikethrough"
+                        : null;
+              if (formatKind) {
+                e.preventDefault();
+                if (performance.now() - formatCommandAt.current > 40) applyInlineKind(formatKind);
+                return;
+              }
               if (
                 (native.inputType === "insertLineBreak" || native.inputType === "insertParagraph") &&
                 root &&
@@ -2545,6 +2567,7 @@ export function Composer({
               ) {
                 if (e.repeat) return;
                 e.preventDefault();
+                formatCommandAt.current = performance.now();
                 const kind = eventMatchesShortcut(e, "formatBold")
                   ? "bold"
                   : eventMatchesShortcut(e, "formatItalic")

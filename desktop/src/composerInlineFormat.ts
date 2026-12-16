@@ -38,12 +38,78 @@ export function flagsEqual(a: InlineFlags, b: InlineFlags): boolean {
   return ALL_KINDS.every((kind) => a[kind] === b[kind]);
 }
 
-function isFormatElement(el: HTMLElement, kind: InlineFormatId): boolean {
+function isFormatTag(el: HTMLElement, kind: InlineFormatId): boolean {
   const tag = el.tagName.toLowerCase();
   if (kind === "bold") return tag === "b" || tag === "strong";
   if (kind === "italic") return tag === "i" || tag === "em";
   if (kind === "underline") return tag === "u";
   return tag === "s" || tag === "strike" || tag === "del";
+}
+
+function styleText(el: HTMLElement, prop: "fontWeight" | "fontStyle" | "textDecoration" | "textDecorationLine"): string {
+  const inline = el.style[prop];
+  if (inline) return inline.toLowerCase();
+  const raw = el.getAttribute("style")?.toLowerCase() ?? "";
+  const name = prop.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+  const match = raw.match(new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`));
+  return match?.[1]?.trim() ?? "";
+}
+
+function hasFormatStyle(el: HTMLElement, kind: InlineFormatId): boolean {
+  if (kind === "bold") {
+    const weight = styleText(el, "fontWeight");
+    const numeric = Number.parseInt(weight, 10);
+    return weight === "bold" || weight === "bolder" || (Number.isFinite(numeric) && numeric >= 600);
+  }
+  if (kind === "italic") {
+    const style = styleText(el, "fontStyle");
+    return style === "italic" || style === "oblique";
+  }
+  const deco = `${styleText(el, "textDecoration")} ${styleText(el, "textDecorationLine")}`;
+  return kind === "underline" ? deco.includes("underline") : deco.includes("line-through");
+}
+
+/** Inline hosts that can carry a format as a style. Blocks stay intact. */
+const STYLE_HOST = new Set(["SPAN", "FONT", "A", "B", "STRONG", "I", "EM", "U", "S", "STRIKE", "DEL", "MARK"]);
+
+function isFormatElement(el: HTMLElement, kind: InlineFormatId): boolean {
+  if (isFormatTag(el, kind)) return true;
+  if (!STYLE_HOST.has(el.tagName)) return false;
+  return hasFormatStyle(el, kind);
+}
+
+function scrubStyleProps(el: HTMLElement, props: string[]) {
+  const names = new Set(props.map((prop) => prop.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)));
+  for (const name of names) el.style.removeProperty(name);
+  const raw = el.getAttribute("style");
+  if (!raw) return;
+  const next = raw
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => {
+      const name = part.split(":")[0]?.trim().toLowerCase();
+      return Boolean(name) && !names.has(name);
+    })
+    .join("; ");
+  if (next) el.setAttribute("style", next);
+  else el.removeAttribute("style");
+}
+
+function clearFormatStyle(el: HTMLElement, kind: InlineFormatId) {
+  if (!hasFormatStyle(el, kind)) return;
+  if (kind === "bold") scrubStyleProps(el, ["fontWeight"]);
+  else if (kind === "italic") scrubStyleProps(el, ["fontStyle"]);
+  else {
+    const deco = `${styleText(el, "textDecoration")} ${styleText(el, "textDecorationLine")}`;
+    const drop = kind === "underline" ? "underline" : "line-through";
+    const kept = deco
+      .split(/\s+/)
+      .filter((part) => part && part !== drop && part !== "none")
+      .filter((part, index, all) => all.indexOf(part) === index)
+      .join(" ");
+    scrubStyleProps(el, ["textDecoration", "textDecorationLine"]);
+    if (kept) el.style.textDecoration = kept;
+  }
 }
 
 export function flagsAtNode(node: Node, root: HTMLElement): InlineFlags {
@@ -81,12 +147,14 @@ function unwrapElement(el: HTMLElement) {
 }
 
 function stripFormatFromTree(node: Node, kind: InlineFormatId) {
-  for (const child of [...node.childNodes]) {
-    stripFormatFromTree(child, kind);
-    if (child instanceof HTMLElement && isFormatElement(child, kind)) {
-      unwrapElement(child);
-    }
+  for (const child of Array.from(node.childNodes)) stripFormatFromTree(child, kind);
+  if (!(node instanceof HTMLElement)) return;
+  clearFormatStyle(node, kind);
+  if (isFormatTag(node, kind)) {
+    unwrapElement(node);
+    return;
   }
+  if (node.tagName === "SPAN" && !node.getAttribute("style") && !node.className && !node.id) unwrapElement(node);
 }
 
 function getTextNodesInRange(range: Range): Text[] {
@@ -197,22 +265,122 @@ function exitFormatAtCaret(el: HTMLElement, range: Range) {
   placeCaretAfter(el);
 }
 
+function caretAtEdge(el: HTMLElement, range: Range, edge: "start" | "end"): boolean {
+  if (range.startContainer !== el && !el.contains(range.startContainer)) return false;
+  const probe = document.createRange();
+  probe.selectNodeContents(el);
+  try {
+    if (edge === "start") probe.setEnd(range.startContainer, range.startOffset);
+    else probe.setStart(range.startContainer, range.startOffset);
+  } catch {
+    return false;
+  }
+  if (probe.toString().length > 0) return false;
+  return probe.cloneContents().querySelector("br, img") == null;
+}
+
+function placeCollapsedRange(range: Range, parent: Node, before: Node | null) {
+  if (before) range.setStartBefore(before);
+  else range.setStart(parent, parent.childNodes.length);
+  range.collapse(true);
+}
+
+/** Move a collapsed range out of a format element, splitting it when the caret is in the middle. */
+function splitFormatHostAtCaret(el: HTMLElement, range: Range, kind: InlineFormatId) {
+  const parent = el.parentNode;
+  if (!parent) return;
+
+  const atStart = caretAtEdge(el, range, "start");
+  const atEnd = caretAtEdge(el, range, "end");
+
+  if (atStart && atEnd) {
+    clearFormatStyle(el, kind);
+    if (isFormatTag(el, kind) && (el.getAttribute("style") || el.className || el.id)) {
+      const span = document.createElement("span");
+      for (const attr of [...el.attributes]) span.setAttribute(attr.name, attr.value);
+      el.replaceWith(span);
+      range.setStart(span, 0);
+      range.collapse(true);
+      return;
+    }
+    const bareSpan = el.tagName === "SPAN" && !el.getAttribute("style") && !el.className && !el.id;
+    if (isFormatTag(el, kind) || bareSpan || isFormatElement(el, kind)) {
+      const next = el.nextSibling;
+      el.remove();
+      placeCollapsedRange(range, parent, next);
+      return;
+    }
+    range.setStart(el, 0);
+    range.collapse(true);
+    return;
+  }
+
+  const tailRange = document.createRange();
+  tailRange.selectNodeContents(el);
+  tailRange.setStart(range.startContainer, range.startOffset);
+  const tail = tailRange.extractContents();
+
+  let after: HTMLElement | null = null;
+  const tailHasContent = Boolean(tail.textContent) || tail.querySelector("br, img") != null;
+  if (tailHasContent) {
+    after = el.cloneNode(false) as HTMLElement;
+    after.appendChild(tail);
+    el.after(after);
+  }
+
+  const leftEmpty = !el.textContent && el.querySelector("br, img") == null;
+  if (leftEmpty) {
+    const marker = after ?? el.nextSibling;
+    el.remove();
+    placeCollapsedRange(range, parent, marker);
+    return;
+  }
+
+  placeCollapsedRange(range, parent, after ?? el.nextSibling);
+}
+
+/** The caret is still inside the format that wrapped the extracted selection. Step outside it. */
+function hoistCaretOutOfFormat(root: HTMLElement, kind: InlineFormatId, range: Range) {
+  for (let guard = 0; guard < 12; guard += 1) {
+    const host = findFormatAncestor(range.startContainer, root, kind);
+    if (!host) return;
+    splitFormatHostAtCaret(host, range, kind);
+  }
+}
+
+function dropEmptyFormatTags(root: HTMLElement) {
+  for (const el of [...root.querySelectorAll("b, strong, i, em, u, s, strike, del, span")]) {
+    if (el.textContent || el.querySelector("br, img")) continue;
+    if (el.tagName === "SPAN" && (el.getAttribute("style") || el.className || el.id)) continue;
+    el.remove();
+  }
+}
+
+function selectInserted(first: Node, last: Node) {
+  const selection = window.getSelection();
+  if (!selection || !first.parentNode || !last.parentNode) return;
+  const restored = document.createRange();
+  restored.setStartBefore(first);
+  restored.setEndAfter(last);
+  selection.removeAllRanges();
+  selection.addRange(restored);
+}
+
 function toggleFormatOnRange(root: HTMLElement, kind: InlineFormatId, range: Range) {
   const turningOff = rangeFullyHasFormat(root, range, kind);
   const contents = range.extractContents();
   stripFormatFromTree(contents, kind);
 
+  if (turningOff) hoistCaretOutOfFormat(root, kind, range);
+
   if (turningOff) {
     const first = contents.firstChild;
     const last = contents.lastChild;
-    range.insertNode(contents);
-    const selection = window.getSelection();
-    if (!selection || !first || !last) return;
-    const restored = document.createRange();
-    restored.setStartBefore(first);
-    restored.setEndAfter(last);
-    selection.removeAllRanges();
-    selection.addRange(restored);
+    if (first && last) {
+      range.insertNode(contents);
+      dropEmptyFormatTags(root);
+      selectInserted(first, last);
+    }
     return;
   }
 
@@ -548,8 +716,11 @@ export function toggleInlineFormat(root: HTMLElement, kind: InlineFormatId, pend
 
   if (!range.collapsed) {
     toggleFormatOnRange(root, kind, range);
-    const next = flagsAtNode(selection.getRangeAt(0).startContainer, root);
-    return next;
+    const nextSel = window.getSelection();
+    if (!nextSel?.rangeCount) return pending;
+    const nextRange = nextSel.getRangeAt(0);
+    if (!root.contains(nextRange.commonAncestorContainer)) return pending;
+    return nextRange.collapsed ? flagsAtNode(nextRange.startContainer, root) : flagsForSelection(root, nextRange);
   }
 
   const next = { ...pending, [kind]: !pending[kind] };

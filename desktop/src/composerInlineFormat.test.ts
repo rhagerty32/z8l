@@ -165,6 +165,96 @@ test("text color and highlight paint a selection", () => {
   root.remove();
 });
 
+function selectContents(node: Node) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+test("a second toggle removes bold, italic, underline, and strike", () => {
+  const root = editor("<b>bold</b> <i>italic</i> <u>line</u> <s>strike</s>");
+  for (const [tag, kind] of [
+    ["b", "bold"],
+    ["i", "italic"],
+    ["u", "underline"],
+    ["s", "strikethrough"],
+  ] as const) {
+    const el = root.querySelector(tag);
+    assert.ok(el);
+    selectContents(el);
+    toggleInlineFormat(root, kind, { ...emptyInlineFlags, [kind]: true });
+    assert.equal(root.querySelector(tag), null);
+  }
+  assert.equal(root.textContent, "bold italic line strike");
+  root.remove();
+});
+
+function selectRange(node: Node, start: number, end: number) {
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, end);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+test("a partial selection leaves the rest of the format in place", () => {
+  const root = editor("<b>hello</b>");
+  const text = root.querySelector("b")!.firstChild as Text;
+  selectRange(text, 1, 4);
+  toggleInlineFormat(root, "bold", { ...emptyInlineFlags, bold: true });
+  assert.equal(root.textContent, "hello");
+  const bold = [...root.querySelectorAll("b")].map((el) => el.textContent);
+  assert.deepEqual(bold, ["h", "o"]);
+  root.remove();
+});
+
+test("the end of a formatted run can turn off by itself", () => {
+  const root = editor("<b>hello</b>");
+  selectRange(root.querySelector("b")!.firstChild!, 2, 5);
+  toggleInlineFormat(root, "bold", { ...emptyInlineFlags, bold: true });
+  assert.equal(root.textContent, "hello");
+  assert.deepEqual([...root.querySelectorAll("b")].map((el) => el.textContent), ["he"]);
+  root.remove();
+});
+
+test("the start of a formatted run can turn off by itself", () => {
+  const root = editor("<u>hello</u>");
+  selectRange(root.querySelector("u")!.firstChild!, 0, 2);
+  toggleInlineFormat(root, "underline", { ...emptyInlineFlags, underline: true });
+  assert.equal(root.textContent, "hello");
+  assert.deepEqual([...root.querySelectorAll("u")].map((el) => el.textContent), ["llo"]);
+  root.remove();
+});
+
+test("bold and color on one tag keep the color", () => {
+  const root = editor('<b style="color: red">word</b>');
+  selectContents(root.querySelector("b")!);
+  toggleInlineFormat(root, "bold", { ...emptyInlineFlags, bold: true });
+  assert.equal(root.querySelector("b"), null);
+  assert.match(root.innerHTML.toLowerCase(), /color/);
+  assert.equal(root.textContent, "word");
+  root.remove();
+});
+
+test("styled bold and underline come off the selection", () => {
+  const root = editor('<span style="font-weight: bold; text-decoration: underline">word</span>');
+  const span = root.querySelector("span")!;
+  selectContents(span);
+  toggleInlineFormat(root, "bold", { ...emptyInlineFlags, bold: true });
+  assert.doesNotMatch(root.innerHTML.toLowerCase(), /font-weight/);
+  assert.match(root.innerHTML.toLowerCase(), /underline/);
+  const left = root.querySelector("span") ?? root;
+  selectContents(left);
+  toggleInlineFormat(root, "underline", { ...emptyInlineFlags, underline: true });
+  assert.equal(root.querySelector("span"), null);
+  assert.doesNotMatch(root.innerHTML.toLowerCase(), /text-decoration/);
+  assert.equal(root.textContent, "word");
+  root.remove();
+});
+
 test("size turns the current block into that heading", () => {
   const empty = editor();
   caret(empty, empty, 0);

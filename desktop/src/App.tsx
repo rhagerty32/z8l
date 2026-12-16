@@ -87,7 +87,19 @@ import { actions, getState, isMailboxListOnly, isShellReady, subscribe, unreadCo
 import { beginHistoryGesture, installThreadTrail } from "./viewHistory";
 import { installViewHistory, travelView } from "./viewHistorySync";
 import { getSpacesState, spacesActions } from "./spaces/spacesStore";
-import { findPreview, findPreviewQuery, goPreview, keysPreview, keysPreviewFocusId, labelPreview, palettePreview, reviewPreview, settingsPreview } from "./uiPreview";
+import {
+  findPreview,
+  findPreviewQuery,
+  goPreview,
+  keysPreview,
+  keysPreviewFocusId,
+  labelPreview,
+  palettePreview,
+  reviewPreview,
+  settingsPreview,
+  smartCardsPreview,
+} from "./uiPreview";
+import { SmartCardsGallery } from "./smartCards/SmartCardsGallery";
 import { ReviewBanner, ReviewConfirmScreen } from "./components/ReviewSurfaces";
 import { refreshSlackStatus } from "./slackStore";
 import {
@@ -171,6 +183,7 @@ export function App() {
   const findSeeded = useRef(false);
   const settingsSeed = useRef(settingsPreview()).current;
   const reviewSeed = useRef(reviewPreview()).current;
+  const smartCardsSeed = useRef(smartCardsPreview()).current;
   const settingsSeeded = useRef(false);
   const labelSeed = useRef(labelPreview()).current;
   const labelSeeded = useRef(false);
@@ -1015,6 +1028,10 @@ export function App() {
     .join(" ");
 
   if (!shellReady) return <BootScreen />;
+
+  if (state.uiPreview && smartCardsSeed?.mode === "gallery") {
+    return <SmartCardsGallery />;
+  }
 
   if (state.uiPreview && reviewSeed === "confirm") {
     return <ReviewConfirmScreen />;

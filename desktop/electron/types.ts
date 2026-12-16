@@ -124,6 +124,8 @@ export type Message = {
   invite?: MessageInvite;
   /** Sync saw signs of a calendar part (headers or part tree) that is not parsed yet. */
   inviteHint?: { via: "headers" | "part"; attachmentId?: string };
+  /** Notification email rendered as a smart card (easy parse or AI-extracted). */
+  smartCard?: import("./smartCardTypes.js").MessageSmartCard;
 };
 
 /** Where a meeting happens, read from the invite's join link or location. */

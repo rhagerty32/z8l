@@ -104,6 +104,8 @@ import type { Conversation, Message, Person } from "../types";
 import { inviteBodyPlan } from "../invites/inviteBody";
 import { isCalendarAttachment } from "../invites/inviteAttachments";
 import { HiddenInviteFileNote, MessageInviteCard, PendingInviteCard } from "../invites/MessageInviteCard";
+import { MessageSmartCardBlock } from "../smartCards/MessageSmartCard";
+import { smartCardBodyPlan } from "../smartCards/smartCardBody";
 import {
   attachPreview,
   attachPreviewOpener,
@@ -2810,11 +2812,23 @@ function Bubble({
     () => inviteBodyPlan({ inviteTitle, holding: holdForInvite, isPartial: message.isPartial, body: visibleBody }),
     [inviteTitle, holdForInvite, message.isPartial, visibleBody],
   );
+  const smartPlan = useMemo(
+    () => smartCardBodyPlan({ smartCard: message.smartCard, body: visibleBody }),
+    [message.smartCard, visibleBody],
+  );
   const inviteNote = invitePlan.note;
   const inviteLike = invitePlan.card !== "none";
   const inviteCoversBody = inviteLike && inviteNote == null;
+  const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly;
+  const templateCoversBody = inviteCoversBody || smartCoversBody;
+  const stripTemplateHtml = invitePlan.plainOnly || smartPlan.plainOnly;
   const richLayout = useMemo(
-    () => !forcePeeled && !message.invite && !holdForInvite && messageUsesRichPreview(message, subject),
+    () =>
+      !forcePeeled &&
+      !message.invite &&
+      !holdForInvite &&
+      !message.smartCard &&
+      messageUsesRichPreview(message, subject),
     [forcePeeled, message, subject, holdForInvite],
   );
   const shownFiles = useMemo(
@@ -3176,6 +3190,8 @@ function Bubble({
           <MessageInviteCard message={message} threadMessages={threadMessages} />
         ) : invitePlan.card === "pending" ? (
           <PendingInviteCard />
+        ) : message.smartCard ? (
+          <MessageSmartCardBlock message={message} />
         ) : null}
         <div
           ref={bubbleRef}
@@ -3238,13 +3254,13 @@ function Bubble({
               </button>
             </div>
           ) : null}
-          {inviteCoversBody ? null : (
+          {templateCoversBody ? null : (
             <MessageBody
               message={{
                 ...message,
                 body: message.isPartial ? partialSnippetText(visibleBody) : (inviteNote ?? visibleBody),
-                htmlBody: invitePlan.plainOnly ? undefined : message.htmlBody,
-                rawHtmlBody: invitePlan.plainOnly ? undefined : message.rawHtmlBody,
+                htmlBody: stripTemplateHtml ? undefined : message.htmlBody,
+                rawHtmlBody: stripTemplateHtml ? undefined : message.rawHtmlBody,
               }}
               findQuery={findQuery}
               findHit={findHit}

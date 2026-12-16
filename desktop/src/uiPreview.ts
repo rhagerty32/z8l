@@ -986,3 +986,12 @@ export function invitesPreview(): { mode: string; access: "none" | "read" | "eve
   const cal = (params.get("cal") ?? "").trim().toLowerCase();
   return { mode: raw, access: cal === "none" || cal === "read" ? cal : "events" };
 }
+
+/** Smart card gallery and in-context thread shots: `?smartcards=gallery|github|bill|bill-fallback|flight`. */
+export function smartCardsPreview(): { mode: string } | null {
+  if (!UI_PREVIEW || typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const raw = (params.get("smartcards") ?? "").trim().toLowerCase();
+  if (!raw || raw === "0" || raw === "off") return null;
+  return { mode: raw };
+}

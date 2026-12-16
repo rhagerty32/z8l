@@ -52,7 +52,7 @@ import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches } from "./mailSearch";
-import { filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, spacesPreview } from "./uiPreview";
+import { filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, smartCardsPreview, spacesPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -2837,6 +2837,17 @@ export async function boot() {
         applySnapshot(snapshot, true);
         set({ messages: snapshot.messages });
         const open = fixtures.invitesPreviewOpen(invitesSeed.mode);
+        if (open) actions().openConversation(open);
+      }
+    }
+    const smartCardsSeed = smartCardsPreview();
+    if (smartCardsSeed && smartCardsSeed.mode !== "gallery") {
+      const fixtures = await import("./uiPreviewSmartCards");
+      const snapshot = fixtures.smartCardsPreviewSnapshot(smartCardsSeed.mode);
+      if (snapshot) {
+        applySnapshot(snapshot, true);
+        set({ messages: snapshot.messages });
+        const open = fixtures.smartCardsPreviewOpen(smartCardsSeed.mode);
         if (open) actions().openConversation(open);
       }
     }

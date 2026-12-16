@@ -4,6 +4,7 @@ import { decodeHtmlEntities } from "./htmlEntities.js";
 import { decodeBase64Url, decodeBase64UrlText } from "./pkce.js";
 import { calendarParts, looksLikeInvite } from "./inviteDetect.js";
 import { parseIcs } from "./inviteParse.js";
+import { smartCardFields } from "./smartCardParse.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
 import { noteEmailed } from "./recentRecipients.js";
 import type { GmailMessage, GmailPayload, GmailThread } from "./gmailApi.js";
@@ -732,6 +733,14 @@ export function inviteFields(
   return {};
 }
 
+function notificationCardFields(
+  invite: Pick<Message, "invite" | "inviteHint">,
+  args: { from: string; subject: string; body: string; snippet?: string },
+): Pick<Message, "smartCard"> {
+  if (invite.invite || invite.inviteHint) return {};
+  return smartCardFields(args);
+}
+
 export type MappedMail = {
   conversations: Conversation[];
   messages: Record<string, Message[]>;
@@ -835,6 +844,8 @@ function mapThread(
     }
     const reaction = reactionInfo(gmail.payload, headers, gmail.snippet, isPartial);
 
+    const invitePack = inviteFields(gmail, headers, accountEmail);
+
     if (isPartial) {
       const snippet = decodeHtmlEntities((gmail.snippet ?? "").replaceAll("\n", " ")).trim();
       mapped.push({
@@ -855,7 +866,13 @@ function mapThread(
         unread: labels.has("UNREAD"),
         unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
         ...reaction,
-        ...inviteFields(gmail, headers, accountEmail),
+        ...invitePack,
+        ...notificationCardFields(invitePack, {
+          from: headers.from ?? "",
+          subject: headers.subject ?? "",
+          body: gmail.snippet ?? "",
+          snippet: gmail.snippet,
+        }),
       });
       continue;
     }
@@ -889,7 +906,13 @@ function mapThread(
       unread: labels.has("UNREAD"),
       unsubscribe: parseListUnsubscribe(headers["list-unsubscribe"], headers["list-unsubscribe-post"]),
       ...reaction,
-      ...inviteFields(gmail, headers, accountEmail),
+      ...invitePack,
+      ...notificationCardFields(invitePack, {
+        from: headers.from ?? "",
+        subject: headers.subject ?? "",
+        body: clipped.body,
+        snippet: gmail.snippet,
+      }),
     });
     if (clipped.signatureBody) {
       const person = people.get(fromEmail);

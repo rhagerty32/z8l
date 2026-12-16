@@ -15,6 +15,8 @@
   --sc-flight-head: #0d3f8c14;
   --sc-flight-ink: #0d3f8c;
   --sc-flight-btn: #0b5cff;
+  --sc-flight-checkin-bg: #9cc0ec;
+  --sc-flight-checkin-ink: #0b1a33;
   --sc-hotel-head: #8b23321a;
   --sc-hard-head: color-mix(in srgb, var(--text) 3%, var(--bg-card));
   --sc-mono-bg: color-mix(in srgb, var(--text) 7%, var(--bg-card));
@@ -41,14 +43,110 @@
   --sc-del: #d1242f;
 }
 
+:root[data-theme="light"] {
+  --sc-flight-checkin-bg: #002244;
+  --sc-flight-checkin-ink: #ffffff;
+  --sc-pill-review-ink: #8f4d00;
+  --sc-pill-due-ink: #8f6314;
+  --sc-pill-delayed-ink: #b26a00;
+  --sc-add: #2f7a52;
+  --sc-del: #d1242f;
+}
+
 :root[data-theme="dark"] {
   --sc-drive-ink: #8ab4ff;
   --sc-drive-btn: #1a73e8;
+  --sc-flight-checkin-bg: #9cc0ec;
+  --sc-flight-checkin-ink: #0b1a33;
   --sc-pill-review-ink: #ffc24d;
   --sc-pill-due-ink: #e8c04a;
   --sc-pill-delayed-ink: #ffc24d;
   --sc-add: #8dcaa5;
   --sc-del: #ff8a80;
+}
+
+/* Gallery: each cell pins Figma light/dark Thread tokens on the card. */
+.sc-theme-light,
+.sc-theme-light .sc-fallback {
+  --bg-card: #fbfaf7;
+  --border: rgba(31, 33, 36, 0.1);
+  --text: #1f2124;
+  --text-2: #62665f;
+  --text-3: #8a8e86;
+  --action: #3d7a59;
+  --action-text: #3d7a59;
+  --action-ink: #ffffff;
+  --sc-divider: rgba(31, 33, 36, 0.06);
+  --sc-quote-bg: rgba(31, 33, 36, 0.03);
+  --sc-mono-bg: rgba(31, 33, 36, 0.07);
+  --sc-github-head: rgba(31, 33, 36, 0.04);
+  --sc-hard-head: rgba(31, 33, 36, 0.03);
+  --sc-drive-ink: #1a5fd0;
+  --sc-linear-ink: #5e6ad2;
+  --sc-flight-checkin-bg: #002244;
+  --sc-flight-checkin-ink: #ffffff;
+  --sc-pill-review-bg: rgba(246, 161, 0, 0.1);
+  --sc-pill-review-ink: #8f4d00;
+  --sc-pill-open-bg: rgba(61, 122, 89, 0.1);
+  --sc-pill-open-ink: #3d7a59;
+  --sc-pill-merged-bg: rgba(109, 40, 217, 0.16);
+  --sc-pill-merged-ink: #6d28d9;
+  --sc-pill-closed-bg: rgba(209, 36, 47, 0.16);
+  --sc-pill-closed-ink: #d1242f;
+  --sc-pill-checkin-bg: rgba(11, 92, 255, 0.07);
+  --sc-pill-checkin-ink: #0b5cff;
+  --sc-add: #2f7a52;
+  --sc-del: #d1242f;
+  color: var(--text);
+}
+
+.sc-theme-dark,
+.sc-theme-dark .sc-fallback {
+  --bg-card: #121213;
+  --border: rgba(244, 242, 237, 0.09);
+  --text: #f4f2ed;
+  --text-2: #b7b9b0;
+  --text-3: #8b8e84;
+  --action: #8dbe9f;
+  --action-text: #8dbe9f;
+  --action-ink: #111214;
+  --sc-divider: rgba(244, 242, 237, 0.06);
+  --sc-quote-bg: rgba(244, 242, 237, 0.03);
+  --sc-mono-bg: rgba(244, 242, 237, 0.08);
+  --sc-github-head: rgba(244, 242, 237, 0.04);
+  --sc-hard-head: rgba(244, 242, 237, 0.03);
+  --sc-drive-ink: #8ab4ff;
+  --sc-linear-ink: #a9acff;
+  --sc-flight-checkin-bg: #9cc0ec;
+  --sc-flight-checkin-ink: #0b1a33;
+  --sc-pill-review-bg: rgba(246, 161, 0, 0.14);
+  --sc-pill-review-ink: #ffc24d;
+  --sc-pill-open-bg: rgba(141, 190, 159, 0.14);
+  --sc-pill-open-ink: #8dcaa5;
+  --sc-pill-merged-bg: rgba(163, 113, 247, 0.2);
+  --sc-pill-merged-ink: #a371f7;
+  --sc-pill-closed-bg: rgba(229, 72, 77, 0.2);
+  --sc-pill-closed-ink: #ff9b95;
+  --sc-pill-checkin-bg: rgba(11, 92, 255, 0.18);
+  --sc-pill-checkin-ink: #82a8ff;
+  --sc-add: #8dcaa5;
+  --sc-del: #ff8a80;
+  color: var(--text);
+}
+
+.sc-theme-dark .sc-kind-github .sc-logo,
+.sc-theme-dark .sc-kind-linear .sc-logo,
+.sc-theme-dark .sc-kind-substack .sc-logo,
+.sc-theme-dark .sc-kind-order .sc-logo,
+.sc-theme-dark .sc-kind-hotel .sc-logo,
+.sc-theme-dark .sc-kind-flight .sc-logo,
+:root[data-theme="dark"] .sc-card:not(.sc-theme-light).sc-kind-github .sc-logo,
+:root[data-theme="dark"] .sc-card:not(.sc-theme-light).sc-kind-linear .sc-logo,
+:root[data-theme="dark"] .sc-card:not(.sc-theme-light).sc-kind-substack .sc-logo,
+:root[data-theme="dark"] .sc-card:not(.sc-theme-light).sc-kind-order .sc-logo,
+:root[data-theme="dark"] .sc-card:not(.sc-theme-light).sc-kind-hotel .sc-logo,
+:root[data-theme="dark"] .sc-card:not(.sc-theme-light).sc-kind-flight .sc-logo {
+  filter: brightness(0) invert(0.92);
 }
 
 .sc-card {
@@ -197,12 +295,55 @@
 }
 
 .sc-pill {
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
   line-height: 14px;
   white-space: nowrap;
+}
+.sc-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  flex: none;
+}
+.sc-pill.is-review .sc-pill-dot {
+  background: rgba(224, 146, 0, 0.5);
+}
+.sc-pill.is-open .sc-pill-dot {
+  background: var(--action);
+}
+.sc-pill.is-merged .sc-pill-dot {
+  background: #8250df;
+}
+.sc-pill.is-closed .sc-pill-dot {
+  background: #e5484d;
+}
+.sc-pill.is-checkin .sc-pill-dot,
+.sc-pill.is-ontime .sc-pill-dot {
+  background: #0b5cff;
+}
+.sc-pill.is-delayed .sc-pill-dot {
+  background: #f6a100;
+}
+.sc-theme-dark .sc-pill.is-review .sc-pill-dot {
+  background: rgba(246, 161, 0, 0.5);
+}
+.sc-theme-dark .sc-pill.is-open .sc-pill-dot {
+  background: #8dbe9f;
+}
+.sc-theme-dark .sc-pill.is-merged .sc-pill-dot {
+  background: #a371f7;
+}
+.sc-theme-dark .sc-pill.is-closed .sc-pill-dot {
+  background: #e5484d;
+}
+.sc-theme-dark .sc-pill.is-checkin .sc-pill-dot {
+  background: #82a8ff;
 }
 .sc-pill.is-review {
   background: var(--sc-pill-review-bg);
@@ -475,7 +616,8 @@
 }
 .sc-route-mid {
   padding-top: 14px;
-  min-width: 88px;
+  min-width: 120px;
+  flex: 1;
   text-align: center;
 }
 .sc-route-line {
@@ -497,16 +639,28 @@
 .sc-fact-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
   margin: 0;
+  border: 1px solid var(--sc-divider);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.sc-fact-row > div {
+  padding: 9px 12px 10px;
+  border-right: 1px solid var(--sc-divider);
+  min-height: 54px;
+  box-sizing: border-box;
+}
+.sc-fact-row > div:last-child {
+  border-right: none;
 }
 .sc-fact-row dt {
   font-size: 11px;
+  font-weight: 500;
   color: var(--text-3);
   margin: 0;
 }
 .sc-fact-row dd {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
   font-size: 13px;
   font-weight: 500;
 }
@@ -593,6 +747,10 @@
 .sc-btn-primary.is-flight {
   background: var(--sc-flight-btn);
 }
+.sc-btn-primary.is-flight-checkin {
+  background: var(--sc-flight-checkin-bg);
+  color: var(--sc-flight-checkin-ink);
+}
 
 .sc-extracted {
   display: flex;
@@ -668,6 +826,25 @@
   opacity: 0.55;
 }
 
+.bubble-col:has(.sc-message-block) {
+  width: 100%;
+  max-width: 620px;
+}
+
+.sc-message-block {
+  width: 100%;
+  max-width: 620px;
+  margin: 4px 0 10px;
+  box-sizing: border-box;
+}
+.sc-message-block .sc-card,
+.sc-message-block .sc-fallback,
+.sc-message-block > .sc-theme-light,
+.sc-message-block > .sc-theme-dark {
+  width: 100%;
+  max-width: 620px;
+}
+
 .sc-note-below {
   display: flex;
   align-items: center;
@@ -698,28 +875,7 @@
   padding: 16px;
   border-radius: 12px;
   border: 1px solid var(--border);
-}
-.sc-gallery-cell.is-dark {
-  background: #09090a;
-  color: #f4f2ed;
-  --bg-card: #121213;
-  --border: rgba(244, 242, 237, 0.09);
-  --text: #f4f2ed;
-  --text-2: #b7b9b0;
-  --text-3: #8b8e84;
-  --action: #8dbe9f;
-  --action-text: #8dbe9f;
-  --sc-quote-bg: rgba(244, 242, 237, 0.03);
-  --sc-divider: rgba(244, 242, 237, 0.08);
-  --sc-mono-bg: rgba(244, 242, 237, 0.08);
-}
-.sc-gallery-cell:not(.is-dark) {
-  --text: #1f2124;
-  --text-2: #62665f;
-  --text-3: #8a8e86;
-  --bg-card: #fbfaf7;
-  --border: rgba(31, 33, 36, 0.1);
-  --action: #3d7a59;
+  background: color-mix(in srgb, var(--text) 3%, var(--bg));
 }
 .sc-gallery-label {
   font-size: 11px;

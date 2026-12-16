@@ -17,13 +17,12 @@ export function SmartCardsGallery() {
 
 function GalleryCell({ entry }: { entry: (typeof SMART_CARD_GALLERY)[number] }) {
   const card = smartCardFromGallery(entry);
-  const dark = entry.theme === "dark";
   return (
-    <div className={["sc-gallery-cell", dark ? "is-dark" : ""].filter(Boolean).join(" ")}>
+    <div className="sc-gallery-cell">
       <p className="sc-gallery-label">
         {entry.kind} · {entry.state} · {entry.theme}
       </p>
-      <SmartCard card={card} />
+      <SmartCard card={card} theme={entry.theme === "dark" ? "dark" : "light"} />
     </div>
   );
 }

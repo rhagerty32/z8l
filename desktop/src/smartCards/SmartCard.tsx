@@ -11,7 +11,7 @@ import {
   Sparkles,
   Tag,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { MonogramMark, SmartCardBrandMark } from "./brands.tsx";
 import { LowConfidenceBar } from "./LowConfidenceBar.tsx";
 import type {
@@ -30,6 +30,17 @@ import type {
   TravelSmartCard,
 } from "./types.ts";
 
+const ThemeClassContext = createContext<string | undefined>(undefined);
+
+function StatusPill({ className, children }: { className: string; children: string }) {
+  return (
+    <span className={["sc-pill", className].join(" ")}>
+      <span className="sc-pill-dot" aria-hidden />
+      {children}
+    </span>
+  );
+}
+
 function Shell({
   kind,
   head,
@@ -43,8 +54,9 @@ function Shell({
   foot: ReactNode;
   className?: string;
 }) {
+  const themeClass = useContext(ThemeClassContext);
   return (
-    <section className={["sc-card", `sc-kind-${kind}`, className].filter(Boolean).join(" ")}>
+    <section className={["sc-card", `sc-kind-${kind}`, themeClass, className].filter(Boolean).join(" ")}>
       <header className="sc-head">{head}</header>
       <div className="sc-body">{body}</div>
       <footer className="sc-foot">{foot}</footer>
@@ -90,7 +102,15 @@ function BtnGhost({ children, icon }: { children: string; icon?: ReactNode }) {
   );
 }
 
-function BtnPrimary({ children, icon, tone }: { children: string; icon?: ReactNode; tone?: "brand" | "action" | "flight" }) {
+function BtnPrimary({
+  children,
+  icon,
+  tone,
+}: {
+  children: string;
+  icon?: ReactNode;
+  tone?: "brand" | "action" | "flight" | "flight-checkin";
+}) {
   return (
     <button type="button" className={["sc-btn sc-btn-primary", tone ? `is-${tone}` : ""].filter(Boolean).join(" ")}>
       {icon}
@@ -108,6 +128,12 @@ function ExtractedFoot({ onViewOriginal }: { onViewOriginal?: () => void }) {
       </button>
     </div>
   );
+}
+
+function themeClassName(theme?: "light" | "dark"): string | undefined {
+  if (theme === "light") return "sc-theme-light";
+  if (theme === "dark") return "sc-theme-dark";
+  return undefined;
 }
 
 function DriveCard({ card }: { card: DriveSmartCard }) {
@@ -183,7 +209,7 @@ function GithubCard({ card }: { card: GithubSmartCard }) {
           kind="github"
           title="GitHub"
           subtitle="Pull request"
-          badge={<span className={["sc-pill", pillClass].join(" ")}>{card.statusLabel}</span>}
+          badge={<StatusPill className={pillClass}>{card.statusLabel}</StatusPill>}
         />
       }
       body={
@@ -430,9 +456,9 @@ function FlightCard({ card }: { card: FlightSmartCard }) {
           title={card.airline}
           subtitle={card.dateLabel}
           badge={
-            <span className={["sc-pill", checkIn ? "is-checkin" : delayed ? "is-delayed" : "is-ontime"].join(" ")}>
+            <StatusPill className={checkIn ? "is-checkin" : delayed ? "is-delayed" : "is-ontime"}>
               {card.statusLabel}
-            </span>
+            </StatusPill>
           }
         />
       }
@@ -472,7 +498,10 @@ function FlightCard({ card }: { card: FlightSmartCard }) {
             <span className="sc-foot-spacer" />
           )}
           <span className="sc-foot-spacer" />
-          <BtnPrimary tone={checkIn ? "flight" : "brand"} icon={checkIn ? <Check size={16} strokeWidth={1.75} /> : <ExternalLink size={16} strokeWidth={1.75} />}>
+          <BtnPrimary
+            tone={checkIn ? "flight-checkin" : "brand"}
+            icon={checkIn ? <Check size={16} strokeWidth={1.75} /> : <ExternalLink size={16} strokeWidth={1.75} />}
+          >
             {card.primaryAction}
           </BtnPrimary>
         </>
@@ -673,15 +702,19 @@ function TravelCard({ card, onViewOriginal }: { card: TravelSmartCard; onViewOri
 
 export function SmartCard({
   card,
+  theme,
   onViewOriginal,
   onShowCardFromFallback,
   onDismissFallback,
 }: {
   card: MessageSmartCard;
+  /** Gallery only: pin card tokens to Figma light or dark, not the app theme. */
+  theme?: "light" | "dark";
   onViewOriginal?: () => void;
   onShowCardFromFallback?: () => void;
   onDismissFallback?: () => void;
 }) {
+  const themeClass = themeClassName(theme);
   if (card.display === "fallback") {
     const title =
       (card.kind === "bill" || card.kind === "receipt" || card.kind === "travel") && "fallbackTitle" in card
@@ -692,15 +725,18 @@ export function SmartCard({
         ? ((card as BillSmartCard).fallbackSubtitle ?? "Not sure enough to show a card, so the original email is below")
         : "Not sure enough to show a card, so the original email is below";
     return (
-      <LowConfidenceBar
-        title={title}
-        subtitle={subtitle}
-        onShowCard={onShowCardFromFallback}
-        onDismiss={onDismissFallback}
-      />
+      <div className={themeClass}>
+        <LowConfidenceBar
+          title={title}
+          subtitle={subtitle}
+          onShowCard={onShowCardFromFallback}
+          onDismiss={onDismissFallback}
+        />
+      </div>
     );
   }
-  switch (card.kind) {
+  const body = (() => {
+    switch (card.kind) {
     case "drive":
       return <DriveCard card={card} />;
     case "github":
@@ -725,5 +761,7 @@ export function SmartCard({
       return <TravelCard card={card} onViewOriginal={onViewOriginal} />;
     default:
       return null;
-  }
+    }
+  })();
+  return <ThemeClassContext.Provider value={themeClass}>{body}</ThemeClassContext.Provider>;
 }

@@ -232,11 +232,6 @@ function openDrivePickWindow(onCancel: () => void): BrowserWindow {
     if (!dismissOnBlur || win.isDestroyed()) return;
     win.close();
   });
-  win.webContents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || input.key !== "Escape") return;
-    event.preventDefault();
-    if (!win.isDestroyed()) win.close();
-  });
   win.webContents.on("will-navigate", (event) => {
     if (event.isMainFrame === false) return;
     if (isInAppPickUrl(event.url)) return;

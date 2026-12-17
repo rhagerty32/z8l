@@ -27,6 +27,7 @@ import {
   setInlineImageSink,
   stableUuid,
 } from "./gmailMap.js";
+import { parseProfile } from "./personProfile.js";
 import { smartCardFields } from "./smartCardParse.js";
 import {
   buildRfc822,
@@ -134,6 +135,8 @@ import type {
   Bootstrap,
   BootstrapFlags,
   Conversation,
+  InboxTab,
+  Mailbox,
   GmailLabel,
   GmailLabelColor,
   FetchAttachmentPayload,
@@ -198,6 +201,18 @@ function sessionPhoto(session: { pictureURL?: string }): string | undefined {
   const picture = session.pictureURL?.trim();
   if (!picture || isPlaceholderPhoto(picture)) return undefined;
   return picture;
+}
+
+const MAILBOXES = new Set<Mailbox>(["inbox", "sent", "drafts", "trash", "spam", "archive"]);
+const INBOX_TABS = new Set<InboxTab>(["primary", "social", "promotions", "updates", "forums"]);
+
+function trashRestoreOf(value: unknown): { mailbox: Mailbox; inboxTab: InboxTab | null } | null {
+  if (!value || typeof value !== "object") return null;
+  const mailbox = (value as { mailbox?: unknown }).mailbox;
+  if (typeof mailbox !== "string" || !MAILBOXES.has(mailbox as Mailbox) || mailbox === "trash") return null;
+  const tab = (value as { inboxTab?: unknown }).inboxTab;
+  const inboxTab = typeof tab === "string" && INBOX_TABS.has(tab as InboxTab) ? (tab as InboxTab) : null;
+  return { mailbox: mailbox as Mailbox, inboxTab };
 }
 
 function countSnap(conversation: Pick<Conversation, "mailbox" | "inboxTab" | "userLabelIDs" | "unread">): CountedThread {
@@ -340,6 +355,8 @@ class SyncWorker {
     onGaveUp: (intent, message) => this.rollBackIntent(intent, message),
   });
   private outboxTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Trash and untrash for one thread run in order, so Undo cannot lose to a trash call still in flight. */
+  private gmailTail = new Map<string, Promise<void>>();
   private resyncGate = new ResyncGate();
   private hydrating = new HydrateFlights();
   private olderFlight = new Map<string, Promise<OlderPageResult>>();
@@ -2228,7 +2245,34 @@ class SyncWorker {
     this.push();
     if (conversation.forkParentID || !conversation.gmailThreadID) return;
     const threadID = conversation.gmailThreadID;
-    await this.trashRemote(conversationID, threadID, undo);
+    await this.afterGmail(conversationID, () => this.trashRemote(conversationID, threadID, undo));
+  }
+
+  async untrash(conversationID: string, restore: unknown): Promise<void> {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    const back = trashRestoreOf(restore);
+    const mailbox = back?.mailbox ?? "inbox";
+    const inboxTab = mailbox === "inbox" ? (back?.inboxTab ?? "primary") : null;
+    const undoFields = this.undoConversationPatch(conversationID, ["mailbox", "inboxTab"]);
+    const undoCount = this.countChange(conversation, { ...countSnap(conversation), mailbox, inboxTab });
+    const undo = () => {
+      undoFields();
+      undoCount();
+    };
+    this.cache = patchConversation(this.cache, conversationID, { mailbox, inboxTab });
+    this.persist();
+    this.push();
+    if (conversation.forkParentID || !conversation.gmailThreadID) return;
+    const threadID = conversation.gmailThreadID;
+    await this.afterGmail(conversationID, () => this.untrashRemote(conversationID, threadID, undo));
+  }
+
+  private afterGmail(conversationID: string, job: () => Promise<void>): Promise<void> {
+    const prev = this.gmailTail.get(conversationID) ?? Promise.resolve();
+    const next = prev.then(job, job);
+    this.gmailTail.set(conversationID, next);
+    return next;
   }
 
   /**
@@ -2285,6 +2329,12 @@ class SyncWorker {
     await this.labelBatcher.drain();
     this.echoes.note([threadID], ["*"], ["*"]);
     await this.writeToGmail("trash", conversationID, undo, (client) => client.trashThread(threadID));
+  }
+
+  private async untrashRemote(conversationID: string, threadID: string, undo: UndoWrite): Promise<void> {
+    await this.labelBatcher.drain();
+    this.echoes.note([threadID], ["*"], ["*"]);
+    await this.writeToGmail("untrash", conversationID, undo, (client) => client.untrashThread(threadID));
   }
 
   async markRead(conversationID: string): Promise<void> {
@@ -2634,12 +2684,60 @@ class SyncWorker {
           phone: prev?.phone,
           website: prev?.website,
           address: prev?.address,
+          signatureText: prev?.signatureText,
+          signaturePhones: prev?.signaturePhones,
+          signatureLocked: prev?.signatureLocked,
           nameLocked: true,
           nameSource: "contact",
           seenNames: prev?.seenNames,
           pictureURL: prev?.pictureURL,
         },
       },
+    };
+    this.persist();
+    this.push();
+    return this.bootstrap();
+  }
+
+  lockSignature(email: string, signature: string, conversationID: string, messageID: string): Bootstrap {
+    const text = signature.trim();
+    const key = email.trim().toLowerCase();
+    if (!key) return this.bootstrap();
+    const prev = this.cache.people[key];
+    if (!prev) return this.bootstrap();
+    if (!text) {
+      const cleared = { ...prev, signatureLocked: true as const };
+      delete cleared.signatureText;
+      this.cache = { ...this.cache, people: { ...this.cache.people, [key]: cleared } };
+      this.persist();
+      this.push();
+      return this.bootstrap();
+    }
+    const profile = parseProfile(text, prev.name, key);
+    const extra = profile.phones.filter((phone) => phone && phone !== profile.phone);
+    const person = {
+      ...prev,
+      title: profile.title || undefined,
+      company: profile.company || undefined,
+      phone: profile.phone || undefined,
+      website: profile.website || undefined,
+      address: profile.address || undefined,
+      signatureText: text,
+      signatureLocked: true as const,
+    };
+    if (extra.length) person.signaturePhones = extra;
+    else delete person.signaturePhones;
+    const list = this.cache.messages[conversationID];
+    const messages = list
+      ? {
+          ...this.cache.messages,
+          [conversationID]: list.map((message) => (message.id === messageID ? { ...message, signatureBody: text } : message)),
+        }
+      : this.cache.messages;
+    this.cache = {
+      ...this.cache,
+      people: { ...this.cache.people, [key]: person },
+      messages,
     };
     this.persist();
     this.push();
@@ -3477,7 +3575,7 @@ class SyncWorker {
     const subject = this.cache.conversations.find((item) => item.id === id)?.subject ?? "";
     let changed = false;
     const next = list.map((message) => {
-      if (message.smartCard || message.invite || message.inviteHint) return message;
+      if (message.invite || message.inviteHint) return message;
       const from = message.fromName ? `${message.fromName} <${message.from}>` : message.from;
       const card = smartCardFields({
         from,
@@ -3485,8 +3583,15 @@ class SyncWorker {
         body: message.body,
         html: message.htmlBody || message.rawHtmlBody,
       }).smartCard;
-      if (!card) return message;
+      const had = message.smartCard;
+      if (!card && !had) return message;
+      if (card && had && JSON.stringify(card) === JSON.stringify(had)) return message;
       changed = true;
+      if (!card) {
+        const rest = { ...message };
+        delete rest.smartCard;
+        return rest;
+      }
       return { ...message, smartCard: card };
     });
     return changed ? next : list;

@@ -232,6 +232,51 @@ test("a sentence above a sign-off stays, including a short fragment", () => {
   assert.doesNotMatch(reach.visibleText, /415\.930\.1507/);
 });
 
+test("a first name in a table does not cut the rest of the email", () => {
+  const html = [
+    "<div>The plan is below.</div>",
+    "<table><tr><td>Owner</td><td>Action</td></tr>",
+    "<tr><td>Michael</td><td>Send the sheets.</td></tr>",
+    "<tr><td>Trystan</td><td>Take the sample to the founders.</td></tr></table>",
+    "<h2>What we learned</h2>",
+    "<p>The call covered the outage and the timeline.</p>",
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "Trystan Henry",
+    senderEmail: "trystan@spotparking.com",
+    knownSignature: "Trystan Henry, CPP PECP\nVP of Sales\n615-710-0260",
+  });
+  assert.match(peeled.visibleText, /Take the sample to the founders/);
+  assert.match(peeled.visibleText, /What we learned/);
+  assert.match(peeled.visibleText, /outage and the timeline/);
+});
+
+test("a sign-off above a Gmail signature block is peeled with the block", () => {
+  const html = [
+    "<div>Enjoy the holidays and I'll see you guys in the new year!</div>",
+    "<div>Best,</div>",
+    '<div class="gmail_signature"><div>Tiara Morales</div><div>Monitoring and Observability | Datadog</div></div>',
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Tiara Morales", senderEmail: "tiara@datadoghq.com" });
+  assert.match(peeled.visibleText, /new year/);
+  assert.doesNotMatch(peeled.visibleText, /Best,/);
+  assert.doesNotMatch(peeled.visibleText, /Datadog/);
+  assert.doesNotMatch(peeled.visibleHtml, /gmail_signature/);
+  assert.match(peeled.signature, /Best,/);
+  assert.match(peeled.signature, /Tiara Morales/);
+});
+
+test("a marked sign-off still peels when the contact block was already removed", () => {
+  const peeled = peelEmail("<div>Enjoy the holidays.</div><div>Best,</div>", {
+    senderName: "Tiara Morales",
+    senderEmail: "tiara@datadoghq.com",
+    knownSignature: "Best,\nTiara Morales\nDatadog",
+  });
+  assert.match(peeled.visibleText, /holidays/);
+  assert.doesNotMatch(peeled.visibleText, /Best,/);
+  assert.doesNotMatch(peeled.visibleHtml, /Best,/);
+});
+
 test("peelEmail returns the remembered result for the same body and hints", () => {
   const body = "<div>Sounds good, see you then.</div><div>Thanks,<br>Maya</div>";
   const hints = { senderEmail: "maya@example.com", senderName: "Maya" };

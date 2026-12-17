@@ -89,7 +89,16 @@ export function splitSignature(
   visible: string,
   stored?: string,
   taught?: string,
+  locked = false,
 ): { body: string; signature: string } {
+  const taughtTrim = taught?.trim() ?? "";
+  if (locked) {
+    if (taughtTrim.length >= 4) {
+      const peeled = peelPlainSignature(visible, { knownSignature: taughtTrim, exactSignature: true });
+      if (peeled.signature) return peeled;
+    }
+    return { body: visible.trim(), signature: "" };
+  }
   const storedTrim = stored?.trim() ?? "";
   if (storedTrim) {
     return {
@@ -99,7 +108,6 @@ export function splitSignature(
   }
   const peeled = peelPlainSignature(visible, { knownSignature: taught });
   if (peeled.signature) return peeled;
-  const taughtTrim = taught?.trim() ?? "";
   if (taughtTrim.length >= 12 && visible.includes(taughtTrim)) {
     return { body: stripSuffix(visible, taughtTrim), signature: taughtTrim };
   }

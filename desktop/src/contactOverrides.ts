@@ -196,6 +196,7 @@ export function applyContactOverride(person: Person, override: ContactOverride |
     else delete next[firstKey];
     if (list.length > 1) next[extraKey] = list.slice(1);
     else delete next[extraKey];
+    if (listKey === "phones") delete next.signaturePhones;
   }
   return presentWebsite(next, override);
 }

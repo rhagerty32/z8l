@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { beginAttachmentDrag, endAttachmentDrag } from "./attachmentDrag.ts";
-import { attachmentsFromLocalFiles, classifyThreadDrop, filesFromOsDrop, formatByteSize, isBlockedLocalFile, previewOsDrag } from "./localFileDrop.ts";
+import { attachmentsFromLocalFiles, claimOsFileDrag, classifyThreadDrop, filesFromOsDrop, formatByteSize, isBlockedLocalFile, previewOsDrag, readOsDrop, shouldClaimOsFileDrag } from "./localFileDrop.ts";
 import type { Attachment, Message } from "./types.ts";
 
 const file: Attachment = {
@@ -30,22 +30,42 @@ function transfer(types: string[]): DataTransfer {
   } as unknown as DataTransfer;
 }
 
-test("programs and folders are blocked, and the drag preview counts the rest", () => {
+test("a drag preview counts file items and does not open them", () => {
   assert.equal(isBlockedLocalFile({ name: "setup.exe" }), true);
   assert.equal(isBlockedLocalFile({ name: "notes.pdf" }), false);
   assert.equal(formatByteSize(4.2 * 1024 * 1024), "4.2 MB");
+  let opened = false;
   const preview = previewOsDrag({
     items: [
-      { kind: "file", getAsFile: () => new File(["a"], "notes.pdf") },
-      { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true, name: "Photos" }) },
+      { kind: "file", getAsFile: () => { opened = true; return new File(["a"], "notes.pdf"); } },
+      { kind: "file", webkitGetAsEntry: () => { opened = true; return { isDirectory: true, name: "Photos" }; } },
     ],
   });
-  assert.equal(preview.blocked, true);
-  assert.equal(preview.count, 1);
+  assert.equal(opened, false);
+  assert.equal(preview.blocked, false);
+  assert.equal(preview.count, 2);
+});
+
+test("an empty Finder type list is still claimed, and a text drag is not", () => {
+  assert.equal(shouldClaimOsFileDrag(transfer(["Files"])), true);
+  assert.equal(shouldClaimOsFileDrag(transfer([])), true);
+  assert.equal(shouldClaimOsFileDrag(transfer(["text/plain"])), false);
+  const event = {
+    type: "dragover",
+    dataTransfer: { types: ["Files"], dropEffect: "none" } as unknown as DataTransfer,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true;
+    },
+  };
+  claimOsFileDrag(event);
+  assert.equal(event.prevented, true);
+  assert.equal(event.dataTransfer.dropEffect, "copy");
 });
 
 test("a Finder file drag is a file drop, and a message attachment is not", () => {
   assert.equal(classifyThreadDrop(transfer(["Files"]), "c1"), "file");
+  assert.equal(classifyThreadDrop(transfer([]), "c1"), "file");
   assert.equal(classifyThreadDrop(transfer(["text/uri-list", "Files"]), "c1"), "file");
   assert.equal(classifyThreadDrop(transfer(["text/plain"]), "c1"), null);
   assert.equal(classifyThreadDrop(null, "c1"), null);
@@ -82,6 +102,12 @@ test("a folder in the drop is skipped and loose files are kept", () => {
     ],
   });
   assert.deepEqual(dropped.map((item) => item.name), ["notes.txt"]);
+  assert.equal(readOsDrop({
+    items: [{ kind: "file", webkitGetAsEntry: () => ({ isDirectory: true, name: "Photos" }) }],
+  }).refusal, "folder");
+  assert.equal(readOsDrop({
+    files: [new File(["x"], "setup.exe")],
+  }).refusal, "program");
 });
 
 test("when the drop has no items, the file list is used", () => {
@@ -118,7 +144,7 @@ test("a local file becomes a draft attachment", async () => {
   }
   const notes = new File(["hi"], "notes.txt", { type: "text/plain" });
   const shot = new File([new Uint8Array([1, 2, 3])], "shot.png", { type: "image/png" });
-  const added = await attachmentsFromLocalFiles([notes, shot]);
+  const { added } = await attachmentsFromLocalFiles([notes, shot]);
   assert.equal(added.length, 2);
   assert.equal(added[0]?.filename, "notes.txt");
   assert.equal(added[0]?.kind, "file");

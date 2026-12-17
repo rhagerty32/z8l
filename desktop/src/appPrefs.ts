@@ -25,7 +25,7 @@ import {
   type ThreadListPresetId,
   type ThreadListSettings,
 } from "./threadListSettings";
-import { DEFAULT_ROW_QUICK, sanitizeRowQuick, type RowQuickSlots } from "./rowQuickActions";
+import { DEFAULT_ROW_QUICK, sanitizeRowQuick, type RowQuickAction, type RowQuickSlots } from "./rowQuickActions";
 import {
   DEFAULT_BACKFILL,
   sanitizeBackfill,
@@ -65,6 +65,9 @@ export type WaitingDismissControl = "done" | "icon";
 /** Extra action when a thread row is double-clicked. Single click still opens it. */
 export type ThreadDoubleClick = "none" | "rename" | "archive" | "unread" | "pop";
 
+/** Action for a middle-click on a thread row. Single click still opens it. */
+export type ThreadMiddleClick = RowQuickAction | "rename";
+
 export type AppPrefs = {
   sidebarOpen: boolean;
   conversationListOpen: boolean;
@@ -96,6 +99,7 @@ export type AppPrefs = {
   /** What ⇧⌘C writes. The key itself is still a normal shortcut binding. */
   copyShortcutTarget: CopyShortcutTarget;
   threadDoubleClick: ThreadDoubleClick;
+  threadMiddleClick: ThreadMiddleClick;
   /** Mailbox row ids. Empty means the built-in order. */
   sidebarMailboxOrder: string[];
   /** Label ids in sidebar order. Empty means alphabetical. */
@@ -120,6 +124,10 @@ export type AppPrefs = {
   mentionDropCc: boolean;
   /** A site icon with no photo fills the profile circle. Off, the icon sits in the middle. */
   avatarMarkFill: boolean;
+  /** `always` uploads into the saved folder. `ask` confirms before each Drive drop. */
+  driveFolderMode: "always" | "ask";
+  /** Saved Drive folder. Null until the first upload creates or picks one. */
+  driveFolder: { id: string; name: string } | null;
 };
 
 /** Appearance › Thread list switches before Settings › Thread list. Read once to migrate, never written. */
@@ -159,6 +167,7 @@ export const PREF_KEYS = {
   threadSplitRow: "z8l.threadSplitRow",
   copyShortcutTarget: "z8l.copyShortcutTarget",
   threadDoubleClick: "z8l.threadDoubleClick",
+  threadMiddleClick: "z8l.threadMiddleClick",
   sidebarMailboxOrder: "z8l.sidebarMailboxOrder",
   sidebarLabelOrder: "z8l.sidebarLabelOrder",
   sidebarItems: "z8l.sidebarItems",
@@ -171,6 +180,8 @@ export const PREF_KEYS = {
   backfill: "z8l.backfill",
   mentionDropCc: "z8l.mentionDropCc",
   avatarMarkFill: "z8l.avatarMarkFill",
+  driveFolderMode: "z8l.driveFolderMode",
+  driveFolder: "z8l.driveFolder",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -197,6 +208,20 @@ export const THREAD_DOUBLE_CLICKS: { id: ThreadDoubleClick; title: string; detai
   { id: "archive", title: "Archive", detail: "Archive the thread. In Archive, this restores it." },
   { id: "unread", title: "Unread", detail: "Mark the thread unread." },
   { id: "pop", title: "Pop out", detail: "Open the thread in its own window." },
+];
+
+export const THREAD_MIDDLE_CLICKS: { id: ThreadMiddleClick; title: string; detail: string }[] = [
+  { id: "none", title: "Nothing", detail: "Middle-click does not run an action." },
+  { id: "read", title: "Read / unread", detail: "Mark the thread read when it is unread, and unread when it is read." },
+  { id: "archive", title: "Archive", detail: "Archive the thread. In Archive, this moves it back to the inbox." },
+  { id: "trash", title: "Delete", detail: "Move the thread to Trash. Undo with ⌘Z." },
+  { id: "todo", title: "To do", detail: "Add the thread to To do, or remove it from To do." },
+  { id: "remind", title: "Remind me later", detail: "Open the remind picker." },
+  { id: "pin", title: "Pin / unpin", detail: "Keep the thread at the top of the list." },
+  { id: "mute", title: "Mute / unmute", detail: "Stop notifications for this thread." },
+  { id: "spam", title: "Move to spam", detail: "In Spam, this becomes Not spam." },
+  { id: "pop", title: "Pop out", detail: "Open the thread in its own window." },
+  { id: "rename", title: "Rename", detail: "Rename the thread in place." },
 ];
 
 export const WAITING_DISMISS_CONTROLS: { id: WaitingDismissControl; title: string; detail: string }[] = [
@@ -248,6 +273,7 @@ const DEFAULTS: AppPrefs = {
   threadSplitRow: 0.5,
   copyShortcutTarget: "thread",
   threadDoubleClick: "none",
+  threadMiddleClick: "none",
   sidebarMailboxOrder: [],
   sidebarLabelOrder: [],
   sidebarItems: {},
@@ -260,6 +286,8 @@ const DEFAULTS: AppPrefs = {
   backfill: DEFAULT_BACKFILL,
   mentionDropCc: true,
   avatarMarkFill: true,
+  driveFolderMode: "always",
+  driveFolder: null,
 };
 
 const listeners = new Set<() => void>();
@@ -401,6 +429,11 @@ function loadPrefs(): AppPrefs {
       THREAD_DOUBLE_CLICKS.map((item) => item.id),
       DEFAULTS.threadDoubleClick,
     ),
+    threadMiddleClick: readString(
+      PREF_KEYS.threadMiddleClick,
+      THREAD_MIDDLE_CLICKS.map((item) => item.id),
+      DEFAULTS.threadMiddleClick,
+    ),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(readJSON(PREF_KEYS.sidebarMailboxOrder, [])),
     sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
     sidebarItems: sanitizeSidebarItems(readJSON(PREF_KEYS.sidebarItems, {})),
@@ -413,7 +446,17 @@ function loadPrefs(): AppPrefs {
     backfill: sanitizeBackfill(readJSON(PREF_KEYS.backfill, DEFAULT_BACKFILL)),
     mentionDropCc: readBool(PREF_KEYS.mentionDropCc, DEFAULTS.mentionDropCc),
     avatarMarkFill: readBool(PREF_KEYS.avatarMarkFill, DEFAULTS.avatarMarkFill),
+    driveFolderMode: readString(PREF_KEYS.driveFolderMode, ["always", "ask"] as const, DEFAULTS.driveFolderMode),
+    driveFolder: sanitizeDriveFolder(readJSON(PREF_KEYS.driveFolder, null)),
   };
+}
+
+function sanitizeDriveFolder(value: unknown): { id: string; name: string } | null {
+  if (!value || typeof value !== "object") return null;
+  const id = (value as { id?: unknown }).id;
+  const name = (value as { name?: unknown }).name;
+  if (typeof id !== "string" || !id.trim() || typeof name !== "string" || !name.trim()) return null;
+  return { id: id.trim(), name: name.trim() };
 }
 
 function readOptionalBool(key: string): boolean | null {
@@ -606,6 +649,7 @@ function commit(next: AppPrefs) {
   persistFloat(PREF_KEYS.threadSplitRow, next.threadSplitRow);
   persistString(PREF_KEYS.copyShortcutTarget, next.copyShortcutTarget);
   persistString(PREF_KEYS.threadDoubleClick, next.threadDoubleClick);
+  persistString(PREF_KEYS.threadMiddleClick, next.threadMiddleClick);
   persistJSON(PREF_KEYS.sidebarMailboxOrder, next.sidebarMailboxOrder);
   persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
   persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
@@ -618,6 +662,8 @@ function commit(next: AppPrefs) {
   persistJSON(PREF_KEYS.backfill, next.backfill);
   persistBool(PREF_KEYS.mentionDropCc, next.mentionDropCc);
   persistBool(PREF_KEYS.avatarMarkFill, next.avatarMarkFill);
+  persistString(PREF_KEYS.driveFolderMode, next.driveFolderMode);
+  persistJSON(PREF_KEYS.driveFolder, next.driveFolder);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

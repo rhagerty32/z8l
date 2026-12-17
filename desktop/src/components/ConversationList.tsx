@@ -2,11 +2,11 @@ import { inviteRowTitle } from "../invites/inviteFormat";
 import { esignDocumentTitle, presentEsignList } from "../esign/parse";
 import { EsignListStatus } from "../esign/SignatureCard";
 import { visibleAttachments } from "../invites/inviteAttachments";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { CornerDownRight } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
-import { getAppPrefs, useAppPrefs, type ThreadDoubleClick } from "../appPrefs";
+import { getAppPrefs, useAppPrefs, type ThreadDoubleClick, type ThreadMiddleClick } from "../appPrefs";
 import {
   accountPerson,
   conversationTitle,
@@ -58,7 +58,8 @@ import {
   type RowWindow,
 } from "../listLayout";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
-import { RowQuickActions } from "./RowQuickActions";
+import { RowQuickActions, runRowQuick } from "./RowQuickActions";
+import { holdQuickRow } from "../rowQuickInput";
 import { Avatar } from "./Avatar";
 import { ThreadRowBody } from "./ThreadRowBody";
 import { threadRowGeometry, threadRowHeight, type ThreadListSettings } from "../threadListSettings";
@@ -1138,6 +1139,33 @@ function runThreadDoubleClick(id: string, anchor: HTMLElement) {
   else if (action === "pop") popOutThread(id);
 }
 
+function runThreadMiddleClick(id: string, anchor: HTMLElement, clientX: number, clientY: number) {
+  const action: ThreadMiddleClick = getAppPrefs().threadMiddleClick;
+  if (action === "none") return;
+  if (action === "rename") {
+    openRenameDialog(id, anchor);
+    return;
+  }
+  const state = getState();
+  const conversation = state.conversations.find((item) => item.id === id);
+  if (!conversation) return;
+  const ran = runRowQuick(action, conversation, resolveTodoLabelId(state.gmailLabels), anchor);
+  if (ran && (action === "archive" || action === "trash" || action === "spam")) holdQuickRow(clientX, clientY);
+}
+
+/** Stop the scroll orb, then run the middle-click setting. Buttons in the row keep their own click. */
+function onThreadMiddleClick(id: string, event: ReactMouseEvent<HTMLElement>) {
+  if (event.button !== 1) return;
+  event.preventDefault();
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest("button, input, a, .name-rename")) return;
+  runThreadMiddleClick(id, event.currentTarget, event.clientX, event.clientY);
+}
+
+function stopMiddleAutoscroll(event: ReactMouseEvent) {
+  if (event.button === 1) event.preventDefault();
+}
+
 type RowProps = {
   conversation: Conversation;
   tl: ThreadListSettings;
@@ -1171,7 +1199,7 @@ const PinCell = memo(function PinCell({
   const esignTitle = conversation.invite || conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
   const title = esignTitle || conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
-  const attachDrop = useAttachmentDrop(conversation.id);
+  const attachDrop = useAttachmentDrop(conversation.id, { files: true });
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
@@ -1201,6 +1229,8 @@ const PinCell = memo(function PinCell({
       role="button"
       tabIndex={0}
       aria-selected={checked}
+      onMouseDown={stopMiddleAutoscroll}
+      onAuxClick={(event) => onThreadMiddleClick(conversation.id, event)}
       onPointerDown={(event) => {
         if (event.button === 0) warmThreadNow(conversation.id);
         beginRowSplitDrag(event, state, conversation, "");
@@ -1293,7 +1323,7 @@ const ConversationRow = memo(function ConversationRow({
   onMenu: openMenu,
 }: RowProps & { messages: Message[]; top: number }) {
   const drag = useSplitDrag();
-  const attachDrop = useAttachmentDrop(conversation.id);
+  const attachDrop = useAttachmentDrop(conversation.id, { files: true });
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
@@ -1371,6 +1401,8 @@ const ConversationRow = memo(function ConversationRow({
       role="button"
       tabIndex={0}
       aria-selected={checked}
+      onMouseDown={stopMiddleAutoscroll}
+      onAuxClick={(event) => onThreadMiddleClick(conversation.id, event)}
       onPointerDown={(event) => {
         if (event.button === 0) warmThreadNow(conversation.id);
         if (sub) return;

@@ -144,6 +144,8 @@ function styleList(list: HTMLElement) {
   const type = kinds[depth % kinds.length] ?? kinds[0];
   list.style.margin = "0.15em 0";
   list.style.paddingLeft = "1.4em";
+  // Inside the line, so a bullet and a number share one left edge. 10. grows right and stays visible.
+  list.style.listStylePosition = "inside";
   list.style.listStyleType = type;
 }
 

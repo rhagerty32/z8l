@@ -22,6 +22,10 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(doubleClick[0]?.label, "Double-click a thread");
   assert.equal(doubleClick[0]?.section, "threadlist");
   assert.equal(settingsFindId(doubleClick[0]?.label ?? ""), "double-click-a-thread");
+  const middleClick = settingsFindsMatching("middle");
+  assert.equal(middleClick[0]?.label, "Middle-click a thread");
+  assert.equal(middleClick[0]?.section, "threadlist");
+  assert.equal(settingsFindId(middleClick[0]?.label ?? ""), "middle-click-a-thread");
   assert.equal(settingsFindsMatching("forums")[0]?.label, "Inbox sort");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
   assert.equal(settingsFindsMatching("teammates")[0]?.section, "team");

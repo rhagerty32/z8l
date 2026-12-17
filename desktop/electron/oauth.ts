@@ -1,7 +1,7 @@
 import http from "node:http";
-import { shell } from "electron";
+import { BrowserWindow, session, shell } from "electron";
 import { googleConfig, googleMissingClientMessage } from "./config.js";
-import { buildAuthorizationURL } from "./oauthUrl.js";
+import { buildAuthorizationURL, buildDriveFolderPickerURL } from "./oauthUrl.js";
 import { makePKCE, randomURLSafe } from "./pkce.js";
 import { tokenStore } from "./tokenStore.js";
 import type { GoogleSession } from "./types.js";
@@ -18,7 +18,28 @@ type Pending = {
   reject: (error: Error) => void;
   server: http.Server;
   timer: ReturnType<typeof setTimeout>;
+  window?: BrowserWindow;
 };
+
+const DRIVE_PICK_PARTITION = "persist:z8l-drive-pick";
+
+function chromeUserAgent(): string {
+  const chrome = process.versions.chrome ?? "0.0.0.0";
+  return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`;
+}
+
+function isInAppPickUrl(url: string): boolean {
+  if (url.startsWith("data:") || url === "about:blank") return true;
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  if (host === "127.0.0.1" || host === "localhost") return true;
+  const allowed = [".google.com", ".googleapis.com", ".gstatic.com", ".googleusercontent.com"];
+  return allowed.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix));
+}
 
 let pending: Pending | null = null;
 
@@ -34,6 +55,11 @@ function failPending(error: Error): void {
   if (!current) return;
   clearTimeout(current.timer);
   current.server.close();
+  const pickWindow = current.window;
+  if (pickWindow && !pickWindow.isDestroyed()) {
+    pickWindow.removeAllListeners("closed");
+    pickWindow.close();
+  }
   current.reject(error);
 }
 
@@ -120,6 +146,193 @@ export async function grantScopes(scopes: string[]): Promise<void> {
     expiry: Date.now() + tokens.expires_in * 1000,
     refreshToken: tokens.refresh_token || current.refreshToken,
     scopes: nextScopes,
+  });
+}
+
+/**
+ * Open Google's folder picker in a z8l window. The returned token is only for this pick.
+ * It is not saved, so the Gmail sign-in stays as it is.
+ */
+export async function pickDriveFolder(): Promise<{ id: string; accessToken: string } | null> {
+  const session = tokenStore.load();
+  if (!session) throw new GoogleAuthError("Not signed in with Google.");
+  const clientID = googleConfig.clientID();
+  if (!clientID) throw new GoogleAuthError(googleMissingClientMessage());
+  cancelGoogleSignIn();
+  const pkce = makePKCE();
+  const state = randomURLSafe();
+  const picked = await waitForDrivePick({
+    state,
+    challenge: pkce.challenge,
+    clientID,
+    loginHint: session.email,
+  });
+  if (!picked) return null;
+  const tokens = await exchangeCode({
+    clientID,
+    code: picked.code,
+    redirectUri: picked.redirectUri,
+    verifier: pkce.verifier,
+  });
+  return { id: picked.id, accessToken: tokens.access_token };
+}
+
+const HANDOFF_HTML = `<!doctype html>
+<meta charset="utf-8">
+<title>Choose a Drive folder</title>
+<body style="margin:0;font:16px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#1a1a1a">
+  <main style="padding:28px 24px;max-width:28rem">
+    <h1 style="font-size:20px;font-weight:650;margin:0 0 8px">Finish in your browser</h1>
+    <p style="margin:0">This sign-in page blocked the window in z8l. Complete the check in your browser. This window closes after you choose a folder.</p>
+  </main>
+</body>`;
+
+function showPickHandoff(win: BrowserWindow, url: string): void {
+  void shell.openExternal(url);
+  if (win.isDestroyed()) return;
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HANDOFF_HTML)}`);
+}
+
+function openDrivePickWindow(onCancel: () => void): BrowserWindow {
+  const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
+  const ses = session.fromPartition(DRIVE_PICK_PARTITION);
+  ses.setUserAgent(chromeUserAgent());
+  const win = new BrowserWindow({
+    parent: parent && !parent.isDestroyed() ? parent : undefined,
+    width: 480,
+    height: 720,
+    title: "Choose a Drive folder",
+    autoHideMenuBar: true,
+    backgroundColor: "#ffffff",
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      partition: DRIVE_PICK_PARTITION,
+    },
+  });
+  let handedOff = false;
+  let dismissOnBlur = false;
+  let armBlurAt = 0;
+  const handOff = (url: string) => {
+    if (handedOff || isInAppPickUrl(url)) return;
+    handedOff = true;
+    dismissOnBlur = false;
+    armBlurAt = Date.now() + 700;
+    showPickHandoff(win, url);
+    setTimeout(() => {
+      if (!win.isDestroyed()) dismissOnBlur = win.isFocused();
+    }, 700);
+  };
+  win.on("focus", () => {
+    if (Date.now() < armBlurAt) return;
+    dismissOnBlur = true;
+  });
+  win.on("blur", () => {
+    if (!dismissOnBlur || win.isDestroyed()) return;
+    win.close();
+  });
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown" || input.key !== "Escape") return;
+    event.preventDefault();
+    if (!win.isDestroyed()) win.close();
+  });
+  win.webContents.on("will-navigate", (event) => {
+    if (event.isMainFrame === false) return;
+    if (isInAppPickUrl(event.url)) return;
+    event.preventDefault();
+    handOff(event.url);
+  });
+  win.webContents.on("will-redirect", (event) => {
+    if (event.isMainFrame === false) return;
+    if (isInAppPickUrl(event.url)) return;
+    event.preventDefault();
+    handOff(event.url);
+  });
+  win.webContents.setWindowOpenHandler(({ url: next }) => {
+    if (isInAppPickUrl(next)) void win.loadURL(next);
+    else handOff(next);
+    return { action: "deny" };
+  });
+  win.on("closed", onCancel);
+  return win;
+}
+
+function waitForDrivePick(args: {
+  state: string;
+  challenge: string;
+  clientID: string;
+  loginHint: string;
+}): Promise<{ code: string; redirectUri: string; id: string } | null> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const host = req.headers.host ?? "127.0.0.1";
+      const url = new URL(req.url ?? "/", `http://${host}`);
+      if (url.pathname !== "/oauth2redirect") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const error = url.searchParams.get("error");
+      const returnedState = url.searchParams.get("state");
+      const code = url.searchParams.get("code");
+      const folderId = url.searchParams.get("picked_file_ids")?.split(",")[0]?.trim() ?? "";
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(error ? authDonePage("No folder chosen") : authDonePage("Folder chosen"));
+      const current = pending;
+      pending = null;
+      if (!current) return;
+      clearTimeout(current.timer);
+      const addr = current.server.address();
+      current.server.close();
+      const pickWindow = current.window;
+      if (pickWindow && !pickWindow.isDestroyed()) {
+        pickWindow.removeAllListeners("closed");
+        pickWindow.close();
+      }
+      if (error === "access_denied" || !code || !/^[a-zA-Z0-9_-]{10,}$/.test(folderId)) {
+        resolve(null);
+        return;
+      }
+      if (returnedState !== args.state || !addr || typeof addr === "string") {
+        reject(new GoogleAuthError("Google returned an invalid folder choice."));
+        return;
+      }
+      resolve({ code, redirectUri: `http://127.0.0.1:${addr.port}/oauth2redirect`, id: folderId });
+    });
+    server.on("error", (error) => {
+      failPending(error instanceof Error ? error : new GoogleAuthError(String(error)));
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        reject(new GoogleAuthError("Could not bind the OAuth loopback port."));
+        return;
+      }
+      const redirectUri = `http://127.0.0.1:${addr.port}/oauth2redirect`;
+      const authURL = buildDriveFolderPickerURL({
+        clientID: args.clientID,
+        redirectURI: redirectUri,
+        state: args.state,
+        challenge: args.challenge,
+        loginHint: args.loginHint,
+      });
+      const timer = setTimeout(() => {
+        failPending(new GoogleAuthError("Folder choice timed out. Finish the prompt in the folder window."));
+      }, 300_000);
+      const pickWindow = openDrivePickWindow(() => {
+        if (pending?.window !== pickWindow) return;
+        const current = pending;
+        pending = null;
+        clearTimeout(current.timer);
+        current.server.close();
+        resolve(null);
+      });
+      pending = { reject, server, timer, window: pickWindow };
+      void pickWindow.loadURL(authURL).catch(() => {
+        failPending(new GoogleAuthError("Could not open the folder window."));
+      });
+    });
   });
 }
 

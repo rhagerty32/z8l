@@ -6,6 +6,7 @@ import {
 import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
+import { shownThreadMessages } from "../reactionRules";
 import { actions, conversationWaitingStatus, useAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
@@ -56,6 +57,7 @@ const INSPECTOR_KEYS = [
   "composing",
   "nav",
   "messages",
+  "draftAttachmentsByThread",
   "gmailLabels",
   "account",
   "google",
@@ -227,8 +229,25 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
   }
 
   const people = conversation.participantEmails.map((email) => personFor(state, email));
-  const threadMessages = state.messages[conversation.id] ?? [];
-  const files = uniqueFilesNow(threadMessages);
+  const threadMessages = shownThreadMessages(state.messages[conversation.id] ?? []);
+  const draftFiles = state.draftAttachmentsByThread[conversation.id] ?? [];
+  const files = uniqueFilesNow(
+    draftFiles.length && state.account
+      ? [
+          ...threadMessages,
+          {
+            id: `composer-files:${conversation.id}`,
+            conversationID: conversation.id,
+            from: state.account.email,
+            sentAt: "",
+            body: "",
+            recipientEmails: [],
+            attachments: draftFiles,
+            isDraft: true,
+          },
+        ]
+      : threadMessages,
+  );
   const labels = state.gmailLabels;
   const applied = new Set(conversation.userLabelIDs ?? []);
   const muted = isThreadMuted(conversation.id);

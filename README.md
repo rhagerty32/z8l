@@ -207,7 +207,7 @@ git push origin v0.1.0
 
 That workflow builds an Apple Silicon `.dmg`, plus the `.zip` the in-app updater downloads, and publishes them to [GitHub Releases](https://github.com/rhagerty32/z8l/releases). The updater reads `latest-mac.yml` from the latest release.
 
-A downloaded build has no `desktop/.env`. The workflow bakes the Google client ID and secret, the Supabase URL, the anon key, and the Slack client ID into the app. The Slack secret and the schedule ingest key stay in Supabase. The build stops if any of those values is missing.
+A downloaded build has no `desktop/.env`. The workflow bakes the Google client ID and secret, the Supabase URL, the anon key, the Slack client ID, and the Picker API key into the app. The Slack secret and the schedule ingest key stay in Supabase. The build stops if a required value is missing. The Picker key is optional. Without it, a downloaded copy can still create the z8l folder.
 
 Apple signing uses the same secret names as Tap. The team is Spot Parking, `Y334ZZ5CZ4`. With a Developer ID Application certificate set, the build is signed and notarized, so a downloaded copy opens without the Gatekeeper verification pause. Without that certificate, the release is still published and macOS treats the app as unsigned. The Apple Distribution certificate on this team is for the Mac App Store and will not notarize a GitHub download.
 
@@ -218,6 +218,7 @@ Apple signing uses the same secret names as Tap. The team is Spot Parking, `Y334
 | `SUPABASE_URL` | Public Supabase project URL. Required |
 | `SUPABASE_ANON_KEY` | Public anon key. Required |
 | `SLACK_CLIENT_ID` | Slack app client ID. Required |
+| `GOOGLE_PICKER_API_KEY` | Google Picker API key. Optional. **Choose another folder** needs it |
 | `APPLE_CERTIFICATE` | Base64 `.p12` of the Developer ID Application certificate |
 | `APPLE_CERTIFICATE_PASSWORD` | Password for that `.p12` |
 | `APPLE_SIGNING_IDENTITY` | `Spot Parking Inc. (Y334ZZ5CZ4)`. The `Developer ID Application:` prefix is removed if it is included |

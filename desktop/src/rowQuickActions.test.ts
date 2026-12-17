@@ -175,6 +175,7 @@ test("settings: hover actions and double-click sit on Threads", () => {
   assert.equal(general.includes("Double-click a thread"), false);
   const title = threads.indexOf(">Threads<");
   assert.ok(threads.indexOf("Double-click a thread") > title);
-  assert.ok(threads.indexOf("<SettingsRowQuick") > threads.indexOf("Double-click a thread"));
+  assert.ok(threads.indexOf("Middle-click a thread") > threads.indexOf("Double-click a thread"));
+  assert.ok(threads.indexOf("<SettingsRowQuick") > threads.indexOf("Middle-click a thread"));
   assert.match(read("components/SettingsRowQuick.tsx"), /Hover actions/);
 });

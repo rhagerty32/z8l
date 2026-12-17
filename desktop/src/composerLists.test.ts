@@ -61,6 +61,8 @@ test("typing - space becomes an indented bullet list", () => {
   const list = root.querySelector("ul");
   assert.ok(list);
   assert.equal(list.style.listStyleType, "disc");
+  assert.equal(list.style.paddingLeft, "1.4em");
+  assert.equal(list.style.listStylePosition, "inside");
   assert.equal(list.querySelectorAll("li").length, 1);
   assert.equal(root.querySelector("div"), null);
 });
@@ -73,6 +75,8 @@ test("typing 1. space becomes a numbered list, and a later number keeps its star
   const list = root.querySelector("ol");
   assert.ok(list);
   assert.equal(list.style.listStyleType, "decimal");
+  assert.equal(list.style.paddingLeft, "1.4em");
+  assert.equal(list.style.listStylePosition, "inside");
   assert.equal(list.getAttribute("start"), "3");
 });
 

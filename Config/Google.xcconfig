@@ -1,0 +1,6 @@
+// iOS-type OAuth client from Google Cloud Console.
+// Web client fields (JavaScript origins, authorized redirect URIs) are not used.
+// See Config/Google.xcconfig.example for the values to paste.
+
+GOOGLE_CLIENT_ID = 109569948385-64m790rm1at2jhlfaij2o6hbj670oolo.apps.googleusercontent.com
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.109569948385-64m790rm1at2jhlfaij2o6hbj670oolo

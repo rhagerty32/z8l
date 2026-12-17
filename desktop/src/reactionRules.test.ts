@@ -6,6 +6,7 @@ import {
   reactionBlockFor,
   reactionEmailsFor,
   reactionRecipients,
+  shownThreadMessages,
   visibleThreadMessages,
 } from "./reactionRules.ts";
 import { reactionChipsFor } from "./reactionChips.ts";
@@ -32,6 +33,8 @@ test("a reply draft stays out of the thread once a real message is there", () =>
   const scheduled = msg("s1", { isDraft: true, scheduledAt: "2026-12-12T15:00:00Z" });
   assert.deepEqual(visibleThreadMessages([sent, draft, scheduled]).map((m) => m.id), ["m1", "s1"]);
   assert.deepEqual(visibleThreadMessages([draft]).map((m) => m.id), ["d1"]);
+  assert.deepEqual(shownThreadMessages([sent, draft]).map((m) => m.id), ["m1"]);
+  assert.deepEqual(shownThreadMessages([draft]).map((m) => m.id), []);
 });
 
 test("reaction emails that point at a message in the thread are hidden; orphans stay", () => {

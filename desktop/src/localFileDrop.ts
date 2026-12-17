@@ -1,4 +1,5 @@
 import { attachmentDragFromEvent } from "./attachmentDrag.ts";
+import { desktopAPI } from "./desktopApi.ts";
 import type { Attachment } from "./types.ts";
 
 export type ThreadDrop = "attachment" | "file" | "invalid" | "reject";
@@ -21,39 +22,28 @@ export type OsDragPreview = {
   count: number;
   bytes: number;
   blocked: boolean;
+  /** Largest file already listed. Zero while Finder has not handed over sizes. */
+  maxBytes: number;
 };
 
-/** What the pointer is carrying. Sizes are filled in when the browser has already handed over the files. */
+/**
+ * What the pointer is carrying.
+ * File items are counted and not opened. Opening them during the drag clears the drop on macOS.
+ */
 export function previewOsDrag(data: { files?: ArrayLike<File>; items?: ArrayLike<DropItem> } | null): OsDragPreview {
-  if (!data) return { count: 0, bytes: 0, blocked: false };
+  if (!data) return { count: 0, bytes: 0, blocked: false, maxBytes: 0 };
   const items = data.items ? Array.from(data.items).filter((item) => item.kind === "file") : [];
-  let count = 0;
-  let bytes = 0;
-  let blocked = false;
-  if (items.length) {
-    for (const item of items) {
-      const entry = item.webkitGetAsEntry?.() ?? null;
-      if (entry?.isDirectory) {
-        blocked = true;
-        continue;
-      }
-      const file = item.getAsFile?.() ?? null;
-      const name = file?.name || entry?.name || "";
-      if (name && isBlockedLocalFile({ name })) blocked = true;
-      if (file || name) {
-        count += 1;
-        bytes += file?.size ?? 0;
-      }
-    }
-    if (count || blocked) return { count, bytes, blocked };
-  }
   const files = data.files ? Array.from(data.files) : [];
+  let bytes = 0;
+  let maxBytes = 0;
+  let blocked = false;
   for (const file of files) {
-    count += 1;
     bytes += file.size;
+    if (file.size > maxBytes) maxBytes = file.size;
     if (isBlockedLocalFile(file)) blocked = true;
   }
-  return { count, bytes, blocked };
+  if (items.length) return { count: items.length, bytes, blocked: false, maxBytes };
+  return { count: files.length, bytes, blocked, maxBytes };
 }
 
 export function formatByteSize(bytes: number): string {
@@ -68,6 +58,18 @@ type DropItem = {
   getAsFile?: () => File | null;
   webkitGetAsEntry?: () => { isDirectory?: boolean; name?: string } | null;
 };
+
+/**
+ * A Finder drag the window should accept.
+ * macOS often hides the type list until the drop, so an empty list still counts.
+ * A message attachment leaving this app does not.
+ */
+export function shouldClaimOsFileDrag(data: DataTransfer | null): boolean {
+  if (!data || attachmentDragFromEvent(data)) return false;
+  const types = data.types ? Array.from(data.types) : [];
+  if (types.includes("Files")) return true;
+  return types.length === 0;
+}
 
 /** A Finder, Desktop, or Dock file drag. An attachment leaving this app is not one. */
 export function dragOffersOsFiles(data: DataTransfer | null): boolean {
@@ -84,31 +86,57 @@ export function classifyThreadDrop(data: DataTransfer | null, conversationID: st
   const drag = attachmentDragFromEvent(data);
   if (drag) return drag.message?.conversationID === conversationID ? "reject" : "attachment";
   const types = data.types ? Array.from(data.types) : [];
-  if (types.includes("Files")) return "file";
+  if (types.includes("Files") || types.length === 0) return "file";
   return null;
+}
+
+export type OsDropRead = {
+  files: File[];
+  refusal: "folder" | "program" | null;
+};
+
+function itemEntry(item: DropItem): { isDirectory?: boolean; name?: string } | null {
+  try {
+    return item.webkitGetAsEntry?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Files in an OS drop. Folders and programs are left out. The file list is copied before any item is opened. */
+export function readOsDrop(data: { files?: ArrayLike<File>; items?: ArrayLike<DropItem> }): OsDropRead {
+  const listed = data.files ? Array.from(data.files) : [];
+  const items = data.items ? Array.from(data.items).filter((item) => item.kind === "file") : [];
+  const directories = new Set<string>();
+  let files: File[] = [];
+  if (listed.length) {
+    for (const item of items) {
+      const entry = itemEntry(item);
+      if (entry?.isDirectory) directories.add(entry.name ?? "");
+    }
+    files = listed.filter((file) => !directories.has(file.name));
+  } else {
+    for (const item of items) {
+      const entry = itemEntry(item);
+      if (entry?.isDirectory) {
+        directories.add(entry.name ?? "");
+        continue;
+      }
+      const file = item.getAsFile?.() ?? null;
+      if (file) files.push(file);
+    }
+  }
+  const programs = files.filter((file) => isBlockedLocalFile(file));
+  files = files.filter((file) => !isBlockedLocalFile(file));
+  let refusal: OsDropRead["refusal"] = null;
+  if (!files.length && directories.size) refusal = "folder";
+  else if (!files.length && programs.length) refusal = "program";
+  return { files, refusal };
 }
 
 /** Files in an OS drop. Folders are skipped. */
 export function filesFromOsDrop(data: { files?: ArrayLike<File>; items?: ArrayLike<DropItem> }): File[] {
-  const items = data.items ? Array.from(data.items).filter((item) => item.kind === "file") : [];
-  if (items.length) {
-    const files: File[] = [];
-    let decided = false;
-    for (const item of items) {
-      const entry = item.webkitGetAsEntry?.() ?? null;
-      if (entry?.isDirectory) {
-        decided = true;
-        continue;
-      }
-      const file = item.getAsFile?.() ?? null;
-      if (file) {
-        decided = true;
-        files.push(file);
-      }
-    }
-    if (decided) return files;
-  }
-  return data.files ? Array.from(data.files) : [];
+  return readOsDrop(data).files;
 }
 
 export function readFileAsDataURL(file: Blob): Promise<string> {
@@ -120,40 +148,100 @@ export function readFileAsDataURL(file: Blob): Promise<string> {
   });
 }
 
-/** The same attachment record the paperclip button stores on a draft. */
-export async function attachmentsFromLocalFiles(files: readonly File[]): Promise<Attachment[]> {
-  const added: Attachment[] = [];
-  for (const file of files) {
+type LocalBytes =
+  | { dataURL: string; filename: string; mimeType: string; byteCount: number }
+  | "too-large"
+  | "skip";
+
+async function bytesForLocalFile(file: File): Promise<LocalBytes> {
+  const read = typeof window === "undefined" ? null : desktopAPI()?.readDroppedFile;
+  if (read) {
     try {
-      const dataURL = await readFileAsDataURL(file);
-      if (!dataURL) continue;
-      added.push({
-        id: crypto.randomUUID(),
-        filename: file.name || "File",
-        byteCount: file.size,
-        kind: file.type.startsWith("image/") ? "image" : "file",
-        ...(file.type ? { mimeType: file.type } : {}),
-        dataURL,
-      });
+      const result = await read(file);
+      if (result?.ok) {
+        return {
+          dataURL: result.dataURL,
+          filename: result.name || file.name || "File",
+          mimeType: result.mimeType || file.type,
+          byteCount: result.byteCount || file.size,
+        };
+      }
+      if (result && !result.ok && result.reason === "too-large") return "too-large";
+      if (result && !result.ok && result.reason === "folder") return "skip";
     } catch {
-      continue;
+      /* the blob below is the fallback */
     }
   }
-  return added;
+  try {
+    const dataURL = await readFileAsDataURL(file);
+    if (!dataURL) return "skip";
+    return {
+      dataURL,
+      filename: file.name || "File",
+      mimeType: file.type,
+      byteCount: file.size,
+    };
+  } catch {
+    return "skip";
+  }
+}
+
+export type LocalAttachResult = {
+  added: Attachment[];
+  tooLarge: boolean;
+};
+
+/** The same attachment record the paperclip button stores on a draft. */
+export async function attachmentsFromLocalFiles(files: readonly File[]): Promise<LocalAttachResult> {
+  const added: Attachment[] = [];
+  let tooLarge = false;
+  for (const file of files) {
+    const bytes = await bytesForLocalFile(file);
+    if (bytes === "too-large") {
+      tooLarge = true;
+      continue;
+    }
+    if (bytes === "skip") continue;
+    const mimeType = bytes.mimeType || file.type;
+    added.push({
+      id: crypto.randomUUID(),
+      filename: bytes.filename || "File",
+      byteCount: bytes.byteCount,
+      kind: mimeType.startsWith("image/") ? "image" : "file",
+      ...(mimeType ? { mimeType } : {}),
+      dataURL: bytes.dataURL,
+    });
+  }
+  return { added, tooLarge };
 }
 
 let guardInstalled = false;
+
+/**
+ * Let the page receive a Finder drop.
+ * `dropEffect` stays `copy`. macOS cancels the drop when dragover says `none`.
+ * The drop event still reaches the draft. This only stops the window from navigating to the file.
+ */
+export function claimOsFileDrag(event: {
+  type: string;
+  dataTransfer: DataTransfer | null;
+  preventDefault(): void;
+}): void {
+  if (!shouldClaimOsFileDrag(event.dataTransfer)) return;
+  event.preventDefault();
+  if (event.type === "drop" || !event.dataTransfer) return;
+  event.dataTransfer.dropEffect = "copy";
+}
 
 /** Let the page receive OS file drops, and keep the window from opening the file itself. */
 export function installOsFileDragGuard(): void {
   if (guardInstalled || typeof document === "undefined") return;
   guardInstalled = true;
-  const guard = (event: DragEvent) => {
-    if (!dragOffersOsFiles(event.dataTransfer)) return;
-    event.preventDefault();
-    if (event.type !== "drop" && event.dataTransfer) event.dataTransfer.dropEffect = "none";
-  };
+  const guard = (event: DragEvent) => claimOsFileDrag(event);
   document.addEventListener("dragenter", guard, true);
   document.addEventListener("dragover", guard, true);
   document.addEventListener("drop", guard, true);
+  // The draft editor sets dropEffect to none after the capture pass. Set copy again on the way out.
+  window.addEventListener("dragenter", guard, false);
+  window.addEventListener("dragover", guard, false);
 }

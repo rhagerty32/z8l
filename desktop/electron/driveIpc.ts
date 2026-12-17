@@ -1,0 +1,216 @@
+import { ipcMain } from "electron";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { googleConfig } from "./config.js";
+import { createDriveFolder, DRIVE_FILE_SCOPE, DRIVE_SCOPE, listDriveFolders, listDriveShares, listSharedDrives, readDriveItem, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile } from "./driveApi.js";
+import { DROPPED_FILE_MAX_BYTES } from "./droppedFile.js";
+import { mimeFromFilename } from "./clipboardFiles.js";
+import { GoogleAuthError, grantScopes, pickDriveFolder, validAccessToken } from "./oauth.js";
+
+export type DriveIpcOk<T> = { ok: true } & T;
+export type DriveIpcFail = { ok: false; error: string; reason?: "no-key" };
+
+function fail(error: unknown, reason?: "no-key"): DriveIpcFail {
+  if (error instanceof GoogleAuthError) return { ok: false, error: error.message, reason };
+  if (error instanceof Error && error.message) return { ok: false, error: error.message, reason };
+  return { ok: false, error: "Drive request failed.", reason };
+}
+
+async function driveToken(): Promise<string> {
+  await grantScopes([DRIVE_FILE_SCOPE]);
+  return validAccessToken();
+}
+
+async function driveBrowseToken(): Promise<string> {
+  await grantScopes([DRIVE_FILE_SCOPE, DRIVE_SCOPE]);
+  return validAccessToken();
+}
+
+function emailOf(value: unknown): string {
+  if (typeof value === "string") return value.trim().toLowerCase();
+  if (!value || typeof value !== "object") return "";
+  const email = (value as { email?: unknown }).email;
+  return typeof email === "string" ? email.trim().toLowerCase() : "";
+}
+
+function roleOf(value: unknown): "reader" | "commenter" | "writer" {
+  if (!value || typeof value !== "object") return "reader";
+  const role = (value as { role?: unknown }).role;
+  if (role === "commenter" || role === "writer") return role;
+  return "reader";
+}
+
+function readersOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    const email = emailOf(item);
+    if (!email.includes("@") || email.includes(" ") || out.includes(email)) continue;
+    out.push(email);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+function sharesOf(value: unknown): Array<{ email: string; role: "reader" | "commenter" | "writer" }> {
+  if (!Array.isArray(value)) return [];
+  const out: Array<{ email: string; role: "reader" | "commenter" | "writer" }> = [];
+  for (const item of value) {
+    const email = emailOf(item);
+    if (!email.includes("@") || email.includes(" ") || out.some((share) => share.email === email)) continue;
+    out.push({ email, role: roleOf(item) });
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+export function registerDriveIpc(): void {
+  ipcMain.handle("z8l:drive-picker-configured", () => googleConfig.clientID() != null);
+
+  ipcMain.handle("z8l:drive-ensure-folder", async (_event, name: unknown, parent: unknown) => {
+    const folderName = typeof name === "string" ? name : "z8l";
+    const parentId = parent && typeof parent === "object" && typeof (parent as { parentId?: unknown }).parentId === "string"
+      ? (parent as { parentId: string }).parentId
+      : undefined;
+    try {
+      const token = parentId ? await driveBrowseToken() : await driveToken();
+      const folder = await createDriveFolder({ token }, { name: folderName, parentId });
+      return { ok: true as const, ...folder };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-list-folders", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { parentId?: unknown; driveId?: unknown }) : {};
+    const parentId = typeof input.parentId === "string" ? input.parentId : "root";
+    const driveId = typeof input.driveId === "string" ? input.driveId : undefined;
+    try {
+      const token = await driveBrowseToken();
+      const folders = await listDriveFolders({ token }, parentId, driveId);
+      return { ok: true as const, folders };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-search-folders", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { query?: unknown; space?: unknown }) : {};
+    const query = typeof input.query === "string" ? input.query : "";
+    const space = input.space === "shared" ? "shared" : "my";
+    try {
+      const token = await driveBrowseToken();
+      const folders = await searchDriveFolders({ token }, query, space);
+      return { ok: true as const, folders };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-list-drives", async () => {
+    try {
+      const token = await driveBrowseToken();
+      const drives = await listSharedDrives({ token });
+      return { ok: true as const, drives };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-pick-folder", async () => {
+    try {
+      const picked = await pickDriveFolder();
+      if (!picked) return { ok: true as const, folder: null };
+      const item = await readDriveItem({ token: picked.accessToken }, picked.id);
+      if (item.mimeType !== "application/vnd.google-apps.folder") {
+        return { ok: false as const, error: "Choose a folder." };
+      }
+      return { ok: true as const, folder: { id: item.id, name: item.name } };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-sync-share", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { fileIds?: unknown; readers?: unknown }) : {};
+    const fileIds = Array.isArray(input.fileIds) ? input.fileIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
+    if (!fileIds.length) return { ok: true as const };
+    try {
+      const token = await driveToken();
+      const readers = readersOf(input.readers);
+      for (const fileId of fileIds.slice(0, 20)) {
+        await syncDriveReaders({ token }, { fileId, readers });
+      }
+      return { ok: true as const };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-list-shares", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { fileId?: unknown }) : {};
+    const fileId = typeof input.fileId === "string" ? input.fileId.trim() : "";
+    if (!fileId) return { ok: false as const, error: "Couldn't read that file." };
+    try {
+      const token = await driveToken();
+      const people = await listDriveShares({ token }, fileId);
+      return { ok: true as const, people };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-set-share", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { fileId?: unknown; email?: unknown; role?: unknown }) : {};
+    const fileId = typeof input.fileId === "string" ? input.fileId.trim() : "";
+    const email = emailOf(input.email);
+    if (!fileId || !email.includes("@")) return { ok: false as const, error: "Couldn't update that person's access." };
+    try {
+      const token = await driveToken();
+      await setDriveShareRole({ token }, { fileId, email, role: roleOf(input) });
+      return { ok: true as const };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  ipcMain.handle("z8l:drive-upload", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { filePath?: unknown; parentId?: unknown; readers?: unknown; uploadId?: unknown }) : {};
+    const filePath = typeof input.filePath === "string" ? input.filePath : "";
+    const parentId = typeof input.parentId === "string" ? input.parentId.trim() : "";
+    if (!filePath || filePath.includes("\0") || !parentId) return { ok: false as const, error: "Couldn't upload that file." };
+    try {
+      const resolved = path.resolve(filePath);
+      const info = await stat(resolved);
+      if (info.isDirectory()) return { ok: false as const, error: "Folders can't be attached." };
+      if (!info.isFile()) return { ok: false as const, error: "Couldn't read that file." };
+      if (info.size > DROPPED_FILE_MAX_BYTES) return { ok: false as const, error: "That file is too large to upload." };
+      const body = new Uint8Array(await readFile(resolved));
+      const name = path.basename(resolved) || "File";
+      // A folder the user already has is outside drive.file. The same Drive scope that lists it can write into it.
+      const token = await driveBrowseToken();
+      const sender = _event.sender;
+      const uploaded = await uploadDriveFile(
+        { token },
+        {
+          name,
+          mimeType: mimeFromFilename(name),
+          body,
+          parentId,
+          onProgress: (loaded, total) => {
+            if (sender.isDestroyed()) return;
+            sender.send("z8l:drive-upload-progress", {
+              uploadId: typeof input.uploadId === "string" ? input.uploadId : "",
+              loaded,
+              total,
+            });
+          },
+        },
+      );
+      const share = await shareDriveFile({ token }, { fileId: uploaded.id, shares: sharesOf(input.readers) });
+      return { ok: true as const, url: uploaded.url, name: uploaded.name, shared: share.shared, rejected: share.rejected };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+}

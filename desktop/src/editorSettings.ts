@@ -116,6 +116,12 @@ export function editorHasContent(html: string): boolean {
   return /<img\b/i.test(html);
 }
 
+/** A blank draft can show the reply suggestion. A list or heading is already a draft. */
+export function replySuggestionFits(html: string): boolean {
+  if (editorHasContent(html)) return false;
+  return !/<(?:ol|ul|blockquote|pre|h[1-6])\b/i.test(html);
+}
+
 /** A send needs writing or at least one file. Either one is enough. */
 export function editorCanSend(html: string, attachmentCount = 0): boolean {
   return editorHasContent(html) || attachmentCount > 0;

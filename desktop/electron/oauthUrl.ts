@@ -32,3 +32,33 @@ export function buildAuthorizationURL(args: AuthorizationArgs): string {
   }
   return url.toString();
 }
+
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+
+/**
+ * Desktop folder picker. Google requires this in the system browser, with only the drive.file
+ * scope. Other scopes on this URL make the picker refuse the request.
+ */
+export function buildDriveFolderPickerURL(args: {
+  clientID: string;
+  redirectURI: string;
+  state: string;
+  challenge: string;
+  loginHint: string;
+}): string {
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.searchParams.set("client_id", args.clientID);
+  url.searchParams.set("redirect_uri", args.redirectURI);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", DRIVE_FILE_SCOPE);
+  url.searchParams.set("state", args.state);
+  url.searchParams.set("code_challenge", args.challenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  url.searchParams.set("access_type", "online");
+  url.searchParams.set("prompt", "consent");
+  url.searchParams.set("login_hint", args.loginHint);
+  url.searchParams.set("trigger_onepick", "true");
+  url.searchParams.set("allow_folder_selection", "true");
+  url.searchParams.set("mimetypes", "application/vnd.google-apps.folder");
+  return url.toString();
+}

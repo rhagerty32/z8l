@@ -22,8 +22,12 @@ import { Avatar } from "./Avatar";
 import { ComposerAttachmentChip } from "./AttachmentViews";
 import { ComposerColorMenus } from "./ComposerColorMenus";
 import { ComposerLinkMenu } from "./ComposerLinkMenu";
+import { ContextMenu, MenuItem } from "./ContextMenu";
 import { ReplyModeMenu } from "./ReplyModeMenu";
 import { applyComposerLink, selectionLinkDraft } from "../composerLink";
+import { driveFileIdFromUrl, driveReaders } from "../driveDrop";
+import { givenNameFrom } from "../person";
+import { DriveLinkAccess } from "./DriveLinkAccess";
 import { presetPaint, type ComposeColorPresetId } from "../composeColors";
 import {
   canCommitSlash,
@@ -98,11 +102,13 @@ import {
   editorCanSend,
   editorHasContent,
   editorPlainText,
+  replySuggestionFits,
   getEditorSettings,
   subscribeEditorSettings,
   type HeadingTag,
 } from "../editorSettings";
 import { clipboardOffersFile, filesFromClipboard, isPlainPaste, pastedImageTag, plainToHtml, sanitizePastedHtml } from "../composerPaste";
+import { pushActionToast } from "../actionToast";
 import { attachmentsFromLocalFiles, GMAIL_ATTACHMENT_LIMIT, readFileAsDataURL } from "../localFileDrop";
 import { desktopAPI } from "../desktopApi";
 import {
@@ -543,6 +549,10 @@ export function Composer({
   const markdownPrimaryRef = useRef<HTMLButtonElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const savedSelection = useRef<Range | null>(null);
+  const linkRange = useRef<Range | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; fileId: string | null } | null>(null);
+  const [accessMenu, setAccessMenu] = useState<{ x: number; y: number; fileId: string } | null>(null);
+  const [linkEditToken, setLinkEditToken] = useState(0);
   const syncRaf = useRef<number | undefined>(undefined);
   const typingFormats = useRef<InlineFlags>({ ...emptyInlineFlags });
   const typingPaint = useRef<TypingPaint>({ ...emptyTypingPaint });
@@ -1468,8 +1478,11 @@ export function Composer({
 
   const addFiles = async (fileList: FileList | File[] | null) => {
     if (!fileList || !onPendingAttachmentsChange) return;
-    const added = await attachmentsFromLocalFiles(Array.from(fileList));
-    if (!added.length) return;
+    const { added, tooLarge } = await attachmentsFromLocalFiles(Array.from(fileList));
+    if (!added.length) {
+      if (tooLarge) pushActionToast({ verb: "That file is too large to attach", undoable: false, tone: "error" });
+      return;
+    }
     onPendingAttachmentsChange([...pendingAttachments, ...added]);
     setAttachWarn(false);
     attachOverride.current = false;
@@ -1709,9 +1722,10 @@ export function Composer({
     return () => window.cancelAnimationFrame(frame);
   }, [discardOpen]);
 
-  const suggestionReady = Boolean(suggestionHtml && isEmptyHtml(value));
+  const suggestionFits = replySuggestionFits(value);
+  const suggestionReady = Boolean(suggestionHtml && suggestionFits);
   const suggestionPlaceholder =
-    suggestionPending && isEmptyHtml(value) && !suggestionHtml
+    suggestionPending && suggestionFits && !suggestionHtml
       ? "Writing a reply…"
       : suggestionReady && suggestionHtml
         ? previewFromHTML(suggestionHtml).replace(/\s+/g, " ")
@@ -2142,6 +2156,20 @@ export function Composer({
               const link = e.target instanceof Element ? e.target.closest("a.z8l-mention") : null;
               if (link && e.currentTarget.contains(link)) e.preventDefault();
             }}
+            onContextMenu={(e) => {
+              const link = e.target instanceof Element ? e.target.closest("a") : null;
+              if (!link || !e.currentTarget.contains(link) || link.classList.contains("z8l-mention")) return;
+              e.preventDefault();
+              const range = document.createRange();
+              range.selectNodeContents(link);
+              const selection = window.getSelection();
+              selection?.removeAllRanges();
+              selection?.addRange(range);
+              const saved = range.cloneRange();
+              savedSelection.current = saved;
+              linkRange.current = saved;
+              setLinkMenu({ x: e.clientX, y: e.clientY, fileId: driveFileIdFromUrl(link.getAttribute("href") ?? "") });
+            }}
             onMouseOver={(e) => {
               const link = e.target instanceof Element ? e.target.closest("a.z8l-mention") : null;
               if (!link || !e.currentTarget.contains(link)) {
@@ -2167,20 +2195,19 @@ export function Composer({
             onKeyDownCapture={(e) => {
               const editor = ref.current;
               if (editor && (eventMatchesShortcut(e, "undo") || eventMatchesShortcut(e, "redo"))) {
-                e.preventDefault();
-                e.stopPropagation();
                 const restored = eventMatchesShortcut(e, "undo")
                   ? history.current.undo(editor)
                   : history.current.redo(editor);
-                if (restored) {
-                  emitChange();
+                if (!restored) return;
+                e.preventDefault();
+                e.stopPropagation();
+                emitChange();
+                history.current.reselect(editor);
+                syncTypingFromCaret();
+                window.requestAnimationFrame(() => {
                   history.current.reselect(editor);
                   syncTypingFromCaret();
-                  window.requestAnimationFrame(() => {
-                    history.current.reselect(editor);
-                    syncTypingFromCaret();
-                  });
-                }
+                });
                 return;
               }
               if (markdownPasteOpen || attachWarn || slashOpen || mentionOpen) return;
@@ -2823,8 +2850,10 @@ export function Composer({
                   <span className="composer-toolbar-sep" aria-hidden />
                   <div className="composer-toolbar-group">
                     <ComposerLinkMenu
+                      openToken={linkEditToken}
                       onMouseDown={captureSelection}
                       readDraft={() => {
+                        if (linkRange.current) savedSelection.current = linkRange.current.cloneRange();
                         restoreSelection();
                         const el = ref.current;
                         return el ? selectionLinkDraft(el) : { text: "", href: "" };
@@ -2836,10 +2865,56 @@ export function Composer({
                         el.focus();
                         restoreSelection();
                         const ok = applyComposerLink(el, href, text);
-                        if (ok) emitHtmlChange();
+                        if (ok) {
+                          linkRange.current = null;
+                          emitHtmlChange();
+                        }
                         return ok;
                       }}
                     />
+                    {linkMenu ? (
+                      <ContextMenu x={linkMenu.x} y={linkMenu.y} onClose={() => setLinkMenu(null)}>
+                        <MenuItem
+                          onClick={() => {
+                            setLinkMenu(null);
+                            setLinkEditToken((token) => token + 1);
+                          }}
+                        >
+                          Edit link
+                        </MenuItem>
+                        {linkMenu.fileId ? (
+                          <MenuItem
+                            onClick={() => {
+                              const fileId = linkMenu.fileId;
+                              const point = { x: linkMenu.x, y: linkMenu.y };
+                              setLinkMenu(null);
+                              if (fileId) setAccessMenu({ ...point, fileId });
+                            }}
+                          >
+                            Edit access
+                          </MenuItem>
+                        ) : null}
+                      </ContextMenu>
+                    ) : null}
+                    {accessMenu ? (
+                      <DriveLinkAccess
+                        fileId={accessMenu.fileId}
+                        x={accessMenu.x}
+                        y={accessMenu.y}
+                        people={driveReaders(addressing?.to ?? [], addressing?.cc ?? []).map((email) => {
+                          const known = people?.find((person) => person.email.toLowerCase() === email);
+                          const name = givenNameFrom(known?.name || email);
+                          return {
+                            email,
+                            name: name || email,
+                            pictureURL: known?.pictureURL,
+                            initials: known?.initials,
+                            color: known?.color,
+                          };
+                        })}
+                        onClose={() => setAccessMenu(null)}
+                      />
+                    ) : null}
                     <ComposerColorMenus
                       color={formatState.color}
                       background={formatState.background}

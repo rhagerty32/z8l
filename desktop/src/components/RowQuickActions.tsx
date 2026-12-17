@@ -65,6 +65,19 @@ export function resolveQuick(
   return { ...meta, icon: iconFor(meta.icon), run: runs[meta.run] };
 }
 
+/** Run one quick action on the row, or on the checked set when the row is checked. */
+export function runRowQuick(
+  action: RowQuickAction,
+  conversation: Conversation,
+  todoLabelId: string | null,
+  anchor: HTMLElement,
+): boolean {
+  const resolved = resolveQuick(action, conversation, todoLabelId);
+  if (!resolved || resolved.disabled) return false;
+  resolved.run(idsTouching(conversation.id), anchor);
+  return true;
+}
+
 /** Two stacked icon buttons, absolutely placed in the row's 30px left gutter. Never in the tab order; never moves layout. */
 export function RowQuickActions({ conversation }: { conversation: Conversation }) {
   const prefs = useAppPrefs();

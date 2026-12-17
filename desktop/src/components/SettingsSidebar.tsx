@@ -9,7 +9,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "team", label: "Team members", keywords: "teammates domain work email people alignment right side", icon: UsersRound },
   { id: "theme", label: "Appearance", keywords: "theme color window gradient icon thread studio bubbles", icon: SunMoon },
   { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder", icon: PanelLeft },
-  { id: "threadlist", label: "Threads", keywords: "thread list rows inbox sort z8l gmail double-click double click hover actions gutter rename archive unread pop out preset classic subject first compact conversation custom preview density read dot bold background avatars attachment reply count", icon: List },
+  { id: "threadlist", label: "Threads", keywords: "thread list rows inbox sort z8l gmail double-click double click middle-click middle click wheel read unread archive trash delete todo hover actions gutter rename pop out preset classic subject first compact conversation custom preview density read dot bold background avatars attachment reply count", icon: List },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard rebind chords keys", icon: Keyboard },
   { id: "labels", label: "Labels", keywords: "tags color hotkey", icon: Tag },
   { id: "slash", label: "Slash commands", keywords: "snippets commands quote", icon: Slash },

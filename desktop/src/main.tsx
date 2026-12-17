@@ -20,12 +20,14 @@ import "./invites/invites.css";
 import "./smartCards/smartcards.css";
 import "./esign/esign.css";
 import { initScrollFade } from "./scrollFade";
+import { installUnclaimedOsFileDrop } from "./attachmentDrop";
 import { installOsFileDragGuard } from "./localFileDrop";
 import { installProfile } from "./profile";
 import { installGridPinch } from "./gridPinch";
 
 initScrollFade();
 installOsFileDragGuard();
+installUnclaimedOsFileDrop();
 installProfile();
 installGridPinch();
 

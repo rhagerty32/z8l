@@ -223,6 +223,7 @@ export function ActionToasts() {
           className={[
             leaving ? "action-toast is-leaving" : "action-toast",
             toast.layout === "todo-removed" ? "is-todo-removed" : "",
+            toast.detail || toast.secondary ? "is-ask" : "",
           ]
             .filter(Boolean)
             .join(" ")}
@@ -235,7 +236,7 @@ export function ActionToasts() {
           onClick={(event) => {
             if (leaving) return;
             const target = event.target;
-            if (target instanceof Element && target.closest(".action-toast-undo")) return;
+            if (target instanceof Element && target.closest(".action-toast-button")) return;
             dismissActionToast(toast.id);
             restoreReturn();
           }}
@@ -252,8 +253,8 @@ export function ActionToasts() {
               if (event.target !== event.currentTarget) return;
               event.preventDefault();
               returnTo = null;
-              if (toast.action) {
-                dismissActionToast(toast.id);
+              if (toast.action && !toast.action.disabled) {
+                if (!toast.action.keep) dismissActionToast(toast.id);
                 toast.action.run();
                 return;
               }
@@ -261,29 +262,85 @@ export function ActionToasts() {
             }
           }}
         >
-          {toast.layout === "todo-removed" ? (
-            <span className="action-toast-lead" aria-hidden>
-              <Icon name="todoCircleCheck" size={15} />
-            </span>
-          ) : null}
-          <p className="action-toast-copy">
-            {toast.tone === "busy" && toast.progress !== "indeterminate" ? <ToastSpinner /> : null}
-            {toastCopy(toast.verb, toast.count)}
-          </p>
+          {toast.detail || toast.secondary ? (
+            <div className="action-toast-ask">
+              {toast.lead === "star" ? (
+                <span className="action-toast-lead is-star" aria-hidden>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.8 6.1 20.7l1.2-6.6L2.5 9.5l6.6-.9L12 2.5z" />
+                  </svg>
+                </span>
+              ) : null}
+              <p className="action-toast-copy">
+                <span className="action-toast-title">{toast.verb}</span>
+                {toast.detail ? <span className="action-toast-detail">{toast.detail}</span> : null}
+              </p>
+            </div>
+          ) : (
+            <>
+              {toast.layout === "todo-removed" ? (
+                <span className="action-toast-lead" aria-hidden>
+                  <Icon name="todoCircleCheck" size={15} />
+                </span>
+              ) : null}
+              <p className="action-toast-copy">
+                {toast.tone === "busy" && toast.progress !== "indeterminate" ? <ToastSpinner /> : null}
+                {toastCopy(toast.verb, toast.count)}
+              </p>
+            </>
+          )}
           {toast.layout === "todo-removed" && (toast.action || toast.undoable) ? (
             <span className="action-toast-divider" aria-hidden />
           ) : null}
-          {toast.action ? (
+          {toast.detail || toast.secondary ? (
+            toast.action || toast.secondary ? (
+            <div className="action-toast-actions">
+              {toast.secondary ? (
+                <button
+                  type="button"
+                  className="action-toast-undo action-toast-button is-ghost"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    returnTo = null;
+                    dismissActionToast(toast.id);
+                    toast.secondary?.run();
+                  }}
+                >
+                  {toast.secondary.label}
+                </button>
+              ) : null}
+              {toast.action ? (
+                <button
+                  type="button"
+                  className={["action-toast-undo", "action-toast-button", toast.action.paint ? `is-${toast.action.paint}` : ""].filter(Boolean).join(" ")}
+                  data-toast-retry=""
+                  disabled={toast.action.disabled}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (toast.action?.disabled) return;
+                    returnTo = null;
+                    if (!toast.action?.keep) dismissActionToast(toast.id);
+                    toast.action?.run();
+                  }}
+                >
+                  {toast.action.label}
+                </button>
+              ) : null}
+            </div>
+            ) : null
+          ) : toast.action ? (
             <button
               type="button"
-              className="action-toast-undo"
+              className="action-toast-undo action-toast-button"
               data-toast-retry=""
+              disabled={toast.action.disabled}
               aria-label={sidebarAnchor ? toast.action.label : undefined}
               title={sidebarAnchor ? toast.action.label : undefined}
               onClick={(event) => {
                 event.stopPropagation();
+                if (toast.action?.disabled) return;
                 returnTo = null;
-                dismissActionToast(toast.id);
+                if (!toast.action?.keep) dismissActionToast(toast.id);
                 toast.action?.run();
               }}
             >
@@ -295,7 +352,7 @@ export function ActionToasts() {
           ) : toast.undoable ? (
             <button
               type="button"
-              className="action-toast-undo"
+              className="action-toast-undo action-toast-button"
               data-toast-undo=""
               aria-label={sidebarAnchor ? "Undo" : undefined}
               title={sidebarAnchor ? "Undo" : undefined}

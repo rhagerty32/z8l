@@ -10,6 +10,11 @@ export const ERROR_TOAST_MS = 10_000;
 export type ToastAction = {
   label: string;
   run: () => void;
+  /** Leave the toast up. The star button updates it in place. */
+  keep?: boolean;
+  disabled?: boolean;
+  /** Filled color for an ask button. */
+  paint?: "star" | "baja";
 };
 
 export type ActionToast = {
@@ -17,18 +22,26 @@ export type ActionToast = {
   verb: string;
   count: number;
   undoable: boolean;
+  /** Second line under the title. */
+  detail?: string;
   /** Figma-specific toast chrome (icon, divider, undo keycap). */
   layout?: "todo-removed";
+  /** A star mark beside the title. */
+  lead?: "star";
+  /** Stays until it is dismissed, without the busy spinner. */
+  hold?: boolean;
   /** A failure stays longer and offers Retry. A busy toast stays until it is dismissed. */
   tone?: "error" | "busy";
   /** Indeterminate bar for work that has no byte count, such as fetching an attachment. */
   progress?: "indeterminate";
   action?: ToastAction;
+  secondary?: ToastAction;
 };
 
 type Toast = ActionToast & {
   expiresAt: number;
   remainingMs: number;
+  onClose?: () => void;
 };
 
 let toasts: Toast[] = [];
@@ -50,15 +63,19 @@ export function toastAnnouncement(verb: string, count: number, undoable: boolean
 }
 
 function emit() {
-  snapshot = toasts.map(({ id, verb, count, undoable, layout, tone, progress, action }) => ({
+  snapshot = toasts.map(({ id, verb, count, undoable, detail, layout, lead, hold, tone, progress, action, secondary }) => ({
     id,
     verb,
     count,
     undoable,
+    detail,
     layout,
+    lead,
+    hold,
     tone,
     progress,
     action,
+    secondary,
   }));
   for (const listener of listeners) listener();
 }
@@ -84,7 +101,7 @@ function holdsForInteraction(toast: Toast): boolean {
 }
 
 function isSticky(toast: Toast): boolean {
-  return toast.tone === "busy";
+  return toast.tone === "busy" || toast.hold === true;
 }
 
 function tickingToasts(): Toast[] {
@@ -130,14 +147,19 @@ export function pushActionToast(
     tone?: "error" | "busy";
     progress?: "indeterminate";
     action?: ToastAction;
+    secondary?: ToastAction;
     /** Override default dismiss time (ms). */
     ttlMs?: number;
     layout?: ActionToast["layout"];
+    lead?: ActionToast["lead"];
+    hold?: boolean;
+    detail?: string;
+    onClose?: () => void;
   },
   now = Date.now(),
 ): ActionToast {
   const count = Math.max(1, Math.floor(input.count ?? 1) || 1);
-  const sticky = input.tone === "busy";
+  const sticky = input.tone === "busy" || input.hold === true;
   const ms = input.ttlMs ?? (input.tone === "error" ? ERROR_TOAST_MS : TOAST_MS);
   const layout = input.layout ?? (input.verb === "Removed from To do" ? "todo-removed" : undefined);
   const toast: Toast = {
@@ -145,18 +167,28 @@ export function pushActionToast(
     verb: input.verb,
     count,
     undoable: sticky ? false : input.undoable !== false,
+    detail: input.detail,
     layout,
+    lead: input.lead,
+    hold: input.hold,
     tone: input.tone,
     progress: input.progress,
-    action: sticky ? undefined : input.action,
+    action: input.tone === "busy" ? undefined : input.action,
+    secondary: input.secondary,
+    onClose: input.onClose,
     remainingMs: ms,
     expiresAt: sticky ? Number.POSITIVE_INFINITY : now + ms,
   };
-  toasts = [...toasts.filter((item) => item.id !== toast.id), toast].slice(-TOAST_CAP);
+  const next = [...toasts.filter((item) => item.id !== toast.id), toast];
+  const removed = next.length > TOAST_CAP ? next.slice(0, next.length - TOAST_CAP) : [];
+  toasts = next.slice(-TOAST_CAP);
+  for (const item of removed) item.onClose?.();
   speak(
-    toast.tone === "error"
-      ? `${toastCopy(toast.verb, toast.count)}.${toast.action ? ` ${toast.action.label}.` : ""}`
-      : toastAnnouncement(toast.verb, toast.count, toast.undoable),
+    toast.detail
+      ? `${toast.verb} ${toast.detail}`
+      : toast.tone === "error"
+        ? `${toastCopy(toast.verb, toast.count)}.${toast.action ? ` ${toast.action.label}.` : ""}`
+        : toastAnnouncement(toast.verb, toast.count, toast.undoable),
   );
   arm(now);
   return {
@@ -164,11 +196,55 @@ export function pushActionToast(
     verb: toast.verb,
     count: toast.count,
     undoable: toast.undoable,
+    detail: toast.detail,
     layout: toast.layout,
+    lead: toast.lead,
+    hold: toast.hold,
     tone: toast.tone,
     progress: toast.progress,
     action: toast.action,
+    secondary: toast.secondary,
   };
+}
+
+export function patchActionToast(
+  id: string,
+  patch: {
+    verb?: string;
+    detail?: string;
+    action?: ToastAction;
+    hold?: boolean;
+    ttlMs?: number;
+    clearActions?: boolean;
+    lead?: ActionToast["lead"];
+  },
+  now = Date.now(),
+) {
+  const toast = toasts.find((item) => item.id === id);
+  if (!toast) return;
+  const verbChanged = patch.verb !== undefined && patch.verb !== toast.verb;
+  if (patch.verb !== undefined) toast.verb = patch.verb;
+  if (patch.detail !== undefined) toast.detail = patch.detail;
+  if (patch.lead !== undefined) toast.lead = patch.lead;
+  if (patch.clearActions) {
+    toast.action = undefined;
+    toast.secondary = undefined;
+  } else if (patch.action) {
+    toast.action = patch.action;
+  }
+  if (patch.hold !== undefined) toast.hold = patch.hold;
+  if (patch.hold === false) {
+    const ms = patch.ttlMs ?? TOAST_MS;
+    toast.remainingMs = ms;
+    toast.expiresAt = now + ms;
+  }
+  if (verbChanged) {
+    speak(toast.detail ? `${toast.verb} ${toast.detail}` : `${toast.verb}.`);
+    arm(now);
+    return;
+  }
+  emit();
+  arm(now);
 }
 
 /** Change the words on an existing toast. A count tick stays quiet. A new step is announced. */
@@ -188,12 +264,18 @@ function stepKey(verb: string): string {
   return verb.replace(/\d+/g, "#");
 }
 
+function closeRemoved(removed: Toast[]) {
+  for (const toast of removed) toast.onClose?.();
+}
+
 export function dismissActionToast(id: string) {
+  const removed = toasts.filter((toast) => toast.id === id);
   const next = toasts.filter((toast) => toast.id !== id);
   if (next.length === toasts.length) return;
   toasts = next;
   emit();
   arm();
+  closeRemoved(removed);
 }
 
 export function pauseActionToasts(now = Date.now()) {
@@ -219,10 +301,12 @@ export function resumeActionToasts(now = Date.now()) {
 
 /** Drop toasts whose deadline has passed. Undo and Retry wait while the stack is paused. */
 export function sweepActionToasts(now = Date.now()): boolean {
-  const next = toasts.filter((toast) => isSticky(toast) || (paused && holdsForInteraction(toast)) || toast.expiresAt > now);
-  if (next.length === toasts.length) return false;
-  toasts = next;
+  const keep = (toast: Toast) => isSticky(toast) || (paused && holdsForInteraction(toast)) || toast.expiresAt > now;
+  const removed = toasts.filter((toast) => !keep(toast));
+  if (removed.length === 0) return false;
+  toasts = toasts.filter(keep);
   emit();
+  closeRemoved(removed);
   return true;
 }
 

@@ -108,7 +108,7 @@ function readValue(...keys: string[]): string | null {
   for (const key of keys) {
     const raw = process.env[key]?.trim();
     if (!raw) continue;
-    if (raw.includes("YOUR_CLIENT_ID") || raw.includes("YOUR_SLACK") || raw.includes("REPLACE")) continue;
+    if (raw.includes("YOUR_CLIENT_ID") || raw.includes("YOUR_SLACK") || raw.includes("YOUR_PICKER") || raw.includes("REPLACE")) continue;
     return raw;
   }
   return null;
@@ -128,6 +128,10 @@ export const googleConfig = {
   },
   isConfigured(): boolean {
     return Boolean(this.clientID());
+  },
+  /** Browser key for the folder picker. Creating the app's own folder does not need it. */
+  pickerApiKey(): string | null {
+    return readValue("GOOGLE_PICKER_API_KEY");
   },
 };
 

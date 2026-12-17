@@ -6,6 +6,7 @@ import { calendarParts, looksLikeInvite } from "./inviteDetect.js";
 import { parseIcs } from "./inviteParse.js";
 import { smartCardFields } from "./smartCardParse.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
+import { peelHtmlSignature, peelPlainSignature, promoteAltText, type PeelHints } from "./signatureParse.js";
 import { noteEmailed } from "./recentRecipients.js";
 import type { GmailMessage, GmailPayload, GmailThread } from "./gmailApi.js";
 import { parseList, parseSender, withoutVia } from "./mailAddress.js";
@@ -151,7 +152,7 @@ function decodeParts(payload?: GmailPayload): { plain?: string; html?: string } 
 
 function htmlToText(html: string): string {
   return decodeHtmlEntities(
-    html
+    promoteAltText(html)
       .replace(/<style[\s\S]*?<\/style>/gi, "")
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/p>/gi, "\n")
@@ -286,7 +287,7 @@ function foldText(value: string): string {
 
 const MAX_INLINE_BYTES = 400_000;
 
-export function clipMime(payload?: GmailPayload): {
+export function clipMime(payload?: GmailPayload, hints: PeelHints = {}): {
   body: string;
   quoted?: string;
   htmlBody?: string;
@@ -296,17 +297,17 @@ export function clipMime(payload?: GmailPayload): {
   const parts = decodeParts(payload);
   if (parts.html) {
     const split = splitHtmlQuote(parts.html);
-    const peeled = peelHtmlSignature(split.visible || parts.html);
+    const peeled = peelHtmlSignature(split.visible || parts.html, hints);
     const plainSplit = splitPlainQuote(htmlToText(peeled.visible));
     let visibleHtml = peeled.visible;
     if (plainSplit.quoted && plainSplit.visible.length >= 8) {
       const cut = visibleHtml.search(OUTLOOK_FROM_SENT);
       if (cut > 0) visibleHtml = visibleHtml.slice(0, cut);
     }
-    const plainPeeled = peelPlainSignature(plainSplit.visible || htmlToText(visibleHtml));
+    const plainPeeled = peelPlainSignature(plainSplit.visible || htmlToText(visibleHtml), hints);
     // Only the part this sender wrote counts. A signature inside the quoted history belongs to
     // whoever wrote that earlier message, so it is left out of this message's signature.
-    const sigInQuote = peelHtmlSignature(split.quoted);
+    const sigInQuote = peelHtmlSignature(split.quoted, hints);
     const signature = joinOwnSignatures([htmlToText(peeled.signature), plainPeeled.signature]);
     const quoted = htmlToText(sigInQuote.visible || split.quoted) || plainSplit.quoted || undefined;
     return {
@@ -319,7 +320,7 @@ export function clipMime(payload?: GmailPayload): {
   }
   if (parts.plain) {
     const split = splitPlainQuote(decodeHtmlEntities(parts.plain));
-    const peeled = peelPlainSignature(split.visible);
+    const peeled = peelPlainSignature(split.visible, hints);
     return {
       body: peeled.body,
       quoted: split.quoted || undefined,
@@ -327,50 +328,6 @@ export function clipMime(payload?: GmailPayload): {
     };
   }
   return { body: "" };
-}
-
-function peelHtmlSignature(html: string): { visible: string; signature: string } {
-  const markers = [
-    "z8l-signature",
-    "gmail_signature",
-    "moz-signature",
-    "apple-mail-signature",
-    'id="Signature"',
-    "id='Signature'",
-    "id=Signature",
-  ];
-  let earliest = -1;
-  const lower = html.toLowerCase();
-  for (const marker of markers) {
-    const idx = lower.indexOf(marker);
-    if (idx < 0) continue;
-    const open = html.lastIndexOf("<", idx);
-    const start = open >= 0 ? open : idx;
-    if (earliest < 0 || start < earliest) earliest = start;
-  }
-  if (earliest < 0) return { visible: html, signature: "" };
-  const visible = html.slice(0, earliest);
-  const signature = html.slice(earliest);
-  if (visible.replace(/<[^>]+>/g, "").trim().length < 8 && !/z8l-signature/i.test(signature)) {
-    return { visible: html, signature: "" };
-  }
-  return { visible, signature };
-}
-
-function peelPlainSignature(text: string): { body: string; signature: string } {
-  const lines = text.split("\n");
-  let sig = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (lines[i] === "-- " || lines[i] === "--") {
-      sig = i;
-      break;
-    }
-  }
-  if (sig <= 0 || sig < (lines.length * 2) / 3) return { body: text.trim(), signature: "" };
-  const body = lines.slice(0, sig).join("\n").trim();
-  const signature = lines.slice(sig + 1).join("\n").trim();
-  if (body.length < 8) return { body: text.trim(), signature: "" };
-  return { body, signature };
 }
 
 function headerOf(part: GmailPayload, name: string): string {
@@ -877,7 +834,12 @@ function mapThread(
       continue;
     }
 
-    const clipped = clipMime(gmail.payload);
+    const prior = people.get(fromEmail);
+    const clipped = clipMime(gmail.payload, {
+      senderName: fromName || prior?.name,
+      senderEmail: fromEmail,
+      knownSignature: prior?.signatureText,
+    });
     const cidData = collectCidData(gmail.payload);
     const bubbleRewritten = clipped.htmlBody
       ? rewriteCidImages(clipped.htmlBody, cidData)

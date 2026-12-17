@@ -13,7 +13,11 @@ const PUBLIC_FILE = [
 
 test("a release keeps the public app identity and drops passwords", () => {
   const values = collectBundledPublicConfig(
-    { GOOGLE_CLIENT_ID: "from-env.apps.googleusercontent.com", SLACK_CLIENT_SECRET: "nope" },
+    {
+      GOOGLE_CLIENT_ID: "from-env.apps.googleusercontent.com",
+      SLACK_CLIENT_SECRET: "nope",
+      GOOGLE_PICKER_API_KEY: "picker-key",
+    },
     [
       "GOOGLE_CLIENT_SECRET=from-file",
       "GOOGLE_CLIENT_ID=from-file.apps.googleusercontent.com",
@@ -28,13 +32,14 @@ test("a release keeps the public app identity and drops passwords", () => {
     Z8L_SUPABASE_URL: "https://example.supabase.co",
     Z8L_SUPABASE_ANON_KEY: "anon-public",
     SLACK_CLIENT_ID: "123.456",
+    GOOGLE_PICKER_API_KEY: "picker-key",
   });
 });
 
 test("placeholder client ids are not shipped", () => {
   const values = collectBundledPublicConfig(
     {},
-    "GOOGLE_CLIENT_ID=YOUR_CLIENT_ID.apps.googleusercontent.com\nSLACK_CLIENT_SECRET=real-secret\n",
+    "GOOGLE_CLIENT_ID=YOUR_CLIENT_ID.apps.googleusercontent.com\nSLACK_CLIENT_SECRET=real-secret\nGOOGLE_PICKER_API_KEY=YOUR_PICKER_API_KEY\n",
   );
   assert.deepEqual(values, {});
 });

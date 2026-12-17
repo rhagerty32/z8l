@@ -668,7 +668,7 @@ function dimOf(value: string | null): number | null {
 }
 
 function oldestFirst(notes: ForwardedNote[]): ForwardedNote[] {
-  const times = notes.map((note) => sentMillis(note.sent));
+  const times = notes.map((note) => parseForwardedSent(note.sent));
   if (times.some((time) => Number.isNaN(time))) return [...notes].reverse();
   return notes
     .map((note, index) => ({ note, index, time: times[index]! }))
@@ -676,8 +676,14 @@ function oldestFirst(notes: ForwardedNote[]): ForwardedNote[] {
     .map((item) => item.note);
 }
 
-function sentMillis(sent: string): number {
-  const cleaned = sent.replace(/^[A-Za-z]+,\s*/, "").trim();
+/** Mail clients write "December 16, 2026 at 6:13 PM". Date.parse rejects the word "at". */
+export function parseForwardedSent(sent: string): number {
+  const cleaned = sent
+    .replace(/^[A-Za-z]+,\s*/, "")
+    .replace(/\s+at\s+/gi, " ")
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   const time = Date.parse(cleaned);
   return Number.isNaN(time) ? Number.NaN : time;
 }
@@ -686,6 +692,8 @@ export type MessageBodyHints = {
   hideSignature?: boolean;
   senderName?: string;
   knownSignature?: string;
+  /** A signature the user saved. Hide those lines only. */
+  exactSignature?: boolean;
 };
 
 type BodySource = { id: string; body: string; htmlBody?: string; from: string };
@@ -699,7 +707,7 @@ export const messageBodyCacheStats = messageBodyCache;
 function messageBodyEntry(message: BodySource, hints: MessageBodyHints): MessageBodyEntry {
   const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   const source = rawHtml || message.body;
-  const hintsKey = `${hints.hideSignature ? 1 : 0}\u0001${hints.senderName ?? ""}\u0001${hints.knownSignature ?? ""}\u0001${message.from}\u0001${rawHtml ? "h" : "t"}`;
+  const hintsKey = `${hints.hideSignature ? 1 : 0}\u0001${hints.exactSignature ? 1 : 0}\u0001${hints.senderName ?? ""}\u0001${hints.knownSignature ?? ""}\u0001${message.from}\u0001${rawHtml ? "h" : "t"}`;
   return messageBodyCache.memo(
     message.id,
     (cached) => cached.source === source && cached.hintsKey === hintsKey,
@@ -708,10 +716,11 @@ function messageBodyEntry(message: BodySource, hints: MessageBodyHints): Message
         senderName: hints.senderName,
         senderEmail: message.from,
         knownSignature: hints.knownSignature,
+        exactSignature: hints.exactSignature,
         peelSignature: hints.hideSignature,
       };
       if (rawHtml) {
-        const input = hints.hideSignature ? peelHtmlSignature(rawHtml).visible : rawHtml;
+        const input = hints.hideSignature ? peelHtmlSignature(rawHtml, peelHints).visible : rawHtml;
         const html = emailHtmlForBubble(input, peelHints);
         if (html) return { source, hintsKey, html, plain: "" };
       }

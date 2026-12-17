@@ -20,6 +20,7 @@ import {
   toggleInspector,
   toggleSidebar,
   THREAD_DOUBLE_CLICKS,
+  THREAD_MIDDLE_CLICKS,
   WAITING_DISMISS_CONTROLS,
   patchThreadListPrefs,
   setThreadListPreset,
@@ -2183,6 +2184,14 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       icon: <Icon name="mailOpen" size={14} />,
       group: "settings" as const,
       run: () => togglePref("threadDoubleClick", option.id),
+    })),
+    ...THREAD_MIDDLE_CLICKS.map((option) => ({
+      id: `thread-middle-click-${option.id}`,
+      title: `Middle-click · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Icon name="mailOpen" size={14} />,
+      group: "settings" as const,
+      run: () => togglePref("threadMiddleClick", option.id),
     })),
     ...WAITING_DISMISS_CONTROLS.map((option) => ({
       id: `waiting-done-${option.id}`,

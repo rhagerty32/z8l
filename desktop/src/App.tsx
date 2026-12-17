@@ -59,6 +59,7 @@ import {
 } from "./messageFocus";
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
+import { DriveFolderHost } from "./components/DriveFolderModal";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -72,7 +73,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, eventMatchesThreadDeleteKey, eventMatchesVimTrash, isCloseWindowEvent, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
+import { eventMatchesBinding, eventMatchesShortcut, eventMatchesThreadDeleteKey, eventMatchesVimTrash, isCloseWindowEvent, isComposerEditorTarget, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
 import { navForInboxShortcut, toggleFilterNav } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
@@ -394,13 +395,14 @@ export function App() {
       const vimTrash = eventMatchesVimTrash(e);
 
       if (eventMatchesShortcut(e, "undo")) {
-        if (typing) return;
+        // The reply box takes ⌘Z only when it still has text to restore. Otherwise this undoes archive or delete.
+        if (typing && !isComposerEditorTarget(target)) return;
         e.preventDefault();
         actions().undoMailbox();
         return;
       }
       if (eventMatchesShortcut(e, "redo")) {
-        if (typing) return;
+        if (typing && !isComposerEditorTarget(target)) return;
         e.preventDefault();
         actions().redoMailbox();
         return;
@@ -1045,6 +1047,7 @@ export function App() {
         <SignedOutScreen />
         {state.settingsOpen ? <SettingsModal /> : null}
         <ActionToasts />
+        <DriveFolderHost />
       </>
     );
   }
@@ -1094,6 +1097,7 @@ export function App() {
         ) : null}
         <ThreadActionPicker />
         <ActionToasts />
+        <DriveFolderHost />
       </>
     );
   }
@@ -1185,6 +1189,7 @@ export function App() {
       ) : null}
       <ThreadActionPicker />
       <ActionToasts />
+      <DriveFolderHost />
     </>
   );
 }

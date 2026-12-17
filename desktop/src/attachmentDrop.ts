@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { pushActionToast } from "./actionToast";
+import { attachOrDrive, dropSide, type DropSide } from "./driveDrop";
+import { uploadDroppedFiles } from "./driveUpload";
+import type { DriveReader } from "./driveFolderAsk";
 import { placeAttachmentOnThread } from "./attachmentFileActions";
 import { attachmentDragFromEvent, endAttachmentDrag, type AttachmentDrag } from "./attachmentDrag";
 import {
   attachmentsFromLocalFiles,
   classifyThreadDrop,
-  filesFromOsDrop,
-  isBlockedLocalFile,
   previewOsDrag,
+  readOsDrop,
+  shouldClaimOsFileDrag,
   type OsDragPreview,
   type ThreadDrop,
 } from "./localFileDrop";
@@ -34,28 +37,32 @@ function dragInThisWindow(drag: AttachmentDrag): AttachmentDrag {
   };
 }
 
-async function addOsFilesToThread(threadID: string, files: File[]): Promise<boolean> {
-  const allowed = files.filter((file) => !isBlockedLocalFile(file));
-  if (!allowed.length) return false;
-  const added = await attachmentsFromLocalFiles(allowed);
-  if (!added.length) {
-    pushActionToast({ verb: "Couldn't attach file", undoable: false, tone: "error" });
-    return false;
-  }
+function refuseDrop(refusal: "folder" | "program" | null, tooLarge: boolean): boolean {
+  const verb = tooLarge
+    ? "That file is too large to attach"
+    : refusal === "folder"
+      ? "Folders can't be attached"
+      : refusal === "program"
+        ? "That file can't be attached"
+        : "Couldn't attach file";
+  pushActionToast({ verb, undoable: false, tone: "error" });
+  return false;
+}
+
+async function addOsFilesToThread(threadID: string, files: File[], refusal: "folder" | "program" | null = null): Promise<boolean> {
+  if (!files.length) return refuseDrop(refusal, false);
+  const { added, tooLarge } = await attachmentsFromLocalFiles(files);
+  if (!added.length) return refuseDrop(refusal, tooLarge);
   for (const file of added) actions().addDraftAttachment(threadID, file);
   const state = getState();
   if (state.selectedID !== threadID || state.composing) actions().selectConversation(threadID);
   return true;
 }
 
-export async function addOsFilesToCompose(files: File[]) {
-  const allowed = files.filter((file) => !isBlockedLocalFile(file));
-  if (!allowed.length) return false;
-  const added = await attachmentsFromLocalFiles(allowed);
-  if (!added.length) {
-    pushActionToast({ verb: "Couldn't attach file", undoable: false, tone: "error" });
-    return false;
-  }
+export async function addOsFilesToCompose(files: File[], refusal: "folder" | "program" | null = null) {
+  if (!files.length) return refuseDrop(refusal, false);
+  const { added, tooLarge } = await attachmentsFromLocalFiles(files);
+  if (!added.length) return refuseDrop(refusal, tooLarge);
   const current = getState().compose.attachments ?? [];
   const next = current.slice();
   for (const file of added) {
@@ -66,7 +73,34 @@ export async function addOsFilesToCompose(files: File[]) {
   return true;
 }
 
-const emptyPreview: OsDragPreview = { count: 0, bytes: 0, blocked: false };
+function placeUnclaimedOsDrop(data: DataTransfer | null): void {
+  if (!data || !shouldClaimOsFileDrag(data)) return;
+  const dropped = readOsDrop(data);
+  const state = getState();
+  if (state.composing) {
+    void addOsFilesToCompose(dropped.files, dropped.refusal);
+    return;
+  }
+  if (state.selectedID) void addOsFilesToThread(state.selectedID, dropped.files, dropped.refusal);
+}
+
+let unclaimedInstalled = false;
+
+/** A Finder drop that missed a row still attaches to the open draft. */
+export function installUnclaimedOsFileDrop(): void {
+  if (unclaimedInstalled || typeof document === "undefined") return;
+  unclaimedInstalled = true;
+  document.addEventListener(
+    "drop",
+    (event) => {
+      if ((event as DragEvent & { __z8lOsDrop?: boolean }).__z8lOsDrop) return;
+      placeUnclaimedOsDrop(event.dataTransfer);
+    },
+    false,
+  );
+}
+
+const emptyPreview: OsDragPreview = { count: 0, bytes: 0, blocked: false, maxBytes: 0 };
 
 function useDropTarget(
   kindFor: (event: ReactDragEvent) => ThreadDrop | null,
@@ -136,6 +170,7 @@ function useDropTarget(
       setOver(null);
       return;
     }
+    (event.nativeEvent as DragEvent & { __z8lOsDrop?: boolean }).__z8lOsDrop = true;
     event.stopPropagation();
     if (kind === "attachment") {
       setOver(null);
@@ -171,24 +206,51 @@ function useDropTarget(
 }
 
 /** Drop target for a thread: a message attachment from elsewhere, or a file from Finder. */
-export function useAttachmentDrop(conversationID: string, options?: { files?: boolean; onLanded?: () => void }) {
+export function useAttachmentDrop(
+  conversationID: string,
+  options?: { files?: boolean; drive?: boolean; readers?: () => DriveReader[]; onLanded?: () => void },
+) {
   const files = options?.files ?? false;
-  return useDropTarget(
+  const drive = options?.drive ?? false;
+  const [side, setSide] = useState<DropSide>("attach");
+  const noteSide = (event: ReactDragEvent) => {
+    if (!drive) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    setSide(dropSide(event.clientX, rect.left, rect.width));
+  };
+  const target = useDropTarget(
     (event) => {
       const kind = classifyThreadDrop(event.dataTransfer, conversationID);
       if (kind !== "file") return kind;
       if (!files) return null;
-      return previewOsDrag(event.dataTransfer).blocked ? "invalid" : "file";
+      return "file";
     },
     (event, kind) => {
       if (kind === "invalid") return false;
       if (kind === "file") {
-        const dropped = filesFromOsDrop(event.dataTransfer);
-        if (previewOsDrag(event.dataTransfer).blocked || dropped.some(isBlockedLocalFile)) return false;
-        return addOsFilesToThread(conversationID, dropped).then((ok) => {
+        const dropped = readOsDrop(event.dataTransfer);
+        if (!drive) {
+          return addOsFilesToThread(conversationID, dropped.files, dropped.refusal).then((ok) => {
+            if (ok) options?.onLanded?.();
+            return ok;
+          });
+        }
+        const rect = event.currentTarget.getBoundingClientRect();
+        const landed = dropSide(event.clientX, rect.left, rect.width);
+        const attach: File[] = [];
+        const upload: File[] = [];
+        for (const file of dropped.files) {
+          if (attachOrDrive(file.size, landed) === "drive") upload.push(file);
+          else attach.push(file);
+        }
+        if (!attach.length && !upload.length) return addOsFilesToThread(conversationID, [], dropped.refusal);
+        return (async () => {
+          let ok = false;
+          if (attach.length) ok = (await addOsFilesToThread(conversationID, attach, null)) || ok;
+          if (upload.length) ok = (await uploadDroppedFiles(conversationID, upload, options?.readers?.() ?? [])) || ok;
           if (ok) options?.onLanded?.();
           return ok;
-        });
+        })();
       }
       const drag = attachmentDragFromEvent(event.dataTransfer);
       if (!drag || drag.message?.conversationID === conversationID) return;
@@ -197,6 +259,19 @@ export function useAttachmentDrop(conversationID: string, options?: { files?: bo
       void placeAttachmentOnThread(conversationID, ready.file, ready.message);
     },
   );
+  return {
+    ...target,
+    side,
+    drive,
+    onDragEnter: (event: ReactDragEvent) => {
+      noteSide(event);
+      target.onDragEnter(event);
+    },
+    onDragOver: (event: ReactDragEvent) => {
+      noteSide(event);
+      target.onDragOver(event);
+    },
+  };
 }
 
 /** Drop target for the new-message draft. */
@@ -204,13 +279,12 @@ export function useComposeFileDrop(onLanded?: () => void) {
   return useDropTarget(
     (event) => {
       if (classifyThreadDrop(event.dataTransfer, "") !== "file") return null;
-      return previewOsDrag(event.dataTransfer).blocked ? "invalid" : "file";
+      return "file";
     },
     (event, kind) => {
       if (kind !== "file") return false;
-      const dropped = filesFromOsDrop(event.dataTransfer);
-      if (previewOsDrag(event.dataTransfer).blocked || dropped.some(isBlockedLocalFile)) return false;
-      return addOsFilesToCompose(dropped).then((ok) => {
+      const dropped = readOsDrop(event.dataTransfer);
+      return addOsFilesToCompose(dropped.files, dropped.refusal).then((ok) => {
         if (ok) onLanded?.();
         return ok;
       });

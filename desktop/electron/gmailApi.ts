@@ -588,6 +588,10 @@ export class GmailAPIClient {
     await this.post(`users/me/threads/${encodeURIComponent(id)}/trash`, {}, gmailUnits("threads.trash"));
   }
 
+  async untrashThread(id: string): Promise<void> {
+    await this.post(`users/me/threads/${encodeURIComponent(id)}/untrash`, {}, gmailUnits("threads.untrash"));
+  }
+
   attachment(messageId: string, attachmentId: string): Promise<{ size?: number; data?: string }> {
     return this.get(
       `users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,

@@ -919,6 +919,13 @@ button.sp-person {
 .sp-acc-sep { height: 1px; background: var(--sp-divider); }
 .sp-acc-id { display: flex; align-items: center; gap: 12px; padding: 14px; }
 .sp-acc-perm { display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 58px; }
+.sp-acc-drive-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 0 14px 14px 86px; }
+.sp-acc-drive-mode { display: inline-flex; padding: 3px; border: 1px solid var(--sp-border); border-radius: 9px; background: var(--sp-control-fill); }
+.sp-acc-drive-mode button { margin: 0; padding: 5px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--sp-text-3); font: inherit; font-size: 13px; font-weight: 520; cursor: pointer; }
+.sp-acc-drive-mode button.is-active { background: var(--sp-bg-elev); color: var(--sp-text); font-weight: 650; box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
+.sp-acc-drive-choose { margin: 0; padding: 5px 12px; border: 1px solid var(--sp-border); border-radius: 8px; background: transparent; color: var(--sp-text); font: inherit; font-size: 13px; font-weight: 560; cursor: pointer; }
+.sp-acc-drive-choose:disabled { opacity: 0.5; cursor: default; }
+.sp-acc-drive-note { display: block; margin: 0; padding: 0 14px 12px 86px; }
 .sp-acc-perm > svg, .sp-acc-add > svg { width: 16px; height: 16px; stroke-width: 1.75; color: var(--sp-text-2); flex: none; }
 .sp-acc-add { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
 .sp-acc-copy { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }

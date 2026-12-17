@@ -115,6 +115,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Muted senders", keywords: "mute domain" },
   { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums" },
   { section: "threadlist", label: "Double-click a thread", keywords: "rename archive unread pop out double click" },
+  { section: "threadlist", label: "Middle-click a thread", keywords: "middle click wheel aux read unread archive trash delete todo to do remind pin mute spam pop rename" },
   { section: "threadlist", label: "Hover actions", keywords: "gutter buttons archive read top bottom point hover" },
   { section: "general", label: "Sent mailbox", keywords: "legacy sent folder" },
   { section: "team", label: "Team members", keywords: "teammates domain work email" },

@@ -63,6 +63,11 @@ export function visibleThreadMessages(thread: readonly Message[]): Message[] {
   });
 }
 
+/** Messages the thread pane draws. An unsent draft stays in the composer, even when it is the only message. */
+export function shownThreadMessages(thread: readonly Message[]): Message[] {
+  return visibleThreadMessages(thread).filter((message) => !(message.isDraft && !message.scheduledAt));
+}
+
 /** Reactions in the thread that point at this message, oldest first. */
 export function reactionEmailsFor(message: Message, thread: readonly Message[]): Message[] {
   const id = message.rfcMessageID;

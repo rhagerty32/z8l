@@ -3,7 +3,10 @@ import { Calendar, Check, CircleUser, Clock, Info, Layers, Mail, Sparkles } from
 import { spacesActions, useSpaces } from "../spaces/spacesStore";
 import "./spaces/spaces.css";
 import { stepPersonItem } from "../personPopoverNav";
+import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { desktopAPI, type GmailPushStatus } from "../desktopApi";
+import { DriveFolderPickDialog } from "./DriveFolderBrowser";
+import { DriveMark } from "./DriveMark";
 import { missingGoogleClientMessage, missingGoogleClientNote } from "../oauthSetupCopy";
 import { actions, type AppState } from "../store";
 import { settingsFindId } from "../settingsKeyboard";
@@ -334,6 +337,7 @@ function GoogleAccountCard({
             </button>
           )}
         </div>
+        <DriveAccountRow />
       </div>
       {calendar.error ? (
         <p className="status-callout is-danger" role="alert">
@@ -346,6 +350,91 @@ function GoogleAccountCard({
           Google asks once for calendar.events on this same account: z8l reads your events and sends Yes / Maybe / No on invites, nothing else. Your Gmail sync and local mail stay as they are; nothing downloads again.
         </span>
       </div>
+    </>
+  );
+}
+
+function DriveAccountRow() {
+  const prefs = useAppPrefs();
+  const api = desktopAPI();
+  const ready = Boolean(api?.driveUpload);
+  const [picking, setPicking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const connect = async () => {
+    if (!api?.driveEnsureFolder || busy) return;
+    setBusy(true);
+    setError(null);
+    const created = await api.driveEnsureFolder("z8l");
+    setBusy(false);
+    if (!created.ok) {
+      setError(created.error);
+      return;
+    }
+    patchAppPrefs({ driveFolder: { id: created.id, name: created.name } });
+  };
+  const choose = (folder: { id: string; name: string }) => {
+    patchAppPrefs({ driveFolder: folder });
+    setPicking(false);
+    setError(null);
+  };
+  return (
+    <>
+      <div className="sp-acc-sep" />
+      <div className="sp-acc-perm">
+        <DriveMark size={18} />
+        <div className="sp-acc-copy">
+          <span className="sp-t-settings-row">Google Drive</span>
+          <span className="sp-t-hint sp-c2">
+            {prefs.driveFolder
+              ? `My Drive / ${prefs.driveFolder.name}`
+              : "The right half of a thread uploads the file. The first upload asks Google."}
+          </span>
+        </div>
+        {prefs.driveFolder ? (
+          <span className="sp-acc-chip">
+            <Check aria-hidden />
+            <span className="sp-t-chip-meta">Connected</span>
+          </span>
+        ) : (
+          <button className="sp-btn is-primary" type="button" disabled={!ready || busy} onClick={() => void connect()}>
+            {busy ? "Waiting on Google…" : "Add Google Drive"}
+          </button>
+        )}
+      </div>
+      {ready ? (
+        <div className="sp-acc-drive-tools">
+          <div className="sp-acc-drive-mode" role="group" aria-label="Drive folder">
+            <button
+              type="button"
+              className={prefs.driveFolderMode === "always" ? "is-active" : ""}
+              aria-pressed={prefs.driveFolderMode === "always"}
+              onClick={() => patchAppPrefs({ driveFolderMode: "always" })}
+            >
+              Always
+            </button>
+            <button
+              type="button"
+              className={prefs.driveFolderMode === "ask" ? "is-active" : ""}
+              aria-pressed={prefs.driveFolderMode === "ask"}
+              onClick={() => patchAppPrefs({ driveFolderMode: "ask" })}
+            >
+              Ask every time
+            </button>
+          </div>
+          <button className="sp-acc-drive-choose" type="button" disabled={busy} onClick={() => setPicking(true)}>
+            Choose folder
+          </button>
+        </div>
+      ) : (
+        <p className="sp-t-hint sp-c2 sp-acc-drive-note">Quit z8l and open it again. This window started before Drive was added.</p>
+      )}
+      {picking ? <DriveFolderPickDialog onUse={choose} onClose={() => setPicking(false)} /> : null}
+      {error ? (
+        <p className="status-callout is-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
     </>
   );
 }

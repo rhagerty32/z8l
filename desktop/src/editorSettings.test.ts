@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { editorPlainText, emailHtmlFromEditor, preserveEditorBreaks } from "./editorSettings.ts";
+import { editorPlainText, emailHtmlFromEditor, preserveEditorBreaks, replySuggestionFits } from "./editorSettings.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -53,6 +53,14 @@ test("a mention chip becomes a mailto link without editor attributes", () => {
   assert.match(html, /Maya Chen/);
   assert.doesNotMatch(html, /contenteditable/i);
   assert.doesNotMatch(html, /spellcheck/i);
+});
+
+test("a numbered list hides the reply suggestion, and a blank draft keeps it", () => {
+  assert.equal(replySuggestionFits("<div><br></div>"), true);
+  assert.equal(replySuggestionFits(""), true);
+  assert.equal(replySuggestionFits('<ol style="list-style-type: decimal"><li><br></li></ol>'), false);
+  assert.equal(replySuggestionFits("<ul><li><br></li></ul>"), false);
+  assert.equal(replySuggestionFits("<div>1. hello</div>"), false);
 });
 
 test("paragraphs become divs so Gmail does not join the lines", () => {

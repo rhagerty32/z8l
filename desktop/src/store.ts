@@ -169,6 +169,7 @@ import {
   upsertScheduledSend,
 } from "./scheduledSends";
 import { dismissActionToast, pushActionToast, updateActionToast } from "./actionToast";
+import { recordSuccessfulSend } from "./githubStarPrompt.ts";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
 import { createHoverPrefetcher, createPrefetcher, createVisiblePrefetcher } from "./prefetch";
 import { threadNeedsWarm } from "./threadWarm";
@@ -191,6 +192,8 @@ import {
   resumeGmailDraft,
 } from "./gmailDraftLinks";
 import { clearReplyDraftText, getReplyDraft, setReplyDraft } from "./replyDrafts";
+import { driveReaders } from "./driveDrop";
+import { scheduleDriveShareSync } from "./driveUpload";
 import { createUndoStack, mergeUndoEntries, type UndoEntry } from "./undoStack";
 import { localFirstIds, mergeAfter } from "./localSearch/remoteMerge.ts";
 
@@ -917,9 +920,10 @@ function absorbDetectedPeople(
   return next;
 }
 
-const DETECTED_FIELDS = ["name", "title", "company", "phone", "website", "address", "signatureText", "nameSource", "nameLocked"] as const;
+const DETECTED_FIELDS = ["name", "title", "company", "phone", "website", "address", "signatureText", "signatureLocked", "nameSource", "nameLocked"] as const;
 
 function sameDetectedFields(a: Person, b: Person): boolean {
+  if ((a.signaturePhones ?? []).join("\n") !== (b.signaturePhones ?? []).join("\n")) return false;
   return DETECTED_FIELDS.every((field) => (a[field] ?? undefined) === (b[field] ?? undefined));
 }
 
@@ -1902,6 +1906,8 @@ function withLockedNames(people: Record<string, Person>): Record<string, Person>
       website: prev?.website,
       address: prev?.address,
       signatureText: prev?.signatureText,
+      signaturePhones: prev?.signaturePhones,
+      signatureLocked: prev?.signatureLocked,
       nameLocked: true,
       pictureURL: prev?.pictureURL,
       lastEmailedAt: prev?.lastEmailedAt,
@@ -2510,6 +2516,9 @@ function retryWrite(op: WriteFailureOp, id: string) {
       break;
     case "trash":
       act.trash(id);
+      break;
+    case "untrash":
+      restoreTrashed(id);
       break;
     case "deleteDraft":
       retryDeleteDrafts(id);
@@ -3594,7 +3603,17 @@ export function actions() {
       const next = { ...state.draftAttachmentsByThread };
       if (files.length === 0) delete next[threadID];
       else next[threadID] = files;
-      set({ draftAttachmentsByThread: next });
+      const list = state.messages[threadID];
+      const hasDraft = list?.some((message) => message.isDraft && !message.scheduledAt);
+      const patched = hasDraft
+        ? list.map((message) =>
+            message.isDraft && !message.scheduledAt ? { ...message, attachments: files.map(copyAttachment) } : message,
+          )
+        : list;
+      set({
+        draftAttachmentsByThread: next,
+        ...(patched && patched !== list ? { messages: { ...state.messages, [threadID]: patched } } : {}),
+      });
     },
 
     addDraftAttachment(threadID: string, file: Attachment) {
@@ -4321,22 +4340,23 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
       const prevMailbox = conversation.mailbox;
+      const prevTab = conversation.inboxTab;
       clearSnoozeUntil(id);
-      if (showsMail(state)) {
-        if (prevMailbox === "drafts" && cancelScheduledInDraftThread(id)) return;
-        void desktopAPI()?.trash(id);
-        return;
-      }
-      if (prevMailbox === "trash") {
-        removeConversation(id);
+      if (prevMailbox === "drafts" && showsMail(state) && cancelScheduledInDraftThread(id)) return;
+      // Draft discard and delete-forever stay permanent. Move-to-Trash can come back with ⌘Z.
+      if (prevMailbox === "drafts" || prevMailbox === "trash") {
+        if (showsMail(state)) void desktopAPI()?.trash(id);
+        else if (prevMailbox === "trash") removeConversation(id);
         return;
       }
       const snap = captureSelection();
+      trashOrigin.set(id, { mailbox: prevMailbox, inboxTab: prevTab });
+      if (showsMail(state)) void desktopAPI()?.trash(id);
       moveMailbox(id, "trash");
       recordMailboxUndo(
         {
           label: "Trashed",
-          undo: () => moveMailbox(id, prevMailbox),
+          undo: () => restoreTrashed(id),
           redo: () => actions().trash(id),
         },
         snap,
@@ -4732,12 +4752,58 @@ export function actions() {
         website: prev?.website,
         address: prev?.address,
         signatureText: prev?.signatureText,
+        signaturePhones: prev?.signaturePhones,
+        signatureLocked: prev?.signatureLocked,
         nameLocked: true,
         pictureURL: prev?.pictureURL,
       };
       set({ people: { ...state.people, [key]: person } });
       saveLockedName(key, trimmed);
       if (showsMail(state)) void desktopAPI()?.renamePerson?.(key, trimmed);
+    },
+
+    lockSignature(email: string, signature: string, conversationID: string, messageID: string) {
+      const text = signature.trim();
+      const key = email.trim().toLowerCase();
+      if (!key) return;
+      const prev = detectedPerson(key) ?? state.people[key];
+      if (!prev) return;
+      if (!text) {
+        const cleared: Person = { ...prev, signatureLocked: true };
+        delete cleared.signatureText;
+        set({ people: { ...state.people, [key]: cleared } });
+        if (showsMail(state)) void desktopAPI()?.lockSignature?.({ email: key, signature: "", conversationID, messageID });
+        return;
+      }
+      const profile = parseProfile(text, prev.name, key);
+      const extra = profile.phones.filter((phone) => phone && phone !== profile.phone);
+      const person: Person = {
+        ...prev,
+        title: profile.title || undefined,
+        company: profile.company || undefined,
+        phone: profile.phone || undefined,
+        website: profile.website || undefined,
+        address: profile.address || undefined,
+        signatureText: text,
+        signatureLocked: true,
+      };
+      if (extra.length) person.signaturePhones = extra;
+      else delete person.signaturePhones;
+      const list = conversationID ? state.messages[conversationID] : undefined;
+      set({
+        people: { ...state.people, [key]: person },
+        ...(list
+          ? {
+              messages: {
+                ...state.messages,
+                [conversationID]: list.map((message) => (message.id === messageID ? { ...message, signatureBody: text } : message)),
+              },
+            }
+          : {}),
+      });
+      if (showsMail(state)) {
+        void desktopAPI()?.lockSignature?.({ email: key, signature: text, conversationID, messageID });
+      }
     },
 
     selectRelative(delta: number) {
@@ -5017,6 +5083,7 @@ export function actions() {
       if (bcc.length === 0) delete replyBcc[threadID];
       else replyBcc[threadID] = bcc;
       set({ replyToEmailsByThread: replyTo, replyCcByThread: replyCc, replyBccByThread: replyBcc });
+      scheduleDriveShareSync(threadID, driveReaders(to, cc));
     },
 
     applyReplyMode(threadID: string, mode: "reply" | "replyAll") {
@@ -5042,6 +5109,7 @@ export function actions() {
       else replyCc[threadID] = cc;
       delete replyBcc[threadID];
       set({ replyToEmailsByThread: replyTo, replyCcByThread: replyCc, replyBccByThread: replyBcc });
+      scheduleDriveShareSync(threadID, driveReaders(to, cc));
     },
 
     sendReviewedNew() {
@@ -5954,6 +6022,7 @@ function fireGmailSend(
       pendingSends.delete(payload.optimisticConversationID);
       dropReplacedOptimistic(payload.optimisticConversationID, result.conversationID);
       hooks.onSuccess?.(result.conversationID);
+      if (!getState().uiPreview) void recordSuccessfulSend();
     })
     .catch((error: unknown) => {
       pendingSends.delete(payload.optimisticConversationID);
@@ -6250,7 +6319,17 @@ function neighborAfter(listed: Conversation[], id: string): string | null {
   return listed[index + 1]?.id ?? listed[index - 1]?.id ?? null;
 }
 
-function moveMailbox(id: string, mailbox: Mailbox) {
+const trashOrigin = new Map<string, { mailbox: Mailbox; inboxTab: InboxTab | null }>();
+
+function restoreTrashed(id: string) {
+  const origin = trashOrigin.get(id);
+  const mailbox = origin?.mailbox ?? "inbox";
+  const inboxTab = origin?.inboxTab ?? null;
+  moveMailbox(id, mailbox, inboxTab);
+  if (showsMail(state)) void desktopAPI()?.untrash?.(id, { mailbox, inboxTab });
+}
+
+function moveMailbox(id: string, mailbox: Mailbox, inboxTab?: InboxTab | null) {
   const listed = listedConversations(state);
   const neighbor = neighborAfter(listed, id);
   const previousSelected = state.selectedID;
@@ -6260,7 +6339,7 @@ function moveMailbox(id: string, mailbox: Mailbox) {
       composing: false,
       conversations: prev.conversations.map((c) =>
         c.id === id
-          ? { ...c, mailbox, inboxTab: mailbox === "inbox" ? (c.inboxTab ?? "primary") : null }
+          ? { ...c, mailbox, inboxTab: mailbox === "inbox" ? (inboxTab ?? c.inboxTab ?? "primary") : null }
           : c,
       ),
     };

@@ -12,7 +12,7 @@ test("the fullscreen preview frame has no measured height: CSS makes it fill the
   assert.equal(style.width, undefined);
   // The email scrolls once, inside the frame, instead of a short frame inside a tall white card.
   assert.equal(frameHidesOwnScroll("fill"), false);
-  assert.match(viewer, /<RawHtmlViewer html=\{html\} variant="fill" \/>/);
+  assert.match(viewer, /<RawHtmlViewer html=\{html\} variant="fill"/);
   const at = css.indexOf("\n.html-preview-body .raw-html-frame {");
   const rule = css.slice(at, css.indexOf("}", at));
   assert.match(rule, /flex:\s*1/);

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 // Main passes the saved app icon choice as `--z8l-app-icon=<style>` (see
 // electron/appIconChoice.ts APP_ICON_ARG_PREFIX) so Settings paints it on the
@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld("z8l", {
   archive: (id) => ipcRenderer.invoke("z8l:archive", id),
   unarchive: (id) => ipcRenderer.invoke("z8l:unarchive", id),
   trash: (id) => ipcRenderer.invoke("z8l:trash", id),
+  untrash: (id, restore) => ipcRenderer.invoke("z8l:untrash", id, restore),
   markRead: (id) => ipcRenderer.invoke("z8l:mark-read", id),
   markQueryRead: (query, labelIds) => ipcRenderer.invoke("z8l:mark-query-read", query, labelIds),
   autoReadFilters: () => ipcRenderer.invoke("z8l:auto-read-filters"),
@@ -165,6 +166,7 @@ contextBridge.exposeInMainWorld("z8l", {
   deleteMessage: (conversationID, messageID) =>
     ipcRenderer.invoke("z8l:delete-message", conversationID, messageID),
   renamePerson: (email, name) => ipcRenderer.invoke("z8l:rename-person", email, name),
+  lockSignature: (payload) => ipcRenderer.invoke("z8l:lock-signature", payload),
   loadContactOverrides: () => ipcRenderer.invoke("z8l:contact-overrides:load"),
   saveContactOverrides: (overrides) => ipcRenderer.invoke("z8l:contact-overrides:save", overrides),
   draftStatus: () => ipcRenderer.invoke("z8l:draft-status"),
@@ -231,6 +233,41 @@ contextBridge.exposeInMainWorld("z8l", {
     return () => ipcRenderer.removeListener("z8l:update-status", handler);
   },
   readClipboardFiles: () => ipcRenderer.invoke("z8l:clipboard-files"),
+  readDroppedFile: (file) => {
+    if (!file || typeof file !== "object") return Promise.resolve(null);
+    let filePath = "";
+    try {
+      filePath = webUtils.getPathForFile(file);
+    } catch {
+      return Promise.resolve(null);
+    }
+    if (typeof filePath !== "string" || !filePath) return Promise.resolve(null);
+    return ipcRenderer.invoke("z8l:read-dropped-file", filePath);
+  },
+  pathForDroppedFile: (file) => {
+    if (!file || typeof file !== "object") return "";
+    try {
+      const filePath = webUtils.getPathForFile(file);
+      return typeof filePath === "string" ? filePath : "";
+    } catch {
+      return "";
+    }
+  },
+  drivePickerConfigured: () => ipcRenderer.invoke("z8l:drive-picker-configured"),
+  driveEnsureFolder: (name, parent) => ipcRenderer.invoke("z8l:drive-ensure-folder", name, parent),
+  driveListFolders: (input) => ipcRenderer.invoke("z8l:drive-list-folders", input),
+  driveListDrives: () => ipcRenderer.invoke("z8l:drive-list-drives"),
+  driveSearchFolders: (input) => ipcRenderer.invoke("z8l:drive-search-folders", input),
+  drivePickFolder: () => ipcRenderer.invoke("z8l:drive-pick-folder"),
+  driveUpload: (input) => ipcRenderer.invoke("z8l:drive-upload", input),
+  onDriveUploadProgress: (callback) => {
+    const handler = (_event, progress) => callback(progress);
+    ipcRenderer.on("z8l:drive-upload-progress", handler);
+    return () => ipcRenderer.removeListener("z8l:drive-upload-progress", handler);
+  },
+  driveSyncShare: (input) => ipcRenderer.invoke("z8l:drive-sync-share", input),
+  driveListShares: (input) => ipcRenderer.invoke("z8l:drive-list-shares", input),
+  driveSetShare: (input) => ipcRenderer.invoke("z8l:drive-set-share", input),
   notificationAccess: () => ipcRenderer.invoke("z8l:notification-access"),
   requestNotificationAccess: () => ipcRenderer.invoke("z8l:request-notification-access"),
   notificationPolicy: () => ipcRenderer.invoke("z8l:notification-policy"),
@@ -249,6 +286,9 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:typing", handler);
     return () => ipcRenderer.removeListener("z8l:typing", handler);
   },
+  githubStarOffer: () => ipcRenderer.invoke("z8l:github-star-offer"),
+  githubStar: () => ipcRenderer.invoke("z8l:github-star"),
+  openSupportLink: (url) => ipcRenderer.invoke("z8l:open-support-link", url),
   stageAttachmentFile: (payload) => ipcRenderer.invoke("z8l:stage-attachment-file", payload),
   startAttachmentFileDrag: (payload) => ipcRenderer.sendSync("z8l:start-attachment-file-drag", payload),
   publishAttachmentDrag: (drag) => ipcRenderer.send("z8l:attachment-drag", drag),

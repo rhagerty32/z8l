@@ -151,6 +151,7 @@ export type WriteFailureOp =
   | "archive"
   | "unarchive"
   | "trash"
+  | "untrash"
   | "deleteDraft"
   | "markRead"
   | "markUnread"
@@ -546,6 +547,12 @@ export type DesktopAPI = {
   /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
   hashAttachments?: (items: FetchAttachmentPayload[]) => Promise<Record<string, string>>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
+  /** Whether `gh` is installed, and whether that login already starred the repo. */
+  githubStarOffer?: () => Promise<GitHubStarOffer>;
+  /** PUT the star. True only when GitHub returns 204. */
+  githubStar?: () => Promise<boolean>;
+  /** Opens the repo or the Venmo profile. Other URLs are refused. */
+  openSupportLink?: (url: string) => Promise<boolean>;
   /** Create or replace a Gmail draft. A missing draft id creates one. A missing draft on update creates one. */
   upsertGmailDraft?: (input: GmailDraftSave) => Promise<{ draftId: string; gmailMessageID: string }>;
   /** Delete a Gmail draft. A draft that is already gone is success. */
@@ -563,6 +570,7 @@ export type DesktopAPI = {
   archive: (id: string) => Promise<void>;
   unarchive?: (id: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
+  untrash?: (id: string, restore?: { mailbox: string; inboxTab: string | null }) => Promise<void>;
   markRead: (id: string) => Promise<void>;
   /** Clear every unread message Gmail still has for one sidebar search, including mail this window has not stored. */
   markQueryRead?: (query: string, labelIds: string[]) => Promise<void>;
@@ -640,6 +648,12 @@ export type DesktopAPI = {
   setSpam?: (id: string, spam: boolean) => Promise<void>;
   deleteMessage?: (conversationID: string, messageID: string) => Promise<void>;
   renamePerson?: (email: string, name: string) => Promise<Bootstrap>;
+  lockSignature?: (payload: {
+    email: string;
+    signature: string;
+    conversationID: string;
+    messageID: string;
+  }) => Promise<Bootstrap>;
   loadContactOverrides?: () => Promise<Record<string, unknown>>;
   saveContactOverrides?: (overrides: Record<string, unknown>) => Promise<Record<string, unknown>>;
   draftStatus?: () => Promise<DraftStatus>;
@@ -695,6 +709,42 @@ export type DesktopAPI = {
   onUpdateStatus?: (callback: (status: AppUpdateStatus) => void) => () => void;
   /** Files and images the OS clipboard has, when the paste event itself has none. */
   readClipboardFiles?: () => Promise<Array<{ name: string; mimeType: string; dataURL: string }>>;
+  /** Bytes of a Finder file. Null when the file has no disk path. */
+  readDroppedFile?: (file: File) => Promise<
+    | { ok: true; name: string; mimeType: string; byteCount: number; dataURL: string }
+    | { ok: false; reason: "missing" | "folder" | "too-large" }
+    | null
+  >;
+  /** Disk path for a Finder drop. Empty when the file has none. */
+  pathForDroppedFile?: (file: File) => string;
+  drivePickerConfigured?: () => Promise<boolean>;
+  driveEnsureFolder?: (
+    name: string,
+    parent?: { parentId: string },
+  ) => Promise<{ ok: true; id: string; name: string } | { ok: false; error: string }>;
+  driveListFolders?: (input: { parentId: string; driveId?: string }) => Promise<
+    { ok: true; folders: Array<{ id: string; name: string }> } | { ok: false; error: string }
+  >;
+  driveListDrives?: () => Promise<
+    { ok: true; drives: Array<{ id: string; name: string }> } | { ok: false; error: string }
+  >;
+  driveSearchFolders?: (input: { query: string; space: "my" | "shared" }) => Promise<
+    { ok: true; folders: Array<{ id: string; name: string; driveId?: string }> } | { ok: false; error: string }
+  >;
+  drivePickFolder?: () => Promise<
+    | { ok: true; folder: { id: string; name: string } | null }
+    | { ok: false; error: string; reason?: "no-key" }
+  >;
+  driveUpload?: (input: { uploadId: string; filePath: string; parentId: string; readers: Array<{ email: string; role: "reader" | "commenter" | "writer" }> }) => Promise<
+    | { ok: true; url: string; name: string; shared: string[]; rejected: string[] }
+    | { ok: false; error: string }
+  >;
+  onDriveUploadProgress?: (callback: (progress: { uploadId?: string; loaded: number; total: number }) => void) => () => void;
+  driveSyncShare?: (input: { fileIds: string[]; readers: string[] }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  driveListShares?: (input: { fileId: string }) => Promise<
+    { ok: true; people: Array<{ email: string; role: "reader" | "commenter" | "writer" }> } | { ok: false; error: string }
+  >;
+  driveSetShare?: (input: { fileId: string; email: string; role: "reader" | "commenter" | "writer" }) => Promise<{ ok: true } | { ok: false; error: string }>;
   notificationAccess?: () => Promise<{
     supported: boolean;
     permission?: "granted" | "denied" | "default";
@@ -775,6 +825,13 @@ export type DesktopAPI = {
 export function desktopAPI(): DesktopAPI | null {
   return window.z8l ?? null;
 }
+
+export type GitHubStarOffer = {
+  installed: boolean;
+  starred: boolean | null;
+  venmoUrl: string;
+  githubUrl: string;
+};
 
 export type CalendarAccessWire = "none" | "read" | "events";
 

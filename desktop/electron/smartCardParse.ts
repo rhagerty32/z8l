@@ -250,7 +250,14 @@ function parseNewsletter(input: SmartCardParseInput): MessageSmartCard | null {
 
 function parseOrder(input: SmartCardParseInput): MessageSmartCard | null {
   const h = hay(input);
-  if (!h.includes("target") && !emailDomain(input.from).includes("target.com")) return null;
+  const fromTarget = emailDomain(input.from).includes("target.com");
+  // "Target regions" is ordinary prose. A retailer card needs the sender or an order.
+  const orderMail =
+    /\b(your order|order (?:number|#|id)|tracking number|track(?:ing)? (?:your )?package|has shipped|out for delivery|order confirmation)\b/.test(
+      h,
+    );
+  if (!fromTarget && !orderMail) return null;
+  if (!fromTarget && !/\btarget\b/.test(h)) return null;
   const delivered = h.includes("delivered");
   const shipped = h.includes("shipped") && !delivered;
   const state = delivered ? "delivered" : shipped ? "shipped" : "ordered";

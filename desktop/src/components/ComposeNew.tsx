@@ -115,7 +115,7 @@ export function ComposeNew() {
 
   return (
     <section
-      className={["thread-pane compose-new", attachLanded ? "is-attach-landed" : ""].filter(Boolean).join(" ")}
+      className={["thread-pane compose-new", attachDrop.file && !attachDrop.invalid ? "is-os-file-drag" : "", attachLanded ? "is-attach-landed" : ""].filter(Boolean).join(" ")}
       onDragEnter={attachDrop.onDragEnter}
       onDragOver={attachDrop.onDragOver}
       onDragLeave={attachDrop.onDragLeave}

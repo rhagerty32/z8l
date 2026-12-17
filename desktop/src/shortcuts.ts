@@ -1926,6 +1926,11 @@ export function eventMatchesBinding(e: KeyboardEvent, binding: ShortcutBinding):
   return true;
 }
 
+export function isComposerEditorTarget(target: EventTarget | null): boolean {
+  if (!target || !(target instanceof HTMLElement)) return false;
+  return Boolean(target.closest(".composer-editor"));
+}
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
 

@@ -36,7 +36,22 @@ type Props = {
   variant?: HtmlFrameVariant;
   /** True while the document or its images are still coming in. */
   onPendingChange?: (pending: boolean) => void;
+  /** Drag a region in the rendered mail, then mark it as this sender's signature. */
+  onMarkSignature?: (text: string) => void;
 };
+
+type SignatureMark = { text: string; top: number; left: number; saved: boolean };
+
+function plainFromRange(range: Range): string {
+  const doc = range.startContainer.ownerDocument;
+  if (!doc) return range.toString().trim();
+  const holder = doc.createElement("div");
+  holder.appendChild(range.cloneContents());
+  doc.body?.appendChild(holder);
+  const text = (holder.innerText || holder.textContent || "").replace(/\u00a0/g, " ");
+  holder.remove();
+  return text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 
 /** Sandboxed full-document render of an HTML email (Gmail-style, no mail JS). */
 function paintSearchMarks(doc: Document, terms: readonly string[]) {
@@ -51,7 +66,7 @@ function paintSearchMarks(doc: Document, terms: readonly string[]) {
   highlightHtmlTerms(doc.body, terms);
 }
 
-export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Props) {
+export function RawHtmlViewer({ html, variant = "sheet", onPendingChange, onMarkSignature }: Props) {
   const searchTerms = useSearchTerms();
   const searchTermsRef = useRef(searchTerms);
   searchTermsRef.current = searchTerms;
@@ -73,6 +88,9 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
   const [sheetBox, setSheetBox] = useState({ width: SHEET_MIN_W, height: SHEET_MIN_H });
   const inline = variant === "inline";
   const fill = variant === "fill";
+  const onMarkRef = useRef(onMarkSignature);
+  onMarkRef.current = onMarkSignature;
+  const [mark, setMark] = useState<SignatureMark | null>(null);
 
   useLayoutEffect(() => {
     const frame = ref.current;
@@ -197,9 +215,30 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
       };
       doc.addEventListener("click", onQuoteToggle);
       doc.addEventListener("click", onMailLink);
+      const onSelect = () => {
+        if (!onMarkRef.current) return;
+        const sel = doc.getSelection();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+          setMark(null);
+          return;
+        }
+        const range = sel.getRangeAt(0);
+        const text = plainFromRange(range);
+        if (text.length < 8) {
+          setMark(null);
+          return;
+        }
+        const rect = range.getBoundingClientRect();
+        const frameRect = frame.getBoundingClientRect();
+        const left = Math.max(8, Math.min(frameRect.left + rect.left, window.innerWidth - 188));
+        const top = Math.max(8, Math.min(frameRect.top + rect.bottom + 8, window.innerHeight - 44));
+        setMark({ text, top, left, saved: false });
+      };
+      doc.addEventListener("mouseup", onSelect);
       cleanups.push(() => {
         doc.removeEventListener("click", onQuoteToggle);
         doc.removeEventListener("click", onMailLink);
+        doc.removeEventListener("mouseup", onSelect);
       });
       const waiting = Array.from(doc.images).filter((img) => !img.complete);
       const cap = window.setTimeout(settle, 6000);
@@ -251,21 +290,44 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange }: Prop
   }, [srcDoc, inline, fill]);
 
   useLayoutEffect(() => {
+    setMark(null);
+  }, [srcDoc]);
+
+  useLayoutEffect(() => {
     const doc = ref.current?.contentDocument;
     if (!doc?.body || doc.readyState !== "complete") return;
     paintSearchMarks(doc, searchTerms);
   }, [searchTerms, srcDoc]);
 
   return (
-    <iframe
-      ref={ref}
-      className={inline ? "raw-html-frame is-inline" : fill ? "raw-html-frame is-fill" : "raw-html-frame"}
-      title={inline ? "Email" : "Rendered HTML"}
-      sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
-      srcDoc={srcDoc}
-      referrerPolicy="no-referrer"
-      style={htmlFrameStyle(variant, height, sheetBox)}
-    />
+    <>
+      <iframe
+        ref={ref}
+        className={inline ? "raw-html-frame is-inline" : fill ? "raw-html-frame is-fill" : "raw-html-frame"}
+        title={inline ? "Email" : "Rendered HTML"}
+        sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
+        srcDoc={srcDoc}
+        referrerPolicy="no-referrer"
+        style={htmlFrameStyle(variant, height, sheetBox)}
+      />
+      {mark && onMarkSignature
+        ? createPortal(
+            <button
+              type="button"
+              className="sig-mark-chip"
+              style={{ top: mark.top, left: mark.left }}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                onMarkSignature(mark.text);
+                setMark({ ...mark, saved: true });
+              }}
+            >
+              {mark.saved ? "Signature saved" : "Mark as signature"}
+            </button>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }
 
@@ -275,12 +337,14 @@ export function HtmlPreviewModal({
   title,
   returnFocus,
   onClose,
+  onMarkSignature,
 }: {
   html: string;
   title?: string;
   /** Opener that receives focus and the presence ring after Escape or keyboard Close. */
   returnFocus?: HTMLElement | null;
   onClose: () => void;
+  onMarkSignature?: (text: string) => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -408,7 +472,7 @@ export function HtmlPreviewModal({
           </button>
         </header>
         <div className="attach-preview-body html-preview-body">
-          <RawHtmlViewer html={html} variant="fill" />
+          <RawHtmlViewer html={html} variant="fill" onMarkSignature={onMarkSignature} />
         </div>
         <footer className="attach-preview-footer">
         </footer>

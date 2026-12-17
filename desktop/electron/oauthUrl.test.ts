@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { googleConfig } from "./config.js";
-import { buildAuthorizationURL } from "./oauthUrl.js";
+import { buildAuthorizationURL, buildDriveFolderPickerURL } from "./oauthUrl.js";
 
 const base = { clientID: "client", redirectURI: "http://127.0.0.1:1234/cb", state: "s", challenge: "c" };
 
@@ -30,4 +30,18 @@ test("incremental consent asks for the one scope, for the signed-in account", ()
   assert.equal(url.searchParams.get("login_hint"), "me@example.com");
   assert.equal(url.searchParams.get("prompt"), "consent");
   assert.equal(url.searchParams.get("include_granted_scopes"), "true");
+});
+
+test("the folder picker asks only for drive.file and opens in the browser flow", () => {
+  const url = new URL(
+    buildDriveFolderPickerURL({ ...base, loginHint: "me@example.com" }),
+  );
+  assert.equal(url.searchParams.get("scope"), "https://www.googleapis.com/auth/drive.file");
+  assert.equal(url.searchParams.get("include_granted_scopes"), null);
+  assert.equal(url.searchParams.get("trigger_onepick"), "true");
+  assert.equal(url.searchParams.get("allow_folder_selection"), "true");
+  assert.equal(url.searchParams.get("mimetypes"), "application/vnd.google-apps.folder");
+  assert.equal(url.searchParams.get("login_hint"), "me@example.com");
+  assert.equal(url.searchParams.get("prompt"), "consent");
+  assert.equal(url.searchParams.get("access_type"), "online");
 });

@@ -26,6 +26,10 @@ export type Person = {
   website?: string;
   address?: string;
   signatureText?: string;
+  /** Phones after the first one, read from a signature. */
+  signaturePhones?: string[];
+  /** The user marked this signature in View Raw. Sync must not replace it. */
+  signatureLocked?: boolean;
   /** User set this name in z8l; Gmail sync must not replace it. */
   nameLocked?: boolean;
   /** Where `name` came from. Higher-ranked sources replace lower ones; absent on older caches. */
@@ -393,6 +397,7 @@ export type WriteFailureOp =
   | "archive"
   | "unarchive"
   | "trash"
+  | "untrash"
   | "deleteDraft"
   | "markRead"
   | "markUnread"

@@ -5,6 +5,7 @@ import { SignatureCard } from "../esign/SignatureCard";
 import { partialSnippetText } from "../partialSnippet";
 import { Fragment, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
+import { DRIVE_FILE_LIMIT, driveReaders } from "../driveDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
 import { createPortal, flushSync } from "react-dom";
 import { desktopAPI } from "../desktopApi";
@@ -14,7 +15,7 @@ import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads 
 import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph";
 import { consumeForwardClose, consumeForwardOpen, getForwardNavigation, getForwardOpenRequest, sameForwardSources, subscribeForwardOpen } from "../forwardOpenRequest";
 import { setForwardListFocus, setForwardOpenParent } from "../forwardListFocus";
-import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, type ForwardedNote } from "../emailHtml";
+import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, parseForwardedSent, type ForwardedNote } from "../emailHtml";
 import { emailFromLinkClick } from "../messageLinks";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
@@ -147,6 +148,7 @@ import {
   REACTION_BLOCK_COPY,
   reactionBlockFor,
   reactionRecipients,
+  shownThreadMessages,
   visibleThreadMessages,
   type ReactionViewer,
 } from "../reactionRules";
@@ -538,8 +540,11 @@ export function Thread({
   const [attachLanded, setAttachLanded] = useState(false);
   const landedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(landedTimer.current), []);
+  const driveReadersRef = useRef<() => { email: string; name: string }[]>(() => []);
   const attachDrop = useAttachmentDrop(conversation.id, {
     files: true,
+    drive: true,
+    readers: () => driveReadersRef.current(),
     onLanded: () => {
       setAttachLanded(true);
       window.clearTimeout(landedTimer.current);
@@ -561,7 +566,7 @@ export function Thread({
   // Reaction emails are chips on the message they react to, not bubbles of their own.
   // An unsent draft lives in the composer, including when it is the only message in the thread.
   const messages = useMemo(
-    () => visibleThreadMessages(allMessages).filter((message) => !(message.isDraft && !message.scheduledAt)),
+    () => shownThreadMessages(allMessages),
     [allMessages],
   );
   const draftHasText = useReplyDraftHasText(conversation.id);
@@ -1731,6 +1736,18 @@ export function Thread({
       : "replyAll"
     : "forward";
   const composerAddressing = forwardLift ? forwardAddressing : addressing;
+  driveReadersRef.current = () =>
+    driveReaders(composerAddressing.to, composerAddressing.cc).map((email) => {
+      const known = personForEmail(state.people, email);
+      const name = givenNameFrom(known?.name?.trim() || email);
+      return {
+        email,
+        name: name || email,
+        pictureURL: known?.pictureURL,
+        initials: known?.initials,
+        color: known?.color,
+      };
+    });
   const zoomPeople = forwardPanel
     ? uniquedEmails([...composerAddressing.to, ...composerAddressing.cc])
         .filter((email) => !selfEmails.has(email.toLowerCase()))
@@ -1823,6 +1840,7 @@ export function Thread({
         forwardLift ? "is-forward-open" : "",
         splitSource ? "is-split-source" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        attachDrop.file && !attachDrop.invalid ? "is-os-file-drag" : "",
         attachLanded ? "is-attach-landed" : "",
       ]
         .filter(Boolean)
@@ -2188,6 +2206,9 @@ export function Thread({
           invalid={attachDrop.invalid}
           settling={attachDrop.settling}
           leaving={attachDrop.leaving}
+          split
+          hot={attachDrop.side}
+          overLimit={attachDrop.preview.maxBytes > DRIVE_FILE_LIMIT}
         />
       ) : null}
     </section>
@@ -2887,7 +2908,15 @@ function Bubble({
   const [bodyOverflows, setBodyOverflows] = useState(false);
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
-  const { body: visibleBody } = splitSignature(message.body, message.signatureBody, who.signatureText);
+  const signatureSource = who.signatureLocked
+    ? [message.body, message.signatureBody].filter(Boolean).join("\n")
+    : message.body;
+  const { body: visibleBody } = splitSignature(
+    signatureSource,
+    who.signatureLocked ? undefined : message.signatureBody,
+    who.signatureText,
+    Boolean(who.signatureLocked),
+  );
   const isSigHit = findHit?.messageID === message.id && findHit.field === "signature";
   const fullHtml = fullHtmlBody(message);
   const htmlAvailable = Boolean(fullHtml);
@@ -2903,17 +2932,19 @@ function Bubble({
     [inviteTitle, holdForInvite, message.isPartial, visibleBody],
   );
   const liveCard = useMemo(() => {
-    if (message.smartCard) return message.smartCard;
     if (message.invite || message.inviteHint || esign) return undefined;
     const from = message.fromName ? `${message.fromName} <${message.from}>` : message.from;
-    return (
+    const parsed =
       parseSmartCard({
         from,
         subject: subject ?? "",
         body: visibleBody,
         html: fullHtml || undefined,
-      }) ?? undefined
-    );
+      }) ?? undefined;
+    // A stored card can be a stale false match. Drop an order card the parser no longer accepts.
+    if (message.smartCard?.kind === "order" && parsed?.kind !== "order") return parsed;
+    if (message.smartCard) return message.smartCard;
+    return parsed;
   }, [message.smartCard, message.invite, message.inviteHint, message.fromName, message.from, esign, subject, visibleBody, fullHtml]);
   const smartPlan = useMemo(
     () => smartCardBodyPlan({ smartCard: liveCard, body: visibleBody }),
@@ -3374,7 +3405,11 @@ function Bubble({
               message={{
                 ...message,
                 body: message.isPartial ? partialSnippetText(visibleBody) : (inviteNote ?? visibleBody),
-                htmlBody: stripTemplateHtml ? undefined : message.htmlBody,
+                htmlBody: stripTemplateHtml
+                  ? undefined
+                  : who.signatureLocked && message.rawHtmlBody
+                    ? message.rawHtmlBody
+                    : message.htmlBody,
                 rawHtmlBody: stripTemplateHtml ? undefined : message.rawHtmlBody,
               }}
               findQuery={findQuery}
@@ -3383,6 +3418,7 @@ function Bubble({
               richLayout={richLayout}
               senderName={who.name}
               knownSignature={who.signatureText}
+              exactSignature={Boolean(who.signatureLocked)}
               clamped={clamped}
               onHtmlPending={setHtmlPending}
             />
@@ -3428,6 +3464,7 @@ function Bubble({
             title={subject}
             returnFocus={htmlOpenerRef.current}
             onClose={() => setHtmlPreviewOpen(false)}
+            onMarkSignature={(text) => actions().lockSignature(message.from, text, message.conversationID, message.id)}
           />
         ) : null}
       </div>
@@ -3592,6 +3629,7 @@ function MessageBody({
   richLayout,
   senderName,
   knownSignature,
+  exactSignature,
   clamped = false,
   onHtmlPending,
 }: {
@@ -3602,6 +3640,7 @@ function MessageBody({
   richLayout?: boolean;
   senderName?: string;
   knownSignature?: string;
+  exactSignature?: boolean;
   clamped?: boolean;
   onHtmlPending?: (pending: boolean) => void;
 }) {
@@ -3618,7 +3657,7 @@ function MessageBody({
       );
     }
   }
-  const bodyHints = { hideSignature, senderName, knownSignature };
+  const bodyHints = { hideSignature, senderName, knownSignature, exactSignature };
   const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {
     return (
@@ -3938,8 +3977,7 @@ function ForwardedRawSheet({
 }
 
 function forwardedIso(sent: string): string {
-  const cleaned = sent.replace(/^[A-Za-z]+,\s*/, "").trim();
-  const time = Date.parse(cleaned);
+  const time = parseForwardedSent(sent);
   return Number.isNaN(time) ? "" : new Date(time).toISOString();
 }
 
@@ -4546,7 +4584,17 @@ export function RawMessageSheet({
           ) : null}
           {section === "plain" ? <pre>{plain}</pre> : null}
           {section === "mime" && message ? <pre>{message.body}</pre> : null}
-          {section === "html" && html ? <RawHtmlViewer html={html} variant="fill" /> : null}
+          {section === "html" && html ? (
+            <RawHtmlViewer
+              html={html}
+              variant="fill"
+              onMarkSignature={
+                message
+                  ? (text) => actions().lockSignature(message.from, text, message.conversationID, message.id)
+                  : undefined
+              }
+            />
+          ) : null}
           {section === "html" && !html ? <p className="raw-preview-empty">This message has no HTML part.</p> : null}
         </div>
         <footer className="attach-preview-footer">

@@ -6,6 +6,7 @@ import { registerSpacesIpc } from "./spacesIpc.js";
 import { registerSharedSpacesIpc } from "./sharedSpacesIpc.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
 import { readClipboardFiles } from "./clipboardRead.js";
+import { readDroppedFile } from "./droppedFile.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
@@ -21,6 +22,8 @@ import {
 } from "./appUpdate.js";
 import { closeShouldHide, markQuitting } from "./quitState.js";
 import { googleConfig, relayConfig } from "./config.js";
+import { allowedSupportUrl, githubStarOffer, starRepository } from "./githubStar.js";
+import { registerDriveIpc } from "./driveIpc.js";
 import { realClock } from "./gmailQuota.js";
 import { validAccessToken } from "./oauth.js";
 import { attachEditorKeyBridge } from "./editorKeyBridge.js";
@@ -686,6 +689,15 @@ function registerIpc() {
     syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
   );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
+  ipcMain.handle("z8l:github-star-offer", () => githubStarOffer());
+  ipcMain.handle("z8l:github-star", () => starRepository());
+  ipcMain.handle("z8l:open-support-link", (_event, url: unknown) => {
+    if (typeof url !== "string" || !allowedSupportUrl(url)) return false;
+    return shell.openExternal(url).then(
+      () => true,
+      () => false,
+    );
+  });
   ipcMain.handle("z8l:upsert-gmail-draft", (_event, payload: GmailDraftSave) => syncWorker.upsertGmailDraft(payload));
   ipcMain.handle("z8l:delete-gmail-draft", (_event, draftId: string) => syncWorker.deleteGmailDraft(draftId));
   ipcMain.handle("z8l:lookup-gmail-draft", (_event, gmailMessageID: string) =>
@@ -705,6 +717,7 @@ function registerIpc() {
   ipcMain.handle("z8l:archive", (_event, id: string) => syncWorker.archive(id));
   ipcMain.handle("z8l:unarchive", (_event, id: string) => syncWorker.unarchive(id));
   ipcMain.handle("z8l:trash", (_event, id: string) => syncWorker.trash(id));
+  ipcMain.handle("z8l:untrash", (_event, id: string, restore: unknown) => syncWorker.untrash(id, restore));
   ipcMain.handle("z8l:mark-read", (_event, id: string) => syncWorker.markRead(id));
   ipcMain.handle("z8l:mark-query-read", (_event, query: unknown, labelIds: unknown) =>
     syncWorker.markQueryRead(query, labelIds),
@@ -741,6 +754,15 @@ function registerIpc() {
   ipcMain.handle("z8l:rename-person", (_event, email: string, name: string) =>
     syncWorker.renamePerson(email, name),
   );
+  ipcMain.handle("z8l:lock-signature", (_event, payload: unknown) => {
+    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    return syncWorker.lockSignature(
+      typeof body.email === "string" ? body.email : "",
+      typeof body.signature === "string" ? body.signature : "",
+      typeof body.conversationID === "string" ? body.conversationID : "",
+      typeof body.messageID === "string" ? body.messageID : "",
+    );
+  });
   ipcMain.handle("z8l:contact-overrides:load", () => loadContactOverrides());
   ipcMain.handle("z8l:contact-overrides:save", (_event, overrides: unknown) => saveContactOverrides(overrides));
   ipcMain.handle("z8l:draft-status", () => draftStatus());
@@ -928,6 +950,8 @@ function registerIpc() {
     app.setBadgeCount(n);
   });
   ipcMain.handle("z8l:clipboard-files", () => readClipboardFiles());
+  registerDriveIpc();
+  ipcMain.handle("z8l:read-dropped-file", (_event, filePath: unknown) => readDroppedFile(filePath));
   ipcMain.handle("z8l:app-version", () => appUpdateInfo());
   ipcMain.handle("z8l:check-for-updates", () => checkAndDownloadUpdate());
   ipcMain.handle("z8l:install-update", () => installDownloadedUpdate());

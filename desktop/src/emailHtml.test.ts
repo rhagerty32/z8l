@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { emailHtmlForBubble, emailHtmlForRawDocument, forwardedNotesForMessage, messageBubbleHtml, messageBubblePlain, messageForwardSource, parseForwardedThread } from "./emailHtml.ts";
+import { emailHtmlForBubble, emailHtmlForRawDocument, forwardedNotesForMessage, messageBubbleHtml, messageBubblePlain, messageForwardSource, parseForwardedSent, parseForwardedThread } from "./emailHtml.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -270,6 +270,21 @@ test("a forwarded note that is only a signature is marked as a forward", () => {
   assert.equal(notes[0]?.name, "Jack Kane");
   assert.equal(notes[0]?.signatureOnly, true);
   assert.equal(notes[0]?.html, "");
+});
+
+test("a chat forward with locale dates stays oldest first", () => {
+  const raw = [
+    `<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: <strong>Ryan Hagerty</strong> &lt;ryan@spotparking.com&gt;<br>Date: December 16, 2026 at 6:12 PM<br>Subject: Fwd: Test<br>To: dean@spotparking.com<br></div><div>Can you respond to this for me</div></div>`,
+    `<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: <strong>Dean Smith</strong> &lt;dean@spotparking.com&gt;<br>Date: December 16, 2026 at 6:13 PM<br>Subject: Fwd: Test<br>To: ryan@spotparking.com<br></div><div>Sure</div></div>`,
+  ].join("");
+  const notes = parseForwardedThread(raw);
+  assert.equal(notes.length, 2);
+  assert.equal(notes[0]?.name, "Ryan Hagerty");
+  assert.equal(notes[0]?.html.includes("Can you respond"), true);
+  assert.equal(notes[1]?.name, "Dean Smith");
+  assert.equal(notes[1]?.html.includes("Sure"), true);
+  assert.equal(Number.isNaN(parseForwardedSent(notes[0]?.sent ?? "")), false);
+  assert.ok(parseForwardedSent(notes[0]!.sent) < parseForwardedSent(notes[1]!.sent));
 });
 
 test("a note above a gmail forward stays out of the forwarded letter", () => {

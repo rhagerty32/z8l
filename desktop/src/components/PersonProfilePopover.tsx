@@ -17,6 +17,7 @@ import {
   type ContactEditDraft,
 } from "../contactEditDraft";
 import { pushActionToast } from "../actionToast";
+import { cutSignatureText } from "../../electron/signatureParse.ts";
 import { actions, detectedPerson } from "../store";
 import {
   addMutedSender,
@@ -199,6 +200,83 @@ function previewItem(items: HTMLElement[], key: string | null): HTMLElement | nu
   return null;
 }
 
+function selectionOffsets(root: HTMLElement): [number, number] | null {
+  const sel = root.ownerDocument.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let start = -1;
+  let end = -1;
+  let cursor = 0;
+  let node = walker.nextNode();
+  while (node) {
+    const len = node.textContent?.length ?? 0;
+    if (node === range.startContainer) start = cursor + range.startOffset;
+    if (node === range.endContainer) end = cursor + range.endOffset;
+    cursor += len;
+    node = walker.nextNode();
+  }
+  if (start < 0 || end <= start) return null;
+  return [start, end];
+}
+
+function SignatureEditor({
+  text,
+  onBack,
+  onRemove,
+}: {
+  text: string;
+  onBack: () => void;
+  onRemove: (next: string) => void;
+}) {
+  const bodyRef = useRef<HTMLPreElement>(null);
+  const [span, setSpan] = useState<[number, number] | null>(null);
+
+  const readSelection = () => {
+    const root = bodyRef.current;
+    if (!root) return;
+    setSpan(selectionOffsets(root));
+  };
+
+  return (
+    <div className="person-signature">
+      <div className="person-signature-bar">
+        <button type="button" className="person-signature-back" data-person-item="" data-person-key="signature-back" onClick={onBack}>
+          Back
+        </button>
+        <span className="person-popover-kicker">Signature</span>
+      </div>
+      <pre
+        ref={bodyRef}
+        className="person-signature-text"
+        onMouseUp={readSelection}
+        onKeyUp={readSelection}
+      >
+        {text}
+      </pre>
+      {span ? (
+        <button
+          type="button"
+          className="person-signature-remove"
+          data-person-item=""
+          data-person-key="signature-remove"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            onRemove(cutSignatureText(text, span[0], span[1]));
+            setSpan(null);
+            bodyRef.current?.ownerDocument.getSelection()?.removeAllRanges();
+          }}
+        >
+          Remove from signature
+        </button>
+      ) : (
+        <p className="person-signature-hint">Highlight a part to remove it from the signature.</p>
+      )}
+    </div>
+  );
+}
+
 /** Prefer the circular face — `.bubble-avatar` stretches the full row height. */
 export function profileAnchorRect(root: HTMLElement | null): DOMRect | null {
   if (!root) return null;
@@ -242,7 +320,10 @@ export function PersonProfilePopover({
   // The opener's person is a snapshot. Saved edits live in the override store, so the open card reads them here.
   const shown = applyContactOverride(detectedPerson(person.email) ?? person, overrides[person.email.toLowerCase()]);
   const [draft, setDraft] = useState<ContactEditDraft | null>(null);
+  const [viewingSignature, setViewingSignature] = useState(false);
   const editing = draft !== null;
+  const viewingRef = useRef(viewingSignature);
+  viewingRef.current = viewingSignature;
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const firstFieldRef = useRef<HTMLInputElement>(null);
@@ -259,7 +340,7 @@ export function PersonProfilePopover({
     const box = el.getBoundingClientRect();
     setPos(placeAnchoredPopover(anchor, box.width, box.height, align));
     setPlaced(true);
-  }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length, editing, draft?.phones.length, draft?.websites.length, draft?.addresses.length]);
+  }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length, editing, viewingSignature, draft?.phones.length, draft?.websites.length, draft?.addresses.length]);
 
   const close = (restore: boolean) => {
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
@@ -294,6 +375,10 @@ export function PersonProfilePopover({
         setDraft(null);
         return;
       }
+      if (viewingRef.current) {
+        setViewingSignature(false);
+        return;
+      }
       event.preventDefault();
       close(true);
     };
@@ -304,6 +389,10 @@ export function PersonProfilePopover({
       // In edit mode Escape cancels the edit and keeps the popover open.
       if (editingRef.current) {
         setDraft(null);
+        return;
+      }
+      if (viewingRef.current) {
+        setViewingSignature(false);
         return;
       }
       close(true);
@@ -318,7 +407,8 @@ export function PersonProfilePopover({
   }, []);
 
   const rows: { key: string; icon: ReactNode; text: string; href?: string }[] = [];
-  for (const [index, phone] of [shown.phone, ...(shown.extraPhones ?? [])].entries()) {
+  const phones = [...new Set([shown.phone, ...(shown.extraPhones ?? []), ...(shown.signaturePhones ?? [])].filter(Boolean))] as string[];
+  for (const [index, phone] of phones.entries()) {
     if (phone) rows.push({ key: `phone:${index}`, icon: <Phone size={13} strokeWidth={1.75} />, text: phone });
   }
   for (const [index, website] of [shown.website, ...(shown.extraWebsites ?? [])].entries()) {
@@ -473,6 +563,13 @@ export function PersonProfilePopover({
           </button>
         ) : null}
       </div>
+      {viewingSignature && !editing ? (
+        <SignatureEditor
+          text={shown.signatureText ?? ""}
+          onBack={() => setViewingSignature(false)}
+          onRemove={(next) => actions().lockSignature(shown.email, next, "", "")}
+        />
+      ) : null}
       {editing && draft ? (
         <ContactEditForm
           draft={draft}
@@ -481,7 +578,7 @@ export function PersonProfilePopover({
           onCancel={() => setDraft(null)}
           firstFieldRef={firstFieldRef}
         />
-      ) : rows.length > 0 ? (
+      ) : !viewingSignature && rows.length > 0 ? (
         <div className="person-popover-list" role="list">
           {rows.map((row) =>
             row.href ? (
@@ -508,7 +605,20 @@ export function PersonProfilePopover({
           )}
         </div>
       ) : null}
-      {files.length > 0 && !editing ? (
+      {shown.signatureText && !editing && !viewingSignature ? (
+        <button
+          type="button"
+          className={["person-popover-mute", selectedKey === "signature" ? "is-selected" : ""].filter(Boolean).join(" ")}
+          data-person-item=""
+          data-person-key="signature"
+          onClick={() => setViewingSignature(true)}
+          onFocus={() => setSelectedKey("signature")}
+          onPointerEnter={() => setSelectedKey("signature")}
+        >
+          View signature
+        </button>
+      ) : null}
+      {files.length > 0 && !editing && !viewingSignature ? (
         <section className="person-popover-section">
           <div className="person-popover-kicker">Files</div>
           <div className="person-popover-list person-popover-file-list">
@@ -546,7 +656,7 @@ export function PersonProfilePopover({
           Reset
         </button>
       ) : null}
-      {!isSelf && !editing ? (
+      {!isSelf && !editing && !viewingSignature ? (
         <button
           className={["person-popover-mute", exactMuted ? "is-on" : "", selectedKey === "mute" ? "is-selected" : ""].filter(Boolean).join(" ")}
           type="button"

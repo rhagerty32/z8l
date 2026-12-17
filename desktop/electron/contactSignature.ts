@@ -1,5 +1,6 @@
 import { clipMime, joinOwnSignatures } from "./gmailMap.js";
 import { parseProfile } from "./personProfile.js";
+import { peelPlainSignature, type PeelHints } from "./signatureParse.js";
 import { initialsFrom, nameSourceOf } from "./personNames.js";
 import type { MailCache, Message, Person } from "./types.js";
 
@@ -25,14 +26,22 @@ function fold(value: string): string {
 
 
 /** The signature in the part of the stored raw body that this sender wrote, never one in the quoted history. */
-export function ownSignatureOf(message: Pick<Message, "rawHtmlBody" | "body" | "signatureBody" | "isPartial">): string {
+export function ownSignatureOf(
+  message: Pick<Message, "rawHtmlBody" | "body" | "signatureBody" | "isPartial">,
+  hints: PeelHints = {},
+): string {
   if (message.isPartial) return "";
   const raw = message.rawHtmlBody?.trim();
   if (raw) {
-    return clipMime({ mimeType: "text/html", body: { data: Buffer.from(raw, "utf8").toString("base64url") } }).signatureBody?.trim() ?? "";
+    return clipMime({ mimeType: "text/html", body: { data: Buffer.from(raw, "utf8").toString("base64url") } }, hints).signatureBody?.trim() ?? "";
   }
   // Plain-text mail never stored quoted signatures in `signatureBody`. Keep what is there, but cut it
   // at a quoted-reply line in case an older build copied the history in.
+  const plain = [message.body, message.signatureBody].filter(Boolean).join("\n");
+  if (hints.knownSignature && plain.trim()) {
+    const peeled = peelPlainSignature(plain, hints);
+    if (peeled.signature) return cutAtQuote(peeled.signature);
+  }
   return cutAtQuote(message.signatureBody ?? "");
 }
 
@@ -92,7 +101,12 @@ export function healContactSignatures(cache: MailCache): { cache: MailCache; cha
       }
       if (message.isPartial) return message;
       fullSenders.add(sender);
-      const own = ownSignatureOf(message);
+      const known = cache.people[sender];
+      const own = ownSignatureOf(message, {
+        senderEmail: sender,
+        senderName: message.fromName || known?.name,
+        knownSignature: known?.signatureText,
+      });
       if (own) {
         const list = ownBySender.get(sender) ?? [];
         list.push(own);
@@ -117,8 +131,8 @@ export function healContactSignatures(cache: MailCache): { cache: MailCache; cha
   let peopleChanged = false;
   for (const [key, person] of Object.entries(cache.people)) {
     const email = (person.email || key).toLowerCase();
-    if (!fullSenders.has(email)) {
-      // No full message from this contact is cached, so there is nothing better to rebuild from.
+    if (!fullSenders.has(email) || person.signatureLocked) {
+      // A locked signature is the user's mark. A contact with no full message has nothing to rebuild from.
       people[key] = person;
       continue;
     }

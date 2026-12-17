@@ -14,14 +14,17 @@ export function ComposerLinkMenu({
   onMouseDown,
   readDraft,
   onApply,
+  openToken = 0,
 }: {
   onMouseDown?: () => void;
   readDraft: () => ComposerLinkDraft;
   onApply: (href: string, text: string) => boolean;
+  openToken?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [href, setHref] = useState("");
+  const [editing, setEditing] = useState(false);
   useShortcutBindings();
   const binding = getBinding("formatLink");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -42,8 +45,14 @@ export function ComposerLinkMenu({
     const draft = readDraft();
     setText(draft.text);
     setHref(draft.href);
+    setEditing(Boolean(draft.href));
     setOpen(true);
   };
+
+  useEffect(() => {
+    if (!openToken) return;
+    openMenu();
+  }, [openToken]);
 
   useComposerMenuCommand("insert-link", rootRef, openMenu);
 
@@ -152,7 +161,7 @@ export function ComposerLinkMenu({
               }
               data-z8l-menu=""
               role="dialog"
-              aria-label="Insert link"
+              aria-label={editing ? "Edit link" : "Insert link"}
               onSubmit={(event) => {
                 event.preventDefault();
                 submit();
@@ -191,7 +200,7 @@ export function ComposerLinkMenu({
                   Cancel
                 </button>
                 <button type="submit" className="composer-prompt-primary">
-                  Insert
+                  {editing ? "Save" : "Insert"}
                 </button>
               </div>
             </form>,

@@ -17,6 +17,7 @@ export const BUNDLED_PUBLIC_KEYS = [
   "Z8L_SUPABASE_ANON_KEY",
   "SLACK_CLIENT_ID",
   "Z8L_SLACK_CLIENT_ID",
+  "GOOGLE_PICKER_API_KEY",
 ] as const;
 
 export type BundledPublicKey = (typeof BUNDLED_PUBLIC_KEYS)[number];

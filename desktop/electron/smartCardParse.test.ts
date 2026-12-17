@@ -41,6 +41,24 @@ test("detects Front Range Water bill with high confidence", () => {
   assert.equal(card?.display, "card");
 });
 
+test("does not turn a sales reply about target regions into an order card", () => {
+  const card = parseSmartCard({
+    from: "Thomas (CMC TECH) <tchi@cmctech.example>",
+    subject: "Re: Spot Parking | OEM RFO – Solar-Powered ALPR",
+    body: "Target regions or states, so we can size the system for winter sun hours. Whether you plan to provide your own SIMs and data plans, or want us to supply them.",
+  });
+  assert.equal(card, null);
+});
+
+test("still reads a Target order confirmation", () => {
+  const card = parseSmartCard({
+    from: "Target <orders@target.com>",
+    subject: "Your order confirmation",
+    body: "Your order has shipped. Tracking number 1Z999. Out for delivery Monday.",
+  });
+  assert.equal(card?.kind, "order");
+});
+
 test("low-confidence bill marker shows fallback bar", () => {
   const card = parseSmartCard({
     from: "Front Range Water <billing@frontrangewater.org>",

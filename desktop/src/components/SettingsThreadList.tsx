@@ -4,7 +4,7 @@ import { presentEsignList } from "../esign/parse";
 import { EsignListStatus } from "../esign/SignatureCard";
 import { visibleAttachments } from "../invites/inviteAttachments";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { THREAD_DOUBLE_CLICKS, patchAppPrefs, patchThreadListPrefs, resetThreadListPrefs, setThreadListPreset, useAppPrefs } from "../appPrefs";
+import { THREAD_DOUBLE_CLICKS, THREAD_MIDDLE_CLICKS, patchAppPrefs, patchThreadListPrefs, resetThreadListPrefs, setThreadListPreset, useAppPrefs } from "../appPrefs";
 import { INBOX_SORT_MODES, resolveNav } from "../inboxSort";
 import { accountPerson, personForEmail, relativeListTime, snippet } from "../format";
 import { initialsFrom, selfEmailSet } from "../person";
@@ -457,6 +457,28 @@ export function SettingsThreadList({ state }: { state: AppState }) {
                 onChange={(id) => {
                   const choice = THREAD_DOUBLE_CLICKS.find((option) => option.id === id);
                   if (choice) patchAppPrefs({ threadDoubleClick: choice.id });
+                }}
+              />
+            }
+          />
+
+          <GeneralSection
+            kicker="Middle-click a thread"
+            note="Single click still opens the thread. A checked set uses every checked thread."
+            extra={
+              <ReviewFieldMenu
+                className="is-settings"
+                label="Middle-click a thread"
+                showLabel={false}
+                value={prefs.threadMiddleClick}
+                options={THREAD_MIDDLE_CLICKS.map((option) => ({
+                  id: option.id,
+                  label: option.title,
+                  detail: option.detail,
+                }))}
+                onChange={(id) => {
+                  const choice = THREAD_MIDDLE_CLICKS.find((option) => option.id === id);
+                  if (choice) patchAppPrefs({ threadMiddleClick: choice.id });
                 }}
               />
             }

@@ -418,6 +418,8 @@ export type SendMailAttachment = {
   mimeType?: string;
   dataURL?: string;
   fileURL?: string;
+  gmailMessageID?: string;
+  gmailAttachmentID?: string;
 };
 
 export type SendMailPayload = {

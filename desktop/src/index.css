@@ -7286,6 +7286,17 @@ button.theme-color-swatch:focus-visible {
   gap: 12px;
 }
 
+/* Leave the red return bar clear. The two file targets fill the rest of the subthread. */
+.thread-pane.is-forward-open .attach-drop {
+  top: var(--forward-drop-top, 96px);
+  bottom: 0;
+  height: auto;
+}
+
+.thread-pane.is-forward-open .attach-drop.is-split {
+  grid-template-rows: minmax(0, 1fr);
+}
+
 .attach-drop-half {
   display: flex;
   flex-direction: column;
@@ -9035,6 +9046,15 @@ button.theme-color-swatch:focus-visible {
 .thread-workspace.is-split[data-preview="row-left"] .thread-split-overlay,
 .thread-workspace.is-split[data-preview="row-right"] .thread-split-overlay {
   transform: none;
+}
+
+/* A subthread keeps the red return line. The drop zone starts under its shadow. */
+.thread-workspace:has(.is-forward-open):not([data-preview="stack-bottom"]) .thread-split-overlay {
+  top: var(--forward-drop-top, 96px);
+}
+
+.thread-workspace:has(.is-forward-open):not([data-preview="stack-top"]):not([data-preview="stack-bottom"]):not([data-preview="grid"]) .thread-split-overlay {
+  height: calc(100% - var(--forward-drop-top, 96px) - 10px);
 }
 
 .list-pane.is-eject-target {
@@ -17901,7 +17921,7 @@ a.person-popover-row:hover span {
 }
 
 .avatar.is-logo.is-fill {
-  background: transparent;
+  background: var(--bg-elev);
   border: 0;
 }
 

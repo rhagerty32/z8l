@@ -146,6 +146,7 @@ import type {
   Message,
   Person,
   GmailDraftSave,
+  SendMailAttachment,
   SendMailPayload,
   SendReactionPayload,
   SendReactionResult,
@@ -736,6 +737,26 @@ class SyncWorker {
     this.push();
   }
 
+  /** A forwarded Gmail file has an id, not bytes. Fetch it before the RFC message is built. */
+  private async bytesForOutgoing(files: SendMailAttachment[]): Promise<SendMailAttachment[]> {
+    const ready: SendMailAttachment[] = [];
+    for (const file of files) {
+      if (file.dataURL || file.fileURL) {
+        ready.push(file);
+        continue;
+      }
+      if (!file.gmailMessageID || !file.gmailAttachmentID) continue;
+      const fetched = await this.fetchAttachment({
+        gmailMessageID: file.gmailMessageID,
+        gmailAttachmentID: file.gmailAttachmentID,
+        filename: file.filename,
+      });
+      if (!fetched?.dataURL) throw new Error(`Could not read “${file.filename}” for sending.`);
+      ready.push({ filename: file.filename, mimeType: fetched.mimeType || file.mimeType, dataURL: fetched.dataURL });
+    }
+    return ready;
+  }
+
   async sendMail(payload: SendMailPayload): Promise<SendMailResult> {
     if (!this.live) {
       return { conversationID: payload.optimisticConversationID };
@@ -757,7 +778,7 @@ class SyncWorker {
     }
 
     try {
-      const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+      const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
       const text = payload.text.trim() || " ";
       const html = payload.html?.trim();
       const rfc822 = buildRfc822({
@@ -820,7 +841,7 @@ class SyncWorker {
     const to = uniquedEmails(input.to ?? []);
     const cc = uniquedEmails(input.cc ?? []);
     const bcc = uniquedEmails(input.bcc ?? []);
-    const attachments = loadOutgoingAttachments(input.attachments ?? []);
+    const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(input.attachments ?? []));
     const text = input.text?.trim() || " ";
     const html = input.html?.trim();
     const rfc822 = buildRfc822({
@@ -943,7 +964,7 @@ class SyncWorker {
       throw new Error("Add at least one recipient.");
     }
 
-    const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
     const text = payload.text.trim() || " ";
     const html = payload.html?.trim();
     const rfc822 = buildRfc822({
@@ -1033,7 +1054,7 @@ class SyncWorker {
   async updateScheduledDraft(payload: ScheduleMailPayload & { draftId: string }): Promise<void> {
     const account = this.cache.account;
     if (!account) throw new Error("Not signed in to Gmail.");
-    const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
     const lanes = exclusiveRecipientLanes(payload.to, payload.cc, payload.bcc);
     const rfc822 = buildRfc822({
       fromName: account.displayName,

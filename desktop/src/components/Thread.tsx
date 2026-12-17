@@ -22,7 +22,7 @@ import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
-import { beginSplitDrag, listCardRect, useSplitDrag } from "../threadSplitDrag";
+import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
@@ -343,7 +343,11 @@ function renderSplitTimeline({
           ]
             .filter(Boolean)
             .join(" ")}
-          onClick={() => (parked ? onClose() : onOpen(seam.sourceIDs))}
+          onClick={() => {
+            if (consumeSplitDragClick()) return;
+            if (parked) onClose();
+            else onOpen(seam.sourceIDs);
+          }}
         >
           {seam.reply ? (
             <span className="forward-break-face">
@@ -541,16 +545,6 @@ export function Thread({
   const landedTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(landedTimer.current), []);
   const driveReadersRef = useRef<() => { email: string; name: string }[]>(() => []);
-  const attachDrop = useAttachmentDrop(conversation.id, {
-    files: true,
-    drive: true,
-    readers: () => driveReadersRef.current(),
-    onLanded: () => {
-      setAttachLanded(true);
-      window.clearTimeout(landedTimer.current);
-      landedTimer.current = window.setTimeout(() => setAttachLanded(false), 320);
-    },
-  });
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
   const selfEmails = selfEmailSet(state.account);
   // Invite threads read like the event ("Fees & Revenue Share · follow-up"), not "Invitation: … @ Thu …".
@@ -744,6 +738,17 @@ export function Thread({
     : null;
   const forwardKey = forwardPanel ? forwardDraftID(conversation.id, forwardPanel.sourceIDs) : null;
   const composerID = forwardLift ? (forwardChild?.id ?? forwardKey ?? conversation.id) : conversation.id;
+  const attachDrop = useAttachmentDrop(composerID, {
+    files: true,
+    drive: true,
+    stay: forwardLift,
+    readers: () => driveReadersRef.current(),
+    onLanded: () => {
+      setAttachLanded(true);
+      window.clearTimeout(landedTimer.current);
+      landedTimer.current = window.setTimeout(() => setAttachLanded(false), 320);
+    },
+  });
   const savedForwardSeams = listForwardThreads(state.conversations, conversation.id).flatMap((thread) => {
     const sourceIDs = thread.forwardSourceIDs ?? [];
     const afterID = latestForwardMessageID(messages, sourceIDs);
@@ -859,6 +864,37 @@ export function Thread({
     stage.addEventListener("wheel", onWheel, { capture: true, passive: false });
     return () => stage.removeEventListener("wheel", onWheel, { capture: true });
   }, [forwardMotion]);
+  useLayoutEffect(() => {
+    const workspace = document.querySelector<HTMLElement>(".thread-workspace");
+    if (!workspace) return;
+    if (!forwardLift) {
+      workspace.style.removeProperty("--forward-drop-top");
+      workspace.querySelectorAll<HTMLElement>(".thread-pane").forEach((pane) => pane.style.removeProperty("--forward-drop-top"));
+      return;
+    }
+    const place = () => {
+      const bar = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .forward-break.is-return");
+      if (!bar) return;
+      const barBox = bar.getBoundingClientRect();
+      const top = barBox.bottom - workspace.getBoundingClientRect().top + 8;
+      workspace.style.setProperty("--forward-drop-top", `${Math.max(0, Math.round(top))}px`);
+      const pane = bar.closest<HTMLElement>(".thread-pane");
+      if (pane) {
+        const paneTop = barBox.bottom - pane.getBoundingClientRect().top + 8;
+        pane.style.setProperty("--forward-drop-top", `${Math.max(0, Math.round(paneTop))}px`);
+      }
+    };
+    place();
+    const bar = document.querySelector<HTMLElement>(".thread-pane:not(.is-inactive) .forward-break.is-return");
+    if (!bar) return;
+    const observer = new ResizeObserver(place);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      workspace.style.removeProperty("--forward-drop-top");
+      bar.closest<HTMLElement>(".thread-pane")?.style.removeProperty("--forward-drop-top");
+    };
+  }, [forwardLift]);
   useEffect(() => {
     liftGen.current += 1;
     window.clearTimeout(motionTimer.current);

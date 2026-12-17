@@ -53,9 +53,9 @@ export async function forwardAttachment(file: Attachment, message?: Message) {
   });
 }
 
-/** Open the thread and add the file to its reply draft. */
-export async function placeAttachmentOnThread(threadID: string, file: Attachment, message?: Message) {
-  actions().selectConversation(threadID);
+/** Open the thread and add the file to its reply draft. `stay` keeps a subthread from becoming the main thread. */
+export async function placeAttachmentOnThread(threadID: string, file: Attachment, message?: Message, stay = false) {
+  if (!stay) actions().selectConversation(threadID);
   const ready = await withBytes(file, message);
   if (!ready) {
     pushActionToast({ verb: "Couldn't attach file", undoable: false, tone: "error" });

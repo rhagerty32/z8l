@@ -6195,13 +6195,27 @@ function threadingHeaders(messages: Message[]): { inReplyTo?: string; references
 }
 
 function outgoingAttachments(files: Attachment[]): SendMailPayload["attachments"] {
-  return files
-    .filter((file) => file.dataURL || file.fileURL)
-    .map((file) => ({
-      filename: file.filename,
-      dataURL: file.dataURL,
-      fileURL: file.fileURL,
-    }));
+  const out: SendMailPayload["attachments"] = [];
+  for (const file of files) {
+    if (file.dataURL || file.fileURL) {
+      out.push({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        dataURL: file.dataURL,
+        fileURL: file.fileURL,
+      });
+      continue;
+    }
+    if (file.gmailMessageID && file.gmailAttachmentID) {
+      out.push({
+        filename: file.filename,
+        mimeType: file.mimeType,
+        gmailMessageID: file.gmailMessageID,
+        gmailAttachmentID: file.gmailAttachmentID,
+      });
+    }
+  }
+  return out;
 }
 
 function slimOutgoingMessage(message: Message): Message {

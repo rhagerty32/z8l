@@ -49,13 +49,19 @@ function refuseDrop(refusal: "folder" | "program" | null, tooLarge: boolean): bo
   return false;
 }
 
-async function addOsFilesToThread(threadID: string, files: File[], refusal: "folder" | "program" | null = null): Promise<boolean> {
+async function addOsFilesToThread(
+  threadID: string,
+  files: File[],
+  refusal: "folder" | "program" | null = null,
+  stay = false,
+): Promise<boolean> {
   if (!files.length) return refuseDrop(refusal, false);
   const { added, tooLarge } = await attachmentsFromLocalFiles(files);
   if (!added.length) return refuseDrop(refusal, tooLarge);
   for (const file of added) actions().addDraftAttachment(threadID, file);
   const state = getState();
-  if (state.selectedID !== threadID || state.composing) actions().selectConversation(threadID);
+  // A subthread is already on screen. Opening it as the main thread removes the return bar.
+  if (!stay && (state.selectedID !== threadID || state.composing)) actions().selectConversation(threadID);
   return true;
 }
 
@@ -208,7 +214,7 @@ function useDropTarget(
 /** Drop target for a thread: a message attachment from elsewhere, or a file from Finder. */
 export function useAttachmentDrop(
   conversationID: string,
-  options?: { files?: boolean; drive?: boolean; readers?: () => DriveReader[]; onLanded?: () => void },
+  options?: { files?: boolean; drive?: boolean; stay?: boolean; readers?: () => DriveReader[]; onLanded?: () => void },
 ) {
   const files = options?.files ?? false;
   const drive = options?.drive ?? false;
@@ -230,7 +236,7 @@ export function useAttachmentDrop(
       if (kind === "file") {
         const dropped = readOsDrop(event.dataTransfer);
         if (!drive) {
-          return addOsFilesToThread(conversationID, dropped.files, dropped.refusal).then((ok) => {
+          return addOsFilesToThread(conversationID, dropped.files, dropped.refusal, options?.stay).then((ok) => {
             if (ok) options?.onLanded?.();
             return ok;
           });
@@ -243,10 +249,10 @@ export function useAttachmentDrop(
           if (attachOrDrive(file.size, landed) === "drive") upload.push(file);
           else attach.push(file);
         }
-        if (!attach.length && !upload.length) return addOsFilesToThread(conversationID, [], dropped.refusal);
+        if (!attach.length && !upload.length) return addOsFilesToThread(conversationID, [], dropped.refusal, options?.stay);
         return (async () => {
           let ok = false;
-          if (attach.length) ok = (await addOsFilesToThread(conversationID, attach, null)) || ok;
+          if (attach.length) ok = (await addOsFilesToThread(conversationID, attach, null, options?.stay)) || ok;
           if (upload.length) ok = (await uploadDroppedFiles(conversationID, upload, options?.readers?.() ?? [])) || ok;
           if (ok) options?.onLanded?.();
           return ok;
@@ -256,7 +262,7 @@ export function useAttachmentDrop(
       if (!drag || drag.message?.conversationID === conversationID) return;
       const ready = dragInThisWindow(drag);
       endAttachmentDrag();
-      void placeAttachmentOnThread(conversationID, ready.file, ready.message);
+      void placeAttachmentOnThread(conversationID, ready.file, ready.message, options?.stay);
     },
   );
   return {

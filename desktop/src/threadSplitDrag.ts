@@ -203,6 +203,12 @@ function finish(commit: boolean, clientX: number, clientY: number) {
 
   if (current?.active) {
     suppressClick = true;
+    const stopClick = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      suppressClick = false;
+    };
+    window.addEventListener("click", stopClick, { capture: true, once: true });
     if (commit) {
       const label = labelUnderPoint(clientX, clientY);
       if (label) {

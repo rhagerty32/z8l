@@ -172,6 +172,9 @@ export type SendMailAttachment = {
   mimeType?: string;
   dataURL?: string;
   fileURL?: string;
+  /** Gmail file with no local bytes yet. The send fetches it before the message goes out. */
+  gmailMessageID?: string;
+  gmailAttachmentID?: string;
 };
 
 export type SendReactionPayload = {

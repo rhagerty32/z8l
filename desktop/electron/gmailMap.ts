@@ -6,7 +6,7 @@ import { calendarParts, looksLikeInvite } from "./inviteDetect.js";
 import { parseIcs } from "./inviteParse.js";
 import { smartCardFields } from "./smartCardParse.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
-import { peelHtmlSignature, peelPlainSignature, promoteAltText, type PeelHints } from "./signatureParse.js";
+import { peelHtmlSignature, peelPlainSignature, promoteAltText, signatureScore, type PeelHints } from "./signatureParse.js";
 import { noteEmailed } from "./recentRecipients.js";
 import type { GmailMessage, GmailPayload, GmailThread } from "./gmailApi.js";
 import { parseList, parseSender, withoutVia } from "./mailAddress.js";
@@ -285,6 +285,14 @@ function foldText(value: string): string {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+/** A lone thank-you or a lone first name stays in the letter. It is not contact data. */
+function storedSignature(signature: string, hints: PeelHints): string {
+  const text = signature.trim();
+  if (!text) return "";
+  if (!signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "", false).pass) return "";
+  return text;
+}
+
 const MAX_INLINE_BYTES = 400_000;
 
 export function clipMime(payload?: GmailPayload, hints: PeelHints = {}): {
@@ -308,7 +316,7 @@ export function clipMime(payload?: GmailPayload, hints: PeelHints = {}): {
     // Only the part this sender wrote counts. A signature inside the quoted history belongs to
     // whoever wrote that earlier message, so it is left out of this message's signature.
     const sigInQuote = peelHtmlSignature(split.quoted, hints);
-    const signature = joinOwnSignatures([htmlToText(peeled.signature), plainPeeled.signature]);
+    const signature = storedSignature(joinOwnSignatures([htmlToText(peeled.signature), plainPeeled.signature]), hints);
     const quoted = htmlToText(sigInQuote.visible || split.quoted) || plainSplit.quoted || undefined;
     return {
       body: plainPeeled.body || htmlToText(visibleHtml) || htmlToText(parts.html),
@@ -324,7 +332,7 @@ export function clipMime(payload?: GmailPayload, hints: PeelHints = {}): {
     return {
       body: peeled.body,
       quoted: split.quoted || undefined,
-      signatureBody: peeled.signature || undefined,
+      signatureBody: storedSignature(peeled.signature, hints) || undefined,
     };
   }
   return { body: "" };

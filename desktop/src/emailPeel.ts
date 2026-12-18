@@ -1,6 +1,6 @@
 /** Split Gmail/Outlook quoted history, signatures, and legal banners from bubble HTML. */
 
-import { peelHtmlSignature, peelPlainSignature, promoteAltText } from "../electron/signatureParse.ts";
+import { peelHtmlSignature, peelPlainSignature, promoteAltText, signatureScore } from "../electron/signatureParse.ts";
 import { BoundedCache } from "./boundedCache.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 
@@ -51,6 +51,21 @@ export function peelEmail(source: string, hints: PeelHints = {}): PeeledEmail {
   return value;
 }
 
+/** A lone thank-you or first name with its own margin is a paragraph, not a signature. */
+function marginedLoneLine(html: string, signature: string, hints: PeelHints): boolean {
+  const text = signature.trim();
+  if (!text) return false;
+  if (signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "", false).pass) return false;
+  if (!signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "").pass) return false;
+  const line = text.split("\n").map((item) => item.trim()).filter(Boolean).at(-1) ?? "";
+  const start = html.lastIndexOf(line);
+  if (start < 0) return false;
+  const tag = tagStartBefore(html, start);
+  const openEnd = html.indexOf(">", tag);
+  const open = openEnd >= tag ? html.slice(tag, openEnd + 1) : "";
+  return /margin/i.test(open);
+}
+
 function isLoneSenderName(signature: string, senderName: string | undefined): boolean {
   const lines = signature.split("\n").map((line) => line.trim()).filter(Boolean);
   if (lines.length !== 1) return false;
@@ -90,7 +105,8 @@ function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
         exactSignature: hints.exactSignature,
       });
       const loneName = htmlSignature && isLoneSenderName(peeled.signature, hints.senderName);
-      if (peeled.signature && !loneName) {
+      const keptParagraph = marginedLoneLine(visibleHtml, peeled.signature, hints);
+      if (peeled.signature && !loneName && !keptParagraph) {
         if (!peeled.body.trim()) {
           visibleHtml = "";
           visibleText = "";

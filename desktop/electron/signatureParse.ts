@@ -172,7 +172,7 @@ export function peelPlainSignature(
 export type SignatureScore = { score: number; kinds: number; pass: boolean; closing: boolean };
 
 /** A guessed block needs two kinds of contact fact, or a closing plus a name. */
-export function signatureScore(signature: string, senderName = "", senderEmail = ""): SignatureScore {
+export function signatureScore(signature: string, senderName = "", senderEmail = "", loneLine = true): SignatureScore {
   const lines = signature.split("\n").map((line) => line.trim()).filter(Boolean);
   let score = 0;
   const kinds = new Set<string>();
@@ -197,7 +197,9 @@ export function signatureScore(signature: string, senderName = "", senderEmail =
       (closing && (kinds.has("email") || kinds.has("phone")) && score >= 3) ||
       (kinds.has("name") && kinds.has("team") && score >= 2) ||
       (ownName && closing && lines.length <= 4 && score >= 1) ||
-      (ownName && !closing && kinds.size >= 2 && lines.length <= 4 && score >= 2));
+      (ownName && !closing && kinds.size >= 2 && lines.length <= 4 && score >= 2) ||
+      (loneLine && ownName && lines.length === 1) ||
+      (loneLine && closing && lines.length === 1));
   return { score, kinds: kinds.size, pass, closing };
 }
 

@@ -197,9 +197,7 @@ export function signatureScore(signature: string, senderName = "", senderEmail =
       (closing && (kinds.has("email") || kinds.has("phone")) && score >= 3) ||
       (kinds.has("name") && kinds.has("team") && score >= 2) ||
       (ownName && closing && lines.length <= 4 && score >= 1) ||
-      (ownName && !closing && kinds.size >= 2 && lines.length <= 4 && score >= 2) ||
-      (ownName && lines.length === 1) ||
-      (closing && lines.length === 1));
+      (ownName && !closing && kinds.size >= 2 && lines.length <= 4 && score >= 2));
   return { score, kinds: kinds.size, pass, closing };
 }
 

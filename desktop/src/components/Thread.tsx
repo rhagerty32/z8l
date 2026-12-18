@@ -3039,8 +3039,7 @@ function Bubble({
     }
     return withFiles;
   }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, threadMessages]);
-  const [htmlPending, setHtmlPending] = useState(false);
-  const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
+  const filling = useShowAfter(Boolean(message.isPartial));
   const showName = !grouped || Boolean(esign);
   const showTime = true;
   const scheduled = Boolean(message.scheduledAt);
@@ -3405,7 +3404,7 @@ function Bubble({
           data-raw-opener=""
           data-raw-html={htmlAvailable ? "1" : "0"}
           role="group"
-          aria-busy={Boolean(message.isPartial) || htmlPending}
+          aria-busy={Boolean(message.isPartial)}
           aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
@@ -3444,21 +3443,6 @@ function Bubble({
             openMenu(e.clientX, e.clientY, bubbleRef.current);
           }}
         >
-          {richLayout ? (
-            <div className="rich-mail-chrome">
-              <button
-                ref={htmlOpenerRef}
-                type="button"
-                className="icon-btn rich-mail-expand"
-                data-html-opener=""
-                title="Open larger"
-                aria-label="Open larger preview"
-                onClick={() => setHtmlPreviewOpen(true)}
-              >
-                <Icon name="expand" size={14} />
-              </button>
-            </div>
-          ) : null}
           {esign || templateCoversBody ? null : (
             <MessageBody
               message={{
@@ -3474,14 +3458,26 @@ function Bubble({
               findQuery={findQuery}
               findHit={findHit}
               hideSignature={!isSigHit}
-              richLayout={richLayout}
               senderName={who.name}
               knownSignature={who.signatureText}
               exactSignature={Boolean(who.signatureLocked)}
               clamped={clamped}
-              onHtmlPending={setHtmlPending}
             />
           )}
+          {richLayout && fullHtml ? (
+            <button
+              ref={htmlOpenerRef}
+              type="button"
+              className="ghost-chip rich-mail-original"
+              data-html-opener=""
+              onClick={(event) => {
+                event.stopPropagation();
+                setHtmlPreviewOpen(true);
+              }}
+            >
+              View original
+            </button>
+          ) : null}
           {filling ? (
             <div className="bubble-loading" role="status">
               <span className="imessage-dots" aria-hidden>
@@ -3686,42 +3682,22 @@ function MessageBody({
   findQuery,
   findHit,
   hideSignature,
-  richLayout,
   senderName,
   knownSignature,
   exactSignature,
   clamped = false,
-  onHtmlPending,
 }: {
   message: Message;
   findQuery: string;
   findHit: ThreadFindHit | null;
   hideSignature?: boolean;
-  richLayout?: boolean;
   senderName?: string;
   knownSignature?: string;
   exactSignature?: boolean;
   clamped?: boolean;
-  onHtmlPending?: (pending: boolean) => void;
 }) {
   const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
   const searchTerms = useSearchTerms();
-  if (richLayout) {
-    const full = fullHtmlBody(message);
-    if (full) {
-      return (
-        <div className="bubble-rich-mail">
-          <RawHtmlViewer
-            html={full}
-            variant="inline"
-            onPendingChange={onHtmlPending}
-            reviewReply={{ conversationID: message.conversationID, to: message.from }}
-          />
-          {fade}
-        </div>
-      );
-    }
-  }
   const bodyHints = { hideSignature, senderName, knownSignature, exactSignature };
   const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {

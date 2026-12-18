@@ -981,9 +981,6 @@ html[data-window-gradient="true"] .shell {
   overflow: hidden;
   padding: 0 var(--shell-inset) var(--shell-inset) 0;
   gap: var(--well-gap);
-  transition:
-    padding-left var(--motion-sidebar) var(--ease-sidebar),
-    gap var(--motion-sidebar) var(--ease-sidebar);
 }
 
 .shell > [data-slot="sidebar-wrapper"]:has([data-state="collapsed"]) {
@@ -996,8 +993,7 @@ html[data-window-gradient="true"] .shell {
      the shell window-gradient (--theme-selected mix). */
   background: var(--bg-sidebar, var(--bg));
   background-image: none;
-  /* Width tracks the panel while it opens or closes. Dragging sets is-panel-resizing, which turns this off. */
-  transition: width var(--motion-sidebar) var(--ease-sidebar);
+  /* Width changes in one step. A width transition reflows the thread on every frame. */
 }
 
 .shell > [data-slot="sidebar-wrapper"] [data-slot="sidebar-container"] {
@@ -1082,7 +1078,6 @@ html[data-window-gradient="true"] .shell {
   background: transparent !important;
   /* Same lock as the left sidebar: the column, the gutter, and the pane share one curve. */
   position: relative;
-  transition: --inspector-col var(--motion-sidebar) var(--ease-sidebar);
 }
 
 .mail-main:not(.is-list-closed) .list-pane {
@@ -1092,7 +1087,6 @@ html[data-window-gradient="true"] .shell {
 .mail-main > .thread-pane,
 .mail-main > .thread-workspace {
   margin-right: 0;
-  transition: margin-right var(--motion-sidebar) var(--ease-sidebar);
 }
 
 .mail-main.is-inspector-open {
@@ -1122,7 +1116,6 @@ html[data-window-gradient="true"] .shell {
   column-gap: 0;
   row-gap: 0;
   align-items: stretch;
-  transition: --inspector-col var(--motion-sidebar) var(--ease-sidebar);
 }
 
 .shell.is-vertical.is-inspector-open > [data-slot="sidebar-wrapper"] {
@@ -1210,7 +1203,7 @@ html[data-window-gradient="true"] .shell {
 }
 
 .shell.is-vertical .composer-wrap {
-  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: none;
 }
 
 .vertical-split {
@@ -11569,8 +11562,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   padding: 6px 6px 4px;
 }
 
-.rich-mail-expand {
-  flex-shrink: 0;
+.rich-mail-original {
+  margin: 8px 0 2px;
 }
 
 .thread-find-bar {
@@ -12882,6 +12875,9 @@ a.person-popover-row:hover span {
 .bubble-col {
   min-width: 0;
   max-width: 68ch;
+  /* Off-screen messages skip layout and paint. The last measured height is kept. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
 }
 
 .bubble-row.is-out .bubble-col {

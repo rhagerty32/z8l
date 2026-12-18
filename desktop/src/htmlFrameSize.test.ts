@@ -52,3 +52,11 @@ test("a clipped bubble shows a Show more button, not just a fade", () => {
   assert.match(thread, /className="bubble-more"/);
   assert.match(thread, /"Show full email"/);
 });
+
+test("the scrolling thread does not mount a sandboxed HTML document", () => {
+  const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(thread, /variant="inline"/);
+  assert.match(thread, /View original/);
+  assert.match(css, /\.bubble-col \{[^}]*content-visibility:\s*auto/);
+  assert.doesNotMatch(css, /transition:\s*--inspector-col/);
+});

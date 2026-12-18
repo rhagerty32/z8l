@@ -59,6 +59,15 @@ export function scrollTopForFirstUnread(offsetTop: number, slack = 0): number {
   return Math.max(0, offsetTop - slack);
 }
 
+/**
+ * After the open placement, a taller image or a fuller body must not move the reader.
+ * A new message (the count changed) may still follow.
+ */
+export function shouldFollowThreadGrowth(input: { placed: boolean; placedCount: number; messageCount: number }): boolean {
+  if (!input.placed) return true;
+  return input.messageCount !== input.placedCount;
+}
+
 /** Resize and late image loads pin only when the reader is stuck to the bottom and not opening unread. */
 export function shouldPinThreadOnResize(input: {
   stickToBottom: boolean;

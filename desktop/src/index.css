@@ -12875,9 +12875,6 @@ a.person-popover-row:hover span {
 .bubble-col {
   min-width: 0;
   max-width: 68ch;
-  /* Off-screen messages skip layout and paint. The last measured height is kept. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
 }
 
 .bubble-row.is-out .bubble-col {

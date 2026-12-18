@@ -102,6 +102,7 @@ import {
   newestOpenScroll,
   scrollTopForFirstUnread,
   settleThreadStick,
+  shouldFollowThreadGrowth,
   shouldPinThreadOnResize,
 } from "../threadOpenScroll";
 import { anchorHeld, applyAnchor, isApplyingAnchor, pickScrollAnchor, releaseAnchor } from "../threadMotionAnchor";
@@ -1152,6 +1153,14 @@ export function Thread({
     threadID: string;
     done: boolean;
   } | null>(null);
+  const placedCount = useRef(0);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const markOpenPlaced = () => {
+    const pending = openScrollPending.current;
+    if (pending) pending.done = true;
+    placedCount.current = messagesRef.current.length;
+  };
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
   const filesViewRef = useRef(false);
@@ -1267,7 +1276,7 @@ export function Thread({
     const el = scroller.current;
     const openingForward = forwardOpenRef.current || getForwardOpenRequest()?.parentID === conversation.id;
     if (!el || findOpenRef.current || openingForward) {
-      if (openingForward && pending?.threadID === conversation.id) pending.done = true;
+      if (openingForward && pending?.threadID === conversation.id) markOpenPlaced();
       return;
     }
     if (personSeed.mode !== "off" && personSeed.surface === "thread") return;
@@ -1279,7 +1288,7 @@ export function Thread({
     // Motion may have pinned this commit already. The open pass owns the scroll until it finishes.
     releaseAnchor(el);
     if (userDetached.current) {
-      pending.done = true;
+      markOpenPlaced();
       return;
     }
 
@@ -1287,14 +1296,14 @@ export function Thread({
     if (!newest) return;
     const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(newest.id)}"]`);
     if (!messageEl) {
-      pending.done = true;
+      markOpenPlaced();
       stickToBottom.current = true;
       blockResizePin.current = false;
       assignScrollTop(el, el.scrollHeight);
       return;
     }
 
-    pending.done = true;
+    markOpenPlaced();
     const scrollerBox = el.getBoundingClientRect();
     const messageBox = messageEl.getBoundingClientRect();
     const offsetTop = elementOffsetInScroller(scrollerBox.top, el.scrollTop, messageBox.top);
@@ -1345,6 +1354,11 @@ export function Thread({
     const prev = rangeAnchor.current;
     const startChanged = rangeStart !== prev.start && prev.height > 0;
     const followBottom =
+      shouldFollowThreadGrowth({
+        placed: pending?.done === true,
+        placedCount: placedCount.current,
+        messageCount: messages.length,
+      }) &&
       !opening &&
       !anchorHeld(el) &&
       !forwardOpenRef.current &&
@@ -1360,7 +1374,8 @@ export function Thread({
       if (!opening && !stickToBottom.current) restoreReadingPlace(el);
     }
     rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
-  }, [rangeStart, rangeEnd, presented, conversation.id, threadView]);
+    if (openScrollPending.current?.done) placedCount.current = messages.length;
+  }, [rangeStart, rangeEnd, presented, conversation.id, threadView, messages.length]);
 
   // Park the return bar from layout, not from the screen position. A transform is already
   // applied while the subthread is open, and the letter below the bar can still grow.
@@ -1456,7 +1471,7 @@ export function Thread({
       blockResizePin.current = next.blockResizePin;
       if (next.detached) {
         const pending = openScrollPending.current;
-        if (pending?.threadID === conversation.id) pending.done = true;
+        if (pending?.threadID === conversation.id) markOpenPlaced();
         captureReadingAnchor(el);
       } else if (next.stickToBottom) {
         readingAnchor.current = null;
@@ -1507,6 +1522,16 @@ export function Thread({
       releaseAnchor(el);
     };
     const pinIfStuck = () => {
+      if (
+        !shouldFollowThreadGrowth({
+          placed: openScrollPending.current?.done === true,
+          placedCount: placedCount.current,
+          messageCount: messagesRef.current.length,
+        })
+      ) {
+        return;
+      }
+      placedCount.current = messagesRef.current.length;
       if (scrolling || filesViewRef.current || anchorHeld(el)) return;
       if (forwardOpenRef.current && !userDetached.current && !userTookMainScroll.current) return;
       if (

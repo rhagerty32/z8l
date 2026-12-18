@@ -57,6 +57,6 @@ test("the scrolling thread does not mount a sandboxed HTML document", () => {
   const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(thread, /variant="inline"/);
   assert.match(thread, /View original/);
-  assert.match(css, /\.bubble-col \{[^}]*content-visibility:\s*auto/);
+  assert.doesNotMatch(css, /\.bubble-col \{[^}]*content-visibility/);
   assert.doesNotMatch(css, /transition:\s*--inspector-col/);
 });

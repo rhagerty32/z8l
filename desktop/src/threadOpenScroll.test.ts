@@ -7,6 +7,7 @@ import {
   newestOpenScroll,
   scrollTopForFirstUnread,
   settleThreadStick,
+  shouldFollowThreadGrowth,
   shouldPinThreadOnResize,
 } from "./threadOpenScroll.ts";
 
@@ -113,6 +114,12 @@ test("far from the bottom does not stick", () => {
   assert.equal(next.stickToBottom, false);
   assert.equal(next.detached, false);
   assert.equal(next.blockResizePin, true);
+});
+
+test("a placed thread stays still when images grow, and follows a new message", () => {
+  assert.equal(shouldFollowThreadGrowth({ placed: false, placedCount: 0, messageCount: 4 }), true);
+  assert.equal(shouldFollowThreadGrowth({ placed: true, placedCount: 4, messageCount: 4 }), false);
+  assert.equal(shouldFollowThreadGrowth({ placed: true, placedCount: 4, messageCount: 5 }), true);
 });
 
 test("resize pin is blocked while anchored on first unread", () => {

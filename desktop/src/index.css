@@ -12318,20 +12318,30 @@ mark.thread-find.is-current {
   position: relative;
 }
 
+/* Fade the cut line out. A solid bar covered the words and left a gap under them. */
+.bubble.is-clamped:not(.is-rich-mail) .message-clamp {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 1.15em), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 1.15em), transparent 100%);
+}
+
+.bubble.is-clamped:not(.is-rich-mail) .bubble-clamp-fade {
+  display: none;
+}
+
+.bubble.is-clamped:not(.is-rich-mail) .bubble-more {
+  margin-top: 2px;
+}
+
 .bubble-clamp-fade {
   pointer-events: none;
   position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 1px;
-  height: 28px;
-  background: color-mix(in srgb, var(--bg-elev) 48%, var(--bg-thread));
-  opacity: 0.78;
-  border-radius: 0 0 9px 9px;
-}
-
-.bubble-row.is-out .bubble-clamp-fade {
-  background: color-mix(in srgb, var(--accent) 13%, var(--bg-thread));
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.15em;
+  background: linear-gradient(to bottom, transparent, var(--bg-thread));
+  opacity: 1;
+  border-radius: 0;
 }
 
 /* HTML cards are white paper in both schemes: fade the email into the card, not into the thread. */

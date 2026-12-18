@@ -58,5 +58,7 @@ test("the scrolling thread does not mount a sandboxed HTML document", () => {
   assert.doesNotMatch(thread, /variant="inline"/);
   assert.match(thread, /View original/);
   assert.doesNotMatch(css, /\.bubble-col \{[^}]*content-visibility/);
+  assert.match(css, /\.bubble\.is-clamped:not\(\.is-rich-mail\) \.message-clamp \{[^}]*mask-image:\s*linear-gradient/);
+  assert.match(css, /\.bubble\.is-clamped:not\(\.is-rich-mail\) \.bubble-clamp-fade \{[^}]*display:\s*none/);
   assert.doesNotMatch(css, /transition:\s*--inspector-col/);
 });

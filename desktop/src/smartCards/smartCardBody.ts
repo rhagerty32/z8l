@@ -15,6 +15,7 @@ export function smartCardBodyPlan(args: {
 }): SmartCardBodyPlan {
   const card = args.smartCard;
   if (!card) return { card: "none", note: null, plainOnly: false };
+  if (card.kind === "notes") return { card: "show", note: null, plainOnly: false };
   if (card.display === "fallback") {
     return { card: "show", note: null, plainOnly: false };
   }
@@ -22,6 +23,7 @@ export function smartCardBodyPlan(args: {
 }
 
 export function smartCardFootnote(card: MessageSmartCard): string | null {
+  if (card.kind === "notes") return null;
   if (card.display === "fallback") {
     return "Not sure enough to show a card, so the original email is shown as sent.";
   }

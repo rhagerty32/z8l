@@ -24,7 +24,7 @@ export async function handleApnsRegister(request: Request, deps: ApnsRegisterDep
     } catch {
       body = null;
     }
-    const payload = body as { token?: unknown; quiet?: unknown; refreshToken?: unknown; historyId?: unknown } | null;
+    const payload = body as { token?: unknown; quiet?: unknown; refreshToken?: unknown; historyId?: unknown; skipLabels?: unknown } | null;
     const token = payload?.token;
     if (typeof token !== "string" || !isDeviceToken(token)) throw new RelayError(400, "missing device token");
     const { email } = await deps.verifyUser(accessToken);
@@ -37,6 +37,9 @@ export async function handleApnsRegister(request: Request, deps: ApnsRegisterDep
       seenAt,
       refreshToken: typeof payload?.refreshToken === "string" ? payload.refreshToken : undefined,
       historyId: typeof payload?.historyId === "string" ? payload.historyId : undefined,
+      skipLabels: Array.isArray(payload?.skipLabels)
+        ? payload.skipLabels.filter((item): item is string => typeof item === "string")
+        : undefined,
     });
     return jsonResponse(200, { ok: true });
   } catch (error) {

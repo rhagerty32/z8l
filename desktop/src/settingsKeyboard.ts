@@ -127,6 +127,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "theme", label: "Color mode", keywords: "light dark system appearance" },
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
+  { section: "theme", label: "Composer glass", keywords: "opacity blur transparent sheet" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
   { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
   { section: "threads", label: "Profile pictures", keywords: "avatar photo pfp site icon face circle" },

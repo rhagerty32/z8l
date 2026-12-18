@@ -15,6 +15,7 @@ import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
+import { hiddenCategoryLabelIds, hiddenCategoryTabs } from "./hiddenNotice";
 import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 import {
@@ -129,6 +130,8 @@ export type AppPrefs = {
   mentionDropCc: boolean;
   /** A site icon with no photo fills the profile circle. Off, the icon sits in the middle. */
   avatarMarkFill: boolean;
+  /** How solid the reply sheet is. 80 matches the built-in glass. */
+  glassOpacity: number;
   /** `always` uploads into the saved folder. `ask` confirms before each Drive drop. */
   driveFolderMode: "always" | "ask";
   /** Saved Drive folder. Null until the first upload creates or picks one. */
@@ -191,6 +194,7 @@ export const PREF_KEYS = {
   backfill: "z8l.backfill",
   mentionDropCc: "z8l.mentionDropCc",
   avatarMarkFill: "z8l.avatarMarkFill",
+  glassOpacity: "z8l.glassOpacity",
   driveFolderMode: "z8l.driveFolderMode",
   driveFolder: "z8l.driveFolder",
   modifiedSend: "z8l.modifiedSend",
@@ -299,6 +303,7 @@ const DEFAULTS: AppPrefs = {
   backfill: DEFAULT_BACKFILL,
   mentionDropCc: true,
   avatarMarkFill: true,
+  glassOpacity: 80,
   driveFolderMode: "always",
   driveFolder: null,
   modifiedSend: "review",
@@ -452,6 +457,7 @@ function loadPrefs(): AppPrefs {
     backfill: sanitizeBackfill(readJSON(PREF_KEYS.backfill, DEFAULT_BACKFILL)),
     mentionDropCc: readBool(PREF_KEYS.mentionDropCc, DEFAULTS.mentionDropCc),
     avatarMarkFill: readBool(PREF_KEYS.avatarMarkFill, DEFAULTS.avatarMarkFill),
+    glassOpacity: readGlassOpacity(PREF_KEYS.glassOpacity),
     driveFolderMode: readString(PREF_KEYS.driveFolderMode, ["always", "ask"] as const, DEFAULTS.driveFolderMode),
     driveFolder: sanitizeDriveFolder(readJSON(PREF_KEYS.driveFolder, null)),
     modifiedSend: sanitizeModifiedSend(readStoredString(PREF_KEYS.modifiedSend)),
@@ -554,6 +560,21 @@ function persistString(key: string, value: string) {
   }
 }
 
+export function clampGlassOpacity(value: number): number {
+  if (!Number.isFinite(value)) return 80;
+  return Math.min(100, Math.max(40, Math.round(value)));
+}
+
+function readGlassOpacity(key: string): number {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null || raw === "") return 80;
+    return clampGlassOpacity(Number(raw));
+  } catch {
+    return 80;
+  }
+}
+
 function persistNumber(key: string, value: number) {
   try {
     localStorage.setItem(key, String(Math.round(value)));
@@ -598,6 +619,7 @@ export function applyListChrome(next: AppPrefs = prefs) {
   root.dataset.threadRun = next.threadRunStyle;
   root.dataset.threadDensity = next.threadDensity;
   root.dataset.threadWidth = next.threadWidth;
+  root.style.setProperty("--glass-opacity", `${clampGlassOpacity(next.glassOpacity)}%`);
   root.style.setProperty(PANEL_CSS_VARS.sidebar, `${next.sidebarWidth}px`);
   root.style.setProperty(PANEL_CSS_VARS.conversationList, `${next.conversationListWidth}px`);
   root.style.setProperty(PANEL_CSS_VARS.inspector, `${next.inspectorWidth}px`);
@@ -626,6 +648,7 @@ function commit(next: AppPrefs) {
     layoutMode: readLayoutMode(next.layoutMode),
     layoutTrigger: readLayoutTrigger(next.layoutTrigger),
     layoutWidthBreakpoint: clampLayoutBreakpoint(next.layoutWidthBreakpoint),
+    glassOpacity: clampGlassOpacity(next.glassOpacity),
     verticalSplitRatio: sanitizeVerticalRatio(next.verticalSplitRatio),
     backfill: sanitizeBackfill(next.backfill),
     threadList: sanitizeThreadList(next.threadList),
@@ -673,6 +696,7 @@ function commit(next: AppPrefs) {
   persistJSON(PREF_KEYS.backfill, next.backfill);
   persistBool(PREF_KEYS.mentionDropCc, next.mentionDropCc);
   persistBool(PREF_KEYS.avatarMarkFill, next.avatarMarkFill);
+  persistNumber(PREF_KEYS.glassOpacity, next.glassOpacity);
   persistString(PREF_KEYS.driveFolderMode, next.driveFolderMode);
   persistJSON(PREF_KEYS.driveFolder, next.driveFolder);
   persistString(PREF_KEYS.modifiedSend, next.modifiedSend);
@@ -687,6 +711,7 @@ function publishMailWatchPrefs(next: AppPrefs) {
     enabled: next.desktopNotificationsEnabled,
     mutedSenders: next.mutedSenders,
     mutedThreadIDs: next.mutedThreadIDs,
+    skipLabelIds: hiddenCategoryLabelIds(hiddenCategoryTabs(next.sidebarItems)),
   });
 }
 

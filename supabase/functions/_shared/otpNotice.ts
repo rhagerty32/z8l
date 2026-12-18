@@ -4,9 +4,10 @@
  */
 
 const KEYWORD =
-  /(?<![\p{L}])(?:otp|passcode|pin|2fa|one[-\s]?time(?:\s+(?:password|code|passcode))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|(?<!zip\s)(?<!area\s)(?<!bar)(?<!error\s)(?<!status\s)(?<!country\s)(?<!discount\s)(?<!promo\s)(?<!coupon\s)code)(?![\p{L}])/iu;
+  /(?<![\p{L}])(?:otp|2fa|one[-\s]?time(?:\s+(?:password|code|passcode))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|(?<!zip\s)(?<!area\s)(?<!bar)(?<!error\s)(?<!status\s)(?<!country\s)(?<!discount\s)(?<!promo\s)(?<!coupon\s)(?<!short\s)code)(?![\p{L}])/iu;
 
-const DIGITS = /\b(\d(?:[ \t-]?\d){3,7})\b/g;
+/** A whole number, including "482 193". A longer run (a phone, a meeting id) is not a slice of it. */
+const DIGIT_RUN = /(?<!\d)(\d+(?:[ \t-]\d+)*)(?!\d)/g;
 const MIXED = /\b([A-Za-z0-9]{5,8})\b/g;
 
 /** True for a code this module would copy. */
@@ -36,7 +37,12 @@ export function otpCodeInNotice(...parts: Array<string | undefined>): string | n
       found.code = code;
     }
   };
-  for (const match of text.matchAll(DIGITS)) consider(match.index ?? 0, match[1] ?? "");
+  for (const match of text.matchAll(DIGIT_RUN)) {
+    const raw = match[1] ?? "";
+    const digits = raw.replace(/[\s-]/g, "");
+    if (digits.length < 4 || digits.length > 8) continue;
+    consider(match.index ?? 0, raw);
+  }
   for (const match of text.matchAll(MIXED)) {
     const token = match[1] ?? "";
     if (!/\d/.test(token) || !/[A-Za-z]/.test(token)) continue;

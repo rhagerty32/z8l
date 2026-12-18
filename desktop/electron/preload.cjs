@@ -189,6 +189,7 @@ contextBridge.exposeInMainWorld("z8l", {
   linearBrowse: (query) => ipcRenderer.invoke("z8l:linear-browse", query),
   linearAttach: (input) => ipcRenderer.invoke("z8l:linear-attach", input),
   linearCreate: (input) => ipcRenderer.invoke("z8l:linear-create", input),
+  linearOpenDraft: (input) => ipcRenderer.invoke("z8l:linear-open-draft", input),
   setTheme: (theme) => ipcRenderer.invoke("z8l:set-theme", theme),
   displayPortrait: () => ipcRenderer.invoke("z8l:display-portrait"),
   onDisplayPortrait: (callback) => {

@@ -1,20 +1,26 @@
 import { desktopAPI } from "./desktopApi.ts";
+import { skipsHiddenCategory } from "./hiddenNotice.ts";
 
 export type BannerConversation = {
   id: string;
   gmailThreadID?: string | null;
   unread: boolean;
   mailbox: string;
+  inboxTab?: string | null;
 };
 
 const MAIL_PREFIX = "z8l.mail.";
 
-/** Tokens for threads that still count toward the dock unread badge. */
-export function keptBannerTokens(conversations: readonly BannerConversation[]): Set<string> {
+/** Tokens for threads that still count toward a mail banner. Hidden category rows do not. */
+export function keptBannerTokens(
+  conversations: readonly BannerConversation[],
+  hiddenTabs: readonly string[] = [],
+): Set<string> {
   const keep = new Set<string>();
   for (const conversation of conversations) {
     if (!conversation.unread) continue;
     if (conversation.mailbox === "spam" || conversation.mailbox === "trash") continue;
+    if (skipsHiddenCategory(conversation, hiddenTabs)) continue;
     keep.add(conversation.id);
     if (conversation.gmailThreadID) keep.add(conversation.gmailThreadID);
   }
@@ -42,8 +48,9 @@ function bareID(delivered: string): string {
 export function staleDeliveredBannerIDs(
   conversations: readonly BannerConversation[],
   deliveredIDs: readonly string[],
+  hiddenTabs: readonly string[] = [],
 ): string[] {
-  const keep = keptBannerTokens(conversations);
+  const keep = keptBannerTokens(conversations, hiddenTabs);
   const known = new Set<string>();
   for (const conversation of conversations) {
     known.add(conversation.id);
@@ -64,10 +71,15 @@ export function planMailBannerSync(input: {
   conversations: readonly BannerConversation[];
   deliveredIDs: readonly string[];
   leftTokens?: readonly string[];
+  hiddenTabs?: readonly string[];
 }): { clearAll: boolean; dropIDs: string[] } {
   if (input.badgeCount <= 0) return { clearAll: true, dropIDs: [] };
+  const hiddenTabs = input.hiddenTabs ?? [];
   const dropIDs = [
-    ...new Set([...(input.leftTokens ?? []), ...staleDeliveredBannerIDs(input.conversations, input.deliveredIDs)]),
+    ...new Set([
+      ...(input.leftTokens ?? []),
+      ...staleDeliveredBannerIDs(input.conversations, input.deliveredIDs, hiddenTabs),
+    ]),
   ];
   return { clearAll: false, dropIDs };
 }
@@ -83,6 +95,7 @@ export function syncMailBanners(input: {
   badgeCount: number;
   accountEmail: string | null;
   conversations: readonly BannerConversation[];
+  hiddenTabs?: readonly string[];
 }): void {
   const api = desktopAPI();
   if (!api?.dismissMailNotifications) return;
@@ -100,7 +113,8 @@ export function syncMailBanners(input: {
     return;
   }
 
-  const keep = keptBannerTokens(input.conversations);
+  const hiddenTabs = input.hiddenTabs ?? [];
+  const keep = keptBannerTokens(input.conversations, hiddenTabs);
   const signature = `${input.badgeCount}\n${[...keep].sort().join("\n")}`;
   if (!switched && signature === lastSignature) return;
   const left = leftBannerTokens(previousKeep, keep);
@@ -123,6 +137,7 @@ export function syncMailBanners(input: {
       conversations,
       deliveredIDs: delivered,
       leftTokens: left,
+      hiddenTabs,
     });
     if (plan.dropIDs.length > 0) {
       await api.dismissMailNotifications?.({ conversationIDs: plan.dropIDs });

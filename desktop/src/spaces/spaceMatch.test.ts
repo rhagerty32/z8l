@@ -68,6 +68,28 @@ test("trash and spam never match; matchSpace sorts newest first and counts exclu
   assert.deepEqual(res.meetings.map((e) => e.id), ["e1"]);
 });
 
+test("a read mark keeps the same space members", () => {
+  const r = rules({ domains: ["evolutionpgs.com"], exclusions: ["noreply@evolutionpgs.com"] });
+  const source = {
+    conversations: [
+      conv("old", { participantEmails: ["carly@evolutionpgs.com"], lastMessageAt: "2026-11-01T00:00:00Z", unread: true }),
+      conv("new", { participantEmails: ["carly@evolutionpgs.com"], lastMessageAt: "2026-12-01T00:00:00Z", unread: true }),
+      conv("bot", { participantEmails: ["noreply@evolutionpgs.com"], unread: true }),
+    ],
+    messages: {},
+    people: {},
+    gmailLabels: [],
+    self: [ME],
+  };
+  const first = matchSpace({ rules: r }, source);
+  const read = { ...source.conversations[1]!, unread: false };
+  const next = matchSpace({ rules: r }, { ...source, conversations: [source.conversations[0]!, read, source.conversations[2]!] });
+  assert.deepEqual(next.threads.map((thread) => thread.id), ["new", "old"]);
+  assert.equal(next.threads[0]?.unread, false);
+  assert.deepEqual(next.excluded, first.excluded);
+  assert.equal(next.excludedThreads, first.excludedThreads);
+});
+
 test("cancelled events are not meetings", () => {
   const r = rules({ domains: ["evolutionpgs.com"] });
   assert.equal(eventInSpace({ id: "x", title: "t", start: "", end: "", attendees: ["a@evolutionpgs.com"], status: "cancelled" }, r, self), false);

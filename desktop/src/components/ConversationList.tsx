@@ -1,6 +1,8 @@
 import { inviteRowTitle } from "../invites/inviteFormat";
 import { esignDocumentTitle, presentEsignList } from "../esign/parse";
 import { EsignListStatus } from "../esign/SignatureCard";
+import { otpCodeForThread } from "../../electron/otpNotice";
+import { OtpCopy } from "./OtpCopy";
 import { visibleAttachments } from "../invites/inviteAttachments";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -1012,6 +1014,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
                 onViewRaw={(section) =>
                   setThreadRaw({ conversationID: conversation.id, section, returnTo: menu.returnTo })
                 }
+                restore={menu.returnTo}
               />
             </ContextMenu>
           );
@@ -1337,6 +1340,7 @@ const ConversationRow = memo(function ConversationRow({
     stored: conversation.esign,
   });
   const preview = esignList?.preview ?? rawPreview;
+  const otpCode = esignList ? null : otpCodeForThread(conversation.subject, loaded ? messages : undefined, rawPreview);
   const last = loaded ? visibleThreadMessages(messages).at(-1) : undefined;
   const sub = Boolean(conversation.forwardParentID);
   const unreadReactionAt = sub ? newestUnreadReactionAt(messages, conversation.lastMessageAt) : 0;
@@ -1481,8 +1485,18 @@ const ConversationRow = memo(function ConversationRow({
           )
         }
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}
-        preview={subLabel ? "" : esignList ? <EsignListStatus mark={esignList.mark} /> : preview}
-        hasPreview={!subLabel && (Boolean(esignList) || (Boolean(preview) && preview !== detail))}
+        preview={
+          subLabel ? (
+            ""
+          ) : esignList ? (
+            <EsignListStatus mark={esignList.mark} />
+          ) : otpCode ? (
+            <OtpCopy code={otpCode} size="list" />
+          ) : (
+            preview
+          )
+        }
+        hasPreview={!subLabel && (Boolean(esignList) || Boolean(otpCode) || (Boolean(preview) && preview !== detail))}
         invite={conversation.invite}
         timeClassName={last?.scheduledAt || faceScheduled ? "is-scheduled" : last?.isDraft || faceDraft ? "is-draft" : undefined}
         timeTitle={

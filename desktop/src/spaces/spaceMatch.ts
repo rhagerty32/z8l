@@ -147,13 +147,51 @@ function cachedJudge(
   return verdict;
 }
 
-export function matchSpace(space: Pick<Space, "rules" | "manualThreads" | "excludedThreads">, source: SpaceSource): SpaceMatch {
-  const self = selfSet(source.self);
-  const selfKey = source.self.join("\n");
+const MATCH_PATCH_LIMIT = 8;
+
+type MatchMemo = {
+  conversations: Conversation[];
+  messages: SpaceSource["messages"];
+  labels: GmailLabel[];
+  selfKey: string;
+  events: CalendarEvent[] | undefined;
+  manualKey: string;
+  excludedKey: string;
+  threads: Conversation[];
+  excludedThreads: number;
+  excludedCounts: Map<string, number>;
+  meetings: CalendarEvent[];
+  result: SpaceMatch;
+};
+
+const matchMemo = new WeakMap<SpaceRules, MatchMemo>();
+
+function finishMatch(
+  rules: SpaceRules,
+  threads: Conversation[],
+  excludedCounts: Map<string, number>,
+  excludedThreads: number,
+  meetings: CalendarEvent[],
+): SpaceMatch {
+  threads.sort((a, b) => Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt));
+  return {
+    threads,
+    threadIds: new Set(threads.map((thread) => thread.id)),
+    excluded: rules.exclusions.map((rule) => ({ rule, threads: excludedCounts.get(rule) ?? 0 })),
+    excludedThreads,
+    meetings,
+  };
+}
+
+function scanMatch(
+  space: Pick<Space, "rules" | "manualThreads" | "excludedThreads">,
+  source: SpaceSource,
+  self: ReadonlySet<string>,
+  selfKey: string,
+): Pick<MatchMemo, "threads" | "excludedThreads" | "excludedCounts" | "meetings" | "result"> {
   const threads: Conversation[] = [];
   const excludedCounts = new Map<string, number>();
   let excludedThreads = 0;
-  // Collaborative Spaces: an excluded thread is out whatever the rules say; a hand-added one is in.
   const out = new Set(space.excludedThreads ?? []);
   const manual = new Set(space.manualThreads ?? []);
   for (const conversation of source.conversations) {
@@ -179,15 +217,170 @@ export function matchSpace(space: Pick<Space, "rules" | "manualThreads" | "exclu
       for (const rule of new Set(verdict.rules)) excludedCounts.set(rule, (excludedCounts.get(rule) ?? 0) + 1);
     }
   }
-  threads.sort((a, b) => Date.parse(b.lastMessageAt) - Date.parse(a.lastMessageAt));
   const meetings = (source.events ?? [])
     .filter((event) => eventInSpace(event, space.rules, self))
     .sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
   return {
     threads,
-    threadIds: new Set(threads.map((thread) => thread.id)),
-    excluded: space.rules.exclusions.map((rule) => ({ rule, threads: excludedCounts.get(rule) ?? 0 })),
     excludedThreads,
+    excludedCounts,
     meetings,
+    result: finishMatch(space.rules, threads, excludedCounts, excludedThreads, meetings),
   };
+}
+
+function changedMessageIds(prev: SpaceSource["messages"], next: SpaceSource["messages"]): string[] | null {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const consider = (id: string) => {
+    if (seen.has(id) || prev[id] === next[id]) return;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length > MATCH_PATCH_LIMIT) return;
+  };
+  for (const id of Object.keys(next)) {
+    consider(id);
+    if (ids.length > MATCH_PATCH_LIMIT) return null;
+  }
+  for (const id of Object.keys(prev)) {
+    consider(id);
+    if (ids.length > MATCH_PATCH_LIMIT) return null;
+  }
+  return ids;
+}
+
+function rememberedVerdict(
+  rules: SpaceRules,
+  conversation: Conversation,
+  messages: Message[] | undefined,
+  labels: GmailLabel[],
+  selfKey: string,
+): ThreadVerdict | null {
+  const hit = judgeCache.get(rules)?.get(conversation.id);
+  if (!hit || hit.conversation !== conversation || hit.messages !== messages || hit.labels !== labels || hit.selfKey !== selfKey) {
+    return null;
+  }
+  return hit.verdict;
+}
+
+/**
+ * Reuse the last match when a few threads keep the same membership.
+ * A thread that joins or leaves the space scans again.
+ */
+function patchMatch(
+  memo: MatchMemo,
+  space: Pick<Space, "rules" | "manualThreads" | "excludedThreads">,
+  source: SpaceSource,
+  self: ReadonlySet<string>,
+  selfKey: string,
+): SpaceMatch | null {
+  const changed: { prev: Conversation; next: Conversation }[] = [];
+  for (let i = 0; i < source.conversations.length; i += 1) {
+    const next = source.conversations[i]!;
+    const prev = memo.conversations[i];
+    if (prev === next) continue;
+    if (!prev || prev.id !== next.id) return null;
+    changed.push({ prev, next });
+    if (changed.length > MATCH_PATCH_LIMIT) return null;
+  }
+  const messageIds = source.messages === memo.messages ? [] : changedMessageIds(memo.messages, source.messages);
+  if (messageIds === null) return null;
+  if (changed.length === 0 && messageIds.length === 0) {
+    memo.conversations = source.conversations;
+    memo.messages = source.messages;
+    return memo.result;
+  }
+  const out = new Set(space.excludedThreads ?? []);
+  const manual = new Set(space.manualThreads ?? []);
+  const inIds = new Set(memo.threads.map((thread) => thread.id));
+  const replacements = new Map<string, Conversation>();
+  const seen = new Set<string>();
+  for (const pair of changed) {
+    seen.add(pair.next.id);
+    const kind = membershipKind(space, source, pair.next, out, manual, self, selfKey);
+    const previous = rememberedVerdict(space.rules, pair.prev, memo.messages[pair.prev.id], memo.labels, memo.selfKey);
+    if (!sameMembership(inIds.has(pair.prev.id), previous?.kind ?? null, kind)) return null;
+    if (inIds.has(pair.next.id)) replacements.set(pair.next.id, pair.next);
+  }
+  for (const id of messageIds) {
+    if (seen.has(id)) continue;
+    const next = source.conversations.find((item) => item.id === id);
+    const prev = memo.conversations.find((item) => item.id === id);
+    if (!next || !prev) return null;
+    const kind = membershipKind(space, source, next, out, manual, self, selfKey);
+    const previous = rememberedVerdict(space.rules, prev, memo.messages[id], memo.labels, memo.selfKey);
+    if (!sameMembership(inIds.has(id), previous?.kind ?? null, kind)) return null;
+    if (inIds.has(id)) replacements.set(id, next);
+  }
+  memo.conversations = source.conversations;
+  memo.messages = source.messages;
+  if (replacements.size === 0) return memo.result;
+  const threads = memo.threads.map((thread) => replacements.get(thread.id) ?? thread);
+  const result = finishMatch(space.rules, threads, memo.excludedCounts, memo.excludedThreads, memo.meetings);
+  memo.threads = result.threads;
+  memo.result = result;
+  return result;
+}
+
+function membershipKind(
+  space: Pick<Space, "rules">,
+  source: SpaceSource,
+  conversation: Conversation,
+  out: ReadonlySet<string>,
+  manual: ReadonlySet<string>,
+  self: ReadonlySet<string>,
+  selfKey: string,
+): "in" | "out" | "excluded" {
+  if (out.has(conversation.id)) return "excluded";
+  if (manual.has(conversation.id) && !HIDDEN_BOXES.has(conversation.mailbox)) return "in";
+  return cachedJudge(
+    space.rules,
+    conversation,
+    source.messages[conversation.id],
+    source.gmailLabels,
+    self,
+    selfKey,
+  ).kind;
+}
+
+function sameMembership(wasIn: boolean, previous: "in" | "out" | "excluded" | null, next: "in" | "out" | "excluded"): boolean {
+  if (wasIn) return next === "in";
+  if (previous === null) return false;
+  return previous === next;
+}
+
+export function matchSpace(space: Pick<Space, "rules" | "manualThreads" | "excludedThreads">, source: SpaceSource): SpaceMatch {
+  const self = selfSet(source.self);
+  const selfKey = source.self.join("\n");
+  const manualKey = (space.manualThreads ?? []).join("\n");
+  const excludedKey = (space.excludedThreads ?? []).join("\n");
+  const prev = matchMemo.get(space.rules);
+  if (
+    prev &&
+    prev.labels === source.gmailLabels &&
+    prev.selfKey === selfKey &&
+    prev.events === source.events &&
+    prev.manualKey === manualKey &&
+    prev.excludedKey === excludedKey &&
+    prev.conversations.length === source.conversations.length
+  ) {
+    const patched = patchMatch(prev, space, source, self, selfKey);
+    if (patched) return patched;
+  }
+  const scanned = scanMatch(space, source, self, selfKey);
+  matchMemo.set(space.rules, {
+    conversations: source.conversations,
+    messages: source.messages,
+    labels: source.gmailLabels,
+    selfKey,
+    events: source.events,
+    manualKey,
+    excludedKey,
+    threads: scanned.result.threads,
+    excludedThreads: scanned.excludedThreads,
+    excludedCounts: scanned.excludedCounts,
+    meetings: scanned.meetings,
+    result: scanned.result,
+  });
+  return scanned.result;
 }

@@ -21,6 +21,7 @@ import { waitingDismissLabel } from "./WaitingDismissControl";
 import type { Conversation, Mailbox, Message } from "../types";
 import type { ThreadPickerKind } from "../threadPicker";
 import { MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
+import { PluginMenuItems } from "./PluginModals";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { popOutThread } from "../popThread";
 import { formatShortcut, getBinding } from "../shortcuts";
@@ -44,6 +45,7 @@ export function ConversationActionsMenu({
   onRename,
   onOpenPicker,
   onViewRaw,
+  restore = null,
 }: {
   state: CountState;
   conversation: Conversation;
@@ -51,6 +53,7 @@ export function ConversationActionsMenu({
   onRename: () => void;
   onOpenPicker?: (kind: ThreadPickerKind) => void;
   onViewRaw: (section: "headers" | "plain" | "html") => void;
+  restore?: HTMLElement | null;
 }) {
   const run = (fn: () => void) => {
     fn();
@@ -176,6 +179,7 @@ export function ConversationActionsMenu({
         })}
       </MenuSubmenu>
       <SpaceMenuItems conversation={conversation} onClose={onClose} />
+      <PluginMenuItems conversationId={conversation.id} restore={restore} onClose={onClose} />
       {conversation.localTitle?.trim() ? (
         <MenuItem
           icon={<RotateCcw size={14} strokeWidth={1.75} />}

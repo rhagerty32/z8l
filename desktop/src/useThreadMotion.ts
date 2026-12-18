@@ -101,6 +101,9 @@ export function useThreadMotion(args: {
     if (early) return;
     committed.current = { threadID, presented, filesView };
     if (!plan) return;
+    // Older mail scrolled into view is already in place. Growing those rows in shoves the thread.
+    const historyOnly = plan.earlierMessages.length > 0 && plan.appendedMessages.length === 0 && plan.leaving.length === 0;
+    if (historyOnly) return;
     if (!root || !rt || !plan.animate) {
       // A bulk sync update does not animate. Drop a bottom hold so it cannot
       // pull a reader who already scrolled up.

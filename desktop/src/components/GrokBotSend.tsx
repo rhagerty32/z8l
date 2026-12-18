@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import grokBotIcon from "../assets/grokbot.png";
 import { desktopAPI } from "../desktopApi";
@@ -15,10 +15,10 @@ import {
 import { eventMatchesShortcut, formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions } from "../store";
 import type { Conversation } from "../types";
+import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../pluginModal";
 import { grokPreview, grokPreviewFocusKey, grokPreviewOpener, isUiPreviewEnv, type GrokPreviewMode } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 
-const PAD = 12;
 const PREVIEW_THREAD_ID = "preview-thread";
 
 function GrokSentMark() {
@@ -32,19 +32,6 @@ function GrokSentMark() {
 
 function previewThreadReady(mode: GrokPreviewMode): boolean {
   return mode === "on" || mode === "error" || mode === "home" || mode === "focus" || mode === "sending" || mode === "sending-custom" || mode === "sent";
-}
-
-function placeGrokBotModal(trigger: DOMRect, width: number, height: number) {
-  const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
-  const maxTop = Math.max(PAD, window.innerHeight - PAD - height);
-  let left = trigger.right - width;
-  if (left < PAD) left = trigger.left;
-  left = Math.min(Math.max(left, PAD), maxLeft);
-
-  let top = trigger.bottom + 8;
-  if (top + height > window.innerHeight - PAD) top = trigger.top - 8 - height;
-  top = Math.min(Math.max(top, PAD), maxTop);
-  return { left, top };
 }
 
 function dialogFocusables(root: HTMLElement | null): HTMLElement[] {
@@ -64,18 +51,17 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
   const { grokBot: stored } = useIntegrations();
   const grokBot = previewGrokBot(stored);
   const previewSeed = useRef(isUiPreviewEnv() ? grokPreview() : null).current;
-  const [open, setOpen] = useState(
-    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "sending" || previewSeed?.mode === "sending-custom" || previewSeed?.mode === "sent",
-  );
+  const modal = useSyncExternalStore(subscribePluginModal, pluginModalSnapshot);
+  const open = modal?.kind === "grok" && modal.conversationId === conversation.id;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const preview = previewSeed != null;
   const previewMode = previewSeed?.mode ?? "on";
 
-  const close = (restore: boolean) => {
-    setOpen(false);
-    if (!restore) return;
-    restoreContextMenuFocus(triggerRef.current ?? grokPreviewOpener(document));
-  };
+  useLayoutEffect(() => {
+    const mode = previewSeed?.mode;
+    if (mode !== "home" && mode !== "focus" && mode !== "sending" && mode !== "sending-custom" && mode !== "sent") return;
+    openPluginModal({ kind: "grok", conversationId: conversation.id, restore: triggerRef.current });
+  }, [conversation.id, previewSeed]);
 
   useLayoutEffect(() => {
     if (previewSeed?.mode !== "return") return;
@@ -96,13 +82,10 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
         aria-label="Send thread to Grok Bot"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        onClick={() => openPluginModal({ kind: "grok", conversationId: conversation.id, restore: triggerRef.current })}
       >
         <img src={grokBotIcon} alt="" width={18} height={18} />
       </button>
-      {open ? (
-        <GrokBotSendModal conversation={conversation} triggerRef={triggerRef} onClose={close} />
-      ) : null}
     </>
   );
 }
@@ -118,13 +101,12 @@ type SendState =
   | { phase: "sent"; key: string }
   | { phase: "error"; message: string };
 
-function GrokBotSendModal({
+export function GrokBotSendModal({
   conversation,
-  triggerRef,
   onClose,
 }: {
   conversation: Conversation;
-  triggerRef: RefObject<HTMLButtonElement | null>;
+  triggerRef: RefObject<HTMLElement | null>;
   /** Keyboard Esc/Cancel restores the header trigger. Pointer dismiss stays quiet. */
   onClose: (restore: boolean) => void;
 }) {
@@ -146,7 +128,7 @@ function GrokBotSendModal({
           : { phase: "idle" },
   );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
+  const [pos] = useState({ left: 0, top: 0, placed: true });
   const field = useRef<HTMLTextAreaElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -167,27 +149,6 @@ function GrokBotSendModal({
     },
     [],
   );
-
-  useLayoutEffect(() => {
-    const update = () => {
-      const trigger = triggerRef.current;
-      const modal = modalRef.current;
-      if (!trigger || !modal) return;
-      const next = placeGrokBotModal(trigger.getBoundingClientRect(), modal.offsetWidth, modal.offsetHeight);
-      setPos((prev) =>
-        prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true },
-      );
-    };
-    update();
-    const modal = modalRef.current;
-    const ro = new ResizeObserver(update);
-    if (modal) ro.observe(modal);
-    window.addEventListener("resize", update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [triggerRef, state.phase]);
 
   const rejection = preview ? null : grokAuthRejection(grokBot);
   const warnCopy = !ready
@@ -375,11 +336,10 @@ function GrokBotSendModal({
       <button className="grok-bot-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={() => onClose(false)} />
       <div
         ref={modalRef}
-        className={pos.placed ? "grok-bot-modal is-placed" : "grok-bot-modal"}
+        className={pos.placed ? "grok-bot-modal is-placed is-center" : "grok-bot-modal"}
         role="dialog"
         aria-modal="true"
         aria-labelledby="grok-bot-title"
-        style={{ left: pos.left, top: pos.top }}
         onKeyDown={onModalKeyDown}
       >
         <header className="grok-bot-head">

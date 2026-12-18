@@ -2,7 +2,7 @@ import { ipcMain } from "electron";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { googleConfig } from "./config.js";
-import { createDriveFolder, DRIVE_FILE_SCOPE, DRIVE_SCOPE, listDriveFolders, listDriveShares, listSharedDrives, readDriveItem, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile } from "./driveApi.js";
+import { bytesFromDataURL, createDriveFolder, DRIVE_FILE_SCOPE, DRIVE_SCOPE, listDriveFolders, listDriveShares, listSharedDrives, readDriveItem, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile } from "./driveApi.js";
 import { DROPPED_FILE_MAX_BYTES } from "./droppedFile.js";
 import { mimeFromFilename } from "./clipboardFiles.js";
 import { GoogleAuthError, grantScopes, pickDriveFolder, validAccessToken } from "./oauth.js";
@@ -175,18 +175,30 @@ export function registerDriveIpc(): void {
   });
 
   ipcMain.handle("z8l:drive-upload", async (_event, payload: unknown) => {
-    const input = payload && typeof payload === "object" ? (payload as { filePath?: unknown; parentId?: unknown; readers?: unknown; uploadId?: unknown }) : {};
+    const input = payload && typeof payload === "object" ? (payload as { filePath?: unknown; dataURL?: unknown; filename?: unknown; parentId?: unknown; readers?: unknown; uploadId?: unknown }) : {};
     const filePath = typeof input.filePath === "string" ? input.filePath : "";
+    const dataURL = typeof input.dataURL === "string" ? input.dataURL : "";
     const parentId = typeof input.parentId === "string" ? input.parentId.trim() : "";
-    if (!filePath || filePath.includes("\0") || !parentId) return { ok: false as const, error: "Couldn't upload that file." };
+    if ((!filePath && !dataURL) || filePath.includes("\0") || !parentId) return { ok: false as const, error: "Couldn't upload that file." };
     try {
-      const resolved = path.resolve(filePath);
-      const info = await stat(resolved);
-      if (info.isDirectory()) return { ok: false as const, error: "Folders can't be attached." };
-      if (!info.isFile()) return { ok: false as const, error: "Couldn't read that file." };
-      if (info.size > DROPPED_FILE_MAX_BYTES) return { ok: false as const, error: "That file is too large to upload." };
-      const body = new Uint8Array(await readFile(resolved));
-      const name = path.basename(resolved) || "File";
+      let body: Uint8Array;
+      let name: string;
+      if (dataURL) {
+        const decoded = bytesFromDataURL(dataURL);
+        if (!decoded || decoded.byteLength === 0) return { ok: false as const, error: "Couldn't read that file." };
+        if (decoded.byteLength > DROPPED_FILE_MAX_BYTES) return { ok: false as const, error: "That file is too large to upload." };
+        body = decoded;
+        const given = typeof input.filename === "string" ? input.filename.trim() : "";
+        name = given || "File";
+      } else {
+        const resolved = path.resolve(filePath);
+        const info = await stat(resolved);
+        if (info.isDirectory()) return { ok: false as const, error: "Folders can't be attached." };
+        if (!info.isFile()) return { ok: false as const, error: "Couldn't read that file." };
+        if (info.size > DROPPED_FILE_MAX_BYTES) return { ok: false as const, error: "That file is too large to upload." };
+        body = new Uint8Array(await readFile(resolved));
+        name = path.basename(resolved) || "File";
+      }
       // A folder the user already has is outside drive.file. The same Drive scope that lists it can write into it.
       const token = await driveBrowseToken();
       const sender = _event.sender;

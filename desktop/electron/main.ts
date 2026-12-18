@@ -33,7 +33,7 @@ import { createTypingPresence } from "./typingPresence.js";
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
 preferHybridTlsKeyExchange();
 
-import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns } from "./apns.js";
+import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns, syncApnsCheckIn } from "./apns.js";
 import { isOtpCode } from "./otpNotice.js";
 import {
   deliverConversationOpen,
@@ -82,6 +82,7 @@ import {
   browseLinear,
   createLinearIssue,
   disconnectLinear,
+  linearDraftUrl,
   linearStatus,
   type LinearAttachInput,
   type LinearCreateInput,
@@ -818,6 +819,17 @@ function registerIpc() {
   ipcMain.handle("z8l:linear-browse", (_event, query: string) => browseLinear(String(query ?? "")));
   ipcMain.handle("z8l:linear-attach", (_event, input: LinearAttachInput) => attachLinearIssue(input));
   ipcMain.handle("z8l:linear-create", (_event, input: LinearCreateInput) => createLinearIssue(input));
+  ipcMain.handle("z8l:linear-open-draft", async (_event, input: { title?: string; description?: string }) => {
+    const url = await linearDraftUrl({
+      title: String(input?.title ?? ""),
+      description: String(input?.description ?? ""),
+    });
+    try {
+      await shell.openExternal(url);
+    } catch {
+      await shell.openExternal(url.replace(/^linear:\/\//, "https://"));
+    }
+  });
   ipcMain.handle("z8l:display-portrait", (event) => {
     const win = windowFrom(event);
     return win ? windowDisplayPortrait(win) : false;
@@ -959,9 +971,11 @@ function registerIpc() {
       enabled: payload?.enabled !== false,
       mutedSenders: Array.isArray(payload?.mutedSenders) ? payload.mutedSenders.filter((item) => typeof item === "string") : [],
       mutedThreadIDs: Array.isArray(payload?.mutedThreadIDs) ? payload.mutedThreadIDs.filter((item) => typeof item === "string") : [],
+      skipLabelIds: Array.isArray(payload?.skipLabelIds) ? payload.skipLabelIds.filter((item) => typeof item === "string") : [],
     };
     writeMailWatchPrefs(next);
     syncMailWatchAgent(next.enabled);
+    syncApnsCheckIn();
   });
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
   ipcMain.handle("z8l:typing", () => typing.snapshot());

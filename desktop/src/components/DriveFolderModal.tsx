@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { getAppPrefs } from "../appPrefs";
 import { desktopAPI } from "../desktopApi";
 import { finishDriveFolderAsk, rememberDriveFolder, useDriveFolderAsk, type DriveFolderChoice, type DriveReader, type DriveShareRole } from "../driveFolderAsk";
@@ -135,7 +136,8 @@ function DriveFolderModal({ ask }: { ask: NonNullable<ReturnType<typeof useDrive
 
   const choices = [selected, saved && selected?.id !== saved.id ? saved : null].filter((folder): folder is DriveFolderChoice => Boolean(folder));
 
-  return (
+  if (typeof document === "undefined") return null;
+  return createPortal(
       <div className="drive-folder-scrim" role="presentation" onMouseDown={() => finishDriveFolderAsk(false)}>
       <div
         className={browsing ? "drive-folder-modal is-browse" : "drive-folder-modal"}
@@ -228,6 +230,7 @@ function DriveFolderModal({ ask }: { ask: NonNullable<ReturnType<typeof useDrive
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -36,6 +36,21 @@ test("three tracked images are a poster", () => {
   assert.equal(isRichLayoutEmail(html, { from: "ryan@hagerty.com" }), true);
 });
 
+test("a review notice from a person stays a chat bubble", () => {
+  const html = `
+    <div style="display:none">No action needed — this sends automatically at 5:44 PM MT.</div>
+    <table role="presentation" width="560" bgcolor="#ffffff">
+      <tr><td>Review Window</td></tr>
+      <tr><td>Hey Bob, a question about citations.</td></tr>
+      <tr><td><a href="mailto:bob@parkpliant.com">bob@parkpliant.com</a></td></tr>
+    </table>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, { subject: "Review: Multiple Citation handling", from: "cayson@spotparking.com" }),
+    false,
+  );
+});
+
 test("a person's note and photos stay a chat bubble", () => {
   const html = `
     <p>Does this work?</p>

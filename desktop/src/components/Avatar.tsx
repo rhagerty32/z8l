@@ -9,11 +9,14 @@ export function Avatar({
   size = 28,
   onClick,
   title,
+  logo,
 }: {
   person: Person;
   size?: number;
   onClick?: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   title?: string;
+  /** A product mark, used in place of the photo or the letter. */
+  logo?: string;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
   const googleSrc = person.pictureURL && failed !== person.pictureURL ? person.pictureURL : undefined;
@@ -23,7 +26,7 @@ export function Avatar({
     if (!googleSrc && host) ensureDomainIcon(host);
   }, [googleSrc, host]);
   const mark = !googleSrc && domainIcon && failed !== domainIcon ? domainIcon : undefined;
-  const src = googleSrc || mark;
+  const src = logo || googleSrc || mark;
   const fillMark = useAppPrefs().avatarMarkFill;
   const label = title ?? `${person.name} <${person.email}>`;
   const style = {
@@ -36,12 +39,13 @@ export function Avatar({
     // Two initials have to fit the diameter. A fixed 11px floor overflows the 16px chip.
     fontSize: size <= 18 ? Math.max(7, Math.round(size * 0.46)) : Math.max(11, Math.round(size * 0.36)),
   };
-  const faceClass = mark && src === mark ? (fillMark ? "avatar is-logo is-fill" : "avatar is-logo") : "avatar";
+  const brand = Boolean(logo) || Boolean(mark && src === mark);
+  const faceClass = brand ? (fillMark && !logo ? "avatar is-logo is-fill" : "avatar is-logo") : "avatar";
   const inner = src ? (
     <img
       src={src}
       alt=""
-      className={mark && src === mark ? "is-mark" : undefined}
+      className={brand ? "is-mark" : undefined}
       referrerPolicy="no-referrer"
       draggable={false}
       onError={() => setFailed(src)}

@@ -80,9 +80,14 @@ test("Loading the rest is at least 4.5:1 in light and dark for every shipped the
   }
 });
 
-test("Loading the rest on a white rich-mail card is at least 4.5:1 in both schemes", () => {
-  const body = rule(".bubble.is-rich-mail .bubble-loading");
-  const fg = /--bubble-loading-fg:\s*(#[0-9a-f]{6})/i.exec(body)?.[1];
-  assert.ok(fg);
-  assert.ok(contrastRatio(fg, "#ffffff") >= 4.5, `${fg} on #fff is ${contrastRatio(fg, "#ffffff").toFixed(2)}:1`);
+test("Loading the rest on a rich-mail card follows the theme and stays at least 4.5:1", () => {
+  assert.match(rule(".bubble.is-rich-mail"), /background:\s*var\(--bg-elev\)/);
+  assert.match(rule(".bubble.is-rich-mail .bubble-loading"), /--bubble-loading-fg:\s*var\(--text-2\)/);
+  for (const { scheme, selector } of SCHEMES) {
+    const body = block(selector);
+    const fg = token(body, "--text-2", selector);
+    const bg = token(body, "--bg-elev", selector);
+    const ratio = contrastRatio(fg, bg);
+    assert.ok(ratio >= 4.5, `${scheme} (${selector}): ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
+  }
 });

@@ -8,6 +8,7 @@ desktop/electron-dist/
 desktop/release/
 desktop/.cache/
 desktop/.env
+desktop/src/fixtures/signature-corpus/
 desktop/certificate.p12
 desktop/packaging/embedded.provisionprofile
 desktop/helpers/z8l-reply-draft

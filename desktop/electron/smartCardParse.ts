@@ -332,7 +332,100 @@ function parseHotel(input: SmartCardParseInput): MessageSmartCard | null {
   };
 }
 
+const NOTE_VENDORS: { source: string; mark: string; match: (from: string) => boolean }[] = [
+  { source: "Gemini", mark: "G", match: (from) => emailLocal(from) === "gemini-notes" || from.toLowerCase().includes("gemini-notes@google.com") },
+  { source: "Read AI", mark: "R", match: (from) => emailDomain(from).endsWith("read.ai") },
+  { source: "Fireflies", mark: "F", match: (from) => emailDomain(from).endsWith("fireflies.ai") },
+  { source: "Otter", mark: "O", match: (from) => emailDomain(from).endsWith("otter.ai") },
+  { source: "Fathom", mark: "F", match: (from) => emailDomain(from).endsWith("fathom.video") },
+  { source: "Fellow", mark: "F", match: (from) => emailDomain(from).endsWith("fellow.app") },
+  { source: "tl;dv", mark: "T", match: (from) => emailDomain(from).endsWith("tldv.io") },
+  { source: "Grain", mark: "G", match: (from) => emailDomain(from) === "grain.com" || emailDomain(from).endsWith(".grain.com") },
+  { source: "Circleback", mark: "C", match: (from) => emailDomain(from).endsWith("circleback.ai") },
+  { source: "MeetGeek", mark: "M", match: (from) => emailDomain(from).endsWith("meetgeek.ai") },
+  { source: "Avoma", mark: "A", match: (from) => emailDomain(from).endsWith("avoma.com") },
+];
+
+function notesVendor(from: string): { source: string; mark: string } | null {
+  return NOTE_VENDORS.find((vendor) => vendor.match(from)) ?? null;
+}
+
+function notesTitle(subject: string): { meeting: string; when: string } {
+  const quoted = subject.match(/notes:\s*[“"']([^”"']+)[”"']\s*(.*)$/i);
+  if (quoted) return { meeting: quoted[1]!.trim(), when: quoted[2]!.replace(/^[·\-|]\s*/, "").trim() };
+  const head = (subject.split("|")[0] ?? subject).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  const on = head.match(/^(.*?)\s+on\s+(\S.*)$/i);
+  if (on?.[1] && on[2]) return { meeting: on[1].trim(), when: on[2].trim() };
+  return { meeting: head || "Meeting notes", when: "" };
+}
+
+function notesUrl(text: string): string | undefined {
+  const raw = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  for (const hit of raw) {
+    const url = hit.replace(/&amp;/g, "&").replace(/[),.;]+$/, "");
+    if (/qualtrics|unsubscribe|googleusercontent|fonts\.google/i.test(url)) continue;
+    if (/docs\.google\.com|read\.ai|fireflies\.ai|otter\.ai|fathom\.video|fellow\.app|tldv\.io|grain\.com|circleback\.ai|meetgeek\.ai|avoma\.com/i.test(url)) {
+      return url;
+    }
+  }
+  return undefined;
+}
+
+const NOTES_BOILER = /these notes have been sent|auto-generated|open meeting notes|may contain errors|invited guests in your organization|quick notes/i;
+
+function clipNote(line: string): string {
+  const clean = line.replace(/\s+/g, " ").trim();
+  return clean.length > 180 ? `${clean.slice(0, 177).trim()}...` : clean;
+}
+
+function decodeNote(value: string): string {
+  return value
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)));
+}
+
+function firstNotePoint(html: string): string {
+  const item = html.match(/<li\b[^>]*>([\s\S]*?)<\/li>/i)?.[1];
+  if (!item) return "";
+  return clipNote(decodeNote(item));
+}
+
+function notesSummary(body: string, html: string): string {
+  const point = firstNotePoint(html);
+  if (point.length >= 24) return point;
+  const text = body.trim().length > 40 ? body : plainFromHtml(html);
+  for (const part of text.split(/(?<=[.!?])\s+/)) {
+    const line = clipNote(part);
+    if (line.length < 40 || NOTES_BOILER.test(line)) continue;
+    return line;
+  }
+  return "";
+}
+
+function parseNotes(input: SmartCardParseInput): MessageSmartCard | null {
+  const vendor = notesVendor(input.from);
+  if (!vendor) return null;
+  const title = notesTitle(input.subject);
+  const blob = `${input.body}\n${input.html ?? ""}`;
+  return {
+    kind: "notes",
+    confidence: "high",
+    display: "card",
+    source: vendor.source,
+    mark: vendor.mark,
+    meeting: title.meeting,
+    when: title.when,
+    summary: notesSummary(input.body, input.html ?? ""),
+    openUrl: notesUrl(blob),
+  };
+}
+
 const EASY: Array<(input: SmartCardParseInput) => MessageSmartCard | null> = [
+  parseNotes,
   parseDrive,
   parseGithub,
   parseLinear,

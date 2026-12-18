@@ -51,6 +51,13 @@ export function peelEmail(source: string, hints: PeelHints = {}): PeeledEmail {
   return value;
 }
 
+function isLoneSenderName(signature: string, senderName: string | undefined): boolean {
+  const lines = signature.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) return false;
+  const first = senderName?.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+  return first.length >= 3 && lines[0]!.toLowerCase() === first;
+}
+
 function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
   const raw = normalize(source);
   if (!raw.trim()) {
@@ -82,7 +89,8 @@ function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
         knownSignature: taught,
         exactSignature: hints.exactSignature,
       });
-      if (peeled.signature) {
+      const loneName = htmlSignature && isLoneSenderName(peeled.signature, hints.senderName);
+      if (peeled.signature && !loneName) {
         if (!peeled.body.trim()) {
           visibleHtml = "";
           visibleText = "";

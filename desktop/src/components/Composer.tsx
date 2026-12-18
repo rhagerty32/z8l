@@ -463,6 +463,7 @@ export function Composer({
   onForward,
   focusRecipients = false,
   focusBody = false,
+  sessionKey,
   addressMotion = null,
   hubspotDraftId = "compose",
   reviewKey,
@@ -512,6 +513,8 @@ export function Composer({
   focusRecipients?: boolean;
   /** Put the caret in the message field. Used when a forward thread is reopened. */
   focusBody?: boolean;
+  /** Changing this clears menus and the undo stack without remounting the editor. */
+  sessionKey?: string;
   /** Plays the recipient line in or out with the forward thread. */
   addressMotion?: "forward" | "back" | null;
   hubspotDraftId?: string;
@@ -641,6 +644,26 @@ export function Composer({
   const pendingMarkdown = useRef<string | null>(null);
   const [attachWarn, setAttachWarn] = useState(false);
   const attachOverride = useRef(false);
+  const [session, setSession] = useState(sessionKey);
+  if (sessionKey !== undefined && session !== sessionKey) {
+    setSession(sessionKey);
+    setFormatState(defaultFormatState);
+    setSlashQueryText(null);
+    setSlashHighlight(0);
+    setMentionQueryText(null);
+    setMentionHighlight(0);
+    setMentionTip(null);
+    setAddressingExpanded(focusRecipients);
+    setParked(false);
+    setDiscardOpen(false);
+    setExpanded(false);
+    setMarkdownPasteOpen(false);
+    setSizedImage(null);
+    setAttachWarn(false);
+    history.current = createComposerHistory();
+    lastValue.current = null;
+    acceptedSuggestion.current = false;
+  }
 
   const attachmentCount = pendingAttachments.length;
   const seenAttachmentCount = useRef(attachmentCount);

@@ -128,11 +128,14 @@ export function looksLikeHtml(value: string): boolean {
   return /<[a-z][\s\S]*>/i.test(value);
 }
 
-/** Designed newsletters stay cards. Named people / Outlook replies stay chat bubbles. */
+/** Designed posters stay cards. A mail that peels to text sits in a normal bubble. */
 export function messageUsesRichPreview(message: Message, subject?: string): boolean {
   const html = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   if (!html) return false;
-  return isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from });
+  if (!isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from })) return false;
+  const peeled = messageBubbleHtml(message);
+  if (!peeled.trim()) return false;
+  return /<img[\s>/]/i.test(peeled) || peeled.includes("z8l-grid");
 }
 
 /** Strip Gmail/Outlook layout so a message can sit in a chat bubble. */
@@ -156,13 +159,20 @@ export function emailHtmlForBubble(
   const doc = new DOMParser().parseFromString(source, "text/html");
   dropTags(doc, DROP_TAGS);
   if (!options?.keepQuotes) dropQuotedSubtrees(doc);
+  dropHiddenPreviews(doc);
   dropBannersAndNotices(doc);
+  dropMeetingNoteChrome(doc);
+  dropMarketingChrome(doc);
+  shapeSuggestedSteps(doc);
+  shapeHubSpotActions(doc);
+  shapeReadAiActions(doc);
   flattenTables(doc);
   dropDecorativeImages(doc.body);
   const out = doc.createElement("div");
   copySafe(doc.body, out, doc);
   pruneEmpty(out);
   collapseBlankRuns(out);
+  trimLeadingBlanks(out);
   trimTrailingBlanks(out);
   return out.innerHTML.trim();
 }
@@ -210,7 +220,8 @@ export function forwardedNotesForMessage(message: {
   if (message.inviteHint && !message.invite) return [];
   const raw = message.rawHtmlBody?.trim() ?? "";
   const html = message.htmlBody?.trim() ?? "";
-  if (/\bcid:/i.test(`${raw}\n${html}`)) return [];
+  // A cid: source is still loading. "cid:" left in an alt is a saved image.
+  if (/\bsrc\s*=\s*["']cid:/i.test(`${raw}\n${html}`)) return [];
   if (html && !raw) return [];
   if (raw) return parseForwardedThread(raw);
   if (html) return [];
@@ -850,6 +861,209 @@ function dropQuotedSubtrees(doc: Document) {
   }
 }
 
+/** A header logo and the legal footer of a marketing mail. The pitch stays. */
+function dropMarketingChrome(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const img of [...root.querySelectorAll("img")]) {
+    if (img.tagName !== "IMG") continue;
+    const src = img.getAttribute("src") ?? "";
+    if (isEmbeddedPhoto(src)) continue;
+    const width = parseDim(img.getAttribute("width"));
+    const height = parseDim(img.getAttribute("height"));
+    const label = `${img.getAttribute("alt") ?? ""} ${src}`;
+    const logo =
+      /logo|wordmark/i.test(label) ||
+      (width !== null && width <= 240 && (height === null || height <= 96));
+    if (logo) removeImageNode(img as HTMLImageElement);
+  }
+  const footer = /unsubscribe|manage your (email )?preferences|privacy policy|produced and distributed|all rights reserved|copyright\s*©|©\s*\d{4}|this email was sent to|do you want to stop receiving|turn off .+ notifications|^hubspot, inc\b/i;
+  let strippedFooter = false;
+  for (const el of [...root.querySelectorAll("p, div, td, li")]) {
+    if (!el.isConnected || el.querySelector("h1, h2, h3")) continue;
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 420 || !footer.test(text)) continue;
+    el.remove();
+    strippedFooter = true;
+  }
+  if (!strippedFooter) return;
+  for (const img of [...root.querySelectorAll("img")]) {
+    if (img.tagName !== "IMG" || !img.isConnected) continue;
+    const src = img.getAttribute("src") ?? "";
+    if (isEmbeddedPhoto(src)) continue;
+    const width = parseDim(img.getAttribute("width"));
+    if (width !== null && width >= 300) removeImageNode(img as HTMLImageElement);
+  }
+}
+
+function dropMeetingNoteChrome(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const el of [...root.querySelectorAll("[role='contentinfo'], address")]) el.remove();
+  for (const link of [...root.querySelectorAll("a")]) {
+    const href = link.getAttribute("href") ?? "";
+    const text = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (/qualtrics\.com/i.test(href) || /^notes by gemini$/i.test(text)) link.remove();
+  }
+  for (const el of [...root.querySelectorAll("div, p, span")]) {
+    if (!el.isConnected || el.querySelector("table, ul, li")) continue;
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 220) continue;
+    if (
+      /^is the content of this email helpful\??$/i.test(text) ||
+      /^you have received this email because meeting artifacts/i.test(text) ||
+      /^google llc, 1600 amphitheatre/i.test(text) ||
+      /^notes by gemini$/i.test(text)
+    ) {
+      el.remove();
+    }
+  }
+}
+
+function isStepsHeading(el: Element): boolean {
+  if (el.querySelector("table")) return false;
+  return /^suggested next steps$/i.test((el.textContent ?? "").replace(/\s+/g, " ").trim());
+}
+
+function followingTable(heading: Element): HTMLTableElement | null {
+  let node: Element | null = heading;
+  for (let depth = 0; depth < 4 && node; depth += 1) {
+    let sib = node.nextElementSibling;
+    while (sib) {
+      if (sib.tagName === "TABLE") return sib as HTMLTableElement;
+      const nested = sib.querySelector("table");
+      const text = (sib.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (nested && text.startsWith("[")) return nested as HTMLTableElement;
+      if (text) break;
+      sib = sib.nextElementSibling;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function actionTitle(text: string): string {
+  const body = text.replace(/^\[[^\]]+\]\s*/, "");
+  const head = body.split(":")[0]?.trim() || body;
+  return head.slice(0, 200);
+}
+
+const READ_AI_ACTION =
+  /^([A-Z][\p{L}'-]{1,24}(?:\s+[A-Z][\p{L}'-]{1,24})?)\s+(?:will|committed to)\s+(\S[\s\S]+)$/u;
+
+/** Read AI report: "Carly will …" bullets under Action Items, with a Linear button. */
+function shapeReadAiActions(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const label of [...root.querySelectorAll("div, p, td, h2, h3, span")]) {
+    const heading = (label.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!/^action items:?$/i.test(heading) || label.querySelector("table")) continue;
+    let made = 0;
+    for (const table of [...root.querySelectorAll("table")]) {
+      if (!(label.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      if (table.querySelector("table")) continue;
+      const line = (table.textContent ?? "").replace(/\s+/g, " ").replace(/^[^A-Za-z]+/, "").trim();
+      if (/^see all \d+ action items/i.test(line)) break;
+      const named = line.match(READ_AI_ACTION);
+      if (!named?.[1] || !named[2]) {
+        if (made) break;
+        continue;
+      }
+      table.replaceWith(noteAction(doc, named[1].trim(), named[2].trim()));
+      made += 1;
+    }
+  }
+}
+
+function noteAction(doc: Document, who: string, task: string): HTMLDivElement {
+  const block = doc.createElement("div");
+  block.className = "z8l-note-action";
+  const name = doc.createElement("span");
+  name.className = "z8l-note-who";
+  name.textContent = who;
+  const body = doc.createElement("span");
+  body.className = "z8l-note-task";
+  body.textContent = task;
+  const link = doc.createElement("a");
+  link.className = "z8l-linear-make";
+  link.setAttribute("data-linear-title", task.slice(0, 200));
+  link.setAttribute("data-linear-detail", task);
+  link.setAttribute("data-linear-assignee", who);
+  link.textContent = "Linear";
+  block.append(name, body, link);
+  return block;
+}
+
+/** HubSpot recording mail: "Name: task" lines under Action items. */
+function shapeHubSpotActions(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const label of [...root.querySelectorAll("p, div, strong, h2, h3")]) {
+    const heading = (label.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (!/^action items:?$/i.test(heading)) continue;
+    const start = label.closest("p, div, h2, h3") ?? label;
+    let sib = start.nextElementSibling;
+    while (sib && sib.tagName !== "UL" && !sib.querySelector("li")) sib = sib.nextElementSibling;
+    const list = sib?.tagName === "UL" ? sib : sib?.querySelector("ul");
+    if (!list) continue;
+    const frag = doc.createDocumentFragment();
+    for (const li of [...list.querySelectorAll(":scope > li")]) {
+      const line = (li.textContent ?? "").replace(/\s+/g, " ").trim();
+      const named = line.match(/^([^:]{2,48}):\s+(\S.*)$/);
+      if (!named?.[1] || !named[2]) continue;
+      frag.append(noteAction(doc, named[1].trim(), named[2].trim()));
+    }
+    if (frag.childNodes.length) list.replaceWith(frag);
+  }
+}
+
+function shapeSuggestedSteps(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const heading of [...root.querySelectorAll("div, p, h1, h2, h3, h4, strong")].filter(isStepsHeading)) {
+    const table = followingTable(heading);
+    if (!table?.isConnected) continue;
+    const frag = doc.createDocumentFragment();
+    for (const row of [...table.querySelectorAll("tr")]) {
+      const text = (row.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (!/^\[.+\]\s+\S/.test(text)) continue;
+      const named = text.match(/^\[([^\]]+)\]\s*([\s\S]+)$/);
+      const who = named?.[1]?.trim() ?? "";
+      const task = (named?.[2] ?? text).trim();
+      const block = doc.createElement("div");
+      block.className = "z8l-note-action";
+      if (who) {
+        const name = doc.createElement("span");
+        name.className = "z8l-note-who";
+        name.textContent = who;
+        block.append(name);
+      }
+      const label = doc.createElement("span");
+      label.className = "z8l-note-task";
+      label.textContent = task;
+      const link = doc.createElement("a");
+      link.className = "z8l-linear-make";
+      link.setAttribute("data-linear-title", actionTitle(text));
+      link.setAttribute("data-linear-detail", task);
+      if (who) link.setAttribute("data-linear-assignee", who);
+      link.textContent = "Linear";
+      block.append(label, link);
+      frag.append(block);
+    }
+    if (frag.childNodes.length) table.replaceWith(frag);
+  }
+}
+
+/** A preview line mail clients hide. The bubble already shows the same words in the message. */
+function dropHiddenPreviews(doc: Document) {
+  const root = doc.body ?? doc.documentElement;
+  if (!root) return;
+  for (const el of [...root.querySelectorAll("div, span, p")]) {
+    const style = el.getAttribute("style") ?? "";
+    if (/display\s*:\s*none/i.test(style) || /max-height\s*:\s*0/i.test(style)) el.remove();
+  }
+}
+
 function dropBannersAndNotices(doc: Document) {
   const root = doc.body ?? doc.documentElement;
   if (!root) return;
@@ -910,7 +1124,16 @@ function isDataTable(table: Element): boolean {
     }
   }
   if (cells < 4) return false;
-  return textLen / cells <= 280;
+  if (textLen / cells > 280) return false;
+  // A sentence is a list, not a column. Spreadsheet cells stay short.
+  let longest = 0;
+  for (const row of rows) {
+    for (const cell of ownCells(row)) {
+      const len = (cell.textContent ?? "").replace(/\s+/g, " ").trim().length;
+      if (len > longest) longest = len;
+    }
+  }
+  return longest <= 96;
 }
 
 function markDataTable(table: Element) {
@@ -968,7 +1191,15 @@ function copySafe(from: Node, into: Element, sourceDoc: Document) {
       continue;
     }
     const next = doc.createElement(tag.toLowerCase());
-    if (tag === "A") {
+    if (tag === "A" && child.classList.contains("z8l-linear-make")) {
+      next.className = "z8l-linear-make";
+      const title = child.getAttribute("data-linear-title");
+      const detail = child.getAttribute("data-linear-detail");
+      const assignee = child.getAttribute("data-linear-assignee");
+      if (title) next.setAttribute("data-linear-title", title);
+      if (detail) next.setAttribute("data-linear-detail", detail);
+      if (assignee) next.setAttribute("data-linear-assignee", assignee);
+    } else if (tag === "A") {
       const href = safeHref(child.getAttribute("href"));
       if (href) next.setAttribute("href", href);
       if (isMentionLink(child)) {
@@ -979,6 +1210,12 @@ function copySafe(from: Node, into: Element, sourceDoc: Document) {
         next.setAttribute("target", "_blank");
         next.setAttribute("rel", "noreferrer noopener");
       }
+    } else if (tag === "DIV" && child.classList.contains("z8l-note-action")) {
+      next.className = "z8l-note-action";
+    } else if (tag === "SPAN" && child.classList.contains("z8l-note-who")) {
+      next.className = "z8l-note-who";
+    } else if (tag === "SPAN" && child.classList.contains("z8l-note-task")) {
+      next.className = "z8l-note-task";
     } else if (tag === "TABLE") {
       next.className = "z8l-grid";
     } else if (tag === "TR" && child.classList.contains("z8l-grid-head")) {
@@ -1402,33 +1639,39 @@ function collapseBlankRuns(root: Element) {
   }
 }
 
-/** Drop signature spacers and contenteditable leftover `<br>`s at the end of a bubble. */
-function trimTrailingBlanks(root: Element) {
-  stripTrailingBreaks(root);
+/** Drop the blank line Outlook puts above the greeting. */
+function trimLeadingBlanks(root: Element) {
+  stripEdgeBreaks(root, "firstChild");
 }
 
-function stripTrailingBreaks(el: Element) {
+/** Drop signature spacers and contenteditable leftover `<br>`s at the end of a bubble. */
+function trimTrailingBlanks(root: Element) {
+  stripEdgeBreaks(root, "lastChild");
+}
+
+function stripEdgeBreaks(el: Element, edge: "firstChild" | "lastChild") {
   if (el.tagName === "PRE") return;
-  while (el.lastChild) {
-    const last = el.lastChild;
-    if (last.nodeType === Node.TEXT_NODE) {
-      const text = last.textContent ?? "";
-      const trimmed = text.replace(/[\s\u00a0]+$/g, "");
+  while (el[edge]) {
+    const node = el[edge];
+    if (!node) break;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent ?? "";
+      const trimmed = edge === "firstChild" ? text.replace(/^[\s\u00a0]+/g, "") : text.replace(/[\s\u00a0]+$/g, "");
       if (!trimmed) {
-        el.removeChild(last);
+        el.removeChild(node);
         continue;
       }
-      if (trimmed !== text) last.textContent = trimmed;
+      if (trimmed !== text) node.textContent = trimmed;
       break;
     }
-    if (last instanceof HTMLBRElement) {
-      el.removeChild(last);
+    if (node instanceof HTMLBRElement) {
+      el.removeChild(node);
       continue;
     }
-    if (last instanceof HTMLElement) {
-      stripTrailingBreaks(last);
-      if (isBlankNode(last)) {
-        el.removeChild(last);
+    if (node instanceof HTMLElement) {
+      stripEdgeBreaks(node, edge);
+      if (isBlankNode(node)) {
+        el.removeChild(node);
         continue;
       }
     }

@@ -6,6 +6,12 @@ const NAMED: Record<string, string> = {
   quot: '"',
   apos: "'",
   nbsp: "\u00a0",
+  ndash: "\u2013",
+  mdash: "\u2014",
+  copy: "\u00a9",
+  middot: "\u00b7",
+  zwnj: "\u200c",
+  shy: "\u00ad",
 };
 
 /**

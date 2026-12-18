@@ -10,6 +10,7 @@ export type {
   MessageSmartCard,
   MessageSmartCardFields,
   NewsletterSmartCard,
+  NotesSmartCard,
   OrderSmartCard,
   ReceiptSmartCard,
   SmartCardBase,

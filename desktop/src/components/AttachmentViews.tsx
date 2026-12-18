@@ -12,9 +12,11 @@ import { eventMatchesShortcut } from "../shortcuts";
 import { filesPreview } from "../uiPreview";
 import { beginAttachmentDrag, endAttachmentDrag } from "../attachmentDrag";
 import { beginNativeAttachmentDrag, canStartNativeAttachmentDrag, primeAttachmentFileDrag } from "../attachmentFileDrag";
-import { downloadAttachment, forwardAttachment } from "../attachmentFileActions";
-import { DownloadIconMorph, DownloadMenuLabel, downloadMenuIcon, useDownloadMorph } from "./DownloadMorph";
+import { downloadAttachment, forwardAttachment, saveAttachmentToDrive } from "../attachmentFileActions";
 import { desktopAPI, type FetchAttachmentResult } from "../desktopApi";
+import driveLogo from "../smartCards/logos/drive.svg";
+import { DriveFolderPickDialog } from "./DriveFolderBrowser";
+import { DownloadIconMorph, DownloadMenuLabel, DownloadMorphButton, downloadMenuIcon, useDownloadMorph } from "./DownloadMorph";
 import { bytes, relativeListTime } from "../format";
 import type { Attachment, Message } from "../types";
 import { ContextMenu, MenuItem, placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
@@ -465,6 +467,7 @@ function AttachmentTile({
             }
           />
         </div>
+        <AttachmentTileActions file={file} message={message} />
         <div className="attach-tile-copy">
           <strong>{highlightName(file.filename, nameIndexes, "file-name-hit")}</strong>
           <span>{meta}</span>
@@ -510,6 +513,50 @@ function AttachmentTile({
         />
       ) : null}
       {menu ? <AttachmentFileMenu file={file} message={message} menu={menu} onClose={closeMenu} /> : null}
+    </>
+  );
+}
+
+function AttachmentTileActions({ file, message }: { file: Attachment; message: Message }) {
+  const drive = Boolean(desktopAPI()?.driveUpload);
+  const [picking, setPicking] = useState(false);
+  const morph = useDownloadMorph();
+  return (
+    <>
+      <div
+        className="attach-tile-actions"
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <DownloadMorphButton
+          className="attach-tile-action"
+          phase={morph.phase}
+          onClick={() => {
+            void morph.save(() => downloadAttachment(file, message));
+          }}
+        />
+        {drive ? (
+          <button
+            type="button"
+            className="attach-tile-action is-drive"
+            aria-label={`Save ${file.filename} to Google Drive`}
+            title="Save to Google Drive"
+            onClick={() => setPicking(true)}
+          >
+            <img src={driveLogo} alt="" />
+          </button>
+        ) : null}
+      </div>
+      {picking ? (
+        <DriveFolderPickDialog
+          onClose={() => setPicking(false)}
+          onUse={(folder) => {
+            setPicking(false);
+            void saveAttachmentToDrive(file, message, folder);
+          }}
+        />
+      ) : null}
     </>
   );
 }

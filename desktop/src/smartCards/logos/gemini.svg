@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="gem" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3186FF"/>
+      <stop offset=".5" stop-color="#7B61FF"/>
+      <stop offset="1" stop-color="#E15CFF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#gem)" d="M16 2c.7 6.2 3.8 9.3 10 10-6.2.7-9.3 3.8-10 10-.7-6.2-3.8-9.3-10-10 6.2-.7 9.3-3.8 10-10z"/>
+</svg>

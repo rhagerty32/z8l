@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Download, Folder } from "lucide-react";
 import { revealDownloadedFile } from "../downloadSave";
 
@@ -86,7 +86,14 @@ function MorphLayers({ phase, idle, badge = true }: { phase: DownloadPhase; idle
   );
 }
 
-/** A download control. The box stays the width of the longest label. */
+function copyMeasure(phase: DownloadPhase): "idle" | "saving" | "finder" | "failed" {
+  if (phase === "finder") return "finder";
+  if (phase === "failed") return "failed";
+  if (phase === "saving") return "saving";
+  return "idle";
+}
+
+/** A download control. The box matches the current label and grows when the label gets longer. */
 export function DownloadMorphButton({
   className,
   phase,
@@ -109,6 +116,25 @@ export function DownloadMorphButton({
   title?: string;
 }) {
   const label = phase === "finder" ? FINDER : phase === "failed" ? "Couldn’t download" : phase === "saving" ? "Downloading" : "Download";
+  const measure = copyMeasure(phase);
+  const copyRef = useRef<HTMLSpanElement>(null);
+  const [copyWidth, setCopyWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const root = copyRef.current;
+    if (!root) return;
+    const read = () => {
+      const node = root.querySelector(`[data-measure="${measure}"]`);
+      if (!(node instanceof HTMLElement)) return;
+      const next = Math.ceil(node.getBoundingClientRect().width);
+      setCopyWidth((prev) => (prev === next ? prev : next));
+    };
+    read();
+    const node = root.querySelector(`[data-measure="${measure}"]`);
+    if (!(node instanceof HTMLElement) || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [measure]);
   return (
     <button
       type="button"
@@ -125,11 +151,21 @@ export function DownloadMorphButton({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
-      <span className="dl-morph-sizer" aria-hidden>
-        <span>{FINDER}</span>
-        <span>Couldn’t download</span>
+      <span className="dl-morph-icon" aria-hidden>
+        {phase === "finder" ? <Folder size={14} strokeWidth={1.75} /> : <Download size={14} strokeWidth={1.75} />}
       </span>
-      <MorphLayers phase={phase} idle="Download" />
+      <span className="dl-morph-copy" ref={copyRef} style={copyWidth != null ? { width: copyWidth } : undefined}>
+        <span className="dl-morph-measures" aria-hidden>
+          <span data-measure="idle">Download</span>
+          <span data-measure="saving">Downloading</span>
+          <span data-measure="finder">{FINDER}</span>
+          <span data-measure="failed">Couldn’t download</span>
+        </span>
+        <span className="dl-morph-strut" aria-hidden>
+          Download
+        </span>
+        <MorphLayers phase={phase} idle="Download" />
+      </span>
       {phase === "saving" ? (
         <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
           <span />

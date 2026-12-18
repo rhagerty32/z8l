@@ -45,6 +45,20 @@ test("a saved signature pulls a new title and leaves a postscript", () => {
   assert.doesNotMatch(peeled.signature, /attached the model/);
 });
 
+test("a review notice with a hidden preheader stays in the message", () => {
+  const html = [
+    '<div style="display:none;max-height:0;overflow:hidden;">No action needed — this sends automatically at 5:44 PM MT (in 1 hour).</div>',
+    '<table role="presentation"><tr><td>Review Window</td></tr>',
+    "<tr><td>No action needed</td></tr>",
+    "<tr><td>Hey Bob, a question about citations.</td></tr>",
+    '<tr><td><a href="mailto:bwebster@parkpliant.com">bwebster@parkpliant.com</a></td></tr></table>',
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "Cayson Howard", senderEmail: "cayson@spotparking.com" });
+  assert.equal(peeled.signature, "");
+  assert.match(peeled.visible, /Hey Bob/);
+  assert.match(peeled.visible, /Review Window/);
+});
+
 test("a contact table with mailto and tel peels", () => {
   const html = [
     "<div>See you then, thanks for the time.</div>",
@@ -73,6 +87,47 @@ test("an exact signature hides only the lines that remain saved", () => {
 test("cutSignatureText removes the highlighted slice", () => {
   const source = "Best,\nTiara Morales\nMeet with me!";
   assert.equal(cutSignatureText(source, source.indexOf("Meet"), source.indexOf("Meet") + "Meet with me!".length), "Best,\nTiara Morales");
+});
+
+test("blank lines do not split a contact card", () => {
+  const text = ["See you then.", "", "Ella Steinhilber", "", "Partner", "", "ellas@volitioncapital.com", "", "(617) 555-0100"].join("\n");
+  const peeled = peelPlainSignature(text, ella);
+  assert.match(peeled.signature, /Ella Steinhilber/);
+  assert.match(peeled.signature, /Partner/);
+  assert.match(peeled.signature, /555-0100/);
+  assert.doesNotMatch(peeled.signature, /See you then/);
+});
+
+test("a postscript stays in the message", () => {
+  const text = ["Down to chat?", "Renat Gabitov", "Founder, CEO @ Represent", "600 Congress Ave, Austin, TX 78701", "P.S. Watch this."].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Renat Gabitov", senderEmail: "renat@reachrepresentstudio.com" });
+  assert.match(peeled.body, /Down to chat/);
+  assert.match(peeled.body, /P\.S\. Watch this/);
+  assert.match(peeled.signature, /Renat Gabitov/);
+  assert.doesNotMatch(peeled.signature, /P\.S\./);
+});
+
+test("a copyright and a street without a person stay in the message", () => {
+  const text = ["See more notes in the app.", "© 2026 Substack Inc.", "548 Market Street PMB 72296, San Francisco, CA 94104", "Unsubscribe"].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Substack", senderEmail: "no-reply@substack.com" });
+  assert.equal(peeled.signature, "");
+  assert.match(peeled.body, /Market Street/);
+});
+
+test("Best Regards peels the card and the confidentiality notice", () => {
+  const text = [
+    "Sorry for the late reply.",
+    "Best Regards",
+    "Dhari Al Zayed",
+    "CEO",
+    "Email: dhari@getpass.me",
+    "The information contained in this communication is confidential.",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Dhari", senderEmail: "dhari@getpass.me" });
+  assert.match(peeled.body, /late reply/);
+  assert.match(peeled.signature, /Best Regards/);
+  assert.match(peeled.signature, /Dhari Al Zayed/);
+  assert.match(peeled.signature, /confidential/);
 });
 
 test("Acme Partners is a company, Suite 400 is an address, and both phones are kept", () => {

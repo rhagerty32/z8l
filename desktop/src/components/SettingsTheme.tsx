@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
+import { Icon } from "../icons";
 import { formatShortcut, useShortcutBindings } from "../shortcuts";
 import {
   autoSwitchPaused,
@@ -104,6 +105,7 @@ function stepThemeItem(items: HTMLElement[], current: number, key: string): numb
 
 export function SettingsTheme() {
   const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
+  const prefs = useAppPrefs();
   const trafficLights = useSyncExternalStore(
     subscribeTrafficLights,
     getShowTrafficLights,
@@ -190,6 +192,13 @@ export function SettingsTheme() {
           note="Presets or your own tokens. Colors follow the mode above."
         >
           <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
+        </AppearanceWell>
+
+        <AppearanceWell
+          kicker="Composer glass"
+          note="How solid the reply sheet is. 80% is the built-in look. Lower shows more of the thread through the blur."
+        >
+          <GlassOpacitySlider value={prefs.glassOpacity} />
         </AppearanceWell>
 
         <AppIconPicker />
@@ -327,6 +336,64 @@ function LayoutWell() {
         </div>
       </div>
     </AppearanceWell>
+  );
+}
+
+const GLASS_OPACITY_DEFAULT = 80;
+
+function GlassOpacitySlider({ value }: { value: number }) {
+  const min = 40;
+  const max = 100;
+  const fill = ((value - min) / (max - min)) * 100;
+  return (
+    <div className="glass-opacity">
+      <div className="layout-breakpoint glass-opacity-slider">
+        <span className="layout-breakpoint-head">
+          <span>Opacity</span>
+          <span className="glass-opacity-value">
+            <button
+              type="button"
+              className="glass-opacity-reset"
+              aria-label="Reset opacity to 80 percent"
+              title="Reset to 80%"
+              disabled={value === GLASS_OPACITY_DEFAULT}
+              onClick={() => patchAppPrefs({ glassOpacity: GLASS_OPACITY_DEFAULT })}
+            >
+              <Icon name="undo" size={13} />
+            </button>
+            <strong>{value}%</strong>
+          </span>
+        </span>
+        <label>
+          <input
+            type="range"
+            min={min}
+            max={max}
+            step={1}
+            value={value}
+            style={{ "--breakpoint-fill": `${fill}%` } as CSSProperties}
+            aria-label="Opacity"
+            aria-valuetext={`${value} percent`}
+            onChange={(event) => patchAppPrefs({ glassOpacity: Number(event.target.value) })}
+          />
+        </label>
+        <span className="layout-breakpoint-scale" aria-hidden>
+          <span>40%</span>
+          <span>100%</span>
+        </span>
+      </div>
+      <div className="glass-opacity-preview" aria-hidden>
+        <div className="glass-opacity-mail">
+          <span className="glass-opacity-line" />
+          <span className="glass-opacity-line is-mid" />
+          <span className="glass-opacity-line is-short" />
+          <span className="glass-opacity-line is-mid" />
+        </div>
+        <div className="glass-opacity-sheet" style={{ "--glass-opacity": `${value}%` } as CSSProperties}>
+          <span>Reply</span>
+        </div>
+      </div>
+    </div>
   );
 }
 

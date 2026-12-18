@@ -712,6 +712,8 @@ export type DesktopAPI = {
     filename: string;
     markdown: string;
   }) => Promise<LinearLinkResult>;
+  /** Open Linear's own new-issue screen with the title and description filled in. */
+  linearOpenDraft?: (input: { title: string; description: string }) => Promise<void>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   /** True when the display under this window is taller than it is wide. */
   displayPortrait?: () => Promise<boolean>;
@@ -778,7 +780,7 @@ export type DesktopAPI = {
     | { ok: true; folder: { id: string; name: string } | null }
     | { ok: false; error: string; reason?: "no-key" }
   >;
-  driveUpload?: (input: { uploadId: string; filePath: string; parentId: string; readers: Array<{ email: string; role: "reader" | "commenter" | "writer" }> }) => Promise<
+  driveUpload?: (input: { uploadId: string; filePath?: string; dataURL?: string; filename?: string; parentId: string; readers: Array<{ email: string; role: "reader" | "commenter" | "writer" }> }) => Promise<
     | { ok: true; url: string; name: string; shared: string[]; rejected: string[] }
     | { ok: false; error: string }
   >;
@@ -805,6 +807,7 @@ export type DesktopAPI = {
     enabled: boolean;
     mutedSenders: string[];
     mutedThreadIDs: string[];
+    skipLabelIds?: string[];
   }) => Promise<void> | void;
   showNotification?: (payload: {
     title: string;

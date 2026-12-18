@@ -59,6 +59,56 @@ test("still reads a Target order confirmation", () => {
   assert.equal(card?.kind, "order");
 });
 
+test("reads Gemini meeting notes as a notes card", () => {
+  const card = parseSmartCard({
+    from: "Gemini <gemini-notes@google.com>",
+    subject: "Notes: “Weekly Implementation Call” Dec 18, 2026",
+    body: "These notes have been sent to invited guests. Rainy weather in Florida temporarily slowed down installation work at Hotel Alba.",
+    html: '<a href="https://docs.google.com/document/d/FILE/edit">Open meeting notes</a>',
+  });
+  assert.equal(card?.kind, "notes");
+  if (card?.kind !== "notes") return;
+  assert.equal(card.source, "Gemini");
+  assert.equal(card.meeting, "Weekly Implementation Call");
+  assert.equal(card.when, "Dec 18, 2026");
+  assert.equal(card.openUrl, "https://docs.google.com/document/d/FILE/edit");
+  assert.match(card.summary, /Hotel Alba/);
+});
+
+test("meeting notes summary uses the first point, not glued headings", () => {
+  const card = parseSmartCard({
+    from: "Gemini <gemini-notes@google.com>",
+    subject: "Notes: “Weekly Implementation Call” Dec 18, 2026",
+    body: "Quick Notes EPGS and Hotel Alba ImplementationRainy weather in Florida temporarily slowed down installation work at Hotel Alba.",
+    html: "<strong>EPGS</strong><ul><li>Rainy weather in Florida temporarily slowed down installation work at Hotel Alba.</li></ul>",
+  });
+  assert.equal(card?.kind, "notes");
+  if (card?.kind !== "notes") return;
+  assert.equal(card.summary, "Rainy weather in Florida temporarily slowed down installation work at Hotel Alba.");
+});
+
+test("reads a Read AI meeting report as a notes card", () => {
+  const card = parseSmartCard({
+    from: "Cooper Young <executiveassistant@e.read.ai>",
+    subject: "Spot All Hands on December 4, 2026 @ 1:30 PM | Read Meeting Report",
+    body: "The meeting covered sales and installation updates alongside product demonstrations for parking operators and partners.",
+  });
+  assert.equal(card?.kind, "notes");
+  if (card?.kind !== "notes") return;
+  assert.equal(card.source, "Read AI");
+  assert.equal(card.meeting, "Spot All Hands");
+  assert.equal(card.when, "December 4, 2026 @ 1:30 PM");
+});
+
+test("a normal message is not a meeting notes card", () => {
+  const card = parseSmartCard({
+    from: "Alex Kim <alex@example.com>",
+    subject: "Notes from the call",
+    body: "Here are the notes I promised after our call this morning.",
+  });
+  assert.notEqual(card?.kind, "notes");
+});
+
 test("low-confidence bill marker shows fallback bar", () => {
   const card = parseSmartCard({
     from: "Front Range Water <billing@frontrangewater.org>",

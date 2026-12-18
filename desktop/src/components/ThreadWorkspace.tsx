@@ -244,7 +244,6 @@ function HeldThread({
   const pending = threadPaneMode(ready, gaveUpID === conversation.id) === "skeleton";
   return (
     <Thread
-      key={conversation.id}
       conversation={conversation}
       active={active}
       onActivate={onActivate}

@@ -1,4 +1,3 @@
-import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
@@ -38,13 +37,11 @@ startShortcutBridge();
 startDisplayPortrait();
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <TooltipProvider>
-        <App />
-      </TooltipProvider>
-    </ErrorBoundary>
-  </StrictMode>,
+  <ErrorBoundary>
+    <TooltipProvider>
+      <App />
+    </TooltipProvider>
+  </ErrorBoundary>,
 );
 
 // Settings, Slack, HubSpot and the viewers are separate chunks. Fetch them once the first

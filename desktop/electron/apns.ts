@@ -4,8 +4,18 @@ import { clipboard, pushNotifications } from "electron";
 import { isOtpCode } from "./otpNotice.js";
 import { relayConfig } from "./config.js";
 import { validAccessToken } from "./oauth.js";
+import { parseMailWatchPrefs } from "./mailWatch.js";
 import { userDataDir } from "./paths.js";
 import { tokenStore } from "./tokenStore.js";
+
+function hiddenSkipLabels(): string[] {
+  try {
+    const raw = fs.readFileSync(path.join(userDataDir(), "mailwatch.json"), "utf8");
+    return parseMailWatchPrefs(JSON.parse(raw)).skipLabelIds;
+  } catch {
+    return [];
+  }
+}
 
 /** More often than the relay's quiet window, so a focused window does not also get a remote banner. */
 const CHECK_IN_MS = 45_000;
@@ -43,6 +53,7 @@ async function postToken(token: string, quiet: boolean): Promise<void> {
       ...(quiet ? { quiet: true } : {}),
       ...(refreshToken ? { refreshToken } : {}),
       ...(historyID() ? { historyId: historyID() } : {}),
+      skipLabels: hiddenSkipLabels(),
     }),
   });
   if (!response.ok) throw new Error(`register failed (${response.status})`);
@@ -66,6 +77,15 @@ export async function markApnsQuiet(): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`[z8l:apns] quiet failed: ${message}`);
   }
+}
+
+/** Send the current hidden-category list with the next check-in. */
+export function syncApnsCheckIn(): void {
+  if (!deviceToken) return;
+  void postToken(deviceToken, !foreground).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`[z8l:apns] check-in failed: ${message}`);
+  });
 }
 
 export function startApns(onActivity: () => void, syncedHistoryID: () => string = () => ""): void {

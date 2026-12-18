@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDriveFolder, driveFolderListQuery, driveFolderSearchQuery, listDriveFolders, listDriveShares, listSharedDrives, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DriveFetch, type DriveResponse } from "./driveApi.js";
+import { bytesFromDataURL, createDriveFolder, driveFolderListQuery, driveFolderSearchQuery, listDriveFolders, listDriveShares, listSharedDrives, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DriveFetch, type DriveResponse } from "./driveApi.js";
 
 function response(status: number, body: unknown, headers: Record<string, string> = {}): DriveResponse {
   const raw = typeof body === "string" ? body : JSON.stringify(body);
@@ -12,6 +12,13 @@ function response(status: number, body: unknown, headers: Record<string, string>
     text: async () => raw,
   };
 }
+
+test("a data URL becomes the file bytes", () => {
+  const bytes = bytesFromDataURL("data:application/pdf;base64,YQ==");
+  assert.equal(bytes?.byteLength, 1);
+  assert.equal(bytes?.[0], 97);
+  assert.equal(bytesFromDataURL("https://drive.google.com/file"), null);
+});
 
 test("create folder posts a Drive folder and keeps the parent when one is set", async () => {
   const calls: { url: string; body: string }[] = [];

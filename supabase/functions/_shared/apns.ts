@@ -57,12 +57,25 @@ function serviceHeaders(serviceKey: string, extra?: Record<string, string>): Rec
   return { apikey: serviceKey, authorization: `Bearer ${serviceKey}`, "content-type": "application/json", ...extra };
 }
 
-export type QuietDevice = { token: string; refreshToken: string; historyId: string };
+export type QuietDevice = { token: string; refreshToken: string; historyId: string; skipLabels: string[] };
+
+const NOTICE_SKIP_LABELS = new Set(["CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS"]);
+
+function noticeSkipLabels(value: unknown): string[] {
+  const raw = typeof value === "string" ? value.split(",") : Array.isArray(value) ? value : [];
+  const ids: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const label = item.trim();
+    if (NOTICE_SKIP_LABELS.has(label) && !ids.includes(label)) ids.push(label);
+  }
+  return ids;
+}
 
 export async function upsertDevice(
   fetch: FetchLike,
   store: DeviceStore,
-  device: { token: string; channel: string; seenAt: string; refreshToken?: string; historyId?: string },
+  device: { token: string; channel: string; seenAt: string; refreshToken?: string; historyId?: string; skipLabels?: readonly string[] },
 ): Promise<void> {
   const row: Record<string, string> = { token: device.token, channel: device.channel, last_seen_at: device.seenAt };
   if (device.refreshToken) row.refresh_token = device.refreshToken;
@@ -73,23 +86,35 @@ export async function upsertDevice(
     body: JSON.stringify(row),
   });
   if (!response.ok) throw new Error(`device upsert failed (${response.status})`);
+  if (device.skipLabels === undefined) return;
+  // A database without skip_labels still keeps the device. The open app clears those banners itself.
+  await fetch(`${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?token=eq.${encodeURIComponent(device.token)}`, {
+    method: "PATCH",
+    headers: serviceHeaders(store.serviceKey, { prefer: "return=minimal" }),
+    body: JSON.stringify({ skip_labels: noticeSkipLabels(device.skipLabels).join(",") }),
+  });
 }
 
-export async function staleDevices(fetch: FetchLike, store: DeviceStore, channel: string, seenBefore: string): Promise<QuietDevice[]> {
-  const query = `channel=eq.${encodeURIComponent(channel)}&last_seen_at=lt.${encodeURIComponent(seenBefore)}&select=token,refresh_token,history_id`;
-  const response = await fetch(`${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?${query}`, {
-    headers: serviceHeaders(store.serviceKey),
-  });
-  if (!response.ok) throw new Error(`device lookup failed (${response.status})`);
-  const rows = (await response.json()) as Array<{ token?: unknown; refresh_token?: unknown; history_id?: unknown }>;
+function quietDevices(rows: Array<{ token?: unknown; refresh_token?: unknown; history_id?: unknown; skip_labels?: unknown }>): QuietDevice[] {
   return rows.flatMap((row) => {
     if (typeof row.token !== "string" || !isDeviceToken(row.token)) return [];
     return [{
       token: row.token,
       refreshToken: typeof row.refresh_token === "string" ? row.refresh_token : "",
       historyId: typeof row.history_id === "string" ? row.history_id : "",
+      skipLabels: noticeSkipLabels(row.skip_labels),
     }];
   });
+}
+
+export async function staleDevices(fetch: FetchLike, store: DeviceStore, channel: string, seenBefore: string): Promise<QuietDevice[]> {
+  const base = `${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?channel=eq.${encodeURIComponent(channel)}&last_seen_at=lt.${encodeURIComponent(seenBefore)}`;
+  const headers = serviceHeaders(store.serviceKey);
+  const withSkip = await fetch(`${base}&select=token,refresh_token,history_id,skip_labels`, { headers });
+  if (withSkip.ok) return quietDevices(await withSkip.json() as Array<{ token?: unknown; refresh_token?: unknown; history_id?: unknown; skip_labels?: unknown }>);
+  const plain = await fetch(`${base}&select=token,refresh_token,history_id`, { headers });
+  if (!plain.ok) throw new Error(`device lookup failed (${plain.status})`);
+  return quietDevices(await plain.json() as Array<{ token?: unknown; refresh_token?: unknown; history_id?: unknown }>);
 }
 
 async function rememberHistory(fetch: FetchLike, store: DeviceStore, token: string, historyId: string): Promise<void> {
@@ -154,7 +179,7 @@ export async function notifyInboxChange(options: {
     let payload: Record<string, unknown> | null = null;
     try {
       const access = await refreshGoogleAccess(options.fetch, options.google, device.refreshToken);
-      const notice = await newestMailNotice(options.fetch, access, device.historyId);
+      const notice = await newestMailNotice(options.fetch, access, device.historyId, device.skipLabels);
       if (notice) payload = mailAlert(notice.sender, notice.subject, notice.threadId, notice.snippet);
     } catch (error) {
       const message = error instanceof Error ? error.message : "could not read the new message";

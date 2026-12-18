@@ -10,14 +10,18 @@ export type MailWatchPrefs = {
   enabled: boolean;
   mutedSenders: string[];
   mutedThreadIDs: string[];
+  /** Gmail labels for hidden sidebar rows. New mail with one of these labels does not banner. */
+  skipLabelIds: string[];
 };
+
+const SKIP_LABEL_IDS = new Set(["CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS"]);
 
 export type MailWatchState = {
   historyByEmail: Record<string, string>;
 };
 
 export function emptyMailWatchPrefs(): MailWatchPrefs {
-  return { enabled: true, mutedSenders: [], mutedThreadIDs: [] };
+  return { enabled: true, mutedSenders: [], mutedThreadIDs: [], skipLabelIds: [] };
 }
 
 export function parseMailWatchPrefs(raw: unknown): MailWatchPrefs {
@@ -28,6 +32,7 @@ export function parseMailWatchPrefs(raw: unknown): MailWatchPrefs {
     enabled: record.enabled !== false,
     mutedSenders: stringList(record.mutedSenders),
     mutedThreadIDs: stringList(record.mutedThreadIDs),
+    skipLabelIds: stringList(record.skipLabelIds).filter((id) => SKIP_LABEL_IDS.has(id)),
   };
 }
 
@@ -47,9 +52,10 @@ function stringList(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 }
 
-export function shouldSkipLabels(labels: readonly string[] | undefined): boolean {
+export function shouldSkipLabels(labels: readonly string[] | undefined, skipLabelIds: readonly string[] = []): boolean {
   const set = new Set(labels ?? []);
-  return set.has("SENT") || set.has("DRAFT") || set.has("SPAM") || set.has("TRASH");
+  if (set.has("SENT") || set.has("DRAFT") || set.has("SPAM") || set.has("TRASH")) return true;
+  return skipLabelIds.some((id) => set.has(id));
 }
 
 export function addedMessageIDs(records: readonly GmailHistoryRecord[]): string[] {

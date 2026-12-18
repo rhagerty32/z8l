@@ -1,5 +1,8 @@
+import { linearNewIssueUrl } from "./linearDraft.js";
 import { linearOAuthConfigured } from "./linearOAuth.js";
 import { linearTokenStore } from "./linearToken.js";
+
+export { linearNewIssueUrl };
 
 export type LinearIssue = {
   id: string;
@@ -238,6 +241,23 @@ export async function attachLinearIssue(input: LinearAttachInput): Promise<Linea
   if (current.already) return { identifier: current.identifier, url: current.url, already: true };
   await addMarkdownFile(input.issueId, input, current.description);
   return { identifier: current.identifier, url: current.url, already: false };
+}
+
+export async function linearDraftUrl(input: { title: string; description: string }): Promise<string> {
+  const title = input.title.trim().slice(0, 200);
+  if (!title) throw new LinearError("Add a title for the issue.");
+  const payload = await graphql<{
+    organization?: { urlKey?: string };
+    teams?: { nodes?: Array<{ key?: string }> };
+  }>("query { organization { urlKey } teams { nodes { key } } }");
+  const teamKey = payload.teams?.nodes?.find((team) => team.key)?.key ?? "";
+  if (!teamKey) throw new LinearError("Linear did not return a team.");
+  return linearNewIssueUrl({
+    urlKey: payload.organization?.urlKey ?? "",
+    teamKey,
+    title,
+    description: input.description,
+  });
 }
 
 export async function createLinearIssue(input: LinearCreateInput): Promise<LinearLinkResult> {

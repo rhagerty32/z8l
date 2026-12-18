@@ -28,6 +28,12 @@ test("sent, draft, spam, and trash are not banners", () => {
   assert.equal(shouldSkipLabels(["INBOX", "TRASH"]), true);
 });
 
+test("a hidden Updates label is not a banner", () => {
+  assert.equal(shouldSkipLabels(["INBOX", "UNREAD", "CATEGORY_UPDATES"], ["CATEGORY_UPDATES"]), true);
+  assert.equal(shouldSkipLabels(["INBOX", "UNREAD", "CATEGORY_PERSONAL"], ["CATEGORY_UPDATES"]), false);
+  assert.deepEqual(parseMailWatchPrefs({ skipLabelIds: ["CATEGORY_UPDATES", "INBOX"] }).skipLabelIds, ["CATEGORY_UPDATES"]);
+});
+
 test("added message ids are unique and in order", () => {
   assert.deepEqual(
     addedMessageIDs([

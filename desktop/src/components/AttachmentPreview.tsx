@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Forward } from "lucide-react";
 import {
   MOTION,
   ghostKeyframes,
@@ -16,6 +16,10 @@ import { stepPersonItem } from "../personPopoverNav";
 import { eventMatchesShortcut, matchesAnyShortcut } from "../shortcuts";
 import { actions } from "../store";
 import { DownloadMorphButton, useDownloadMorph } from "./DownloadMorph";
+import { desktopAPI } from "../desktopApi";
+import { saveAttachmentToDrive } from "../attachmentFileActions";
+import driveLogo from "../smartCards/logos/drive.svg";
+import { DriveFolderPickDialog } from "./DriveFolderBrowser";
 import { saveDownloadedFile } from "../downloadSave";
 import { attachPreview, attachPreviewFocusKey } from "../uiPreview";
 import type { Attachment, Message } from "../types";
@@ -382,6 +386,8 @@ export function AttachmentPreview({
   const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null; size: { width: number; height: number } | null } | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const downloadMorph = useDownloadMorph();
+  const driveReady = Boolean(desktopAPI()?.driveUpload);
+  const [driveOpen, setDriveOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
@@ -403,7 +409,6 @@ export function AttachmentPreview({
   const [loadedSrc, setLoadedSrc] = useState<string | null>(src);
   const [status, setStatus] = useState<"ready" | "loading" | "error">(src ? "ready" : "loading");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const threadID = message?.conversationID ?? null;
   const previewSrc = loadedSrc ?? src;
   const pdf = Boolean(previewSrc) && isPdfAttachment(attachment, previewSrc);
   const [pdfPages, setPdfPages] = useState<PdfPageImage[]>([]);
@@ -1035,12 +1040,6 @@ export function AttachmentPreview({
     close(true);
   };
 
-  const attachToThread = () => {
-    if (!threadID) return;
-    actions().addDraftAttachment(threadID, usable);
-    close(true);
-  };
-
   const activateChip = (item: HTMLElement | null) => {
     if (!item) return;
     item.focus({ preventScroll: true });
@@ -1385,6 +1384,7 @@ export function AttachmentPreview({
                 onFocus={() => canDownload && setSelectedKey("copy")}
                 onPointerEnter={() => canDownload && setSelectedKey("copy")}
               >
+                <Copy size={14} strokeWidth={1.75} aria-hidden />
                 <span className="inline-zoom-copy-label" data-state={copyState}>
                   {copyState === "copied" ? "Copied" : copyState === "failed" ? "Couldn’t copy" : "Copy image"}
                 </span>
@@ -1411,6 +1411,7 @@ export function AttachmentPreview({
                 onFocus={() => setSelectedKey("forward")}
                 onPointerEnter={() => setSelectedKey("forward")}
               >
+                <Forward size={14} strokeWidth={1.75} aria-hidden />
                 Forward
               </button>
               {onGoToMessage ? (
@@ -1426,25 +1427,35 @@ export function AttachmentPreview({
               >
                 Go to message
               </button>
-              ) : (
+              ) : null}
+              {driveReady ? (
               <button
-                className={actionClass("attach")}
+                className={actionClass("drive")}
                 type="button"
                 data-attach-item=""
-                data-attach-key="attach"
-                disabled={!threadID}
-                title={threadID ? "Attach to this thread’s reply" : "No thread"}
-                onClick={attachToThread}
-                onFocus={() => threadID && setSelectedKey("attach")}
-                onPointerEnter={() => threadID && setSelectedKey("attach")}
+                data-attach-key="drive"
+                title="Upload to Google Drive"
+                onClick={() => setDriveOpen(true)}
+                onFocus={() => setSelectedKey("drive")}
+                onPointerEnter={() => setSelectedKey("drive")}
               >
-                Attach to this thread
+                <img className="attach-action-drive" src={driveLogo} alt="" width={14} height={14} />
+                Upload to Drive
               </button>
-              )}
+              ) : null}
             </div>
           )}
         </footer>
       </div>
+      {driveOpen ? (
+        <DriveFolderPickDialog
+          onClose={() => setDriveOpen(false)}
+          onUse={(folder) => {
+            setDriveOpen(false);
+            void saveAttachmentToDrive(usable, message, folder);
+          }}
+        />
+      ) : null}
     </div>,
     document.body,
   );

@@ -9,7 +9,7 @@ import { getSidebarSections, subscribeSidebarSections } from "../sidebarSections
 import { liveSpaces } from "../spaces/spaceCloud";
 import { matchSpace } from "../spaces/spaceMatch";
 import { spaceSource, useSpaces } from "../spaces/spacesStore";
-import { actions, unreadConversationIds, useAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
+import { actions, unreadIdsByNav, useAppPick, useDeferredAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
 import { sidebarUserLabels } from "../todo";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey } from "../uiPreview";
@@ -22,12 +22,11 @@ import {
   useWorkspaceFind,
 } from "../workspaceFind";
 
-const SHELL_KEYS = ["nav", "threadLayout", "syncLabel", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
-type ShellState = Pick<AppState, (typeof SHELL_KEYS)[number]>;
+const PULSE_KEYS = ["nav", "syncLabel", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
+type PulseState = Pick<AppState, (typeof PULSE_KEYS)[number]>;
 
 export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: boolean }) {
-  const state = useAppPick(SHELL_KEYS);
-  useListInputsVersion();
+  const threadLayout = useAppPick(["threadLayout"]).threadLayout;
   const prefs = useAppPrefs();
   const find = useWorkspaceFind();
   const findFocusKey = findPreviewFocusKey(findPreview());
@@ -52,7 +51,7 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
             <Icon name="sidebar" />
           </button>
         )}
-        {bare ? null : <InboxPulse state={state} />}
+        {bare ? null : <InboxPulse />}
         {bare ? null : <div id="shell-select-actions" className="shell-select-slot" />}
       </div>
       <div className="shell-chrome-end" id={bare ? "shell-pop-actions" : undefined}>
@@ -72,7 +71,7 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
             />
           </div>
         ) : null}
-        {bare || !isMultiLayout(state.threadLayout) ? null : (
+        {bare || !isMultiLayout(threadLayout) ? null : (
           <button
             className="icon-btn"
             type="button"
@@ -105,7 +104,9 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
   );
 });
 
-function InboxPulse({ state }: { state: ShellState }) {
+function InboxPulse() {
+  const state: PulseState = useDeferredAppPick(PULSE_KEYS);
+  useListInputsVersion();
   const prefs = useAppPrefs();
   const sections = useSyncExternalStore(subscribeSidebarSections, getSidebarSections, getSidebarSections);
   const liveSpaceList = useSpaces((spaces) => spaces.spaces);
@@ -116,8 +117,9 @@ function InboxPulse({ state }: { state: ShellState }) {
     labelsOpen: !sections.labelsCollapsed,
     labelIds: labels.map((label) => label.id),
   });
-  const sources = stops.map((stop) => ({
-    localIds: unreadConversationIds(stop.nav, state),
+  const unreadByStop = unreadIdsByNav(state, stops.map((stop) => stop.nav));
+  const sources = stops.map((stop, index) => ({
+    localIds: unreadByStop[index] ?? [],
     remoteUnread: stop.overlaps ? null : remoteUnreadForNav(state.labelCounts, stop.nav),
     overlaps: stop.overlaps,
   }));

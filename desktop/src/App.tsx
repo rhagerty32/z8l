@@ -60,6 +60,7 @@ import {
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { DriveFolderHost } from "./components/DriveFolderModal";
+import { PluginModalsHost } from "./components/PluginModals";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -82,9 +83,12 @@ import { toggleVerticalFromShortcut, useLayoutMode, useVerticalLayout } from "./
 import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
+import { hiddenCategoryTabs, noticeBadgeCount } from "./hiddenNotice";
 import { syncMailBanners } from "./mailNotificationCenter";
+import { markReadSweep } from "./markReadQuery";
+import { remoteNavCount } from "./sidebarCounts";
 import { installEditorKeyHandler } from "./editorKeys";
-import { actions, getState, isMailboxListOnly, isShellReady, subscribe, unreadCount, useAppPick } from "./store";
+import { actions, getState, isMailboxListOnly, isShellReady, subscribe, unreadConversationIds, unreadCount, useAppPick } from "./store";
 import { beginHistoryGesture, installThreadTrail } from "./viewHistory";
 import { installViewHistory, travelView } from "./viewHistorySync";
 import { getSpacesState, spacesActions } from "./spaces/spacesStore";
@@ -173,7 +177,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "conversations", "messages", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -306,7 +310,19 @@ export function App() {
 
   useEffect(() => {
     actions().absorbReviewedMailbox();
-  }, [state.messages, state.conversations]);
+    let messages = getState().messages;
+    let conversations = getState().conversations;
+    const stop = subscribe(() => {
+      const next = getState();
+      if (next.messages === messages && next.conversations === conversations) return;
+      messages = next.messages;
+      conversations = next.conversations;
+      actions().absorbReviewedMailbox();
+    });
+    return () => {
+      stop();
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (labelSeed.mode === "off" || labelSeeded.current) return;
@@ -345,16 +361,46 @@ export function App() {
     return () => window.removeEventListener("pagehide", park);
   }, []);
 
+  const hiddenSweepKey = useRef(new Map<string, string>());
   useEffect(() => {
     const current = getState();
+    const hidden = hiddenCategoryTabs(prefs.sidebarItems);
     const count = unreadCount(current, { kind: "unread" });
+    let hiddenRemote = 0;
+    for (const tab of hidden) {
+      hiddenRemote += remoteNavCount(current.labelCounts, { kind: "tab", tab }) ?? 0;
+    }
     applyDockBadge(count);
     syncMailBanners({
-      badgeCount: count,
+      badgeCount: noticeBadgeCount(count, hiddenRemote),
       accountEmail: current.account?.email ?? null,
-      conversations: current.conversations,
+      hiddenTabs: hidden,
+      conversations: current.conversations.map((conversation) => ({
+        id: conversation.id,
+        gmailThreadID: conversation.gmailThreadID,
+        unread: conversation.unread,
+        mailbox: conversation.mailbox,
+        inboxTab: conversation.inboxTab,
+      })),
     });
-  }, [state.conversations, state.accountUnread, state.labelCounts, state.account, prefs.dockUnreadBadge]);
+    const email = current.account?.email ?? "";
+    const still = new Set<string>();
+    for (const tab of hidden) {
+      const remote = remoteNavCount(current.labelCounts, { kind: "tab", tab }) ?? 0;
+      const local = unreadConversationIds({ kind: "tab", tab }, current).length;
+      const key = `${email}:${tab}`;
+      still.add(key);
+      if (remote <= 0 && local <= 0) continue;
+      const stamp = `${remote}:${local}`;
+      if (hiddenSweepKey.current.get(key) === stamp) continue;
+      hiddenSweepKey.current.set(key, stamp);
+      const sweep = markReadSweep({ kind: "tab", tab }, null);
+      if (sweep) void desktopAPI()?.markQueryRead?.(sweep.query, sweep.labelIds);
+    }
+    for (const key of hiddenSweepKey.current.keys()) {
+      if (!still.has(key)) hiddenSweepKey.current.delete(key);
+    }
+  }, [state.conversations, state.accountUnread, state.labelCounts, state.account, prefs.dockUnreadBadge, prefs.sidebarItems]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1048,6 +1094,7 @@ export function App() {
         {state.settingsOpen ? <SettingsModal /> : null}
         <ActionToasts />
         <DriveFolderHost />
+        <PluginModalsHost />
       </>
     );
   }
@@ -1098,6 +1145,7 @@ export function App() {
         <ThreadActionPicker />
         <ActionToasts />
         <DriveFolderHost />
+        <PluginModalsHost />
       </>
     );
   }
@@ -1190,6 +1238,7 @@ export function App() {
       <ThreadActionPicker />
       <ActionToasts />
       <DriveFolderHost />
+      <PluginModalsHost />
     </>
   );
 }

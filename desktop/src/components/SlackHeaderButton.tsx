@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import slackIcon from "../assets/slack.png";
+import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../pluginModal";
 import { refreshSlackStatus, useSlack } from "../slackStore";
 import type { AppState } from "../store";
 import type { Conversation, Message } from "../types";
@@ -14,8 +15,6 @@ export const preloadSlackSend = SlackSendPopover.preload;
 
 export function SlackHeaderButton({
   conversation,
-  messages,
-  state,
 }: {
   conversation: Conversation;
   messages: Message[];
@@ -24,20 +23,19 @@ export function SlackHeaderButton({
   const slack = useSlack();
   const previewSeed = useRef(isUiPreviewEnv() ? slackPreview() : null).current;
   const seeded = previewSeed != null && previewSeed.mode !== "off";
-  const [open, setOpen] = useState(
-    () => previewSeed?.mode === "home" || previewSeed?.mode === "focus" || previewSeed?.mode === "attach",
-  );
+  const modal = useSyncExternalStore(subscribePluginModal, pluginModalSnapshot);
+  const open = modal?.kind === "slack" && modal.conversationId === conversation.id;
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void refreshSlackStatus();
   }, []);
 
-  const close = (restore: boolean) => {
-    setOpen(false);
-    if (!restore) return;
-    restoreContextMenuFocus(triggerRef.current ?? slackPreviewOpener(document));
-  };
+  useLayoutEffect(() => {
+    const mode = previewSeed?.mode;
+    if (mode !== "home" && mode !== "focus" && mode !== "attach") return;
+    openPluginModal({ kind: "slack", conversationId: conversation.id, restore: triggerRef.current });
+  }, [conversation.id, previewSeed]);
 
   useLayoutEffect(() => {
     if (previewSeed?.mode !== "return") return;
@@ -57,19 +55,10 @@ export function SlackHeaderButton({
         aria-label="Send to Slack"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        onClick={() => openPluginModal({ kind: "slack", conversationId: conversation.id, restore: triggerRef.current })}
       >
         <img src={slackIcon} alt="" width={18} height={18} />
       </button>
-      {open ? (
-        <SlackSendPopover
-          conversation={conversation}
-          messages={messages}
-          state={state}
-          triggerRef={triggerRef}
-          onClose={close}
-        />
-      ) : null}
     </>
   );
 }

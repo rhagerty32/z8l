@@ -5,6 +5,13 @@ import { messageNeedsWarm, threadNeedsWarm, threadPaneMode, threadTextReady } fr
 test("a snippet, a cid image, or html without the raw body still needs a warm", () => {
   assert.equal(messageNeedsWarm({ isPartial: true }), true);
   assert.equal(messageNeedsWarm({ htmlBody: "<p>Hi</p>", rawHtmlBody: "<p>Hi</p><img src='cid:a'>" }), true);
+  assert.equal(
+    messageNeedsWarm({
+      htmlBody: "<p>Hi</p>",
+      rawHtmlBody: '<p>Hi</p><img alt="cid:image002.png@01DA" src="z8l-blob://local/abc.png">',
+    }),
+    false,
+  );
   assert.equal(messageNeedsWarm({ htmlBody: "<p>Hi</p>" }), true);
   assert.equal(messageNeedsWarm({ htmlBody: "<p>Hi</p>", rawHtmlBody: "<p>Hi</p>" }), false);
 });

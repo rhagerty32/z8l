@@ -12,7 +12,7 @@ import {
   Tag,
 } from "lucide-react";
 import { createContext, useContext, type ReactNode } from "react";
-import { MonogramMark, SmartCardBrandMark } from "./brands.tsx";
+import { MonogramMark, notesVendorLogo, SmartCardBrandMark } from "./brands.tsx";
 import { LowConfidenceBar } from "./LowConfidenceBar.tsx";
 import type {
   BillSmartCard,
@@ -24,6 +24,7 @@ import type {
   LinearSmartCard,
   MessageSmartCard,
   NewsletterSmartCard,
+  NotesSmartCard,
   OrderSmartCard,
   ReceiptSmartCard,
   SmartCardKind,
@@ -59,7 +60,7 @@ function Shell({
     <section className={["sc-card", `sc-kind-${kind}`, themeClass, className].filter(Boolean).join(" ")}>
       <header className="sc-head">{head}</header>
       <div className="sc-body">{body}</div>
-      <footer className="sc-foot">{foot}</footer>
+      {foot ? <footer className="sc-foot">{foot}</footer> : null}
     </section>
   );
 }
@@ -357,6 +358,45 @@ function FigmaCard({ card }: { card: FigmaSmartCard }) {
           </BtnPrimary>
         </>
       }
+    />
+  );
+}
+
+function NotesCard({ card }: { card: NotesSmartCard }) {
+  const logo = notesVendorLogo(card.source);
+  return (
+    <Shell
+      kind="notes"
+      head={
+        logo ? (
+          <>
+            <img className="sc-logo sc-notes-logo" src={logo} alt="" width={18} height={18} draggable={false} />
+            <span className="sc-head-title">Meeting notes</span>
+            <span className="sc-head-spacer" />
+          </>
+        ) : (
+          <>
+            <MonogramMark initials={card.mark} className="sc-mono" />
+            <span className="sc-head-title">{card.source}</span>
+            <span className="sc-head-sub">Meeting notes</span>
+            <span className="sc-head-spacer" />
+          </>
+        )
+      }
+      body={
+        <>
+          <h3 className="sc-title">{card.meeting}</h3>
+          {card.when ? <p className="sc-meta">{card.when}</p> : null}
+          {card.summary ? <p className="sc-lede">{card.summary}</p> : null}
+          {card.openUrl ? (
+            <a className="sc-notes-link" href={card.openUrl} target="_blank" rel="noreferrer">
+              Open notes
+              <ExternalLink size={14} strokeWidth={1.75} />
+            </a>
+          ) : null}
+        </>
+      }
+      foot={null}
     />
   );
 }
@@ -766,6 +806,8 @@ export function SmartCard({
       return <BillCard card={card} onViewOriginal={onViewOriginal} />;
     case "travel":
       return <TravelCard card={card} onViewOriginal={onViewOriginal} />;
+    case "notes":
+      return <NotesCard card={card} />;
     default:
       return null;
     }

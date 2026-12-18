@@ -1,0 +1,34 @@
+export type PluginKind = "grok" | "slack" | "linear";
+
+export type PluginModalRequest = {
+  kind: PluginKind;
+  conversationId: string;
+  restore: HTMLElement | null;
+};
+
+let current: PluginModalRequest | null = null;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+export function pluginModalSnapshot(): PluginModalRequest | null {
+  return current;
+}
+
+export function subscribePluginModal(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function openPluginModal(next: PluginModalRequest) {
+  current = next;
+  emit();
+}
+
+export function closePluginModal() {
+  if (!current) return;
+  current = null;
+  emit();
+}

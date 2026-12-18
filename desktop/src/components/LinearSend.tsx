@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import linearIcon from "../assets/linear.svg";
 import { desktopAPI, type LinearIssueHit, type LinearTeamHit } from "../desktopApi";
@@ -13,24 +13,11 @@ import {
   refreshLinearStatus,
   useLinear,
 } from "../linearStore";
+import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../pluginModal";
 import { eventMatchesShortcut } from "../shortcuts";
 import { isUiPreviewEnv } from "../uiPreview";
 import type { AppState } from "../store";
 import type { Conversation, Message } from "../types";
-
-const PAD = 12;
-
-function placePopover(trigger: DOMRect, width: number, height: number) {
-  const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
-  const maxTop = Math.max(PAD, window.innerHeight - PAD - height);
-  let left = trigger.right - width;
-  if (left < PAD) left = trigger.left;
-  left = Math.min(Math.max(left, PAD), maxLeft);
-  let top = trigger.bottom + 8;
-  if (top + height > window.innerHeight - PAD) top = trigger.top - 8 - height;
-  top = Math.min(Math.max(top, PAD), maxTop);
-  return { left, top };
-}
 
 function plainText(value: string): string {
   return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -38,14 +25,14 @@ function plainText(value: string): string {
 
 export function LinearHeaderButton({
   conversation,
-  messages,
 }: {
   conversation: Conversation;
   messages: Message[];
   state: Pick<AppState, "people">;
 }) {
   const linear = useLinear();
-  const [open, setOpen] = useState(false);
+  const modal = useSyncExternalStore(subscribePluginModal, pluginModalSnapshot);
+  const open = modal?.kind === "linear" && modal.conversationId === conversation.id;
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -64,34 +51,22 @@ export function LinearHeaderButton({
         aria-label="Linear"
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen(true)}
+        onClick={() => openPluginModal({ kind: "linear", conversationId: conversation.id, restore: triggerRef.current })}
       >
         <img src={linearIcon} alt="" width={18} height={18} />
       </button>
-      {open ? (
-        <LinearPopover
-          conversation={conversation}
-          messages={messages}
-          triggerRef={triggerRef}
-          onClose={() => {
-            setOpen(false);
-            triggerRef.current?.focus();
-          }}
-        />
-      ) : null}
     </>
   );
 }
 
-function LinearPopover({
+export function LinearPopover({
   conversation,
   messages,
-  triggerRef,
   onClose,
 }: {
   conversation: Conversation;
   messages: Message[];
-  triggerRef: RefObject<HTMLButtonElement | null>;
+  triggerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const preview = isUiPreviewEnv();
@@ -102,20 +77,13 @@ function LinearPopover({
   const [phase, setPhase] = useState<"idle" | "loading" | "saving" | "done">("loading");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState("");
-  const [placed, setPlaced] = useState<{ left: number; top: number } | null>(null);
+  const [placed] = useState<{ left: number; top: number } | null>({ left: 0, top: 0 });
   const [frameHeight, setFrameHeight] = useState<number | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const subject = conversation.subject.trim() || "Email thread";
 
-  useEffect(() => {
-    const popover = popoverRef.current;
-    const trigger = triggerRef.current;
-    if (!popover || !trigger) return;
-    const next = placePopover(trigger.getBoundingClientRect(), popover.offsetWidth, popover.offsetHeight);
-    setPlaced(next);
-  }, [triggerRef, phase, issues.length, teams.length, done, frameHeight]);
 
   useLayoutEffect(() => {
     if (!placed) return;
@@ -285,10 +253,11 @@ function LinearPopover({
       <button className="slack-send-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={onClose} />
       <div
         ref={popoverRef}
-        className={placed ? "slack-send-popover linear-popover is-placed" : "slack-send-popover linear-popover"}
+        className={placed ? "slack-send-popover linear-popover is-placed is-center" : "slack-send-popover linear-popover"}
         role="dialog"
+        aria-modal="true"
         aria-label="Linear"
-        style={placed ? { left: placed.left, top: placed.top, height: frameHeight ?? undefined } : undefined}
+        style={frameHeight ? { height: frameHeight } : undefined}
       >
         <div ref={stageRef} className="linear-stage" data-phase={phase}>
         <header className="slack-send-head">

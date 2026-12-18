@@ -331,11 +331,11 @@ export function ActionToasts() {
           ) : toast.action ? (
             <button
               type="button"
-              className="action-toast-undo action-toast-button"
+              className={["action-toast-undo", "action-toast-button", toast.action.label === "Undo" ? "" : "is-link"].filter(Boolean).join(" ")}
               data-toast-retry=""
               disabled={toast.action.disabled}
-              aria-label={sidebarAnchor ? toast.action.label : undefined}
-              title={sidebarAnchor ? toast.action.label : undefined}
+              aria-label={sidebarAnchor && toast.action.label === "Undo" ? toast.action.label : undefined}
+              title={sidebarAnchor && toast.action.label === "Undo" ? toast.action.label : undefined}
               onClick={(event) => {
                 event.stopPropagation();
                 if (toast.action?.disabled) return;
@@ -344,7 +344,7 @@ export function ActionToasts() {
                 toast.action?.run();
               }}
             >
-              {sidebarAnchor ? <Icon name="undo" size={13} /> : toast.action.label}
+              {sidebarAnchor && toast.action.label === "Undo" ? <Icon name="undo" size={13} /> : toast.action.label}
               {toast.layout === "todo-removed" && !sidebarAnchor ? (
                 <Keycaps parts={shortcutKeyParts(getBinding("undo"))} />
               ) : null}

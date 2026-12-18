@@ -9,6 +9,7 @@ import { DRIVE_FILE_LIMIT, driveReaders } from "../driveDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
 import { createPortal, flushSync } from "react-dom";
 import { desktopAPI } from "../desktopApi";
+import { useLinear } from "../linearStore";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads } from "./ForwardPanel";
@@ -16,8 +17,13 @@ import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph
 import { consumeForwardClose, consumeForwardOpen, getForwardNavigation, getForwardOpenRequest, sameForwardSources, subscribeForwardOpen } from "../forwardOpenRequest";
 import { setForwardListFocus, setForwardOpenParent } from "../forwardListFocus";
 import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, parseForwardedSent, type ForwardedNote } from "../emailHtml";
+import { threadNeedsWarm } from "../threadWarm";
 import { mailtoFromLinkClick } from "../messageLinks";
 import { REVIEW_REPLY_KEYWORDS, reviewVoteKeyword } from "../reviewWindow";
+import { parseReviewNotice } from "../reviewNotice";
+import { otpCodeInNotice } from "../../electron/otpNotice";
+import { OtpCopy } from "./OtpCopy";
+import { ReviewNoticeCard } from "./ReviewNoticeCard";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
@@ -28,7 +34,8 @@ import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
-import { previewBodyCap, useAppPrefs } from "../appPrefs";
+import { getAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
+import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
 import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
@@ -97,15 +104,12 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import {
-  elementOffsetInScroller,
   firstUnreadMessageId,
-  newestOpenScroll,
-  scrollTopForFirstUnread,
   settleThreadStick,
   shouldFollowThreadGrowth,
   shouldPinThreadOnResize,
 } from "../threadOpenScroll";
-import { anchorHeld, applyAnchor, isApplyingAnchor, pickScrollAnchor, releaseAnchor } from "../threadMotionAnchor";
+import { anchorHeld, applyAnchor, holdAnchor, isApplyingAnchor, pickScrollAnchor, pickViewportAnchor, releaseAnchor } from "../threadMotionAnchor";
 import type { Conversation, Message, Person } from "../types";
 import { inviteBodyPlan } from "../invites/inviteBody";
 import { isCalendarAttachment } from "../invites/inviteAttachments";
@@ -135,11 +139,13 @@ import {
   useUniqueThreadFiles,
 } from "./AttachmentViews";
 import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useThreadDedupe } from "../attachmentDedupeState";
+import { notesVendorLogo, senderProductLogo } from "../smartCards/brands.tsx";
 import { Avatar } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
+import { PluginMenuItems } from "./PluginModals";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackHeaderButton";
@@ -159,7 +165,7 @@ import {
 import { pushActionToast } from "../actionToast";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { isHubSpotLoggingBccEmail } from "../hubspotStore";
-import { replyAllFromMessage, replyFromMessage } from "../replyRecipients";
+import { replyAllFromMessage, replyFromMessage, replyTargetsAreNoReply } from "../replyRecipients";
 import { useWorkspaceFind } from "../workspaceFind";
 import { useThreadMotion } from "../useThreadMotion";
 import { includeRow, presentedHasMessage, THREAD_OPEN_ROWS, threadOpenRange } from "../threadWindow";
@@ -201,7 +207,12 @@ function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
   const external = useReplyDraftExternal(conversationId);
   const [value, setValue] = useState(() => replyDrafts.get(conversationId));
   const [seenRev, setSeenRev] = useState(external.rev);
-  if (seenRev !== external.rev) {
+  const [boundId, setBoundId] = useState(conversationId);
+  if (boundId !== conversationId) {
+    setBoundId(conversationId);
+    setSeenRev(external.rev);
+    setValue(replyDrafts.get(conversationId));
+  } else if (seenRev !== external.rev) {
     setSeenRev(external.rev);
     setValue(external.html);
   }
@@ -212,7 +223,7 @@ function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
     },
     [conversationId],
   );
-  return <Composer {...props} value={value} onChange={onChange} />;
+  return <Composer {...props} sessionKey={conversationId} value={value} onChange={onChange} />;
 }
 
 function SubjectCopyButton({ text }: { text: string }) {
@@ -519,6 +530,39 @@ function HeaderPeople({
   );
 }
 
+function addPerson(people: StableState["people"], source: StableState["people"], email?: string) {
+  const key = email?.trim().toLowerCase();
+  if (!key || people[key]) return;
+  const person = source[key] ?? source[email ?? ""];
+  if (person) people[key] = person;
+}
+
+/** This thread only. A row must not receive the whole mailbox as props. */
+function stateForOpenThread(state: StableState, conversationID: string): StableState {
+  const forwards = listForwardThreads(state.conversations, conversationID);
+  const conversation = state.conversations.find((item) => item.id === conversationID);
+  const conversations = conversation ? [conversation, ...forwards] : forwards;
+  const messages: StableState["messages"] = {};
+  for (const item of conversations) {
+    const list = state.messages[item.id];
+    if (list) messages[item.id] = list;
+  }
+  if (!messages[conversationID] && state.messages[conversationID]) messages[conversationID] = state.messages[conversationID];
+  const people: StableState["people"] = {};
+  addPerson(people, state.people, state.account?.email);
+  for (const item of conversations) {
+    for (const email of item.participantEmails) addPerson(people, state.people, email);
+    addPerson(people, state.people, item.lastFrom);
+  }
+  for (const list of Object.values(messages)) {
+    for (const message of list) {
+      addPerson(people, state.people, message.from);
+      for (const email of message.recipientEmails) addPerson(people, state.people, email);
+    }
+  }
+  return { ...state, messages, conversations, people };
+}
+
 export function Thread({
   conversation,
   active = true,
@@ -540,6 +584,7 @@ export function Thread({
   bodyPending?: boolean;
 }) {
   const state = useAppStable();
+  const shownState = useMemo(() => stateForOpenThread(state, conversation.id), [state, conversation.id]);
   const navState = useAppPick(["nav", "gmailLabels", "search"]);
   const searchQuery = navState.search;
   const prefs = useAppPrefs();
@@ -581,16 +626,20 @@ export function Thread({
     const pane = dock?.closest<HTMLElement>(".thread-pane");
     if (!dock || !pane) return;
     const apply = () => {
-      pane.style.setProperty("--composer-stack", `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+      const paneBox = pane.getBoundingClientRect();
+      const dockBox = dock.getBoundingClientRect();
+      const cover = Math.max(0, Math.ceil(paneBox.bottom - dockBox.top));
+      // 0 leaves the last line under the sheet. 64 leaves a large hole. 32 clears the line.
+      pane.style.setProperty("--composer-cover", `${cover + 32}px`);
     };
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(dock);
     return () => {
       observer.disconnect();
-      pane.style.removeProperty("--composer-stack");
+      pane.style.removeProperty("--composer-cover");
     };
-  }, []);
+  }, [conversation.id]);
   const [suggestedHTML, setSuggestedHTML] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -614,6 +663,9 @@ export function Thread({
   const readingAnchor = useRef<{ key: string; offset: number } | null>(null);
   const lastScrollTop = useRef(0);
   const programmaticScroll = useRef(false);
+  const scrollPinGen = useRef(0);
+  /** True for the first frames of an open, so a browser scroll reset is not a reader move. */
+  const openGuard = useRef(false);
   const detachFromBottom = (el: HTMLElement) => {
     userDetached.current = true;
     stickToBottom.current = false;
@@ -622,9 +674,13 @@ export function Thread({
   };
   const assignScrollTop = (el: HTMLElement, top: number) => {
     programmaticScroll.current = true;
+    const gen = ++scrollPinGen.current;
     el.scrollTop = top;
-    programmaticScroll.current = false;
     lastScrollTop.current = el.scrollTop;
+    // The scroll event is delivered after this call. Keep the flag until then.
+    requestAnimationFrame(() => {
+      if (scrollPinGen.current === gen) programmaticScroll.current = false;
+    });
   };
   const captureReadingAnchor = (el: HTMLElement) => {
     const rows = el.querySelectorAll<HTMLElement>("[data-motion-row]");
@@ -819,14 +875,14 @@ export function Thread({
     const finish = () => {
       if (!cancel) setForwardNotesReadyFor(conversation.id);
     };
-    if (!api) {
+    // A snippet can look like a forward, then the full letter replaces it.
+    // A settled body can draw the rule now. A body that is still coming waits for the fetch.
+    if (!api || !threadNeedsWarm(messages)) {
       finish();
       return () => {
         cancel = true;
       };
     }
-    // The first body can look like a forward. The fetch then replaces it.
-    // Draw the rule only after that fetch, so a false rule never appears.
     void api.hydrateThread(conversation.id).finally(() => {
       requestAnimationFrame(finish);
     });
@@ -1126,6 +1182,31 @@ export function Thread({
   // Build the rows on screen first. Older and newer rows mount when the reader scrolls to them.
   const [extraOlder, setExtraOlder] = useState(0);
   const [extraNewer, setExtraNewer] = useState(0);
+  const [boundThreadID, setBoundThreadID] = useState(conversation.id);
+  if (boundThreadID !== conversation.id) {
+    setBoundThreadID(conversation.id);
+    setAttachLanded(false);
+    setSuggestedHTML(null);
+    setSuggesting(false);
+    setDismissed(false);
+    setDrafting(false);
+    setDraftError(null);
+    setForwardPanel(null);
+    setForwardArmed(false);
+    setForwardLift(false);
+    setForwardClosing(false);
+    setForwardMotion(false);
+    setForwardNotesReadyFor(null);
+    setExpandedBranchIDs(new Set());
+    setExpandedDigestIDs(new Set());
+    setHeaderMenu(null);
+    setHeaderProfile(null);
+    setRawView(null);
+    setThreadRaw(null);
+    setThreadView(filesPreview().rail ? "files" : "messages");
+    setExtraOlder(0);
+    setExtraNewer(0);
+  }
   const showAllRows = findOpen || searchQuery.trim().length > 0;
   const openRange = threadOpenRange(presentedAll.length, -1);
   const seamIndex = forwardPanel
@@ -1175,6 +1256,7 @@ export function Thread({
     stickToBottom.current = true;
     blockResizePin.current = false;
     userDetached.current = false;
+    openGuard.current = true;
     readingAnchor.current = null;
     lastScrollTop.current = 0;
   }
@@ -1284,48 +1366,23 @@ export function Thread({
     if (htmlSeed.mode !== "off") return;
     if (rawSeed.mode !== "off" && rawSeed.mode !== "return") return;
     if (bodyPending) return;
-    if (!pending || pending.threadID !== conversation.id || pending.done) return;
+    if (!pending || pending.threadID !== conversation.id) return;
     // Motion may have pinned this commit already. The open pass owns the scroll until it finishes.
     releaseAnchor(el);
     if (userDetached.current) {
       markOpenPlaced();
+      openGuard.current = false;
       return;
     }
 
     const newest = messages.at(-1);
     if (!newest) return;
-    const messageEl = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(newest.id)}"]`);
-    if (!messageEl) {
-      markOpenPlaced();
-      stickToBottom.current = true;
-      blockResizePin.current = false;
-      assignScrollTop(el, el.scrollHeight);
-      return;
-    }
-
+    if (pending.done && threadScrolledToEnd(el)) return;
     markOpenPlaced();
-    const scrollerBox = el.getBoundingClientRect();
-    const messageBox = messageEl.getBoundingClientRect();
-    const offsetTop = elementOffsetInScroller(scrollerBox.top, el.scrollTop, messageBox.top);
-    const textLength = `${newest.body ?? ""}\n${newest.htmlBody ?? ""}`.trim().length;
-    const scrollTarget = newestOpenScroll({
-      messageHeight: messageEl.offsetHeight,
-      clientHeight: el.clientHeight,
-      textLength,
-    });
-    if (scrollTarget === "bottom") {
-      stickToBottom.current = true;
-      blockResizePin.current = false;
-      userDetached.current = false;
-      assignScrollTop(el, el.scrollHeight);
-      return;
-    }
-
-    stickToBottom.current = false;
-    blockResizePin.current = true;
-    userDetached.current = true;
-    assignScrollTop(el, scrollTopForFirstUnread(offsetTop));
-    captureReadingAnchor(el);
+    stickToBottom.current = true;
+    blockResizePin.current = false;
+    userDetached.current = false;
+    assignScrollTop(el, el.scrollHeight);
   }, [
     conversation.id,
     expandedDigestIDs,
@@ -1340,19 +1397,44 @@ export function Thread({
     rawSeed,
   ]);
 
-  const rangeAnchor = useRef({ start: rangeStart, height: 0 });
+  // The browser can drop scrollTop to 0 after the layout pin, once the new rows are painted.
+  // Pin again after that paint, then drop the guard so a real scroll-up stays put.
+  useEffect(() => {
+    if (bodyPending || filesViewRef.current || findOpenRef.current) return;
+    const pin = () => {
+      const node = scroller.current;
+      if (!node || !openGuard.current || userDetached.current || !stickToBottom.current) return;
+      assignScrollTop(node, node.scrollHeight);
+    };
+    pin();
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      pin();
+      second = requestAnimationFrame(() => {
+        pin();
+        openGuard.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [conversation.id, bodyPending, presented, messages.length]);
+
+  const rangeAnchor = useRef({ threadID: conversation.id, start: rangeStart, height: 0 });
   useLayoutEffect(() => {
     const el = scroller.current;
     growing.current = false;
     if (!el) return;
     if (threadView === "files") {
-      rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
+      rangeAnchor.current = { threadID: conversation.id, start: rangeStart, height: el.scrollHeight };
       return;
     }
     const pending = openScrollPending.current;
     const opening = Boolean(pending && pending.threadID === conversation.id && !pending.done);
     const prev = rangeAnchor.current;
-    const startChanged = rangeStart !== prev.start && prev.height > 0;
+    // A new thread is not older rows of the previous one. Its height must not move the pin.
+    const startChanged = prev.threadID === conversation.id && rangeStart !== prev.start && prev.height > 0;
     const followBottom =
       shouldFollowThreadGrowth({
         placed: pending?.done === true,
@@ -1370,10 +1452,13 @@ export function Thread({
     if (followBottom) {
       assignScrollTop(el, el.scrollHeight);
     } else if (!anchorHeld(el)) {
-      if (startChanged) assignScrollTop(el, el.scrollTop + el.scrollHeight - prev.height);
-      if (!opening && !stickToBottom.current) restoreReadingPlace(el);
+      if (startChanged) {
+        assignScrollTop(el, el.scrollTop + (el.scrollHeight - prev.height));
+      } else if (!opening && !stickToBottom.current) {
+        restoreReadingPlace(el);
+      }
     }
-    rangeAnchor.current = { start: rangeStart, height: el.scrollHeight };
+    rangeAnchor.current = { threadID: conversation.id, start: rangeStart, height: el.scrollHeight };
     if (openScrollPending.current?.done) placedCount.current = messages.length;
   }, [rangeStart, rangeEnd, presented, conversation.id, threadView, messages.length]);
 
@@ -1435,14 +1520,6 @@ export function Thread({
     return () => observer.disconnect();
   }, [forwardPanel]);
 
-  // Six short rows can leave empty space. Pull in older rows until the pane is full.
-  // Tall mail already fills the pane, so this does not run.
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || rangeStart === 0 || showAllRows) return;
-    if (el.scrollHeight > el.clientHeight + 8) return;
-    setExtraOlder((count) => count + THREAD_OPEN_ROWS);
-  }, [rangeStart, rangeEnd, showAllRows, presented]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -1457,6 +1534,12 @@ export function Thread({
         return;
       }
       const top = el.scrollTop;
+      // A thread switch can drop the scroller back to the top after the pin.
+      // That jump is not the reader. Put the newest messages back in view.
+      if (openGuard.current && stickToBottom.current && !userDetached.current && top < 280) {
+        assignScrollTop(el, el.scrollHeight);
+        return;
+      }
       const distance = el.scrollHeight - el.clientHeight - top;
       const movedUp = top < lastScrollTop.current - 1;
       lastScrollTop.current = top;
@@ -1486,7 +1569,8 @@ export function Thread({
       }, THREAD_SCROLL_IDLE_MS);
       if (growing.current) return;
       const pane = windowRef.current;
-      if (top < 280 && pane.start > 0) {
+      if (top < 280 && pane.start > 0 && !filesViewRef.current) {
+        holdVisibleRow(el);
         growing.current = true;
         setExtraOlder((count) => count + THREAD_OPEN_ROWS);
         return;
@@ -1500,11 +1584,34 @@ export function Thread({
       if (scrollFrame) return;
       scrollFrame = window.requestAnimationFrame(flushScroll);
     };
+    const holdVisibleRow = (root: HTMLElement) => {
+      const rows = [...root.querySelectorAll<HTMLElement>("[data-motion-row]")];
+      const anchor = pickViewportAnchor(root, rows, (node) => node.getAttribute("data-motion-row"));
+      if (!anchor) return;
+      detachFromBottom(root);
+      holdAnchor(
+        root,
+        { kind: "element", key: anchor.key, offset: anchor.offset },
+        700,
+        (key) => root.querySelector<HTMLElement>(`[data-motion-row="${CSS.escape(key)}"]`),
+      );
+    };
+    const revealOlder = (delta: number) => {
+      if (filesViewRef.current || growing.current || delta >= -6) return;
+      const pane = windowRef.current;
+      if (pane.start <= 0) return;
+      if (el.scrollTop + delta > 48) return;
+      holdVisibleRow(el);
+      growing.current = true;
+      setExtraOlder((count) => count + THREAD_OPEN_ROWS);
+    };
     const onWheel = (event: WheelEvent) => {
       noteThreadScrolling(el);
       const stage = el.closest<HTMLElement>(".thread-stage");
       const pane = event.target instanceof Element && stage ? threadScrollPane(event.target, stage) : el;
-      if (pane === el && event.deltaY < 0 && el.scrollTop > 0) detachFromBottom(el);
+      const delta = wheelDeltaY(event, el.clientHeight);
+      if (pane === el && delta < 0 && el.scrollTop > 0) detachFromBottom(el);
+      if (pane === el) revealOlder(delta);
       if (stage?.classList.contains("is-motion")) userTookMainScroll.current = true;
     };
     const onKey = (event: KeyboardEvent) => {
@@ -1522,16 +1629,6 @@ export function Thread({
       releaseAnchor(el);
     };
     const pinIfStuck = () => {
-      if (
-        !shouldFollowThreadGrowth({
-          placed: openScrollPending.current?.done === true,
-          placedCount: placedCount.current,
-          messageCount: messagesRef.current.length,
-        })
-      ) {
-        return;
-      }
-      placedCount.current = messagesRef.current.length;
       if (scrolling || filesViewRef.current || anchorHeld(el)) return;
       if (forwardOpenRef.current && !userDetached.current && !userTookMainScroll.current) return;
       if (
@@ -1544,6 +1641,16 @@ export function Thread({
         assignScrollTop(el, el.scrollHeight);
         return;
       }
+      if (
+        !shouldFollowThreadGrowth({
+          placed: openScrollPending.current?.done === true,
+          placedCount: placedCount.current,
+          messageCount: messagesRef.current.length,
+        })
+      ) {
+        return;
+      }
+      placedCount.current = messagesRef.current.length;
       if (!stickToBottom.current) restoreReadingPlace(el);
     };
     lastScrollTop.current = el.scrollTop;
@@ -1868,8 +1975,8 @@ export function Thread({
       ) : null}
       <TodoToggle conversationID={conversation.id} />
       <GrokBotHeaderButton conversation={conversation} />
-      <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
-      <LinearHeaderButton conversation={conversation} messages={messages} state={state} />
+      <SlackHeaderButton conversation={conversation} messages={messages} state={shownState} />
+      <LinearHeaderButton conversation={conversation} messages={messages} state={shownState} />
       <button
         ref={moreBtnRef}
         className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
@@ -2033,7 +2140,7 @@ export function Thread({
             ? createPortal(threadActions, chromeActionsSlot)
             : threadActions}
       </header>
-      <UnsubscribeBar conversation={conversation} messages={messages} state={state} />
+      <UnsubscribeBar conversation={conversation} messages={messages} state={shownState} />
       <div
         className={[
           "thread-stage",
@@ -2052,7 +2159,7 @@ export function Thread({
             <ThreadBodySkeleton />
           ) : (
           <>
-          <ReviewDetail state={state} conversationId={conversation.id} />
+          <ReviewDetail state={shownState} conversationId={conversation.id} />
           {threadView === "files" ? (
             <ThreadAttachmentRail
               files={threadFiles}
@@ -2062,6 +2169,15 @@ export function Thread({
             />
           ) : (
             <>
+          {rangeStart > 0 && !showAllRows ? (
+            <button
+              type="button"
+              className="ghost-chip thread-earlier"
+              onClick={() => setExtraOlder((count) => count + THREAD_OPEN_ROWS)}
+            >
+              Earlier messages
+            </button>
+          ) : null}
           {renderSplitTimeline({
             entries: motion.entries,
             seams: forwardSeams,
@@ -2072,7 +2188,7 @@ export function Thread({
                 key={entry.key}
                 item={entry.item}
                 motionKey={entry.key}
-                state={state}
+                state={shownState}
                 expandedBranchIDs={expandedBranchIDs}
                 expandedDigestIDs={expandedDigestIDs}
                 findQuery={findQueryActive}
@@ -2108,6 +2224,7 @@ export function Thread({
           )}
         </div>
         <NewMessagePill count={motion.pill} label={motion.pillLabel} onJump={motion.jumpToLatest} />
+        <div className="thread-scroll-end" aria-hidden="true" />
       </div>
       {forwardPanel ? (
         <div ref={forwardScroller} className="thread-scroll thread-depth-sub">
@@ -2116,7 +2233,7 @@ export function Thread({
               parentID={conversation.id}
               sourceIDs={forwardPanel.sourceIDs}
               childID={forwardChild?.id ?? null}
-              state={state}
+              state={shownState}
               compact={prefs.threadDensity === "compact"}
               runStyle={prefs.threadRunStyle}
               findQuery={findQueryActive}
@@ -2138,8 +2255,15 @@ export function Thread({
       </div>
       <div className="composer-dock" ref={composerDock}>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
+      {!forwardPanel && replyTargetsAreNoReply(addressing) ? (
+        <div className="composer-card composer-noreply" role="status">
+          <p>
+            <span className="composer-parked-kicker">No reply</span>
+            <span className="composer-parked-text">{addressing.to[0] ?? "This address"} does not accept replies.</span>
+          </p>
+        </div>
+      ) : (
       <ReplyComposer
-        key={composerID}
         conversationId={composerID}
         placeholder={forwardPanel ? "Add a message" : replyPlaceholder(others)}
         sendWithoutBody={Boolean(forwardPanel && !forwardChild)}
@@ -2217,6 +2341,7 @@ export function Thread({
         sending={(state.messages[composerID] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={forwardChild?.id ?? conversation.id}
       />
+      )}
       </div>
       {headerProfile ? (
         <PersonProfilePopover
@@ -2240,7 +2365,7 @@ export function Thread({
           onClose={() => setHeaderMenu(null)}
         >
           <ConversationActionsMenu
-            state={state}
+            state={shownState}
             conversation={conversation}
             onClose={() => setHeaderMenu(null)}
             onRename={() => openRenameDialog(conversation.id, headerMenu.returnTo)}
@@ -2252,12 +2377,13 @@ export function Thread({
               setRawView(null);
               setThreadRaw({ section, returnTo: headerMenu.returnTo });
             }}
+            restore={headerMenu.returnTo}
           />
         </ContextMenu>
       ) : null}
       {rawView ? (
         <RawMessageSheet
-          state={state}
+          state={shownState}
           conversation={conversation}
           message={rawView.message}
           section={rawView.section}
@@ -2273,7 +2399,7 @@ export function Thread({
       ) : null}
       {threadRaw ? (
         <RawMessageSheet
-          state={state}
+          state={shownState}
           conversation={conversation}
           messages={messages}
           section={threadRaw.section}
@@ -2989,7 +3115,9 @@ function Bubble({
   useLayoutEffect(() => {
     threadMotionRuntime()?.flushExpandMotion(bubbleRef.current?.closest<HTMLElement>(".thread-scroll") ?? null);
   }, [bodyOpen]);
-  const [bodyOverflows, setBodyOverflows] = useState(false);
+  const [bodyOverflows, setBodyOverflows] = useState(
+    () => !isLatest && previewBodyCap(getAppPrefs().messagePreviewLength) != null && bodyLikelyOverflows(message),
+  );
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
   const signatureSource = who.signatureLocked
@@ -3026,6 +3154,7 @@ function Bubble({
         html: fullHtml || undefined,
       }) ?? undefined;
     // A stored card can be a stale false match. Drop an order card the parser no longer accepts.
+    if (parsed?.kind === "notes") return parsed;
     if (message.smartCard?.kind === "order" && parsed?.kind !== "order") return parsed;
     if (message.smartCard) return message.smartCard;
     return parsed;
@@ -3038,17 +3167,21 @@ function Bubble({
   const inviteLike = invitePlan.card !== "none";
   const inviteCoversBody = inviteLike && inviteNote == null;
   const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly;
+  const reviewNotice = useMemo(() => parseReviewNotice(fullHtml || ""), [fullHtml]);
+  const otpCode = useMemo(() => (reviewNotice ? null : otpCodeInNotice(subject, message.body)), [reviewNotice, subject, message.body]);
   const templateCoversBody = inviteCoversBody || smartCoversBody;
   const stripTemplateHtml = invitePlan.plainOnly || smartPlan.plainOnly;
   const richLayout = useMemo(
     () =>
+      !reviewNotice &&
       !forcePeeled &&
       !message.invite &&
       !holdForInvite &&
       !message.smartCard &&
+      liveCard?.kind !== "notes" &&
       !esign &&
       messageUsesRichPreview(message, subject),
-    [forcePeeled, message, subject, holdForInvite, esign],
+    [reviewNotice, forcePeeled, message, subject, holdForInvite, esign, liveCard],
   );
   const shownFiles = useMemo(() => {
     const siblingFiles = esignView.siblingIds.flatMap(
@@ -3207,7 +3340,7 @@ function Bubble({
     };
   }, [message, onForward, onReply, onViewRaw, who.name, htmlAvailable, queued, scheduled]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const root = bubbleRef.current;
     const body = root?.querySelector<HTMLElement>(".message-clamp, .bubble-rich-mail");
     if (!root || !body || previewCap == null) {
@@ -3215,13 +3348,12 @@ function Bubble({
       return;
     }
     const measure = () => {
-      if (root.classList.contains("is-clamped")) return;
-      setBodyOverflows(body.scrollHeight > previewCap + 16);
+      if (!root.isConnected || root.classList.contains("is-clamped")) return;
+      const next = body.scrollHeight > previewCap + 16;
+      setBodyOverflows((prev) => (prev === next ? prev : next));
     };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(body);
-    return () => observer.disconnect();
+    const idle = window.requestIdleCallback(measure, { timeout: 1200 });
+    return () => window.cancelIdleCallback(idle);
   }, [previewCap, message.id, message.body, message.htmlBody, visibleBody, richLayout]);
 
   const onBubbleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -3330,6 +3462,10 @@ function Bubble({
               size={compact ? 22 : 28}
               onClick={openProfile}
               title={outgoing ? "You" : `Profile · ${who.name}`}
+              logo={
+                (liveCard?.kind === "notes" ? notesVendorLogo(liveCard.source) : null) ??
+                senderProductLogo(who.email)
+              }
             />
           </div>
         ) : null}
@@ -3468,7 +3604,15 @@ function Bubble({
             openMenu(e.clientX, e.clientY, bubbleRef.current);
           }}
         >
-          {esign || templateCoversBody ? null : (
+          {otpCode ? <OtpCopy code={otpCode} size="thread" /> : null}
+          {reviewNotice ? (
+            <ReviewNoticeCard
+              notice={reviewNotice}
+              onVote={(id) => {
+                actions().sendReviewKeyword(message.conversationID, message.from, REVIEW_REPLY_KEYWORDS[id]);
+              }}
+            />
+          ) : esign || templateCoversBody ? null : (
             <MessageBody
               message={{
                 ...message,
@@ -3663,6 +3807,8 @@ function Bubble({
             </MenuItem>
           </MenuSubmenu>
           <MenuDivider />
+          <PluginMenuItems conversationId={message.conversationID} restore={bubbleRef.current} onClose={close} />
+          <MenuDivider />
           <MenuItem
             icon={<FileCode size={14} strokeWidth={1.75} />}
             disabled={!htmlAvailable}
@@ -3766,6 +3912,33 @@ function MessageBody({
       {fade}
     </div>
   );
+}
+
+function makeLinearNote(event: { target: EventTarget | null; preventDefault(): void; stopPropagation(): void }): boolean {
+  const link = linkElement(event.target)?.closest("a.z8l-linear-make");
+  if (!(link instanceof HTMLAnchorElement)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (link.dataset.phase === "saving") return true;
+  const title = link.getAttribute("data-linear-title")?.trim() || "Meeting note";
+  const detail = link.getAttribute("data-linear-detail")?.trim() || title;
+  const assignee = link.getAttribute("data-linear-assignee")?.trim() || detail.match(/^\[([^\]]+)\]/)?.[1]?.trim();
+  const description = [assignee ? `Assignee: ${assignee}` : "", detail].filter(Boolean).join("\n\n");
+  link.dataset.phase = "saving";
+  link.textContent = "Opening";
+  void (async () => {
+    try {
+      const open = desktopAPI()?.linearOpenDraft;
+      if (!open) throw new Error("Linear needs the Electron app.");
+      await open({ title, description });
+      link.dataset.phase = "";
+      link.textContent = "Linear";
+    } catch {
+      link.dataset.phase = "";
+      link.textContent = "Retry";
+    }
+  })();
+  return true;
 }
 
 function linkElement(target: EventTarget | null): Element | null {
@@ -4142,6 +4315,7 @@ function HtmlBody({
   sentAt?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const linear = useLinear();
   const [fullTable, setFullTable] = useState<string | null>(null);
   const viewer = useInlineImageZoom(ref, html, senderName, sentAt);
   // A stable object: React resets innerHTML when this prop changes identity, which would drop the
@@ -4161,9 +4335,10 @@ function HtmlBody({
     <>
       <div
         ref={ref}
-        className="bubble-body is-html"
+        className={linear.configured ? "bubble-body is-html is-linear" : "bubble-body is-html"}
         dangerouslySetInnerHTML={markup}
         onClick={(event) => {
+          if (makeLinearNote(event)) return;
           if (sendReviewButton(event, messageID)) return;
           if (openComposeForMailto(event)) return;
           const target = event.target;

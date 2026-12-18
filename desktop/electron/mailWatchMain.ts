@@ -96,7 +96,7 @@ export function readMailWatchPrefs(): MailWatchPrefs {
 
 export function writeMailWatchPrefs(prefs: MailWatchPrefs): void {
   fs.mkdirSync(userDataDir(), { recursive: true });
-  fs.writeFileSync(prefsFile(), JSON.stringify(prefs), { mode: 0o600 });
+  fs.writeFileSync(prefsFile(), JSON.stringify(parseMailWatchPrefs(prefs)), { mode: 0o600 });
 }
 
 function readState(): MailWatchState {
@@ -265,7 +265,7 @@ async function pollOnce(postBanners: boolean): Promise<void> {
       if (error instanceof GmailAPIError && error.isNotFound) continue;
       throw error;
     }
-    if (shouldSkipLabels(message.labelIds)) continue;
+    if (shouldSkipLabels(message.labelIds, prefs.skipLabelIds)) continue;
     const threadID = message.threadId ?? "";
     if (threadID && mutedThreads.has(threadID)) continue;
     const headers = message.payload?.headers;

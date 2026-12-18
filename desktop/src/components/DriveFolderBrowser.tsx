@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronRight, Folder, Plus } from "lucide-react";
 import { desktopAPI } from "../desktopApi";
 
@@ -314,13 +315,28 @@ export function DriveFolderPickDialog({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
-  return (
-    <div className="drive-folder-scrim" role="presentation" onMouseDown={onClose}>
+  if (typeof document === "undefined") return null;
+  const hold = (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+  };
+  return createPortal(
+    <div
+      className="drive-folder-scrim"
+      role="presentation"
+      onMouseDown={(event) => {
+        hold(event);
+        if (event.target === event.currentTarget) onClose();
+      }}
+      onClick={hold}
+      onDoubleClick={hold}
+      onPointerDown={hold}
+      onContextMenu={hold}
+    >
       <div
         className="drive-folder-modal is-browse"
         role="dialog"
         aria-label="Choose a Drive folder"
-        onMouseDown={(event) => event.stopPropagation()}
+        onMouseDown={hold}
       >
         <div className="drive-folder-title">
           <h2>Choose a folder</h2>
@@ -332,6 +348,7 @@ export function DriveFolderPickDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

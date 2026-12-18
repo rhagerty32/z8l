@@ -601,7 +601,8 @@ export function messageHasLeftoverInlineChips(message: Message): boolean {
 }
 
 export function htmlHasUnresolvedCid(html: string | undefined): boolean {
-  return Boolean(html && /\bcid:/i.test(html));
+  // A picture that is still a cid: source. "cid:" in alt text is a saved image.
+  return Boolean(html && /\bsrc\s*=\s*["']?\s*cid:/i.test(html));
 }
 
 function collectAttachments(

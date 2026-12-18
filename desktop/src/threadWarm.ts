@@ -20,7 +20,7 @@ export function messageNeedsWarm(message: WarmMessage): boolean {
   if (message.isPartial) return true;
   const html = message.htmlBody ?? "";
   const raw = message.rawHtmlBody ?? "";
-  if (/\bcid:/i.test(html) || /\bcid:/i.test(raw)) return true;
+  if (/\bsrc\s*=\s*["']?\s*cid:/i.test(html) || /\bsrc\s*=\s*["']?\s*cid:/i.test(raw)) return true;
   if (html.trim() && !raw.trim()) return true;
   return false;
 }

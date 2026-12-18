@@ -200,3 +200,26 @@ test("a quiet Mac is told the sender and subject, and a dead token is removed", 
   await upsertDevice(fetch, { supabaseUrl: "https://abc.supabase.co", serviceKey: "s" }, { token: TOKEN, channel: "abc", seenAt: new Date(NOW).toISOString() });
   await deleteDevice(fetch, { supabaseUrl: "https://abc.supabase.co", serviceKey: "s" }, TOKEN);
 });
+
+test("a hidden Updates label does not become an Apple banner", async () => {
+  const fetch = async (input: string) => {
+    const url = String(input);
+    if (url.includes("/history?")) {
+      return new Response(JSON.stringify({
+        history: [{ messagesAdded: [{ message: { id: "m1", labelIds: ["INBOX", "CATEGORY_UPDATES", "UNREAD"] } }] }],
+      }), { status: 200 });
+    }
+    if (url.includes("/messages/m1")) {
+      return new Response(JSON.stringify({
+        threadId: "t-park",
+        labelIds: ["INBOX", "CATEGORY_UPDATES"],
+        payload: { headers: [{ name: "From", value: "Parking Services <park@example.com>" }, { name: "Subject", value: "You're parked" }] },
+      }), { status: 200 });
+    }
+    return new Response(null, { status: 500 });
+  };
+  const hidden = await newestMailNotice(fetch, "access", "10", ["CATEGORY_UPDATES"]);
+  assert.equal(hidden, null);
+  const shown = await newestMailNotice(fetch, "access", "10", []);
+  assert.equal(shown?.threadId, "t-park");
+});

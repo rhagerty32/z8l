@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BLOB_SCHEME, createBlobStore } from "./blobStore.js";
-import { messageHasLeftoverInlineChips, setInlineImageSink } from "./gmailMap.js";
+import { htmlHasUnresolvedCid, messageHasLeftoverInlineChips, setInlineImageSink } from "./gmailMap.js";
 import type { Message } from "./types.js";
 
 function tmpStore() {
@@ -107,4 +107,9 @@ test("new syncs write inline cid images to the store through the sink", () => {
   } finally {
     setInlineImageSink(null);
   }
+});
+
+test("cid in an image description is not an unresolved picture", () => {
+  assert.equal(htmlHasUnresolvedCid('<img alt="cid:image002.png@01DA" src="z8l-blob://local/abc.png">'), false);
+  assert.equal(htmlHasUnresolvedCid('<img src="cid:image002.png@01DA">'), true);
 });

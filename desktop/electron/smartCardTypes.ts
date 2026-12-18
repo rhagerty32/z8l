@@ -15,7 +15,8 @@ export type SmartCardKind =
   | "hotel"
   | "receipt"
   | "bill"
-  | "travel";
+  | "travel"
+  | "notes";
 
 export type SmartCardBase = {
   kind: SmartCardKind;
@@ -172,6 +173,16 @@ export type BillSmartCard = SmartCardBase & {
   fallbackSubtitle?: string;
 };
 
+export type NotesSmartCard = SmartCardBase & {
+  kind: "notes";
+  source: string;
+  mark: string;
+  meeting: string;
+  when: string;
+  summary: string;
+  openUrl?: string;
+};
+
 export type TravelSmartCard = SmartCardBase & {
   kind: "travel";
   state: "extracted" | "low-confidence";
@@ -197,6 +208,7 @@ export type MessageSmartCard =
   | HotelSmartCard
   | ReceiptSmartCard
   | BillSmartCard
-  | TravelSmartCard;
+  | TravelSmartCard
+  | NotesSmartCard;
 
 export type MessageSmartCardFields = { smartCard?: MessageSmartCard };

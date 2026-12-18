@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { forwardChildrenByParent } from "./components/ForwardPanel";
 import { forwardChildSortTimes } from "./forwardUnreadSort.ts";
 import { retainForwardNav } from "./forwardOpenRequest";
@@ -1015,9 +1015,28 @@ subscribeContactOverrides(() => {
 
 let labelSyncReady = false;
 
+function sameAccount(a: Account | null | undefined, b: Account | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const aSelf = a.selfEmails ?? [];
+  const bSelf = b.selfEmails ?? [];
+  if (a.email !== b.email || a.displayName !== b.displayName || a.color !== b.color || aSelf.length !== bSelf.length) return false;
+  for (let i = 0; i < aSelf.length; i += 1) if (aSelf[i] !== bSelf[i]) return false;
+  return true;
+}
+
+function sameGoogle(a: AppState["google"], b: AppState["google"]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.email === b.email && a.displayName === b.displayName && (a.pictureURL ?? "") === (b.pictureURL ?? "");
+}
+
 function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   const prev = state;
   state = typeof patch === "function" ? patch(state) : { ...state, ...patch };
+  // A sync clones the account on every push. Keep the object the rows already hold.
+  if (state.account !== prev.account && sameAccount(prev.account, state.account)) state = { ...state, account: prev.account };
+  if (state.google !== prev.google && sameGoogle(prev.google, state.google)) state = { ...state, google: prev.google };
   // Contact popover edits are laid on top of whatever people a sync, boot or rename just wrote.
   if (state.people !== prev.people && !applyingOverrides) {
     detectedPeople = absorbDetectedPeople(detectedPeople, prev.people, state.people);
@@ -1172,6 +1191,23 @@ function readPick<K extends keyof AppState>(keys: readonly K[]): Pick<AppState, 
   return out;
 }
 
+const deferredFlushes = new Set<() => void>();
+let deferredFrame = 0;
+
+/** One frame, one transition, after the thread has painted. */
+function scheduleDeferredFlush(flush: () => void) {
+  deferredFlushes.add(flush);
+  if (deferredFrame) return;
+  deferredFrame = window.setTimeout(() => {
+    deferredFrame = 0;
+    const runs = [...deferredFlushes];
+    deferredFlushes.clear();
+    startTransition(() => {
+      for (const run of runs) run();
+    });
+  }, 0);
+}
+
 /**
  * Same slice as `useAppPick`, applied after the urgent paint.
  * The list and the sidebar use this so a thread open is not blocked by their recount.
@@ -1180,14 +1216,23 @@ export function useDeferredAppPick<K extends keyof AppState>(keys: readonly K[])
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const [value, setValue] = useState(() => readPick(keys));
-  useLayoutEffect(() => {
-    const stop = subscribe(() => {
+  useEffect(() => {
+    let waiting = false;
+    const flush = () => {
+      waiting = false;
+      deferredFlushes.delete(flush);
       const next = readPick(keysRef.current);
-      startTransition(() => {
-        setValue((prev) => (shallowEqual(prev, next) ? prev : next));
-      });
+      setValue((prev) => (shallowEqual(prev, next) ? prev : next));
+    };
+    flush();
+    const stop = subscribe(() => {
+      if (waiting) return;
+      waiting = true;
+      scheduleDeferredFlush(flush);
     });
     return () => {
+      waiting = false;
+      deferredFlushes.delete(flush);
       stop();
     };
   }, []);
@@ -1407,7 +1452,11 @@ function listedInDrafts(c: Conversation, s: CountState & { listPrefixes?: Record
 }
 
 function listStructureInputs(s: ListState): MemoInputs {
-  return [s.account, s.google, getAppPrefs(), listScheduledSends(), externalListVersion];
+  // Email strings, not the account objects. A sync sends a new object for the same account,
+  // and that used to rebuild every mailbox list on each thread open.
+  const account = s.account;
+  const selves = account ? [account.email, ...(account.selfEmails ?? [])].join("\n") : "";
+  return [selves, s.google?.email ?? "", getAppPrefs(), listScheduledSends(), externalListVersion];
 }
 
 function prefixSetOf(cache: ListCache, key: string): Set<string> | null {
@@ -1887,13 +1936,79 @@ export function unreadCount(s: CountState & { accountUnread?: number | null; lab
   return memoCount(s, `unread|${JSON.stringify(nav)}`, () => s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length);
 }
 
+type CountFast = {
+  conversations: Conversation[];
+  messages: AppState["messages"];
+  key: string;
+  count: number;
+};
+
+/**
+ * Keep a mailbox total when only a few threads changed.
+ * Returns null when the change is too wide and the caller must count again.
+ */
+function patchedCount(
+  cache: CountFast | null,
+  s: CountState,
+  key: string,
+  member: (conversation: Conversation, messages: AppState["messages"]) => boolean,
+): CountFast | null {
+  if (!cache || cache.key !== key) return null;
+  const indexes = changedThreadIndexes(cache.conversations, s.conversations);
+  if (!indexes) return null;
+  let count = cache.count;
+  const seen = new Set<number>();
+  const adjust = (index: number) => {
+    if (seen.has(index)) return;
+    seen.add(index);
+    const before = cache.conversations[index]!;
+    const after = s.conversations[index]!;
+    const was = member(before, cache.messages);
+    const now = member(after, s.messages);
+    if (was !== now) count += now ? 1 : -1;
+  };
+  for (const index of indexes) adjust(index);
+  if (s.messages !== cache.messages) {
+    let extra = 0;
+    const seenIds = new Set(indexes.map((index) => s.conversations[index]!.id));
+    const consider = (id: string) => {
+      if (seenIds.has(id)) return;
+      extra += 1;
+      if (extra > 8) return;
+      const index = s.conversations.findIndex((conversation) => conversation.id === id);
+      if (index >= 0) adjust(index);
+    };
+    for (const id of Object.keys(s.messages)) {
+      if (cache.messages[id] === s.messages[id]) continue;
+      consider(id);
+      if (extra > 8) return null;
+    }
+    for (const id of Object.keys(cache.messages)) {
+      if (id in s.messages) continue;
+      consider(id);
+      if (extra > 8) return null;
+    }
+  }
+  return { conversations: s.conversations, messages: s.messages, key, count: Math.max(0, count) };
+}
+
+let draftFast: CountFast | null = null;
+
 /** Every draft the Drafts list shows. Gmail's label total can lag a local delete or a sync, so the badge does not use it. */
 export function draftCount(s: CountState & { listPrefixes?: Record<string, string[]> }): number {
   const ids = s.listPrefixes?.["box:drafts"] ?? [];
   const onPrefix = ids.length > 0 ? new Set(ids) : null;
-  return memoCount(s, `drafts|${ids.join("\n")}`, () =>
-    s.conversations.filter((c) => listedInDrafts(c, s, onPrefix)).length,
+  const key = `drafts|${ids.join("\n")}|${s.account?.email ?? ""}|${s.google?.email ?? ""}`;
+  const patched = patchedCount(draftFast, s, key, (conversation, messages) =>
+    listedInDrafts(conversation, { ...s, messages }, onPrefix),
   );
+  if (patched) {
+    draftFast = patched;
+    return patched.count;
+  }
+  const count = memoCount(s, key, () => s.conversations.filter((c) => listedInDrafts(c, s, onPrefix)).length);
+  draftFast = { conversations: s.conversations, messages: s.messages, key, count };
+  return count;
 }
 
 /** Unread threads currently shown in a sidebar list. */
@@ -1901,9 +2016,91 @@ export function unreadConversationIds(nav: Nav, s: CountState = state): string[]
   return s.conversations.filter((c) => c.unread && inNav(c, nav, s)).map((c) => c.id);
 }
 
+/** One walk for every pulse row. Each stop used to scan the mailbox on its own. */
+export function unreadIdsByNav(s: CountState, navs: readonly Nav[]): string[][] {
+  const ids = navs.map(() => [] as string[]);
+  for (const conversation of s.conversations) {
+    if (!conversation.unread) continue;
+    for (let i = 0; i < navs.length; i += 1) {
+      if (inNav(conversation, navs[i]!, s)) ids[i]!.push(conversation.id);
+    }
+  }
+  return ids;
+}
+
+let waitingFast: {
+  conversations: Conversation[];
+  messages: AppState["messages"];
+  selves: string;
+  count: number;
+} | null = null;
+
+function waitingSelves(s: CountState): string {
+  return `${s.account?.email ?? ""}|${s.google?.email ?? ""}`;
+}
+
+/** A few replaced threads. Null means the mailbox moved enough to count again from scratch. */
+function changedThreadIndexes(prev: readonly Conversation[], next: readonly Conversation[]): number[] | null {
+  if (prev.length !== next.length) return null;
+  const changed: number[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const before = prev[i]!;
+    const after = next[i]!;
+    if (before === after) continue;
+    if (before.id !== after.id) return null;
+    changed.push(i);
+    if (changed.length > 8) return null;
+  }
+  return changed;
+}
+
 export function waitingCount(s: CountState): number {
   if (!getAppPrefs().waitingEnabled) return 0;
-  return memoCount(s, "waiting", () => s.conversations.filter((c) => !isSnoozed(c.id) && isWaiting(c, s)).length);
+  const selves = waitingSelves(s);
+  const prev = waitingFast;
+  if (prev && prev.selves === selves && prev.conversations === s.conversations && prev.messages === s.messages) return prev.count;
+  const indexes = prev && prev.selves === selves ? changedThreadIndexes(prev.conversations, s.conversations) : null;
+  if (prev && indexes) {
+    let count = prev.count;
+    const seen = new Set<number>();
+    const adjust = (index: number) => {
+      if (seen.has(index)) return;
+      seen.add(index);
+      const before = prev.conversations[index]!;
+      const after = s.conversations[index]!;
+      const was = !isSnoozed(before.id) && isWaiting(before, { ...s, messages: prev.messages });
+      const now = !isSnoozed(after.id) && isWaiting(after, s);
+      if (was !== now) count += now ? 1 : -1;
+    };
+    for (const index of indexes) adjust(index);
+    if (s.messages !== prev.messages) {
+      let extra = 0;
+      let tooMany = false;
+      const seenIds = new Set(indexes.map((index) => s.conversations[index]!.id));
+      for (const id of Object.keys(s.messages)) {
+        if (prev.messages[id] === s.messages[id] || seenIds.has(id)) continue;
+        extra += 1;
+        if (extra > 8) {
+          tooMany = true;
+          break;
+        }
+        const index = s.conversations.findIndex((conversation) => conversation.id === id);
+        if (index >= 0) adjust(index);
+      }
+      if (tooMany) {
+        waitingFast = null;
+      } else {
+        waitingFast = { conversations: s.conversations, messages: s.messages, selves, count: Math.max(0, count) };
+        return Math.max(0, count);
+      }
+    } else {
+      waitingFast = { conversations: s.conversations, messages: s.messages, selves, count: Math.max(0, count) };
+      return Math.max(0, count);
+    }
+  }
+  const count = memoCount(s, "waiting", () => s.conversations.filter((c) => !isSnoozed(c.id) && isWaiting(c, s)).length);
+  waitingFast = { conversations: s.conversations, messages: s.messages, selves, count };
+  return count;
 }
 
 export function todoCount(
@@ -1923,10 +2120,22 @@ export function todoCount(
   );
 }
 
+let scheduledFast: CountFast | null = null;
+
 export function scheduledCount(s: CountState = state): number {
-  return memoCount(s, "scheduled", () =>
+  const key = "scheduled";
+  const patched = patchedCount(scheduledFast, s, key, (conversation, messages) =>
+    conversationHasScheduled(conversation.id, messagesForList(conversation, messages[conversation.id])),
+  );
+  if (patched) {
+    scheduledFast = patched;
+    return patched.count;
+  }
+  const count = memoCount(s, key, () =>
     s.conversations.filter((c) => conversationHasScheduled(c.id, messagesForList(c, s.messages[c.id]))).length,
   );
+  scheduledFast = { conversations: s.conversations, messages: s.messages, key, count };
+  return count;
 }
 
 type WaitingMemo = {
@@ -1991,9 +2200,13 @@ export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = 
 
 function withLockedNames(people: Record<string, Person>): Record<string, Person> {
   const locked = loadLockedNames();
-  const next = { ...people };
-  for (const [email, name] of Object.entries(locked)) {
+  const entries = Object.entries(locked);
+  if (entries.length === 0) return people;
+  let next = people;
+  for (const [email, name] of entries) {
     const prev = next[email];
+    if (prev?.nameLocked && prev.name === name) continue;
+    if (next === people) next = { ...people };
     next[email] = {
       name,
       email,
@@ -2015,12 +2228,27 @@ function withLockedNames(people: Record<string, Person>): Record<string, Person>
   return next;
 }
 
+function samePersonProfile(a: Person, b: Person): boolean {
+  return (
+    a.name === b.name &&
+    a.initials === b.initials &&
+    a.title === b.title &&
+    a.company === b.company &&
+    a.phone === b.phone &&
+    a.website === b.website &&
+    a.address === b.address &&
+    a.signatureText === b.signatureText &&
+    a.nameSource === b.nameSource &&
+    a.nameLocked === b.nameLocked
+  );
+}
+
 function enrichPeopleFromMessages(
   people: Record<string, Person>,
   messages: Record<string, Message[]>,
   account?: { email: string; selfEmails?: string[] } | null,
 ): Record<string, Person> {
-  const next = { ...people };
+  let next = people;
   const selfEmails = selfEmailSet(account);
   for (const list of Object.values(messages)) {
     for (const message of list) {
@@ -2030,9 +2258,12 @@ function enrichPeopleFromMessages(
       const key = message.from.toLowerCase();
       const prev = next[key] ?? next[message.from];
       if (!prev) continue;
-      next[key] = applyingProfile(prev, parseProfile(signature, prev.name, key), signature, {
+      const applied = applyingProfile(prev, parseProfile(signature, prev.name, key), signature, {
         isSelf: selfEmails.has(key),
       });
+      if (samePersonProfile(prev, applied)) continue;
+      if (next === people) next = { ...people };
+      next[key] = applied;
     }
   }
   return next;

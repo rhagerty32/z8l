@@ -33,6 +33,10 @@ export function mailAlert(sender: string, subject: string, threadId: string, sni
 
 const SKIP_LABELS = new Set(["SENT", "DRAFT", "SPAM", "TRASH"]);
 
+function skippedLabel(labels: readonly string[] | undefined, skip: ReadonlySet<string>): boolean {
+  return (labels ?? []).some((label) => SKIP_LABELS.has(label) || skip.has(label));
+}
+
 export async function refreshGoogleAccess(fetch: FetchLike, oauth: GoogleOauth, refreshToken: string): Promise<string> {
   const body = new URLSearchParams({
     client_id: oauth.clientId,
@@ -60,7 +64,13 @@ function headerValue(headers: Array<{ name?: string; value?: string }>, name: st
  * The newest message added since `startHistoryId`. Label-only changes return null so a
  * read or archive does not become a banner.
  */
-export async function newestMailNotice(fetch: FetchLike, accessToken: string, startHistoryId: string): Promise<MailNotice | null> {
+export async function newestMailNotice(
+  fetch: FetchLike,
+  accessToken: string,
+  startHistoryId: string,
+  skipLabels: readonly string[] = [],
+): Promise<MailNotice | null> {
+  const skip = new Set(skipLabels);
   const auth = { authorization: `Bearer ${accessToken}` };
   const historyURL =
     "https://gmail.googleapis.com/gmail/v1/users/me/history?startHistoryId=" +
@@ -77,7 +87,7 @@ export async function newestMailNotice(fetch: FetchLike, accessToken: string, st
     for (const added of record.messagesAdded ?? []) {
       const id = added.message?.id;
       const labels = added.message?.labelIds ?? [];
-      if (typeof id !== "string" || labels.some((label) => SKIP_LABELS.has(label))) continue;
+      if (typeof id !== "string" || skippedLabel(labels, skip)) continue;
       messageId = id;
     }
   }
@@ -93,7 +103,7 @@ export async function newestMailNotice(fetch: FetchLike, accessToken: string, st
     payload?: { headers?: Array<{ name?: string; value?: string }> };
     labelIds?: string[];
   };
-  if ((body.labelIds ?? []).some((label) => SKIP_LABELS.has(label))) return null;
+  if (skippedLabel(body.labelIds, skip)) return null;
   const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
   if (!threadId) return null;
   const headers = body.payload?.headers ?? [];

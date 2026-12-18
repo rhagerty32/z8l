@@ -286,12 +286,8 @@ function countBgcolors(root: Element): number {
   return n;
 }
 
-/** Presentation table, logo plus hero, or a stack of tracked images. */
-function isPosterLayout(root: Element, images: Element[]): boolean {
-  const presentation = [...root.querySelectorAll("table")].some(
-    (table) => (table.getAttribute("role") ?? "").toLowerCase() === "presentation",
-  );
-  if (presentation) return true;
+/** Logo plus hero, or a stack of tracked images. A presentation table alone is layout, not a poster. */
+function isPosterLayout(_root: Element, images: Element[]): boolean {
   if (hasPosterLogoHero(images)) return true;
   return images.filter((img) => isTrackedImageLink(img)).length >= 3;
 }

@@ -207,6 +207,11 @@
   object-fit: contain;
 }
 
+.sc-notes-logo {
+  width: 18px;
+  height: 18px;
+}
+
 .sc-mono {
   display: inline-flex;
   align-items: center;
@@ -280,6 +285,23 @@
   font-size: 14px;
   line-height: 21px;
   color: var(--text-2);
+}
+
+.sc-notes-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.sc-notes-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .sc-mono,

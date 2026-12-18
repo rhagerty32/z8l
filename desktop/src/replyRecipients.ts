@@ -4,6 +4,19 @@ import { isHubSpotLoggingBccEmail } from "./hubspotBccEmail";
 
 export { isHubSpotLoggingBccEmail } from "./hubspotBccEmail";
 
+/** A mailbox that does not accept mail, such as no-reply@ or notifications-noreply@. */
+export function isNoReplyAddress(email: string): boolean {
+  const local = email.trim().toLowerCase().split("@")[0] ?? "";
+  if (!local) return false;
+  return local.includes("noreply") || local.includes("no-reply") || local.includes("no_reply") || local.includes("donotreply") || local.includes("do-not-reply");
+}
+
+/** True when every reply address is a no-reply mailbox. An empty list stays editable. */
+export function replyTargetsAreNoReply(addressing: { to: string[]; cc: string[] }): boolean {
+  const targets = uniqueMailList([...addressing.to, ...addressing.cc]);
+  return targets.length > 0 && targets.every(isNoReplyAddress);
+}
+
 export function uniqueMailList(emails: string[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();

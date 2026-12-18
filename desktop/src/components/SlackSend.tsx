@@ -18,21 +18,6 @@ import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
 import type { AppState } from "../store";
 
-const PAD = 12;
-
-function placeSlackPopover(trigger: DOMRect, width: number, height: number) {
-  const maxLeft = Math.max(PAD, window.innerWidth - PAD - width);
-  const maxTop = Math.max(PAD, window.innerHeight - PAD - height);
-  let left = trigger.right - width;
-  if (left < PAD) left = trigger.left;
-  left = Math.min(Math.max(left, PAD), maxLeft);
-
-  let top = trigger.bottom + 8;
-  if (top + height > window.innerHeight - PAD) top = trigger.top - 8 - height;
-  top = Math.min(Math.max(top, PAD), maxTop);
-  return { left, top };
-}
-
 function previewChannelId(preview: boolean, seed: SlackPreview): string | null {
   if (!preview) return null;
   const rows = SLACK_PREVIEW_CONVERSATIONS;
@@ -104,13 +89,12 @@ export function SlackSendPopover({
   conversation,
   messages,
   state,
-  triggerRef,
   onClose,
 }: {
   conversation: Conversation;
   messages: Message[];
   state: Pick<AppState, "people">;
-  triggerRef: RefObject<HTMLButtonElement | null>;
+  triggerRef: RefObject<HTMLElement | null>;
   /** Esc, Cancel, and a finished send restore the header trigger. */
   onClose: (restore: boolean) => void;
 }) {
@@ -127,7 +111,7 @@ export function SlackSendPopover({
   const [error, setError] = useState<string | null>(null);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
+  const [pos] = useState({ left: 0, top: 0, placed: true });
   const popoverRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
@@ -149,26 +133,6 @@ export function SlackSendPopover({
   const selectedChannel = conversations.find((channel) => channel.id === selectedId) ?? conversations[0] ?? null;
   const busy = Boolean(sendingId);
 
-  useLayoutEffect(() => {
-    const update = () => {
-      const trigger = triggerRef.current;
-      const popover = popoverRef.current;
-      if (!trigger || !popover) return;
-      const next = placeSlackPopover(trigger.getBoundingClientRect(), popover.offsetWidth, popover.offsetHeight);
-      setPos((prev) =>
-        prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true },
-      );
-    };
-    update();
-    const popover = popoverRef.current;
-    const ro = new ResizeObserver(update);
-    if (popover) ro.observe(popover);
-    window.addEventListener("resize", update);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [triggerRef, conversations.length, success, error, query]);
 
   useLayoutEffect(() => {
     if (!pos.placed) return;
@@ -480,11 +444,10 @@ export function SlackSendPopover({
       <button className="slack-send-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={() => onClose(true)} />
       <div
         ref={popoverRef}
-        className={pos.placed ? "slack-send-popover is-placed" : "slack-send-popover"}
+        className={pos.placed ? "slack-send-popover is-placed is-center" : "slack-send-popover"}
         role="dialog"
         aria-modal="true"
         aria-labelledby="slack-send-title"
-        style={{ left: pos.left, top: pos.top }}
         onKeyDown={onModalKeyDown}
       >
         <header className="slack-send-head">

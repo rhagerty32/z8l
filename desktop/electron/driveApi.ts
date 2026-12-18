@@ -85,6 +85,20 @@ export async function createDriveFolder(
 
 const UPLOAD_CHUNK = 256 * 1024;
 
+/** Bytes from a `data:` URL. Null when the value is not a data URL. */
+export function bytesFromDataURL(value: string): Uint8Array | null {
+  const comma = value.indexOf(",");
+  if (!value.startsWith("data:") || comma < 0) return null;
+  const meta = value.slice(5, comma);
+  const payload = value.slice(comma + 1);
+  if (meta.includes(";base64")) return new Uint8Array(Buffer.from(payload, "base64"));
+  try {
+    return new Uint8Array(Buffer.from(decodeURIComponent(payload)));
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadDriveFile(
   client: DriveClient,
   args: {

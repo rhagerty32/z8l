@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { emailHtmlForBubble, emailHtmlForRawDocument, forwardedNotesForMessage, messageBubbleHtml, messageBubblePlain, messageForwardSource, parseForwardedSent, parseForwardedThread } from "./emailHtml.ts";
+import { emailHtmlForBubble, emailHtmlForRawDocument, forwardedNotesForMessage, messageBubbleHtml, messageBubblePlain, messageForwardSource, messageUsesRichPreview, parseForwardedSent, parseForwardedThread } from "./emailHtml.ts";
+import type { Message } from "./types.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -11,6 +12,29 @@ Object.assign(globalThis, {
   Node: win.Node,
   HTMLElement: win.HTMLElement,
   HTMLBRElement: win.HTMLBRElement,
+});
+
+test("Gemini next steps drop the footer and keep a Linear action", () => {
+  const html = emailHtmlForBubble(`
+    <div role="heading">Suggested next steps</div>
+    <table>
+      <tr><td><img src="https://gstatic.com/meet/symbols/arrow_right_alt_blue_48px.png" width="24" height="24" alt=""></td><td>[Trystan Henry] Provide a scope of work: for the Buffalo Sabres project.</td></tr>
+    </table>
+    <a class="artifact-chip" href="https://docs.google.com/document/d/FILE/edit"><span>Notes by Gemini</span></a>
+    <a href="https://google.qualtrics.com/jfe/form/SV_example">Is the content of this email helpful?</a>
+    <div role="contentinfo"><address>Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043, USA</address><div>You have received this email because meeting artifacts were initiated in Google Meet.</div></div>
+  `);
+  assert.match(html, /class="z8l-note-action"/);
+  assert.match(html, /data-linear-title="Provide a scope of work"/);
+  assert.match(html, /class="z8l-note-who"/);
+  assert.match(html, /Trystan Henry/);
+  assert.doesNotMatch(html, /\[Trystan Henry\]/);
+  assert.match(html, /Provide a scope of work: for the Buffalo Sabres project/);
+  assert.doesNotMatch(html, /Notes by Gemini/);
+  assert.doesNotMatch(html, /helpful/);
+  assert.doesNotMatch(html, /Amphitheatre/);
+  assert.doesNotMatch(html, /meeting artifacts/);
+  assert.doesNotMatch(html, /<img/i);
 });
 
 test("a person mention stays a chip link in the bubble", () => {
@@ -38,6 +62,84 @@ test("a marketing stack drops logos, the hero, and the duplicate mobile copy", (
   assert.doesNotMatch(html, /<img/i);
 });
 
+test("HubSpot recording notes split each action and drop the footer", () => {
+  const html = emailHtmlForBubble(`
+    <h1>EPGS x Spot Call - Your recording and follow-ups are ready</h1>
+    <p>Review the details and follow up.</p>
+    <p><a href="https://app.hubspot.com/recording/1">Review recording and follow-ups</a></p>
+    <p><strong>Action items:</strong></p>
+    <ul>
+      <li>Ashley Foggett: Contact the Waterfall representative about the duplicate bank transaction names</li>
+      <li>Carly Houman: Follow up with Jeff about the Hotel Alba payment and update Pitch by 3:15, or sooner</li>
+    </ul>
+    <p><a href="https://app.hubspot.com/follow">Generate follow-up email in HubSpot</a></p>
+    <p>This email was sent to ryan@spotparking.com because the notification is turned on.</p>
+    <p>Do you want to stop receiving these emails?</p>
+    <div>HubSpot, Inc.<br>2 Canal Park Cambridge<br>MA 02141, United States</div>
+  `);
+  assert.match(html, /class="z8l-note-who"/);
+  assert.match(html, /class="z8l-linear-make"/);
+  assert.match(html, /data-linear-assignee="Ashley Foggett"/);
+  assert.match(html, /data-linear-title="Contact the Waterfall representative/);
+  assert.match(html, /Ashley Foggett/);
+  assert.match(html, /Contact the Waterfall representative/);
+  assert.match(html, /3:15/);
+  assert.match(html, /Generate follow-up email/);
+  assert.doesNotMatch(html, /Ashley Foggett:/);
+  assert.doesNotMatch(html, /This email was sent/);
+  assert.doesNotMatch(html, /Canal Park/);
+});
+
+test("Read AI action sentences get a name, a task, and a Linear button", () => {
+  const html = emailHtmlForBubble(`
+    <div>Action Items</div>
+    <table><tr><td>•</td><td>Carly will speak with Jeff about the Hotel Alba payment and update Pitch by 3:15 at the latest.</td></tr></table>
+    <table><tr><td>•</td><td>Joshua will coordinate with Ashley on the financial integration.</td></tr></table>
+    <p><a href="https://read.ai/report">See all 8 action items</a></p>
+  `);
+  assert.match(html, /data-linear-assignee="Carly"/);
+  assert.match(html, /data-linear-assignee="Joshua"/);
+  assert.match(html, /speak with Jeff/);
+  assert.match(html, /3:15/);
+  assert.match(html, /See all 8 action items/);
+  assert.doesNotMatch(html, /Carly will speak/);
+});
+
+test("a peeled recap is a normal bubble, not a rich card", () => {
+  const html = `
+    <table role="presentation" width="600" bgcolor="#ffffff"><tr><td>
+      <img src="https://cdn.example/logo.png" alt="Vanta" width="140">
+      <h1>Look what your team built this year</h1>
+      <p>Every document submitted added up.</p>
+      <p><a href="https://example.com/u">unsubscribe here</a> or <a href="https://example.com/p">manage your preferences</a>.</p>
+      <p>Copyright © 2026 Vanta. 655 Montgomery Street.</p>
+    </td></tr></table>
+  `;
+  const message = { id: "vanta-recap", from: "noreply@vanta.com", body: "Look what your team built", htmlBody: html } as Message;
+  assert.equal(messageUsesRichPreview(message, "Your 2026 recap"), false);
+});
+
+test("a recap mail drops the logo and the legal footer", () => {
+  const html = emailHtmlForBubble(`
+    <img src="https://cdn.example/vanta-email/t-vanta-light.png" alt="Vanta" width="140">
+    <img src="https://cdn.example/recap-cards.png" alt="Cards from the 2026 Vanta recap" width="512">
+    <p>YOUR 2026 RECAP</p>
+    <h1>Look what your team built this year</h1>
+    <p>Every document submitted added up.</p>
+    <p><a href="https://example.com/recap">See your recap</a></p>
+    <p>Thanks for building with us this year.</p>
+    <p>If you'd rather not receive future emails from Vanta, <a href="https://example.com/u">unsubscribe here</a> or <a href="https://example.com/p">manage your preferences</a>.</p>
+    <p>This message was produced and distributed by Vanta. 655 Montgomery Street, Suite 1600, San Francisco, CA, 94111. Copyright © 2026 Vanta. <a href="https://example.com/privacy">Privacy policy</a>.</p>
+  `);
+  assert.match(html, /Look what your team built/);
+  assert.match(html, /See your recap/);
+  assert.match(html, /Thanks for building/);
+  assert.doesNotMatch(html, /<img/i);
+  assert.doesNotMatch(html, /unsubscribe/i);
+  assert.doesNotMatch(html, /Montgomery/);
+  assert.doesNotMatch(html, /Privacy policy/i);
+});
+
 test("photos a person embedded stay, including one ordinary remote picture", () => {
   const html = emailHtmlForBubble(`
     <p>Look at the dock.</p>
@@ -61,6 +163,29 @@ test("several unlinked photos stay even when a logo is removed", () => {
   assert.match(html, /two\.jpg/);
   assert.match(html, /three\.jpg/);
   assert.doesNotMatch(html, /logo\.png/);
+});
+
+test("a hidden review preheader does not open the bubble", () => {
+  const html = emailHtmlForBubble(`
+    <div style="display:none;max-height:0;overflow:hidden;">No action needed — this sends automatically at 5:44 PM MT (in 1 hour).</div>
+    <div>Review Window</div>
+    <div>Hey Bob, a question about citations.</div>
+  `);
+  assert.match(html, /Hey Bob/);
+  assert.match(html, /Review Window/);
+  assert.doesNotMatch(html, /in 1 hour/);
+});
+
+test("a leading outlook break does not sit above the greeting", () => {
+  const html = emailHtmlForBubble(`
+    <br><br>
+    <div></div>
+    <div><br></div>
+    <div>Ryan - Are you free tomorrow?</div>
+  `);
+  assert.doesNotMatch(html, /^\s*<br/i);
+  assert.match(html, /Ryan - Are you free tomorrow\?/);
+  assert.equal(html.trimStart().startsWith("<br"), false);
 });
 
 test("paragraph margins stay as a blank line between blocks", () => {
@@ -101,6 +226,19 @@ test("a data table stays a grid inside the message, and a layout table does not"
   assert.match(grid?.textContent ?? "", /Tradewind Resorts/);
   assert.equal(doc.querySelectorAll("table").length, 1);
   assert.match(html, /Thanks!/);
+});
+
+test("a checklist of sentences stays in the message, not a spreadsheet", () => {
+  const html = emailHtmlForBubble(`
+    <div>Suggested next steps</div>
+    <table>
+      <tr><td><img src="https://example.com/arrow.png" width="24" height="24" alt=""></td><td>[Ada] Write the scope of work for the insurance review so the client can decide on an umbrella policy.</td></tr>
+      <tr><td><img src="https://example.com/arrow.png" width="24" height="24" alt=""></td><td>[Rob] Install the panels after the break.</td></tr>
+    </table>
+  `);
+  assert.equal(html.includes("z8l-grid"), false);
+  assert.match(html, /Write the scope of work/);
+  assert.match(html, /Install the panels/);
 });
 
 test("an inline message collapses the quote without the raw-sheet padding", () => {
@@ -300,6 +438,12 @@ test("the thread waits for settled HTML before it draws a forwarded rule", () =>
   assert.equal(forwardedNotesForMessage({ isPartial: true, body: "From: Bob\nSent: Monday\nTo: Ana\nSubject: Hi\n\nHello there." }).length, 0);
   assert.equal(forwardedNotesForMessage({ htmlBody: raw }).length, 0);
   assert.equal(forwardedNotesForMessage({ rawHtmlBody: raw.replace("Hello", `<img src="cid:shot">Hello`) }).length, 0);
+  assert.equal(
+    forwardedNotesForMessage({
+      rawHtmlBody: raw.replace("Hello", `<img alt="cid:image002.png@01DA" src="z8l-blob://local/abc.png">Hello`),
+    }).length,
+    1,
+  );
   assert.equal(forwardedNotesForMessage({ inviteHint: { via: "part" }, rawHtmlBody: raw }).length, 0);
   const notes = forwardedNotesForMessage({ rawHtmlBody: raw });
   assert.equal(notes.length, 1);

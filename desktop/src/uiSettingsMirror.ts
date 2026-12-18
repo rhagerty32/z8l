@@ -47,6 +47,7 @@ export const UI_SETTING_KEYS = [
   "z8l.driveFolderMode",
   "z8l.driveFolder",
   "z8l.modifiedSend",
+  "z8l.glassOpacity",
   "z8l.unreadShowDot",
   "z8l.unreadShowBackground",
   "z8l.unreadBold",

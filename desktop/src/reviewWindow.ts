@@ -664,6 +664,16 @@ const LOOKS_GOOD = new Set(["looks good", "looks good to me", "lgtm", "approve",
 /** Reply keyword the email buttons prefill. `classifyReply` reads the first line. */
 export const REVIEW_REPLY_KEYWORDS = { looks_good: "Looks good", hold: "Hold", send_now: "Send early" } as const;
 
+/** The vote word in a review-button mailto. Null for a normal link or a concern reply. */
+export function reviewVoteKeyword(subject: string, body: string): string | null {
+  if (!/\[review\b/i.test(subject)) return null;
+  const kind = classifyReply(body);
+  if (kind === "looks_good") return REVIEW_REPLY_KEYWORDS.looks_good;
+  if (kind === "hold") return REVIEW_REPLY_KEYWORDS.hold;
+  if (kind === "send_early") return REVIEW_REPLY_KEYWORDS.send_now;
+  return null;
+}
+
 /**
  * A reply a reviewer started from a mailto button lands as a new message, not always in the
  * preview thread. Its subject is still `Re: [Review] Subject`, so match on that too.

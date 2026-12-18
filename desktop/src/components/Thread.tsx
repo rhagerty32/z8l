@@ -16,7 +16,8 @@ import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph
 import { consumeForwardClose, consumeForwardOpen, getForwardNavigation, getForwardOpenRequest, sameForwardSources, subscribeForwardOpen } from "../forwardOpenRequest";
 import { setForwardListFocus, setForwardOpenParent } from "../forwardListFocus";
 import { emailHtmlForBubble, forwardedNotesForMessage, looksLikeHtml, messageBubbleHtml, messageBubblePlain, messageUsesRichPreview, parseForwardedSent, type ForwardedNote } from "../emailHtml";
-import { emailFromLinkClick } from "../messageLinks";
+import { mailtoFromLinkClick } from "../messageLinks";
+import { REVIEW_REPLY_KEYWORDS, reviewVoteKeyword } from "../reviewWindow";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
@@ -3501,6 +3502,7 @@ function Bubble({
             returnFocus={htmlOpenerRef.current}
             onClose={() => setHtmlPreviewOpen(false)}
             onMarkSignature={(text) => actions().lockSignature(message.from, text, message.conversationID, message.id)}
+            reviewReply={{ conversationID: message.conversationID, to: message.from }}
           />
         ) : null}
       </div>
@@ -3687,7 +3689,12 @@ function MessageBody({
     if (full) {
       return (
         <div className="bubble-rich-mail">
-          <RawHtmlViewer html={full} variant="inline" onPendingChange={onHtmlPending} />
+          <RawHtmlViewer
+            html={full}
+            variant="inline"
+            onPendingChange={onHtmlPending}
+            reviewReply={{ conversationID: message.conversationID, to: message.from }}
+          />
           {fade}
         </div>
       );
@@ -3738,17 +3745,84 @@ function MessageBody({
   );
 }
 
-/** A mailto link in a message opens a new compose to that address. */
+function linkElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
+/** Looks good, Hold, and Send now send the vote in this thread. They do not open a compose. */
+function sendReviewButton(event: {
+  target: EventTarget | null;
+  preventDefault(): void;
+  stopPropagation(): void;
+}, messageID: string): boolean {
+  const link = linkElement(event.target)?.closest("a");
+  if (!link) return false;
+  const action = link.getAttribute("data-action");
+  const mail = mailtoFromLinkClick(event.target);
+  const label = (link.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const fromLabel =
+    label === "looks good" ? REVIEW_REPLY_KEYWORDS.looks_good
+    : label === "hold" ? REVIEW_REPLY_KEYWORDS.hold
+    : label === "send now" ? REVIEW_REPLY_KEYWORDS.send_now
+    : null;
+  const fromMail = mail ? reviewVoteKeyword(mail.subject, mail.body) : null;
+  const keyword =
+    (action === "looks_good" ? REVIEW_REPLY_KEYWORDS.looks_good : null) ||
+    (action === "hold" ? REVIEW_REPLY_KEYWORDS.hold : null) ||
+    (action === "send_now" ? REVIEW_REPLY_KEYWORDS.send_now : null) ||
+    fromMail ||
+    (fromLabel && messageIsReview(messageID) ? fromLabel : null);
+  if (!keyword) return false;
+  const to = mail?.to || messageFromAddress(messageID);
+  const conversationID = conversationForMessage(messageID);
+  if (!to || !conversationID) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  actions().sendReviewKeyword(conversationID, to, keyword);
+  return true;
+}
+
+function messageIsReview(messageID: string): boolean {
+  const state = getState();
+  for (const [id, list] of Object.entries(state.messages)) {
+    const message = list.find((item) => item.id === messageID);
+    if (!message) continue;
+    const subject = state.conversations.find((item) => item.id === id)?.subject ?? "";
+    return /\[review\b/i.test(`${subject}\n${message.body}`) || /review window/i.test(message.body);
+  }
+  return false;
+}
+
+function conversationForMessage(messageID: string): string | null {
+  const state = getState();
+  for (const [id, list] of Object.entries(state.messages)) {
+    if (list.some((item) => item.id === messageID)) return id;
+  }
+  return null;
+}
+
+function messageFromAddress(messageID: string): string | null {
+  const state = getState();
+  for (const list of Object.values(state.messages)) {
+    const message = list.find((item) => item.id === messageID);
+    if (message?.from.includes("@")) return message.from;
+  }
+  return null;
+}
+
+/** A mailto link in a message opens a new compose. */
 function openComposeForMailto(event: {
   target: EventTarget | null;
   preventDefault(): void;
   stopPropagation(): void;
 }): boolean {
-  const email = emailFromLinkClick(event.target);
-  if (!email) return false;
+  const mail = mailtoFromLinkClick(event.target);
+  if (!mail) return false;
   event.preventDefault();
   event.stopPropagation();
-  actions().beginCompose({ to: email, toEmails: [email] });
+  actions().beginCompose({ to: mail.to, toEmails: [mail.to] });
   return true;
 }
 
@@ -4067,6 +4141,7 @@ function HtmlBody({
         className="bubble-body is-html"
         dangerouslySetInnerHTML={markup}
         onClick={(event) => {
+          if (sendReviewButton(event, messageID)) return;
           if (openComposeForMailto(event)) return;
           const target = event.target;
           if (!(target instanceof Element)) return;
@@ -4624,6 +4699,7 @@ export function RawMessageSheet({
             <RawHtmlViewer
               html={html}
               variant="fill"
+              reviewReply={message ? { conversationID: message.conversationID, to: message.from } : undefined}
               onMarkSignature={
                 message
                   ? (text) => actions().lockSignature(message.from, text, message.conversationID, message.id)

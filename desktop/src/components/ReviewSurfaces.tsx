@@ -9,7 +9,6 @@ import {
   closeReviewPrompts,
   editPrefersRestart,
   openReviewCancelPrompt,
-  remainingLabel,
   reviewerViews,
   settingsFor,
   useReviewSession,
@@ -214,43 +213,40 @@ export function ReviewDetail({ state, conversationId }: { state: Pick<AppState, 
   if (!send) return null;
   const copy = bannerCopy(send, Date.now(), settings.timeZone);
   const views = reviewerViews(send);
-  const counts = voteCount(send);
   return (
     <div className={`review-detail is-${copy.tone}`}>
-      <p>{copy.text}</p>
-      <p className="review-line">
-        {counts.votes} of {counts.total} voted send early
-        {send.sendAt ? ` · ${remainingLabel(send.sendAt, Date.now())}` : " · until approved"}
-      </p>
+      <p className="review-detail-summary">{copy.text}</p>
       <ul className="review-status-list">
         {views.map((view) => (
           <li key={view.email}>
-            <span>{view.email}</span>
-            <span>{view.status}</span>
+            <span className="review-status-email">{view.email}</span>
+            <span className="review-status-state">{view.status}</span>
             {view.status === "Pending" || view.status === "Voted send early" ? (
-              <button type="button" onClick={() => actions().reviewRemoveReviewer(send.id, view.email)}>
+              <button type="button" className="ghost-chip" onClick={() => actions().reviewRemoveReviewer(send.id, view.email)}>
                 Remove
               </button>
-            ) : null}
+            ) : (
+              <span />
+            )}
           </li>
         ))}
       </ul>
       <ConcernList send={send} />
-      <div className="review-banner-actions">
-        <button type="button" onClick={() => actions().reviewSendNow(send.id)}>
+      <div className="review-detail-actions">
+        <button type="button" className="primary-chip" onClick={() => actions().reviewSendNow(send.id)}>
           Send now
         </button>
-        <button type="button" onClick={() => actions().reviewBeginEdit(send.id)}>
+        <button type="button" className="ghost-chip" onClick={() => actions().reviewBeginEdit(send.id)}>
           Edit
         </button>
-        <button type="button" onClick={() => openReviewCancelPrompt(send.id)}>
-          Cancel
-        </button>
-        <button type="button" onClick={() => actions().reviewToggleHold(send.id)}>
+        <button type="button" className="ghost-chip" onClick={() => actions().reviewToggleHold(send.id)}>
           {send.state === "on_hold" ? "Release hold" : "Hold"}
         </button>
+        <button type="button" className="ghost-chip" onClick={() => openReviewCancelPrompt(send.id)}>
+          Cancel
+        </button>
         {send.state === "failed" ? (
-          <button type="button" onClick={() => actions().reviewRetry(send.id)}>
+          <button type="button" className="ghost-chip" onClick={() => actions().reviewRetry(send.id)}>
             Retry
           </button>
         ) : null}
@@ -325,19 +321,22 @@ function DetailCancelConfirm({ sendId }: { sendId: string }) {
   return (
     <div className="review-confirm" role="dialog" aria-label="Cancel scheduled send">
       <p>Cancel this send?</p>
-      <button
-        type="button"
-        autoFocus
-        onClick={() => {
-          closeReviewPrompts();
-          actions().reviewCancel(sendId);
-        }}
-      >
-        Cancel send
-      </button>
-      <button type="button" onClick={() => closeReviewPrompts()}>
-        Keep
-      </button>
+      <div className="review-detail-actions">
+        <button type="button" className="ghost-chip" onClick={() => closeReviewPrompts()}>
+          Keep
+        </button>
+        <button
+          type="button"
+          className="primary-chip"
+          autoFocus
+          onClick={() => {
+            closeReviewPrompts();
+            actions().reviewCancel(sendId);
+          }}
+        >
+          Cancel send
+        </button>
+      </div>
     </div>
   );
 }
@@ -347,15 +346,17 @@ function EditChoice({ send }: { send: ReviewedSend }) {
   return (
     <div className="review-confirm" role="dialog" aria-label="Save edited review">
       <p>{restart ? "A concern is open. Send an updated preview and restart the timer?" : "Save this edit."}</p>
-      <button type="button" autoFocus={restart} onClick={() => actions().reviewCommitEdit(send.id, "restart")}>
-        Send updated preview and restart timer
-      </button>
-      <button type="button" autoFocus={!restart} onClick={() => actions().reviewCommitEdit(send.id, "keep")}>
-        Keep original time, no new preview
-      </button>
-      <button type="button" onClick={() => closeReviewPrompts()}>
-        Back
-      </button>
+      <div className="review-detail-actions">
+        <button type="button" className="primary-chip" autoFocus={restart} onClick={() => actions().reviewCommitEdit(send.id, "restart")}>
+          Send updated preview and restart timer
+        </button>
+        <button type="button" className="ghost-chip" autoFocus={!restart} onClick={() => actions().reviewCommitEdit(send.id, "keep")}>
+          Keep original time, no new preview
+        </button>
+        <button type="button" className="ghost-chip" onClick={() => closeReviewPrompts()}>
+          Back
+        </button>
+      </div>
     </div>
   );
 }

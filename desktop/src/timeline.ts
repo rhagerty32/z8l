@@ -68,7 +68,7 @@ export function runContaining(messageID: string, items: TimelineItem[]): BranchR
 
 export function timelineItems(messages: Message[], names: TimelineNames): TimelineItem[] {
   const sorted = [...messages].sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
-  const keys = audienceKeys(sorted);
+  const keys = audienceKeys(sorted, names.isSelf);
   const runsByStart = branchRuns(sorted, keys, names);
   const consumed = new Set<string>();
 
@@ -245,7 +245,7 @@ function decorateRun(run: BranchRun, seenBefore: Set<string>): BranchRun {
   return { ...run, contents };
 }
 
-function audienceKeys(messages: Message[]): (AudienceKey | null)[] {
+function audienceKeys(messages: Message[], isSelf: (email: string) => boolean): (AudienceKey | null)[] {
   const keys: (AudienceKey | null)[] = [];
   const seen = new Set<string>();
   for (const [index, message] of messages.entries()) {
@@ -256,7 +256,7 @@ function audienceKeys(messages: Message[]): (AudienceKey | null)[] {
       continue;
     }
     for (const email of involved) seen.add(email);
-    keys.push(branchKey(message, seen));
+    keys.push(branchKey(message, seen, isSelf));
   }
   return keys;
 }
@@ -312,12 +312,26 @@ function continuesAudience(current: Set<string>, next: Set<string>): boolean {
   return nextSubset || currentSubset;
 }
 
-function branchKey(message: Message, room: Set<string>): AudienceKey | null {
+function branchKey(message: Message, room: Set<string>, isSelf: (email: string) => boolean): AudienceKey | null {
   const from = message.from.toLowerCase();
   const recips = new Set(message.recipientEmails.map((email) => email.toLowerCase()));
+  // ryan@spotparking.com and ryan@spotparking.app are you when one of them is
+  // your account. A reply that keeps either address is still the main thread.
+  const localPart = (email: string) => email.split("@")[0] ?? "";
+  const present = (email: string) => {
+    if (email === from || recips.has(email)) return true;
+    const name = localPart(email);
+    if (!name) return false;
+    const sameName = (other: string) => localPart(other) === name && (isSelf(email) || isSelf(other));
+    if (sameName(from)) return true;
+    for (const recip of recips) {
+      if (sameName(recip)) return true;
+    }
+    return false;
+  };
   const others = [...room].filter((email) => email !== from);
   if (others.length < 2) return null;
-  if (others.every((email) => recips.has(email))) return null;
+  if (others.every(present)) return null;
   const involved = new Set(recips);
   involved.add(from);
   return { emails: involved };

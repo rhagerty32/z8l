@@ -24182,7 +24182,68 @@ mark.attach-find-hit.is-current {
 }
 
 .review-detail {
+  gap: 10px;
+  padding: 12px 16px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.review-detail-summary {
+  max-width: 62ch;
+  line-height: 1.45;
+}
+
+.review-status-list,
+.review-concerns {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-status-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 4px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.review-status-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.review-status-state {
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+}
+
+.review-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-detail-actions .ghost-chip,
+.review-detail-actions .primary-chip,
+.review-status-list .ghost-chip {
+  min-height: 26px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.review-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .review-detail.is-warn,

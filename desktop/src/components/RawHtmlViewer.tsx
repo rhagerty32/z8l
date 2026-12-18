@@ -38,9 +38,24 @@ type Props = {
   onPendingChange?: (pending: boolean) => void;
   /** Drag a region in the rendered mail, then mark it as this sender's signature. */
   onMarkSignature?: (text: string) => void;
+  /** When set, Looks good / Hold / Send now on a review card send in this thread. */
+  reviewReply?: { conversationID: string; to: string };
 };
 
 type SignatureMark = { text: string; top: number; left: number; saved: boolean };
+
+/** The vote on a review-card button. The label is what the reader clicks. */
+function reviewVoteLabel(target: EventTarget | null): string | null {
+  const node = target as { nodeType?: number; parentElement?: { closest?: (selector: string) => { textContent?: string | null } | null } ; closest?: (selector: string) => { textContent?: string | null } | null } | null;
+  if (!node || node.nodeType == null) return null;
+  const el = node.nodeType === 1 ? node : node.parentElement;
+  const link = el?.closest?.("a");
+  const label = (link?.textContent ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  if (label === "looks good") return "Looks good";
+  if (label === "hold") return "Hold";
+  if (label === "send now") return "Send early";
+  return null;
+}
 
 function plainFromRange(range: Range): string {
   const doc = range.startContainer.ownerDocument;
@@ -66,7 +81,7 @@ function paintSearchMarks(doc: Document, terms: readonly string[]) {
   highlightHtmlTerms(doc.body, terms);
 }
 
-export function RawHtmlViewer({ html, variant = "sheet", onPendingChange, onMarkSignature }: Props) {
+export function RawHtmlViewer({ html, variant = "sheet", onPendingChange, onMarkSignature, reviewReply }: Props) {
   const searchTerms = useSearchTerms();
   const searchTermsRef = useRef(searchTerms);
   searchTermsRef.current = searchTerms;
@@ -207,6 +222,15 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange, onMark
         threadMotionRuntime()?.animateQuoteFrame(frame, before, scroller, buttonTop);
       };
       const onMailLink = (event: Event) => {
+        const vote = reviewVoteLabel(event.target);
+        const reviewCard = /review window/i.test(doc.body?.innerText ?? "");
+        if (vote && reviewCard && reviewReply) {
+          event.preventDefault();
+          event.stopPropagation();
+          const email = emailFromLinkClick(event.target) || reviewReply.to;
+          actions().sendReviewKeyword(reviewReply.conversationID, email, vote);
+          return;
+        }
         const email = emailFromLinkClick(event.target);
         if (!email) return;
         event.preventDefault();
@@ -287,7 +311,7 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange, onMark
       frame.removeEventListener("load", onLoad);
       for (const stop of cleanups) stop();
     };
-  }, [srcDoc, inline, fill]);
+  }, [srcDoc, inline, fill, reviewReply?.conversationID, reviewReply?.to]);
 
   useLayoutEffect(() => {
     setMark(null);
@@ -338,6 +362,7 @@ export function HtmlPreviewModal({
   returnFocus,
   onClose,
   onMarkSignature,
+  reviewReply,
 }: {
   html: string;
   title?: string;
@@ -345,6 +370,7 @@ export function HtmlPreviewModal({
   returnFocus?: HTMLElement | null;
   onClose: () => void;
   onMarkSignature?: (text: string) => void;
+  reviewReply?: { conversationID: string; to: string };
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -472,7 +498,7 @@ export function HtmlPreviewModal({
           </button>
         </header>
         <div className="attach-preview-body html-preview-body">
-          <RawHtmlViewer html={html} variant="fill" onMarkSignature={onMarkSignature} />
+          <RawHtmlViewer html={html} variant="fill" onMarkSignature={onMarkSignature} reviewReply={reviewReply} />
         </div>
         <footer className="attach-preview-footer">
         </footer>

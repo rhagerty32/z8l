@@ -25,6 +25,8 @@ test("preview subject, reply lines, and reviewer overlap", () => {
   assert.equal(review.classifyReply("Hold"), "hold");
   assert.equal(review.classifyReply("send early\nthanks"), "send_early");
   assert.equal(review.classifyReply("The attachment is the old file"), "concern");
+  assert.equal(review.reviewVoteKeyword("Re: [Review] Fees", "Looks good"), "Looks good");
+  assert.equal(review.reviewVoteKeyword("Re: Fees", "Looks good"), null);
   assert.deepEqual(review.overlappingReviewers(["maya@northline.co", "ada@firm.test"], ["Maya@northline.co"]), [
     "maya@northline.co",
   ]);

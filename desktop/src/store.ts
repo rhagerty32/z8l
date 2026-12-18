@@ -3599,6 +3599,75 @@ export function actions() {
       recordSendUndo(message.id);
     },
 
+    /** Send a review vote in this thread. The composer stays as it is. */
+    sendReviewKeyword(conversationID: string, to: string, keyword: string) {
+      const account = state.account;
+      const conversation = state.conversations.find((item) => item.id === conversationID);
+      const toEmail = to.trim().toLowerCase();
+      if (!account || !conversation || !toEmail.includes("@")) return;
+      const safe = keyword.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      const html = `<div>${safe}</div>`;
+      const signed = signForSend(account.email, html, true);
+      const now = new Date().toISOString();
+      const existingMessages = state.messages[conversationID] ?? [];
+      const threading = threadingHeaders(existingMessages);
+      const message: Message = {
+        id: crypto.randomUUID(),
+        conversationID,
+        from: account.email,
+        sentAt: now,
+        body: signed,
+        htmlBody: looksLikeHtml(signed) ? signed : undefined,
+        recipientEmails: [toEmail],
+        toEmails: [toEmail],
+        attachments: [],
+      };
+      set({
+        messages: {
+          ...state.messages,
+          [conversationID]: [...existingMessages, message],
+        },
+        conversations: state.conversations.map((item) =>
+          item.id === conversationID ? { ...item, lastMessageAt: now, unread: false } : item,
+        ),
+      });
+      const parent = state.conversations.find((item) => item.id === conversation.forkParentID);
+      enqueueSend({
+        messageID: message.id,
+        conversationID,
+        createdConversation: false,
+        restore: () => dropQueuedMessage(conversationID, message.id, false),
+        flush: () => {
+          if (!showsMail(getState())) return;
+          fireGmailSend(
+            {
+              kind: "reply",
+              optimisticConversationID: conversationID,
+              optimisticMessage: slimOutgoingMessage(message),
+              to: [toEmail],
+              cc: [],
+              bcc: [],
+              subject: conversation.subject,
+              text: editorPlainText(signed),
+              html: looksLikeHtml(signed) ? signed : undefined,
+              threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+              inReplyTo: threading.inReplyTo,
+              references: threading.references,
+              attachments: [],
+            },
+            {
+              onFail: () => {
+                dropQueuedMessage(conversationID, message.id, false);
+                pushActionToast({ verb: "Couldn't send that review reply", undoable: false, tone: "error" });
+              },
+            },
+          );
+        },
+      });
+      pushActionToast({ verb: `Sent “${keyword}”`, undoable: false });
+      recordSendUndo(message.id);
+    },
+
     setDraftAttachments(threadID: string, files: Attachment[]) {
       const next = { ...state.draftAttachmentsByThread };
       if (files.length === 0) delete next[threadID];

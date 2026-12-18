@@ -13,7 +13,7 @@ import { eventMatchesShortcut, getBinding, isTypingTarget } from "../shortcuts";
 import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
-import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, todoCount, unreadConversationIds, unreadCount, useAppPick, useListInputsVersion } from "../store";
+import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, todoCount, unreadConversationIds, unreadCount, useDeferredAppPick, useListInputsVersion } from "../store";
 import { markReadSweep } from "../markReadQuery";
 import { resolveTodoLabelId, sidebarUserLabels } from "../todo";
 import { bindSidebarDragHover } from "../sidebarDragHover";
@@ -426,7 +426,7 @@ const SIDEBAR_KEYS = [
 ] as const;
 
 export const Sidebar = memo(function Sidebar() {
-  const state = useAppPick(SIDEBAR_KEYS);
+  const state = useDeferredAppPick(SIDEBAR_KEYS);
   useListInputsVersion();
   const account = state.account;
   const { open, isMobile } = useSidebar();

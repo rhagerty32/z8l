@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { forwardChildrenByParent } from "./components/ForwardPanel";
 import { forwardChildSortTimes } from "./forwardUnreadSort.ts";
 import { retainForwardNav } from "./forwardOpenRequest";
@@ -1163,6 +1163,35 @@ export function useAppPick<K extends keyof AppState>(keys: readonly K[]): Pick<A
     },
     shallowEqual,
   );
+}
+
+function readPick<K extends keyof AppState>(keys: readonly K[]): Pick<AppState, K> {
+  const s = getState();
+  const out = {} as Pick<AppState, K>;
+  for (const key of keys) out[key] = s[key];
+  return out;
+}
+
+/**
+ * Same slice as `useAppPick`, applied after the urgent paint.
+ * The list and the sidebar use this so a thread open is not blocked by their recount.
+ */
+export function useDeferredAppPick<K extends keyof AppState>(keys: readonly K[]): Pick<AppState, K> {
+  const keysRef = useRef(keys);
+  keysRef.current = keys;
+  const [value, setValue] = useState(() => readPick(keys));
+  useLayoutEffect(() => {
+    const stop = subscribe(() => {
+      const next = readPick(keysRef.current);
+      startTransition(() => {
+        setValue((prev) => (shallowEqual(prev, next) ? prev : next));
+      });
+    });
+    return () => {
+      stop();
+    };
+  }, []);
+  return value;
 }
 
 let externalListVersion = 0;

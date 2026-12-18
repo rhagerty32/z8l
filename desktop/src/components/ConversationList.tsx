@@ -27,7 +27,7 @@ import { backTopWanted } from "../listBackTop";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
-import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useListInputsVersion, userLabelsOn, warmThreadNow, warmThreadOnHover, warmVisibleThreads, type AppState } from "../store";
+import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useDeferredAppPick, useListInputsVersion, userLabelsOn, warmThreadNow, warmThreadOnHover, warmVisibleThreads, type AppState } from "../store";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
@@ -223,13 +223,13 @@ const LIST_KEYS = [
 type RowPeople = Pick<AppState, "account" | "google" | "people">;
 
 export const ConversationList = memo(function ConversationList({ onSearch }: { onSearch: () => void }) {
-  const state = useAppPick(LIST_KEYS);
+  const state = useDeferredAppPick(LIST_KEYS);
   const forwardRowID = useSyncExternalStore(subscribeForwardListFocus, getForwardListFocus, () => null);
   useListInputsVersion();
   const prefs = useAppPrefs();
   const listState = useRef(listStatePreview()).current;
   // Each mailbox already has a saved row list. This is a lookup unless the mail changed.
-  const listed = listState === "off" ? listedConversations(state) : NO_CONVERSATIONS;
+  const listed = listState === "off" ? listedConversations(state) : NO_CONVERSATIONS
   const multi = useThreadMultiSelect();
   const checkedIds = useMemo(() => new Set(multi.ids), [multi.ids]);
   const rows = useMemo(

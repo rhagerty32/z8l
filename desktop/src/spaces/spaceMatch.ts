@@ -109,8 +109,47 @@ export function selfSet(self: string[]): Set<string> {
   return new Set(self.map(normalizeAddress).filter(Boolean));
 }
 
+type JudgeHit = {
+  conversation: Conversation;
+  messages: Message[] | undefined;
+  labels: GmailLabel[];
+  selfKey: string;
+  verdict: ThreadVerdict;
+};
+
+const judgeCache = new WeakMap<SpaceRules, Map<string, JudgeHit>>();
+
+function cachedJudge(
+  rules: SpaceRules,
+  conversation: Conversation,
+  messages: Message[] | undefined,
+  labels: GmailLabel[],
+  self: ReadonlySet<string>,
+  selfKey: string,
+): ThreadVerdict {
+  let bucket = judgeCache.get(rules);
+  if (!bucket) {
+    bucket = new Map();
+    judgeCache.set(rules, bucket);
+  }
+  const hit = bucket.get(conversation.id);
+  if (
+    hit &&
+    hit.conversation === conversation &&
+    hit.messages === messages &&
+    hit.labels === labels &&
+    hit.selfKey === selfKey
+  ) {
+    return hit.verdict;
+  }
+  const verdict = judgeThread(conversation, messages, rules, labels, self);
+  bucket.set(conversation.id, { conversation, messages, labels, selfKey, verdict });
+  return verdict;
+}
+
 export function matchSpace(space: Pick<Space, "rules" | "manualThreads" | "excludedThreads">, source: SpaceSource): SpaceMatch {
   const self = selfSet(source.self);
+  const selfKey = source.self.join("\n");
   const threads: Conversation[] = [];
   const excludedCounts = new Map<string, number>();
   let excludedThreads = 0;
@@ -126,7 +165,14 @@ export function matchSpace(space: Pick<Space, "rules" | "manualThreads" | "exclu
       threads.push(conversation);
       continue;
     }
-    const verdict = judgeThread(conversation, source.messages[conversation.id], space.rules, source.gmailLabels, self);
+    const verdict = cachedJudge(
+      space.rules,
+      conversation,
+      source.messages[conversation.id],
+      source.gmailLabels,
+      self,
+      selfKey,
+    );
     if (verdict.kind === "in") threads.push(conversation);
     else if (verdict.kind === "excluded") {
       excludedThreads += 1;

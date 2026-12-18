@@ -7,7 +7,7 @@ import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
 import { initialsFrom } from "../person";
 import { shownThreadMessages } from "../reactionRules";
-import { actions, conversationWaitingStatus, useAppPick, type AppState } from "../store";
+import { actions, conversationWaitingStatus, useDeferredAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { sidebarUserLabels } from "../todo";
 import { waitingDismissLabel } from "./WaitingDismissControl";
@@ -67,7 +67,7 @@ const INSPECTOR_KEYS = [
 ] as const;
 
 export const ThreadInspector = memo(function ThreadInspector({ open }: { open: boolean }) {
-  const state = useAppPick(INSPECTOR_KEYS);
+  const state = useDeferredAppPick(INSPECTOR_KEYS);
   const conversation = state.conversations.find((c) => c.id === state.selectedID) ?? null;
   const paneRef = useRef<HTMLElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);

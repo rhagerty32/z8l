@@ -29,5 +29,5 @@ export function smartCardFootnote(card: MessageSmartCard): string | null {
   if (hard) return "Read by z8l from the email text. Tap \"View original\" to check it.";
   if (card.kind === "github") return "Shown as a card from GitHub. The original email is one tap away.";
   if (card.kind === "flight") return "Shown as a card from the airline's structured data. The original email is one tap away.";
-  return "Shown as a card. The original email is one tap away.";
+  return "Show original";
 }

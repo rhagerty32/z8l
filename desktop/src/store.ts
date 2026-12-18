@@ -8,7 +8,7 @@ import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
-import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, subscribeAppPrefs } from "./appPrefs";
+import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { noteOpenedThread } from "./viewHistory";
@@ -143,6 +143,7 @@ import {
   applyHeldLabelRemoves,
   todoRemoteCount,
 } from "./todo";
+import { applyModifiedSend, nextUnreadThreadId, type ModifiedSendFollowUp } from "./modifiedSend";
 import { autoRemoveTodoOnSend, restoreTodoAfterUnsend } from "./todoStore";
 import {
   clearSnoozeUntil,
@@ -210,7 +211,8 @@ export type SettingsSection =
   | "integrations"
   | "review"
   | "sidebar"
-  | "threadlist";
+  | "threadlist"
+  | "threads";
 
 export type AppState = {
   account: Account | null;
@@ -536,6 +538,74 @@ function recordScheduleUndo(messageID: string) {
     },
     null,
   );
+}
+
+function modifiedSendEffects() {
+  return {
+    archive: (id: string) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || conversation.mailbox === "trash" || conversation.mailbox === "archive" || conversation.mailbox === "spam") return false;
+      actions().archive(id);
+      return true;
+    },
+    unarchive: (id: string) => actions().unarchive(id),
+    markUnread: (id: string) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || conversation.unread) return false;
+      actions().markUnread(id);
+      return true;
+    },
+    markRead: (id: string) => actions().markRead(id),
+    addTodo: (id: string) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation) return false;
+      const label = findTodoLabel(state.gmailLabels);
+      if (label && (conversation.userLabelIDs ?? []).includes(label.id)) return false;
+      void actions().toggleTodo(id);
+      return true;
+    },
+    removeTodo: (id: string) => {
+      void actions().toggleTodo(id);
+    },
+    mute: (id: string) => {
+      if (isThreadMuted(id)) return false;
+      setThreadMuted(id, true);
+      return true;
+    },
+    unmute: (id: string) => setThreadMuted(id, false),
+    pin: (id: string) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || conversation.pinnedAt) return false;
+      actions().togglePin(id);
+      return true;
+    },
+    unpin: (id: string) => actions().togglePin(id),
+    markDone: (id: string) => {
+      if (!getAppPrefs().waitingEnabled) return false;
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || waitingStatus(conversation, waitingCtx(state)) !== "waiting") return false;
+      actions().toggleWaitingDismiss(id);
+      return true;
+    },
+    clearDone: (id: string) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || waitingStatus(conversation, waitingCtx(state)) !== "dismissed") return;
+      actions().toggleWaitingDismiss(id);
+    },
+    openNext: () => {
+      const previous = state.selectedID;
+      const nextId = nextUnreadThreadId(listedConversations(), previous);
+      if (!nextId) return null;
+      actions().selectConversation(nextId);
+      return previous;
+    },
+    select: (id: string) => actions().selectConversation(id),
+  };
+}
+
+function followModifiedSend(id: string, action: ModifiedSendFollowUp | undefined): (() => void) | null {
+  if (!action) return null;
+  return applyModifiedSend(action, id, modifiedSendEffects());
 }
 
 function applyArchiveMove(id: string) {
@@ -3440,7 +3510,7 @@ export function actions() {
       setReplyDraft(id, body);
     },
 
-    sendReply(conversationID: string) {
+    sendReply(conversationID: string, followUp?: ModifiedSendFollowUp) {
       const editing = reviewSession().editingSendId;
       if (editing) {
         openReviewEditPrompt(editing);
@@ -3525,7 +3595,10 @@ export function actions() {
         ...visibleHubSpotLogRecipients(lanes),
         associations: takeHubSpotAssociations(conversationID),
       };
+      if (followUp !== "todo") maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
+      const undoModifiedSend = followModifiedSend(conversationID, followUp);
       const restoreReply = () => {
+        undoModifiedSend?.();
         if (hubSpot.associations.length) {
           setHubSpotAssociations(conversationID, hubSpot.associations);
         }
@@ -3550,7 +3623,6 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
-      maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
       enqueueSend({
         messageID: message.id,
         conversationID,
@@ -3774,7 +3846,7 @@ export function actions() {
       set({ compose: { ...state.compose, ...patch } });
     },
 
-    sendNew() {
+    sendNew(followUp?: ModifiedSendFollowUp) {
       const editing = reviewSession().editingSendId;
       if (editing) {
         openReviewEditPrompt(editing);
@@ -3871,7 +3943,9 @@ export function actions() {
       } finally {
         keepingComposeDraft = false;
       }
+      const undoModifiedSend = followModifiedSend(id, followUp);
       const restoreNew = () => {
+        undoModifiedSend?.();
         persistConversationLabels(id, []);
         if (hubSpot.associations.length) {
           setHubSpotAssociations("new", hubSpot.associations);
@@ -3940,6 +4014,7 @@ export function actions() {
       bcc?: string[];
       note: string;
       draftID?: string;
+      followUp?: ModifiedSendFollowUp;
     }) {
       const account = state.account;
       if (!account) return;
@@ -4011,7 +4086,11 @@ export function actions() {
         messages: { ...state.messages, [id]: [message] },
         draftAttachmentsByThread,
       });
-      const restore = () => dropQueuedMessage(id, message.id, true);
+      const undoModifiedSend = followModifiedSend(id, input.followUp);
+      const restore = () => {
+        undoModifiedSend?.();
+        dropQueuedMessage(id, message.id, true);
+      };
       enqueueSend({
         messageID: message.id,
         conversationID: id,

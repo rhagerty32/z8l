@@ -19,6 +19,7 @@ import {
   toggleConversationList,
   toggleInspector,
   toggleSidebar,
+  MODIFIED_SEND_ACTIONS,
   THREAD_DOUBLE_CLICKS,
   THREAD_MIDDLE_CLICKS,
   WAITING_DISMISS_CONTROLS,
@@ -81,7 +82,7 @@ import { COPY_SHORTCUT_TARGETS, copyForShortcut } from "../copyLinks";
 import { popOutThread } from "../popThread";
 import { runUnsubscribe } from "../unsubscribe";
 import { unsubscribeHint, unsubscribeTarget } from "../unsubscribeLinks";
-import { THREAD_DENSITIES, THREAD_RUN_STYLES } from "../threadDisplay";
+import { THREAD_WIDTHS } from "../threadDisplay";
 import {
   dispatchMessageAction,
   focusLatestMessage,
@@ -243,7 +244,7 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   italic: ["italic"],
   underline: ["underline"],
   "toggle-review": ["review window", "review"],
-  "send-reviewed": ["send with review"],
+  "send-reviewed": ["send with review", "modified send", "send and archive"],
   "draft-reply": ["draft", "ai reply"],
   "toggle-notifications": ["notifications", "banners"],
   "toggle-dock-badge": ["dock", "badge"],
@@ -2100,8 +2101,8 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
     },
     {
       id: "send-reviewed",
-      title: "Send with review",
-      subtitle: "Send a reviewer preview and schedule the real email",
+      title: MODIFIED_SEND_ACTIONS.find((option) => option.id === getAppPrefs().modifiedSend)?.title ?? "Send with review",
+      subtitle: MODIFIED_SEND_ACTIONS.find((option) => option.id === getAppPrefs().modifiedSend)?.detail ?? "Send a reviewer preview and schedule the real email.",
       shortcut: "sendWithReview",
       icon: <Icon name="compose" size={14} />,
       keepFocus: true,
@@ -2201,6 +2202,14 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       group: "settings" as const,
       run: () => togglePref("waitingDismissControl", option.id),
     })),
+    ...MODIFIED_SEND_ACTIONS.map((option) => ({
+      id: `modified-send-${option.id}`,
+      title: `⇧⌘↵ · ${option.title}`,
+      subtitle: option.detail,
+      icon: <Icon name="compose" size={14} />,
+      group: "settings" as const,
+      run: () => togglePref("modifiedSend", option.id),
+    })),
     {
       id: "toggle-sent-mailbox",
       title: prefs.legacySentMailbox ? "Hide Sent mailbox" : "Show Sent mailbox",
@@ -2263,21 +2272,13 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       group: "settings",
       run: () => togglePref("threadAutoDigest", !getAppPrefs().threadAutoDigest),
     },
-    ...THREAD_DENSITIES.map((option) => ({
-      id: `density-${option.id}`,
-      title: `Thread density · ${option.title}`,
-      subtitle: "How tight the reading pane sits",
-      icon: <Type size={14} strokeWidth={1.75} />,
-      group: "settings" as const,
-      run: () => togglePref("threadDensity", option.id),
-    })),
-    ...THREAD_RUN_STYLES.map((option) => ({
-      id: `run-${option.id}`,
-      title: `Thread layout · ${option.title}`,
+    ...THREAD_WIDTHS.map((option) => ({
+      id: `thread-width-${option.id}`,
+      title: `Thread width · ${option.title}`,
       subtitle: option.detail,
-      icon: <Icon name="mailOpen" size={14} />,
+      icon: <Baseline size={14} strokeWidth={1.75} />,
       group: "settings" as const,
-      run: () => togglePref("threadRunStyle", option.id),
+      run: () => togglePref("threadWidth", option.id),
     })),
     ...PREVIEW_LENGTHS.map((option) => ({
       id: `preview-${option.id}`,
@@ -2360,7 +2361,8 @@ function paletteCommands(
     { id: "general", title: "General" },
     { id: "team", title: "Team members" },
     { id: "theme", title: "Appearance" },
-    { id: "threadlist", title: "Threads" },
+    { id: "threadlist", title: "Thread list" },
+    { id: "threads", title: "Threads" },
     { id: "shortcuts", title: "Keyboard shortcuts" },
     { id: "labels", title: "Labels" },
     { id: "slash", title: "Slash commands" },

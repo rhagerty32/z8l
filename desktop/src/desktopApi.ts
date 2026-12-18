@@ -436,6 +436,34 @@ export type SlackStatus = {
   userName?: string;
 };
 
+export type LinearStatus = {
+  configured: boolean;
+  oauthConfigured: boolean;
+  userName?: string;
+  organizationName?: string;
+};
+
+export type LinearIssueHit = {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  state: string;
+  teamId: string;
+};
+
+export type LinearTeamHit = {
+  id: string;
+  key: string;
+  name: string;
+};
+
+export type LinearLinkResult = {
+  identifier: string;
+  url: string;
+  already: boolean;
+};
+
 export type UnsubscribePayload = {
   conversationID: string;
   messageID?: string;
@@ -672,6 +700,18 @@ export type DesktopAPI = {
   slackCancel?: () => Promise<void>;
   slackListConversations?: (query: string) => Promise<SlackConversation[]>;
   slackSend?: (payload: SlackSendPayload) => Promise<void>;
+  linearStatus?: () => Promise<LinearStatus>;
+  linearConnect?: () => Promise<LinearStatus>;
+  linearDisconnect?: () => Promise<LinearStatus>;
+  linearCancel?: () => Promise<void>;
+  linearBrowse?: (query: string) => Promise<{ teams: LinearTeamHit[]; issues: LinearIssueHit[] }>;
+  linearAttach?: (input: { issueId: string; filename: string; markdown: string }) => Promise<LinearLinkResult>;
+  linearCreate?: (input: {
+    teamId: string;
+    title: string;
+    filename: string;
+    markdown: string;
+  }) => Promise<LinearLinkResult>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   /** True when the display under this window is taller than it is wide. */
   displayPortrait?: () => Promise<boolean>;
@@ -773,6 +813,8 @@ export type DesktopAPI = {
     iconDataURL?: string;
     conversationID?: string;
   }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  /** Put a sign-in code on the clipboard. Other text is refused. */
+  copyOtp?: (code: string) => Promise<boolean>;
   scheduleSnoozeNotification?: (payload: {
     conversationID: string;
     fireAt: string;

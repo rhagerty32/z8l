@@ -4,7 +4,8 @@
  */
 .spaces-root,
 .sp-account,
-.cs-layer {
+.cs-layer,
+.sp-acc-info-pop {
   --sp-bg-elev: #121213;
   --sp-bg-card: #121213;
   --sp-text: #f4f2ed;
@@ -43,7 +44,8 @@
 
 :root[data-theme="light"] .spaces-root,
 :root[data-theme="light"] .sp-account,
-:root[data-theme="light"] .cs-layer {
+:root[data-theme="light"] .cs-layer,
+:root[data-theme="light"] .sp-acc-info-pop {
   --sp-bg-elev: #ffffff;
   --sp-bg-card: #fbfaf7;
   --sp-text: #1f2124;
@@ -80,7 +82,8 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) .spaces-root,
   :root:not([data-theme]) .sp-account,
-  :root:not([data-theme]) .cs-layer {
+  :root:not([data-theme]) .cs-layer,
+  :root:not([data-theme]) .sp-acc-info-pop {
     --sp-bg-elev: #ffffff;
     --sp-bg-card: #fbfaf7;
     --sp-text: #1f2124;
@@ -284,7 +287,7 @@
 }
 .sp-main::-webkit-scrollbar,
 .sp-rail::-webkit-scrollbar,
-.sp-threads-list::-webkit-scrollbar { width: 10px; }
+.sp-threads-list::-webkit-scrollbar { width: 8px; height: 8px; }
 .sp-main::-webkit-scrollbar-track,
 .sp-rail::-webkit-scrollbar-track,
 .sp-threads-list::-webkit-scrollbar-track { background: transparent; }
@@ -926,12 +929,48 @@ button.sp-person {
 .sp-acc-drive-choose { margin: 0; padding: 5px 12px; border: 1px solid var(--sp-border); border-radius: 8px; background: transparent; color: var(--sp-text); font: inherit; font-size: 13px; font-weight: 560; cursor: pointer; }
 .sp-acc-drive-choose:disabled { opacity: 0.5; cursor: default; }
 .sp-acc-drive-note { display: block; margin: 0; padding: 0 14px 12px 86px; }
-.sp-acc-perm > svg, .sp-acc-add > svg { width: 16px; height: 16px; stroke-width: 1.75; color: var(--sp-text-2); flex: none; }
-.sp-acc-add { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+.sp-acc-perm > svg { width: 20px; height: 20px; stroke-width: 1.75; color: var(--sp-text-2); flex: none; }
 .sp-acc-copy { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.sp-acc-title { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.sp-acc-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sp-text-3);
+  cursor: pointer;
+  flex: none;
+}
+.sp-acc-info svg { width: 13px; height: 13px; stroke-width: 1.75; }
+.sp-acc-info:hover,
+.sp-acc-info.is-open,
+.sp-acc-info:focus-visible { color: var(--sp-text); background: var(--sp-hover); }
+.sp-acc-info-pop {
+  position: fixed;
+  z-index: 80;
+  width: min(320px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border: 1px solid var(--sp-border);
+  border-radius: 10px;
+  background: var(--sp-bg-elev);
+  color: var(--sp-text);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.28);
+}
+.sp-acc-info-pop p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--sp-text-2); }
+.sp-acc-info-pop p + p,
+.sp-acc-info-pop ul { margin-top: 10px; }
+.sp-acc-info-pop ul { margin-bottom: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.sp-acc-info-pop li { display: flex; align-items: flex-start; gap: 8px; }
+.sp-acc-info-pop li svg { width: 14px; height: 14px; margin-top: 2px; flex: none; color: var(--sp-text-3); }
+.sp-acc-info-pop strong { display: block; font-size: 13px; font-weight: 640; color: var(--sp-text); }
+.sp-acc-info-pop li span { font-size: 12px; line-height: 1.4; color: var(--sp-text-2); }
 .sp-acc-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 8px; border-radius: 12px; background: var(--sp-chip-on-bg); color: var(--sp-chip-on-text); flex: none; }
 .sp-acc-chip svg { width: 12px; height: 12px; stroke-width: 1.75; color: var(--sp-accent); }
 .sp-acc-chip.is-off { background: transparent; border: 1px dashed var(--sp-border); color: var(--sp-text-3); }
-.sp-acc-notice { display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px 8px 10px; border-radius: 8px; background: var(--sp-control-fill); color: var(--sp-text); }
-.sp-acc-notice svg { width: 14px; height: 14px; stroke-width: 1.75; color: var(--sp-text-2); flex: none; margin-top: 2px; }
 .sp-t-row-time { white-space: nowrap; flex: none; }

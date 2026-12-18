@@ -13,7 +13,6 @@ import {
   useSlack,
 } from "../slackStore";
 import { eventMatchesShortcut } from "../shortcuts";
-import { settingsFindId } from "../settingsKeyboard";
 import { isUiPreviewEnv, slackPreview, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
@@ -229,13 +228,14 @@ export function SlackSendPopover({
           setConversations(rows);
           setSelectedId((prev) => (q ? rows[0]?.id ?? null : prev && rows.some((row) => row.id === prev) ? prev : rows[0]?.id ?? null));
           setError(null);
+          setLoading(false);
         })
         .catch((err: unknown) => {
           setConversations([]);
           setSelectedId(null);
           setError(err instanceof Error ? err.message : "Could not load Slack conversations.");
-        })
-        .finally(() => setLoading(false));
+          setLoading(false);
+        });
     }, q ? 220 : 0);
     return () => window.clearTimeout(timer);
   }, [preview, query]);
@@ -560,7 +560,7 @@ export function SlackSendPopover({
           <div
             ref={channelsRef}
             id="slack-send-list"
-            className="slack-send-list"
+            className={loading ? "slack-send-list" : "slack-send-list is-ready"}
             role="listbox"
             aria-label="Slack conversations"
             aria-busy={loading || undefined}
@@ -581,7 +581,7 @@ export function SlackSendPopover({
                 </span>
               </div>
             ) : (
-              conversations.map((channel) => (
+              conversations.map((channel, row) => (
                 <button
                   key={channel.id}
                   id={`slack-channel-${channel.id}`}
@@ -594,6 +594,7 @@ export function SlackSendPopover({
                   aria-selected={selectedChannel?.id === channel.id}
                   data-slack-channel={channel.id}
                   data-slack-key={channel.id}
+                  style={{ animationDelay: `${Math.min(row, 8) * 28}ms` }}
                   disabled={busy}
                   onMouseEnter={() => {
                     if (!busy) setSelectedId(channel.id);
@@ -678,20 +679,9 @@ export function SlackCard() {
     }
   };
 
-  const tone = slack.configured ? "connected" : slack.connecting ? "partial" : "off";
-  const statusLabel = slack.configured ? "Connected" : slack.connecting ? "Connecting" : "Off";
-
   return (
-    <div className="plugin-settings-well" data-settings-find={settingsFindId("Slack")}>
+    <div className="plugin-settings-well">
       <section className="plugin-settings-section">
-        <div className="plugin-settings-section-head is-split">
-          <img className="plugin-mark" src={slackIcon} alt="" width={28} height={28} />
-          <div>
-            <span className="plugin-settings-kicker">Slack</span>
-            <span className="plugin-settings-note">Send a thread into a channel or DM from the header.</span>
-          </div>
-          <span className={`plugin-status-chip is-${tone}`}>{statusLabel}</span>
-        </div>
         {!slack.oauthConfigured && !preview ? (
           <p className="plugin-note">
             {import.meta.env.DEV

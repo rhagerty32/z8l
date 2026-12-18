@@ -7,6 +7,7 @@ export { peelHtmlSignature, peelPlainSignature };
 export type ThreadRunStyle = "spine" | "envelope" | "digest";
 export type ThreadQuoteStyle = "peek" | "chips" | "none";
 export type ThreadDensity = "comfortable" | "compact";
+export type ThreadWidth = "comfortable" | "wide" | "full";
 export type RunRole = "solo" | "first" | "middle" | "last";
 
 export const THREAD_RUN_STYLES: { id: ThreadRunStyle; title: string; detail: string }[] = [
@@ -24,6 +25,12 @@ export const THREAD_QUOTE_STYLES: { id: ThreadQuoteStyle; title: string; detail:
 export const THREAD_DENSITIES: { id: ThreadDensity; title: string }[] = [
   { id: "compact", title: "Compact" },
   { id: "comfortable", title: "Comfortable" },
+];
+
+export const THREAD_WIDTHS: { id: ThreadWidth; title: string; detail: string }[] = [
+  { id: "comfortable", title: "Comfortable", detail: "A 720 px reading column." },
+  { id: "wide", title: "Wide", detail: "A 1080 px column." },
+  { id: "full", title: "Full", detail: "The thread and the composer use the pane." },
 ];
 
 /** Visible name chip on the current account’s bubbles. Inspector/popover stay “You”. */

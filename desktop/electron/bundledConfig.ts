@@ -17,6 +17,8 @@ export const BUNDLED_PUBLIC_KEYS = [
   "Z8L_SUPABASE_ANON_KEY",
   "SLACK_CLIENT_ID",
   "Z8L_SLACK_CLIENT_ID",
+  "LINEAR_CLIENT_ID",
+  "Z8L_LINEAR_CLIENT_ID",
   "GOOGLE_PICKER_API_KEY",
 ] as const;
 
@@ -88,6 +90,7 @@ export function missingPublicValues(values: Record<string, string>): string[] {
   if (!values.SUPABASE_URL && !values.Z8L_SUPABASE_URL) missing.push("SUPABASE_URL");
   if (!values.SUPABASE_ANON_KEY && !values.Z8L_SUPABASE_ANON_KEY) missing.push("SUPABASE_ANON_KEY");
   if (!values.SLACK_CLIENT_ID && !values.Z8L_SLACK_CLIENT_ID) missing.push("SLACK_CLIENT_ID");
+  if (!values.LINEAR_CLIENT_ID && !values.Z8L_LINEAR_CLIENT_ID) missing.push("LINEAR_CLIENT_ID");
   return missing;
 }
 

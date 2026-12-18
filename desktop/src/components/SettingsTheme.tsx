@@ -14,14 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  OUTGOING_ACCENTS,
-  PREVIEW_LENGTHS,
-  patchAppPrefs,
-  useAppPrefs,
-  type MessagePreviewLength,
-  type OutgoingAccent,
-} from "../appPrefs";
+import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { formatShortcut, useShortcutBindings } from "../shortcuts";
 import {
   autoSwitchPaused,
@@ -60,15 +53,12 @@ import {
 } from "../chrome";
 import { desktopAPI, type AppIconStyle } from "../desktopApi";
 import { stepPersonItem } from "../personPopoverNav";
-import { THREAD_DENSITIES, THREAD_RUN_STYLES } from "../threadDisplay";
 import { getTheme, setTheme, subscribeTheme, type Theme } from "../theme";
 import systemIcon from "../assets/app-icons/picker/system.png";
 import lightIcon from "../assets/app-icons/picker/light.png";
 import darkIcon from "../assets/app-icons/picker/dark.png";
 import clearLightIcon from "../assets/app-icons/picker/clear-light.png";
 import clearDarkIcon from "../assets/app-icons/picker/clear-dark.png";
-import { ThreadDisplayPreview } from "./ThreadDisplayPreview";
-
 const APP_ICONS: { id: AppIconStyle; label: string; src: string }[] = [
   // System shows the Light and Dark pair: the real icon follows the Mac's icon style.
   { id: "system", label: "System", src: systemIcon },
@@ -119,7 +109,6 @@ export function SettingsTheme() {
     getShowTrafficLights,
     getShowTrafficLights,
   );
-  const prefs = useAppPrefs();
   const paneRef = useRef<HTMLDivElement>(null);
   const [importing, setImporting] = useState(false);
   const [tokenEdits, setTokenEdits] = useState(0);
@@ -160,7 +149,7 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Color mode, layout, sidebar theme, thread look, and window chrome on this device. Inbox rows live in Threads.</p>
+          <p>Color mode, layout, and window chrome on this device. An open thread lives in Threads. Inbox rows live in Thread list.</p>
         </div>
       </header>
       <div className="settings-body settings-theme-body">
@@ -211,145 +200,6 @@ export function SettingsTheme() {
           extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
         />
 
-        <AppearanceWell
-          kicker="Profile pictures"
-          note="When someone has no photo, their site icon is the picture. On, that icon fills the circle. Off, it sits in the middle."
-          extra={
-            <PrefSwitch
-              label="Site icon fills the circle"
-              on={prefs.avatarMarkFill}
-              onChange={(on) => patchAppPrefs({ avatarMarkFill: on })}
-            />
-          }
-        />
-
-        <AppearanceWell
-          wide
-          kicker="Thread studio"
-          note="Outgoing color, how runs sit, quotes, density, and how far a long message stays open."
-        >
-          <div className="settings-thread-studio">
-            <div className="settings-thread-controls">
-              <AppearanceBlock
-                kicker="Your messages"
-                note="You and teammates on the right use this color. Incoming stays gray. z8l is moss."
-              >
-                <div className="pref-accents" role="radiogroup" aria-label="Outgoing accent" data-theme-group="accent">
-                  {OUTGOING_ACCENTS.map((accent) => (
-                    <button
-                      key={accent.id}
-                      className={prefs.outgoingAccent === accent.id ? "pref-accent is-active" : "pref-accent"}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.outgoingAccent === accent.id}
-                      title={accent.title}
-                      aria-label={accent.title}
-                      data-theme-item=""
-                      style={{ background: `#${accent.hex}` }}
-                      onClick={() => patchAppPrefs({ outgoingAccent: accent.id as OutgoingAccent })}
-                    />
-                  ))}
-                </div>
-              </AppearanceBlock>
-
-              <AppearanceBlock
-                kicker="Thread layout"
-                note="How consecutive messages from the same person sit in the chat."
-              >
-                <div className="pref-choice-grid is-triple" role="radiogroup" aria-label="Thread layout" data-theme-group="layout">
-                  {THREAD_RUN_STYLES.map((option) => (
-                    <button
-                      key={option.id}
-                      className={prefs.threadRunStyle === option.id ? "theme-option is-active pref-choice" : "theme-option pref-choice"}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.threadRunStyle === option.id}
-                      data-theme-item=""
-                      onClick={() => patchAppPrefs({ threadRunStyle: option.id })}
-                    >
-                      {option.title}
-                      <em>{option.detail}</em>
-                    </button>
-                  ))}
-                </div>
-                {prefs.threadRunStyle !== "digest" ? (
-                  <div className="pref-control-stack">
-                    <ToggleRow
-                      label="Auto-collapse long same-sender runs"
-                      on={prefs.threadAutoDigest}
-                      onChange={(on) => patchAppPrefs({ threadAutoDigest: on })}
-                    />
-                  </div>
-                ) : null}
-              </AppearanceBlock>
-
-              <AppearanceBlock kicker="Thread density" note="Padding between bubbles. Compact is the default for mail bursts.">
-                <div className="pref-segment" role="radiogroup" aria-label="Thread density" data-theme-group="density">
-                  {THREAD_DENSITIES.map((option) => (
-                    <button
-                      key={option.id}
-                      className={prefs.threadDensity === option.id ? "is-active" : undefined}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.threadDensity === option.id}
-                      data-theme-item=""
-                      onClick={() => patchAppPrefs({ threadDensity: option.id })}
-                    >
-                      {option.title}
-                    </button>
-                  ))}
-                </div>
-              </AppearanceBlock>
-
-              <AppearanceBlock
-                kicker="Messages"
-                note="Long messages collapse in the thread. Click a collapsed message to open the full thing."
-              >
-                <div className="pref-segment" role="radiogroup" aria-label="Message preview length" data-theme-group="preview">
-                  {PREVIEW_LENGTHS.map((option) => (
-                    <button
-                      key={option.id}
-                      className={prefs.messagePreviewLength === option.id ? "is-active" : undefined}
-                      type="button"
-                      role="radio"
-                      aria-checked={prefs.messagePreviewLength === option.id}
-                      data-theme-item=""
-                      onClick={() => patchAppPrefs({ messagePreviewLength: option.id as MessagePreviewLength })}
-                    >
-                      {option.title}
-                    </button>
-                  ))}
-                </div>
-              </AppearanceBlock>
-            </div>
-            <ThreadDisplayPreview />
-          </div>
-        </AppearanceWell>
-
-        <AppearanceWell
-          kicker="Panels"
-          note={
-            "These are the defaults when z8l opens. You can still hide a panel from the toolbar."
-          }
-        >
-          <div className="pref-control-stack" data-theme-group="panels">
-            <ToggleRow
-              label="Sidebar"
-              on={prefs.sidebarOpen}
-              onChange={(on) => patchAppPrefs({ sidebarOpen: on })}
-            />
-            <ToggleRow
-              label="Conversation list"
-              on={prefs.conversationListOpen}
-              onChange={(on) => patchAppPrefs({ conversationListOpen: on })}
-            />
-            <ToggleRow
-              label="Inspector"
-              on={prefs.inspectorOpen}
-              onChange={(on) => patchAppPrefs({ inspectorOpen: on })}
-            />
-          </div>
-        </AppearanceWell>
       </div>
     </div>
   );
@@ -589,26 +439,6 @@ function AppearanceWell({
   );
 }
 
-function AppearanceBlock({
-  kicker,
-  note,
-  children,
-}: {
-  kicker: string;
-  note?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="appearance-settings-block">
-      <div className="appearance-settings-section-head">
-          {kicker ? <h4 className="appearance-settings-kicker is-sub">{kicker}</h4> : null}
-          {note ? <p className="appearance-settings-note">{note}</p> : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
 function useResolvedScheme(): ColorScheme {
   const mode = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
   const systemLight = useSyncExternalStore(
@@ -729,14 +559,13 @@ function ColorThemeStudio({
                 data-theme-item=""
                 onClick={() => setColorPreset(preset.id)}
               >
-                <span className="theme-preset-swatches" aria-hidden>
-                  <i style={{ background: swatches[0] }} />
-                  <i style={{ background: swatches[1] }} />
-                  <i style={{ background: swatches[2] }} />
-                  <i style={{ background: swatches[3] }} />
+                <span className="theme-preset-copy">
+                  <strong>{preset.name}</strong>
+                  <em>{preset.purpose}</em>
                 </span>
-                <strong>{preset.name}</strong>
-                <em>{preset.purpose}</em>
+                <span className="theme-orb" aria-hidden style={{ boxShadow: themeOrbEdge(scheme) }}>
+                  <span className="theme-orb-fill" style={themeOrbFill(swatches, scheme)} />
+                </span>
               </button>
             );
           })}
@@ -832,9 +661,32 @@ function ColorThemeStudio({
 function colorsForPreview(
   preset: { light: ThemeColors; dark: ThemeColors },
   scheme: ColorScheme,
-): string[] {
-  const colors = preset[scheme];
-  return [colors.navigation, colors.selected, colors.presence, colors.notifications];
+): ThemeColors {
+  return preset[scheme];
+}
+
+/** Soft mesh used by the T3 Code theme orbs: a paper base plus two color blooms. */
+function themeOrbFill(colors: ThemeColors, scheme: ColorScheme): CSSProperties {
+  const light = scheme === "light";
+  const base = `color-mix(in oklab, ${colors.navigation} 80%, ${light ? "#ffffff" : "#09090b"})`;
+  const accentAt = light ? "72% 22%" : "28% 78%";
+  const actionAt = light ? "18% 82%" : "82% 18%";
+  const selectedAt = light ? "46% 48%" : "54% 36%";
+  const accentMid = light ? 72 : 62;
+  return {
+    backgroundColor: base,
+    backgroundImage: [
+      `radial-gradient(circle at ${accentAt} in oklab, ${colors.presence} 0%, color-mix(in oklab, ${colors.presence} ${accentMid}%, transparent) 28%, transparent 58%)`,
+      `radial-gradient(circle at ${actionAt} in oklab, color-mix(in oklab, ${colors.notifications} 45%, transparent) 0%, transparent 55%)`,
+      `radial-gradient(circle at ${selectedAt} in oklab, color-mix(in oklab, ${colors.selected} 70%, transparent) 0%, transparent 62%)`,
+    ].join(", "),
+  };
+}
+
+function themeOrbEdge(scheme: ColorScheme): string {
+  return scheme === "dark"
+    ? "inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18)"
+    : "inset 0 0 0 1px rgb(0 0 0 / 0.10), 0 1px 2px rgb(0 0 0 / 0.08)";
 }
 
 function ColorField({
@@ -1354,23 +1206,6 @@ function PrefSwitch({
       data-theme-item=""
       onClick={() => onChange(!on)}
     />
-  );
-}
-
-function ToggleRow({
-  label,
-  on,
-  onChange,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <div className="pref-toggle-row">
-      <span>{label}</span>
-      <PrefSwitch label={label} on={on} onChange={onChange} />
-    </div>
   );
 }
 

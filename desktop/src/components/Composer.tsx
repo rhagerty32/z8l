@@ -67,6 +67,8 @@ import {
   focusComposerOrigin,
   type ComposerCommand,
 } from "../composerCommands";
+import { getAppPrefs } from "../appPrefs";
+import type { ModifiedSendFollowUp } from "../modifiedSend";
 import {
   COMPOSER_TOOLBAR_TAB,
   focusAfterComposer,
@@ -108,6 +110,14 @@ import {
   type HeadingTag,
 } from "../editorSettings";
 import { clipboardOffersFile, filesFromClipboard, isPlainPaste, pastedImageTag, plainToHtml, sanitizePastedHtml } from "../composerPaste";
+import {
+  composerEditorCap,
+  containComposerImage,
+  editorImageLimit,
+  rangeKeepsComposerImage,
+  watchComposerImageFit,
+} from "../composerImageResize";
+import { ComposerImageFrame } from "./ComposerImageFrame";
 import { pushActionToast } from "../actionToast";
 import { attachmentsFromLocalFiles, GMAIL_ATTACHMENT_LIMIT, readFileAsDataURL } from "../localFileDrop";
 import { desktopAPI } from "../desktopApi";
@@ -152,6 +162,7 @@ import {
 
 const maxComposerHeight = 160;
 const expandedComposerMin = 280;
+const composerRestHeight = 80;
 
 type FormatState = {
   bold: boolean;
@@ -467,7 +478,7 @@ export function Composer({
   placeholder: string;
   value: string;
   onChange: (value: string) => void;
-  onSend: () => void;
+  onSend: (followUp?: ModifiedSendFollowUp) => void;
   /** A forward can go out with only the original messages and no new note. */
   sendWithoutBody?: boolean;
   onScheduleLater?: (sendAt: string) => void;
@@ -623,6 +634,10 @@ export function Composer({
     () => false,
   );
   const [markdownPasteOpen, setMarkdownPasteOpen] = useState(false);
+  const [sizedImage, setSizedImage] = useState<HTMLImageElement | null>(null);
+  const imageResize = useRef(false);
+  const imagePick = useRef(0);
+  const sizingComposer = useRef(false);
   const pendingMarkdown = useRef<string | null>(null);
   const [attachWarn, setAttachWarn] = useState(false);
   const attachOverride = useRef(false);
@@ -833,42 +848,65 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
-  const resize = (animate = false) => {
+  const resize = (animate = false, instant = false) => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || sizingComposer.current) return;
+    if (instant) el.style.transition = "none";
+    let contained = false;
+    for (const node of el.querySelectorAll("img")) {
+      if (!(node instanceof HTMLImageElement)) continue;
+      const limit = editorImageLimit(el, node, {
+        expanded,
+        collapsed: maxComposerHeight,
+        expandedMin: expandedComposerMin,
+        expandedMax: 640,
+      });
+      if (containComposerImage(node, limit.maxWidth, limit.maxHeight)) contained = true;
+    }
+    const publishContained = () => {
+      if (!contained) return;
+      sizingComposer.current = true;
+      emitHtmlChange();
+      sizingComposer.current = false;
+    };
     if (el.closest(".compose-new")) {
       const scrollTop = el.scrollTop;
       el.style.height = "";
       el.style.maxHeight = "";
       el.style.overflowY = "auto";
       if (el.scrollTop !== scrollTop) el.scrollTop = scrollTop;
+      publishContained();
       return;
     }
     const from = el.getBoundingClientRect().height;
-    const cap = expanded
-      ? Math.max(
-          expandedComposerMin,
-          Math.min(Math.round((el.closest(".thread-pane, .thread-workspace")?.clientHeight ?? window.innerHeight) * 0.62), 640),
-        )
-      : maxComposerHeight;
+    const threadHeight = el.closest(".thread-pane, .thread-workspace")?.clientHeight ?? window.innerHeight;
+    const cap = composerEditorCap({
+      expanded,
+      hasImage: Boolean(el.querySelector("img")),
+      threadHeight,
+      collapsed: maxComposerHeight,
+      expandedMin: expandedComposerMin,
+      expandedMax: 640,
+    });
     const scrollTop = el.scrollTop;
     // A capped draft already reports its full height through scrollHeight.
     // Setting height to auto here resets scrollTop to 0.
     const scrolling = el.scrollHeight > el.clientHeight + 1;
     let natural: number;
     if (scrolling) {
-      natural = Math.max(el.scrollHeight, 36);
+      natural = Math.max(el.scrollHeight, composerRestHeight);
     } else {
       el.style.transition = "none";
       el.style.maxHeight = "none";
       el.style.overflowY = "hidden";
       el.style.height = "auto";
-      natural = Math.max(el.scrollHeight, 36);
+      natural = Math.max(el.scrollHeight, composerRestHeight);
     }
     const next = expanded ? cap : Math.min(natural, cap);
     const overflowY = natural > next + 1 ? "overlay" : "hidden";
-    if (scrolling && Math.abs(from - next) <= 0.5 && el.style.overflowY === overflowY) {
+    if (!contained && scrolling && Math.abs(from - next) <= 0.5 && el.style.overflowY === overflowY) {
       if (Math.abs(el.scrollTop - scrollTop) > 1) el.scrollTop = scrollTop;
+      if (!instant) el.style.transition = "";
       return;
     }
     if (scrolling) {
@@ -884,10 +922,11 @@ export function Composer({
     el.style.height = `${next}px`;
     el.style.overflowY = overflowY;
     if (Math.abs(el.scrollTop - scrollTop) > 1) el.scrollTop = scrollTop;
-    if (!animate) {
+    if (!animate && !instant) {
       void el.offsetHeight;
       el.style.transition = "";
     }
+    publishContained();
   };
 
   const restoreLineScroll = () => {
@@ -989,6 +1028,84 @@ export function Composer({
     refreshSlash();
     refreshMention();
   };
+
+  const fitInsertedImages = (root: HTMLElement) => {
+    watchComposerImageFit(
+      root,
+      () => {
+        const sample = root.querySelector("img");
+        if (!(sample instanceof HTMLImageElement)) return { maxWidth: 0, maxHeight: 0 };
+        return editorImageLimit(root, sample, {
+          expanded,
+          collapsed: maxComposerHeight,
+          expandedMin: expandedComposerMin,
+          expandedMax: 640,
+        });
+      },
+      () => emitChange(),
+    );
+  };
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (imageResize.current) return;
+      const root = ref.current;
+      const target = event.target;
+      if (!(target instanceof Element)) {
+        imagePick.current += 1;
+        setSizedImage(null);
+        return;
+      }
+      if (target.closest(".composer-img-frame")) return;
+      const img = target.closest("img");
+      if (root && img instanceof HTMLImageElement && root.contains(img)) {
+        event.preventDefault();
+        pointerFocus.current = true;
+        root.focus({ preventScroll: true });
+        const pick = ++imagePick.current;
+        const selectImage = () => {
+          if (imagePick.current !== pick || !img.isConnected) return;
+          const range = document.createRange();
+          range.selectNode(img);
+          const selection = window.getSelection();
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        };
+        selectImage();
+        setSizedImage(img);
+        window.requestAnimationFrame(selectImage);
+        return;
+      }
+      imagePick.current += 1;
+      setSizedImage(null);
+    };
+    const onDragStart = (event: DragEvent) => {
+      const root = ref.current;
+      if (root && event.target instanceof HTMLImageElement && root.contains(event.target)) event.preventDefault();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("dragstart", onDragStart, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("dragstart", onDragStart, true);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sizedImage) return;
+    const onSelect = () => {
+      if (imageResize.current) return;
+      if (!sizedImage.isConnected) {
+        setSizedImage(null);
+        return;
+      }
+      const selection = window.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      if (!range || !rangeKeepsComposerImage(range, sizedImage)) setSizedImage(null);
+    };
+    document.addEventListener("selectionchange", onSelect);
+    return () => document.removeEventListener("selectionchange", onSelect);
+  }, [sizedImage]);
 
   const slashItems = slashEnabled && slashQueryText != null
     ? slashMenuItems({
@@ -1503,6 +1620,7 @@ export function Composer({
         sel?.addRange(range);
       }
       insertHtmlInEditor(root, images.map((file) => pastedImageTag(file.dataURL, file.name)).join(""));
+      fitInsertedImages(root);
       emitChange();
     }
     if (!others.length || !onPendingAttachmentsChange) return;
@@ -1520,6 +1638,7 @@ export function Composer({
     attachOverride.current = false;
   };
 
+  const runModifiedSendRef = useRef<() => void>(() => {});
   const reviewData = useReviewWindow();
   const reviewDraft =
     reviewKey && accountId ? (reviewData.composer[reviewKey] ?? composerReview(reviewKey, accountId)) : null;
@@ -1532,7 +1651,7 @@ export function Composer({
   }, [reviewKey, accountId, reviewDraft]);
 
   useEffect(() => {
-    if (!reviewKey || !accountId || !onSendReviewed) return;
+    if (!reviewKey || !accountId) return;
     const onKey = (event: KeyboardEvent) => {
       if (isRecordingShortcut()) return;
       if (document.querySelector(".settings-modal, .command-palette, .keyboard-help")) return;
@@ -1545,30 +1664,34 @@ export function Composer({
       if (eventMatchesShortcut(event, "sendWithReview")) {
         event.preventDefault();
         event.stopPropagation();
-        const bodyReady = sendWithoutBody || editorCanSend(value, pendingAttachments.length);
-        if (!bodyReady || !hasRecipient(addressing)) return;
-        const current = composerReview(reviewKey, accountId);
-        if (!reviewReady(accountId, current)) return;
-        if (!current.enabled) setComposerReview(reviewKey, accountId, { enabled: true });
-        onSendReviewed();
+        runModifiedSendRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [reviewKey, accountId, onSendReviewed, value, addressing, pendingAttachments.length, sendWithoutBody]);
+  }, [reviewKey, accountId]);
 
   const sendReady =
     (sendWithoutBody || editorCanSend(value, pendingAttachments.length)) && hasRecipient(addressing);
 
+  const followUpRef = useRef<ModifiedSendFollowUp | undefined>(undefined);
+
   const deliver = () => {
     if (!sendReady) return;
-    if (reviewOn) onSendReviewed?.();
+    const followUp = followUpRef.current;
+    followUpRef.current = undefined;
+    if (followUp) onSend(followUp);
+    else if (reviewOn) onSendReviewed?.();
     else onSend();
   };
 
-  const trySend = () => {
+  const trySend = (followUp?: ModifiedSendFollowUp) => {
+    followUpRef.current = followUp;
     if (noticeKey) clearComposerSendFailure(noticeKey);
-    if (!sendReady) return;
+    if (!sendReady) {
+      followUpRef.current = undefined;
+      return;
+    }
     if (
       pendingAttachments.length === 0 &&
       shouldWarnForgottenAttachment(editorPlainText(value)) &&
@@ -1613,6 +1736,24 @@ export function Composer({
   discardOpenRef.current = discardOpen;
   const parkedRef = useRef(parked);
   parkedRef.current = parked;
+  runModifiedSendRef.current = () => {
+    const action = getAppPrefs().modifiedSend;
+    if (action !== "review") {
+      setParked(false);
+      trySendRef.current(action);
+      return;
+    }
+    const key = reviewKeyRef.current;
+    const account = accountIdRef.current;
+    const send = onSendReviewedRef.current;
+    if (!key || !account || !send) return;
+    const bodyReady = sendWithoutBody || editorCanSend(value, pendingAttachments.length);
+    if (!bodyReady || !hasRecipient(addressing)) return;
+    const current = composerReview(key, account);
+    if (!reviewReady(account, current)) return;
+    if (!current.enabled) setComposerReview(key, account, { enabled: true });
+    send();
+  };
 
   const rememberOrigin = (event: { relatedTarget: EventTarget | null; currentTarget: Node }) => {
     const prev = event.relatedTarget;
@@ -1697,14 +1838,8 @@ export function Composer({
         return;
       }
       if (name === "send-reviewed") {
-        const key = reviewKeyRef.current;
-        const account = accountIdRef.current;
-        const send = onSendReviewedRef.current;
-        if (!key || !account || !send) return;
-        const current = composerReview(key, account);
-        if (!reviewReady(account, current)) return;
-        if (!current.enabled) setComposerReview(key, account, { enabled: true });
-        send();
+        setParked(false);
+        runModifiedSendRef.current();
         return;
       }
       if (name === "draft-reply") {
@@ -2351,6 +2486,7 @@ export function Composer({
                   const clean = htmlNow ? sanitizePastedHtml(htmlNow) : "";
                   if (clean) {
                     insertHtmlInEditor(root, clean);
+                    fitInsertedImages(root);
                     emitChange();
                     return;
                   }
@@ -2367,6 +2503,7 @@ export function Composer({
                 if (clean) {
                   e.preventDefault();
                   insertHtmlInEditor(root, clean);
+                  fitInsertedImages(root);
                   emitChange();
                   return;
                 }
@@ -2649,6 +2786,31 @@ export function Composer({
               }
             }}
           />
+          {sizedImage && ref.current ? (
+            <ComposerImageFrame
+              editor={ref.current}
+              image={sizedImage}
+              limit={() =>
+                editorImageLimit(ref.current!, sizedImage, {
+                  expanded,
+                  collapsed: maxComposerHeight,
+                  expandedMin: expandedComposerMin,
+                  expandedMax: 640,
+                })
+              }
+              onLive={() => resize(false, true)}
+              onHold={() => {
+                imageResize.current = true;
+                history.current.hold();
+              }}
+              onCommit={(changed) => {
+                imageResize.current = false;
+                history.current.release();
+                if (changed) emitChange();
+              }}
+              onGone={() => setSizedImage((current) => (current === sizedImage ? null : current))}
+            />
+          ) : null}
           </div>
         </form>
         {showsMergeTagBar ? (

@@ -1,3 +1,4 @@
+import { otpCodeInNotice, otpCopiedBody } from "../electron/otpNotice.ts";
 import { desktopAPI, type NotificationShowResult } from "./desktopApi";
 import {
   conversationTitle,
@@ -138,6 +139,26 @@ export function ingestMailDelta(input: {
   for (const id of changedKnown) knownIDs.add(id);
 }
 
+async function copyOtpCode(code: string): Promise<boolean> {
+  const api = desktopAPI();
+  if (api?.copyOtp) {
+    try {
+      return (await api.copyOtp(code)) === true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(code);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 async function notifyNewMail(
   input: {
     accountEmail: string | null;
@@ -149,8 +170,10 @@ async function notifyNewMail(
 ) {
   const policy = (await desktopAPI()?.notificationPolicy?.()) ?? null;
   const windowFocused = typeof document !== "undefined" && document.hasFocus();
-  if (!shouldShowLocalMailBanner(policy, windowFocused)) return;
-  if (!(await desktopNotificationsAllowed())) return;
+  const showLocal = shouldShowLocalMailBanner(policy, windowFocused);
+  const appleBanner = Boolean(policy?.remote) && !windowFocused && !policy?.focused;
+  if (!showLocal && !appleBanner) return;
+  if (showLocal && !(await desktopNotificationsAllowed())) return;
   const self = input.accountEmail?.toLowerCase() ?? "";
   const selfEmails = new Set(self ? [self] : []);
   let posted = 0;
@@ -188,9 +211,14 @@ async function notifyNewMail(
       html: latest.rawHtmlBody || latest.htmlBody,
     });
     const extra = fresh.length - 1;
-    let body = esign ? esignListLine(esign) : previewFor(latest);
-    if (extra === 1) body = `${body}\n+1 more message`;
-    else if (extra > 1) body = `${body}\n+${extra} more messages`;
+    const code = esign ? null : otpCodeInNotice(conversation.subject, latest.body);
+    const copied = code ? await copyOtpCode(code) : false;
+    let body = copied && code ? otpCopiedBody(code) : esign ? esignListLine(esign) : previewFor(latest);
+    if (!copied) {
+      if (extra === 1) body = `${body}\n+1 more message`;
+      else if (extra > 1) body = `${body}\n+${extra} more messages`;
+    }
+    if (!showLocal) continue;
     const docTitle = conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
     await showNativeNotification({
       title: esign ? esignSenderName(latest.fromName, latest.from) : sender.name,

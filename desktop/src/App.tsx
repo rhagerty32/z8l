@@ -432,7 +432,7 @@ export function App() {
       }
 
       if (eventMatchesShortcut(e, "searchMail")) {
-        if (typing || e.repeat || goOpen) return;
+        if (typing || e.repeat || goOpen || state.settingsOpen) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
         e.preventDefault();
         if (!paletteOpen) paletteReturn.current = rememberCommandPaletteOpener();

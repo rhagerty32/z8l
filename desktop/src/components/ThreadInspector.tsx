@@ -9,6 +9,7 @@ import { initialsFrom } from "../person";
 import { shownThreadMessages } from "../reactionRules";
 import { actions, conversationWaitingStatus, useAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
+import { sidebarUserLabels } from "../todo";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Message, Person } from "../types";
@@ -248,7 +249,7 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
         ]
       : threadMessages,
   );
-  const labels = state.gmailLabels;
+  const labels = sidebarUserLabels(state.gmailLabels);
   const applied = new Set(conversation.userLabelIDs ?? []);
   const muted = isThreadMuted(conversation.id);
   const waiting = conversationWaitingStatus(conversation, state);

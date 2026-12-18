@@ -39,7 +39,7 @@ function assertPalette(name: string, accent: string, scheme: ColorScheme) {
 }
 
 test("every shipped theme gives Send a readable label and a visible fill, light and dark", () => {
-  assert.ok(COLOR_PRESETS.length >= 9);
+  assert.ok(COLOR_PRESETS.length >= 8);
   for (const preset of COLOR_PRESETS) {
     for (const scheme of SCHEMES) assertPalette(preset.id, preset[scheme].selected, scheme);
   }

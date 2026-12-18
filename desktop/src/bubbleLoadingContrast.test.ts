@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { COLOR_PRESETS, contrastRatio } from "./colorTheme.ts";
+import { COLOR_PRESETS, contrastRatio, hexToRgb } from "./colorTheme.ts";
 
 const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 const themeSource = readFileSync(new URL("./colorTheme.ts", import.meta.url), "utf8");
@@ -18,6 +18,17 @@ function token(body: string, name: string, scope: string): string {
   const value = match[1]!.trim();
   const ref = /^var\((--[\w-]+)\)$/.exec(value);
   return ref ? token(body, ref[1]!, scope) : value;
+}
+
+/** `color-mix(in srgb, #fff 8%, var(--theme-nav, var(--bg)))` against a theme background. */
+function threadSurface(value: string, base: string): string {
+  const mix = /^color-mix\(in srgb,\s*(#[0-9a-fA-F]{3,8})\s+([\d.]+)%\s*,\s*var\(--theme-nav,\s*var\(--bg\)\)\)$/.exec(value);
+  if (!mix) return value;
+  const tint = hexToRgb(mix[1]!)!;
+  const from = hexToRgb(base)!;
+  const amount = Number(mix[2]) / 100;
+  const channel = (a: number, b: number) => Math.round(a * (1 - amount) + b * amount).toString(16).padStart(2, "0");
+  return `#${channel(from.r, tint.r)}${channel(from.g, tint.g)}${channel(from.b, tint.b)}`;
 }
 
 function rule(selector: string): string {
@@ -51,10 +62,20 @@ test("Loading the rest is at least 4.5:1 in light and dark for every shipped the
   for (const { scheme, selector } of SCHEMES) {
     const body = block(selector);
     const fg = token(body, "--text-2", selector);
-    const bg = token(body, "--bg-thread", selector);
+    const thread = token(body, "--bg-thread", selector);
+    const list = token(body, "--bg-list", selector);
+    assert.equal(list, thread, `${selector}: the thread list and the thread pane share one well`);
     for (const preset of COLOR_PRESETS) {
+      const base = scheme === "dark" ? preset[scheme].navigation : token(body, "--bg", selector);
+      const bg = threadSurface(thread, base);
       const ratio = contrastRatio(fg, bg);
       assert.ok(ratio >= 4.5, `${preset.name} ${scheme} (${selector}): ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
+      if (scheme === "dark") {
+        const well = hexToRgb(bg)!;
+        const ground = hexToRgb(base)!;
+        const lighter = well.r + well.g + well.b > ground.r + ground.g + ground.b;
+        assert.ok(lighter, `${preset.name}: the well ${bg} is lighter than the background ${base}`);
+      }
     }
   }
 });

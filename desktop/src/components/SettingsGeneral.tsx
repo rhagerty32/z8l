@@ -1,11 +1,14 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
   type ReactNode,
 } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   addMutedSender,
   normalizedMuteRule,
@@ -13,14 +16,13 @@ import {
   removeMutedSender,
   requestDesktopNotifications,
   setThreadMuted,
+  MODIFIED_SEND_ACTIONS,
   useAppPrefs,
   WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
 import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
-import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
-import { isUiPreviewEnv, updatePreview } from "../uiPreview";
-import { updateRowView } from "../updateRow";
+import { desktopAPI } from "../desktopApi";
 import { defaultInboxNav } from "../inboxSort";
 import { settingsFindId } from "../settingsKeyboard";
 import { ReviewFieldMenu } from "./ReviewBar";
@@ -38,10 +40,15 @@ function rowKey(list: GeneralList, id: string) {
 export function SettingsGeneral({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
   const paneRef = useRef<HTMLDivElement>(null);
+  const generalBodyRef = useRef<HTMLDivElement>(null);
+  const generalScroll = useRef(0);
   const muteInputRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const [page, setPage] = useState<GeneralList | null>(null);
   const [muteDraft, setMuteDraft] = useState("");
   const [focused, setFocused] = useState<{ list: GeneralList; id: string } | null>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const linkRefs = useRef(new Map<GeneralList, HTMLButtonElement>());
   const [notifyPermission, setNotifyPermission] = useState<NotificationPermission>(() =>
     desktopAPI()?.showNotification
       ? "default"
@@ -94,8 +101,45 @@ export function SettingsGeneral({ state }: { state: AppState }) {
     action?.click();
   };
 
+  const restoreLink = useRef<GeneralList | null>(null);
+  const openMutePage = (next: GeneralList) => {
+    generalScroll.current = generalBodyRef.current?.scrollTop ?? generalScroll.current;
+    setFocused(null);
+    setPage(next);
+  };
+  const closePage = useCallback(() => {
+    restoreLink.current = page;
+    setMuteDraft("");
+    setFocused(null);
+    setPage(null);
+  }, [page]);
+
+  useLayoutEffect(() => {
+    if (page) {
+      backRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const body = generalBodyRef.current;
+    const list = restoreLink.current;
+    if (list) {
+      restoreLink.current = null;
+      linkRefs.current.get(list)?.focus({ preventScroll: true });
+    }
+    if (body) body.scrollTop = generalScroll.current;
+  }, [page]);
+
   useEffect(() => {
-    if (!drafting) return;
+    const input = paneRef.current?.closest(".settings-modal")?.querySelector<HTMLInputElement>(".settings-modal-filter input");
+    if (!input) return;
+    const onInput = () => {
+      if (input.value.trim()) setPage(null);
+    };
+    input.addEventListener("input", onInput);
+    return () => input.removeEventListener("input", onInput);
+  }, []);
+
+  useEffect(() => {
+    if (!page && !drafting) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -103,12 +147,16 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       if (!target || !paneRef.current?.contains(target)) return;
       event.preventDefault();
       event.stopPropagation();
-      setMuteDraft("");
-      queueMicrotask(() => muteInputRef.current?.focus({ preventScroll: true }));
+      if (drafting) {
+        setMuteDraft("");
+        queueMicrotask(() => muteInputRef.current?.focus({ preventScroll: true }));
+        return;
+      }
+      closePage();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [drafting, muteDraft]);
+  }, [closePage, drafting, page]);
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -164,7 +212,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   return (
     <div
       ref={paneRef}
-      className={drafting ? "settings-general is-editing" : "settings-general"}
+      className={["settings-general", drafting ? "is-editing" : "", page ? "is-subpage" : ""].filter(Boolean).join(" ")}
       onKeyDown={onPaneKeyDown}
       onBlur={(event) => {
         const next = event.relatedTarget;
@@ -172,13 +220,14 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         setFocused(null);
       }}
     >
+      <div className="settings-general-main" hidden={page !== null}>
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Notifications, updates, mutes, and mailboxes.</p>
+          <p>Notifications, mutes, and mailboxes.</p>
         </div>
       </header>
-      <div className="settings-body settings-general-body">
+      <div ref={generalBodyRef} className="settings-body settings-general-body">
         <GeneralSection
           kicker="Notifications"
           note="Your own sends are skipped. With this on, a background watcher still banners after you quit, including ⌘Q, about once a minute. macOS may ask you to allow the login item. Send a test banner here. The first run should prompt for permission in System Settings."
@@ -226,6 +275,28 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         </GeneralSection>
 
         <GeneralSection
+          kicker="Modified send"
+          note="⇧⌘↵ sends, then runs this action. ⌘↵ still sends the draft. The default is Send with review."
+          extra={
+            <ReviewFieldMenu
+              className="is-settings"
+              label="Modified send"
+              showLabel={false}
+              value={prefs.modifiedSend}
+              options={MODIFIED_SEND_ACTIONS.map((option) => ({
+                id: option.id,
+                label: option.title,
+                detail: option.detail,
+              }))}
+              onChange={(id) => {
+                const choice = MODIFIED_SEND_ACTIONS.find((option) => option.id === id);
+                if (choice) patchAppPrefs({ modifiedSend: choice.id });
+              }}
+            />
+          }
+        />
+
+        <GeneralSection
           kicker="Compose"
           note="An @ name adds that person to Cc. With this on, deleting that name removes them from Cc. A person who was already on Cc stays."
         >
@@ -240,33 +311,41 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <LocalSearchSetting />
 
-        <GeneralSection
-          kicker="Muted threads"
-          note="Mute a thread from the inspector or its context menu. Muted threads stay unread but never banner."
-        >
-          {mutedThreads.length === 0 ? (
-            <EmptyState
-              title="No muted threads"
-              detail="Mute from the inspector or a thread’s context menu."
-            />
-          ) : (
-            <ul className="general-list">
-              {mutedThreads.map((item) => (
-                <GeneralListRow
-                  key={item.id}
-                  list="muted-threads"
-                  id={item.id}
-                  selected={focused?.list === "muted-threads" && focused.id === item.id}
-                  rowRefs={rowRefs}
-                  onFocus={() => setFocused({ list: "muted-threads", id: item.id })}
-                  actionLabel="Unmute"
-                  onAction={() => setThreadMuted(item.id, false)}
-                >
-                  <span className="general-list-title">{item.title}</span>
-                </GeneralListRow>
-              ))}
-            </ul>
-          )}
+        <GeneralSection kicker="Mutes" note="Muted threads and muted senders never banner.">
+          <div className="general-mute-links">
+            <button
+              type="button"
+              className="general-mute-link"
+              data-settings-find={settingsFindId("Muted threads")}
+              ref={(el) => {
+                if (el) linkRefs.current.set("muted-threads", el);
+                else linkRefs.current.delete("muted-threads");
+              }}
+              onClick={() => openMutePage("muted-threads")}
+            >
+              <span className="general-mute-link-copy">
+                <strong>Muted threads</strong>
+                <span>{muteLinkDetail(mutedThreads.length, "thread", "threads")}</span>
+              </span>
+              <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="general-mute-link"
+              data-settings-find={settingsFindId("Muted senders")}
+              ref={(el) => {
+                if (el) linkRefs.current.set("muted-senders", el);
+                else linkRefs.current.delete("muted-senders");
+              }}
+              onClick={() => openMutePage("muted-senders")}
+            >
+              <span className="general-mute-link-copy">
+                <strong>Muted senders</strong>
+                <span>{muteLinkDetail(prefs.mutedSenders.length, "sender", "senders")}</span>
+              </span>
+              <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
+            </button>
+          </div>
         </GeneralSection>
 
         <GeneralSection
@@ -311,62 +390,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         ) : null}
 
         <GeneralSection
-          kicker="Muted senders"
-          note="Mute an address or a whole domain with @company.com."
-        >
-          {prefs.mutedSenders.length === 0 ? (
-            <EmptyState
-              title="No muted senders"
-              detail="Add an address or @domain below."
-            />
-          ) : (
-            <ul className="general-list">
-              {prefs.mutedSenders.map((rule) => (
-                <GeneralListRow
-                  key={rule}
-                  list="muted-senders"
-                  id={rule}
-                  selected={focused?.list === "muted-senders" && focused.id === rule}
-                  rowRefs={rowRefs}
-                  onFocus={() => setFocused({ list: "muted-senders", id: rule })}
-                  actionLabel="Remove"
-                  onAction={() => removeMutedSender(rule)}
-                >
-                  <span className="general-list-title">{rule}</span>
-                </GeneralListRow>
-              ))}
-            </ul>
-          )}
-          <div className="pref-add-row general-add-row" data-general-add="muted-senders">
-            <input
-              ref={muteInputRef}
-              value={muteDraft}
-              onChange={(e) => setMuteDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (addMutedSender(muteDraft)) setMuteDraft("");
-                }
-              }}
-              placeholder="name@company.com or @company.com"
-              aria-label="Mute sender or domain"
-              spellCheck={false}
-            />
-            <button
-              className="ghost-chip pref-add-action"
-              type="button"
-              disabled={normalizedMuteRule(muteDraft) == null}
-              onClick={() => {
-                if (addMutedSender(muteDraft)) setMuteDraft("");
-              }}
-            >
-              Mute
-            </button>
-          </div>
-        </GeneralSection>
-
-        <GeneralSection
           kicker="Sent mailbox"
           note="Sent mail stays in the inbox by default, like a chat. Turn this on for a separate Sent folder."
           extra={
@@ -383,101 +406,150 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           }
         />
 
-        <UpdatesSection />
       </div>
+      </div>
+      {page ? (
+        <MuteSettingsPage
+          page={page}
+          backRef={backRef}
+          onBack={closePage}
+          mutedThreads={mutedThreads}
+          senders={prefs.mutedSenders}
+          focused={focused}
+          setFocused={setFocused}
+          rowRefs={rowRefs}
+          muteDraft={muteDraft}
+          setMuteDraft={setMuteDraft}
+          muteInputRef={muteInputRef}
+        />
+      ) : null}
     </div>
   );
 }
 
-function UpdatesSection() {
-  const [status, setStatus] = useState<AppUpdateStatus | null>(() => updatePreview());
-  const [pending, setPending] = useState(false);
+function muteLinkDetail(count: number, singular: string, plural: string) {
+  if (count === 0) return `No ${plural}`;
+  if (count === 1) return `1 ${singular}`;
+  return `${count} ${plural}`;
+}
 
-  useEffect(() => {
-    const api = desktopAPI();
-    let live = true;
-    void api?.appVersion?.().then((info) => {
-      // A status event can beat this first read when Settings opens mid-download. Keep the newer one.
-      if (live) setStatus((current) => current ?? info);
-    });
-    const cancel =
-      api?.onUpdateStatus?.((next) => {
-        setStatus(next);
-        setPending(false);
-      }) ?? (() => {});
-    // UI preview only: the screenshot harness replays updater events as window events.
-    const preview = (event: Event) => {
-      setStatus((event as CustomEvent<AppUpdateStatus>).detail);
-      setPending(false);
-    };
-    if (isUiPreviewEnv()) window.addEventListener("z8l-preview-update", preview);
-    return () => {
-      live = false;
-      cancel();
-      if (isUiPreviewEnv()) window.removeEventListener("z8l-preview-update", preview);
-    };
-  }, []);
-
-  const view = updateRowView(status, pending);
-
-  async function act() {
-    const api = desktopAPI();
-    if (view.button.disabled || !view.button.action) return;
-    try {
-      if (view.button.action === "install") {
-        if (!api?.installUpdate) return;
-        setStatus(await api.installUpdate());
-        return;
-      }
-      if (!api?.checkForUpdates || !status?.packaged) return;
-      setPending(true);
-      setStatus(await api.checkForUpdates());
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Couldn't check for updates.";
-      setStatus((current) => ({
-        phase: "error",
-        version: current?.version ?? "",
-        current: current?.current ?? "",
-        packaged: current?.packaged ?? true,
-        message,
-      }));
-    } finally {
-      setPending(false);
-    }
-  }
-
+function MuteSettingsPage({
+  page,
+  backRef,
+  onBack,
+  mutedThreads,
+  senders,
+  focused,
+  setFocused,
+  rowRefs,
+  muteDraft,
+  setMuteDraft,
+  muteInputRef,
+}: {
+  page: GeneralList;
+  backRef: MutableRefObject<HTMLButtonElement | null>;
+  onBack: () => void;
+  mutedThreads: { id: string; title: string }[];
+  senders: string[];
+  focused: { list: GeneralList; id: string } | null;
+  setFocused: (next: { list: GeneralList; id: string } | null) => void;
+  rowRefs: MutableRefObject<Map<string, HTMLLIElement>>;
+  muteDraft: string;
+  setMuteDraft: (next: string) => void;
+  muteInputRef: MutableRefObject<HTMLInputElement | null>;
+}) {
+  const threads = page === "muted-threads";
+  const title = threads ? "Muted threads" : "Muted senders";
+  const note = threads
+    ? "Mute a thread from the inspector or its context menu. Muted threads stay unread but never banner."
+    : "Mute an address or a whole domain with @company.com.";
   return (
-    <GeneralSection
-      kicker="Updates"
-      note={view.note}
-      noteWarn={view.warn}
-      extra={
-        <button
-          className={view.button.primary ? "ghost-chip is-primary" : "ghost-chip"}
-          type="button"
-          disabled={view.button.disabled}
-          onClick={() => void act()}
-        >
-          {view.button.label}
-        </button>
-      }
-    >
-      {view.bar ? (
-        <div
-          className={view.bar.fraction === null ? "update-progress is-indeterminate" : "update-progress"}
-          role="progressbar"
-          aria-label={view.bar.label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          {...(view.bar.fraction === null ? {} : { "aria-valuenow": Math.round(view.bar.fraction * 100) })}
-        >
-          <span
-            className="update-progress-fill"
-            style={view.bar.fraction === null ? undefined : { transform: `scaleX(${view.bar.fraction})` }}
-          />
+    <>
+      <header className="settings-header">
+        <div>
+          <button ref={backRef} type="button" className="settings-page-back" onClick={onBack}>
+            <ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
+            General
+          </button>
+          <h2>{title}</h2>
+          <p>{note}</p>
         </div>
-      ) : null}
-    </GeneralSection>
+      </header>
+      <div className="settings-body settings-general-body" data-settings-find={settingsFindId(title)}>
+        {threads ? (
+          mutedThreads.length === 0 ? (
+            <EmptyState title="No muted threads" detail="Mute from the inspector or a thread’s context menu." />
+          ) : (
+            <ul className="general-list">
+              {mutedThreads.map((item) => (
+                <GeneralListRow
+                  key={item.id}
+                  list="muted-threads"
+                  id={item.id}
+                  selected={focused?.list === "muted-threads" && focused.id === item.id}
+                  rowRefs={rowRefs}
+                  onFocus={() => setFocused({ list: "muted-threads", id: item.id })}
+                  actionLabel="Unmute"
+                  onAction={() => setThreadMuted(item.id, false)}
+                >
+                  <span className="general-list-title">{item.title}</span>
+                </GeneralListRow>
+              ))}
+            </ul>
+          )
+        ) : (
+          <>
+            {senders.length === 0 ? (
+              <EmptyState title="No muted senders" detail="Add an address or @domain below." />
+            ) : (
+              <ul className="general-list">
+                {senders.map((rule) => (
+                  <GeneralListRow
+                    key={rule}
+                    list="muted-senders"
+                    id={rule}
+                    selected={focused?.list === "muted-senders" && focused.id === rule}
+                    rowRefs={rowRefs}
+                    onFocus={() => setFocused({ list: "muted-senders", id: rule })}
+                    actionLabel="Remove"
+                    onAction={() => removeMutedSender(rule)}
+                  >
+                    <span className="general-list-title">{rule}</span>
+                  </GeneralListRow>
+                ))}
+              </ul>
+            )}
+            <div className="pref-add-row general-add-row" data-general-add="muted-senders">
+              <input
+                ref={muteInputRef}
+                value={muteDraft}
+                onChange={(e) => setMuteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (addMutedSender(muteDraft)) setMuteDraft("");
+                  }
+                }}
+                placeholder="name@company.com or @company.com"
+                aria-label="Mute sender or domain"
+                spellCheck={false}
+              />
+              <button
+                className="ghost-chip pref-add-action"
+                type="button"
+                disabled={normalizedMuteRule(muteDraft) == null}
+                onClick={() => {
+                  if (addMutedSender(muteDraft)) setMuteDraft("");
+                }}
+              >
+                Mute
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 

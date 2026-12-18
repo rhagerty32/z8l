@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
@@ -34,6 +34,7 @@ import { createTypingPresence } from "./typingPresence.js";
 preferHybridTlsKeyExchange();
 
 import { apnsRegistered, markApnsQuiet, setApnsPresence, startApns } from "./apns.js";
+import { isOtpCode } from "./otpNotice.js";
 import {
   deliverConversationOpen,
   notificationAccess,
@@ -76,6 +77,16 @@ import {
   type SlackSendPayload,
 } from "./slackApi.js";
 import { cancelSlackSignIn, signInWithSlack, slackOAuthConfigured } from "./slackOAuth.js";
+import {
+  attachLinearIssue,
+  browseLinear,
+  createLinearIssue,
+  disconnectLinear,
+  linearStatus,
+  type LinearAttachInput,
+  type LinearCreateInput,
+} from "./linearApi.js";
+import { cancelLinearSignIn, linearOAuthConfigured, signInWithLinear } from "./linearOAuth.js";
 import { mailStore, prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
@@ -795,6 +806,18 @@ function registerIpc() {
     listSlackConversations(String(query ?? "")),
   );
   ipcMain.handle("z8l:slack-send", (_event, payload: SlackSendPayload) => sendEmailToSlack(payload));
+  ipcMain.handle("z8l:linear-status", () => linearStatus(linearOAuthConfigured()));
+  ipcMain.handle("z8l:linear-connect", async () => {
+    await signInWithLinear();
+    return linearStatus(linearOAuthConfigured());
+  });
+  ipcMain.handle("z8l:linear-disconnect", () => disconnectLinear());
+  ipcMain.handle("z8l:linear-cancel", () => {
+    cancelLinearSignIn();
+  });
+  ipcMain.handle("z8l:linear-browse", (_event, query: string) => browseLinear(String(query ?? "")));
+  ipcMain.handle("z8l:linear-attach", (_event, input: LinearAttachInput) => attachLinearIssue(input));
+  ipcMain.handle("z8l:linear-create", (_event, input: LinearCreateInput) => createLinearIssue(input));
   ipcMain.handle("z8l:display-portrait", (event) => {
     const win = windowFrom(event);
     return win ? windowDisplayPortrait(win) : false;
@@ -881,6 +904,11 @@ function registerIpc() {
   });
   ipcMain.on("z8l:opened-conversation", (event, id: unknown) => {
     if (event.sender === liveMainWindow()?.webContents && typeof id === "string") notificationOpens.acknowledge(id);
+  });
+  ipcMain.handle("z8l:copy-otp", (_event, code: unknown) => {
+    if (typeof code !== "string" || !isOtpCode(code)) return false;
+    clipboard.writeText(code);
+    return true;
   });
   ipcMain.handle("z8l:show-notification", (_event, payload: DesktopNotificationPayload) => {
     if (!payload || typeof payload.title !== "string" || typeof payload.body !== "string") {

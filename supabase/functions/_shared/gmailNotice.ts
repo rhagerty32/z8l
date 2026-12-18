@@ -1,6 +1,7 @@
 import type { FetchLike } from "./google.ts";
+import { otpCodeInNotice, otpCopiedBody } from "./otpNotice.ts";
 
-export type MailNotice = { sender: string; subject: string; threadId: string };
+export type MailNotice = { sender: string; subject: string; threadId: string; snippet: string };
 
 export type GoogleOauth = { clientId: string; clientSecret: string };
 
@@ -18,13 +19,15 @@ export function senderName(fromHeader: string): string {
   return trimmed;
 }
 
-export function mailAlert(sender: string, subject: string, threadId: string): Record<string, unknown> {
+export function mailAlert(sender: string, subject: string, threadId: string, snippet = ""): Record<string, unknown> {
+  const code = otpCodeInNotice(subject, snippet);
   return {
     aps: {
-      alert: { title: sender, body: subject || "New message" },
+      alert: { title: sender, body: code ? otpCopiedBody(code) : subject || "New message" },
       sound: "default",
     },
     threadId,
+    ...(code ? { otp: code } : {}),
   };
 }
 
@@ -86,6 +89,7 @@ export async function newestMailNotice(fetch: FetchLike, accessToken: string, st
   if (!message.ok) throw new Error(`gmail message failed (${message.status})`);
   const body = (await message.json()) as {
     threadId?: string;
+    snippet?: string;
     payload?: { headers?: Array<{ name?: string; value?: string }> };
     labelIds?: string[];
   };
@@ -95,5 +99,6 @@ export async function newestMailNotice(fetch: FetchLike, accessToken: string, st
   const headers = body.payload?.headers ?? [];
   const from = headerValue(headers, "From");
   if (!from) return null;
-  return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message", threadId };
+  const snippet = typeof body.snippet === "string" ? body.snippet.replace(/\s+/g, " ").trim() : "";
+  return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message", threadId, snippet };
 }

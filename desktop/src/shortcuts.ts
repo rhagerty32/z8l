@@ -247,8 +247,8 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   {
     id: "sendWithReview",
     section: "composer",
-    label: "Send with review",
-    description: "Send a reviewer preview and schedule the real email. Turns review on if it is off.",
+    label: "Modified send",
+    description: "Send, then run the action from Settings › General. The default sends with review.",
     default: { key: "enter", meta: true, shift: true },
   },
   {

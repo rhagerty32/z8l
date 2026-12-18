@@ -97,7 +97,8 @@ export type SettingsFindSection =
   | "integrations"
   | "review"
   | "sidebar"
-  | "threadlist";
+  | "threadlist"
+  | "threads";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -109,6 +110,8 @@ export type SettingsFind = {
 export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Search", keywords: "local hybrid semantic gmail index" },
   { section: "general", label: "Notifications", keywords: "desktop dock banner unread count" },
+  { section: "general", label: "Modified send", keywords: "shift enter send archive unread todo mute pin done next review" },
+  { section: "general", label: "Mutes", keywords: "muted threads senders mute banner domain" },
   { section: "general", label: "Muted threads", keywords: "mute banner" },
   { section: "general", label: "Waiting", keywords: "reply sent last done" },
   { section: "general", label: "Done control", keywords: "waiting dismiss icon" },
@@ -120,13 +123,17 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Sent mailbox", keywords: "legacy sent folder" },
   { section: "team", label: "Team members", keywords: "teammates domain work email" },
   { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
+  { section: "accounts", label: "Updates", keywords: "version build check github release" },
   { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "theme", label: "Color mode", keywords: "light dark system appearance" },
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
   { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
-  { section: "theme", label: "Thread studio", keywords: "layout quotes density messages" },
-  { section: "theme", label: "Panels", keywords: "sidebar list inspector width" },
+  { section: "threads", label: "Profile pictures", keywords: "avatar photo pfp site icon face circle" },
+  { section: "threads", label: "Long runs", keywords: "collapse same sender digest auto" },
+  { section: "threads", label: "Width", keywords: "comfortable wide full column composer max width" },
+  { section: "threads", label: "Quotes", keywords: "quoted reply chips peek" },
+  { section: "threads", label: "Message length", keywords: "preview collapse long message" },
   { section: "threadlist", label: "Layout", keywords: "thread list preset classic subject first compact conversation custom rows" },
   { section: "threadlist", label: "Row", keywords: "top line sender subject preview time right edge after sender" },
   { section: "threadlist", label: "Details", keywords: "density unread dot bold background avatars initials attachment reply count read" },
@@ -141,6 +148,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "integrations", label: "Grok Bot", keywords: "grok summarize" },
   { section: "integrations", label: "HubSpot", keywords: "crm" },
   { section: "integrations", label: "Slack", keywords: "slack channel" },
+  { section: "integrations", label: "Linear", keywords: "linear issue attach create" },
 ];
 
 export function settingsFindId(label: string): string {

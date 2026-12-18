@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pushNotifications } from "electron";
+import { clipboard, pushNotifications } from "electron";
+import { isOtpCode } from "./otpNotice.js";
 import { relayConfig } from "./config.js";
 import { validAccessToken } from "./oauth.js";
 import { userDataDir } from "./paths.js";
@@ -70,7 +71,10 @@ export async function markApnsQuiet(): Promise<void> {
 export function startApns(onActivity: () => void, syncedHistoryID: () => string = () => ""): void {
   if (process.platform !== "darwin") return;
   historyID = syncedHistoryID;
-  pushNotifications.on("received-apns-notification", () => {
+  pushNotifications.on("received-apns-notification", (_event, userInfo) => {
+    const raw = userInfo.otp;
+    const code = typeof raw === "string" ? raw.trim() : typeof raw === "number" ? String(raw) : "";
+    if (isOtpCode(code)) clipboard.writeText(code);
     onActivity();
   });
   let lastProblem = "";

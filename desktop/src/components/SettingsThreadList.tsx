@@ -406,7 +406,7 @@ export function SettingsThreadList({ state }: { state: AppState }) {
     <div className="settings-general tl-pane">
       <header className="settings-header">
         <div>
-          <h2>Threads</h2>
+          <h2>Thread list</h2>
           <p>How the inbox is grouped, what a click does, and what each row shows. One setting for every account, and for vertical mode.</p>
         </div>
         {custom ? (

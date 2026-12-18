@@ -9,6 +9,7 @@ const PUBLIC_FILE = [
   "Z8L_SUPABASE_URL=https://example.supabase.co",
   "Z8L_SUPABASE_ANON_KEY=anon-public",
   "SLACK_CLIENT_ID=123.456",
+  "LINEAR_CLIENT_ID=linear-id",
 ].join("\n");
 
 test("a release keeps the public app identity and drops passwords", () => {
@@ -32,6 +33,7 @@ test("a release keeps the public app identity and drops passwords", () => {
     Z8L_SUPABASE_URL: "https://example.supabase.co",
     Z8L_SUPABASE_ANON_KEY: "anon-public",
     SLACK_CLIENT_ID: "123.456",
+    LINEAR_CLIENT_ID: "linear-id",
     GOOGLE_PICKER_API_KEY: "picker-key",
   });
 });

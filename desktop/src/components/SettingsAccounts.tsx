@@ -1,16 +1,21 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Calendar, Check, CircleUser, Clock, Info, Layers, Mail, Sparkles } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Calendar, Check, CircleUser, Clock, Info, Layers, Sparkles } from "lucide-react";
 import { spacesActions, useSpaces } from "../spaces/spacesStore";
 import "./spaces/spaces.css";
 import { stepPersonItem } from "../personPopoverNav";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
-import { desktopAPI, type GmailPushStatus } from "../desktopApi";
+import { version as appBuild } from "../../package.json";
+import { desktopAPI, type AppUpdateStatus, type GmailPushStatus } from "../desktopApi";
+import { isUiPreviewEnv, updatePreview } from "../uiPreview";
+import { updateRowView } from "../updateRow";
 import { DriveFolderPickDialog } from "./DriveFolderBrowser";
-import { DriveMark } from "./DriveMark";
+import { CalendarMark, DriveMark, GmailMark } from "./DriveMark";
 import { missingGoogleClientMessage, missingGoogleClientNote } from "../oauthSetupCopy";
 import { actions, type AppState } from "../store";
 import { settingsFindId } from "../settingsKeyboard";
 import { accountAvatarPerson } from "../format";
+import { placeAnchoredPopover } from "./ContextMenu";
 import { Avatar } from "./Avatar";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
@@ -29,6 +34,98 @@ function visibleActions(state: AppState): AccountAction[] {
   if (state.signingIn && !state.google) return ["cancel"];
   if (state.google) return ["resync", "disconnect"];
   return ["connect"];
+}
+
+function UpdatesSection() {
+  const [status, setStatus] = useState<AppUpdateStatus | null>(() => updatePreview());
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const api = desktopAPI();
+    let live = true;
+    void api?.appVersion?.().then((info) => {
+      if (live) setStatus((current) => current ?? info);
+    });
+    const cancel =
+      api?.onUpdateStatus?.((next) => {
+        setStatus(next);
+        setPending(false);
+      }) ?? (() => {});
+    const preview = (event: Event) => {
+      setStatus((event as CustomEvent<AppUpdateStatus>).detail);
+      setPending(false);
+    };
+    if (isUiPreviewEnv()) window.addEventListener("z8l-preview-update", preview);
+    return () => {
+      live = false;
+      cancel();
+      if (isUiPreviewEnv()) window.removeEventListener("z8l-preview-update", preview);
+    };
+  }, []);
+
+  const view = updateRowView(status, pending);
+  const build = status?.current || appBuild;
+
+  async function act() {
+    const api = desktopAPI();
+    if (view.button.disabled || !view.button.action) return;
+    try {
+      if (view.button.action === "install") {
+        if (!api?.installUpdate) return;
+        setStatus(await api.installUpdate());
+        return;
+      }
+      if (!api?.checkForUpdates || !status?.packaged) return;
+      setPending(true);
+      setStatus(await api.checkForUpdates());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Couldn't check for updates.";
+      setStatus((current) => ({
+        phase: "error",
+        version: current?.version ?? "",
+        current: current?.current ?? "",
+        packaged: current?.packaged ?? true,
+        message,
+      }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="account-settings-well" data-settings-find={settingsFindId("Updates")}>
+      <div className="account-settings-section-head is-split">
+        <div>
+          <h3 className="account-settings-kicker">Updates</h3>
+          <p className="account-build-number">Build {build}</p>
+          <p className={view.warn ? "account-settings-note is-warn" : "account-settings-note"}>{view.note}</p>
+        </div>
+        <button
+          className={view.button.primary ? "ghost-chip is-primary" : "ghost-chip"}
+          type="button"
+          disabled={view.button.disabled}
+          onClick={() => void act()}
+        >
+          {view.button.label}
+        </button>
+      </div>
+      {view.bar ? (
+        <div
+          className={view.bar.fraction === null ? "update-progress is-indeterminate" : "update-progress"}
+          role="progressbar"
+          aria-label={view.bar.label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          {...(view.bar.fraction === null ? {} : { "aria-valuenow": Math.round(view.bar.fraction * 100) })}
+        >
+          <span
+            className="update-progress-fill"
+            style={view.bar.fraction === null ? undefined : { transform: `scaleX(${view.bar.fraction})` }}
+          />
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 function pushLine(status: GmailPushStatus | null): string | null {
@@ -173,7 +270,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             </div>}
 
             {preview || google ? (
-              <GoogleAccountCard state={state} focused={focused} bindAction={bindAction} />
+              <GoogleAccountCard state={state} focused={focused} bindAction={bindAction} pushNote={pushLine(push)} />
             ) : signing ? (
               <div className={focused === "cancel" ? "account-identity is-selected" : "account-identity"}>
                 <span className="account-mark" aria-hidden>
@@ -206,8 +303,6 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               />
             )}
 
-            {live && pushLine(push) ? <p className="account-settings-note">{pushLine(push)}</p> : null}
-
             {state.authError ? (
               <p className="status-callout is-danger" role="alert">
                 {state.authError}
@@ -224,8 +319,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
               </p>
             ) : null}
         </section>
-        {preview || google ? <CalendarAdds /> : null}
         {google && !preview ? <SettingsBackfill state={state} /> : null}
+        <UpdatesSection />
       </div>
     </div>
   );
@@ -257,10 +352,12 @@ function GoogleAccountCard({
   state,
   focused,
   bindAction,
+  pushNote,
 }: {
   state: AppState;
   focused: AccountAction | null;
   bindAction: BindAction;
+  pushNote: string | null;
 }) {
   const preview = state.uiPreview;
   const calendar = useSpaces((s) => s.calendar);
@@ -302,9 +399,15 @@ function GoogleAccountCard({
         </div>
         <div className="sp-acc-sep" />
         <div className="sp-acc-perm">
-          <Mail aria-hidden />
+          <GmailMark size={20} />
           <div className="sp-acc-copy">
-            <span className="sp-t-settings-row">Gmail</span>
+            <span className="sp-acc-title">
+              <span className="sp-t-settings-row">Gmail</span>
+              <PermInfo label="Gmail">
+                <p>Google asks once for Gmail on this account. z8l reads, sends, and syncs mail. Tokens stay in the OS keychain.</p>
+                {pushNote ? <p>{pushNote}</p> : null}
+              </PermInfo>
+            </span>
             <span className="sp-t-hint sp-c2">{syncedLabel(state)}</span>
           </div>
           <span className="sp-acc-chip">
@@ -314,9 +417,27 @@ function GoogleAccountCard({
         </div>
         <div className="sp-acc-sep" />
         <div className="sp-acc-perm">
-          <Calendar aria-hidden />
+          <CalendarMark size={20} />
           <div className="sp-acc-copy">
-            <span className="sp-t-settings-row">Google Calendar</span>
+            <span className="sp-acc-title">
+              <span className="sp-t-settings-row">Google Calendar</span>
+              <PermInfo label="Google Calendar">
+                <p>
+                  Google asks once for calendar.events on this same account. z8l reads your events and sends Yes / Maybe / No on invites, nothing else. Your Gmail sync and local mail stay as they are. Nothing downloads again.
+                </p>
+                <ul>
+                  {CALENDAR_ADDS.map(({ icon: Icon, title, hint }) => (
+                    <li key={title}>
+                      <Icon aria-hidden />
+                      <span>
+                        <strong>{title}</strong>
+                        {hint}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </PermInfo>
+            </span>
             <span className="sp-t-hint sp-c2">
               {calendar.granted && calendar.rsvp
                 ? "Events and RSVP (calendar.events) · granted"
@@ -344,12 +465,6 @@ function GoogleAccountCard({
           {calendar.error}
         </p>
       ) : null}
-      <div className="sp-acc-notice">
-        <Info aria-hidden />
-        <span className="sp-t-hint">
-          Google asks once for calendar.events on this same account: z8l reads your events and sends Yes / Maybe / No on invites, nothing else. Your Gmail sync and local mail stay as they are; nothing downloads again.
-        </span>
-      </div>
     </>
   );
 }
@@ -382,9 +497,30 @@ function DriveAccountRow() {
     <>
       <div className="sp-acc-sep" />
       <div className="sp-acc-perm">
-        <DriveMark size={18} />
+        <DriveMark size={20} />
         <div className="sp-acc-copy">
-          <span className="sp-t-settings-row">Google Drive</span>
+          <span className="sp-acc-title">
+            <span className="sp-t-settings-row">Google Drive</span>
+            <PermInfo label="Google Drive">
+              <p>
+                Google asks once for Drive on this same account. z8l uploads a file from the right half of a thread into the folder you choose. Mail and Calendar stay as they are.
+              </p>
+              <ul>
+                <li>
+                  <span>
+                    <strong>Always</strong>
+                    Later files use the folder you chose.
+                  </span>
+                </li>
+                <li>
+                  <span>
+                    <strong>Ask every time</strong>
+                    Each file can go to a different folder.
+                  </span>
+                </li>
+              </ul>
+            </PermInfo>
+          </span>
           <span className="sp-t-hint sp-c2">
             {prefs.driveFolder
               ? `My Drive / ${prefs.driveFolder.name}`
@@ -446,26 +582,79 @@ const CALENDAR_ADDS = [
   { icon: Check, title: "RSVP and conflicts on invites", hint: "Invite cards show your day around the meeting and answer Yes / Maybe / No." },
 ];
 
-function CalendarAdds() {
+function PermInfo({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open || !buttonRef.current) return;
+    const place = () => {
+      const anchor = buttonRef.current?.getBoundingClientRect();
+      const pop = popRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      setBox(placeAnchoredPopover(anchor, pop?.width || 320, pop?.height || 180, "start"));
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (buttonRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
   return (
-    <section className="account-settings-well sp-account sp-acc-sec">
-      <div className="sp-acc-head">
-        <span className="sp-t-section">What Calendar adds</span>
-      </div>
-      <div className="sp-acc-card">
-        {CALENDAR_ADDS.map(({ icon: Icon, title, hint }, index) => (
-          <div key={title}>
-            {index ? <div className="sp-acc-sep" /> : null}
-            <div className="sp-acc-add">
-              <Icon aria-hidden />
-              <div className="sp-acc-copy">
-                <span className="sp-t-settings-row">{title}</span>
-                <span className="sp-t-hint sp-c2">{hint}</span>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={open ? "sp-acc-info is-open" : "sp-acc-info"}
+        aria-label={`About ${label}`}
+        aria-expanded={open}
+        onClick={() => setOpen((on) => !on)}
+      >
+        <Info aria-hidden />
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="sp-acc-info-pop"
+              role="dialog"
+              aria-label={label}
+              data-z8l-menu=""
+              style={box ?? { left: -9999, top: 0 }}
+            >
+              {children}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }

@@ -4,7 +4,6 @@ const SCROLLER_SELECTOR = [
   ".settings-sidebar-nav",
   ".inspector-scroll",
   "[data-slot='sidebar-content']",
-  ".thread-settings-preview-thread",
   ".raw-sheet-body",
   ".sig-canvas-scroll",
   ".sig-inspector-scroll",

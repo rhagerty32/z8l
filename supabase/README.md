@@ -186,6 +186,16 @@ supabase secrets set \
   SLACK_CLIENT_SECRET="the Slack app client secret"
 
 supabase functions deploy slack-oauth --no-verify-jwt
+
+Linear connect posts the loopback code to `linear-oauth`. The function holds the Linear secret and returns the user token.
+
+```bash
+supabase secrets set \
+  LINEAR_CLIENT_ID="the Linear app client id" \
+  LINEAR_CLIENT_SECRET="the Linear app client secret"
+
+supabase functions deploy linear-oauth --no-verify-jwt
+```
 supabase functions deploy scheduled-mail --no-verify-jwt
 ```
 

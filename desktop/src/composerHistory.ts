@@ -108,6 +108,9 @@ export type ComposerHistory = {
   reset(root: HTMLElement): void;
   /** The next DOM change is typing (coalesced) or a structured edit (its own step). */
   expect(mode: "type" | "edit"): void;
+  /** Ignore DOM changes until release, then record them as one undo step. */
+  hold(): void;
+  release(): void;
   undo(root: HTMLElement): boolean;
   redo(root: HTMLElement): boolean;
   reselect(root: HTMLElement): void;
@@ -126,6 +129,7 @@ export function createComposerHistory(): ComposerHistory {
   let scheduled = false;
   let mode: "type" | "edit" = "edit";
   let modeSet = false;
+  let held = 0;
   let lastDelta: Delta = "other";
   let closedWord = false;
   let lastAt = 0;
@@ -220,6 +224,17 @@ export function createComposerHistory(): ComposerHistory {
         mode = next;
         modeSet = true;
       }
+    },
+    hold() {
+      held += 1;
+      applying = true;
+    },
+    release() {
+      if (held === 0) return;
+      held -= 1;
+      if (held > 0) return;
+      applying = false;
+      flush();
     },
     undo(el) {
       flush();

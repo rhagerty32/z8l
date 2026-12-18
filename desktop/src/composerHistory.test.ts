@@ -98,3 +98,20 @@ test("inline code and a pair wrap are each one undo step", () => {
   assert.equal(root.querySelector("code"), null);
   history.detach();
 });
+
+test("a held drag is one undo step", () => {
+  const root = editor("photo");
+  const img = document.createElement("img");
+  root.appendChild(img);
+  const history = createComposerHistory();
+  history.attach(root);
+  history.hold();
+  img.setAttribute("width", "10");
+  img.setAttribute("width", "20");
+  history.release();
+  assert.equal(img.getAttribute("width"), "20");
+  assert.equal(history.undo(root), true);
+  assert.equal(root.querySelector("img")?.getAttribute("width") ?? null, null);
+  assert.equal(history.undo(root), false);
+  history.detach();
+});

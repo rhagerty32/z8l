@@ -86,6 +86,7 @@ export function pastedImageTag(src: string, alt: string): string {
   const img = document.createElement("img");
   img.setAttribute("src", src);
   img.setAttribute("alt", alt);
+  img.setAttribute("data-z8l-fit", "");
   return img.outerHTML;
 }
 
@@ -119,12 +120,38 @@ function appendClean(node: Node, parent: HTMLElement) {
     if (!/^(https?:|data:image\/)/i.test(src)) return;
     el.setAttribute("src", src);
     el.setAttribute("alt", node.getAttribute("alt") ?? "");
+    const width = pixelAttr(node.getAttribute("width")) ?? pixelAttr(styleDecl(node, "width"));
+    const height = pixelAttr(node.getAttribute("height")) ?? pixelAttr(styleDecl(node, "height"));
+    if (width) el.setAttribute("width", String(width));
+    if (height) el.setAttribute("height", String(height));
+    if (!width) el.setAttribute("data-z8l-fit", "");
   }
   const style = keptStyle(node.getAttribute("style"));
   if (style) el.setAttribute("style", style);
   parent.appendChild(el);
   if (tag === "img" || tag === "br" || tag === "hr") return;
   for (const child of [...node.childNodes]) appendClean(child, el);
+}
+
+function styleDecl(node: HTMLElement, key: string): string | null {
+  const style = node.getAttribute("style");
+  if (!style) return null;
+  for (const part of style.split(";")) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    if (part.slice(0, colon).trim().toLowerCase() !== key) continue;
+    return part.slice(colon + 1).trim();
+  }
+  return null;
+}
+
+function pixelAttr(value: string | null): number | null {
+  if (!value) return null;
+  const match = /^(\d+(?:\.\d+)?)(px)?$/.exec(value.trim());
+  if (!match) return null;
+  const n = Math.round(Number(match[1]));
+  if (!Number.isFinite(n) || n < 1 || n > 8000) return null;
+  return n;
 }
 
 function keptStyle(style: string | null): string {

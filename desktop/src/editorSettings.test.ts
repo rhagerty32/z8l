@@ -63,6 +63,15 @@ test("a numbered list hides the reply suggestion, and a blank draft keeps it", (
   assert.equal(replySuggestionFits("<div>1. hello</div>"), false);
 });
 
+test("a resized photo keeps its width and height in the sent HTML", () => {
+  const html = emailHtmlFromEditor(
+    `<img src="data:image/png;base64,aaa" alt="shot" width="240" height="120" style="width: 240px; height: auto; max-width: 100%;">`,
+  );
+  assert.match(html, /width="240"/);
+  assert.match(html, /height="120"/);
+  assert.match(html, /width: 240px/);
+});
+
 test("paragraphs become divs so Gmail does not join the lines", () => {
   const html = emailHtmlFromEditor("<p>Do drafts look good?</p><p><br></p><p>This is a test</p>");
   assert.equal(html.includes("<p"), false);

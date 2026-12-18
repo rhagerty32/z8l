@@ -2,7 +2,8 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { app, Notification } from "electron";
+import { app, clipboard, Notification } from "electron";
+import { otpCodeInNotice, otpCopiedBody } from "./otpNotice.js";
 import { googleConfig } from "./config.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import {
@@ -213,7 +214,7 @@ async function openDesktopApp(): Promise<void> {
   child.unref();
 }
 
-async function pollOnce(): Promise<void> {
+async function pollOnce(postBanners: boolean): Promise<void> {
   const prefs = readMailWatchPrefs();
   if (!prefs.enabled) return;
   const session = tokenStore.load();
@@ -273,7 +274,14 @@ async function pollOnce(): Promise<void> {
     if (senderMuted(from.email, prefs.mutedSenders)) continue;
     const subject = headerValue(headers, "Subject");
     const threadRef = threadID ? notificationThreadRef(email, threadID) : "";
-    postBanner(from.name || from.email, subject, (message.snippet ?? "").replace(/\s+/g, " ").trim(), threadRef);
+    const snippet = (message.snippet ?? "").replace(/\s+/g, " ").trim();
+    const code = otpCodeInNotice(subject, snippet);
+    if (code) clipboard.writeText(code);
+    if (!postBanners) {
+      if (code) log("copied a sign-in code");
+      continue;
+    }
+    postBanner(from.name || from.email, subject, code ? otpCopiedBody(code) : snippet, threadRef);
     posted += 1;
   }
   if (delta.historyId) {
@@ -293,11 +301,12 @@ export function startMailWatch(): void {
     // A click macOS handed to this process while the app is quit: start the app to open it.
     if (activationWaiting(activationPath, NOTIFICATION_OPEN_MAX_AGE_MS) && !uiAppIsRunning()) void openDesktopApp();
     if (polling) return;
-    if (uiAppIsRunning() || remotePushCoversBanners(remotePushStamp())) return;
+    if (uiAppIsRunning()) return;
+    const postBanners = !remotePushCoversBanners(remotePushStamp());
     if (lastPoll !== 0 && Date.now() - lastPoll < MAIL_WATCH_POLL_MS) return;
     polling = true;
     lastPoll = Date.now();
-    void pollOnce()
+    void pollOnce(postBanners)
       .catch((error: unknown) => {
         const detail = error instanceof Error ? error.message : String(error);
         log(detail);

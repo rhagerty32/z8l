@@ -5,9 +5,11 @@ import {
   THREAD_DENSITIES,
   THREAD_QUOTE_STYLES,
   THREAD_RUN_STYLES,
+  THREAD_WIDTHS,
   type ThreadDensity,
   type ThreadQuoteStyle,
   type ThreadRunStyle,
+  type ThreadWidth,
 } from "./threadDisplay";
 import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
@@ -40,10 +42,11 @@ import {
   type LayoutMode,
   type LayoutTrigger,
 } from "./verticalLayout";
+import { MODIFIED_SEND_ACTIONS, sanitizeModifiedSend, type ModifiedSendAction } from "./modifiedSend";
 
-export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle };
+export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle, ThreadWidth };
 export type { LayoutMode, LayoutTrigger };
-export { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES };
+export { THREAD_DENSITIES, THREAD_QUOTE_STYLES, THREAD_RUN_STYLES, THREAD_WIDTHS };
 
 export type MessagePreviewLength = "small" | "medium" | "large" | "unlimited";
 export type UnreadAccent =
@@ -89,6 +92,8 @@ export type AppPrefs = {
   threadRunStyle: ThreadRunStyle;
   threadQuoteStyle: ThreadQuoteStyle;
   threadDensity: ThreadDensity;
+  /** Max width of the open thread and the composer. */
+  threadWidth: ThreadWidth;
   threadAutoDigest: boolean;
   inboxSortMode: InboxSortMode;
   waitingEnabled: boolean;
@@ -128,7 +133,12 @@ export type AppPrefs = {
   driveFolderMode: "always" | "ask";
   /** Saved Drive folder. Null until the first upload creates or picks one. */
   driveFolder: { id: string; name: string } | null;
+  /** What ⇧⌘↵ does. ⌘↵ still sends on its own. */
+  modifiedSend: ModifiedSendAction;
 };
+
+export { MODIFIED_SEND_ACTIONS };
+export type { ModifiedSendAction };
 
 /** Appearance › Thread list switches before Settings › Thread list. Read once to migrate, never written. */
 export const LEGACY_UNREAD_KEYS = {
@@ -158,6 +168,7 @@ export const PREF_KEYS = {
   threadRunStyle: "z8l.threadRunStyle",
   threadQuoteStyle: "z8l.threadQuoteStyle",
   threadDensity: "z8l.threadDensity",
+  threadWidth: "z8l.threadWidth",
   threadAutoDigest: "z8l.threadAutoDigest",
   inboxSortMode: "z8l.inboxSortMode",
   waitingEnabled: "z8l.waitingEnabled",
@@ -182,6 +193,7 @@ export const PREF_KEYS = {
   avatarMarkFill: "z8l.avatarMarkFill",
   driveFolderMode: "z8l.driveFolderMode",
   driveFolder: "z8l.driveFolder",
+  modifiedSend: "z8l.modifiedSend",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -264,6 +276,7 @@ const DEFAULTS: AppPrefs = {
   threadRunStyle: "spine",
   threadQuoteStyle: "chips",
   threadDensity: "compact",
+  threadWidth: "comfortable",
   threadAutoDigest: true,
   inboxSortMode: "z8l",
   waitingEnabled: true,
@@ -288,6 +301,7 @@ const DEFAULTS: AppPrefs = {
   avatarMarkFill: true,
   driveFolderMode: "always",
   driveFolder: null,
+  modifiedSend: "review",
 };
 
 const listeners = new Set<() => void>();
@@ -322,16 +336,7 @@ function readString<T extends string>(key: string, allowed: readonly T[], fallba
 }
 
 function readRunStyle(): ThreadRunStyle {
-  try {
-    if (localStorage.getItem(PREF_KEYS.threadRunStyle) === "overlap") return "spine";
-  } catch {
-    /* ignore */
-  }
-  return readString(
-    PREF_KEYS.threadRunStyle,
-    THREAD_RUN_STYLES.map((item) => item.id),
-    DEFAULTS.threadRunStyle,
-  );
+  return "spine";
 }
 
 function readQuoteStyle(): ThreadQuoteStyle {
@@ -403,10 +408,11 @@ function loadPrefs(): AppPrefs {
     teamEmails: Array.isArray(teamEmails) ? teamEmails.map(normalizeEmail) : [],
     threadRunStyle: readRunStyle(),
     threadQuoteStyle: readQuoteStyle(),
-    threadDensity: readString(
-      PREF_KEYS.threadDensity,
-      THREAD_DENSITIES.map((item) => item.id),
-      DEFAULTS.threadDensity,
+    threadDensity: "compact",
+    threadWidth: readString(
+      PREF_KEYS.threadWidth,
+      THREAD_WIDTHS.map((item) => item.id),
+      DEFAULTS.threadWidth,
     ),
     threadAutoDigest: readBool(PREF_KEYS.threadAutoDigest, DEFAULTS.threadAutoDigest),
     inboxSortMode: readString(PREF_KEYS.inboxSortMode, ["z8l", "gmail"] as const, DEFAULTS.inboxSortMode),
@@ -448,6 +454,7 @@ function loadPrefs(): AppPrefs {
     avatarMarkFill: readBool(PREF_KEYS.avatarMarkFill, DEFAULTS.avatarMarkFill),
     driveFolderMode: readString(PREF_KEYS.driveFolderMode, ["always", "ask"] as const, DEFAULTS.driveFolderMode),
     driveFolder: sanitizeDriveFolder(readJSON(PREF_KEYS.driveFolder, null)),
+    modifiedSend: sanitizeModifiedSend(readStoredString(PREF_KEYS.modifiedSend)),
   };
 }
 
@@ -590,6 +597,7 @@ export function applyListChrome(next: AppPrefs = prefs) {
   root.style.setProperty("--out", `rgba(${out.r}, ${out.g}, ${out.b}, 0.22)`);
   root.dataset.threadRun = next.threadRunStyle;
   root.dataset.threadDensity = next.threadDensity;
+  root.dataset.threadWidth = next.threadWidth;
   root.style.setProperty(PANEL_CSS_VARS.sidebar, `${next.sidebarWidth}px`);
   root.style.setProperty(PANEL_CSS_VARS.conversationList, `${next.conversationListWidth}px`);
   root.style.setProperty(PANEL_CSS_VARS.inspector, `${next.inspectorWidth}px`);
@@ -603,6 +611,8 @@ export function applyListChrome(next: AppPrefs = prefs) {
 function commit(next: AppPrefs) {
   next = {
     ...next,
+    threadRunStyle: "spine",
+    threadDensity: "compact",
     sidebarWidth: readPanelWidth(next.sidebarWidth, "sidebar"),
     conversationListWidth: readPanelWidth(next.conversationListWidth, "conversationList"),
     inspectorWidth: readPanelWidth(next.inspectorWidth, "inspector"),
@@ -640,6 +650,7 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.threadRunStyle, next.threadRunStyle);
   persistString(PREF_KEYS.threadQuoteStyle, next.threadQuoteStyle);
   persistString(PREF_KEYS.threadDensity, next.threadDensity);
+  persistString(PREF_KEYS.threadWidth, next.threadWidth);
   persistBool(PREF_KEYS.threadAutoDigest, next.threadAutoDigest);
   persistString(PREF_KEYS.inboxSortMode, next.inboxSortMode);
   persistBool(PREF_KEYS.waitingEnabled, next.waitingEnabled);
@@ -664,6 +675,7 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.avatarMarkFill, next.avatarMarkFill);
   persistString(PREF_KEYS.driveFolderMode, next.driveFolderMode);
   persistJSON(PREF_KEYS.driveFolder, next.driveFolder);
+  persistString(PREF_KEYS.modifiedSend, next.modifiedSend);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

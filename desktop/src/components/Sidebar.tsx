@@ -4,7 +4,7 @@ import { matchSpace } from "../spaces/spaceMatch";
 import { SpaceThumbView } from "./spaces/spaceUi";
 import { PendingInviteCards, SharedSidebarGlyph } from "./spaces/SharedLite";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { EyeOff, Gauge, Pencil, Plus, RefreshCw, Settings } from "lucide-react";
+import { EyeOff, Pencil, Plus, RefreshCw } from "lucide-react";
 import { createPortal } from "react-dom";
 import { accountAvatarPerson } from "../format";
 import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
@@ -26,7 +26,7 @@ import {
   type AutoReadStatus,
   type AutoReadTarget,
 } from "../autoReadMenu";
-import { desktopAPI, type GmailUsage, type SyncPart } from "../desktopApi";
+import { desktopAPI, type SyncPart } from "../desktopApi";
 import { SidebarUpdateCard } from "./SidebarUpdateCard";
 import { bulkMarkRead } from "../threadBulk";
 import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
@@ -408,51 +408,6 @@ function SidebarSync({ fill }: { fill: SyncFillTipInput }) {
   );
 }
 
-function GmailUsageRow() {
-  const [usage, setUsage] = useState<GmailUsage | null>(null);
-  useEffect(() => {
-    let stop = false;
-    const pull = () => {
-      const read = desktopAPI()?.gmailUsage;
-      if (!read) return;
-      void read().then((next) => {
-        if (!stop) setUsage(next);
-      });
-    };
-    pull();
-    const timer = window.setInterval(pull, 500);
-    return () => {
-      stop = true;
-      window.clearInterval(timer);
-    };
-  }, []);
-  const paused = (usage?.pausedMs ?? 0) > 0;
-  const running = usage?.jobs.filter((job) => job.state === "run") ?? [];
-  const waiting = usage?.jobs.filter((job) => job.state === "wait") ?? [];
-  return (
-    <MenuSubmenu
-      label="Gmail API usage"
-      hint={usage ? `${usage.percent}%` : "…"}
-      icon={<Gauge size={14} strokeWidth={1.75} />}
-    >
-      <div className="gmail-usage-fly" role="status" aria-label={usage ? `Gmail API usage ${usage.percent} percent` : "Gmail API usage"}>
-        <strong>Gmail API usage</strong>
-        {paused ? <span className="gmail-usage-line">Gmail asked us to wait.</span> : null}
-        <span className="gmail-usage-line">
-          {usage ? `${usage.units.toLocaleString("en-US")} of ${usage.cap.toLocaleString("en-US")} units` : "Reading usage…"}
-        </span>
-        {usage && running.length === 0 && waiting.length === 0 ? <span className="gmail-usage-line">Nothing is calling Gmail.</span> : null}
-        {running.map((job, index) => (
-          <span key={`run-${index}`} className="gmail-usage-line is-run">{job.label}</span>
-        ))}
-        {waiting.map((job, index) => (
-          <span key={`wait-${index}`} className="gmail-usage-line">{job.label} · waiting</span>
-        ))}
-      </div>
-    </MenuSubmenu>
-  );
-}
-
 const SIDEBAR_KEYS = [
   "account",
   "google",
@@ -488,8 +443,6 @@ export const Sidebar = memo(function Sidebar() {
     state.syncLabel ||
     account?.email ||
     (state.uiPreview ? "UI preview" : "Connect Google in Accounts");
-  const menuEmail =
-    account?.email || state.google?.email || (state.uiPreview ? "UI preview" : "Not signed in");
   const canSync = Boolean(state.google) && !state.uiPreview && !state.syncLabel;
   const syncTitle = state.syncLabel
     ? state.syncLabel
@@ -1249,6 +1202,11 @@ export const Sidebar = memo(function Sidebar() {
     void actions().checkMail(part);
   };
 
+  const openAccountMenu = (x: number, y: number) => {
+    setSideMenu(null);
+    setAccountMenu({ x, y });
+  };
+
   return (
     <>
     <SidebarRoot collapsible="offcanvas" className={shortNav ? "is-short-nav" : undefined}>
@@ -1259,10 +1217,16 @@ export const Sidebar = memo(function Sidebar() {
         onFocus={onNavFocus}
         onBlur={onNavBlur}
         onContextMenu={(event) => {
-          const stop = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sidebar-stop]") : null;
-          if (!stop || !navRef.current?.contains(stop)) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target || !navRef.current?.contains(target)) return;
+          const stop = target.closest<HTMLElement>("[data-sidebar-stop]");
           event.preventDefault();
-          openSideMenu(stop, event.clientX, event.clientY);
+          if (stop && stop.dataset.sidebarKind !== "account") {
+            setAccountMenu(null);
+            openSideMenu(stop, event.clientX, event.clientY);
+            return;
+          }
+          openAccountMenu(event.clientX, event.clientY);
         }}
       >
         <SidebarContent>
@@ -1476,7 +1440,6 @@ export const Sidebar = memo(function Sidebar() {
                 : "sidebar-account-header sidebar-account-btn"
             }
             type="button"
-            aria-haspopup="menu"
             aria-expanded={accountMenu ? true : false}
             aria-label={headerName}
             title={accountMenu ? undefined : headerName}
@@ -1486,13 +1449,8 @@ export const Sidebar = memo(function Sidebar() {
             data-sidebar-label={headerName}
             tabIndex={interactive ? 0 : -1}
             onClick={() => {
-              if (accountMenu) {
-                setAccountMenu(null);
-                return;
-              }
-              const rect = accountBtnRef.current?.getBoundingClientRect();
-              if (!rect) return;
-              setAccountMenu({ x: Math.round(rect.left), y: Math.round(rect.top) });
+              setAccountMenu(null);
+              actions().openSettings();
             }}
           >
             {self ? (
@@ -1511,47 +1469,24 @@ export const Sidebar = memo(function Sidebar() {
             <ContextMenu
               x={accountMenu.x}
               y={accountMenu.y}
-              placement="above"
+              placement="point"
               returnTo={accountBtnRef.current}
               onClose={() => setAccountMenu(null)}
             >
-              <div className="account-menu-id" data-account-menu="" role="presentation">
-                {self ? (
-                  <Avatar person={self} size={32} />
-                ) : (
-                  <span className="sidebar-account-fallback account-menu-fallback" aria-hidden>
-                    z
-                  </span>
-                )}
-                <div className="account-menu-copy">
-                  <div className="account-menu-name">{headerName}</div>
-                  <div className="account-menu-email">{menuEmail}</div>
-                </div>
-              </div>
-              <MenuDivider />
-              <GmailUsageRow />
+              <div className="menu-kicker">Sync options</div>
               {canSync ? (
-                <MenuSubmenu label="Sync" icon={<RefreshCw size={14} strokeWidth={1.75} />}>
+                <>
                   <MenuItem onClick={() => startSync("all")}>Everything</MenuItem>
                   <MenuItem onClick={() => startSync("mail")}>Mail</MenuItem>
                   <MenuItem onClick={() => startSync("labels")}>Labels</MenuItem>
                   <MenuItem onClick={() => startSync("drafts")}>Drafts</MenuItem>
                   <MenuItem onClick={() => startSync("counts")}>Unread counts</MenuItem>
-                </MenuSubmenu>
+                </>
               ) : (
                 <MenuItem icon={<RefreshCw size={14} strokeWidth={1.75} />} disabled title={syncTitle}>
                   {state.syncLabel ? state.syncLabel.replace(/…$/, "") : "Sync"}
                 </MenuItem>
               )}
-              <MenuItem
-                icon={<Settings size={14} strokeWidth={1.75} />}
-                onClick={() => {
-                  setAccountMenu(null);
-                  actions().openSettings();
-                }}
-              >
-                Settings
-              </MenuItem>
             </ContextMenu>
           ) : null}
         </SidebarFooter>

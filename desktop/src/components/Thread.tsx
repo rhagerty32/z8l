@@ -29,6 +29,7 @@ import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
+import type { ModifiedSendFollowUp } from "../modifiedSend";
 import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
@@ -141,6 +142,7 @@ import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { ReviewDetail } from "./ReviewSurfaces";
 import { SlackHeaderButton } from "./SlackHeaderButton";
+import { LinearHeaderButton } from "./LinearSend";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { MessageReactionChips, MessageReactionRow } from "./MessageReactions";
 import { getPendingReactions, reactToMessage } from "../messageReactions";
@@ -572,6 +574,22 @@ export function Thread({
   );
   const scroller = useRef<HTMLDivElement>(null);
   const forwardScroller = useRef<HTMLDivElement>(null);
+  const composerDock = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const dock = composerDock.current;
+    const pane = dock?.closest<HTMLElement>(".thread-pane");
+    if (!dock || !pane) return;
+    const apply = () => {
+      pane.style.setProperty("--composer-stack", `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(dock);
+    return () => {
+      observer.disconnect();
+      pane.style.removeProperty("--composer-stack");
+    };
+  }, []);
   const [suggestedHTML, setSuggestedHTML] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -1795,7 +1813,7 @@ export function Thread({
           return { name, email, initials: initialsFrom(name), color: "gray" as const };
         })
     : others;
-  const sendForwardNote = () => {
+  const sendForwardNote = (followUp?: ModifiedSendFollowUp) => {
     if (!forwardPanel || !forwardKey || forwardChild) return;
     const note = editorPlainText(getReplyDraft(forwardKey)).trim();
     actions().sendForward({
@@ -1806,6 +1824,7 @@ export function Thread({
       bcc: composerAddressing.bcc,
       note,
       draftID: forwardKey,
+      followUp,
     });
     replyDrafts.clear(forwardKey);
   };
@@ -1825,6 +1844,7 @@ export function Thread({
       <TodoToggle conversationID={conversation.id} />
       <GrokBotHeaderButton conversation={conversation} />
       <SlackHeaderButton conversation={conversation} messages={messages} state={state} />
+      <LinearHeaderButton conversation={conversation} messages={messages} state={state} />
       <button
         ref={moreBtnRef}
         className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}
@@ -2091,15 +2111,16 @@ export function Thread({
         </div>
       ) : null}
       </div>
+      <div className="composer-dock" ref={composerDock}>
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
       <ReplyComposer
         key={composerID}
         conversationId={composerID}
         placeholder={forwardPanel ? "Add a message" : replyPlaceholder(others)}
         sendWithoutBody={Boolean(forwardPanel && !forwardChild)}
-        onSend={() => {
-          if (forwardPanel && !forwardChild) sendForwardNote();
-          else actions().sendReply(composerID);
+        onSend={(followUp) => {
+          if (forwardPanel && !forwardChild) sendForwardNote(followUp);
+          else actions().sendReply(composerID, followUp);
         }}
         reviewKey={composerID}
         accountId={state.account?.email}
@@ -2171,6 +2192,7 @@ export function Thread({
         sending={(state.messages[composerID] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={forwardChild?.id ?? conversation.id}
       />
+      </div>
       {headerProfile ? (
         <PersonProfilePopover
           person={headerProfile.person}

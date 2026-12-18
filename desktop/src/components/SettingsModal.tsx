@@ -76,7 +76,7 @@ function firstPaneControl(root: HTMLElement | null): HTMLElement | null {
 function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null): boolean {
   if (isRecordingShortcut()) return true;
   if (document.querySelector(".keyboard-help")) return true;
-  if (document.querySelector(".person-popover")) return true;
+  if (document.querySelector(".person-popover, .sp-acc-info-pop")) return true;
   if (document.querySelector(".label-color-picker")) return true;
   if (document.querySelector(".color-dial")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
@@ -208,11 +208,9 @@ function SettingsModalView({ state }: { state: AppState }) {
     const seeded = focusKey
       ? root?.querySelector<HTMLElement>(`[data-settings-key="${CSS.escape(focusKey)}"]`)
       : null;
-    const filter = root?.querySelector<HTMLElement>("[data-settings-key='filter']");
     const closeChip = root?.querySelector<HTMLElement>("[data-settings-key='close']");
     const activeNav = activeNavRow(root);
-    const target =
-      seeded ?? (previewSeed.mode === "off" ? filter : null) ?? activeNav ?? closeChip ?? root;
+    const target = seeded ?? activeNav ?? closeChip ?? root;
     focusSettingsTarget(target ?? null);
     setSelectedKey(
       target?.dataset.settingsKey === "filter"
@@ -321,6 +319,16 @@ function SettingsModalView({ state }: { state: AppState }) {
           event.preventDefault();
           event.stopPropagation();
           focusNav(activeNavRow(dialogRef.current));
+          return;
+        }
+      }
+
+      if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        const slashTarget = event.target instanceof HTMLElement ? event.target : null;
+        if (!slashTarget?.closest("input, textarea, [contenteditable='true']")) {
+          event.preventDefault();
+          event.stopPropagation();
+          focusFilterRef.current();
           return;
         }
       }
@@ -554,13 +562,31 @@ function SettingsModalView({ state }: { state: AppState }) {
                 type="search"
                 value={query}
                 data-settings-key="filter"
-                placeholder="Filter settings"
-                aria-label="Filter settings"
+                placeholder="Search"
+                aria-label="Search settings"
                 aria-controls="settings-section-nav"
                 spellCheck={false}
                 onChange={(event) => setQuery(event.target.value)}
                 onFocus={() => setSelectedKey(activeNavRow(dialogRef.current)?.dataset.settingsKey ?? null)}
               />
+              {query ? (
+                <button
+                  type="button"
+                  className="settings-filter-clear"
+                  aria-label="Clear search"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setQuery("");
+                    filterRef.current?.focus();
+                  }}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              ) : (
+                <span className="settings-filter-slash" aria-hidden="true">
+                  /
+                </span>
+              )}
             </label>
             <SettingsSidebar
               state={state}

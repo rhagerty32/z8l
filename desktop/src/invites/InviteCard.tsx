@@ -39,7 +39,12 @@ import {
 import { markIsWordmark, ProviderMark } from "./ProviderMark";
 
 const HOUR = 3_600_000;
-const HOUR_PX = 24;
+const HOUR_PX = 56;
+
+/** "11:30–1:30". The hour labels already show AM and PM. */
+function chipClock(startMs: number, endMs: number): string {
+  return blockTime(startMs, endMs).replace(/ ?[AP]M/g, "");
+}
 
 type DayState = { status: "idle" | "loading" | "ready" | "error"; view?: InviteDayFixture; error?: string };
 
@@ -406,17 +411,18 @@ function DayGrid({
         <div className="inv-day-lane">
           {placed.map((block) => {
             const blockTop = top(block.startMs);
-            const blockHeight = Math.max(14, top(Math.min(block.endMs, view.windowEndMs)) - blockTop - 2);
+            const blockHeight = Math.max(24, top(Math.min(block.endMs, view.windowEndMs)) - blockTop - 6);
             const width = 100 / block.columns;
+            const showTime = blockHeight >= 40;
             return (
               <div
                 key={block.id}
                 className={`inv-block${block.self ? " is-self" : ""}${block.self && going ? " is-going" : ""}${block.conflict && !block.self ? " is-conflict" : ""}`}
-                style={{ top: blockTop + 1, height: blockHeight, left: `calc(${block.column * width}% + 2px)`, width: `calc(${width}% - 4px)` }}
+                style={{ top: blockTop + 3, height: blockHeight, left: `calc(${block.column * width}% + 4px)`, width: `calc(${width}% - 8px)` }}
                 title={`${block.self ? "This invite" : block.title} ${blockTime(block.startMs, block.endMs)}`}
               >
                 <span className="inv-block-title">{block.self ? "This invite" : block.title}</span>
-                <span className="inv-block-time">{blockTime(block.startMs, block.endMs)}</span>
+                {showTime && <span className="inv-block-time">{chipClock(block.startMs, block.endMs)}</span>}
               </div>
             );
           })}

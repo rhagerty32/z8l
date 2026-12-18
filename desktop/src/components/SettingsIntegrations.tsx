@@ -1,13 +1,16 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { Check, CircleHelp, Copy } from "lucide-react";
+import { Check, ChevronLeft, CircleHelp, Copy } from "lucide-react";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
+import slackIcon from "../assets/slack.png";
+import linearIcon from "../assets/linear.svg";
 import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import {
@@ -26,13 +29,24 @@ import {
   useIntegrations,
   type GrokBotConfig,
 } from "../integrations";
+import { refreshSlackStatus, useSlack } from "../slackStore";
+import { refreshLinearStatus, useLinear } from "../linearStore";
 import { grokTestPreview, isUiPreviewEnv } from "../uiPreview";
 import { SlackCard } from "./SlackSend";
+import { LinearCard } from "./LinearSend";
+
+type PluginPageId = "grok" | "hubspot" | "slack" | "linear";
+type PluginTone = "connected" | "partial" | "off";
 
 export function SettingsIntegrations() {
   const { grokBot: storedGrok } = useIntegrations();
   const grokBot = previewGrokBot(storedGrok);
+  const hubspot = useHubSpot();
+  const slack = useSlack();
+  const linear = useLinear();
   const paneRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const [page, setPage] = useState<PluginPageId | null>(null);
   const grokBase = useRef<GrokBotConfig>(grokBot);
   const revertHubSpot = useRef<(() => void) | null>(null);
   const [showKey, setShowKey] = useState(false);
@@ -40,6 +54,50 @@ export function SettingsIntegrations() {
   const [hubspotEditing, setHubspotEditing] = useState(false);
   const ready = grokBotConfigured(grokBot);
   const editing = grokDirty || hubspotEditing;
+  const grokStatus: { tone: PluginTone; label: string } =
+    grokBot.enabled && ready
+      ? { tone: "connected", label: "On" }
+      : grokBot.enabled
+        ? { tone: "partial", label: "Setup" }
+        : { tone: "off", label: "Off" };
+  const hubspotStatus: { tone: PluginTone; label: string } = hubspot.apiConfigured
+    ? { tone: "connected", label: "Connected" }
+    : hubspotAddressConfigured(hubspot.bccAddress)
+      ? { tone: "partial", label: "BCC only" }
+      : { tone: "off", label: "Off" };
+  const slackStatus: { tone: PluginTone; label: string } = slack.configured
+    ? { tone: "connected", label: "Connected" }
+    : slack.connecting
+      ? { tone: "partial", label: "Connecting" }
+      : { tone: "off", label: "Off" };
+  const linearStatus: { tone: PluginTone; label: string } = linear.configured
+    ? { tone: "connected", label: "Connected" }
+    : linear.connecting
+      ? { tone: "partial", label: "Connecting" }
+      : { tone: "off", label: "Off" };
+
+  useEffect(() => {
+    void refreshSlackStatus();
+    void refreshLinearStatus();
+    void desktopAPI()
+      ?.hubspotStatus?.()
+      .then((status) => setHubSpotApiConfigured(Boolean(status?.configured)))
+      .catch(() => setHubSpotApiConfigured(false));
+  }, []);
+
+  useEffect(() => {
+    const input = paneRef.current?.closest(".settings-modal")?.querySelector<HTMLInputElement>(".settings-modal-filter input");
+    if (!input) return;
+    const onInput = () => {
+      if (input.value.trim()) setPage(null);
+    };
+    input.addEventListener("input", onInput);
+    return () => input.removeEventListener("input", onInput);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (page) backRef.current?.focus({ preventScroll: true });
+  }, [page]);
 
   const rememberGrok = () => {
     grokBase.current = { ...grokBot };
@@ -74,50 +132,184 @@ export function SettingsIntegrations() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [editing, grokDirty, hubspotEditing]);
 
+  useEffect(() => {
+    if (!page || editing) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key === "Process") return;
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (!target || !paneRef.current?.contains(target)) return;
+      if (target.closest("input, textarea")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPage(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [page, editing]);
+
   return (
     <div
       ref={paneRef}
       className={editing ? "settings-plugins is-editing" : "settings-plugins"}
     >
+      {page === null ? (
+        <>
+          <header className="settings-header">
+            <div>
+              <h2>Plugins</h2>
+              <p>Grok Bot, HubSpot, Slack, and Linear.</p>
+            </div>
+          </header>
+          <div className="settings-body settings-integrations-body">
+            <div className="plugin-rows">
+              <PluginRow
+                icon={grokBotIcon}
+                name="Grok Bot"
+                status={grokStatus}
+                onOpen={() => setPage("grok")}
+              />
+              <PluginRow
+                icon={hubspotIcon}
+                name="HubSpot"
+                status={hubspotStatus}
+                onOpen={() => setPage("hubspot")}
+              />
+              <PluginRow
+                icon={slackIcon}
+                name="Slack"
+                status={slackStatus}
+                onOpen={() => setPage("slack")}
+              />
+              <PluginRow
+                icon={linearIcon}
+                name="Linear"
+                status={linearStatus}
+                onOpen={() => setPage("linear")}
+              />
+            </div>
+          </div>
+        </>
+      ) : (
+        <PluginDetail
+          page={page}
+          backRef={backRef}
+          onBack={() => setPage(null)}
+          grokStatus={grokStatus}
+          hubspotStatus={hubspotStatus}
+          slackStatus={slackStatus}
+          linearStatus={linearStatus}
+          grokEnabled={grokBot.enabled}
+          onToggleGrok={() => patchGrokBot({ enabled: !grokBot.enabled })}
+        >
+          {page === "grok" ? (
+            <GrokBotSetup
+              grokBot={grokBot}
+              showKey={showKey}
+              onToggleKey={() => setShowKey((on) => !on)}
+              onFocusField={rememberGrok}
+              onChange={updateGrok}
+            />
+          ) : null}
+          {page === "hubspot" ? (
+            <HubSpotCard onEditingChange={setHubspotEditing} revertRef={revertHubSpot} />
+          ) : null}
+          {page === "slack" ? <SlackCard /> : null}
+          {page === "linear" ? <LinearCard /> : null}
+        </PluginDetail>
+      )}
+    </div>
+  );
+}
+
+function PluginRow({
+  icon,
+  name,
+  status,
+  onOpen,
+}: {
+  icon: string;
+  name: string;
+  status: { tone: PluginTone; label: string };
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      className="plugin-row"
+      type="button"
+      data-settings-find={settingsFindId(name)}
+      onClick={onOpen}
+    >
+      <img className="plugin-mark" src={icon} alt="" width={28} height={28} />
+      <span className="plugin-row-name">{name}</span>
+      <StatusChip tone={status.tone} label={status.label} />
+    </button>
+  );
+}
+
+function PluginDetail({
+  page,
+  backRef,
+  onBack,
+  grokStatus,
+  hubspotStatus,
+  slackStatus,
+  linearStatus,
+  grokEnabled,
+  onToggleGrok,
+  children,
+}: {
+  page: PluginPageId;
+  backRef: MutableRefObject<HTMLButtonElement | null>;
+  onBack: () => void;
+  grokStatus: { tone: PluginTone; label: string };
+  hubspotStatus: { tone: PluginTone; label: string };
+  slackStatus: { tone: PluginTone; label: string };
+  linearStatus: { tone: PluginTone; label: string };
+  grokEnabled: boolean;
+  onToggleGrok: () => void;
+  children: ReactNode;
+}) {
+  const title = page === "grok" ? "Grok Bot" : page === "hubspot" ? "HubSpot" : page === "linear" ? "Linear" : "Slack";
+  const note =
+    page === "grok"
+      ? grokStatus.label === "On"
+        ? "On. The Grok Bot icon is in the thread header."
+        : "Send a thread and a prompt to your own Grok Bot routine."
+      : page === "hubspot"
+        ? "Track sent mail, and attach contacts, companies, and deals."
+        : page === "linear"
+          ? "Create an issue, or attach this thread to one you already have."
+          : "Send a thread into a channel or DM from the header.";
+  const status = page === "grok" ? grokStatus : page === "hubspot" ? hubspotStatus : page === "linear" ? linearStatus : slackStatus;
+  return (
+    <>
       <header className="settings-header">
         <div>
-          <h2>Plugins</h2>
-          <p>Grok Bot, HubSpot, and Slack.</p>
+          <button ref={backRef} type="button" className="settings-page-back" onClick={onBack}>
+            <ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
+            Plugins
+          </button>
+          <h2>{title}</h2>
+          <p>{note}</p>
         </div>
-      </header>
-      <div className="settings-body settings-integrations-body">
-        <PluginSection
-          icon={grokBotIcon}
-          kicker="Grok Bot"
-          note={
-            grokBot.enabled && ready
-              ? "On. The Grok Bot icon is in the thread header."
-              : "Send a thread and a prompt to your own Grok Bot routine."
-          }
-          trailing={
-            <button
-              className={grokBot.enabled ? "pref-switch is-on" : "pref-switch"}
-              type="button"
-              role="switch"
-              aria-checked={grokBot.enabled}
-              aria-label="Grok Bot"
-              onClick={() => patchGrokBot({ enabled: !grokBot.enabled })}
-            />
-          }
-        >
-          <GrokBotSetup
-            grokBot={grokBot}
-            showKey={showKey}
-            onToggleKey={() => setShowKey((on) => !on)}
-            onFocusField={rememberGrok}
-            onChange={updateGrok}
+        {page === "grok" ? (
+          <button
+            className={grokEnabled ? "pref-switch is-on" : "pref-switch"}
+            type="button"
+            role="switch"
+            aria-checked={grokEnabled}
+            aria-label="Grok Bot"
+            onClick={onToggleGrok}
           />
-        </PluginSection>
-
-        <HubSpotCard onEditingChange={setHubspotEditing} revertRef={revertHubSpot} />
-        <SlackCard />
+        ) : (
+          <StatusChip tone={status.tone} label={status.label} />
+        )}
+      </header>
+      <div className="settings-body settings-integrations-body" data-settings-find={settingsFindId(title)}>
+        {children}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -333,34 +525,6 @@ function StatusChip({ tone, label }: { tone: "connected" | "partial" | "off"; la
   return <span className={`plugin-status-chip is-${tone}`}>{label}</span>;
 }
 
-function PluginSection({
-  icon,
-  kicker,
-  note,
-  trailing,
-  children,
-}: {
-  icon: string;
-  kicker: string;
-  note: string;
-  trailing?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <section className="plugin-settings-well" data-settings-find={settingsFindId(kicker)}>
-      <div className="plugin-settings-section-head is-split">
-        <img className="plugin-mark" src={icon} alt="" width={28} height={28} />
-        <div>
-          <h3 className="plugin-settings-kicker">{kicker}</h3>
-          <p className="plugin-settings-note">{note}</p>
-        </div>
-        {trailing}
-      </div>
-      {children}
-    </section>
-  );
-}
-
 function FieldHelp({ text }: { text: string }) {
   return (
     <span className="settings-help" tabIndex={0} aria-label={text}>
@@ -459,17 +623,8 @@ function HubSpotCard({
     }
   };
 
-  const configured = tokenSaved || hubspotAddressConfigured(prefs.bccAddress);
-  const statusLabel = tokenSaved ? "Connected" : hubspotAddressConfigured(prefs.bccAddress) ? "BCC only" : "Off";
-
   return (
-    <PluginSection
-      icon={hubspotIcon}
-      kicker="HubSpot"
-      note="Track sent mail, and attach contacts, companies, and deals."
-      trailing={<StatusChip tone={configured ? "connected" : "off"} label={statusLabel} />}
-    >
-      <div className="settings-field plugin-fields">
+    <div className="settings-field plugin-fields">
         <div className="settings-field-label">
           <strong>
             BCC address
@@ -543,7 +698,6 @@ function HubSpotCard({
           </button>
         </form>
         {tokenError ? <p className="settings-error">{tokenError}</p> : null}
-      </div>
-    </PluginSection>
+    </div>
   );
 }

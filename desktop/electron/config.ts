@@ -182,6 +182,19 @@ export const scheduleConfig = {
   },
 };
 
+export const linearConfig = {
+  clientID(): string | null {
+    return readValue("LINEAR_CLIENT_ID", "Z8L_LINEAR_CLIENT_ID");
+  },
+  /** Dev only. A downloaded build exchanges the code through the Supabase function. */
+  clientSecret(): string | null {
+    return readValue("LINEAR_CLIENT_SECRET", "Z8L_LINEAR_CLIENT_SECRET");
+  },
+  isConfigured(): boolean {
+    return Boolean(this.clientID() && (this.clientSecret() || relayConfig.get()));
+  },
+};
+
 export const slackConfig = {
   clientID(): string | null {
     return readValue("SLACK_CLIENT_ID", "Z8L_SLACK_CLIENT_ID");

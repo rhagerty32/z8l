@@ -52,6 +52,12 @@ test("a device token is hex, and a recent check-in is not quiet", () => {
   assert.equal(alert.aps.alert.title, "Ada Lovelace");
   assert.equal(alert.aps.alert.body, "Notes from the lab");
   assert.equal(alert.threadId, "t-thread");
+  const otpAlert = mailAlert("Ada", "Sign in", "t", "Your verification code is 482913") as {
+    aps: { alert: { body: string } };
+    otp: string;
+  };
+  assert.equal(otpAlert.aps.alert.body, "482913 has been copied!");
+  assert.equal(otpAlert.otp, "482913");
 });
 
 test("the APNs JWT is ES256 and names the team and key", async () => {
@@ -170,10 +176,11 @@ test("a quiet Mac is told the sender and subject, and a dead token is removed", 
   assert.equal(alert.aps.alert.title, "Ada Lovelace");
   assert.equal(alert.aps.alert.body, "Notes from the lab");
   assert.equal(alert.threadId, "t-thread");
+  assert.equal("otp" in alert, false);
   assert.ok(calls.some((call) => call.method === "DELETE"));
   assert.equal(calls.some((call) => call.url.includes("a@b.co") || call.body.includes("a@b.co")), false);
   const notice = await newestMailNotice(fetch, "access", "10");
-  assert.deepEqual(notice, { sender: "Ada Lovelace", subject: "Notes from the lab", threadId: "t-thread" });
+  assert.deepEqual(notice, { sender: "Ada Lovelace", subject: "Notes from the lab", threadId: "t-thread", snippet: "" });
 
   let extra = false;
   const acked = await handlePush(

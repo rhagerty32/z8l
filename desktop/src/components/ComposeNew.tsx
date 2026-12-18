@@ -169,8 +169,8 @@ export function ComposeNew() {
             placeholder="Write the first message…"
             value={state.compose.body}
             onChange={(body) => actions().patchCompose({ body })}
-            onSend={() => {
-              if (canSend) actions().sendNew();
+            onSend={(followUp) => {
+              if (canSend) actions().sendNew(followUp);
             }}
             reviewKey="compose"
             accountId={state.account?.email}

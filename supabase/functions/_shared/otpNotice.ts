@@ -1,0 +1,68 @@
+/**
+ * A sign-in code in a mail preview. The Apple push uses this.
+ * Keep desktop/electron/otpNotice.ts in step with this file.
+ */
+
+const KEYWORD =
+  /(?<![\p{L}])(?:otp|passcode|pin|2fa|one[-\s]?time(?:\s+(?:password|code|passcode))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|(?<!zip\s)(?<!area\s)(?<!bar)(?<!error\s)(?<!status\s)(?<!country\s)(?<!discount\s)(?<!promo\s)(?<!coupon\s)code)(?![\p{L}])/iu;
+
+const DIGITS = /\b(\d(?:[ \t-]?\d){3,7})\b/g;
+const MIXED = /\b([A-Za-z0-9]{5,8})\b/g;
+
+/** True for a code this module would copy. */
+export function isOtpCode(value: string): boolean {
+  if (/^\d{4,8}$/.test(value)) return !year(value);
+  return /^[A-Z0-9]{5,8}$/.test(value) && /\d/.test(value) && /[A-Z]/.test(value);
+}
+
+export function otpCopiedBody(code: string): string {
+  return `${code} has been copied!`;
+}
+
+/** The first sign-in code in the subject or preview, or null. */
+export function otpCodeInNotice(...parts: Array<string | undefined>): string | null {
+  const text = parts
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join("\n")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return null;
+  const found = { index: -1, code: "" };
+  const consider = (index: number, raw: string) => {
+    const code = normalize(raw);
+    if (!code || !keywordNear(text, index, raw.length)) return;
+    if (found.code === "" || index < found.index) {
+      found.index = index;
+      found.code = code;
+    }
+  };
+  for (const match of text.matchAll(DIGITS)) consider(match.index ?? 0, match[1] ?? "");
+  for (const match of text.matchAll(MIXED)) {
+    const token = match[1] ?? "";
+    if (!/\d/.test(token) || !/[A-Za-z]/.test(token)) continue;
+    consider(match.index ?? 0, token);
+  }
+  return found.code || null;
+}
+
+function year(digits: string): boolean {
+  if (digits.length !== 4) return false;
+  const value = Number(digits);
+  return value >= 1990 && value <= 2035;
+}
+
+function normalize(raw: string): string | null {
+  if (/[A-Za-z]/.test(raw)) {
+    const code = raw.toUpperCase();
+    return isOtpCode(code) ? code : null;
+  }
+  const digits = raw.replace(/[\s-]/g, "");
+  if (!/^\d{4,8}$/.test(digits) || year(digits)) return null;
+  return digits;
+}
+
+function keywordNear(text: string, index: number, length: number): boolean {
+  const from = Math.max(0, index - 48);
+  const to = Math.min(text.length, index + length + 48);
+  return KEYWORD.test(text.slice(from, to));
+}

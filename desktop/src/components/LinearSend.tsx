@@ -13,6 +13,7 @@ import {
   refreshLinearStatus,
   useLinear,
 } from "../linearStore";
+import { eventMatchesShortcut } from "../shortcuts";
 import { isUiPreviewEnv } from "../uiPreview";
 import type { AppState } from "../store";
 import type { Conversation, Message } from "../types";
@@ -247,7 +248,7 @@ function LinearPopover({
       setIndex((current) => nextLinearIndex(current, event.key === "ArrowDown" ? 1 : -1, issues.length));
       return;
     }
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    if (eventMatchesShortcut(event, "send")) {
       event.preventDefault();
       void create();
       return;
@@ -356,7 +357,6 @@ function LinearPopover({
             <footer className="linear-send-foot slack-send-actions">
               <button className="ghost-chip" type="button" disabled={busy} onClick={() => void create()}>
                 {phase === "saving" ? "Attaching…" : "New issue"}
-                <kbd className="shortcut-keycap">⌘↵</kbd>
               </button>
               <button
                 className="primary-chip"
@@ -368,7 +368,6 @@ function LinearPopover({
                 }}
               >
                 Attach
-                <kbd className="shortcut-keycap">↵</kbd>
               </button>
             </footer>
           </>

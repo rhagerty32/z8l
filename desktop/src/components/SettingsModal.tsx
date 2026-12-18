@@ -323,7 +323,7 @@ function SettingsModalView({ state }: { state: AppState }) {
         }
       }
 
-      if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+      if (eventMatchesShortcut(event, "searchMail")) {
         const slashTarget = event.target instanceof HTMLElement ? event.target : null;
         if (!slashTarget?.closest("input, textarea, [contenteditable='true']")) {
           event.preventDefault();

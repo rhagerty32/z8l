@@ -9644,9 +9644,7 @@ html.is-thread-splitting iframe {
   /* Messages and the composer share this column. Comfortable is the default. The avatar track is the face plus the 10px row gap. */
   --thread-read: 720px;
   --thread-avatar: 38px;
-  /* Composer grows past the column. Messages shift left so the card looks centered. */
-  --thread-composer-grow: 20px;
-  --thread-message-nudge: 16px;
+  /* Messages and the composer use this one width. Both stay centered. */
   /* The reply composer floats. The thread keeps scrolling under the glass and through the gap. */
   --composer-gap: 12px;
   --composer-stack: 88px;
@@ -11783,7 +11781,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
    The column is centered. min-width: 0 keeps a wide table from stretching the column past the composer. */
 .thread-scroll-inner {
   position: relative;
-  left: calc(var(--thread-message-nudge) * -1);
   width: min(var(--thread-read), 100%);
   max-width: 100%;
   min-width: 0;
@@ -13496,8 +13493,8 @@ a.person-popover-row:hover span {
   position: relative;
 }
 
-/* Same reading column as the messages. The 20px inset matches the thread scroller.
-   The dock sits above the thread. The 12px gap under it stays clear, so a line can show there. */
+/* Same width and center as the message column. The scroller pads 20px on each side.
+   The dock sits above the thread. The 12px gap under it stays clear. */
 .thread-pane > .composer-dock {
   position: absolute;
   z-index: 5;
@@ -13508,8 +13505,8 @@ a.person-popover-row:hover span {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  width: min(calc(var(--thread-read) + 2 * var(--thread-composer-grow)), calc(100% - 16px));
-  max-width: calc(100% - 16px);
+  width: min(var(--thread-read), calc(100% - 40px));
+  max-width: calc(100% - 40px);
   margin-left: auto;
   margin-right: auto;
   pointer-events: none;

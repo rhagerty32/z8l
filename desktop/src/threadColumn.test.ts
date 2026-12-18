@@ -26,8 +26,8 @@ test("the thread and the composer share a reading column", () => {
   assert.match(bodiesFor(".thread-scroll-inner").join(";"), /min-width:\s*0/);
   assert.match(bodiesFor(".thread-scroll-inner").join(";"), /margin-inline:\s*auto/);
   const composer = bodiesFor(".thread-pane > .composer-dock").join(";");
-  assert.match(composer, /width:\s*min\(calc\(var\(--thread-read\) \+ 2 \* var\(--thread-composer-grow\)\),\s*calc\(100% - 16px\)\)/);
-  assert.match(bodiesFor(".thread-scroll-inner").join(";"), /left:\s*calc\(var\(--thread-message-nudge\) \* -1\)/);
+  assert.match(composer, /width:\s*min\(var\(--thread-read\),\s*calc\(100% - 40px\)\)/);
+  assert.doesNotMatch(bodiesFor(".thread-scroll-inner").join(";"), /thread-message-nudge/);
   assert.match(composer, /margin-left:\s*auto/);
   assert.match(composer, /margin-right:\s*auto/);
 });

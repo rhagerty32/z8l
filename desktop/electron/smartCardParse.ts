@@ -120,137 +120,306 @@ function parseDrive(input: SmartCardParseInput): MessageSmartCard | null {
 }
 
 function parseGithub(input: SmartCardParseInput): MessageSmartCard | null {
-  const h = hay(input);
-  if (!emailDomain(input.from).includes("github.com") && !h.includes("github")) return null;
-  const merged = h.includes("merged");
-  const closed = h.includes("closed without merging");
-  const commented = h.includes("commented") && !merged && !closed;
+  if (!emailDomain(input.from).endsWith("github.com")) return null;
+  const subject = input.subject.replace(/\s+/g, " ").trim();
+  const pr = subject.match(/^\[([^\]]+)\]\s+(.+?)\s+\(#(\d+)\)/);
+  if (!pr?.[1] || !pr[2] || !pr[3]) return null;
+  const text = `${input.body}\n${input.snippet ?? ""}`;
+  const merged = /\bmerged\b/i.test(text);
+  const closed = /closed without merging|\bclosed\b/i.test(text) && !merged;
+  const commented = /\bcommented\b/i.test(text) && !merged && !closed;
+  const review = /requested your review/i.test(text);
   const state = (merged ? "merged" : closed ? "closed" : commented ? "commented" : "review-requested") as
     | "review-requested"
     | "commented"
     | "merged"
     | "closed";
-  const base = {
-    kind: "github" as const,
-    confidence: "high" as const,
-    display: "card" as const,
-    state,
-    title: "Add citation schedule sync endpoint",
-    prNumber: "#482",
-    repoPath: "spot-parking/api",
-    branchLine: "rh/schedule-sync → main",
-    actorInitials: "DS",
-    actorName: "Dean Smith",
-    fileCount: "6 files",
-    additions: "+214",
-    deletions: "−38",
-  };
-  if (state === "commented") {
-    return {
-      ...base,
-      statusLabel: "Open",
-      actionLine: "commented",
-      commentAuthor: "Dean Smith",
-      commentTime: "12 min ago",
-      commentBody: "Looks good overall. Can we add a test for the 30-day postmark rule before we merge?",
-    };
-  }
+  const actorName = displayName(input.from);
+  const files = text.match(/(\d+)\s+files?\s+changed/i);
+  const additions = text.match(/(?:^|\s)\+(\d+)\b/);
+  const deletions = text.match(/[−–-](\d+)\b/);
+  const branch = text.match(/([\w./+-]+)\s+(?:into|→|->)\s+([\w./+-]+)/);
+  const quoted = text.match(/[“"]([^”"]{8,500})[”"]/)?.[1]?.trim();
+  const actionLine =
+    text.match(/requested your review|commented(?: on [^.]{0,80})?|merged(?: into [\w./+-]+)?|closed without merging/i)?.[0] ??
+    "";
   return {
-    ...base,
-    statusLabel: merged ? "Merged" : closed ? "Closed" : "Review requested",
-    actionLine: merged ? "merged into main" : closed ? "closed without merging" : "requested your review",
+    kind: "github",
+    confidence: "high",
+    display: "card",
+    state,
+    statusLabel: merged ? "Merged" : closed ? "Closed" : review ? "Review requested" : commented ? "Open" : "Open",
+    title: pr[2].trim(),
+    prNumber: `#${pr[3]}`,
+    repoPath: pr[1].trim(),
+    branchLine: branch ? `${branch[1]} → ${branch[2]}` : "",
+    actorInitials: actorName ? initialsOf(actorName) : "",
+    actorName,
+    actionLine,
+    fileCount: files ? `${files[1]} ${files[1] === "1" ? "file" : "files"}` : "",
+    additions: additions ? `+${additions[1]}` : "",
+    deletions: deletions ? `−${deletions[1]}` : "",
+    commentAuthor: commented ? actorName : undefined,
+    commentBody: commented ? quoted : undefined,
   };
 }
 
-function parseLinear(input: SmartCardParseInput): MessageSmartCard | null {
-  const h = hay(input);
-  if (!h.includes("linear") && !emailDomain(input.from).includes("linear.app")) return null;
-  const commented = h.includes("commented") || h.includes("new comment");
-  if (commented) {
-    return {
-      kind: "linear",
-      confidence: "high",
-      display: "card",
-      state: "commented",
-      headerKind: "New comment",
-      statusPill: "In Review",
-      issueId: "SPO-214",
-      title: "Late fee posts before the postmark date",
-      fields: [
-        { label: "Status", value: "In Review" },
-        { label: "Priority", value: "High" },
-        { label: "Assignee", value: "Ryan Hagerty" },
-        { label: "Cycle", value: "Cycle 42" },
-      ],
-      commentAuthor: "Cayson Reed",
-      commentTime: "4 min ago",
-      commentBody: "Reproduced on staging. The postmark date arrives a day late, so the 30-day clock starts too early.",
-    };
+function niceName(name: string): string {
+  return name.replace(/\p{L}[\p{L}'’-]*/gu, (word) =>
+    word === word.toLowerCase() ? `${word[0]!.toUpperCase()}${word.slice(1)}` : word,
+  );
+}
+
+function linearFields(text: string): { label: string; value: string }[] {
+  const fields: { label: string; value: string }[] = [];
+  for (const label of ["Status", "Priority", "Assignee", "Cycle", "Project", "Team"]) {
+    const match = text.match(new RegExp(`\\b${label}\\s*[:\\-]\\s*([^\\n.]{1,40})`, "i"));
+    if (!match?.[1]) continue;
+    fields.push({ label, value: match[1].trim() });
   }
+  return fields;
+}
+
+function parseLinear(input: SmartCardParseInput): MessageSmartCard | null {
+  if (!emailDomain(input.from).endsWith("linear.app")) return null;
+  const subject = input.subject.replace(/\s+/g, " ").trim();
+  const idMatch = subject.match(/\[([A-Za-z][A-Za-z0-9]+-\d+)\]/);
+  if (!idMatch?.[1] || idMatch.index == null) return null;
+  const issueId = idMatch[1].toUpperCase();
+  const title = subject
+    .slice(idMatch.index + idMatch[0].length)
+    .replace(/^[\s:—-]+/, "")
+    .trim();
+  const before = subject.slice(0, idMatch.index).trim();
+  const who =
+    before.match(/^(.+?)\s+(?:assigned the issue|changed status|marked|commented|mentioned|requested)\b/i)?.[1] ?? "";
+  const commented = /commented on|mentioned you in a comment/i.test(subject);
+  const statusTo = subject.match(/changed status to\s+(.+?)\s+for\b/i)?.[1]?.trim();
+  const assigned = /assigned the issue to you/i.test(subject);
+  const due = /issue due today/i.test(subject);
+  const actorName = niceName(who || (/^linear$/i.test(displayName(input.from)) ? "" : displayName(input.from)));
+  const headerKind = commented
+    ? "New comment"
+    : statusTo
+      ? "Status changed"
+      : assigned
+        ? "Assigned to you"
+        : due
+          ? "Due today"
+          : "Issue";
+  const statusPill = commented ? "Comment" : statusTo ? statusTo : assigned ? "Assigned" : due ? "Due" : "Issue";
+  const commentText = input.body.replace(/\s+/g, " ").trim();
+  const commentBody =
+    commented && commentText && !/unread notification|open your inbox|unsubscribe/i.test(commentText)
+      ? commentText.slice(0, 240)
+      : undefined;
   return {
     kind: "linear",
     confidence: "high",
     display: "card",
-    state: "status-changed",
-    headerKind: "Status changed",
-    statusPill: "In Progress",
-    issueId: "SPO-214",
-    title: "Late fee posts before the postmark date",
-    actorInitials: "CR",
-    actorName: "Cayson Reed",
-    moveFrom: "Todo",
-    moveTo: "In Progress",
-    fields: [
-      { label: "Status", value: "In Progress" },
-      { label: "Priority", value: "High" },
-      { label: "Assignee", value: "Ryan Hagerty" },
-      { label: "Cycle", value: "Cycle 42" },
-    ],
+    state: commented ? "commented" : "status-changed",
+    headerKind,
+    statusPill,
+    issueId,
+    title: title || issueId,
+    actorInitials: actorName ? initialsOf(actorName) : "",
+    actorName: actorName || undefined,
+    moveTo: statusTo,
+    fields: linearFields(`${input.body}\n${input.snippet ?? ""}`),
+    commentAuthor: commented ? actorName : undefined,
+    commentBody,
   };
 }
 
-function parseFigma(input: SmartCardParseInput): MessageSmartCard | null {
-  const h = hay(input);
-  if (!h.includes("figma") && !emailDomain(input.from).includes("figma.com")) return null;
-  const replied = h.includes("you replied");
+function isFigmaNotice(from: string): boolean {
+  const domain = emailDomain(from);
+  if (domain !== "figma.com" && !domain.endsWith(".figma.com")) return false;
+  const local = emailLocal(from);
+  if (/^(announce|support|hello|team|news|info|billing)/.test(local)) return false;
+  return true;
+}
+
+function decodeHref(href: string): string {
+  return href.replace(/&amp;/g, "&").replace(/[),.;]+$/, "");
+}
+
+function ctaUrl(html: string, label: RegExp): string | undefined {
+  const re = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(html))) {
+    const inner = match[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (label.test(inner)) return decodeHref(match[1]);
+  }
+  return undefined;
+}
+
+function firstFigmaUrl(text: string): string | undefined {
+  const raw = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
+  for (const hit of raw) {
+    const url = decodeHref(hit);
+    if (/figma\.com\/(?:design|file|proto|board)\//i.test(url) || /click\.figma\.com/i.test(url)) return url;
+  }
+  return undefined;
+}
+
+function figmaPlain(input: SmartCardParseInput): string {
+  const fromHtml = input.html ? plainFromHtml(input.html) : "";
+  return `${input.subject}\n${input.body}\n${fromHtml}`;
+}
+
+function memberLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ");
+  const tail = flat.match(/\sand\s+(\d+)\s+other members/i);
+  if (!tail || tail.index == null) return "";
+  const before = flat.slice(0, tail.index);
+  const person = "[A-Z][\\p{L}'’]+(?:\\s+[A-Z][\\p{L}'’]+)?";
+  const names = before.match(new RegExp(`(${person}(?:,\\s*${person}){1,6})$`, "u"));
+  if (!names?.[1]) return "";
+  return `${names[1]} and ${tail[1]} other members`;
+}
+
+function teamInvite(input: SmartCardParseInput, text: string): MessageSmartCard | null {
+  const subject = input.subject.replace(/\s+/g, " ").trim();
+  const fromSubject = subject.match(/^(.+?) has invited you to join the team\s+(.+)$/i);
+  const fromBody = text
+    .replace(/\s+/g, " ")
+    .match(/([A-Z][\p{L}'’. -]{0,80}?) has invited you to join the team\s+(.+?)(?=\s+Invited by|\s+Join team|\s+Figma is where|$)/u);
+  const actor = (fromSubject?.[1] ?? fromBody?.[1] ?? "").trim();
+  const team = (fromSubject?.[2] ?? fromBody?.[2] ?? "").replace(/\s+/g, " ").trim();
+  if (!actor || !team) return null;
+  const html = input.html ?? "";
   return {
     kind: "figma",
     confidence: "high",
     display: "card",
-    state: replied ? "you-replied" : "new-comment",
-    fileTitle: "z8l — Smart cards",
-    frameLabel: "Frame",
-    frameName: "Bill card, dark",
-    actorInitials: "CR",
-    actorName: "Cayson Reed",
-    commentTime: "2 min ago",
-    commentBody: "The amount column needs more padding on the right in dark mode.",
+    state: "team-invite",
+    fileTitle: team,
+    frameLabel: "",
+    frameName: `Invited by ${actor}`,
+    actorInitials: initialsOf(actor),
+    actorName: actor,
+    commentTime: "",
+    commentBody: memberLine(text),
+    openUrl: ctaUrl(html, /^join team$/i) ?? firstFigmaUrl(`${text}\n${html}`),
+    actionLabel: "Join team",
   };
 }
 
+function commentFrame(text: string): string {
+  for (const line of text.split(/\n/)) {
+    const trimmed = line.trim();
+    const labeled = trimmed.match(/^(?:frame|page)\s*[:·-]\s*(.+)$/i);
+    if (labeled?.[1]) return labeled[1].trim();
+  }
+  return "";
+}
+
+const FIGMA_BOILER =
+  /figma is where teams|760 market street|unsubscribe|manage (?:your )?notifications|this email was sent|open in figma|view in figma|reply in figma|view comment/i;
+
+function commentBody(text: string, file: string, actor: string): string {
+  const quoted = text.match(/[“"]([^”"]{8,500})[”"]/);
+  if (quoted?.[1]) return quoted[1].replace(/\s+/g, " ").trim();
+  let flat = text.replace(/\s+/g, " ").trim();
+  if (actor) flat = flat.replace(actor, " ");
+  if (file) flat = flat.replace(file, " ");
+  flat = flat.replace(FIGMA_BOILER, " ");
+  const sentence = flat.match(/[A-Z][^.]{12,240}\./);
+  return sentence?.[0]?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+function figmaComment(input: SmartCardParseInput, text: string): MessageSmartCard | null {
+  const subject = input.subject.replace(/\s+/g, " ").trim();
+  const mentioned = subject.match(/^(.+?) mentioned you in (.+)$/i);
+  const replied = subject.match(/^(.+?) replied to (?:your|a) comment in (.+)$/i);
+  const left = subject.match(/^(.+?) left (?:a comment|\d+ comments?) (?:in|on) (.+)$/i);
+  const count = subject.match(/^(\d+) new comments? in (.+)$/i);
+  let actor = "";
+  let file = "";
+  let digest = "";
+  if (mentioned) {
+    actor = mentioned[1]!.trim();
+    file = mentioned[2]!.trim();
+  } else if (replied) {
+    actor = replied[1]!.trim();
+    file = replied[2]!.trim();
+  } else if (left) {
+    actor = left[1]!.trim();
+    file = left[2]!.trim();
+  } else if (count) {
+    digest = `${count[1]} new comments`;
+    file = count[2]!.trim();
+  } else {
+    return null;
+  }
+  file = file.replace(/^["“]|["”]$/g, "").trim();
+  const body = commentBody(text, file, actor) || digest;
+  if (!file || !body) return null;
+  const frame = commentFrame(input.body);
+  const html = input.html ?? "";
+  return {
+    kind: "figma",
+    confidence: "high",
+    display: "card",
+    state: "new-comment",
+    fileTitle: file,
+    frameLabel: frame ? "Frame" : "",
+    frameName: frame,
+    actorInitials: actor ? initialsOf(actor) : "",
+    actorName: actor,
+    commentTime: "",
+    commentBody: body,
+    openUrl:
+      ctaUrl(html, /open in figma|view in figma|reply in figma|view comment/i) ??
+      firstFigmaUrl(`${text}\n${html}`),
+    actionLabel: "Open in Figma",
+  };
+}
+
+function parseFigma(input: SmartCardParseInput): MessageSmartCard | null {
+  if (!isFigmaNotice(input.from)) return null;
+  const text = figmaPlain(input);
+  return teamInvite(input, text) ?? figmaComment(input, text);
+}
+
+function firstPreview(body: string): string {
+  const text = body.replace(/\s+/g, " ").trim();
+  if (!text || /^(unsubscribe|view this post|you are receiving)/i.test(text)) return "";
+  const sentence = text.split(/(?<=[.!?])\s+/)[0] ?? text;
+  const line = sentence.length < 40 ? text : sentence;
+  return line.length > 180 ? `${line.slice(0, 177).trim()}...` : line;
+}
+
 function parseNewsletter(input: SmartCardParseInput): MessageSmartCard | null {
-  const h = hay(input);
-  if (!h.includes("substack") && !emailLocal(input.from).includes("substack")) return null;
-  const unsub = h.includes("unsubscribed");
+  if (!emailDomain(input.from).endsWith("substack.com")) return null;
+  const headline = input.subject.replace(/\s+/g, " ").trim();
+  if (!headline) return null;
+  const name = displayName(input.from);
+  const fromPub = name.match(/^(.+?)\s+from\s+(.+)$/i);
+  const publication = (fromPub?.[2] ?? name) || "Substack";
+  const authorName = fromPub?.[1]?.trim() ?? "";
+  const read = `${input.subject}\n${input.body}`.match(/\b(\d+)\s+min read\b/i);
+  const unsub = /unsubscribed/i.test(`${input.subject}\n${input.body}`);
   return {
     kind: "newsletter",
     confidence: "high",
     display: "card",
     state: unsub ? "unsubscribed" : "default",
-    publication: "The Curb",
-    channelLabel: "Newsletter · Substack",
-    headline: "Why cities now price curbs by the minute",
-    preview: "Three pilots show per-minute pricing cut double parking by a third without raising the average fare.",
-    authorInitials: "MC",
-    authorName: "Maya Chen",
-    readTime: "· 7 min read",
+    publication,
+    channelLabel: "Substack",
+    headline,
+    preview: firstPreview(input.body),
+    authorInitials: authorName ? initialsOf(authorName) : "",
+    authorName,
+    readTime: read ? `· ${read[1]} min read` : "",
     unsubscribedLabel: unsub ? "Unsubscribed" : undefined,
   };
 }
 
 function parseOrder(input: SmartCardParseInput): MessageSmartCard | null {
   const h = hay(input);
-  const fromTarget = emailDomain(input.from).includes("target.com");
+  const domain = emailDomain(input.from);
+  const fromTarget = domain === "target.com" || domain.endsWith(".target.com");
   // "Target regions" is ordinary prose. A retailer card needs the sender or an order.
   const orderMail =
     /\b(your order|order (?:number|#|id)|tracking number|track(?:ing)? (?:your )?package|has shipped|out for delivery|order confirmation)\b/.test(
@@ -258,65 +427,88 @@ function parseOrder(input: SmartCardParseInput): MessageSmartCard | null {
     );
   if (!fromTarget && !orderMail) return null;
   if (!fromTarget && !/\btarget\b/.test(h)) return null;
-  const delivered = h.includes("delivered");
-  const shipped = h.includes("shipped") && !delivered;
+  if (!orderMail) return null;
+  const text = `${input.subject}\n${input.body}`;
+  const orderNum = text.match(/\border\s*(?:number|#|id)\s*[:#]?\s*([A-Z0-9-]{4,})/i)?.[1];
+  const tracking = text.match(/\btracking number\s+([A-Z0-9-]{4,})/i)?.[1];
+  const total = text.match(/\$\d[\d,]*(?:\.\d{2})?/)?.[0] ?? "";
+  const orderId = orderNum ? `Order ${orderNum}` : tracking ? `Tracking ${tracking}` : "";
+  if (!orderId && !total) return null;
+  const delivered = /\bdelivered\b/i.test(h);
+  const shipped = /\b(shipped|out for delivery)\b/i.test(h) && !delivered;
+  const items = text.match(/\b(\d+)\s+items?\b/i);
+  const arrival = text.match(/\b((?:out for delivery|arriving|delivered|arrives)\b[^.]{0,48})/i)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
   const state = delivered ? "delivered" : shipped ? "shipped" : "ordered";
   return {
     kind: "order",
     confidence: "high",
     display: "card",
     state,
-    retailer: "Target",
-    orderId: "Order 102-4479-8811",
+    retailer: displayName(input.from) || "Target",
+    orderId,
     statusLabel: delivered ? "Delivered" : shipped ? "Shipped" : "Ordered",
-    arrival: delivered ? "Delivered today at 2:14 PM" : shipped ? "Arriving Thursday, Dec 18" : "Arrives Mon, Dec 22",
-    thumbOverflow: "+2",
-    total: "$84.37",
-    itemCount: "5 items",
+    arrival,
+    total,
+    itemCount: items ? `${items[1]} ${items[1] === "1" ? "item" : "items"}` : "",
     steps: ["Ordered", "Shipped", "Out for delivery", "Delivered"],
     primaryAction: "View order",
-    secondaryAction: delivered ? undefined : "Track package",
+    secondaryAction: tracking && !delivered ? "Track package" : undefined,
   };
 }
 
 function parseFlight(input: SmartCardParseInput): MessageSmartCard | null {
   const h = hay(input);
   if (/document shared with you|shared a document|via google docs/i.test(h)) return null;
-  if (!h.includes("united") && !emailDomain(input.from).includes("united.com")) return null;
-  if (!emailDomain(input.from).includes("united.com") && !/flight|itinerary|boarding|check-in|check in/i.test(h)) return null;
-  const checkIn = h.includes("check-in") || h.includes("check in");
-  const delayed = h.includes("delayed");
+  const official = emailDomain(input.from).endsWith("united.com");
+  if (!official && !/\bunited\b/i.test(`${input.from}\n${input.subject}`)) return null;
+  const text = `${input.subject}\n${input.body}`;
+  const flight = text.match(/\b([A-Z]{2})\s?(\d{2,4})\b/);
+  if (!flight || !/flight|itinerary|boarding|check-?in/i.test(h)) return null;
+  const route = text.match(/\b([A-Z]{3})\b\s*(?:to|→|–|-)\s*\b([A-Z]{3})\b/);
+  const depTime = text.match(/\bdep(?:art(?:s|ure)?)?\s*[:\s]\s*(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i)?.[1] ?? "";
+  const arrTime = text.match(/\barr(?:iv(?:e|al|es))?\s*[:\s]\s*(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i)?.[1] ?? "";
+  const dateLabel = text.match(/\b([A-Z][a-z]{2},?\s+[A-Z][a-z]{2,8}\s+\d{1,2})\b/)?.[1] ?? "";
+  const duration = text.match(/\b(\d+h(?:\s*\d+m)?(?:\s*·\s*nonstop)?)\b/i)?.[1] ?? "";
+  const confirmation = text.match(/\bconfirmation\s*[:#]?\s*([A-Z0-9]{5,})\b/i)?.[1];
+  const gate = text.match(/\bgate\s*[:#]?\s*([A-Z]?\d{1,3}[A-Z]?)\b/i)?.[1];
+  const seat = text.match(/\bseat\s*[:#]?\s*(\d{1,3}[A-Z])\b/i)?.[1];
+  const checkIn = /check-?in open|check in now/i.test(h);
+  const delayed = /\bdelayed\b/i.test(h);
+  const facts: { label: string; value: string }[] = [{ label: "Flight", value: `${flight[1]}${flight[2]}` }];
+  if (confirmation) facts.push({ label: "Confirmation", value: confirmation });
+  if (gate) facts.push({ label: "Gate", value: gate });
+  if (seat) facts.push({ label: "Seat", value: seat });
   return {
     kind: "flight",
     confidence: "high",
     display: "card",
     state: checkIn ? "check-in-open" : delayed ? "delayed" : "upcoming",
-    airline: "United Airlines",
-    dateLabel: "Fri, Dec 19",
-    statusLabel: checkIn ? "Check-in open" : delayed ? "Delayed" : "On time",
-    depCode: "DEN",
-    depTime: "7:15 AM",
-    depCity: "Denver",
-    duration: "2h 43m · nonstop",
-    arrCode: "SFO",
-    arrTime: "8:58 AM",
-    arrCity: "San Francisco",
-    facts: [
-      { label: "Flight", value: "UA 1532" },
-      { label: "Confirmation", value: "K7Q2MX" },
-      { label: "Gate", value: delayed ? "A12" : checkIn ? "B32" : "—" },
-      { label: "Seat", value: "14C" },
-      { label: "Boards", value: "6:35 AM" },
-    ],
-    secondaryAction: checkIn ? "Add to calendar" : "Add to calendar",
-    primaryAction: checkIn ? "Check in" : delayed ? "View trip" : "View trip",
+    airline: official ? "United Airlines" : displayName(input.from) || "United Airlines",
+    dateLabel,
+    statusLabel: checkIn ? "Check-in open" : delayed ? "Delayed" : "Flight",
+    depCode: route?.[1] ?? "",
+    depTime,
+    depCity: "",
+    duration,
+    arrCode: route?.[2] ?? "",
+    arrTime,
+    arrCity: "",
+    facts,
+    primaryAction: checkIn ? "Check in" : "View trip",
   };
 }
 
 function parseHotel(input: SmartCardParseInput): MessageSmartCard | null {
-  const h = hay(input);
-  if (!h.includes("marriott") && !emailDomain(input.from).includes("marriott.com")) return null;
-  const canceled = h.includes("cancel");
+  const domain = emailDomain(input.from);
+  if (!domain.endsWith("marriott.com") && !/\bmarriott\b/i.test(input.from)) return null;
+  const text = `${input.subject}\n${input.body}`;
+  const confirmation = text.match(/\bconfirmation(?:\s+(?:number|#|code))?\s*[:#]?\s*([A-Z0-9-]{5,})\b/i)?.[1] ?? "";
+  const checkIn = text.match(/\bcheck[- ]?in\s*[:\s]\s*([A-Z][a-z]{2},?\s+[A-Z][a-z]{2,8}\s+\d{1,2})\b/i)?.[1] ?? "";
+  const checkOut = text.match(/\bcheck[- ]?out\s*[:\s]\s*([A-Z][a-z]{2},?\s+[A-Z][a-z]{2,8}\s+\d{1,2})\b/i)?.[1] ?? "";
+  if (!confirmation && !checkIn) return null;
+  const nights = text.match(/\b(\d+)\s+nights?\b/i)?.[1] ?? "";
+  const canceled = /\bcancel(?:led|ed|lation)?\b/i.test(text);
+  const property = displayName(input.from) || input.subject.replace(/\s+/g, " ").trim();
   return {
     kind: "hotel",
     confidence: "high",
@@ -324,11 +516,11 @@ function parseHotel(input: SmartCardParseInput): MessageSmartCard | null {
     state: canceled ? "canceled" : "confirmed",
     brand: "Marriott",
     statusLabel: canceled ? "Canceled" : "Confirmed",
-    property: "Austin Marriott Downtown",
-    checkIn: "Mon, Jan 12",
-    checkOut: "Thu, Jan 15",
-    nights: "3",
-    confirmation: "7849201845",
+    property,
+    checkIn,
+    checkOut,
+    nights,
+    confirmation,
   };
 }
 

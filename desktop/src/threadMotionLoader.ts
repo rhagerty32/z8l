@@ -12,8 +12,24 @@ export function threadMotionRuntime(): ThreadMotionRuntime | null {
 }
 
 export function loadThreadMotion(): Promise<ThreadMotionRuntime> {
-  loading ??= import("./threadMotionRuntime").then((mod) => (runtime = mod));
+  loading ??= import("./threadMotionRuntime").then((mod) => {
+    runtime = mod;
+    mod.installExpandMotion();
+    return mod;
+  });
   return loading;
+}
+
+if (typeof window !== "undefined") void loadThreadMotion();
+
+const hot = (import.meta as ImportMeta & { hot?: { accept: (dep: string, cb: () => void) => void } }).hot;
+if (hot) {
+  hot.accept("./threadMotionRuntime", () => {
+    runtime?.uninstallExpandMotion();
+    runtime = null;
+    loading = null;
+    void loadThreadMotion();
+  });
 }
 
 export function reducedMotion(): boolean {

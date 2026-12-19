@@ -165,7 +165,6 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
   // find first, so catch it before that listener (window capture runs ahead of React's root).
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
-  const stepFindRef = useRef<(delta: number) => void>(() => {});
   const seenFind = useRef(findToken);
   useEffect(() => {
     if (!findToken || seenFind.current === findToken) return;
@@ -179,22 +178,13 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!findOpenRef.current) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        event.stopImmediatePropagation();
-        setFindOpen(false);
-        setQuery("");
-        gridRef.current?.focus({ preventScroll: true });
-        return;
-      }
-      const next = eventMatchesShortcut(event, "findNext");
-      const prev = eventMatchesShortcut(event, "findPrevious");
-      if (!next && !prev) return;
+      if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      stepFindRef.current(prev ? -1 : 1);
+      setFindOpen(false);
+      setQuery("");
+      gridRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -254,7 +244,6 @@ function SheetGrid({ sheet, findToken }: { sheet: SheetData; findToken: number }
     },
     [hits, select],
   );
-  stepFindRef.current = (delta) => goToHit(hitIndex + delta);
 
   useEffect(() => {
     setHitIndex(0);

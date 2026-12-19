@@ -135,7 +135,8 @@ export function messageUsesRichPreview(message: Message, subject?: string): bool
   if (!isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from })) return false;
   const peeled = messageBubbleHtml(message);
   if (!peeled.trim()) return false;
-  return /<img[\s>/]/i.test(peeled) || peeled.includes("z8l-grid");
+  // A data table stays in the note. It does not put the note on a card.
+  return /<img[\s>/]/i.test(peeled);
 }
 
 /** Strip Gmail/Outlook layout so a message can sit in a chat bubble. */
@@ -1058,9 +1059,11 @@ function shapeSuggestedSteps(doc: Document) {
 function dropHiddenPreviews(doc: Document) {
   const root = doc.body ?? doc.documentElement;
   if (!root) return;
-  for (const el of [...root.querySelectorAll("div, span, p")]) {
+  for (const el of [...root.querySelectorAll("div, span, p, td, th, tr, table")]) {
     const style = el.getAttribute("style") ?? "";
-    if (/display\s*:\s*none/i.test(style) || /max-height\s*:\s*0/i.test(style)) el.remove();
+    if (/display\s*:\s*none/i.test(style) || /max-height\s*:\s*0/i.test(style) || /mso-hide\s*:\s*all/i.test(style)) {
+      el.remove();
+    }
   }
 }
 
@@ -1115,6 +1118,9 @@ function isDataTable(table: Element): boolean {
   if (widest < 2) return false;
   const gridRows = widths.filter((width) => width >= 2).length;
   if (gridRows < 2 || gridRows / rows.length < 0.6) return false;
+  // A gutter column of empty cells is layout. A real grid fills two cells on two rows.
+  const filledRows = rows.filter((row) => ownCells(row).filter(cellHasText).length >= 2).length;
+  if (filledRows < 2) return false;
   let textLen = 0;
   let cells = 0;
   for (const row of rows) {
@@ -1137,6 +1143,9 @@ function isDataTable(table: Element): boolean {
 }
 
 function markDataTable(table: Element) {
+  for (const row of ownRows(table)) {
+    if (!ownCells(row).some(cellHasText)) row.remove();
+  }
   table.classList.add("z8l-grid");
   if (table.querySelector("th")) return;
   ownRows(table)[0]?.classList.add("z8l-grid-head");
@@ -1156,6 +1165,11 @@ function ownRows(table: Element): Element[] {
 
 function ownCells(row: Element): Element[] {
   return [...row.children].filter((el) => el.tagName === "TD" || el.tagName === "TH");
+}
+
+function cellHasText(cell: Element): boolean {
+  const text = (cell.textContent ?? "").replace(/[\s\u00a0\u00ad\u034f\u200b-\u200d\ufeff\u2060]/g, "");
+  return text.length > 0;
 }
 
 function colCount(row: Element): number {

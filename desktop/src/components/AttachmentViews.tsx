@@ -445,7 +445,6 @@ function AttachmentTile({
         tabIndex={0}
         data-ext={type.toLowerCase()}
         data-attach-opener=""
-        title={file.filename}
         draggable
         onClick={openPreview}
         onKeyDown={onKeyDown}
@@ -469,7 +468,7 @@ function AttachmentTile({
         </div>
         <AttachmentTileActions file={file} message={message} />
         <div className="attach-tile-copy">
-          <strong>{highlightName(file.filename, nameIndexes, "file-name-hit")}</strong>
+          <strong title={file.filename}>{highlightName(file.filename, nameIndexes, "file-name-hit")}</strong>
           <span>{meta}</span>
           {copies > 1 && !compact ? (
             <>

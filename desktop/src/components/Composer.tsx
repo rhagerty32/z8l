@@ -473,7 +473,6 @@ export function Composer({
   canDiscard = false,
   onDiscard,
   onMinimize,
-  sending = false,
   noticeKey,
 }: {
   placeholder: string;
@@ -526,7 +525,6 @@ export function Composer({
   canDiscard?: boolean;
   onDiscard?: () => void;
   onMinimize?: () => void;
-  sending?: boolean;
   noticeKey?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1699,8 +1697,15 @@ export function Composer({
 
   const followUpRef = useRef<ModifiedSendFollowUp | undefined>(undefined);
 
+  const collapseExpanded = () => {
+    if (!expanded) return;
+    expandAnim.current = true;
+    setExpanded(false);
+  };
+
   const deliver = () => {
     if (!sendReady) return;
+    collapseExpanded();
     const followUp = followUpRef.current;
     followUpRef.current = undefined;
     if (followUp) onSend(followUp);
@@ -2076,8 +2081,7 @@ export function Composer({
             </button>
           </div>
         ) : null}
-        {sending ? <p className="composer-status">Sending…</p> : null}
-        {sendFailed && !sending ? (
+        {sendFailed ? (
           <p className="composer-status is-failed">Couldn&apos;t send. The draft is still here.</p>
         ) : null}
         <form
@@ -3141,7 +3145,10 @@ export function Composer({
                       <SendLaterMenu
                         disabled={!sendReady}
                         unavailable={scheduleHelp}
-                        onSchedule={onScheduleLater}
+                        onSchedule={(sendAt) => {
+                          collapseExpanded();
+                          onScheduleLater(sendAt);
+                        }}
                       />
                     ) : null}
                   </div>

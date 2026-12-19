@@ -1,10 +1,11 @@
 import type { Message } from "./types";
+import { blocksThreadPane } from "./threadWarm.ts";
 
 const MAX_THREADS = 4;
 const bodies = new Map<string, Message[]>();
 
 function fullBody(list: Message[] | undefined): boolean {
-  return !!list && list.length > 0 && list.every((message) => !message.isPartial);
+  return !!list && list.length > 0 && !list.some(blocksThreadPane);
 }
 
 /** Remember a thread the reader already showed, so the next open does not wait on SQLite. */

@@ -82,7 +82,7 @@ function boxesForToggle(target: Element): { scroller: HTMLElement | null; boxes:
   return { scroller, boxes: [], control: null };
 }
 
-function recordToggle(target: Element) {
+export function recordExpandToggle(target: Element) {
   if (prefersReducedMotion()) return;
   const { scroller, boxes, control } = boxesForToggle(target);
   if (!scroller || boxes.length === 0) return;
@@ -99,38 +99,42 @@ function recordToggle(target: Element) {
   };
 }
 
+function onExpandClick(event: MouseEvent) {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (!target.closest(TOGGLE_SELECTOR)) return;
+  // Clicks on links or buttons inside a clamped bubble (attachments etc.) do not expand it.
+  if (
+    target.closest('.bubble.is-clamped[data-message-expand="closed"]') &&
+    !target.closest(".bubble-more") &&
+    target.closest("a, button, input, textarea")
+  ) {
+    return;
+  }
+  recordExpandToggle(target);
+}
+
+function onExpandKey(event: KeyboardEvent) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (!target.matches("[data-message-expand], [data-digest-toggle], [data-branch-toggle]")) return;
+  recordExpandToggle(target);
+}
+
 export function installExpandMotion() {
   if (installed || typeof document === "undefined") return;
   installed = true;
-  document.addEventListener(
-    "click",
-    (event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (!target.closest(TOGGLE_SELECTOR)) return;
-      // Clicks on links or buttons inside a clamped bubble (attachments etc.) do not expand it.
-      if (
-        target.closest('.bubble.is-clamped[data-message-expand="closed"]') &&
-        !target.closest(".bubble-more") &&
-        target.closest("a, button, input, textarea")
-      ) {
-        return;
-      }
-      recordToggle(target);
-    },
-    true,
-  );
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (!target.matches("[data-message-expand], [data-digest-toggle], [data-branch-toggle]")) return;
-      recordToggle(target);
-    },
-    true,
-  );
+  document.addEventListener("click", onExpandClick, true);
+  document.addEventListener("keydown", onExpandKey, true);
+}
+
+/** Drop this module's listeners so a hot reload does not leave the old toggle recorder behind. */
+export function uninstallExpandMotion() {
+  if (!installed || typeof document === "undefined") return;
+  installed = false;
+  document.removeEventListener("click", onExpandClick, true);
+  document.removeEventListener("keydown", onExpandKey, true);
 }
 
 const activeBox = new WeakMap<HTMLElement, Animation>();
@@ -145,6 +149,7 @@ function animateBox(box: Box, duration: number) {
   const saved = {
     overflow: el.style.overflow,
     height: el.style.height,
+    maxHeight: el.style.maxHeight,
   };
   const cs = getComputedStyle(el);
   const border = px(cs.borderTopWidth) + px(cs.borderBottomWidth);
@@ -155,6 +160,9 @@ function animateBox(box: Box, duration: number) {
   // Inline start value: a WAAPI animation is not guaranteed to apply its first keyframe before the
   // current style recalc, so pin the old height now and let the animation take over.
   el.style.height = `${Math.max(0, fromHeight)}px`;
+  // A collapsed body has a max-height. Lift that cap only after the old height is pinned, or the
+  // close slide starts from the already-clipped box.
+  el.style.maxHeight = "none";
   const anim = el.animate([{ height: `${Math.max(0, fromHeight)}px` }, { height: `${Math.max(0, toHeight)}px` }], {
     duration,
     easing: THREAD_MOTION_EASING,
@@ -165,6 +173,7 @@ function animateBox(box: Box, duration: number) {
     activeBox.delete(el);
     el.style.overflow = saved.overflow;
     el.style.height = saved.height;
+    el.style.maxHeight = saved.maxHeight;
   };
   anim.finished.then(done, done);
 }

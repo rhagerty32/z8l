@@ -842,6 +842,21 @@ test("composer menus open from Mac chords and do not collide", () => {
   expectMenu("openReplyMode", "y", "⌥⌘Y");
   expectMenu("openHubSpot", "u", "⌥⌘U");
 
+  for (const [id, key] of [
+    ["openGrok", "g"],
+    ["openSlack", "s"],
+    ["openLinear", "l"],
+  ] as const) {
+    const item = SHORTCUTS.find((shortcut) => shortcut.id === id);
+    assert.ok(item, id);
+    assert.equal(item.section, "thread", id);
+    assert.deepEqual(item.default, { key, meta: true, shift: true });
+    assert.equal(formatShortcut(item.default), `⇧⌘${key.toUpperCase()}`);
+    assert.equal(findShortcutConflict(id, getBinding(id)), null);
+    assert.equal(eventMatchesBinding(press({ key, metaKey: true, shiftKey: true }), item.default), true);
+    assert.equal(eventMatchesBinding(press({ key, metaKey: true }), item.default), false);
+  }
+
   for (const [id, key, glyph] of [
     ["formatBold", "b", "⌘B"],
     ["formatItalic", "i", "⌘I"],

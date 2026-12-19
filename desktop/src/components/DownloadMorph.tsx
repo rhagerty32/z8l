@@ -152,7 +152,13 @@ export function DownloadMorphButton({
       onPointerLeave={onPointerLeave}
     >
       <span className="dl-morph-icon" aria-hidden>
-        {phase === "finder" ? <Folder size={14} strokeWidth={1.75} /> : <Download size={14} strokeWidth={1.75} />}
+        {phase === "finder" ? (
+          <Folder size={14} strokeWidth={1.75} />
+        ) : phase === "check" ? (
+          <CheckMark />
+        ) : (
+          <Download size={14} strokeWidth={1.75} />
+        )}
       </span>
       <span className="dl-morph-copy" ref={copyRef} style={copyWidth != null ? { width: copyWidth } : undefined}>
         <span className="dl-morph-measures" aria-hidden>

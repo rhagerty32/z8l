@@ -5,7 +5,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { editorPlainText } from "../editorSettings";
-import { settingsFindId } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import {
   htmlToPreview,
@@ -18,7 +17,7 @@ import {
   type SlashSnippet,
 } from "../slashCommands";
 import { Composer } from "./Composer";
-import { EmptyState } from "./EmptyState";
+import { GeneralSection } from "./SettingsGeneral";
 
 type SnippetControl = "edit" | "delete";
 
@@ -149,7 +148,7 @@ export function SettingsSlash() {
 
   return (
     <div
-      className={editingID ? "settings-slash slash-settings is-editing" : "settings-slash slash-settings"}
+      className={editingID ? "settings-general settings-slash is-editing" : "settings-general settings-slash"}
       onKeyDown={onPaneKeyDown}
       onBlur={(event) => {
         const next = event.relatedTarget;
@@ -163,140 +162,128 @@ export function SettingsSlash() {
           <p>Type / in the composer. Built-ins stay reserved; snippets insert custom HTML.</p>
         </div>
       </header>
-      <div className="settings-body settings-slash-body">
-        <section className="slash-settings-well" data-settings-find={settingsFindId("Built-in commands")}>
-          <div className="slash-settings-section-head">
-            <h3 className="slash-settings-kicker">Built-in commands</h3>
-            <p className="slash-settings-note">These triggers can’t be used for snippets.</p>
-          </div>
-          <ul className="slash-builtin-list">
-              {BUILTINS.map((item) => (
-                <li key={item.command} className="slash-builtin-row">
-                  <code className="slash-builtin-chip">{item.command}</code>
-                  <span>{item.detail}</span>
-                </li>
-              ))}
+      <div className="settings-body settings-general-body">
+        <GeneralSection kicker="Built-in commands" note="These triggers can’t be used for snippets.">
+          <ul className="slash-command-list">
+            {BUILTINS.map((item) => (
+              <li key={item.command} className="slash-command-row">
+                <strong>{item.command}</strong>
+                <span>{item.detail}</span>
+              </li>
+            ))}
           </ul>
-        </section>
+        </GeneralSection>
 
-        <section className="slash-settings-well" data-settings-find={settingsFindId("Snippets")}>
-          <div className="slash-settings-section-head">
-            <h3 className="slash-settings-kicker">Snippets</h3>
-            <p className="slash-settings-note">Custom HTML inserted when you type the trigger.</p>
-          </div>
+        <GeneralSection kicker="Snippets" note="Custom HTML inserted when you type the trigger.">
           {empty ? (
-            <EmptyState
-              title="No custom snippets"
-              detail="Add one below. The word after / inserts custom HTML in the composer."
-            />
+            <p className="general-settings-note">No custom snippets yet. Add one below.</p>
           ) : (
-            <ul className="slash-snippet-list">
-                {snippets.map((snippet) => {
-                  const selected = focusedId === snippet.id;
-                  const active = editingID === snippet.id;
-                  const rowClass = [
-                    "slash-snippet-row",
-                    selected ? "is-selected" : "",
-                    active ? "is-active" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ");
+            <ul className="general-list">
+              {snippets.map((snippet) => {
+                const selected = focusedId === snippet.id;
+                const active = editingID === snippet.id;
+                const rowClass = [
+                  "general-list-row",
+                  "slash-snippet-row",
+                  selected ? "is-selected" : "",
+                  active ? "is-active" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
 
-                  return (
-                    <li
-                      key={snippet.id}
-                      className={rowClass}
-                      data-snippet-id={snippet.id}
-                      ref={(el) => {
-                        if (el) rowRefs.current.set(snippet.id, el);
-                        else rowRefs.current.delete(snippet.id);
-                      }}
+                return (
+                  <li
+                    key={snippet.id}
+                    className={rowClass}
+                    data-snippet-id={snippet.id}
+                    ref={(el) => {
+                      if (el) rowRefs.current.set(snippet.id, el);
+                      else rowRefs.current.delete(snippet.id);
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="slash-snippet-main"
+                      data-snippet-control="edit"
+                      aria-pressed={active}
+                      aria-label={`Edit ${snippetSlash(snippet)}`}
+                      onFocus={() => setFocusedId(snippet.id)}
+                      onClick={() => selectForEdit(snippet)}
                     >
-                      <button
-                        type="button"
-                        className="slash-snippet-main"
-                        data-snippet-control="edit"
-                        aria-pressed={active}
-                        aria-label={`Edit ${snippetSlash(snippet)}`}
-                        onFocus={() => setFocusedId(snippet.id)}
-                        onClick={() => selectForEdit(snippet)}
-                      >
-                        <code className="slash-snippet-chip">{snippetSlash(snippet)}</code>
-                        <span className="slash-snippet-preview">{htmlToPreview(snippet.html, 72)}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="text-btn slash-snippet-delete"
-                        data-snippet-control="delete"
-                        aria-label={`Delete ${snippetSlash(snippet)}`}
-                        onFocus={() => setFocusedId(snippet.id)}
-                        onClick={() => removeSnippet(snippet)}
-                      >
-                        Delete
-                      </button>
-                    </li>
-                  );
-                })}
+                      <span className="general-person-meta">
+                        <strong>{snippetSlash(snippet)}</strong>
+                        <span>{htmlToPreview(snippet.html, 72)}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-chip general-row-action slash-snippet-delete"
+                      data-snippet-control="delete"
+                      aria-label={`Delete ${snippetSlash(snippet)}`}
+                      onFocus={() => setFocusedId(snippet.id)}
+                      onClick={() => removeSnippet(snippet)}
+                    >
+                      Delete
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
-        </section>
+        </GeneralSection>
 
-        <section className="slash-settings-well slash-snippet-editor">
-          <div className="slash-settings-section-head">
-            <h3 className="slash-settings-kicker">{editingID ? "Edit snippet" : "New snippet"}</h3>
-            <p className="slash-settings-note">
-              The word after /. Merge tags like {"{{First Name}}"} fill from the To person. Missing values
-              highlight when the snippet runs.
-            </p>
-          </div>
-            <label className="slash-trigger-field">
-              Trigger
-              <span className="slash-trigger-input">
-                <span aria-hidden>/</span>
-                <input
-                  className="settings-text-input"
-                  value={trigger}
-                  aria-label="Snippet trigger"
-                  onChange={(e) => setTrigger(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      save();
-                    }
-                  }}
-                  placeholder="intro"
-                />
-              </span>
-            </label>
-            <Composer
-              placeholder="Snippet body…"
-              value={bodyHTML}
-              onChange={setBodyHTML}
-              onSend={save}
-              slashEnabled={false}
-              showsMergeTagBar
-            />
-            <div className="slash-editor-actions">
-              <button className="primary-chip" type="button" disabled={!canSave} onClick={save}>
-                {editingID ? "Save snippet" : "Add snippet"}
+        <GeneralSection
+          kicker={editingID ? "Edit snippet" : "New snippet"}
+          note="The word after /. Merge tags like {{First Name}} fill from the To person. Missing values highlight when the snippet runs."
+        >
+          <label className="slash-trigger-field">
+            Trigger
+            <span className="slash-trigger-input">
+              <span aria-hidden>/</span>
+              <input
+                className="settings-text-input"
+                value={trigger}
+                aria-label="Snippet trigger"
+                onChange={(e) => setTrigger(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    save();
+                  }
+                }}
+                placeholder="intro"
+              />
+            </span>
+          </label>
+          <Composer
+            placeholder="Snippet body…"
+            value={bodyHTML}
+            onChange={setBodyHTML}
+            onSend={save}
+            slashEnabled={false}
+            showsMergeTagBar
+          />
+          <div className="slash-editor-actions">
+            <button className="ghost-chip is-primary" type="button" disabled={!canSave} onClick={save}>
+              {editingID ? "Save snippet" : "Add snippet"}
+            </button>
+            {editingID ? (
+              <button
+                className="ghost-chip"
+                type="button"
+                onClick={() => {
+                  const restoreId = editingID;
+                  reset();
+                  setNote("");
+                  queueMicrotask(() => focusControl(restoreId, "edit"));
+                }}
+              >
+                Cancel
               </button>
-              {editingID ? (
-                <button
-                  className="ghost-chip"
-                  type="button"
-                  onClick={() => {
-                    const restoreId = editingID;
-                    reset();
-                    setNote("");
-                    queueMicrotask(() => focusControl(restoreId, "edit"));
-                  }}
-                >
-                  Cancel
-                </button>
-              ) : null}
-              {note ? <span className="slash-settings-status">{note}</span> : null}
-            </div>
-        </section>
+            ) : null}
+            {note ? <span className="general-settings-status">{note}</span> : null}
+          </div>
+        </GeneralSection>
       </div>
     </div>
   );

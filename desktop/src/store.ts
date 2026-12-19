@@ -173,7 +173,7 @@ import { dismissActionToast, pushActionToast, updateActionToast } from "./action
 import { recordSuccessfulSend } from "./githubStarPrompt.ts";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
 import { createHoverPrefetcher, createPrefetcher, createVisiblePrefetcher } from "./prefetch";
-import { threadNeedsWarm } from "./threadWarm";
+import { blocksThreadPane, threadNeedsWarm } from "./threadWarm";
 import { messagesForOpenThread, rememberThreadBody, threadBodyReady } from "./threadBodyCache";
 import { writeFailureToast } from "./writeFailure";
 import {
@@ -2590,7 +2590,7 @@ function hydrateOpenPartials() {
   if (state.selectedID) ids.add(state.selectedID);
   for (const id of state.threadLayout?.ids ?? []) ids.add(id);
   for (const id of ids) {
-    const partials = (state.messages[id] ?? []).filter((message) => message.isPartial).map((message) => message.id);
+    const partials = (state.messages[id] ?? []).filter(blocksThreadPane).map((message) => message.id);
     if (!partials.length) continue;
     const key = `${id}:${partials.join(",")}`;
     if (hydratedPartialKeys.has(key)) continue;
@@ -2602,7 +2602,7 @@ function hydrateOpenPartials() {
 async function hydrateUntilFull(api: DesktopAPI, id: string, key: string) {
   for (let attempt = 0; ; attempt += 1) {
     await api.hydrateThread(id).catch(() => undefined);
-    const stillPartial = (state.messages[id] ?? []).some((message) => message.isPartial);
+    const stillPartial = (state.messages[id] ?? []).some(blocksThreadPane);
     const stillOpen = state.selectedID === id || Boolean(state.threadLayout?.ids.includes(id));
     if (!stillPartial || !stillOpen) return;
     const wait = PARTIAL_RETRY_MS[attempt];
@@ -4780,6 +4780,31 @@ export function actions() {
         actions().trash(id);
         return;
       }
+      // Leave Trash with threads.untrash. unarchive only adds INBOX, and it
+      // refuses a thread that is still in Trash, so Gmail never moves it.
+      if (prev === "trash") {
+        const snap = captureSelection();
+        const inboxTab = mailbox === "inbox" ? (conversation.inboxTab ?? "primary") : null;
+        moveMailbox(id, mailbox, mailbox === "inbox" ? inboxTab : null);
+        if (showsMail(state)) void desktopAPI()?.untrash?.(id, { mailbox, inboxTab });
+        const label =
+          mailbox === "inbox"
+            ? "Moved to Inbox"
+            : mailbox === "archive"
+              ? "Archived"
+              : mailbox === "spam"
+                ? "Marked as spam"
+                : "Moved";
+        recordMailboxUndo(
+          {
+            label,
+            undo: () => actions().trash(id),
+            redo: () => actions().moveToMailbox(id, mailbox),
+          },
+          snap,
+        );
+        return;
+      }
       if (mailbox === "spam") {
         actions().setSpam(id, true);
         return;
@@ -4792,7 +4817,7 @@ export function actions() {
         actions().unarchive(id);
         return;
       }
-      if (mailbox === "archive" && prev !== "trash" && prev !== "spam") {
+      if (mailbox === "archive" && prev !== "spam") {
         actions().archive(id);
         return;
       }

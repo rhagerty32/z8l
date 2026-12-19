@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
 import { emailHtmlForBubble, emailHtmlForRawDocument, forwardedNotesForMessage, messageBubbleHtml, messageBubblePlain, messageForwardSource, messageUsesRichPreview, parseForwardedSent, parseForwardedThread } from "./emailHtml.ts";
+import { isRichLayoutEmail } from "./emailLayout.ts";
 import type { Message } from "./types.ts";
 
 const win = new Window();
@@ -103,6 +104,35 @@ test("Read AI action sentences get a name, a task, and a Linear button", () => {
   assert.match(html, /3:15/);
   assert.match(html, /See all 8 action items/);
   assert.doesNotMatch(html, /Carly will speak/);
+});
+
+test("a stripe dispute notice stays a normal bubble", () => {
+  const html = `
+    <table width="600" bgcolor="#f6f9fc"><tr><td>
+      <table width="600" bgcolor="#ffffff"><tr><td>
+        <img src="https://cdn.example/stripe-logo.png" alt="Stripe" width="70" height="29">
+        <p>Hi Spot Parking,</p>
+        <p>The outcome of your dispute is still pending. Invoice number 1042.</p>
+        <table>
+          <tr><td>Dispute ID</td><td>du_1UkEQW</td></tr>
+          <tr><td>Reason</td><td>Credit not processed</td></tr>
+          <tr><td>Network reason code</td><td>13.7</td></tr>
+        </table>
+        <img src="https://cdn.example/spacer.gif" width="1" height="1" alt="">
+        <img src="https://cdn.example/pixel.gif" width="1" height="1" alt="">
+      </td></tr></table>
+    </td></tr></table>
+  `;
+  const message = {
+    id: "stripe-dispute",
+    from: "notifications@stripe.com",
+    body: "The outcome of your dispute is still pending.",
+    htmlBody: html,
+  } as Message;
+  assert.equal(isRichLayoutEmail(html, { subject: "Your dispute", plainBody: message.body, from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, "Your dispute"), false);
+  assert.match(messageBubbleHtml(message), /z8l-grid/);
+  assert.doesNotMatch(messageBubbleHtml(message), /<img/i);
 });
 
 test("a peeled recap is a normal bubble, not a rich card", () => {
@@ -226,6 +256,35 @@ test("a data table stays a grid inside the message, and a layout table does not"
   assert.match(grid?.textContent ?? "", /Tradewind Resorts/);
   assert.equal(doc.querySelectorAll("table").length, 1);
   assert.match(html, /Thanks!/);
+});
+
+test("a stripe layout table stays text, and the dispute fields stay a grid", () => {
+  const html = emailHtmlForBubble(`
+    <table>
+      <tr><td style="display: none !important; max-height: 0; mso-hide: all;">The dispute is now closed</td></tr>
+    </table>
+    <table>
+      <tr><td colspan="3">&nbsp;</td></tr>
+      <tr><td>&nbsp;</td><td><span>Dispute accepted and closed</span></td><td>&nbsp;</td></tr>
+      <tr><td colspan="3">&nbsp;</td></tr>
+    </table>
+    <table>
+      <tr><td colspan="2">DISPUTE INFORMATION</td></tr>
+      <tr><td colspan="2">&nbsp;</td></tr>
+      <tr><td>Dispute ID</td><td>du_1UnKx8K7Lss89Bwm3dwQXcuT</td></tr>
+      <tr><td>Reason</td><td>Fraudulent</td></tr>
+      <tr><td>Network reason code</td><td>4837</td></tr>
+    </table>
+  `);
+  assert.doesNotMatch(html, /The dispute is now closed/);
+  assert.match(html, /Dispute accepted and closed/);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const grids = [...doc.querySelectorAll("table.z8l-grid")];
+  assert.equal(grids.length, 1);
+  assert.match(grids[0]?.textContent ?? "", /4837/);
+  assert.match(grids[0]?.textContent ?? "", /Fraudulent/);
+  assert.doesNotMatch(grids[0]?.textContent ?? "", /Dispute accepted/);
+  assert.equal(grids[0]?.querySelector("td")?.textContent?.replace(/\s+/g, " ").trim(), "DISPUTE INFORMATION");
 });
 
 test("a checklist of sentences stays in the message, not a spreadsheet", () => {

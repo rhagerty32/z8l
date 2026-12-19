@@ -16,6 +16,7 @@ import {
 } from "./gmailApi.js";
 import { keepHydratedRead, keepLocalMailbox } from "./keepHydratedRead.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
+import { labelsAfterUntrash } from "./labelsAfterUntrash.js";
 import { decodeBase64Url } from "./pkce.js";
 import {
   accountFromProfile,
@@ -1170,18 +1171,14 @@ class SyncWorker {
     );
     const missingRawHtml = existing.some((m) => !m.isPartial && !m.rawHtmlBody && Boolean(m.htmlBody));
     const leftoverInlineChips = existing.some((m) => messageHasLeftoverInlineChips(m));
-    if (
-      existing.length > 0 &&
-      existing.every((m) => !m.isPartial) &&
-      !unresolvedCid &&
-      !missingRawHtml &&
-      !leftoverInlineChips
-    ) {
+    // A Gmail draft save comes back as a snippet. The composer already has that text.
+    // Refetching the thread replaces every bubble and flashes the loading skeleton.
+    const textReady = existing.length > 0 && !existing.some(snippetBlocksPane);
+    if (textReady && !unresolvedCid && !missingRawHtml && !leftoverInlineChips) {
       return;
     }
     if (this.inQuotaBackoff()) return;
     // The text is already here and only images are still coming: wait on that fetch, do not start another.
-    const textReady = existing.length > 0 && existing.every((m) => !m.isPartial);
     const running = textReady ? this.hydrating.any(conversationID) : undefined;
     if (running) return running;
     return this.hydrating.run(conversationID, priority, () => this.fetchFullThread(conversationID, email, threadID, priority));
@@ -2270,6 +2267,7 @@ class SyncWorker {
   }
 
   async untrash(conversationID: string, restore: unknown): Promise<void> {
+    this.cancelIntentFor(conversationID);
     const conversation = this.cache.conversations.find((c) => c.id === conversationID);
     if (!conversation) return;
     const back = trashRestoreOf(restore);
@@ -2286,7 +2284,7 @@ class SyncWorker {
     this.push();
     if (conversation.forkParentID || !conversation.gmailThreadID) return;
     const threadID = conversation.gmailThreadID;
-    await this.afterGmail(conversationID, () => this.untrashRemote(conversationID, threadID, undo));
+    await this.afterGmail(conversationID, () => this.untrashRemote(conversationID, threadID, undo, mailbox));
   }
 
   private afterGmail(conversationID: string, job: () => Promise<void>): Promise<void> {
@@ -2352,10 +2350,21 @@ class SyncWorker {
     await this.writeToGmail("trash", conversationID, undo, (client) => client.trashThread(threadID));
   }
 
-  private async untrashRemote(conversationID: string, threadID: string, undo: UndoWrite): Promise<void> {
+  private async untrashRemote(
+    conversationID: string,
+    threadID: string,
+    undo: UndoWrite,
+    mailbox: Mailbox,
+  ): Promise<void> {
     await this.labelBatcher.drain();
     this.echoes.note([threadID], ["*"], ["*"]);
-    await this.writeToGmail("untrash", conversationID, undo, (client) => client.untrashThread(threadID));
+    const labels = labelsAfterUntrash(mailbox);
+    await this.writeToGmail("untrash", conversationID, undo, async (client) => {
+      await client.untrashThread(threadID);
+      if (labels && (labels.add.length > 0 || labels.remove.length > 0)) {
+        await client.modifyThread(threadID, labels.add, labels.remove);
+      }
+    });
   }
 
   async markRead(conversationID: string): Promise<void> {
@@ -4276,6 +4285,13 @@ function isCanceled(error: unknown): boolean {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A snippet the message pane will paint. The composer owns an unsent draft. */
+function snippetBlocksPane(message: Message): boolean {
+  if (!message.isPartial) return false;
+  if (message.isDraft && !message.scheduledAt && !message.scheduleId) return false;
+  return true;
 }
 
 function isSettingsScopeError(error: unknown): boolean {

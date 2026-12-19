@@ -146,7 +146,11 @@ export function peelPlainSignature(
       if (!seenSignOff(kept, senderName) && isActionLine(trimmed)) break;
       if (
         seenSignOff(kept, senderName) &&
-        (isLooseWord(trimmed, senderName, kept) || isActionLine(trimmed) || trimmed.split(/\s+/).length >= 6 || /^[·•]\s*\S+$/.test(trimmed))
+        (isLooseWord(trimmed, senderName, kept) ||
+          isActionLine(trimmed) ||
+          isContentLabel(trimmed) ||
+          trimmed.split(/\s+/).length >= 6 ||
+          /^[·•]\s*\S+$/.test(trimmed))
       ) {
         break;
       }
@@ -720,6 +724,17 @@ function isActionLine(line: string): boolean {
   if (words.length < 2) return false;
   if (/^(?:read|review)\b/i.test(trimmed) && words.length < 3) return false;
   return /^(?:following up|view|create|explore|click|see|read|open|download|review|track|use|learn|go to)\b/i.test(trimmed);
+}
+
+/** A help-link title above a company sign-off. A job title stays in the card. */
+function isContentLabel(line: string): boolean {
+  const trimmed = line.trim();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length < 3 || words.length > 10) return false;
+  if (isTitle(trimmed) || looksLikePersonName(trimmed) || looksLikeCompany(trimmed)) return false;
+  if (isAddress(trimmed) || isPhone(trimmed) || isSlogan(trimmed)) return false;
+  if (/^(?:thanks|thank you|best|regards|sincerely|cheers|warmly|yours)\b/i.test(trimmed)) return false;
+  return words.slice(1).some((word) => /^[a-z]/.test(word));
 }
 
 function isGivenName(line: string): boolean {

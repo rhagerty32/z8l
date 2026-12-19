@@ -4,7 +4,7 @@
  */
 
 const KEYWORD =
-  /(?<![\p{L}])(?:otp|2fa|one[-\s]?time(?:\s+(?:password|code|passcode))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|(?<!zip\s)(?<!area\s)(?<!bar)(?<!error\s)(?<!status\s)(?<!country\s)(?<!discount\s)(?<!promo\s)(?<!coupon\s)(?<!short\s)code)(?![\p{L}])/iu;
+  /(?<![\p{L}])(?:otp|2fa|one[-\s]?time(?:\s+(?:password|code|passcode))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|(?<!zip\s)(?<!area\s)(?<!bar)(?<!error\s)(?<!status\s)(?<!country\s)(?<!discount\s)(?<!promo\s)(?<!coupon\s)(?<!short\s)(?<!reason\s)(?<!network\s)code)(?![\p{L}])/iu;
 
 /** A whole number, including "482 193". A longer run (a phone, a meeting id) is not a slice of it. */
 const DIGIT_RUN = /(?<!\d)(\d+(?:[ \t-]\d+)*)(?!\d)/g;

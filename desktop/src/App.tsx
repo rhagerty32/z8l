@@ -26,7 +26,7 @@ import { GoHint } from "./components/GoHint";
 import { BootScreen } from "./components/BootScreen";
 import { SignedOutScreen } from "./components/SignedOutScreen";
 import { isSignedOut } from "./signedOut";
-import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind } from "./conversationActions";
+import { pinTargetConversationId, requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind, requestThreadCommand } from "./conversationActions";
 import {
   alignLabel,
   alignMute,
@@ -111,7 +111,6 @@ import {
   closeWorkspaceFind,
   getWorkspaceFind,
   openWorkspaceFind,
-  stepWorkspaceFind,
   useWorkspaceFind,
 } from "./workspaceFind";
 
@@ -510,16 +509,16 @@ export function App() {
         openWorkspaceFind();
         return;
       }
-      if (eventMatchesShortcut(e, "findNext")) {
-        if (state.settingsOpen) return;
+      if (
+        eventMatchesShortcut(e, "openGrok") ||
+        eventMatchesShortcut(e, "openSlack") ||
+        eventMatchesShortcut(e, "openLinear")
+      ) {
+        if (state.settingsOpen || e.repeat) return;
+        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
         e.preventDefault();
-        stepWorkspaceFind(1, find.hits.length);
-        return;
-      }
-      if (eventMatchesShortcut(e, "findPrevious")) {
-        if (state.settingsOpen) return;
-        e.preventDefault();
-        stepWorkspaceFind(-1, find.hits.length);
+        const command = eventMatchesShortcut(e, "openGrok") ? "grok" : eventMatchesShortcut(e, "openSlack") ? "slack" : "linear";
+        requestThreadCommand(command);
         return;
       }
 

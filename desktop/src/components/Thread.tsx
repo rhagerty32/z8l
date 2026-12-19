@@ -1155,14 +1155,12 @@ export function Thread({
         setThreadView((view) => (view === "files" ? "messages" : "files"));
         return;
       }
-      if (name === "grok") {
-        document.querySelector<HTMLButtonElement>(
-          ".thread-pane:not(.is-inactive) [data-grok-opener], #shell-thread-actions [data-grok-opener], .shell.is-pop [data-grok-opener]",
-        )?.click();
-        return;
-      }
-      if (name === "slack") {
-        document.querySelector<HTMLButtonElement>(".thread-pane:not(.is-inactive) [data-slack-opener], .shell.is-pop [data-slack-opener]")?.click();
+      if (name === "grok" || name === "slack" || name === "linear") {
+        document
+          .querySelector<HTMLButtonElement>(
+            `.thread-pane:not(.is-inactive) [data-${name}-opener], #shell-thread-actions [data-${name}-opener], #shell-pop-actions [data-${name}-opener]`,
+          )
+          ?.click();
       }
     };
     window.addEventListener(THREAD_COMMAND, onCommand as EventListener);
@@ -1277,9 +1275,7 @@ export function Thread({
   }, [findOpen, findQuery, searchQuery]);
 
   useEffect(() => {
-    void loadThreadMotion()
-      .then((rt) => rt.installExpandMotion())
-      .catch(() => {});
+    void loadThreadMotion().catch(() => {});
   }, []);
 
   useLayoutEffect(() => {
@@ -2046,6 +2042,17 @@ export function Thread({
       onDragOver={attachDrop.onDragOver}
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
+      onContextMenu={(event) => {
+        const hit = event.target;
+        if (!(hit instanceof Element)) return;
+        if (hit.closest(".bubble-row, .thread-header, .composer-dock, input, textarea, [contenteditable='true'], [data-z8l-menu]")) return;
+        event.preventDefault();
+        setHeaderMenu({
+          x: event.clientX,
+          y: event.clientY,
+          returnTo: moreBtnRef.current,
+        });
+      }}
     >
       <header
         className={
@@ -2338,7 +2345,6 @@ export function Thread({
             (forwardPanel ? composerAddressing.to.length > 0 : addressingCustomized),
         )}
         onDiscard={() => actions().clearReplyDraft(composerID)}
-        sending={(state.messages[composerID] ?? []).some((message) => state.queuedSendIDs.includes(message.id))}
         noticeKey={forwardChild?.id ?? conversation.id}
       />
       )}
@@ -3103,6 +3109,27 @@ function Bubble({
       };
   const searchTerms = useSearchTerms();
   const [renaming, setRenaming] = useState(false);
+  const [unsendShown, setUnsendShown] = useState(Boolean(queued));
+  const [unsendLeaving, setUnsendLeaving] = useState(false);
+  useEffect(() => {
+    if (queued) {
+      setUnsendShown(true);
+      setUnsendLeaving(false);
+      return;
+    }
+    if (!unsendShown) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setUnsendShown(false);
+      setUnsendLeaving(false);
+      return;
+    }
+    setUnsendLeaving(true);
+    const timer = window.setTimeout(() => {
+      setUnsendShown(false);
+      setUnsendLeaving(false);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [queued, unsendShown]);
   const [nameDraft, setNameDraft] = useState(who.name);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
@@ -3113,11 +3140,18 @@ function Bubble({
   const isLatest = threadMessages.at(-1)?.id === message.id;
   const [bodyOpen, setBodyOpen] = useState(isLatest);
   useLayoutEffect(() => {
-    threadMotionRuntime()?.flushExpandMotion(bubbleRef.current?.closest<HTMLElement>(".thread-scroll") ?? null);
+    const scroller = bubbleRef.current?.closest<HTMLElement>(".thread-scroll") ?? null;
+    const runtime = threadMotionRuntime();
+    if (runtime) {
+      runtime.flushExpandMotion(scroller);
+      return;
+    }
+    void loadThreadMotion().then((mod) => mod.flushExpandMotion(scroller));
   }, [bodyOpen]);
-  const [bodyOverflows, setBodyOverflows] = useState(
-    () => !isLatest && previewBodyCap(getAppPrefs().messagePreviewLength) != null && bodyLikelyOverflows(message),
-  );
+  const [bodyOverflows, setBodyOverflows] = useState(() => {
+    const cap = previewBodyCap(getAppPrefs().messagePreviewLength);
+    return !isLatest && cap != null && bodyLikelyOverflows(message, cap);
+  });
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
   const signatureSource = who.signatureLocked
@@ -3342,16 +3376,25 @@ function Bubble({
 
   useEffect(() => {
     const root = bubbleRef.current;
-    const body = root?.querySelector<HTMLElement>(".message-clamp, .bubble-rich-mail");
-    if (!root || !body || previewCap == null) {
+    if (!root || previewCap == null) {
       setBodyOverflows(false);
       return;
     }
     const measure = () => {
-      if (!root.isConnected || root.classList.contains("is-clamped")) return;
-      const next = body.scrollHeight > previewCap + 16;
+      if (!root.isConnected) return;
+      const frame = root.querySelector<HTMLElement>(".message-clamp, .bubble-rich-mail");
+      if (!frame) {
+        setBodyOverflows(false);
+        return;
+      }
+      // The cap is on the frame. Read the inner body so a clamped frame does not report its own cap.
+      const content = frame.querySelector<HTMLElement>(".bubble-body") ?? frame;
+      const height = content.scrollHeight;
+      if (height <= 0) return;
+      const next = height > previewCap + 16;
       setBodyOverflows((prev) => (prev === next ? prev : next));
     };
+    measure();
     const idle = window.requestIdleCallback(measure, { timeout: 1200 });
     return () => window.cancelIdleCallback(idle);
   }, [previewCap, message.id, message.body, message.htmlBody, visibleBody, richLayout]);
@@ -3445,6 +3488,13 @@ function Bubble({
         .join(" ")}
       data-message-id={message.id}
       data-motion-row={motionKey}
+      onContextMenu={(event) => {
+        const hit = event.target;
+        if (hit instanceof Element && hit.closest("input, textarea, [data-z8l-menu]")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        openMenu(event.clientX, event.clientY, bubbleRef.current);
+      }}
     >
       <div className="bubble-avatar">
         {showAvatar ? (
@@ -3532,8 +3582,13 @@ function Bubble({
                 <time>{messageTime(message.sentAt)}</time>
               )
             ) : null}
-            {queued ? (
-              <button type="button" className="bubble-unsend" onClick={() => actions().unsend(message.id)}>
+            {unsendShown ? (
+              <button
+                type="button"
+                className={unsendLeaving ? "bubble-unsend is-leaving" : "bubble-unsend"}
+                disabled={unsendLeaving}
+                onClick={() => actions().unsend(message.id)}
+              >
                 Unsend
               </button>
             ) : null}
@@ -3583,6 +3638,7 @@ function Bubble({
             if (!clamped) return;
             const hit = event.target;
             if (hit instanceof Element && hit.closest("a, button, input, textarea, [data-inline-img]")) return;
+            threadMotionRuntime()?.recordExpandToggle(event.currentTarget);
             setBodyOpen(true);
           }}
           onFocus={() => setKeyTarget(true)}
@@ -3598,10 +3654,6 @@ function Bubble({
               if (document.activeElement === el) return;
               setKeyTarget(false);
             });
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            openMenu(e.clientX, e.clientY, bubbleRef.current);
           }}
         >
           {otpCode ? <OtpCopy code={otpCode} size="thread" /> : null}
@@ -3664,6 +3716,7 @@ function Bubble({
               aria-expanded={bodyOpen}
               onClick={(event) => {
                 event.stopPropagation();
+                threadMotionRuntime()?.recordExpandToggle(event.currentTarget);
                 setBodyOpen((open) => !open);
               }}
             >

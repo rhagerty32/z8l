@@ -891,29 +891,22 @@ export function AttachmentPreview({
         return;
       }
       const findKey = eventMatchesShortcut(event, "findInThread");
-      const nextKey = eventMatchesShortcut(event, "findNext");
-      const prevKey = eventMatchesShortcut(event, "findPrevious");
-      if (findKey || nextKey || prevKey) {
+      if (findKey) {
         // Spreadsheet find lives in the sheet. stopPropagation keeps the thread finder closed, and
         // leaves a later listener on this window (the sheet) able to open its own field.
-        if (sheetRef.current && findKey) {
+        if (sheetRef.current) {
           event.preventDefault();
           event.stopPropagation();
           return;
         }
-        if ((nextKey || prevKey) && document.querySelector(".sheet-find")) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (!canFindRef.current) return;
-        if (findKey) {
-          setFindOpen(true);
-          window.requestAnimationFrame(() => {
-            findInputRef.current?.focus();
-            findInputRef.current?.select();
-          });
-          return;
-        }
-        if (findOpenRef.current) stepFindRef.current(prevKey ? -1 : 1);
+        setFindOpen(true);
+        window.requestAnimationFrame(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        });
         return;
       }
       const inFind = event.target instanceof HTMLElement && event.target === findInputRef.current;

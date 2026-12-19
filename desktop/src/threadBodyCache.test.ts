@@ -16,6 +16,13 @@ function message(id: string, partial = false): Message {
   };
 }
 
+test("an unsent draft snippet still counts as a full thread", () => {
+  const list = [message("1"), { ...message("2", true), isDraft: true }];
+  assert.equal(threadBodyReady(list), true);
+  rememberThreadBody("drafty", list);
+  assert.equal(messagesForOpenThread(list, "drafty"), list);
+});
+
 test("a full body is reused and a snippet is not", () => {
   rememberThreadBody("a", [message("1")]);
   rememberThreadBody("b", [message("2", true)]);

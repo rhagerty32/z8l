@@ -5,4 +5,4 @@
 export { decideThreadMotion, dropExiting, newMessagePillLabel, reconcilePresence, THREAD_MOTION_MS } from "./threadMotion";
 export { animateRowEnter, animateRowLeave } from "./threadMotionDom";
 export { holdAnchor, pickViewportAnchor } from "./threadMotionAnchor";
-export { animateQuoteFrame, flushExpandMotion, installExpandMotion } from "./threadExpandMotion";
+export { animateQuoteFrame, flushExpandMotion, installExpandMotion, recordExpandToggle, uninstallExpandMotion } from "./threadExpandMotion";

@@ -77,7 +77,7 @@ export type LinearSmartCard = SmartCardBase & {
 
 export type FigmaSmartCard = SmartCardBase & {
   kind: "figma";
-  state: "new-comment" | "you-replied";
+  state: "new-comment" | "you-replied" | "team-invite";
   fileTitle: string;
   frameLabel: string;
   frameName: string;
@@ -85,6 +85,10 @@ export type FigmaSmartCard = SmartCardBase & {
   actorName: string;
   commentTime: string;
   commentBody: string;
+  /** Real Figma link from the email. The gallery sample has none. */
+  openUrl?: string;
+  /** Button label. Absent means "Open in Figma". */
+  actionLabel?: string;
 };
 
 export type NewsletterSmartCard = SmartCardBase & {

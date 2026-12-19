@@ -107,6 +107,25 @@ test("a postscript stays in the message", () => {
   assert.doesNotMatch(peeled.signature, /P\.S\./);
 });
 
+test("stripe help links stay above the team sign-off", () => {
+  const text = [
+    "Learn more about disputes and how to prevent them by reviewing our docs and other support resources:",
+    "How to prevent disputes",
+    "Lifecycle of a dispute",
+    "Common dispute questions",
+    "If you think you've received this email in error, please contact us.",
+    "— The Stripe team",
+    "This email relates to your Spot Parking Stripe account.",
+    "Account ID: acct_1Rjk3EK7Lss89Bwm",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Stripe", senderEmail: "notifications@stripe.com" });
+  assert.match(peeled.body, /How to prevent disputes/);
+  assert.match(peeled.body, /Lifecycle of a dispute/);
+  assert.match(peeled.body, /Common dispute questions/);
+  assert.match(peeled.signature, /The Stripe team/);
+  assert.doesNotMatch(peeled.signature, /How to prevent/);
+});
+
 test("a copyright and a street without a person stay in the message", () => {
   const text = ["See more notes in the app.", "© 2026 Substack Inc.", "548 Market Street PMB 72296, San Francisco, CA 94104", "Unsubscribe"].join("\n");
   const peeled = peelPlainSignature(text, { senderName: "Substack", senderEmail: "no-reply@substack.com" });

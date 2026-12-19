@@ -88,8 +88,9 @@ export type ShortcutId =
   | "searchMail"
   | "focusSearch"
   | "findInThread"
-  | "findNext"
-  | "findPrevious"
+  | "openGrok"
+  | "openSlack"
+  | "openLinear"
   | "openGo"
   | "navUnread"
   | "navWaiting"
@@ -578,6 +579,27 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     default: { key: "p", meta: true, shift: true },
   },
   {
+    id: "openGrok",
+    section: "thread",
+    label: "Ask Grok",
+    description: "Open Grok for the selected thread.",
+    default: { key: "g", meta: true, shift: true },
+  },
+  {
+    id: "openSlack",
+    section: "thread",
+    label: "Send to Slack",
+    description: "Share the selected thread in Slack.",
+    default: { key: "s", meta: true, shift: true },
+  },
+  {
+    id: "openLinear",
+    section: "thread",
+    label: "Linear",
+    description: "Open Linear for the selected thread.",
+    default: { key: "l", meta: true, shift: true },
+  },
+  {
     id: "openConversationMenu",
     section: "thread",
     label: "Conversation actions",
@@ -719,22 +741,8 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "findInThread",
     section: "view",
     label: "Find in threads",
-    description: "Search the attachment you're viewing. Otherwise search every thread in the reading pane, including a split.",
+    description: "Search the attachment you're viewing. Otherwise search every thread in the reading pane, including a split. ↵ moves to the next match. ⇧↵ moves to the previous match.",
     default: { key: "f", meta: true },
-  },
-  {
-    id: "findNext",
-    section: "view",
-    label: "Find next",
-    description: "Jump to the next match in the open attachment, or across visible threads.",
-    default: { key: "g", meta: true },
-  },
-  {
-    id: "findPrevious",
-    section: "view",
-    label: "Find previous",
-    description: "Jump to the previous match in the open attachment, or across visible threads.",
-    default: { key: "g", meta: true, shift: true },
   },
   {
     id: "openGo",
@@ -1199,6 +1207,9 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   toggleMute: ["list", "thread"],
   copyThreadLink: ["list", "thread"],
   popThread: ["list", "thread"],
+  openGrok: ["list", "thread"],
+  openSlack: ["list", "thread"],
+  openLinear: ["list", "thread"],
   openConversationMenu: ["list", "thread"],
   openMessageMenu: ["thread"],
   openContextMenu: ["list", "thread", "sidebar"],
@@ -1220,8 +1231,6 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   searchMail: ["global"],
   focusSearch: ["global"],
   findInThread: ["global"],
-  findNext: ["global"],
-  findPrevious: ["global"],
   openGo: ["global"],
   navUnread: ["global"],
   navWaiting: ["global"],

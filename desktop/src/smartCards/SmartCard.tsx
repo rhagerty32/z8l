@@ -226,29 +226,34 @@ function GithubCard({ card }: { card: GithubSmartCard }) {
             {card.title} <span className="sc-pr-num">{card.prNumber}</span>
           </h3>
           <p className="sc-mono-line">
-            <span>{card.repoPath}</span> <span className="sc-muted">{card.branchLine}</span>
+            <span>{card.repoPath}</span>
+            {card.branchLine ? <span className="sc-muted">{card.branchLine}</span> : null}
           </p>
-          <div className="sc-actor-row">
-            <span className="sc-avatar is-github">{card.actorInitials}</span>
-            <p>
-              <strong>{card.actorName}</strong> {card.actionLine}
-            </p>
-          </div>
+          {card.actorName ? (
+            <div className="sc-actor-row">
+              {card.actorInitials ? <span className="sc-avatar is-github">{card.actorInitials}</span> : null}
+              <p>
+                <strong>{card.actorName}</strong> {card.actionLine}
+              </p>
+            </div>
+          ) : null}
           {card.commentBody ? (
             <div className="sc-comment">
               <div className="sc-comment-head">
-                <span className="sc-avatar is-github">{card.actorInitials}</span>
+                {card.actorInitials ? <span className="sc-avatar is-github">{card.actorInitials}</span> : null}
                 <strong>{card.commentAuthor ?? card.actorName}</strong>
-                <span className="sc-muted">{card.commentTime}</span>
+                {card.commentTime ? <span className="sc-muted">{card.commentTime}</span> : null}
               </div>
               <p>{card.commentBody}</p>
             </div>
           ) : null}
-          <p className="sc-diff">
-            <FileText size={14} strokeWidth={1.75} />
-            {card.fileCount}{" "}
-            <span className="sc-add">{card.additions}</span> <span className="sc-del">{card.deletions}</span>
-          </p>
+          {card.fileCount || card.additions || card.deletions ? (
+            <p className="sc-diff">
+              <FileText size={14} strokeWidth={1.75} />
+              {card.fileCount} {card.additions ? <span className="sc-add">{card.additions}</span> : null}{" "}
+              {card.deletions ? <span className="sc-del">{card.deletions}</span> : null}
+            </p>
+          ) : null}
         </>
       }
       foot={
@@ -288,9 +293,9 @@ function LinearCard({ card }: { card: LinearSmartCard }) {
         <>
           <p className="sc-issue-id">{card.issueId}</p>
           <h3 className="sc-title">{card.title}</h3>
-          {card.state === "status-changed" && card.actorName ? (
+          {card.state === "status-changed" && card.actorName && card.moveFrom && card.moveTo ? (
             <p className="sc-actor-line">
-              <span className="sc-avatar is-linear">{card.actorInitials}</span>
+              {card.actorInitials ? <span className="sc-avatar is-linear">{card.actorInitials}</span> : null}
               <span>
                 <strong>{card.actorName}</strong> moved this from <strong>{card.moveFrom}</strong> →{" "}
                 <strong>{card.moveTo}</strong>
@@ -308,9 +313,9 @@ function LinearCard({ card }: { card: LinearSmartCard }) {
           {card.commentBody ? (
             <div className="sc-comment">
               <div className="sc-comment-head">
-                <span className="sc-avatar is-linear">{card.actorInitials ?? "CR"}</span>
+                {card.actorInitials ? <span className="sc-avatar is-linear">{card.actorInitials}</span> : null}
                 <strong>{card.commentAuthor}</strong>
-                <span className="sc-muted">{card.commentTime}</span>
+                {card.commentTime ? <span className="sc-muted">{card.commentTime}</span> : null}
               </div>
               <p>{card.commentBody}</p>
             </div>
@@ -330,32 +335,46 @@ function LinearCard({ card }: { card: LinearSmartCard }) {
 }
 
 function FigmaCard({ card }: { card: FigmaSmartCard }) {
+  const subtitle =
+    card.state === "you-replied" ? "You replied" : card.state === "team-invite" ? "Team invite" : "New comment";
+  const meta = [card.frameLabel, card.frameName].filter(Boolean).join(" · ");
+  const action = card.actionLabel ?? "Open in Figma";
+  const showComment = card.state !== "team-invite" && Boolean(card.commentBody) && Boolean(card.actorName);
   return (
     <Shell
       kind="figma"
-      head={<HeadBrand kind="figma" title="Figma" subtitle={card.state === "you-replied" ? "You replied" : "New comment"} />}
+      head={<HeadBrand kind="figma" title="Figma" subtitle={subtitle} />}
       body={
         <>
           <h3 className="sc-title">{card.fileTitle}</h3>
-          <p className="sc-meta">
-            {card.frameLabel} · {card.frameName}
-          </p>
-          <div className="sc-comment">
-            <div className="sc-comment-head">
-              <span className="sc-avatar is-figma">{card.actorInitials}</span>
-              <strong>{card.actorName}</strong>
-              <span className="sc-muted">{card.commentTime}</span>
+          {meta ? <p className="sc-meta">{meta}</p> : null}
+          {showComment ? (
+            <div className="sc-comment">
+              <div className="sc-comment-head">
+                {card.actorInitials ? <span className="sc-avatar is-figma">{card.actorInitials}</span> : null}
+                <strong>{card.actorName}</strong>
+                {card.commentTime ? <span className="sc-muted">{card.commentTime}</span> : null}
+              </div>
+              <p>{card.commentBody}</p>
             </div>
-            <p>{card.commentBody}</p>
-          </div>
+          ) : card.commentBody ? (
+            <p className="sc-lede">{card.commentBody}</p>
+          ) : null}
         </>
       }
       foot={
         <>
           <span className="sc-foot-spacer" />
-          <BtnPrimary tone="brand" icon={<ExternalLink size={16} strokeWidth={1.75} />}>
-            Open in Figma
-          </BtnPrimary>
+          {card.openUrl ? (
+            <a className="sc-btn sc-btn-primary is-brand" href={card.openUrl} target="_blank" rel="noreferrer">
+              <ExternalLink size={16} strokeWidth={1.75} />
+              {action}
+            </a>
+          ) : (
+            <BtnPrimary tone="brand" icon={<ExternalLink size={16} strokeWidth={1.75} />}>
+              {action}
+            </BtnPrimary>
+          )}
         </>
       }
     />
@@ -410,13 +429,15 @@ function NewsletterCard({ card }: { card: NewsletterSmartCard }) {
         <>
           {card.unsubscribedLabel ? <p className="sc-banner">{card.unsubscribedLabel}</p> : null}
           <h3 className="sc-title">{card.headline}</h3>
-          <p className="sc-lede">{card.preview}</p>
-          <p className="sc-byline">
-            <span className="sc-avatar">{card.authorInitials}</span>
-            <span>
-              {card.authorName} {card.readTime}
-            </span>
-          </p>
+          {card.preview ? <p className="sc-lede">{card.preview}</p> : null}
+          {card.authorName || card.readTime ? (
+            <p className="sc-byline">
+              {card.authorInitials ? <span className="sc-avatar">{card.authorInitials}</span> : null}
+              <span>
+                {card.authorName} {card.readTime}
+              </span>
+            </p>
+          ) : null}
         </>
       }
       foot={
@@ -449,15 +470,17 @@ function OrderCard({ card }: { card: OrderSmartCard }) {
       }
       body={
         <>
-          <p className="sc-arrival">{card.arrival}</p>
-          <div className="sc-order-row">
-            <div className="sc-thumbs">
-              <span className="sc-thumb" />
-              <span className="sc-thumb" />
-              {card.thumbOverflow ? <span className="sc-thumb-more">{card.thumbOverflow}</span> : null}
+          {card.arrival ? <p className="sc-arrival">{card.arrival}</p> : null}
+          {card.total || card.itemCount || card.thumbOverflow ? (
+            <div className="sc-order-row">
+              {card.thumbOverflow ? (
+                <div className="sc-thumbs">
+                  <span className="sc-thumb-more">{card.thumbOverflow}</span>
+                </div>
+              ) : null}
+              <OrderTotals card={card} />
             </div>
-            <OrderTotals card={card} />
-          </div>
+          ) : null}
           <ol className="sc-steps">
             {card.steps.map((step, i) => (
               <li key={step} className={i <= active ? "is-done" : ""}>
@@ -483,10 +506,11 @@ function OrderCard({ card }: { card: OrderSmartCard }) {
 }
 
 function OrderTotals({ card }: { card: OrderSmartCard }) {
+  if (!card.total && !card.itemCount) return null;
   return (
     <div className="sc-order-meta">
-      <strong>{card.total}</strong>
-      <span className="sc-muted">{card.itemCount}</span>
+      {card.total ? <strong>{card.total}</strong> : null}
+      {card.itemCount ? <span className="sc-muted">{card.itemCount}</span> : null}
     </div>
   );
 }
@@ -574,23 +598,33 @@ function HotelCard({ card }: { card: HotelSmartCard }) {
       body={
         <>
           <h3 className="sc-title">{card.property}</h3>
-          <div className="sc-hotel-grid">
-            <div>
-              <p className="sc-label">Check-in</p>
-              <p className="sc-strong">{card.checkIn}</p>
+          {card.checkIn || card.checkOut || card.nights ? (
+            <div className="sc-hotel-grid">
+              {card.checkIn ? (
+                <div>
+                  <p className="sc-label">Check-in</p>
+                  <p className="sc-strong">{card.checkIn}</p>
+                </div>
+              ) : null}
+              {card.checkOut ? (
+                <div>
+                  <p className="sc-label">Check-out</p>
+                  <p className="sc-strong">{card.checkOut}</p>
+                </div>
+              ) : null}
+              {card.nights ? (
+                <div>
+                  <p className="sc-label">Nights</p>
+                  <p className="sc-strong">{card.nights}</p>
+                </div>
+              ) : null}
             </div>
-            <div>
-              <p className="sc-label">Check-out</p>
-              <p className="sc-strong">{card.checkOut}</p>
-            </div>
-            <div>
-              <p className="sc-label">Nights</p>
-              <p className="sc-strong">{card.nights}</p>
-            </div>
-          </div>
-          <p className="sc-meta">
-            Confirmation <span className="sc-mono">{card.confirmation}</span>
-          </p>
+          ) : null}
+          {card.confirmation ? (
+            <p className="sc-meta">
+              Confirmation <span className="sc-mono">{card.confirmation}</span>
+            </p>
+          ) : null}
         </>
       }
       foot={
@@ -717,22 +751,30 @@ function TravelCard({ card, onViewOriginal }: { card: TravelSmartCard; onViewOri
         <>
           <h3 className="sc-title">{card.title}</h3>
           <dl className="sc-field-grid is-travel">
-            <div className="sc-field">
-              <dt>Date</dt>
-              <dd>{card.dateLine}</dd>
-            </div>
-            <div className="sc-field">
-              <dt>Meet at</dt>
-              <dd>{card.meetLine}</dd>
-            </div>
-            <div className="sc-field">
-              <dt>Guests</dt>
-              <dd>{card.guestsLine}</dd>
-            </div>
+            {card.dateLine ? (
+              <div className="sc-field">
+                <dt>Date</dt>
+                <dd>{card.dateLine}</dd>
+              </div>
+            ) : null}
+            {card.meetLine ? (
+              <div className="sc-field">
+                <dt>Meet at</dt>
+                <dd>{card.meetLine}</dd>
+              </div>
+            ) : null}
+            {card.guestsLine ? (
+              <div className="sc-field">
+                <dt>Guests</dt>
+                <dd>{card.guestsLine}</dd>
+              </div>
+            ) : null}
           </dl>
-          <p className="sc-meta">
-            Confirmation <span className="sc-mono">{card.confirmation}</span>
-          </p>
+          {card.confirmation ? (
+            <p className="sc-meta">
+              Confirmation <span className="sc-mono">{card.confirmation}</span>
+            </p>
+          ) : null}
         </>
       }
       foot={

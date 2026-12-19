@@ -31,6 +31,21 @@ test("text is ready when nothing is still a snippet", () => {
   assert.equal(threadTextReady([{ isPartial: true }], { forkParentID: "parent" }), true);
 });
 
+test("an unsent draft snippet does not hide messages already on screen", () => {
+  const sent = { isPartial: false };
+  const draft = { isPartial: true, isDraft: true };
+  assert.equal(threadTextReady([sent, draft], { gmailThreadID: "t" }), true);
+  assert.equal(threadTextReady([draft], { gmailThreadID: "t" }), true);
+  assert.equal(
+    threadTextReady([{ isPartial: true }, draft], { gmailThreadID: "t" }),
+    false,
+  );
+  assert.equal(
+    threadTextReady([{ isPartial: true, isDraft: true, scheduledAt: "2026-12-20T15:00:00Z" }], { gmailThreadID: "t" }),
+    false,
+  );
+});
+
 test("the pane shows a skeleton until the text is ready, then the thread", () => {
   assert.equal(threadPaneMode(false, false), "skeleton");
   assert.equal(threadPaneMode(true, false), "thread");

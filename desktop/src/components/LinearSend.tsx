@@ -49,6 +49,7 @@ export function LinearHeaderButton({
         type="button"
         title="Linear"
         aria-label="Linear"
+        data-linear-opener=""
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => openPluginModal({ kind: "linear", conversationId: conversation.id, restore: triggerRef.current })}

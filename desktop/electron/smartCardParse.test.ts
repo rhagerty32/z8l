@@ -21,14 +21,71 @@ test("reads a Google Docs share instead of the sample card", () => {
   assert.equal(card.openUrl, "https://docs.google.com/document/d/FILE1/edit?usp=sharing");
 });
 
-test("detects GitHub review request notifications", () => {
+test("reads a GitHub review request from the subject", () => {
   const card = parseSmartCard({
     from: "Dean Smith <notifications@github.com>",
     subject: "[spot-parking/api] Add citation schedule sync endpoint (#482)",
     body: "Dean Smith requested your review on pull request #482.",
   });
   assert.equal(card?.kind, "github");
-  assert.equal(card?.display, "card");
+  if (card?.kind !== "github") return;
+  assert.equal(card.title, "Add citation schedule sync endpoint");
+  assert.equal(card.prNumber, "#482");
+  assert.equal(card.repoPath, "spot-parking/api");
+  assert.equal(card.actorName, "Dean Smith");
+  assert.equal(card.actionLine, "requested your review");
+  assert.equal(card.fileCount, "");
+  assert.equal(card.additions, "");
+  assert.equal(card.branchLine, "");
+});
+
+test("a mention of GitHub in ordinary mail is not a pull request card", () => {
+  const card = parseSmartCard({
+    from: "Alex Kim <alex@example.com>",
+    subject: "Scaling Slack and GitHub",
+    body: "We should look at the GitHub review next week.",
+  });
+  assert.notEqual(card?.kind, "github");
+});
+
+test("reads a Linear issue from the subject", () => {
+  const card = parseSmartCard({
+    from: "Linear <notifications@linear.app>",
+    subject: "cayson assigned the issue to you: [SPOT-1855] Camera pass on an open visit",
+    body: "You have 1 unread notification on Linear.",
+  });
+  assert.equal(card?.kind, "linear");
+  if (card?.kind !== "linear") return;
+  assert.equal(card.issueId, "SPOT-1855");
+  assert.equal(card.title, "Camera pass on an open visit");
+  assert.equal(card.actorName, "Cayson");
+  assert.equal(card.headerKind, "Assigned to you");
+  assert.equal(card.fields.length, 0);
+  assert.equal(card.commentBody, undefined);
+});
+
+test("a Linear digest without an issue id is not a sample issue", () => {
+  const card = parseSmartCard({
+    from: "Linear <notifications@linear.app>",
+    subject: "3 unread notifications on Spot Parking",
+    body: "You have 3 unread notifications on Linear.",
+  });
+  assert.equal(card, null);
+});
+
+test("reads a Substack post from the sender and subject", () => {
+  const card = parseSmartCard({
+    from: "The Pragmatic Engineer <pragmaticengineer@substack.com>",
+    subject: "How Ramp builds with AI",
+    body: "Ramp's CTO explains how the fintech built its own coding agent. 12 min read",
+  });
+  assert.equal(card?.kind, "newsletter");
+  if (card?.kind !== "newsletter") return;
+  assert.equal(card.publication, "The Pragmatic Engineer");
+  assert.equal(card.headline, "How Ramp builds with AI");
+  assert.match(card.preview, /coding agent/);
+  assert.equal(card.readTime, "· 12 min read");
+  assert.equal(card.authorName, "");
 });
 
 test("detects Front Range Water bill with high confidence", () => {
@@ -38,7 +95,13 @@ test("detects Front Range Water bill with high confidence", () => {
     body: "Your Front Range Water bill for November service is $86.40 due Jan 5.",
   });
   assert.equal(card?.kind, "bill");
-  assert.equal(card?.display, "card");
+  if (card?.kind !== "bill") return;
+  assert.equal(card.display, "card");
+  assert.equal(card.amount, "$86.40");
+  assert.equal(card.dueDate, "Jan 5");
+  assert.equal(card.monogram.name, "Front Range Water");
+  assert.equal(card.periodLine, "November service");
+  assert.equal(card.accountLine, "");
 });
 
 test("does not turn a sales reply about target regions into an order card", () => {
@@ -57,6 +120,62 @@ test("still reads a Target order confirmation", () => {
     body: "Your order has shipped. Tracking number 1Z999. Out for delivery Monday.",
   });
   assert.equal(card?.kind, "order");
+  if (card?.kind !== "order") return;
+  assert.equal(card.retailer, "Target");
+  assert.equal(card.orderId, "Tracking 1Z999");
+  assert.equal(card.arrival, "Out for delivery Monday");
+  assert.equal(card.total, "");
+  assert.equal(card.itemCount, "");
+});
+
+test("a Target promotion is not an order card", () => {
+  const card = parseSmartCard({
+    from: "Target Circle <targetcircle@oe.target.com>",
+    subject: "Here's your birthday gift from Target Circle!",
+    body: "Happy birthday! We got you a little something.",
+  });
+  assert.notEqual(card?.kind, "order");
+});
+
+test("a Marriott thank-you is not a sample reservation", () => {
+  const card = parseSmartCard({
+    from: "Courtyard By Marriott Niagara Falls, USA <noreply@marriott.com>",
+    subject: "Your Hotel Stay",
+    body: "Thank you for choosing our hotel for your recent stay.",
+  });
+  assert.equal(card, null);
+});
+
+test("reads a Marriott confirmation from the email", () => {
+  const card = parseSmartCard({
+    from: "Marriott <noreply@marriott.com>",
+    subject: "Your reservation is confirmed",
+    body: "Check-in: Mon, Jan 12. Check-out: Thu, Jan 15. 3 nights. Confirmation 7849201845.",
+  });
+  assert.equal(card?.kind, "hotel");
+  if (card?.kind !== "hotel") return;
+  assert.equal(card.confirmation, "7849201845");
+  assert.equal(card.checkIn, "Mon, Jan 12");
+  assert.equal(card.nights, "3");
+  assert.equal(card.property, "Marriott");
+});
+
+test("United mail without a flight number is not a sample itinerary", () => {
+  const card = parseSmartCard({
+    from: "United Airlines <noreply@united.com>",
+    subject: "Your MileagePlus summary",
+    body: "Your miles posted for last month.",
+  });
+  assert.equal(card, null);
+});
+
+test("a coffee mention is not a sample receipt", () => {
+  const card = parseSmartCard({
+    from: "Little Owl Coffee <hi@littleowl.example>",
+    subject: "Thanks for visiting",
+    body: "See you again soon.",
+  });
+  assert.notEqual(card?.kind, "receipt");
 });
 
 test("reads Gemini meeting notes as a notes card", () => {
@@ -109,12 +228,66 @@ test("a normal message is not a meeting notes card", () => {
   assert.notEqual(card?.kind, "notes");
 });
 
-test("low-confidence bill marker shows fallback bar", () => {
+test("reads a Figma team invite instead of the sample comment", () => {
+  const card = parseSmartCard({
+    from: "Cooper Young <no-reply@email.figma.com>",
+    subject: "Cooper Young has invited you to join the team Spot Parking",
+    body: "Cooper Young has invited you to join the team Spot Parking. Invited by Cooper Young. Dean Smith, Ryan Hagerty and 2 other members. Join team.",
+    html: '<a href="https://click.figma.com/uni/ls/click?upn=join-team">Join team</a>',
+  });
+  assert.equal(card?.kind, "figma");
+  if (card?.kind !== "figma") return;
+  assert.equal(card.state, "team-invite");
+  assert.equal(card.fileTitle, "Spot Parking");
+  assert.equal(card.actorName, "Cooper Young");
+  assert.equal(card.actorInitials, "CY");
+  assert.equal(card.frameName, "Invited by Cooper Young");
+  assert.equal(card.commentBody, "Dean Smith, Ryan Hagerty and 2 other members");
+  assert.equal(card.actionLabel, "Join team");
+  assert.equal(card.openUrl, "https://click.figma.com/uni/ls/click?upn=join-team");
+  assert.equal(card.fileTitle.includes("Smart cards"), false);
+});
+
+test("reads a Figma comment from the email, not the sample card", () => {
+  const card = parseSmartCard({
+    from: "Figma <notifications@figma.com>",
+    subject: "Ada Lovelace left a comment in Billing",
+    body: 'Frame: Amount column\n"The amount column needs more padding on the right in dark mode."',
+    html: '<a href="https://www.figma.com/design/abc/Billing?node-id=1-2">Open in Figma</a>',
+  });
+  assert.equal(card?.kind, "figma");
+  if (card?.kind !== "figma") return;
+  assert.equal(card.state, "new-comment");
+  assert.equal(card.fileTitle, "Billing");
+  assert.equal(card.frameName, "Amount column");
+  assert.equal(card.actorName, "Ada Lovelace");
+  assert.equal(card.commentBody, "The amount column needs more padding on the right in dark mode.");
+  assert.equal(card.openUrl, "https://www.figma.com/design/abc/Billing?node-id=1-2");
+});
+
+test("a mention of Figma in ordinary mail is not a Figma card", () => {
+  const card = parseSmartCard({
+    from: "Alex Kim <alex@example.com>",
+    subject: "Mockups",
+    body: "I left notes in Figma on the bill card.",
+  });
+  assert.notEqual(card?.kind, "figma");
+});
+
+test("Figma marketing mail is not a comment card", () => {
+  const card = parseSmartCard({
+    from: "Figma <announcements@figma.com>",
+    subject: "Congrats on joining your team in Figma!",
+    body: "Jumpstart ideas with FigJam. Try Dev Mode on Figma Professional.",
+  });
+  assert.equal(card, null);
+});
+
+test("a statement with no amount is not a bill card", () => {
   const card = parseSmartCard({
     from: "Front Range Water <billing@frontrangewater.org>",
     subject: "Your December statement is ready",
-    body: "low-confidence-bill Front Range Water statement",
+    body: "Front Range Water statement",
   });
-  assert.equal(card?.kind, "bill");
-  assert.equal(card?.display, "fallback");
+  assert.equal(card, null);
 });

@@ -30,6 +30,14 @@ test("a phone, a short-code ticket, and a meeting passcode are left alone", () =
   assert.equal(otpCodeInNotice("Microsoft Teams meeting Passcode: pP3pB2kZ"), null);
 });
 
+test("a network reason code is left alone", () => {
+  assert.equal(
+    otpCodeInNotice("You have accepted a $24.62 USD dispute", "Network reason code 4837"),
+    null,
+  );
+  assert.equal(otpCodeInNotice("Your code is 4837"), "4837");
+});
+
 test("an order number, a zip, and a year are left alone", () => {
   assert.equal(otpCodeInNotice("Order 482913 has shipped"), null);
   assert.equal(otpCodeInNotice("The zip code is 84101"), null);

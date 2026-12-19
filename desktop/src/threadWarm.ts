@@ -32,14 +32,37 @@ export function threadNeedsWarm(messages: readonly WarmMessage[] | undefined): b
 }
 
 /**
+ * A draft the composer owns. The message pane does not paint it.
+ * A scheduled draft stays in the pane, so a snippet there still blocks the first paint.
+ */
+export function isComposerDraft(message: {
+  isDraft?: boolean;
+  scheduledAt?: string;
+  scheduleId?: string;
+}): boolean {
+  return Boolean(message.isDraft) && !message.scheduledAt && !message.scheduleId;
+}
+
+/** A snippet the pane will paint. An unsent draft does not count. */
+export function blocksThreadPane(message: {
+  isPartial?: boolean;
+  isDraft?: boolean;
+  scheduledAt?: string;
+  scheduleId?: string;
+}): boolean {
+  return Boolean(message.isPartial) && !isComposerDraft(message);
+}
+
+/**
  * The pane may paint this thread. A Gmail thread with only snippets is not ready.
  * A local thread, or a fork, has nothing further to fetch.
+ * An unsent draft is a snippet after each Gmail save. That must not hide messages already on screen.
  */
 export function threadTextReady(
-  messages: readonly { isPartial?: boolean }[] | undefined,
+  messages: readonly { isPartial?: boolean; isDraft?: boolean; scheduledAt?: string; scheduleId?: string }[] | undefined,
   conversation?: WarmConversation,
 ): boolean {
-  if (messages && messages.length > 0 && messages.every((message) => !message.isPartial)) return true;
+  if (messages && messages.length > 0 && !messages.some(blocksThreadPane)) return true;
   if (conversation?.forkParentID) return true;
   if (conversation && !conversation.gmailThreadID) return true;
   return false;

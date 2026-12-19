@@ -13333,8 +13333,7 @@ a.person-popover-row:hover span {
   display: none;
   border-radius: 10px;
   background: var(--hover);
-  /* The wash is the right-click target, including the 10px bleed. Content stays above it. */
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .bubble-row:hover::before {
